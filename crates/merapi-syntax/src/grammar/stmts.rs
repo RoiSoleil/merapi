@@ -1,0 +1,672 @@
+use super::decls::{
+    DeclType, is_declaration, is_record_start, modifiers, parse_decl_type, type_decl,
+    variable_declarator, variable_declarator_head, variable_declarator_tail, variable_declarators,
+};
+use super::exprs::{self, Ctx};
+use super::types::{parse_type, scan_type};
+use super::{ident_or_error, is_lax_ident};
+use crate::SyntaxKind::{self, *};
+use crate::messages;
+use crate::parser::{Marker, Parser};
+
+pub(crate) fn is_definite_statement_start(p: &Parser<'_>) -> bool {
+    matches!(
+        p.current(),
+        IF_KW
+            | WHILE_KW
+            | DO_KW
+            | SWITCH_KW
+            | RETURN_KW
+            | TRY_KW
+            | FOR_KW
+            | ASSERT_KW
+            | BREAK_KW
+            | CONTINUE_KW
+            | THROW_KW
+    )
+}
+
+pub(crate) fn block(p: &mut Parser<'_>) {
+    let m = p.start();
+    if !p.expect(L_BRACE) {
+        m.complete(p, BLOCK);
+        return;
+    }
+    block_statements(p);
+    while p.at(CASE_KW) || p.at(DEFAULT_KW) {
+        let text = p.nth_text(0).to_string();
+        p.error_here_args(messages::ORPHANED, vec![text]);
+        switch_groups(p, false);
+    }
+    p.expect(R_BRACE);
+    m.complete(p, BLOCK);
+}
+
+pub(crate) fn block_statements(p: &mut Parser<'_>) {
+    let mut last_err_pos: Option<usize> = None;
+    loop {
+        if matches!(p.current(), R_BRACE | CASE_KW | DEFAULT_KW | EOF) {
+            return;
+        }
+        let start = p.position();
+        block_statement(p);
+        if last_err_pos == Some(p.position()) {
+            return;
+        }
+        if p.at_or_before_error_end() {
+            super::skip(p, false, true, true, true);
+            last_err_pos = Some(p.position());
+        }
+        if p.position() == start {
+            if matches!(p.current(), R_BRACE | CASE_KW | DEFAULT_KW | EOF) {
+                return;
+            }
+            p.bump_error();
+        }
+    }
+}
+
+fn is_yield_statement(p: &Parser<'_>) -> bool {
+    match p.nth(1) {
+        PLUS | MINUS | STRING_LITERAL | TEXT_BLOCK | CHAR_LITERAL | INT_LITERAL | LONG_LITERAL
+        | FLOAT_LITERAL | DOUBLE_LITERAL | NULL_KW | IDENT | UNDERSCORE | TRUE_KW | FALSE_KW
+        | NEW_KW | SWITCH_KW | THIS_KW | SUPER_KW | BYTE_KW | CHAR_KW | SHORT_KW | INT_KW
+        | LONG_KW | FLOAT_KW | DOUBLE_KW | VOID_KW | BOOLEAN_KW => true,
+        PLUS2 | MINUS2 => !p.nth_at(2, SEMICOLON),
+        BANG | TILDE => !p.nth_at(1, SEMICOLON),
+        L_PAREN => {
+            let mut lookahead = 2;
+            let mut balance = 1;
+            let mut has_comma = false;
+            let mut in_type_args = false;
+            let mut last;
+            loop {
+                last = p.nth(lookahead);
+                if last == EOF || balance == 0 {
+                    break;
+                }
+                match last {
+                    L_PAREN => balance += 1,
+                    R_PAREN => balance -= 1,
+                    COMMA => {
+                        if balance == 1 && !in_type_args {
+                            has_comma = true;
+                        }
+                    }
+                    LT => in_type_args = true,
+                    GT => in_type_args = false,
+                    _ => {}
+                }
+                lookahead += 1;
+            }
+            (!has_comma && lookahead != 3) || last == ARROW
+        }
+        SEMICOLON => true,
+        _ => false,
+    }
+}
+
+pub(crate) fn block_statement(p: &mut Parser<'_>) -> Option<SyntaxKind> {
+    crate::parser::guarded(|| block_statement_inner(p))
+}
+
+fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
+    match p.current() {
+        R_BRACE | CASE_KW | DEFAULT_KW | EOF => return None,
+        L_BRACE | IF_KW | FOR_KW | WHILE_KW | DO_KW | TRY_KW | SWITCH_KW | SYNCHRONIZED_KW
+        | RETURN_KW | THROW_KW | BREAK_KW | CONTINUE_KW | SEMICOLON | ELSE_KW | FINALLY_KW
+        | CATCH_KW | ASSERT_KW => return Some(statement(p)),
+        AT | FINAL_KW => {
+            let m = p.start();
+            modifiers(p);
+            if is_declaration(p) {
+                return Some(type_decl(p, m).kind());
+            }
+            let decl_type = parse_decl_type(p, true);
+            return Some(local_variable_rest(p, m, decl_type));
+        }
+        ABSTRACT_KW | STRICTFP_KW | INTERFACE_KW | CLASS_KW | ENUM_KW => {
+            let m = p.start();
+            modifiers(p);
+            if is_declaration(p) {
+                return Some(type_decl(p, m).kind());
+            }
+            p.error_expected(&[CLASS_KW, INTERFACE_KW, ENUM_KW]);
+            return Some(m.complete(p, ERROR).kind());
+        }
+        IDENT => {
+            if p.at_ckw(YIELD_KW) && is_yield_statement(p) {
+                let m = p.start();
+                p.bump_remap(YIELD_KW);
+                exprs::expr(p, Ctx::default());
+                p.expect(SEMICOLON);
+                return Some(m.complete(p, YIELD_STMT).kind());
+            }
+            let sealed_local = (p.at_non_sealed(0) && local_class_follows(p, 3))
+                || (p.at_ckw(SEALED_KW) && local_class_follows(p, 1))
+                || (p.at_ckw(VALUE_KW) && local_class_follows(p, 1));
+            if sealed_local {
+                let m = p.start();
+                modifiers(p);
+                if is_declaration(p) {
+                    return Some(type_decl(p, m).kind());
+                }
+                m.abandon(p);
+            }
+        }
+        _ => {}
+    }
+    if is_record_start(p) {
+        let m = p.start();
+        modifiers(p);
+        return Some(type_decl(p, m).kind());
+    }
+    if is_lax_ident(p.current()) && p.nth_at(1, COLON) && p.at(IDENT) {
+        let m = p.start();
+        p.bump_any();
+        p.bump(COLON);
+        statement_as_block(p);
+        return Some(m.complete(p, LABELED_STMT).kind());
+    }
+    match scan_type(p, 0) {
+        Some(end) if is_lax_ident(p.nth(end)) => {
+            let m = p.start();
+            let decl_type = parse_decl_type(p, true);
+            return Some(local_variable_rest(p, m, decl_type));
+        }
+        None if starts_with_generic_name(p) => {
+            let m = p.start();
+            let decl_type = parse_decl_type(p, true);
+            if is_lax_ident(p.current()) {
+                return Some(local_variable_rest(p, m, decl_type));
+            }
+            p.expect(SEMICOLON);
+            return Some(m.complete(p, ERROR).kind());
+        }
+        _ => {}
+    }
+    Some(expression_statement(p))
+}
+
+fn starts_with_generic_name(p: &Parser<'_>) -> bool {
+    if !p.at(IDENT) {
+        return false;
+    }
+    let mut n = 1;
+    while p.nth_at(n, DOT) && p.nth_at(n + 1, IDENT) {
+        n += 2;
+    }
+    p.nth_at(n, LT)
+}
+
+fn local_class_follows(p: &Parser<'_>, mut n: usize) -> bool {
+    loop {
+        match p.nth(n) {
+            ABSTRACT_KW | FINAL_KW | STATIC_KW | STRICTFP_KW => n += 1,
+            CLASS_KW | INTERFACE_KW | ENUM_KW => return true,
+            AT => {
+                if p.nth_at(n + 1, INTERFACE_KW) {
+                    return true;
+                }
+                n = super::types::skip_annotation(p, n);
+            }
+            IDENT => {
+                if p.nth_at_ckw(n, RECORD_KW) && p.nth_at(n + 1, IDENT) {
+                    return true;
+                }
+                if p.at_non_sealed(n) {
+                    n += 3;
+                } else if p.nth_at_ckw(n, SEALED_KW) || p.nth_at_ckw(n, VALUE_KW) {
+                    n += 1;
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn local_variable_rest(p: &mut Parser<'_>, m: Marker, decl_type: DeclType) -> SyntaxKind {
+    variable_declarators(p, decl_type);
+    p.expect(SEMICOLON);
+    m.complete(p, LOCAL_VAR_DECL).kind()
+}
+
+fn is_statement_expression(kind: SyntaxKind, first: SyntaxKind) -> bool {
+    match kind {
+        ASSIGN_EXPR | POSTFIX_EXPR | METHOD_CALL | NEW_EXPR | ERROR => true,
+        PREFIX_EXPR => matches!(first, PLUS2 | MINUS2),
+        _ => false,
+    }
+}
+
+fn expression_statement(p: &mut Parser<'_>) -> SyntaxKind {
+    let m = p.start();
+    let first = p.current();
+    if let Some(e) = exprs::expr(p, Ctx::default())
+        && !is_statement_expression(e.kind(), first)
+    {
+        let range = p.node_range(&e);
+        p.push_error_force(range, messages::NOT_STMT);
+    }
+    p.expect(SEMICOLON);
+    m.complete(p, EXPR_STMT).kind()
+}
+
+pub(crate) fn statement_as_block(p: &mut Parser<'_>) {
+    let start = p.current_range();
+    match block_statement(p) {
+        None => {
+            p.error_here(messages::ILLEGAL_START_OF_STMT);
+        }
+        Some(LOCAL_VAR_DECL) => {
+            let range = p.last_declarator_name.unwrap_or(start);
+            p.push_error_force(range, messages::VARIABLE_NOT_ALLOWED);
+        }
+        Some(CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL) => {
+            p.push_error(start, messages::CLASS_NOT_ALLOWED, vec![]);
+        }
+        Some(_) => {}
+    }
+}
+
+pub(crate) fn par_expr(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.expect(L_PAREN);
+    exprs::expr(p, Ctx::default());
+    p.expect(R_PAREN);
+    m.complete(p, PAREN_EXPR);
+}
+
+pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
+    let m = p.start();
+    let kind = match p.current() {
+        L_BRACE => {
+            m.abandon(p);
+            block(p);
+            return BLOCK;
+        }
+        IF_KW => {
+            p.bump(IF_KW);
+            par_expr(p);
+            statement_as_block(p);
+            if p.eat(ELSE_KW) {
+                statement_as_block(p);
+            }
+            IF_STMT
+        }
+        FOR_KW => for_statement(p),
+        WHILE_KW => {
+            p.bump(WHILE_KW);
+            par_expr(p);
+            statement_as_block(p);
+            WHILE_STMT
+        }
+        DO_KW => {
+            p.bump(DO_KW);
+            statement_as_block(p);
+            p.expect(WHILE_KW);
+            par_expr(p);
+            p.expect(SEMICOLON);
+            DO_STMT
+        }
+        TRY_KW => try_statement(p),
+        SWITCH_KW => {
+            p.bump(SWITCH_KW);
+            par_expr(p);
+            switch_block(p, false);
+            SWITCH_STMT
+        }
+        SYNCHRONIZED_KW => {
+            p.bump(SYNCHRONIZED_KW);
+            par_expr(p);
+            block(p);
+            SYNCHRONIZED_STMT
+        }
+        RETURN_KW => {
+            p.bump(RETURN_KW);
+            if !p.at(SEMICOLON) {
+                exprs::expr(p, Ctx::default());
+            }
+            p.expect(SEMICOLON);
+            RETURN_STMT
+        }
+        THROW_KW => {
+            p.bump(THROW_KW);
+            exprs::expr(p, Ctx::default());
+            p.expect(SEMICOLON);
+            THROW_STMT
+        }
+        BREAK_KW | CONTINUE_KW => {
+            let kind = if p.at(BREAK_KW) {
+                BREAK_STMT
+            } else {
+                CONTINUE_STMT
+            };
+            p.bump_any();
+            if is_lax_ident(p.current()) {
+                ident_or_error(p);
+            }
+            p.expect(SEMICOLON);
+            kind
+        }
+        ASSERT_KW => {
+            p.bump(ASSERT_KW);
+            exprs::expr(p, Ctx::default());
+            if p.eat(COLON) {
+                exprs::expr(p, Ctx::default());
+            }
+            p.expect(SEMICOLON);
+            ASSERT_STMT
+        }
+        SEMICOLON => {
+            p.bump(SEMICOLON);
+            EMPTY_STMT
+        }
+        ELSE_KW => {
+            p.err_and_bump(messages::ELSE_WITHOUT_IF);
+            ERROR
+        }
+        FINALLY_KW => {
+            p.err_and_bump(messages::FINALLY_WITHOUT_TRY);
+            ERROR
+        }
+        CATCH_KW => {
+            p.error_here(messages::CATCH_WITHOUT_TRY);
+            catch_clause(p);
+            ERROR
+        }
+        _ => {
+            m.abandon(p);
+            return expression_statement(p);
+        }
+    };
+    m.complete(p, kind).kind()
+}
+
+fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
+    p.bump(FOR_KW);
+    p.expect(L_PAREN);
+    let init_range = p.current_range();
+    if !p.at(FINAL_KW)
+        && !p.at(AT)
+        && let Some(end) = scan_type(p, 0)
+        && p.nth_at(end, COLON)
+    {
+        p.push_error_force_args(
+            init_range,
+            messages::BAD_INITIALIZER,
+            vec!["for-loop".into()],
+        );
+        let decl = p.start();
+        parse_type(p);
+        decl.complete(p, LOCAL_VAR_DECL);
+        p.bump(COLON);
+        exprs::expr(p, Ctx::default());
+        p.expect(R_PAREN);
+        statement_as_block(p);
+        return FOREACH_STMT;
+    }
+    if !p.at(SEMICOLON) {
+        let init = p.start();
+        let is_decl = p.at(FINAL_KW)
+            || p.at(AT)
+            || scan_type(p, 0).is_some_and(|end| is_lax_ident(p.nth(end)));
+        if is_decl {
+            let decl = p.start();
+            modifiers(p);
+            let decl_type = parse_decl_type(p, true);
+            let vd = p.start();
+            let head = variable_declarator_head(p);
+            if p.at(COLON) {
+                vd.complete(p, VARIABLE_DECLARATOR);
+                decl.complete(p, LOCAL_VAR_DECL);
+                init.abandon(p);
+                p.bump(COLON);
+                exprs::expr(p, Ctx::default());
+                p.expect(R_PAREN);
+                statement_as_block(p);
+                return FOREACH_STMT;
+            }
+            variable_declarator_tail(p, vd, decl_type, false, head);
+            while p.eat(COMMA) {
+                variable_declarator(p, decl_type, true);
+            }
+            decl.complete(p, LOCAL_VAR_DECL);
+        } else {
+            expression_list(p);
+        }
+        init.complete(p, FOR_INIT);
+    }
+    if p.at(COLON) {
+        p.push_error_force_args(
+            init_range,
+            messages::BAD_INITIALIZER,
+            vec!["for-loop".into()],
+        );
+        p.bump(COLON);
+        exprs::expr(p, Ctx::default());
+        p.expect(R_PAREN);
+        statement_as_block(p);
+        return FOREACH_STMT;
+    }
+    p.expect(SEMICOLON);
+    if !p.at(SEMICOLON) {
+        exprs::expr(p, Ctx::default());
+    }
+    p.expect(SEMICOLON);
+    if !p.at(R_PAREN) {
+        let update = p.start();
+        expression_list(p);
+        update.complete(p, FOR_UPDATE);
+    }
+    p.expect(R_PAREN);
+    statement_as_block(p);
+    FOR_STMT
+}
+
+fn expression_list(p: &mut Parser<'_>) {
+    loop {
+        let m = p.start();
+        let first = p.current();
+        if let Some(e) = exprs::expr(p, Ctx::default())
+            && !is_statement_expression(e.kind(), first)
+        {
+            let range = p.node_range(&e);
+            p.push_error_force(range, messages::NOT_STMT);
+        }
+        m.complete(p, EXPR_STMT);
+        if !p.eat(COMMA) {
+            break;
+        }
+    }
+}
+
+fn try_statement(p: &mut Parser<'_>) -> SyntaxKind {
+    let try_range = p.current_range();
+    p.bump(TRY_KW);
+    let mut has_resources = false;
+    if p.at(L_PAREN) {
+        let r = p.start();
+        p.bump(L_PAREN);
+        loop {
+            resource(p);
+            has_resources = true;
+            if !p.eat(SEMICOLON) || p.at(R_PAREN) {
+                break;
+            }
+        }
+        p.expect(R_PAREN);
+        r.complete(p, RESOURCE_SPEC);
+    }
+    block(p);
+    let mut has_catch = false;
+    while p.at(CATCH_KW) {
+        catch_clause(p);
+        has_catch = true;
+    }
+    let mut has_finally = false;
+    if p.at(FINALLY_KW) {
+        let f = p.start();
+        p.bump(FINALLY_KW);
+        block(p);
+        f.complete(p, FINALLY_CLAUSE);
+        has_finally = true;
+    }
+    if !has_catch && !has_finally && !has_resources {
+        p.push_error_force(try_range, messages::TRY_WITHOUT_CATCH_FINALLY_OR_RESOURCES);
+    }
+    TRY_STMT
+}
+
+fn resource(p: &mut Parser<'_>) {
+    let m = p.start();
+    let is_decl =
+        p.at(FINAL_KW) || p.at(AT) || scan_type(p, 0).is_some_and(|end| is_lax_ident(p.nth(end)));
+    if is_decl {
+        modifiers(p);
+        let decl_type = parse_decl_type(p, true);
+        variable_declarator(p, decl_type, false);
+    } else {
+        exprs::expr(p, Ctx::default());
+    }
+    m.complete(p, RESOURCE);
+}
+
+fn catch_clause(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.bump(CATCH_KW);
+    p.expect(L_PAREN);
+    let param = p.start();
+    modifiers(p);
+    let ty = p.start();
+    parse_type(p);
+    let mut union = false;
+    while p.eat(PIPE) {
+        parse_type(p);
+        union = true;
+    }
+    if union {
+        ty.complete(p, UNION_TYPE);
+    } else {
+        ty.abandon(p);
+    }
+    ident_or_error(p);
+    param.complete(p, CATCH_PARAMETER);
+    p.expect(R_PAREN);
+    block(p);
+    m.complete(p, CATCH_CLAUSE);
+}
+
+pub(crate) fn switch_block(p: &mut Parser<'_>, is_expr: bool) {
+    let m = p.start();
+    if !p.expect(L_BRACE) {
+        m.complete(p, SWITCH_BLOCK);
+        return;
+    }
+    switch_groups(p, is_expr);
+    p.expect(R_BRACE);
+    m.complete(p, SWITCH_BLOCK);
+}
+
+fn switch_groups(p: &mut Parser<'_>, is_expr: bool) {
+    loop {
+        match p.current() {
+            CASE_KW | DEFAULT_KW => switch_group(p, is_expr),
+            R_BRACE | EOF => return,
+            _ => {
+                p.error_expected_here(&[CASE_KW, DEFAULT_KW, R_BRACE]);
+                p.bump_error();
+            }
+        }
+    }
+}
+
+fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
+    let m = p.start();
+    let label = p.start();
+    let mut last_is_pattern = false;
+    if p.at(DEFAULT_KW) {
+        p.bump(DEFAULT_KW);
+    } else {
+        p.bump(CASE_KW);
+        let mut allow_default = false;
+        loop {
+            let (is_pattern, is_null) = case_label(p, allow_default);
+            last_is_pattern = is_pattern;
+            if !p.at(COMMA) {
+                break;
+            }
+            p.bump(COMMA);
+            allow_default = is_null;
+        }
+    }
+    if p.at_ckw(WHEN_KW) {
+        let g = p.start();
+        let when_range = p.current_range();
+        p.bump_remap(WHEN_KW);
+        exprs::expr(p, Ctx { no_lambda: true });
+        g.complete(p, GUARD);
+        if !last_is_pattern {
+            p.push_error(when_range, messages::GUARD_NOT_ALLOWED, vec![]);
+        }
+    }
+    label.complete(p, SWITCH_LABEL);
+    if p.at(ARROW) {
+        p.bump(ARROW);
+        if is_expr {
+            if p.at(THROW_KW) || p.at(L_BRACE) {
+                statement(p);
+            } else {
+                let e = p.start();
+                exprs::expr(p, Ctx::default());
+                p.expect(SEMICOLON);
+                e.complete(p, EXPR_STMT);
+            }
+        } else {
+            let start = p.current_range();
+            let kind = block_statement(p);
+            match kind {
+                None => p.error_here(messages::ILLEGAL_START_OF_STMT),
+                Some(EXPR_STMT | BLOCK | THROW_STMT) => {}
+                Some(_) => p.push_error(start, messages::SWITCH_CASE_UNEXPECTED_STATEMENT, vec![]),
+            }
+        }
+        m.complete(p, SWITCH_RULE);
+    } else {
+        if !p.eat(COLON) {
+            p.error_expected(&[COLON, ARROW]);
+        }
+        block_statements(p);
+        m.complete(p, SWITCH_GROUP);
+    }
+}
+
+fn case_label(p: &mut Parser<'_>, allow_default: bool) -> (bool, bool) {
+    if p.at(DEFAULT_KW) {
+        if !allow_default {
+            p.error_here(messages::DEFAULT_LABEL_NOT_ALLOWED);
+        }
+        let m = p.start();
+        p.bump(DEFAULT_KW);
+        m.complete(p, DEFAULT_LABEL);
+        return (false, false);
+    }
+    let m = p.start();
+    let pm = p.start();
+    let has_mods = modifiers(p).is_some();
+    let is_pattern =
+        has_mods || super::types::analyze_pattern(p, 0) == super::types::PatternResult::Pattern;
+    if is_pattern {
+        exprs::pattern_rest(p, pm);
+        m.complete(p, CASE_PATTERN);
+        return (true, false);
+    }
+    pm.abandon(p);
+    let is_null = p.at(NULL_KW) && matches!(p.nth(1), COMMA | ARROW | COLON)
+        || (p.at(NULL_KW) && p.nth_at_ckw(1, WHEN_KW));
+    exprs::expr(p, Ctx { no_lambda: true });
+    m.complete(p, CASE_CONSTANT);
+    (false, is_null)
+}

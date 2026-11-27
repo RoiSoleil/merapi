@@ -1,0 +1,1587 @@
+use std::borrow::Cow;
+
+use crate::SyntaxKind::{self, *};
+use crate::literals;
+use crate::{SyntaxNode, SyntaxNodeChildren, SyntaxToken};
+
+pub trait AstNode: Sized {
+    fn can_cast(kind: SyntaxKind) -> bool;
+    fn cast(node: SyntaxNode) -> Option<Self>;
+    fn syntax(&self) -> &SyntaxNode;
+}
+
+pub struct AstChildren<N> {
+    inner: SyntaxNodeChildren,
+    _marker: std::marker::PhantomData<N>,
+}
+
+impl<N: AstNode> Iterator for AstChildren<N> {
+    type Item = N;
+
+    fn next(&mut self) -> Option<N> {
+        self.inner.by_ref().find_map(N::cast)
+    }
+}
+
+fn child<N: AstNode>(node: &SyntaxNode) -> Option<N> {
+    node.children().find_map(N::cast)
+}
+
+fn children<N: AstNode>(node: &SyntaxNode) -> AstChildren<N> {
+    AstChildren {
+        inner: node.children(),
+        _marker: std::marker::PhantomData,
+    }
+}
+
+fn token(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToken> {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| t.kind() == kind)
+}
+
+fn first_token_of(node: &SyntaxNode, pred: impl Fn(SyntaxKind) -> bool) -> Option<SyntaxToken> {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| pred(t.kind()))
+}
+
+fn name_token(node: &SyntaxNode) -> Option<SyntaxToken> {
+    first_token_of(node, |k| matches!(k, IDENT | UNDERSCORE))
+}
+
+pub fn token_name(token: &SyntaxToken) -> Cow<'_, str> {
+    literals::identifier_text(token.text())
+}
+
+macro_rules! ast_node {
+    ($name:ident, $kind:ident) => {
+        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+        pub struct $name {
+            syntax: SyntaxNode,
+        }
+
+        impl AstNode for $name {
+            fn can_cast(kind: SyntaxKind) -> bool {
+                kind == $kind
+            }
+
+            fn cast(node: SyntaxNode) -> Option<Self> {
+                if Self::can_cast(node.kind()) {
+                    Some($name { syntax: node })
+                } else {
+                    None
+                }
+            }
+
+            fn syntax(&self) -> &SyntaxNode {
+                &self.syntax
+            }
+        }
+    };
+}
+
+macro_rules! ast_enum {
+    ($name:ident { $($variant:ident),* $(,)? }) => {
+        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+        pub enum $name {
+            $($variant($variant),)*
+        }
+
+        impl AstNode for $name {
+            fn can_cast(kind: SyntaxKind) -> bool {
+                $($variant::can_cast(kind))||*
+            }
+
+            fn cast(node: SyntaxNode) -> Option<Self> {
+                let kind = node.kind();
+                $(if $variant::can_cast(kind) {
+                    return $variant::cast(node).map($name::$variant);
+                })*
+                None
+            }
+
+            fn syntax(&self) -> &SyntaxNode {
+                match self {
+                    $($name::$variant(n) => n.syntax(),)*
+                }
+            }
+        }
+    };
+}
+
+ast_node!(CompilationUnit, COMPILATION_UNIT);
+ast_node!(PackageDecl, PACKAGE_DECL);
+ast_node!(ImportDecl, IMPORT_DECL);
+ast_node!(ModuleDecl, MODULE_DECL);
+ast_node!(ModuleBody, MODULE_BODY);
+ast_node!(RequiresDirective, REQUIRES_DIRECTIVE);
+ast_node!(ExportsDirective, EXPORTS_DIRECTIVE);
+ast_node!(OpensDirective, OPENS_DIRECTIVE);
+ast_node!(UsesDirective, USES_DIRECTIVE);
+ast_node!(ProvidesDirective, PROVIDES_DIRECTIVE);
+ast_node!(Name, NAME);
+ast_node!(Modifiers, MODIFIERS);
+ast_node!(Annotation, ANNOTATION);
+ast_node!(AnnotationArgs, ANNOTATION_ARGS);
+ast_node!(AnnotationPair, ANNOTATION_PAIR);
+ast_node!(ElementValueArray, ELEMENT_VALUE_ARRAY);
+ast_node!(ClassDecl, CLASS_DECL);
+ast_node!(InterfaceDecl, INTERFACE_DECL);
+ast_node!(EnumDecl, ENUM_DECL);
+ast_node!(RecordDecl, RECORD_DECL);
+ast_node!(AnnotationTypeDecl, ANNOTATION_TYPE_DECL);
+ast_node!(TypeParameters, TYPE_PARAMETERS);
+ast_node!(TypeParameter, TYPE_PARAMETER);
+ast_node!(TypeBound, TYPE_BOUND);
+ast_node!(ExtendsClause, EXTENDS_CLAUSE);
+ast_node!(ImplementsClause, IMPLEMENTS_CLAUSE);
+ast_node!(PermitsClause, PERMITS_CLAUSE);
+ast_node!(ClassBody, CLASS_BODY);
+ast_node!(EnumBody, ENUM_BODY);
+ast_node!(EnumConstant, ENUM_CONSTANT);
+ast_node!(RecordHeader, RECORD_HEADER);
+ast_node!(RecordComponent, RECORD_COMPONENT);
+ast_node!(FieldDecl, FIELD_DECL);
+ast_node!(VariableDeclarator, VARIABLE_DECLARATOR);
+ast_node!(Dims, DIMS);
+ast_node!(MethodDecl, METHOD_DECL);
+ast_node!(ConstructorDecl, CONSTRUCTOR_DECL);
+ast_node!(CompactConstructorDecl, COMPACT_CONSTRUCTOR_DECL);
+ast_node!(Initializer, INITIALIZER);
+ast_node!(EmptyDecl, EMPTY_DECL);
+ast_node!(ParameterList, PARAMETER_LIST);
+ast_node!(Parameter, PARAMETER);
+ast_node!(ReceiverParameter, RECEIVER_PARAMETER);
+ast_node!(ThrowsClause, THROWS_CLAUSE);
+ast_node!(DefaultValue, DEFAULT_VALUE);
+ast_node!(PrimitiveType, PRIMITIVE_TYPE);
+ast_node!(VoidType, VOID_TYPE);
+ast_node!(ClassType, CLASS_TYPE);
+ast_node!(ArrayType, ARRAY_TYPE);
+ast_node!(TypeArguments, TYPE_ARGUMENTS);
+ast_node!(WildcardType, WILDCARD_TYPE);
+ast_node!(IntersectionType, INTERSECTION_TYPE);
+ast_node!(UnionType, UNION_TYPE);
+ast_node!(Block, BLOCK);
+ast_node!(LocalVarDecl, LOCAL_VAR_DECL);
+ast_node!(ExprStmt, EXPR_STMT);
+ast_node!(IfStmt, IF_STMT);
+ast_node!(WhileStmt, WHILE_STMT);
+ast_node!(DoStmt, DO_STMT);
+ast_node!(ForStmt, FOR_STMT);
+ast_node!(ForInit, FOR_INIT);
+ast_node!(ForUpdate, FOR_UPDATE);
+ast_node!(ForeachStmt, FOREACH_STMT);
+ast_node!(TryStmt, TRY_STMT);
+ast_node!(ResourceSpec, RESOURCE_SPEC);
+ast_node!(Resource, RESOURCE);
+ast_node!(CatchClause, CATCH_CLAUSE);
+ast_node!(CatchParameter, CATCH_PARAMETER);
+ast_node!(FinallyClause, FINALLY_CLAUSE);
+ast_node!(SwitchStmt, SWITCH_STMT);
+ast_node!(SwitchBlock, SWITCH_BLOCK);
+ast_node!(SwitchGroup, SWITCH_GROUP);
+ast_node!(SwitchRule, SWITCH_RULE);
+ast_node!(SwitchLabel, SWITCH_LABEL);
+ast_node!(DefaultLabel, DEFAULT_LABEL);
+ast_node!(CaseConstant, CASE_CONSTANT);
+ast_node!(CasePattern, CASE_PATTERN);
+ast_node!(Guard, GUARD);
+ast_node!(SynchronizedStmt, SYNCHRONIZED_STMT);
+ast_node!(ReturnStmt, RETURN_STMT);
+ast_node!(ThrowStmt, THROW_STMT);
+ast_node!(BreakStmt, BREAK_STMT);
+ast_node!(ContinueStmt, CONTINUE_STMT);
+ast_node!(YieldStmt, YIELD_STMT);
+ast_node!(AssertStmt, ASSERT_STMT);
+ast_node!(EmptyStmt, EMPTY_STMT);
+ast_node!(LabeledStmt, LABELED_STMT);
+ast_node!(Literal, LITERAL);
+ast_node!(NameExpr, NAME_EXPR);
+ast_node!(FieldAccess, FIELD_ACCESS);
+ast_node!(ThisExpr, THIS_EXPR);
+ast_node!(SuperExpr, SUPER_EXPR);
+ast_node!(MethodCall, METHOD_CALL);
+ast_node!(ArgList, ARG_LIST);
+ast_node!(NewExpr, NEW_EXPR);
+ast_node!(ArrayCreationExpr, ARRAY_CREATION_EXPR);
+ast_node!(DimExpr, DIM_EXPR);
+ast_node!(ArrayInitializer, ARRAY_INITIALIZER);
+ast_node!(ArrayAccess, ARRAY_ACCESS);
+ast_node!(CastExpr, CAST_EXPR);
+ast_node!(ParenExpr, PAREN_EXPR);
+ast_node!(LambdaExpr, LAMBDA_EXPR);
+ast_node!(LambdaParameters, LAMBDA_PARAMETERS);
+ast_node!(MethodRef, METHOD_REF);
+ast_node!(ClassLiteral, CLASS_LITERAL);
+ast_node!(PrefixExpr, PREFIX_EXPR);
+ast_node!(PostfixExpr, POSTFIX_EXPR);
+ast_node!(BinaryExpr, BINARY_EXPR);
+ast_node!(InstanceofExpr, INSTANCEOF_EXPR);
+ast_node!(ConditionalExpr, CONDITIONAL_EXPR);
+ast_node!(AssignExpr, ASSIGN_EXPR);
+ast_node!(SwitchExpr, SWITCH_EXPR);
+ast_node!(TypePattern, TYPE_PATTERN);
+ast_node!(RecordPattern, RECORD_PATTERN);
+ast_node!(PatternList, PATTERN_LIST);
+ast_node!(MatchAllPattern, MATCH_ALL_PATTERN);
+ast_node!(ErrorNode, ERROR);
+
+ast_enum!(TypeDecl {
+    ClassDecl,
+    InterfaceDecl,
+    EnumDecl,
+    RecordDecl,
+    AnnotationTypeDecl,
+});
+
+ast_enum!(Member {
+    ClassDecl,
+    InterfaceDecl,
+    EnumDecl,
+    RecordDecl,
+    AnnotationTypeDecl,
+    FieldDecl,
+    MethodDecl,
+    ConstructorDecl,
+    CompactConstructorDecl,
+    Initializer,
+    EmptyDecl,
+});
+
+ast_enum!(Type {
+    PrimitiveType,
+    VoidType,
+    ClassType,
+    ArrayType,
+    WildcardType,
+    IntersectionType,
+    UnionType,
+});
+
+ast_enum!(Stmt {
+    Block,
+    LocalVarDecl,
+    ClassDecl,
+    InterfaceDecl,
+    EnumDecl,
+    RecordDecl,
+    AnnotationTypeDecl,
+    ExprStmt,
+    IfStmt,
+    WhileStmt,
+    DoStmt,
+    ForStmt,
+    ForeachStmt,
+    TryStmt,
+    SwitchStmt,
+    SynchronizedStmt,
+    ReturnStmt,
+    ThrowStmt,
+    BreakStmt,
+    ContinueStmt,
+    YieldStmt,
+    AssertStmt,
+    EmptyStmt,
+    LabeledStmt,
+});
+
+ast_enum!(Expr {
+    Literal,
+    NameExpr,
+    FieldAccess,
+    ThisExpr,
+    SuperExpr,
+    MethodCall,
+    NewExpr,
+    ArrayCreationExpr,
+    ArrayInitializer,
+    ArrayAccess,
+    CastExpr,
+    ParenExpr,
+    LambdaExpr,
+    MethodRef,
+    ClassLiteral,
+    PrefixExpr,
+    PostfixExpr,
+    BinaryExpr,
+    InstanceofExpr,
+    ConditionalExpr,
+    AssignExpr,
+    SwitchExpr,
+    ClassType,
+    ArrayType,
+    PrimitiveType,
+    VoidType,
+});
+
+ast_enum!(Pattern {
+    TypePattern,
+    RecordPattern,
+    MatchAllPattern,
+});
+
+ast_enum!(SwitchCase {
+    SwitchGroup,
+    SwitchRule,
+});
+
+ast_enum!(CaseLabel {
+    CaseConstant,
+    CasePattern,
+    DefaultLabel,
+});
+
+ast_enum!(ModuleDirective {
+    RequiresDirective,
+    ExportsDirective,
+    OpensDirective,
+    UsesDirective,
+    ProvidesDirective,
+});
+
+impl CompilationUnit {
+    pub fn cast_root(node: SyntaxNode) -> CompilationUnit {
+        CompilationUnit { syntax: node }
+    }
+
+    pub fn package(&self) -> Option<PackageDecl> {
+        child(&self.syntax)
+    }
+
+    pub fn imports(&self) -> AstChildren<ImportDecl> {
+        children(&self.syntax)
+    }
+
+    pub fn module(&self) -> Option<ModuleDecl> {
+        child(&self.syntax)
+    }
+
+    pub fn type_decls(&self) -> AstChildren<TypeDecl> {
+        children(&self.syntax)
+    }
+
+    pub fn members(&self) -> AstChildren<Member> {
+        children(&self.syntax)
+    }
+
+    pub fn is_implicitly_declared_class(&self) -> bool {
+        self.members().any(|m| {
+            matches!(
+                m,
+                Member::FieldDecl(_) | Member::MethodDecl(_) | Member::ConstructorDecl(_)
+            )
+        })
+    }
+}
+
+impl PackageDecl {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn name(&self) -> Option<Name> {
+        child(&self.syntax)
+    }
+}
+
+impl ImportDecl {
+    pub fn is_static(&self) -> bool {
+        token(&self.syntax, STATIC_KW).is_some()
+    }
+
+    pub fn is_module(&self) -> bool {
+        token(&self.syntax, MODULE_KW).is_some()
+    }
+
+    pub fn is_on_demand(&self) -> bool {
+        token(&self.syntax, STAR).is_some()
+    }
+
+    pub fn name(&self) -> Option<Name> {
+        child(&self.syntax)
+    }
+}
+
+impl ModuleDecl {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn is_open(&self) -> bool {
+        token(&self.syntax, OPEN_KW).is_some()
+    }
+
+    pub fn name(&self) -> Option<Name> {
+        child(&self.syntax)
+    }
+
+    pub fn directives(&self) -> Vec<ModuleDirective> {
+        child::<ModuleBody>(&self.syntax)
+            .map(|b| children(&b.syntax).collect())
+            .unwrap_or_default()
+    }
+}
+
+impl RequiresDirective {
+    pub fn is_transitive(&self) -> bool {
+        token(&self.syntax, TRANSITIVE_KW).is_some()
+    }
+
+    pub fn is_static(&self) -> bool {
+        token(&self.syntax, STATIC_KW).is_some()
+    }
+
+    pub fn name(&self) -> Option<Name> {
+        child(&self.syntax)
+    }
+}
+
+impl ExportsDirective {
+    pub fn names(&self) -> AstChildren<Name> {
+        children(&self.syntax)
+    }
+}
+
+impl OpensDirective {
+    pub fn names(&self) -> AstChildren<Name> {
+        children(&self.syntax)
+    }
+}
+
+impl UsesDirective {
+    pub fn name(&self) -> Option<Name> {
+        child(&self.syntax)
+    }
+}
+
+impl ProvidesDirective {
+    pub fn names(&self) -> AstChildren<Name> {
+        children(&self.syntax)
+    }
+}
+
+impl Name {
+    pub fn segments(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| matches!(t.kind(), IDENT | UNDERSCORE))
+    }
+
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for (i, seg) in self.segments().enumerate() {
+            if i > 0 {
+                out.push('.');
+            }
+            out.push_str(&token_name(&seg));
+        }
+        out
+    }
+}
+
+impl Modifiers {
+    pub fn annotations(&self) -> AstChildren<Annotation> {
+        children(&self.syntax)
+    }
+
+    pub fn keywords(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind().is_reserved_keyword() || t.kind().is_contextual_keyword())
+    }
+
+    pub fn has(&self, kind: SyntaxKind) -> bool {
+        self.keywords().any(|t| t.kind() == kind)
+    }
+}
+
+impl Annotation {
+    pub fn name(&self) -> Option<Name> {
+        child(&self.syntax)
+    }
+
+    pub fn args(&self) -> Option<AnnotationArgs> {
+        child(&self.syntax)
+    }
+}
+
+impl AnnotationPair {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+}
+
+macro_rules! type_decl_common {
+    ($name:ident) => {
+        impl $name {
+            pub fn modifiers(&self) -> Option<Modifiers> {
+                child(&self.syntax)
+            }
+
+            pub fn name(&self) -> Option<SyntaxToken> {
+                name_token(&self.syntax)
+            }
+
+            pub fn type_parameters(&self) -> Option<TypeParameters> {
+                child(&self.syntax)
+            }
+
+            pub fn extends_clause(&self) -> Option<ExtendsClause> {
+                child(&self.syntax)
+            }
+
+            pub fn implements_clause(&self) -> Option<ImplementsClause> {
+                child(&self.syntax)
+            }
+
+            pub fn permits_clause(&self) -> Option<PermitsClause> {
+                child(&self.syntax)
+            }
+
+            pub fn doc_comment(&self) -> Option<SyntaxToken> {
+                doc_comment(&self.syntax)
+            }
+        }
+    };
+}
+
+type_decl_common!(ClassDecl);
+type_decl_common!(InterfaceDecl);
+type_decl_common!(EnumDecl);
+type_decl_common!(RecordDecl);
+type_decl_common!(AnnotationTypeDecl);
+
+fn doc_comment(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let mut last = None;
+    for element in node.children_with_tokens() {
+        match element {
+            rowan::NodeOrToken::Token(t) if t.kind().is_trivia() => {
+                if t.kind().is_doc_comment() {
+                    last = Some(t);
+                }
+            }
+            _ => break,
+        }
+    }
+    last
+}
+
+impl ClassDecl {
+    pub fn body(&self) -> Option<ClassBody> {
+        child(&self.syntax)
+    }
+}
+
+impl InterfaceDecl {
+    pub fn body(&self) -> Option<ClassBody> {
+        child(&self.syntax)
+    }
+}
+
+impl AnnotationTypeDecl {
+    pub fn body(&self) -> Option<ClassBody> {
+        child(&self.syntax)
+    }
+}
+
+impl RecordDecl {
+    pub fn header(&self) -> Option<RecordHeader> {
+        child(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<ClassBody> {
+        child(&self.syntax)
+    }
+}
+
+impl EnumDecl {
+    pub fn body(&self) -> Option<EnumBody> {
+        child(&self.syntax)
+    }
+}
+
+impl ClassBody {
+    pub fn members(&self) -> AstChildren<Member> {
+        children(&self.syntax)
+    }
+}
+
+impl EnumBody {
+    pub fn constants(&self) -> AstChildren<EnumConstant> {
+        children(&self.syntax)
+    }
+
+    pub fn members(&self) -> AstChildren<Member> {
+        children(&self.syntax)
+    }
+}
+
+impl EnumConstant {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+
+    pub fn args(&self) -> Option<ArgList> {
+        child(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<ClassBody> {
+        child(&self.syntax)
+    }
+}
+
+impl RecordHeader {
+    pub fn components(&self) -> AstChildren<RecordComponent> {
+        children(&self.syntax)
+    }
+}
+
+impl RecordComponent {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn ty(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn is_varargs(&self) -> bool {
+        token(&self.syntax, ELLIPSIS).is_some()
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+}
+
+impl TypeParameters {
+    pub fn params(&self) -> AstChildren<TypeParameter> {
+        children(&self.syntax)
+    }
+}
+
+impl TypeParameter {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+
+    pub fn annotations(&self) -> AstChildren<Annotation> {
+        children(&self.syntax)
+    }
+
+    pub fn bounds(&self) -> Vec<Type> {
+        child::<TypeBound>(&self.syntax)
+            .map(|b| children(&b.syntax).collect())
+            .unwrap_or_default()
+    }
+}
+
+impl ExtendsClause {
+    pub fn types(&self) -> AstChildren<Type> {
+        children(&self.syntax)
+    }
+}
+
+impl ImplementsClause {
+    pub fn types(&self) -> AstChildren<Type> {
+        children(&self.syntax)
+    }
+}
+
+impl PermitsClause {
+    pub fn types(&self) -> AstChildren<Type> {
+        children(&self.syntax)
+    }
+}
+
+impl FieldDecl {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn ty(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn declarators(&self) -> AstChildren<VariableDeclarator> {
+        children(&self.syntax)
+    }
+
+    pub fn doc_comment(&self) -> Option<SyntaxToken> {
+        doc_comment(&self.syntax)
+    }
+}
+
+impl LocalVarDecl {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn ty(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn declarators(&self) -> AstChildren<VariableDeclarator> {
+        children(&self.syntax)
+    }
+}
+
+impl VariableDeclarator {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+
+    pub fn dims(&self) -> usize {
+        child::<Dims>(&self.syntax).map_or(0, |d| d.count())
+    }
+
+    pub fn initializer(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl Dims {
+    pub fn count(&self) -> usize {
+        self.syntax
+            .children_with_tokens()
+            .filter(|e| e.kind() == L_BRACK)
+            .count()
+    }
+}
+
+macro_rules! callable_common {
+    ($name:ident) => {
+        impl $name {
+            pub fn modifiers(&self) -> Option<Modifiers> {
+                child(&self.syntax)
+            }
+
+            pub fn type_parameters(&self) -> Option<TypeParameters> {
+                child(&self.syntax)
+            }
+
+            pub fn name(&self) -> Option<SyntaxToken> {
+                name_token(&self.syntax)
+            }
+
+            pub fn parameters(&self) -> Option<ParameterList> {
+                child(&self.syntax)
+            }
+
+            pub fn throws_clause(&self) -> Option<ThrowsClause> {
+                child(&self.syntax)
+            }
+
+            pub fn body(&self) -> Option<Block> {
+                child(&self.syntax)
+            }
+
+            pub fn doc_comment(&self) -> Option<SyntaxToken> {
+                doc_comment(&self.syntax)
+            }
+        }
+    };
+}
+
+callable_common!(MethodDecl);
+callable_common!(ConstructorDecl);
+callable_common!(CompactConstructorDecl);
+
+impl MethodDecl {
+    pub fn return_type(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn default_value(&self) -> Option<DefaultValue> {
+        child(&self.syntax)
+    }
+
+    pub fn extra_dims(&self) -> usize {
+        child::<Dims>(&self.syntax).map_or(0, |d| d.count())
+    }
+}
+
+impl Initializer {
+    pub fn is_static(&self) -> bool {
+        child::<Modifiers>(&self.syntax).is_some_and(|m| m.has(STATIC_KW))
+    }
+
+    pub fn body(&self) -> Option<Block> {
+        child(&self.syntax)
+    }
+}
+
+impl ParameterList {
+    pub fn receiver(&self) -> Option<ReceiverParameter> {
+        child(&self.syntax)
+    }
+
+    pub fn params(&self) -> AstChildren<Parameter> {
+        children(&self.syntax)
+    }
+}
+
+impl Parameter {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn ty(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn is_varargs(&self) -> bool {
+        token(&self.syntax, ELLIPSIS).is_some()
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+
+    pub fn dims(&self) -> usize {
+        child::<Dims>(&self.syntax).map_or(0, |d| d.count())
+    }
+}
+
+impl ThrowsClause {
+    pub fn types(&self) -> AstChildren<Type> {
+        children(&self.syntax)
+    }
+}
+
+impl PrimitiveType {
+    pub fn kind(&self) -> Option<SyntaxKind> {
+        first_token_of(&self.syntax, SyntaxKind::is_primitive_type).map(|t| t.kind())
+    }
+}
+
+impl ClassType {
+    pub fn qualifier(&self) -> Option<ClassType> {
+        child(&self.syntax)
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+
+    pub fn type_arguments(&self) -> Option<TypeArguments> {
+        child(&self.syntax)
+    }
+
+    pub fn annotations(&self) -> AstChildren<Annotation> {
+        children(&self.syntax)
+    }
+
+    pub fn qualified_name(&self) -> String {
+        let mut out = String::new();
+        if let Some(q) = self.qualifier() {
+            out.push_str(&q.qualified_name());
+            out.push('.');
+        } else if let Some(n) = child::<NameExpr>(&self.syntax) {
+            if let Some(t) = n.name() {
+                out.push_str(&token_name(&t));
+            }
+            return out;
+        }
+        if let Some(t) = self.name() {
+            out.push_str(&token_name(&t));
+        }
+        out
+    }
+}
+
+impl ArrayType {
+    pub fn element(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+}
+
+impl TypeArguments {
+    pub fn args(&self) -> AstChildren<Type> {
+        children(&self.syntax)
+    }
+
+    pub fn is_diamond(&self) -> bool {
+        self.syntax.children().next().is_none()
+    }
+}
+
+impl WildcardType {
+    pub fn bound_kind(&self) -> Option<SyntaxKind> {
+        first_token_of(&self.syntax, |k| matches!(k, EXTENDS_KW | SUPER_KW)).map(|t| t.kind())
+    }
+
+    pub fn bound(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+}
+
+impl IntersectionType {
+    pub fn types(&self) -> AstChildren<Type> {
+        children(&self.syntax)
+    }
+}
+
+impl UnionType {
+    pub fn types(&self) -> AstChildren<Type> {
+        children(&self.syntax)
+    }
+}
+
+impl Block {
+    pub fn statements(&self) -> AstChildren<Stmt> {
+        children(&self.syntax)
+    }
+}
+
+impl ExprStmt {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+fn stmts(node: &SyntaxNode) -> AstChildren<Stmt> {
+    children(node)
+}
+
+impl IfStmt {
+    pub fn condition(&self) -> Option<Expr> {
+        child::<ParenExpr>(&self.syntax).and_then(|p| p.expr())
+    }
+
+    pub fn then_branch(&self) -> Option<Stmt> {
+        stmts(&self.syntax).next()
+    }
+
+    pub fn else_branch(&self) -> Option<Stmt> {
+        stmts(&self.syntax).nth(1)
+    }
+}
+
+impl WhileStmt {
+    pub fn condition(&self) -> Option<Expr> {
+        child::<ParenExpr>(&self.syntax).and_then(|p| p.expr())
+    }
+
+    pub fn body(&self) -> Option<Stmt> {
+        stmts(&self.syntax).next()
+    }
+}
+
+impl DoStmt {
+    pub fn body(&self) -> Option<Stmt> {
+        stmts(&self.syntax).next()
+    }
+
+    pub fn condition(&self) -> Option<Expr> {
+        child::<ParenExpr>(&self.syntax).and_then(|p| p.expr())
+    }
+}
+
+impl ForStmt {
+    pub fn init(&self) -> Option<ForInit> {
+        child(&self.syntax)
+    }
+
+    pub fn condition(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+
+    pub fn update(&self) -> Option<ForUpdate> {
+        child(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<Stmt> {
+        stmts(&self.syntax).next()
+    }
+}
+
+impl ForInit {
+    pub fn local_var_decl(&self) -> Option<LocalVarDecl> {
+        child(&self.syntax)
+    }
+
+    pub fn expressions(&self) -> AstChildren<ExprStmt> {
+        children(&self.syntax)
+    }
+}
+
+impl ForUpdate {
+    pub fn expressions(&self) -> AstChildren<ExprStmt> {
+        children(&self.syntax)
+    }
+}
+
+impl ForeachStmt {
+    pub fn variable(&self) -> Option<LocalVarDecl> {
+        child(&self.syntax)
+    }
+
+    pub fn iterable(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<Stmt> {
+        stmts(&self.syntax).find(|s| !matches!(s, Stmt::LocalVarDecl(_)))
+    }
+}
+
+impl TryStmt {
+    pub fn resources(&self) -> Option<ResourceSpec> {
+        child(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<Block> {
+        child(&self.syntax)
+    }
+
+    pub fn catches(&self) -> AstChildren<CatchClause> {
+        children(&self.syntax)
+    }
+
+    pub fn finally(&self) -> Option<FinallyClause> {
+        child(&self.syntax)
+    }
+}
+
+impl ResourceSpec {
+    pub fn resources(&self) -> AstChildren<Resource> {
+        children(&self.syntax)
+    }
+}
+
+impl CatchClause {
+    pub fn parameter(&self) -> Option<CatchParameter> {
+        child(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<Block> {
+        child(&self.syntax)
+    }
+}
+
+impl CatchParameter {
+    pub fn types(&self) -> Vec<Type> {
+        match child::<Type>(&self.syntax) {
+            Some(Type::UnionType(u)) => u.types().collect(),
+            Some(t) => vec![t],
+            None => Vec::new(),
+        }
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+}
+
+impl FinallyClause {
+    pub fn body(&self) -> Option<Block> {
+        child(&self.syntax)
+    }
+}
+
+impl SwitchStmt {
+    pub fn selector(&self) -> Option<Expr> {
+        child::<ParenExpr>(&self.syntax).and_then(|p| p.expr())
+    }
+
+    pub fn block(&self) -> Option<SwitchBlock> {
+        child(&self.syntax)
+    }
+}
+
+impl SwitchExpr {
+    pub fn selector(&self) -> Option<Expr> {
+        child::<ParenExpr>(&self.syntax).and_then(|p| p.expr())
+    }
+
+    pub fn block(&self) -> Option<SwitchBlock> {
+        child(&self.syntax)
+    }
+}
+
+impl SwitchBlock {
+    pub fn cases(&self) -> AstChildren<SwitchCase> {
+        children(&self.syntax)
+    }
+}
+
+impl SwitchGroup {
+    pub fn label(&self) -> Option<SwitchLabel> {
+        child(&self.syntax)
+    }
+
+    pub fn statements(&self) -> AstChildren<Stmt> {
+        children(&self.syntax)
+    }
+}
+
+impl SwitchRule {
+    pub fn label(&self) -> Option<SwitchLabel> {
+        child(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<Stmt> {
+        child(&self.syntax)
+    }
+}
+
+impl SwitchLabel {
+    pub fn is_default(&self) -> bool {
+        token(&self.syntax, DEFAULT_KW).is_some()
+    }
+
+    pub fn labels(&self) -> AstChildren<CaseLabel> {
+        children(&self.syntax)
+    }
+
+    pub fn guard(&self) -> Option<Guard> {
+        child(&self.syntax)
+    }
+}
+
+impl CaseConstant {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl CasePattern {
+    pub fn pattern(&self) -> Option<Pattern> {
+        child(&self.syntax)
+    }
+}
+
+impl Guard {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl ReturnStmt {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl ThrowStmt {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl YieldStmt {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl BreakStmt {
+    pub fn label(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+}
+
+impl ContinueStmt {
+    pub fn label(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+}
+
+impl LabeledStmt {
+    pub fn label(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<Stmt> {
+        child(&self.syntax)
+    }
+}
+
+impl SynchronizedStmt {
+    pub fn lock(&self) -> Option<Expr> {
+        child::<ParenExpr>(&self.syntax).and_then(|p| p.expr())
+    }
+
+    pub fn body(&self) -> Option<Block> {
+        child(&self.syntax)
+    }
+}
+
+impl AssertStmt {
+    pub fn condition(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).next()
+    }
+
+    pub fn detail(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).nth(1)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LiteralValue {
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    Char(u16),
+    String(Vec<u16>),
+    Boolean(bool),
+    Null,
+    Invalid,
+}
+
+impl Literal {
+    pub fn token(&self) -> Option<SyntaxToken> {
+        self.syntax.first_token()
+    }
+
+    pub fn kind(&self) -> Option<SyntaxKind> {
+        self.token().map(|t| t.kind())
+    }
+
+    pub fn is_negated(&self) -> bool {
+        self.syntax
+            .parent()
+            .is_some_and(|p| p.kind() == PREFIX_EXPR && token(&p, MINUS).is_some())
+    }
+
+    pub fn value(&self) -> LiteralValue {
+        let Some(tok) = self.token() else {
+            return LiteralValue::Invalid;
+        };
+        let text = tok.text();
+        let negated = self.is_negated();
+        match tok.kind() {
+            INT_LITERAL => literals::int_literal_value(text, negated)
+                .map_or(LiteralValue::Invalid, LiteralValue::Int),
+            LONG_LITERAL => literals::long_literal_value(text, negated)
+                .map_or(LiteralValue::Invalid, LiteralValue::Long),
+            FLOAT_LITERAL => literals::float_literal_value(text)
+                .map_or(LiteralValue::Invalid, LiteralValue::Float),
+            DOUBLE_LITERAL => literals::double_literal_value(text)
+                .map_or(LiteralValue::Invalid, LiteralValue::Double),
+            CHAR_LITERAL => {
+                literals::char_literal_value(text).map_or(LiteralValue::Invalid, LiteralValue::Char)
+            }
+            STRING_LITERAL => LiteralValue::String(literals::string_literal_value(text)),
+            TEXT_BLOCK => LiteralValue::String(literals::text_block_value(text)),
+            TRUE_KW => LiteralValue::Boolean(true),
+            FALSE_KW => LiteralValue::Boolean(false),
+            NULL_KW => LiteralValue::Null,
+            _ => LiteralValue::Invalid,
+        }
+    }
+}
+
+impl NameExpr {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+}
+
+impl FieldAccess {
+    pub fn receiver(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+}
+
+impl ThisExpr {
+    pub fn qualifier(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl SuperExpr {
+    pub fn qualifier(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl MethodCall {
+    pub fn receiver(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+
+    pub fn type_arguments(&self) -> Option<TypeArguments> {
+        child(&self.syntax)
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        first_token_of(&self.syntax, |k| {
+            matches!(k, IDENT | UNDERSCORE | THIS_KW | SUPER_KW)
+        })
+    }
+
+    pub fn args(&self) -> Option<ArgList> {
+        child(&self.syntax)
+    }
+
+    pub fn is_constructor_invocation(&self) -> bool {
+        self.name()
+            .is_some_and(|t| matches!(t.kind(), THIS_KW | SUPER_KW))
+    }
+}
+
+impl ArgList {
+    pub fn args(&self) -> AstChildren<Expr> {
+        children(&self.syntax)
+    }
+}
+
+impl NewExpr {
+    pub fn outer(&self) -> Option<Expr> {
+        for element in self.syntax.children_with_tokens() {
+            match element {
+                rowan::NodeOrToken::Token(t) if t.kind() == NEW_KW => return None,
+                rowan::NodeOrToken::Node(n) => return Expr::cast(n),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    pub fn ty(&self) -> Option<ClassType> {
+        children::<ClassType>(&self.syntax).last()
+    }
+
+    pub fn args(&self) -> Option<ArgList> {
+        child(&self.syntax)
+    }
+
+    pub fn body(&self) -> Option<ClassBody> {
+        child(&self.syntax)
+    }
+}
+
+impl ArrayCreationExpr {
+    pub fn element_type(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn dim_exprs(&self) -> AstChildren<DimExpr> {
+        children(&self.syntax)
+    }
+
+    pub fn extra_dims(&self) -> usize {
+        child::<Dims>(&self.syntax).map_or(0, |d| d.count())
+    }
+
+    pub fn initializer(&self) -> Option<ArrayInitializer> {
+        child(&self.syntax)
+    }
+}
+
+impl DimExpr {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl ArrayInitializer {
+    pub fn elements(&self) -> AstChildren<Expr> {
+        children(&self.syntax)
+    }
+}
+
+impl ArrayAccess {
+    pub fn array(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).next()
+    }
+
+    pub fn index(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).nth(1)
+    }
+}
+
+impl CastExpr {
+    pub fn ty(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn expr(&self) -> Option<Expr> {
+        self.syntax.children().skip(1).find_map(Expr::cast)
+    }
+}
+
+impl ParenExpr {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl LambdaExpr {
+    pub fn parameters(&self) -> Vec<Parameter> {
+        self.syntax
+            .children()
+            .find(|n| matches!(n.kind(), LAMBDA_PARAMETERS | PARAMETER_LIST))
+            .map(|n| children(&n).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn has_explicit_types(&self) -> bool {
+        child::<ParameterList>(&self.syntax).is_some()
+    }
+
+    pub fn body_block(&self) -> Option<Block> {
+        child(&self.syntax)
+    }
+
+    pub fn body_expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl MethodRef {
+    pub fn qualifier(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+
+    pub fn type_arguments(&self) -> Option<TypeArguments> {
+        self.syntax.children().skip(1).find_map(TypeArguments::cast)
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        let mut after = false;
+        for element in self.syntax.children_with_tokens() {
+            if let rowan::NodeOrToken::Token(t) = element {
+                if t.kind() == COLON2 {
+                    after = true;
+                } else if after && matches!(t.kind(), IDENT | UNDERSCORE | NEW_KW) {
+                    return Some(t);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn is_constructor_ref(&self) -> bool {
+        self.name().is_some_and(|t| t.kind() == NEW_KW)
+    }
+}
+
+impl ClassLiteral {
+    pub fn ty(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+fn operator(node: &SyntaxNode) -> Option<SyntaxToken> {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| t.kind().is_punct() || t.kind() == INSTANCEOF_KW)
+}
+
+impl PrefixExpr {
+    pub fn op(&self) -> Option<SyntaxKind> {
+        operator(&self.syntax).map(|t| t.kind())
+    }
+
+    pub fn operand(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl PostfixExpr {
+    pub fn op(&self) -> Option<SyntaxKind> {
+        operator(&self.syntax).map(|t| t.kind())
+    }
+
+    pub fn operand(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
+impl BinaryExpr {
+    pub fn op(&self) -> Option<SyntaxKind> {
+        operator(&self.syntax).map(|t| t.kind())
+    }
+
+    pub fn lhs(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).next()
+    }
+
+    pub fn rhs(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).nth(1)
+    }
+}
+
+impl AssignExpr {
+    pub fn op(&self) -> Option<SyntaxKind> {
+        operator(&self.syntax).map(|t| t.kind())
+    }
+
+    pub fn lhs(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).next()
+    }
+
+    pub fn rhs(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).nth(1)
+    }
+}
+
+impl ConditionalExpr {
+    pub fn condition(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).next()
+    }
+
+    pub fn then_expr(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).nth(1)
+    }
+
+    pub fn else_expr(&self) -> Option<Expr> {
+        children::<Expr>(&self.syntax).nth(2)
+    }
+}
+
+impl InstanceofExpr {
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+
+    pub fn ty(&self) -> Option<Type> {
+        self.syntax.children().skip(1).find_map(Type::cast)
+    }
+
+    pub fn pattern(&self) -> Option<Pattern> {
+        child(&self.syntax)
+    }
+}
+
+impl TypePattern {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn ty(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        name_token(&self.syntax)
+    }
+}
+
+impl RecordPattern {
+    pub fn ty(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn components(&self) -> Vec<Pattern> {
+        child::<PatternList>(&self.syntax)
+            .map(|l| children(&l.syntax).collect())
+            .unwrap_or_default()
+    }
+}

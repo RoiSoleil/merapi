@@ -1,0 +1,620 @@
+use merapi_diag::MessageKey;
+
+pub const ILLEGAL_CHAR: MessageKey = MessageKey {
+    code: "M1001",
+    merapi: "illegal character `{0}`",
+    javac: "illegal character: '{0}'",
+    ecj: "Syntax error on token \"Invalid Character\", delete this token",
+};
+
+pub const UNCLOSED_STR_LIT: MessageKey = MessageKey {
+    code: "M1002",
+    merapi: "unterminated string literal",
+    javac: "unclosed string literal",
+    ecj: "String literal is not properly closed by a double-quote",
+};
+
+pub const UNCLOSED_CHAR_LIT: MessageKey = MessageKey {
+    code: "M1003",
+    merapi: "unterminated character literal",
+    javac: "unclosed character literal",
+    ecj: "Invalid character constant",
+};
+
+pub const EMPTY_CHAR_LIT: MessageKey = MessageKey {
+    code: "M1004",
+    merapi: "empty character literal",
+    javac: "empty character literal",
+    ecj: "Invalid character constant",
+};
+
+pub const ILLEGAL_LINE_END_IN_CHAR_LIT: MessageKey = MessageKey {
+    code: "M1005",
+    merapi: "line terminator in character literal",
+    javac: "illegal line end in character literal",
+    ecj: "Invalid character constant",
+};
+
+pub const CHAR_LITERAL_MULTIPLE_SURROGATES: MessageKey = MessageKey {
+    code: "M1006",
+    merapi: "character literal contains more than one UTF-16 code unit",
+    javac: "character literal contains more than one UTF-16 code unit",
+    ecj: "Invalid character constant",
+};
+
+pub const UNCLOSED_COMMENT: MessageKey = MessageKey {
+    code: "M1007",
+    merapi: "unterminated block comment",
+    javac: "unclosed comment",
+    ecj: "Unexpected end of comment",
+};
+
+pub const UNCLOSED_TEXT_BLOCK: MessageKey = MessageKey {
+    code: "M1008",
+    merapi: "unterminated text block",
+    javac: "unclosed text block",
+    ecj: "Text block is not properly closed with the delimiter",
+};
+
+pub const ILLEGAL_TEXT_BLOCK_OPEN: MessageKey = MessageKey {
+    code: "M1009",
+    merapi: "text block opening delimiter must be followed by a line terminator",
+    javac: "illegal text block open delimiter sequence, missing line terminator",
+    ecj: "Syntax error on token \"\"\"\"\", delete this token",
+};
+
+pub const ILLEGAL_ESC_CHAR: MessageKey = MessageKey {
+    code: "M1010",
+    merapi: "unknown escape sequence",
+    javac: "illegal escape character",
+    ecj: "Invalid escape sequence (valid ones are  \\b  \\t  \\n  \\f  \\r  \\\"  \\'  \\\\ )",
+};
+
+pub const ILLEGAL_UNICODE_ESC: MessageKey = MessageKey {
+    code: "M1011",
+    merapi: "invalid unicode escape",
+    javac: "illegal unicode escape",
+    ecj: "Invalid unicode",
+};
+
+pub const MALFORMED_FP_LIT: MessageKey = MessageKey {
+    code: "M1012",
+    merapi: "malformed floating-point literal",
+    javac: "malformed floating-point literal",
+    ecj: "Invalid float literal number",
+};
+
+pub const INVALID_HEX_NUMBER: MessageKey = MessageKey {
+    code: "M1013",
+    merapi: "hexadecimal literal has no digits",
+    javac: "hexadecimal numbers must contain at least one hexadecimal digit",
+    ecj: "Invalid hex literal number",
+};
+
+pub const INVALID_BINARY_NUMBER: MessageKey = MessageKey {
+    code: "M1014",
+    merapi: "binary literal has no digits",
+    javac: "binary numbers must contain at least one binary digit",
+    ecj: "Invalid binary literal number (only '0' and '1' are expected)",
+};
+
+pub const ILLEGAL_UNDERSCORE: MessageKey = MessageKey {
+    code: "M1015",
+    merapi: "underscores must be placed between digits",
+    javac: "illegal underscore",
+    ecj: "Underscores have to be located within digits",
+};
+
+pub const ILLEGAL_NONASCII_DIGIT: MessageKey = MessageKey {
+    code: "M1016",
+    merapi: "non-ASCII digit in numeric literal",
+    javac: "illegal non-ASCII digit",
+    ecj: "Invalid digit (valid ones are 0..9)",
+};
+
+pub const ILLEGAL_DOT: MessageKey = MessageKey {
+    code: "M1017",
+    merapi: "unexpected `..`",
+    javac: "illegal '.'",
+    ecj: "Syntax error on token \".\", delete this token",
+};
+
+pub const INT_NUMBER_TOO_LARGE: MessageKey = MessageKey {
+    code: "M1018",
+    merapi: "integer literal `{0}` is too large for type `{1}`",
+    javac: "integer number too large",
+    ecj: "The literal {0} of type {1} is out of range ",
+};
+
+pub const FP_NUMBER_TOO_LARGE: MessageKey = MessageKey {
+    code: "M1019",
+    merapi: "floating-point literal `{0}` is too large for type `{1}`",
+    javac: "floating-point number too large",
+    ecj: "The literal {0} of type {1} is out of range ",
+};
+
+pub const FP_NUMBER_TOO_SMALL: MessageKey = MessageKey {
+    code: "M1020",
+    merapi: "floating-point literal `{0}` is too small for type `{1}`",
+    javac: "floating-point number too small",
+    ecj: "The literal {0} of type {1} is out of range ",
+};
+
+pub const ILLEGAL_DIGIT_IN_OCTAL_LITERAL: MessageKey = MessageKey {
+    code: "M1021",
+    merapi: "invalid digit in octal literal",
+    javac: "illegal digit in an octal literal",
+    ecj: "Invalid octal literal number",
+};
+
+pub const ILLEGAL_DIGIT_IN_BINARY_LITERAL: MessageKey = MessageKey {
+    code: "M1022",
+    merapi: "invalid digit in binary literal",
+    javac: "illegal digit in a binary literal",
+    ecj: "Invalid binary literal number (only '0' and '1' are expected)",
+};
+
+pub const EXPECTED: MessageKey = MessageKey {
+    code: "M1100",
+    merapi: "expected {0}, found {1}",
+    javac: "{0} expected",
+    ecj: "Syntax error on token \"{2}\", {3} expected",
+};
+
+pub const EXPECTED2: MessageKey = MessageKey {
+    code: "M1101",
+    merapi: "expected {0} or {1}, found {2}",
+    javac: "{0} or {1} expected",
+    ecj: "Syntax error on token \"{3}\", {4} expected",
+};
+
+pub const EXPECTED3: MessageKey = MessageKey {
+    code: "M1102",
+    merapi: "expected {0}, {1} or {2}, found {3}",
+    javac: "{0}, {1}, or {2} expected",
+    ecj: "Syntax error on token \"{4}\", {5} expected",
+};
+
+pub const EXPECTED4: MessageKey = MessageKey {
+    code: "M1103",
+    merapi: "expected {0}, {1}, {2} or {3}, found {4}",
+    javac: "{0}, {1}, {2}, or {3} expected",
+    ecj: "Syntax error on token \"{5}\", {6} expected",
+};
+
+pub const PREMATURE_EOF: MessageKey = MessageKey {
+    code: "M1104",
+    merapi: "unexpected end of file",
+    javac: "reached end of file while parsing",
+    ecj: "Unexpected end of file",
+};
+
+pub const ILLEGAL_START_OF_EXPR: MessageKey = MessageKey {
+    code: "M1105",
+    merapi: "expected an expression, found {0}",
+    javac: "illegal start of expression",
+    ecj: "Syntax error on token \"{1}\", delete this token",
+};
+
+pub const ILLEGAL_START_OF_STMT: MessageKey = MessageKey {
+    code: "M1106",
+    merapi: "expected a statement, found {0}",
+    javac: "illegal start of statement",
+    ecj: "Syntax error on token \"{1}\", delete this token",
+};
+
+pub const ILLEGAL_START_OF_TYPE: MessageKey = MessageKey {
+    code: "M1107",
+    merapi: "expected a type, found {0}",
+    javac: "illegal start of type",
+    ecj: "Syntax error on token \"{1}\", delete this token",
+};
+
+pub const NOT_STMT: MessageKey = MessageKey {
+    code: "M1108",
+    merapi: "this expression cannot be used as a statement",
+    javac: "not a statement",
+    ecj: "Syntax error, insert \"AssignmentOperator Expression\" to complete Expression",
+};
+
+pub const ELSE_WITHOUT_IF: MessageKey = MessageKey {
+    code: "M1109",
+    merapi: "`else` without a matching `if`",
+    javac: "'else' without 'if'",
+    ecj: "Syntax error on token \"else\", delete this token",
+};
+
+pub const CATCH_WITHOUT_TRY: MessageKey = MessageKey {
+    code: "M1110",
+    merapi: "`catch` without a matching `try`",
+    javac: "'catch' without 'try'",
+    ecj: "Syntax error on token \"catch\", delete this token",
+};
+
+pub const FINALLY_WITHOUT_TRY: MessageKey = MessageKey {
+    code: "M1111",
+    merapi: "`finally` without a matching `try`",
+    javac: "'finally' without 'try'",
+    ecj: "Syntax error on token \"finally\", delete this token",
+};
+
+pub const TRY_WITHOUT_CATCH_FINALLY_OR_RESOURCES: MessageKey = MessageKey {
+    code: "M1112",
+    merapi: "`try` needs a `catch`, a `finally` or resources",
+    javac: "'try' without 'catch', 'finally' or resource declarations",
+    ecj: "Syntax error, insert \"Finally\" to complete TryStatement",
+};
+
+pub const ORPHANED: MessageKey = MessageKey {
+    code: "M1113",
+    merapi: "`{0}` outside of a switch",
+    javac: "orphaned {0}",
+    ecj: "Syntax error on token \"{0}\", delete this token",
+};
+
+pub const CLASS_METHOD_OR_FIELD_EXPECTED: MessageKey = MessageKey {
+    code: "M1114",
+    merapi: "expected a class, interface, enum, record, method or field declaration, found {0}",
+    javac: "class, interface, annotation type, enum, record, method or field expected",
+    ecj: "Syntax error on token \"{1}\", delete this token",
+};
+
+pub const CLASS_OR_INTERFACE_EXPECTED: MessageKey = MessageKey {
+    code: "M1115",
+    merapi: "expected a class, interface, enum or record declaration, found {0}",
+    javac: "class, interface, enum, or record expected",
+    ecj: "Syntax error on token \"{1}\", delete this token",
+};
+
+pub const EXPECTED_MODULE_OR_OPEN: MessageKey = MessageKey {
+    code: "M1116",
+    merapi: "expected `module` or `open`, found {0}",
+    javac: "'module' or 'open' expected",
+    ecj: "Syntax error on token \"{1}\", delete this token",
+};
+
+pub const EXPECTED_MODULE: MessageKey = MessageKey {
+    code: "M1117",
+    merapi: "expected `module` after `open`",
+    javac: "expected 'module'",
+    ecj: "Syntax error on token \"open\", module expected",
+};
+
+pub const INVALID_MODULE_DIRECTIVE: MessageKey = MessageKey {
+    code: "M1118",
+    merapi: "expected a module directive or `}}`, found {0}",
+    javac: "module directive keyword or '}' expected",
+    ecj: "Syntax error on token \"{1}\", delete this token",
+};
+
+pub const STATEMENT_NOT_EXPECTED: MessageKey = MessageKey {
+    code: "M1119",
+    merapi: "statements are only allowed inside methods and initializers",
+    javac: "statements not expected outside of methods and initializers",
+    ecj: "Syntax error on token \"{0}\", delete this token",
+};
+
+pub const INVALID_METH_DECL_RET_TYPE_REQ: MessageKey = MessageKey {
+    code: "M1120",
+    merapi: "missing return type in method declaration",
+    javac: "invalid method declaration; return type required",
+    ecj: "Return type for the method is missing",
+};
+
+pub const REPEATED_MODIFIER: MessageKey = MessageKey {
+    code: "M1121",
+    merapi: "repeated modifier `{0}`",
+    javac: "repeated modifier",
+    ecj: "Duplicate modifier for the type {0}",
+};
+
+pub const DOT_CLASS_EXPECTED: MessageKey = MessageKey {
+    code: "M1122",
+    merapi: "expected `.class` after a primitive or array type",
+    javac: "'.class' expected",
+    ecj: "Syntax error, insert \". class\" to complete Expression",
+};
+
+pub const ARRAY_DIMENSION_MISSING: MessageKey = MessageKey {
+    code: "M1123",
+    merapi: "array creation needs a dimension or an initializer",
+    javac: "array dimension missing",
+    ecj: "Variable must provide either dimension expressions or an array initializer",
+};
+
+pub const ARRAY_CREATION_BOTH_DIMENSION_AND_INITIALIZATION: MessageKey = MessageKey {
+    code: "M1124",
+    merapi: "array creation cannot have both dimension expressions and an initializer",
+    javac: "array creation with both dimension expression and initialization is illegal",
+    ecj: "Cannot define dimension expressions when an array initializer is provided",
+};
+
+pub const ENUM_CONSTANT_EXPECTED: MessageKey = MessageKey {
+    code: "M1125",
+    merapi: "expected an enum constant",
+    javac: "enum constant expected here",
+    ecj: "Syntax error, insert \"enum Identifier\" to complete EnumHeader",
+};
+
+pub const ENUM_CONSTANT_NOT_EXPECTED: MessageKey = MessageKey {
+    code: "M1126",
+    merapi: "enum constants must come before the other members",
+    javac: "enum constant not expected here",
+    ecj: "Syntax error on token \"{0}\", delete this token",
+};
+
+pub const VARARGS_MUST_BE_LAST: MessageKey = MessageKey {
+    code: "M1127",
+    merapi: "the variable-arity parameter must be the last parameter",
+    javac: "varargs parameter must be the last parameter",
+    ecj: "The variable argument type {0} of the method {1} must be the last parameter",
+};
+
+pub const DEFAULT_LABEL_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M1128",
+    merapi: "`default` can only follow `null` in a case label",
+    javac: "default label not allowed here",
+    ecj: "Syntax error on token \"default\", delete this token",
+};
+
+pub const SWITCH_CASE_UNEXPECTED_STATEMENT: MessageKey = MessageKey {
+    code: "M1129",
+    merapi: "a switch rule body must be an expression, a block or a throw statement",
+    javac: "unexpected statement in case, expected is an expression, a block or a throw statement",
+    ecj: "Syntax error on token \"{0}\", delete this token",
+};
+
+pub const GUARD_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M1130",
+    merapi: "guards are only allowed on case labels with a pattern",
+    javac: "guards are only allowed for case with a pattern",
+    ecj: "Syntax error on token \"when\", delete this token",
+};
+
+pub const EXTRANEOUS_SEMICOLON: MessageKey = MessageKey {
+    code: "M1131",
+    merapi: "extra semicolon between import declarations",
+    javac: "extraneous semicolon",
+    ecj: "Syntax error on token \";\", delete this token",
+};
+
+pub const VARIABLE_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M1132",
+    merapi: "variable declaration not allowed here",
+    javac: "variable declaration not allowed here",
+    ecj: "Syntax error on token \"{0}\", delete this token",
+};
+
+pub const CLASS_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M1133",
+    merapi: "class, interface or enum declaration not allowed here",
+    javac: "class, interface or enum declaration not allowed here",
+    ecj: "Syntax error on token \"{0}\", delete this token",
+};
+
+pub const BAD_INITIALIZER: MessageKey = MessageKey {
+    code: "M1134",
+    merapi: "the variable of an enhanced for loop must be a declaration",
+    javac: "bad initializer for {0}",
+    ecj: "Syntax error, insert \"VariableDeclaratorId\" to complete EnhancedForStatementHeaderInit",
+};
+
+pub const ANNOTATION_MISSING_ELEMENT_VALUE: MessageKey = MessageKey {
+    code: "M1135",
+    merapi: "missing element value in annotation array",
+    javac: "annotation is missing element value",
+    ecj: "Syntax error on token \",\", delete this token",
+};
+
+pub const INVALID_LAMBDA_PARAMETER_DECLARATION: MessageKey = MessageKey {
+    code: "M1136",
+    merapi: "invalid lambda parameter declaration: {0}",
+    javac: "invalid lambda parameter declaration\n({0})",
+    ecj: "'var' cannot be mixed with non-var parameters",
+};
+
+pub const NO_ANNOTATIONS_ON_DOT_CLASS: MessageKey = MessageKey {
+    code: "M1137",
+    merapi: "annotations are not allowed on the type of a class literal",
+    javac: "no annotations are allowed in the type of a class literal",
+    ecj: "Syntax error, type annotations are illegal here",
+};
+
+pub const ASSERT_AS_IDENTIFIER: MessageKey = MessageKey {
+    code: "M1138",
+    merapi: "`assert` is a keyword and cannot be used as an identifier",
+    javac: "as of release 1.4, 'assert' is a keyword, and may not be used as an identifier",
+    ecj: "'assert' should not be used as an identifier, since it is a reserved keyword from source level 1.4 on",
+};
+
+pub const ENUM_AS_IDENTIFIER: MessageKey = MessageKey {
+    code: "M1139",
+    merapi: "`enum` is a keyword and cannot be used as an identifier",
+    javac: "as of release 5, 'enum' is a keyword, and may not be used as an identifier",
+    ecj: "'enum' should not be used as an identifier, since it is a reserved keyword from source level 1.5 on",
+};
+
+pub const THIS_AS_IDENTIFIER: MessageKey = MessageKey {
+    code: "M1140",
+    merapi: "`this` can only name the receiver parameter, which must be the first parameter of a method",
+    javac: "as of release 8, 'this' is allowed as the parameter name for the receiver type only\nwhich has to be the first parameter, and cannot be a lambda parameter",
+    ecj: "Syntax error on token \"this\", Identifier expected",
+};
+
+pub const WRONG_RECEIVER: MessageKey = MessageKey {
+    code: "M1141",
+    merapi: "the receiver parameter must be named `this` or `Outer.this`",
+    javac: "wrong receiver parameter name",
+    ecj: "The explicit 'this' parameter is expected to be qualified with {0}",
+};
+
+pub const VARARGS_AND_RECEIVER: MessageKey = MessageKey {
+    code: "M1142",
+    merapi: "the receiver parameter cannot be variable-arity",
+    javac: "varargs notation not allowed on receiver parameter",
+    ecj: "Syntax error on token \"...\", delete this token",
+};
+
+pub const ARRAY_AND_RECEIVER: MessageKey = MessageKey {
+    code: "M1143",
+    merapi: "array brackets are not allowed after the receiver parameter",
+    javac: "legacy array notation not allowed on receiver parameter",
+    ecj: "Syntax error on token \"[\", delete this token",
+};
+
+pub const INITIALIZER_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M1144",
+    merapi: "interfaces cannot declare initializers",
+    javac: "initializers not allowed in interfaces",
+    ecj: "The interface {0} cannot define an initializer",
+};
+
+pub const INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS: MessageKey = MessageKey {
+    code: "M1145",
+    merapi: "records cannot declare instance initializers",
+    javac: "instance initializers not allowed in records",
+    ecj: "Instance Initializer is not allowed in a record declaration",
+};
+
+pub const RECORD_CANNOT_DECLARE_INSTANCE_FIELDS: MessageKey = MessageKey {
+    code: "M1146",
+    merapi: "records cannot declare instance fields; use a record component instead",
+    javac: "field declaration must be static\n(consider replacing field with record component)",
+    ecj: "Instance fields may not be declared in a record class",
+};
+
+pub const ENUM_CANT_BE_GENERIC: MessageKey = MessageKey {
+    code: "M1147",
+    merapi: "enums cannot have type parameters",
+    javac: "enums cannot be generic",
+    ecj: "Syntax error, enum declaration cannot have type parameters",
+};
+
+pub const INVALID_YIELD: MessageKey = MessageKey {
+    code: "M1148",
+    merapi: "`yield` is a restricted identifier; qualify the method call with a receiver or a type name",
+    javac: "invalid use of a restricted identifier 'yield'\n(to invoke a method called yield, qualify the yield with a receiver or type name)",
+    ecj: "restricted identifier yield not allowed here - method calls need to be qualified",
+};
+
+pub const RECORD_CANT_DECLARE_FIELD_MODIFIERS: MessageKey = MessageKey {
+    code: "M1149",
+    merapi: "record components cannot have modifiers",
+    javac: "record components cannot have modifiers",
+    ecj: "A record component {0} cannot have modifiers",
+};
+
+pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
+    code: "M1150",
+    merapi: "a `permits` clause requires the `sealed` modifier",
+    javac: "invalid permits clause\n({0})",
+    ecj: "A type declaration {1} that has a permits clause should have a sealed modifier",
+};
+
+pub const RESTRICTED_TYPE_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M1151",
+    merapi: "`{0}` is a restricted identifier and cannot name a type",
+    javac: "'{0}' not allowed here\nas of release {1}, '{0}' is a restricted type name and cannot be used for type declarations",
+    ecj: "'{0}' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java {1}",
+};
+
+pub const RESTRICTED_TYPE_NOT_ALLOWED_HERE: MessageKey = MessageKey {
+    code: "M1152",
+    merapi: "`{0}` cannot be used as a type here",
+    javac: "'{0}' is not allowed here",
+    ecj: "'{0}' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java {1}",
+};
+
+pub const RESTRICTED_TYPE_NOT_ALLOWED_ARRAY: MessageKey = MessageKey {
+    code: "M1153",
+    merapi: "`{0}` cannot be the element type of an array",
+    javac: "'{0}' is not allowed as an element type of an array",
+    ecj: "'var' is not allowed as an element type of an array",
+};
+
+pub const RESTRICTED_TYPE_NOT_ALLOWED_COMPOUND: MessageKey = MessageKey {
+    code: "M1154",
+    merapi: "`{0}` cannot declare several variables at once",
+    javac: "'{0}' is not allowed in a compound declaration",
+    ecj: "'var' is not allowed in a compound declaration",
+};
+
+pub const ALL: &[MessageKey] = &[
+    ILLEGAL_CHAR,
+    UNCLOSED_STR_LIT,
+    UNCLOSED_CHAR_LIT,
+    EMPTY_CHAR_LIT,
+    ILLEGAL_LINE_END_IN_CHAR_LIT,
+    CHAR_LITERAL_MULTIPLE_SURROGATES,
+    UNCLOSED_COMMENT,
+    UNCLOSED_TEXT_BLOCK,
+    ILLEGAL_TEXT_BLOCK_OPEN,
+    ILLEGAL_ESC_CHAR,
+    ILLEGAL_UNICODE_ESC,
+    MALFORMED_FP_LIT,
+    INVALID_HEX_NUMBER,
+    INVALID_BINARY_NUMBER,
+    ILLEGAL_UNDERSCORE,
+    ILLEGAL_NONASCII_DIGIT,
+    ILLEGAL_DOT,
+    INT_NUMBER_TOO_LARGE,
+    FP_NUMBER_TOO_LARGE,
+    FP_NUMBER_TOO_SMALL,
+    ILLEGAL_DIGIT_IN_OCTAL_LITERAL,
+    ILLEGAL_DIGIT_IN_BINARY_LITERAL,
+    EXPECTED,
+    EXPECTED2,
+    EXPECTED3,
+    EXPECTED4,
+    PREMATURE_EOF,
+    ILLEGAL_START_OF_EXPR,
+    ILLEGAL_START_OF_STMT,
+    ILLEGAL_START_OF_TYPE,
+    NOT_STMT,
+    ELSE_WITHOUT_IF,
+    CATCH_WITHOUT_TRY,
+    FINALLY_WITHOUT_TRY,
+    TRY_WITHOUT_CATCH_FINALLY_OR_RESOURCES,
+    ORPHANED,
+    CLASS_METHOD_OR_FIELD_EXPECTED,
+    CLASS_OR_INTERFACE_EXPECTED,
+    EXPECTED_MODULE_OR_OPEN,
+    EXPECTED_MODULE,
+    INVALID_MODULE_DIRECTIVE,
+    STATEMENT_NOT_EXPECTED,
+    INVALID_METH_DECL_RET_TYPE_REQ,
+    REPEATED_MODIFIER,
+    DOT_CLASS_EXPECTED,
+    ARRAY_DIMENSION_MISSING,
+    ARRAY_CREATION_BOTH_DIMENSION_AND_INITIALIZATION,
+    ENUM_CONSTANT_EXPECTED,
+    ENUM_CONSTANT_NOT_EXPECTED,
+    VARARGS_MUST_BE_LAST,
+    DEFAULT_LABEL_NOT_ALLOWED,
+    SWITCH_CASE_UNEXPECTED_STATEMENT,
+    GUARD_NOT_ALLOWED,
+    EXTRANEOUS_SEMICOLON,
+    VARIABLE_NOT_ALLOWED,
+    CLASS_NOT_ALLOWED,
+    BAD_INITIALIZER,
+    ANNOTATION_MISSING_ELEMENT_VALUE,
+    INVALID_LAMBDA_PARAMETER_DECLARATION,
+    NO_ANNOTATIONS_ON_DOT_CLASS,
+    ASSERT_AS_IDENTIFIER,
+    ENUM_AS_IDENTIFIER,
+    THIS_AS_IDENTIFIER,
+    WRONG_RECEIVER,
+    VARARGS_AND_RECEIVER,
+    ARRAY_AND_RECEIVER,
+    INITIALIZER_NOT_ALLOWED,
+    INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS,
+    RECORD_CANNOT_DECLARE_INSTANCE_FIELDS,
+    ENUM_CANT_BE_GENERIC,
+    INVALID_YIELD,
+    RECORD_CANT_DECLARE_FIELD_MODIFIERS,
+    INVALID_PERMITS_CLAUSE,
+    RESTRICTED_TYPE_NOT_ALLOWED,
+    RESTRICTED_TYPE_NOT_ALLOWED_HERE,
+    RESTRICTED_TYPE_NOT_ALLOWED_ARRAY,
+    RESTRICTED_TYPE_NOT_ALLOWED_COMPOUND,
+];

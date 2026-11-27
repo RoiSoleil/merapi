@@ -1,0 +1,184 @@
+pub mod ast;
+mod grammar;
+pub mod lexer;
+pub mod literals;
+pub mod messages;
+mod parser;
+mod syntax_kind;
+pub mod unicode;
+
+use merapi_diag::{Diagnostic, MessageKey};
+use merapi_span::{FileId, Span, TextRange};
+
+pub use lexer::{LexError, Lexed, tokenize};
+pub use syntax_kind::{
+    JavaLanguage, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxNodeChildren, SyntaxToken,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyntaxError {
+    pub range: TextRange,
+    pub key: MessageKey,
+    pub args: Vec<String>,
+}
+
+impl SyntaxError {
+    pub fn to_diagnostic(&self, file: FileId) -> Diagnostic {
+        let mut diagnostic = Diagnostic::error(self.key).at(Span::new(file, self.range));
+        diagnostic.args = self.args.clone();
+        diagnostic
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Parse {
+    green: rowan::GreenNode,
+    errors: Vec<SyntaxError>,
+    depth: usize,
+}
+
+const DEEP_TREE: usize = 1000;
+
+pub fn drop_deep_tree(green: rowan::GreenNode, depth: usize) {
+    if depth > DEEP_TREE {
+        stacker::grow(depth * 2048 + 1024 * 1024, move || drop(green));
+    } else {
+        drop(green);
+    }
+}
+
+fn empty_green() -> rowan::GreenNode {
+    rowan::GreenNode::new(SyntaxKind::COMPILATION_UNIT.into(), std::iter::empty())
+}
+
+impl Drop for Parse {
+    fn drop(&mut self) {
+        if self.depth > DEEP_TREE {
+            let green = std::mem::replace(&mut self.green, empty_green());
+            drop_deep_tree(green, self.depth);
+        }
+    }
+}
+
+impl Parse {
+    pub fn green(&self) -> &rowan::GreenNode {
+        &self.green
+    }
+
+    pub fn syntax_node(&self) -> SyntaxNode {
+        SyntaxNode::new_root(self.green.clone())
+    }
+
+    pub fn tree(&self) -> ast::CompilationUnit {
+        ast::CompilationUnit::cast_root(self.syntax_node())
+    }
+
+    pub fn errors(&self) -> &[SyntaxError] {
+        &self.errors
+    }
+
+    pub fn has_errors(&self) -> bool {
+        !self.errors.is_empty()
+    }
+
+    pub fn diagnostics(&self, file: FileId) -> Vec<Diagnostic> {
+        self.errors.iter().map(|e| e.to_diagnostic(file)).collect()
+    }
+
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
+    pub fn into_parts(mut self) -> (rowan::GreenNode, Vec<SyntaxError>, usize) {
+        let green = std::mem::replace(&mut self.green, empty_green());
+        let errors = std::mem::take(&mut self.errors);
+        let depth = std::mem::take(&mut self.depth);
+        (green, errors, depth)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParseOptions {
+    pub module_info: bool,
+}
+
+impl ParseOptions {
+    pub fn for_path(path: &std::path::Path) -> ParseOptions {
+        ParseOptions {
+            module_info: path.file_name().is_some_and(|n| n == "module-info.java"),
+        }
+    }
+}
+
+pub fn parse(text: &str) -> Parse {
+    parse_with(text, ParseOptions::default())
+}
+
+pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
+    let mut lexed = Lexed::new(text);
+    let input = parser::Input::new(&lexed);
+    let (events, parse_errors) = {
+        let mut p = parser::Parser::new(&input, &lexed);
+        p.module_info = options.module_info;
+        grammar::compilation_unit(&mut p);
+        (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
+    };
+    let (green, depth) = parser::build_tree(&lexed, events);
+    let starts: Vec<usize> = (0..lexed.len()).map(|i| lexed.text_start(i)).collect();
+    let mut ordered: Vec<(u32, u8, SyntaxError)> = lexed
+        .take_errors()
+        .into_iter()
+        .map(|e| {
+            let offset: usize = e.range.start().into();
+            let raw = starts.partition_point(|&s| s <= offset).saturating_sub(1);
+            let order = input.token_index_for_raw(raw) as u32;
+            (
+                order,
+                0,
+                SyntaxError {
+                    range: e.range,
+                    key: e.key,
+                    args: e.args,
+                },
+            )
+        })
+        .collect();
+    ordered.extend(parse_errors.into_iter().map(|(order, e)| (order, 1, e)));
+    ordered.sort_by_key(|(order, source, _)| (*order, *source));
+    let errors = ordered.into_iter().map(|(_, _, e)| e).collect();
+    Parse {
+        green,
+        errors,
+        depth,
+    }
+}
+
+pub fn debug_tree(node: &SyntaxNode) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for event in node.preorder_with_tokens() {
+        match event {
+            rowan::WalkEvent::Enter(element) => {
+                for _ in 0..depth {
+                    out.push_str("  ");
+                }
+                match element {
+                    rowan::NodeOrToken::Node(n) => {
+                        out.push_str(&format!("{:?}@{:?}\n", n.kind(), n.text_range()));
+                    }
+                    rowan::NodeOrToken::Token(t) => {
+                        out.push_str(&format!(
+                            "{:?}@{:?} {:?}\n",
+                            t.kind(),
+                            t.text_range(),
+                            t.text()
+                        ));
+                    }
+                }
+                depth += 1;
+            }
+            rowan::WalkEvent::Leave(_) => depth -= 1,
+        }
+    }
+    out
+}

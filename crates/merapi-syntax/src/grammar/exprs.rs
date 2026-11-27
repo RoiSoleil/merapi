@@ -1,0 +1,876 @@
+use super::decls::{BodyCtx, ParamCtx, annotation, class_body, formal_parameters, modifiers};
+use super::ident_or_error;
+use super::stmts::{block, par_expr, switch_block};
+use super::types::{
+    ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt, is_parameterized_type_prefix,
+    parse_type, type_annotations, type_arguments,
+};
+use crate::SyntaxKind::{self, *};
+use crate::literals::{self, FloatLiteralError, IntLiteralError};
+use crate::messages;
+use crate::parser::{CompletedMarker, Marker, Parser};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Ctx {
+    pub(crate) no_lambda: bool,
+}
+
+pub(crate) fn expr(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    crate::parser::guarded(|| expr_inner(p, ctx))
+}
+
+fn expr_inner(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    let lhs = conditional(p, ctx)?;
+    if let Some((kind, n)) = assign_op(p) {
+        let m = lhs.precede(p);
+        let op = p.position();
+        p.bump_composite(kind, n);
+        expr(p, ctx);
+        return Some(m.complete_op(p, ASSIGN_EXPR, op));
+    }
+    Some(lhs)
+}
+
+fn assign_op(p: &Parser<'_>) -> Option<(SyntaxKind, u8)> {
+    match p.current() {
+        EQ | PLUSEQ | MINUSEQ | STAREQ | SLASHEQ | PERCENTEQ | AMPEQ | PIPEEQ | CARETEQ | SHLEQ => {
+            Some((p.current(), 1))
+        }
+        GT => match p.gt_composite() {
+            Some((kind @ (SHREQ | USHREQ), n)) => Some((kind, n)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(crate) fn conditional(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    let lhs = binary(p, 4, ctx)?;
+    if p.at(QUESTION) {
+        let m = lhs.precede(p);
+        let op = p.position();
+        p.bump(QUESTION);
+        expr(p, ctx);
+        p.expect(COLON);
+        conditional(p, ctx);
+        return Some(m.complete_op(p, CONDITIONAL_EXPR, op));
+    }
+    Some(lhs)
+}
+
+fn binary_op(p: &Parser<'_>) -> Option<(SyntaxKind, u8, u8)> {
+    let op = match p.current() {
+        PIPE2 => (PIPE2, 1, 4),
+        AMP2 => (AMP2, 1, 5),
+        PIPE => (PIPE, 1, 6),
+        CARET => (CARET, 1, 7),
+        AMP => (AMP, 1, 8),
+        EQ2 => (EQ2, 1, 9),
+        NEQ => (NEQ, 1, 9),
+        LT => (LT, 1, 10),
+        LTEQ => (LTEQ, 1, 10),
+        INSTANCEOF_KW => (INSTANCEOF_KW, 1, 10),
+        GT => match p.gt_composite()? {
+            (GT, n) => (GT, n, 10),
+            (GTEQ, n) => (GTEQ, n, 10),
+            (SHR, n) => (SHR, n, 11),
+            (USHR, n) => (USHR, n, 11),
+            _ => return None,
+        },
+        SHL => (SHL, 1, 11),
+        PLUS => (PLUS, 1, 12),
+        MINUS => (MINUS, 1, 12),
+        STAR => (STAR, 1, 13),
+        SLASH => (SLASH, 1, 13),
+        PERCENT => (PERCENT, 1, 13),
+        _ => return None,
+    };
+    Some(op)
+}
+
+fn binary(p: &mut Parser<'_>, min_prec: u8, ctx: Ctx) -> Option<CompletedMarker> {
+    let mut lhs = unary(p, ctx)?;
+    while let Some((kind, n, prec)) = binary_op(p) {
+        if prec < min_prec {
+            break;
+        }
+        let m = lhs.precede(p);
+        let op = p.position();
+        if kind == INSTANCEOF_KW {
+            p.bump(INSTANCEOF_KW);
+            instanceof_rhs(p);
+            lhs = m.complete_op(p, INSTANCEOF_EXPR, op);
+            continue;
+        }
+        p.bump_composite(kind, n);
+        binary(p, prec + 1, ctx);
+        lhs = m.complete_op(p, BINARY_EXPR, op);
+    }
+    Some(lhs)
+}
+
+fn instanceof_rhs(p: &mut Parser<'_>) {
+    if p.at(L_PAREN) {
+        pattern(p);
+        return;
+    }
+    let m = p.start();
+    modifiers(p);
+    if parse_type(p).is_none() {
+        m.abandon(p);
+        return;
+    }
+    match p.current() {
+        IDENT | UNDERSCORE => {
+            p.bump_any();
+            m.complete(p, TYPE_PATTERN);
+        }
+        L_PAREN => {
+            record_pattern_rest(p, m);
+        }
+        _ => m.abandon(p),
+    }
+}
+
+pub(crate) fn pattern(p: &mut Parser<'_>) {
+    let m = p.start();
+    modifiers(p);
+    pattern_rest(p, m);
+}
+
+pub(crate) fn pattern_rest(p: &mut Parser<'_>, m: Marker) {
+    if p.at(UNDERSCORE) && !p.nth_at(1, L_PAREN) && !p.nth_at(1, DOT) && !p.nth_at(1, LT) {
+        p.bump(UNDERSCORE);
+        m.complete(p, MATCH_ALL_PATTERN);
+        return;
+    }
+    if parse_type(p).is_none() {
+        m.complete(p, TYPE_PATTERN);
+        return;
+    }
+    if p.at(L_PAREN) {
+        record_pattern_rest(p, m);
+        return;
+    }
+    ident_or_error(p);
+    m.complete(p, TYPE_PATTERN);
+}
+
+fn record_pattern_rest(p: &mut Parser<'_>, m: Marker) {
+    let list = p.start();
+    p.bump(L_PAREN);
+    if !p.at(R_PAREN) {
+        loop {
+            let start = p.position();
+            pattern(p);
+            if p.position() == start || !p.eat(COMMA) {
+                break;
+            }
+        }
+    }
+    p.expect(R_PAREN);
+    list.complete(p, PATTERN_LIST);
+    m.complete(p, RECORD_PATTERN);
+}
+
+fn is_decimal(text: &str) -> bool {
+    let decoded = crate::unicode::decode_unicode_escapes(text);
+    let d = decoded.as_bytes();
+    !(d.len() > 1 && d[0] == b'0')
+}
+
+fn unary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    crate::parser::guarded(|| unary_inner(p, ctx))
+}
+
+fn unary_inner(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    match p.current() {
+        PLUS2 | MINUS2 | BANG | TILDE | PLUS | MINUS => {
+            let m = p.start();
+            let op = p.current();
+            p.bump_any();
+            if op == MINUS
+                && matches!(p.current(), INT_LITERAL | LONG_LITERAL)
+                && is_decimal(p.nth_text(0))
+            {
+                literal(p, true);
+                let cm = m.complete(p, PREFIX_EXPR);
+                let cm = term3_rest(p, cm);
+                return Some(postfix(p, cm));
+            }
+            unary(p, ctx);
+            Some(m.complete(p, PREFIX_EXPR))
+        }
+        _ => primary(p, ctx),
+    }
+}
+
+fn literal(p: &mut Parser<'_>, negated: bool) -> CompletedMarker {
+    let kind = p.current();
+    if !p.current_has_lex_error() {
+        let text = p.nth_text(0);
+        let error = match kind {
+            INT_LITERAL => literals::int_literal_value(text, negated)
+                .err()
+                .map(|e| (e, "int")),
+            LONG_LITERAL => literals::long_literal_value(text, negated)
+                .err()
+                .map(|e| (e, "long")),
+            _ => None,
+        };
+        if let Some((e, ty)) = error {
+            let range = p.current_range();
+            match e {
+                IntLiteralError::IllegalDigit { radix, offset } => {
+                    let start = range.start() + merapi_span::TextSize::from(offset as u32);
+                    let key = if radix == 2 {
+                        messages::ILLEGAL_DIGIT_IN_BINARY_LITERAL
+                    } else {
+                        messages::ILLEGAL_DIGIT_IN_OCTAL_LITERAL
+                    };
+                    let r = merapi_span::TextRange::new(start, range.end().max(start));
+                    p.push_error_force(r, key);
+                }
+                IntLiteralError::TooLarge | IntLiteralError::Malformed => {
+                    let shown = if negated {
+                        format!("-{}", text)
+                    } else {
+                        text.to_string()
+                    };
+                    p.push_error_force_args(
+                        range,
+                        messages::INT_NUMBER_TOO_LARGE,
+                        vec![shown, ty.to_string()],
+                    );
+                }
+            }
+        }
+        let ferror = match kind {
+            FLOAT_LITERAL => literals::float_literal_value(text)
+                .err()
+                .map(|e| (e, "float")),
+            DOUBLE_LITERAL => literals::double_literal_value(text)
+                .err()
+                .map(|e| (e, "double")),
+            _ => None,
+        };
+        if let Some((e, ty)) = ferror {
+            let range = p.current_range();
+            let key = match e {
+                FloatLiteralError::TooLarge => Some(messages::FP_NUMBER_TOO_LARGE),
+                FloatLiteralError::TooSmall => Some(messages::FP_NUMBER_TOO_SMALL),
+                FloatLiteralError::Malformed => None,
+            };
+            if let Some(key) = key {
+                p.push_error_force_args(range, key, vec![text.to_string(), ty.to_string()]);
+            }
+        }
+    }
+    let m = p.start();
+    p.bump_any();
+    m.complete(p, LITERAL)
+}
+
+fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    let cm = match p.current() {
+        LT => {
+            let m = p.start();
+            type_arguments(p, true);
+            match p.current() {
+                THIS_KW | SUPER_KW => {
+                    p.bump_any();
+                    arg_list(p);
+                    m.complete(p, METHOD_CALL)
+                }
+                _ => {
+                    p.error_here(messages::ILLEGAL_START_OF_EXPR);
+                    m.complete(p, ERROR)
+                }
+            }
+        }
+        L_PAREN => match analyze_parens(p, ctx.no_lambda) {
+            ParensResult::Cast => {
+                let m = p.start();
+                p.bump(L_PAREN);
+                if let Some(ty) = parse_type(p)
+                    && p.at(AMP)
+                {
+                    let i = ty.precede(p);
+                    while p.eat(AMP) {
+                        parse_type(p);
+                    }
+                    i.complete(p, INTERSECTION_TYPE);
+                }
+                p.expect(R_PAREN);
+                unary(p, ctx);
+                return Some(m.complete(p, CAST_EXPR));
+            }
+            ParensResult::ExplicitLambda => return Some(lambda(p, true, true)),
+            ParensResult::ImplicitLambda => return Some(lambda(p, true, false)),
+            ParensResult::Parens => {
+                let m = p.start();
+                p.bump(L_PAREN);
+                expr(p, ctx);
+                p.expect(R_PAREN);
+                m.complete(p, PAREN_EXPR)
+            }
+        },
+        THIS_KW => {
+            let m = p.start();
+            p.bump(THIS_KW);
+            let cm = m.complete(p, THIS_EXPR);
+            if p.at(L_PAREN) { call_from(p, cm) } else { cm }
+        }
+        SUPER_KW => {
+            let m = p.start();
+            p.bump(SUPER_KW);
+            let cm = m.complete(p, SUPER_EXPR);
+            super_suffix(p, cm)
+        }
+        INT_LITERAL | LONG_LITERAL | FLOAT_LITERAL | DOUBLE_LITERAL | CHAR_LITERAL
+        | STRING_LITERAL | TEXT_BLOCK | TRUE_KW | FALSE_KW | NULL_KW => literal(p, false),
+        NEW_KW => creator(p),
+        AT => {
+            let start = p.current_range();
+            let ty = parse_type(p)?;
+            if p.at(DOT) && p.nth_at(1, CLASS_KW) {
+                let m = ty.precede(p);
+                p.bump(DOT);
+                p.bump(CLASS_KW);
+                let range = p.current_range();
+                p.push_error_force(range, messages::NO_ANNOTATIONS_ON_DOT_CLASS);
+                m.complete(p, CLASS_LITERAL)
+            } else {
+                if !p.at(COLON2) {
+                    p.push_error(start, messages::ILLEGAL_START_OF_EXPR, vec![]);
+                }
+                ty
+            }
+        }
+        IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW => {
+            if !ctx.no_lambda && p.nth_at(1, ARROW) {
+                return Some(lambda(p, false, false));
+            }
+            name_chain(p)
+        }
+        kind if kind.is_primitive_type() => {
+            let m = p.start();
+            p.bump_any();
+            let ty = m.complete(p, PRIMITIVE_TYPE);
+            let ty = dims_opt(p, ty);
+            brackets_suffix(p, ty)
+        }
+        VOID_KW => {
+            if p.nth_at(1, DOT) {
+                let m = p.start();
+                p.bump(VOID_KW);
+                let ty = m.complete(p, VOID_TYPE);
+                brackets_suffix(p, ty)
+            } else {
+                p.error_here(messages::ILLEGAL_START_OF_EXPR);
+                return None;
+            }
+        }
+        SWITCH_KW => {
+            let m = p.start();
+            p.bump(SWITCH_KW);
+            par_expr(p);
+            switch_block(p, true);
+            m.complete(p, SWITCH_EXPR)
+        }
+        _ => {
+            p.error_here(messages::ILLEGAL_START_OF_EXPR);
+            return None;
+        }
+    };
+    let cm = term3_rest(p, cm);
+    Some(postfix(p, cm))
+}
+
+fn postfix(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
+    while p.at(PLUS2) || p.at(MINUS2) {
+        let m = cm.precede(p);
+        let op = p.position();
+        p.bump_any();
+        cm = m.complete_op(p, POSTFIX_EXPR, op);
+    }
+    cm
+}
+
+fn brackets_suffix(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
+    if p.at(DOT) {
+        let m = ty.precede(p);
+        let op = p.position();
+        p.bump(DOT);
+        p.expect(CLASS_KW);
+        return m.complete_op(p, CLASS_LITERAL, op);
+    }
+    if !p.at(COLON2) {
+        p.error_here(messages::DOT_CLASS_EXPECTED);
+    }
+    ty
+}
+
+fn call_from(p: &mut Parser<'_>, cm: CompletedMarker) -> CompletedMarker {
+    let m = p.reopen(cm);
+    arg_list(p);
+    m.complete(p, METHOD_CALL)
+}
+
+fn retag_types(p: &mut Parser<'_>, chain: &mut [CompletedMarker]) {
+    for cm in chain.iter_mut() {
+        cm.change_kind(p, CLASS_TYPE);
+    }
+}
+
+fn name_chain(p: &mut Parser<'_>) -> CompletedMarker {
+    let m = p.start();
+    if p.at_ckw(YIELD_KW) && p.nth_at(1, L_PAREN) {
+        let range = p.current_range();
+        p.push_error_force(range, messages::INVALID_YIELD);
+    }
+    ident_or_error(p);
+    let mut cm = m.complete(p, NAME_EXPR);
+    let mut chain: Vec<CompletedMarker> = Vec::new();
+    chain.push(cm);
+    loop {
+        match p.current() {
+            L_BRACK => {
+                if p.nth_at(1, R_BRACK) {
+                    retag_types(p, &mut chain);
+                    let ty = dims_opt(p, cm);
+                    return brackets_suffix(p, ty);
+                }
+                let m = cm.precede(p);
+                let op = p.position();
+                p.bump(L_BRACK);
+                expr(p, Ctx::default());
+                p.expect(R_BRACK);
+                return m.complete_op(p, ARRAY_ACCESS, op);
+            }
+            AT if at_dims(p) => {
+                retag_types(p, &mut chain);
+                let ty = dims_opt(p, cm);
+                return brackets_suffix(p, ty);
+            }
+            AT if !p.nth_at(1, INTERFACE_KW) => {
+                let start = p.current_range();
+                let m = cm.precede(p);
+                type_annotations(p);
+                if p.at(L_BRACK) {
+                    p.bump(L_BRACK);
+                    expr(p, Ctx::default());
+                    p.expect(R_BRACK);
+                    p.push_error(start, messages::ILLEGAL_START_OF_EXPR, vec![]);
+                    return m.complete(p, ARRAY_ACCESS);
+                }
+                p.push_error(start, messages::ILLEGAL_START_OF_EXPR, vec![]);
+                return m.complete(p, ERROR);
+            }
+            L_PAREN => return call_from(p, cm),
+            DOT => match p.nth(1) {
+                CLASS_KW => {
+                    retag_types(p, &mut chain);
+                    let m = cm.precede(p);
+                    let op = p.position();
+                    p.bump(DOT);
+                    p.bump(CLASS_KW);
+                    return m.complete_op(p, CLASS_LITERAL, op);
+                }
+                THIS_KW => {
+                    let m = cm.precede(p);
+                    let op = p.position();
+                    p.bump(DOT);
+                    p.bump(THIS_KW);
+                    return m.complete_op(p, THIS_EXPR, op);
+                }
+                SUPER_KW => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    p.bump(SUPER_KW);
+                    let sup = m.complete(p, SUPER_EXPR);
+                    return super_suffix(p, sup);
+                }
+                NEW_KW => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    return inner_creator(p, m);
+                }
+                LT => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    type_arguments(p, true);
+                    if p.at(SUPER_KW) || p.at(THIS_KW) {
+                        p.bump_any();
+                    } else {
+                        ident_or_error(p);
+                    }
+                    if p.at(DOT) && p.nth_at(1, IDENT) {
+                        let range = p.nth_range(1);
+                        p.push_error(range, messages::ILLEGAL_START_OF_EXPR, vec![]);
+                        return m.complete(p, FIELD_ACCESS);
+                    }
+                    arg_list(p);
+                    return m.complete(p, METHOD_CALL);
+                }
+                AT | IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW => {
+                    let m = cm.precede(p);
+                    let op = p.position();
+                    p.bump(DOT);
+                    type_annotations(p);
+                    ident_or_error(p);
+                    cm = m.complete_op(p, FIELD_ACCESS, op);
+                    chain.push(cm);
+                }
+                _ => {
+                    let m = cm.precede(p);
+                    let op = p.position();
+                    p.bump(DOT);
+                    ident_or_error(p);
+                    return m.complete_op(p, FIELD_ACCESS, op);
+                }
+            },
+            LT => {
+                if is_parameterized_type_prefix(p) {
+                    retag_types(p, &mut chain);
+                    let m = p.reopen(cm);
+                    type_arguments(p, false);
+                    cm = m.complete(p, CLASS_TYPE);
+                    return type_continuation(p, cm);
+                }
+                return cm;
+            }
+            _ => return cm,
+        }
+    }
+}
+
+fn type_continuation(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
+    while p.at(DOT) {
+        let m = cm.precede(p);
+        p.bump(DOT);
+        type_annotations(p);
+        ident_or_error(p);
+        if p.at(LT) {
+            type_arguments(p, false);
+        }
+        cm = m.complete(p, CLASS_TYPE);
+    }
+    let ty = dims_opt(p, cm);
+    if !p.at(COLON2) {
+        let range = p.current_range();
+        p.push_error(range, messages::ILLEGAL_START_OF_EXPR, vec![]);
+    }
+    ty
+}
+
+fn super_suffix(p: &mut Parser<'_>, sup: CompletedMarker) -> CompletedMarker {
+    match p.current() {
+        L_PAREN => call_from(p, sup),
+        COLON2 => sup,
+        _ => {
+            let m = sup.precede(p);
+            p.expect(DOT);
+            if p.at(LT) {
+                type_arguments(p, true);
+            }
+            ident_or_error(p);
+            if p.at(L_PAREN) {
+                arg_list(p);
+                m.complete(p, METHOD_CALL)
+            } else {
+                m.complete(p, FIELD_ACCESS)
+            }
+        }
+    }
+}
+
+fn term3_rest(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
+    loop {
+        match p.current() {
+            L_BRACK => {
+                let m = cm.precede(p);
+                let op = p.position();
+                p.bump(L_BRACK);
+                expr(p, Ctx::default());
+                p.expect(R_BRACK);
+                cm = m.complete_op(p, ARRAY_ACCESS, op);
+            }
+            DOT => match p.nth(1) {
+                LT => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    type_arguments(p, true);
+                    if p.at(SUPER_KW) {
+                        p.bump_any();
+                    } else {
+                        ident_or_error(p);
+                    }
+                    arg_list(p);
+                    cm = m.complete(p, METHOD_CALL);
+                }
+                SUPER_KW => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    p.bump(SUPER_KW);
+                    arg_list(p);
+                    cm = m.complete(p, METHOD_CALL);
+                }
+                NEW_KW => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    cm = inner_creator(p, m);
+                }
+                _ => {
+                    let m = cm.precede(p);
+                    let op = p.position();
+                    p.bump(DOT);
+                    ident_or_error(p);
+                    cm = m.complete_op(p, FIELD_ACCESS, op);
+                    if p.at(L_PAREN) {
+                        cm = call_from(p, cm);
+                    }
+                }
+            },
+            COLON2 => {
+                let m = cm.precede(p);
+                p.bump(COLON2);
+                if p.at(LT) {
+                    type_arguments(p, true);
+                }
+                if p.at(NEW_KW) {
+                    p.bump(NEW_KW);
+                } else {
+                    ident_or_error(p);
+                }
+                cm = m.complete(p, METHOD_REF);
+            }
+            _ => return cm,
+        }
+    }
+}
+
+fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMarker {
+    let m = p.start();
+    if explicit {
+        formal_parameters(p, ParamCtx::Lambda);
+    } else {
+        let params = p.start();
+        if has_parens {
+            p.bump(L_PAREN);
+            if !p.at(R_PAREN) {
+                loop {
+                    let param = p.start();
+                    ident_or_error(p);
+                    param.complete(p, PARAMETER);
+                    if !p.eat(COMMA) {
+                        break;
+                    }
+                }
+            }
+            p.expect(R_PAREN);
+        } else {
+            let param = p.start();
+            ident_or_error(p);
+            param.complete(p, PARAMETER);
+        }
+        params.complete(p, LAMBDA_PARAMETERS);
+    }
+    p.expect(ARROW);
+    if p.at(L_BRACE) {
+        block(p);
+    } else {
+        expr(p, Ctx::default());
+    }
+    m.complete(p, LAMBDA_EXPR)
+}
+
+fn creator(p: &mut Parser<'_>) -> CompletedMarker {
+    let m = p.start();
+    p.bump(NEW_KW);
+    if p.at(LT) {
+        type_arguments(p, false);
+    }
+    let t = p.start();
+    type_annotations(p);
+    let kind = p.current();
+    if kind.is_primitive_type() {
+        p.bump_any();
+        t.complete(p, PRIMITIVE_TYPE);
+        return array_creator_rest(p, m);
+    }
+    if !matches!(kind, IDENT | UNDERSCORE) {
+        p.error_expected(&[IDENT]);
+        t.abandon(p);
+        return m.complete(p, NEW_EXPR);
+    }
+    class_type_rest(p, t, true);
+    if p.at(L_BRACK) || (p.at(AT) && at_dims_or_dim_expr(p)) {
+        return array_creator_rest(p, m);
+    }
+    if !p.at(L_PAREN) {
+        p.error_expected_here(&[L_PAREN, L_BRACK]);
+        return m.complete(p, NEW_EXPR);
+    }
+    class_creator_rest(p, m)
+}
+
+fn at_dims_or_dim_expr(p: &Parser<'_>) -> bool {
+    let n = super::types::skip_annotations(p, 0);
+    p.nth_at(n, L_BRACK)
+}
+
+fn class_creator_rest(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    arg_list(p);
+    if p.at(L_BRACE) {
+        class_body(p, &BodyCtx::anonymous());
+    }
+    m.complete(p, NEW_EXPR)
+}
+
+fn inner_creator(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    p.bump(NEW_KW);
+    if p.at(LT) {
+        type_arguments(p, false);
+    }
+    let t = p.start();
+    type_annotations(p);
+    ident_or_error(p);
+    if p.at(LT) {
+        super::types::diamond_type_arguments(p);
+    }
+    t.complete(p, CLASS_TYPE);
+    class_creator_rest(p, m)
+}
+
+fn array_creator_rest(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    if at_dims(p) {
+        creation_dims(p);
+        if p.at(L_BRACE) {
+            array_initializer(p);
+        } else {
+            p.error_here(messages::ARRAY_DIMENSION_MISSING);
+        }
+        return m.complete(p, ARRAY_CREATION_EXPR);
+    }
+    while (p.at(L_BRACK) && !p.nth_at(1, R_BRACK)) || (p.at(AT) && at_dim_expr_after_annotations(p))
+    {
+        let d = p.start();
+        type_annotations(p);
+        p.bump(L_BRACK);
+        expr(p, Ctx::default());
+        p.expect(R_BRACK);
+        d.complete(p, DIM_EXPR);
+    }
+    if at_dims(p) {
+        creation_dims(p);
+    }
+    if p.at(L_BRACE) {
+        p.error_here(messages::ARRAY_CREATION_BOTH_DIMENSION_AND_INITIALIZATION);
+        array_initializer(p);
+    }
+    m.complete(p, ARRAY_CREATION_EXPR)
+}
+
+fn creation_dims(p: &mut Parser<'_>) {
+    let d = p.start();
+    while p.at(L_BRACK) || (p.at(AT) && at_dims_or_dim_expr(p)) {
+        type_annotations(p);
+        p.bump(L_BRACK);
+        if !p.expect(R_BRACK) {
+            break;
+        }
+    }
+    d.complete(p, DIMS);
+}
+
+fn at_dim_expr_after_annotations(p: &Parser<'_>) -> bool {
+    let n = super::types::skip_annotations(p, 0);
+    p.nth_at(n, L_BRACK) && !p.nth_at(n + 1, R_BRACK)
+}
+
+pub(crate) fn arg_list(p: &mut Parser<'_>) {
+    let m = p.start();
+    if !p.expect(L_PAREN) {
+        m.complete(p, ARG_LIST);
+        return;
+    }
+    if !p.at(R_PAREN) {
+        loop {
+            let start = p.position();
+            expr(p, Ctx::default());
+            if !p.eat(COMMA) {
+                break;
+            }
+            if p.position() == start + 1 && p.at(R_PAREN) {
+                break;
+            }
+        }
+    }
+    p.expect_or(R_PAREN, &[R_PAREN, COMMA]);
+    m.complete(p, ARG_LIST);
+}
+
+pub(crate) fn variable_initializer(p: &mut Parser<'_>) {
+    if p.at(L_BRACE) {
+        array_initializer(p);
+    } else {
+        expr(p, Ctx::default());
+    }
+}
+
+pub(crate) fn array_initializer(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.bump(L_BRACE);
+    if p.at(COMMA) {
+        p.bump(COMMA);
+    } else if !p.at(R_BRACE) {
+        variable_initializer(p);
+        while p.at(COMMA) {
+            p.bump(COMMA);
+            if p.at(R_BRACE) {
+                break;
+            }
+            let start = p.position();
+            variable_initializer(p);
+            if p.position() == start {
+                break;
+            }
+        }
+    }
+    p.expect(R_BRACE);
+    m.complete(p, ARRAY_INITIALIZER);
+}
+
+pub(crate) fn element_value(p: &mut Parser<'_>) {
+    match p.current() {
+        AT => {
+            annotation(p);
+        }
+        L_BRACE => {
+            let m = p.start();
+            p.bump(L_BRACE);
+            if p.at(COMMA) {
+                p.bump(COMMA);
+            } else if !p.at(R_BRACE) {
+                element_value(p);
+                while p.at(COMMA) {
+                    p.bump(COMMA);
+                    if p.at(R_BRACE) {
+                        break;
+                    }
+                    let start = p.position();
+                    element_value(p);
+                    if p.position() == start {
+                        break;
+                    }
+                }
+            }
+            p.expect_key(R_BRACE, messages::ANNOTATION_MISSING_ELEMENT_VALUE);
+            m.complete(p, ELEMENT_VALUE_ARRAY);
+        }
+        _ => {
+            conditional(p, Ctx::default());
+        }
+    }
+}

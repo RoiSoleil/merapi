@@ -1,0 +1,874 @@
+use merapi_diag::MessageKey;
+use merapi_span::{TextRange, TextSize};
+
+use crate::SyntaxError;
+use crate::SyntaxKind::{self, *};
+use crate::lexer::Lexed;
+use crate::messages;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct TokenSet([u64; 3]);
+
+impl TokenSet {
+    pub(crate) const fn new(kinds: &[SyntaxKind]) -> TokenSet {
+        let mut res = [0u64; 3];
+        let mut i = 0;
+        while i < kinds.len() {
+            let k = kinds[i] as usize;
+            res[k / 64] |= 1u64 << (k % 64);
+            i += 1;
+        }
+        TokenSet(res)
+    }
+
+    pub(crate) const fn contains(&self, kind: SyntaxKind) -> bool {
+        let k = kind as usize;
+        if k >= 192 {
+            return false;
+        }
+        self.0[k / 64] & (1u64 << (k % 64)) != 0
+    }
+}
+
+const RED_ZONE: usize = 128 * 1024;
+const STACK_SEGMENT: usize = 8 * 1024 * 1024;
+
+pub(crate) fn guarded<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
+}
+
+pub(crate) struct Input {
+    kinds: Vec<SyntaxKind>,
+    contextual: Vec<SyntaxKind>,
+    joint: Vec<bool>,
+    raw: Vec<u32>,
+}
+
+impl Input {
+    pub(crate) fn new(lexed: &Lexed<'_>) -> Input {
+        let n = lexed.len();
+        let mut kinds = Vec::with_capacity(n / 2 + 1);
+        let mut contextual = Vec::with_capacity(n / 2 + 1);
+        let mut joint = Vec::with_capacity(n / 2 + 1);
+        let mut raw = Vec::with_capacity(n / 2 + 1);
+        let mut prev_raw: Option<usize> = None;
+        for i in 0..n {
+            let kind = lexed.kind(i);
+            if kind.is_trivia() {
+                continue;
+            }
+            if let Some(p) = prev_raw
+                && p + 1 == i
+                && let Some(last) = joint.last_mut()
+            {
+                *last = true;
+            }
+            kinds.push(kind);
+            contextual.push(lexed.contextual_kind(i));
+            joint.push(false);
+            raw.push(i as u32);
+            prev_raw = Some(i);
+        }
+        raw.push(n as u32);
+        Input {
+            kinds,
+            contextual,
+            joint,
+            raw,
+        }
+    }
+
+    pub(crate) fn kind(&self, i: usize) -> SyntaxKind {
+        self.kinds.get(i).copied().unwrap_or(EOF)
+    }
+
+    pub(crate) fn contextual(&self, i: usize) -> SyntaxKind {
+        self.contextual.get(i).copied().unwrap_or(EOF)
+    }
+
+    pub(crate) fn is_joint(&self, i: usize) -> bool {
+        self.joint.get(i).copied().unwrap_or(false)
+    }
+
+    pub(crate) fn raw_index(&self, i: usize) -> usize {
+        self.raw[i.min(self.kinds.len())] as usize
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.kinds.len()
+    }
+
+    pub(crate) fn token_index_for_raw(&self, raw: usize) -> usize {
+        self.raw[..self.kinds.len()].partition_point(|&r| (r as usize) < raw)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Event {
+    Start {
+        kind: SyntaxKind,
+        forward_parent: Option<u32>,
+    },
+    Finish,
+    Token {
+        kind: SyntaxKind,
+        n_raw: u8,
+    },
+    Tombstone,
+}
+
+pub(crate) struct Parser<'t> {
+    input: &'t Input,
+    lexed: &'t Lexed<'t>,
+    pos: usize,
+    pub(crate) events: Vec<Event>,
+    pub(crate) errors: Vec<(u32, SyntaxError)>,
+    last_error: Option<TextSize>,
+    eof_reported: bool,
+    pub(crate) module_info: bool,
+    pub(crate) last_declarator_name: Option<TextRange>,
+    pub(crate) last_modifier_flags: u32,
+    pub(crate) decl_is_sealed: bool,
+    error_end: Option<usize>,
+    last_completed: Option<(u32, usize)>,
+}
+
+pub(crate) struct Marker {
+    pos: u32,
+    start: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CompletedMarker {
+    pos: u32,
+    kind: SyntaxKind,
+    start: u32,
+    op: Option<u32>,
+}
+
+impl Marker {
+    pub(crate) fn complete(self, p: &mut Parser<'_>, kind: SyntaxKind) -> CompletedMarker {
+        self.complete_inner(p, kind, None)
+    }
+
+    pub(crate) fn complete_op(
+        self,
+        p: &mut Parser<'_>,
+        kind: SyntaxKind,
+        op: usize,
+    ) -> CompletedMarker {
+        self.complete_inner(p, kind, Some(op as u32))
+    }
+
+    fn complete_inner(
+        self,
+        p: &mut Parser<'_>,
+        kind: SyntaxKind,
+        op: Option<u32>,
+    ) -> CompletedMarker {
+        let idx = self.pos as usize;
+        if let Event::Start { kind: slot, .. } = &mut p.events[idx] {
+            *slot = kind;
+        }
+        p.events.push(Event::Finish);
+        p.last_completed = Some((self.pos, p.events.len() - 1));
+        CompletedMarker {
+            pos: self.pos,
+            kind,
+            start: self.start,
+            op,
+        }
+    }
+
+    pub(crate) fn abandon(self, p: &mut Parser<'_>) {
+        let idx = self.pos as usize;
+        if idx == p.events.len() - 1 {
+            p.events.pop();
+        } else {
+            p.events[idx] = Event::Tombstone;
+        }
+    }
+}
+
+impl CompletedMarker {
+    pub(crate) fn precede(self, p: &mut Parser<'_>) -> Marker {
+        let mut new_pos = p.start();
+        new_pos.start = self.start;
+        let idx = self.pos as usize;
+        if let Event::Start { forward_parent, .. } = &mut p.events[idx] {
+            *forward_parent = Some(new_pos.pos - self.pos);
+        }
+        new_pos
+    }
+
+    pub(crate) fn kind(&self) -> SyntaxKind {
+        self.kind
+    }
+
+    pub(crate) fn change_kind(&mut self, p: &mut Parser<'_>, kind: SyntaxKind) {
+        let idx = self.pos as usize;
+        if let Event::Start { kind: slot, .. } = &mut p.events[idx] {
+            *slot = kind;
+        }
+        self.kind = kind;
+    }
+}
+
+impl<'t> Parser<'t> {
+    pub(crate) fn new(input: &'t Input, lexed: &'t Lexed<'t>) -> Parser<'t> {
+        Parser {
+            input,
+            lexed,
+            pos: 0,
+            events: Vec::with_capacity(input.len() * 2 + 16),
+            errors: Vec::new(),
+            last_error: None,
+            eof_reported: false,
+            module_info: false,
+            last_declarator_name: None,
+            last_modifier_flags: 0,
+            decl_is_sealed: false,
+            error_end: None,
+            last_completed: None,
+        }
+    }
+
+    pub(crate) fn nth(&self, n: usize) -> SyntaxKind {
+        self.input.kind(self.pos + n)
+    }
+
+    pub(crate) fn current(&self) -> SyntaxKind {
+        self.input.kind(self.pos)
+    }
+
+    pub(crate) fn at(&self, kind: SyntaxKind) -> bool {
+        self.current() == kind
+    }
+
+    pub(crate) fn nth_at(&self, n: usize, kind: SyntaxKind) -> bool {
+        self.nth(n) == kind
+    }
+
+    pub(crate) fn nth_ckw(&self, n: usize) -> SyntaxKind {
+        if self.nth(n) == IDENT {
+            self.input.contextual(self.pos + n)
+        } else {
+            EOF
+        }
+    }
+
+    pub(crate) fn at_ckw(&self, kw: SyntaxKind) -> bool {
+        self.nth_ckw(0) == kw
+    }
+
+    pub(crate) fn nth_at_ckw(&self, n: usize, kw: SyntaxKind) -> bool {
+        self.nth_ckw(n) == kw
+    }
+
+    pub(crate) fn is_joint(&self, n: usize) -> bool {
+        self.input.is_joint(self.pos + n)
+    }
+
+    pub(crate) fn nth_text(&self, n: usize) -> &'t str {
+        let raw = self.input.raw_index(self.pos + n);
+        if raw >= self.lexed.len() {
+            ""
+        } else {
+            self.lexed.text(raw)
+        }
+    }
+
+    pub(crate) fn position(&self) -> usize {
+        self.pos
+    }
+
+    pub(crate) fn start(&mut self) -> Marker {
+        let pos = self.events.len() as u32;
+        self.events.push(Event::Start {
+            kind: ERROR,
+            forward_parent: None,
+        });
+        Marker {
+            pos,
+            start: self.pos as u32,
+        }
+    }
+
+    pub(crate) fn node_pos(&self, cm: &CompletedMarker) -> TextSize {
+        self.token_range(cm.op.unwrap_or(cm.start) as usize).start()
+    }
+
+    pub(crate) fn node_range(&self, cm: &CompletedMarker) -> TextRange {
+        let start = self.node_pos(cm);
+        TextRange::new(start, self.prev_end().max(start))
+    }
+
+    pub(crate) fn bump_any(&mut self) {
+        let kind = self.current();
+        if kind == EOF {
+            return;
+        }
+        self.do_bump(kind, 1);
+    }
+
+    pub(crate) fn bump(&mut self, kind: SyntaxKind) {
+        debug_assert!(
+            self.at(kind),
+            "expected {:?}, found {:?}",
+            kind,
+            self.current()
+        );
+        self.bump_any();
+    }
+
+    pub(crate) fn bump_remap(&mut self, kind: SyntaxKind) {
+        if self.current() == EOF {
+            return;
+        }
+        self.do_bump(kind, 1);
+    }
+
+    pub(crate) fn bump_composite(&mut self, kind: SyntaxKind, n: u8) {
+        self.do_bump(kind, n);
+    }
+
+    fn do_bump(&mut self, kind: SyntaxKind, n: u8) {
+        self.pos += n as usize;
+        self.events.push(Event::Token { kind, n_raw: n });
+    }
+
+    pub(crate) fn eat(&mut self, kind: SyntaxKind) -> bool {
+        if self.at(kind) {
+            self.bump_any();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn gt_composite(&self) -> Option<(SyntaxKind, u8)> {
+        if !self.at(GT) {
+            return None;
+        }
+        if self.is_joint(0) && self.nth_at(1, GT) {
+            if self.is_joint(1) && self.nth_at(2, GT) {
+                if self.is_joint(2) && self.nth_at(3, EQ) {
+                    return Some((USHREQ, 4));
+                }
+                return Some((USHR, 3));
+            }
+            if self.is_joint(1) && self.nth_at(2, EQ) {
+                return Some((SHREQ, 3));
+            }
+            return Some((SHR, 2));
+        }
+        if self.is_joint(0) && self.nth_at(1, EQ) {
+            return Some((GTEQ, 2));
+        }
+        Some((GT, 1))
+    }
+
+    pub(crate) fn at_non_sealed(&self, n: usize) -> bool {
+        self.nth_at_ckw(n, NON_KW)
+            && self.nth_at(n + 1, MINUS)
+            && self.nth_at_ckw(n + 2, SEALED_KW)
+            && self.is_joint(n)
+            && self.is_joint(n + 1)
+    }
+
+    fn token_range(&self, i: usize) -> TextRange {
+        let raw = self.input.raw_index(i);
+        if raw >= self.lexed.len() {
+            let end = TextSize::from(self.lexed.as_str().len() as u32);
+            TextRange::empty(end)
+        } else {
+            self.lexed.range(raw)
+        }
+    }
+
+    pub(crate) fn prev_kind(&self) -> SyntaxKind {
+        if self.pos == 0 {
+            EOF
+        } else {
+            self.input.kind(self.pos - 1)
+        }
+    }
+
+    pub(crate) fn current_range(&self) -> TextRange {
+        self.token_range(self.pos)
+    }
+
+    pub(crate) fn nth_range(&self, n: usize) -> TextRange {
+        self.token_range(self.pos + n)
+    }
+
+    pub(crate) fn prev_end(&self) -> TextSize {
+        if self.pos == 0 {
+            return TextSize::from(0);
+        }
+        self.token_range(self.pos - 1).end()
+    }
+
+    pub(crate) fn found_description(&self) -> String {
+        match self.current() {
+            EOF => "end of file".to_string(),
+            _ => format!("`{}`", self.nth_text(0)),
+        }
+    }
+
+    pub(crate) fn found_text(&self) -> String {
+        match self.current() {
+            EOF => "EOF".to_string(),
+            _ => self.nth_text(0).to_string(),
+        }
+    }
+
+    pub(crate) fn reopen(&mut self, cm: CompletedMarker) -> Marker {
+        let last = self.events.len().wrapping_sub(1);
+        if self.last_completed == Some((cm.pos, last))
+            && matches!(self.events.last(), Some(Event::Finish))
+        {
+            self.events.pop();
+            self.last_completed = None;
+            return Marker {
+                pos: cm.pos,
+                start: cm.start,
+            };
+        }
+        cm.precede(self)
+    }
+
+    pub(crate) fn at_or_before_error_end(&self) -> bool {
+        self.error_end.is_some_and(|e| self.pos <= e)
+    }
+
+    pub(crate) fn current_has_lex_error(&self) -> bool {
+        let range = self.current_range();
+        let errors = self.lexed.errors();
+        let idx = errors.partition_point(|e| e.range.start() < range.start());
+        idx < errors.len() && errors[idx].range.start() < range.end()
+    }
+
+    pub(crate) fn push_error_force(&mut self, range: TextRange, key: MessageKey) {
+        self.push_error_force_args(range, key, Vec::new());
+    }
+
+    pub(crate) fn push_error_force_args(
+        &mut self,
+        range: TextRange,
+        key: MessageKey,
+        args: Vec<String>,
+    ) {
+        self.errors
+            .push((self.pos as u32, SyntaxError { range, key, args }));
+    }
+
+    fn lexer_error_since(&self, start: TextSize) -> bool {
+        let end = self.current_range().end();
+        let errors = self.lexed.errors();
+        let idx = errors.partition_point(|e| e.range.start() < start);
+        idx < errors.len() && errors[idx].range.start() <= end
+    }
+
+    pub(crate) fn push_error(&mut self, range: TextRange, key: MessageKey, args: Vec<String>) {
+        self.push_error_inner(range, key, args, true);
+    }
+
+    pub(crate) fn push_error_no_eof(&mut self, range: TextRange, key: MessageKey) {
+        self.push_error_inner(range, key, Vec::new(), false);
+    }
+
+    fn push_error_inner(
+        &mut self,
+        range: TextRange,
+        key: MessageKey,
+        args: Vec<String>,
+        eof_error: bool,
+    ) {
+        self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
+        if self.current() == ERROR_TOKEN || self.lexer_error_since(range.start()) {
+            return;
+        }
+        if let Some(last) = self.last_error
+            && range.start() <= last
+        {
+            return;
+        }
+        if self.current() == EOF && eof_error {
+            if self.eof_reported {
+                return;
+            }
+            self.eof_reported = true;
+            self.last_error = Some(range.start());
+            self.errors.push((
+                self.pos as u32,
+                SyntaxError {
+                    range,
+                    key: messages::PREMATURE_EOF,
+                    args: Vec::new(),
+                },
+            ));
+            return;
+        }
+        self.last_error = Some(range.start());
+        self.errors
+            .push((self.pos as u32, SyntaxError { range, key, args }));
+    }
+
+    pub(crate) fn error_here(&mut self, key: MessageKey) {
+        let args = vec![self.found_description(), self.found_text()];
+        let range = self.current_range();
+        self.push_error(range, key, args);
+    }
+
+    pub(crate) fn error_here_args(&mut self, key: MessageKey, args: Vec<String>) {
+        let range = self.current_range();
+        self.push_error(range, key, args);
+    }
+
+    pub(crate) fn error_after_prev(&mut self, key: MessageKey, args: Vec<String>) {
+        let end = self.prev_end();
+        self.push_error(TextRange::empty(end), key, args);
+    }
+
+    pub(crate) fn error_expected_here(&mut self, kinds: &[SyntaxKind]) {
+        let args = self.expected_args(kinds);
+        let key = Self::expected_key(kinds);
+        self.error_here_args(key, args);
+    }
+
+    fn expected_key(kinds: &[SyntaxKind]) -> MessageKey {
+        match kinds.len() {
+            1 => messages::EXPECTED,
+            2 => messages::EXPECTED2,
+            3 => messages::EXPECTED3,
+            _ => messages::EXPECTED4,
+        }
+    }
+
+    fn expected_args(&self, kinds: &[SyntaxKind]) -> Vec<String> {
+        let mut args: Vec<String> = kinds
+            .iter()
+            .take(4)
+            .map(|k| k.javac_name().to_string())
+            .collect();
+        let bare: Vec<&str> = kinds
+            .iter()
+            .map(|k| match k {
+                IDENT => "Identifier",
+                _ => k.text().unwrap_or("token"),
+            })
+            .collect();
+        args.push(self.found_description());
+        args.push(self.found_text());
+        args.push(bare.join(", "));
+        args
+    }
+
+    pub(crate) fn error_expected(&mut self, kinds: &[SyntaxKind]) {
+        let key = Self::expected_key(kinds);
+        let args = self.expected_args(kinds);
+        if self.pos > 0 {
+            self.error_after_prev(key, args);
+        } else {
+            self.error_here_args(key, args);
+        }
+    }
+
+    pub(crate) fn expect_or(&mut self, kind: SyntaxKind, message: &[SyntaxKind]) -> bool {
+        if self.eat(kind) {
+            return true;
+        }
+        self.error_expected(message);
+        false
+    }
+
+    pub(crate) fn expect_key(&mut self, kind: SyntaxKind, key: MessageKey) -> bool {
+        if self.eat(kind) {
+            return true;
+        }
+        let args = vec![self.found_description(), self.found_text()];
+        self.error_after_prev(key, args);
+        false
+    }
+
+    pub(crate) fn expect(&mut self, kind: SyntaxKind) -> bool {
+        if self.eat(kind) {
+            return true;
+        }
+        self.error_expected(&[kind]);
+        false
+    }
+
+    pub(crate) fn err_and_bump(&mut self, key: MessageKey) {
+        self.error_here(key);
+        self.bump_error();
+    }
+
+    pub(crate) fn bump_error(&mut self) {
+        if self.at(EOF) {
+            return;
+        }
+        let m = self.start();
+        self.bump_any();
+        m.complete(self, ERROR);
+    }
+}
+
+pub(crate) fn build_tree(lexed: &Lexed<'_>, mut events: Vec<Event>) -> (rowan::GreenNode, usize) {
+    let mut builder = Builder {
+        lexed,
+        pos: 0,
+        inner: GreenSink::new(lexed.len() / 8 + 16),
+        depth: 0,
+        max_depth: 0,
+    };
+    let mut forward_parents: Vec<SyntaxKind> = Vec::new();
+    for i in 0..events.len() {
+        match std::mem::replace(&mut events[i], Event::Tombstone) {
+            Event::Start {
+                kind,
+                forward_parent,
+            } => {
+                forward_parents.push(kind);
+                let mut idx = i;
+                let mut fp = forward_parent;
+                while let Some(fwd) = fp {
+                    idx += fwd as usize;
+                    fp = match std::mem::replace(&mut events[idx], Event::Tombstone) {
+                        Event::Start {
+                            kind,
+                            forward_parent,
+                        } => {
+                            forward_parents.push(kind);
+                            forward_parent
+                        }
+                        _ => None,
+                    };
+                }
+                for kind in forward_parents.drain(..).rev() {
+                    builder.start_node(kind);
+                }
+            }
+            Event::Finish => builder.finish_node(),
+            Event::Token { kind, n_raw } => builder.token(kind, n_raw as usize),
+            Event::Tombstone => {}
+        }
+    }
+    builder.finish()
+}
+
+type GreenElement = rowan::NodeOrToken<rowan::GreenNode, rowan::GreenToken>;
+
+const INTERNED_TOKEN_LEN: usize = 32;
+
+struct GreenSink<'s> {
+    parents: Vec<(SyntaxKind, usize)>,
+    children: Vec<GreenElement>,
+    tokens: FxHashMap<(SyntaxKind, &'s str), rowan::GreenToken>,
+    leaves: FxHashMap<(SyntaxKind, [usize; 3]), rowan::GreenNode>,
+    fixed: Vec<Option<rowan::GreenToken>>,
+}
+
+type FxHashMap<K, V> =
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
+
+impl<'s> GreenSink<'s> {
+    fn new(capacity: usize) -> GreenSink<'s> {
+        GreenSink {
+            parents: Vec::with_capacity(64),
+            children: Vec::with_capacity(256),
+            tokens: FxHashMap::with_capacity_and_hasher(capacity, Default::default()),
+            leaves: FxHashMap::with_capacity_and_hasher(capacity / 2, Default::default()),
+            fixed: vec![None; SyntaxKind::__LAST as usize],
+        }
+    }
+
+    fn token(&mut self, kind: SyntaxKind, text: &'s str) {
+        if let Some(fixed) = kind.text()
+            && fixed.len() == text.len()
+        {
+            let slot = &mut self.fixed[kind as usize];
+            let token = slot
+                .get_or_insert_with(|| rowan::GreenToken::new(kind.into(), text))
+                .clone();
+            self.children.push(rowan::NodeOrToken::Token(token));
+            return;
+        }
+        let token = if text.len() <= INTERNED_TOKEN_LEN {
+            self.tokens
+                .entry((kind, text))
+                .or_insert_with(|| rowan::GreenToken::new(kind.into(), text))
+                .clone()
+        } else {
+            rowan::GreenToken::new(kind.into(), text)
+        };
+        self.children.push(rowan::NodeOrToken::Token(token));
+    }
+
+    fn start_node(&mut self, kind: SyntaxKind) {
+        self.parents.push((kind, self.children.len()));
+    }
+
+    fn finish_node(&mut self) {
+        let Some((kind, first)) = self.parents.pop() else {
+            return;
+        };
+        let leaf = &self.children[first..];
+        if !leaf.is_empty() && leaf.len() <= 3 {
+            let mut key = [0usize; 3];
+            let mut all_tokens = true;
+            for (slot, element) in key.iter_mut().zip(leaf) {
+                match element {
+                    rowan::NodeOrToken::Token(token) => {
+                        *slot = std::ptr::from_ref::<rowan::GreenTokenData>(token) as usize;
+                    }
+                    rowan::NodeOrToken::Node(_) => {
+                        all_tokens = false;
+                        break;
+                    }
+                }
+            }
+            if all_tokens {
+                let node = match self.leaves.entry((kind, key)) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+                    std::collections::hash_map::Entry::Vacant(entry) => entry
+                        .insert(rowan::GreenNode::new(
+                            kind.into(),
+                            self.children[first..].iter().cloned(),
+                        ))
+                        .clone(),
+                };
+                self.children.truncate(first);
+                self.children.push(rowan::NodeOrToken::Node(node));
+                return;
+            }
+        }
+        let node = rowan::GreenNode::new(kind.into(), self.children.drain(first..));
+        self.children.push(rowan::NodeOrToken::Node(node));
+    }
+
+    fn finish(mut self) -> rowan::GreenNode {
+        while !self.parents.is_empty() {
+            self.finish_node();
+        }
+        match self.children.pop() {
+            Some(rowan::NodeOrToken::Node(node)) if self.children.is_empty() => node,
+            Some(element) => {
+                self.children.push(element);
+                rowan::GreenNode::new(COMPILATION_UNIT.into(), self.children.drain(..))
+            }
+            None => rowan::GreenNode::new(COMPILATION_UNIT.into(), std::iter::empty()),
+        }
+    }
+}
+
+struct Builder<'a, 'b> {
+    lexed: &'a Lexed<'b>,
+    pos: usize,
+    inner: GreenSink<'b>,
+    depth: usize,
+    max_depth: usize,
+}
+
+impl Builder<'_, '_> {
+    fn eat_trivias(&mut self) {
+        while self.pos < self.lexed.len() && self.lexed.kind(self.pos).is_trivia() {
+            let kind = self.lexed.kind(self.pos);
+            let text = self.lexed.text(self.pos);
+            self.inner.token(kind, text);
+            self.pos += 1;
+        }
+    }
+
+    fn eat_n_trivias(&mut self, n: usize) {
+        for _ in 0..n {
+            let kind = self.lexed.kind(self.pos);
+            let text = self.lexed.text(self.pos);
+            self.inner.token(kind, text);
+            self.pos += 1;
+        }
+    }
+
+    fn token(&mut self, kind: SyntaxKind, n_raw: usize) {
+        self.eat_trivias();
+        let start = self.lexed.text_start(self.pos);
+        let end = self.lexed.text_start(self.pos + n_raw);
+        let text = &self.lexed.as_str()[start..end];
+        self.inner.token(kind, text);
+        self.pos += n_raw;
+    }
+
+    fn start_node(&mut self, kind: SyntaxKind) {
+        if self.depth == 0 {
+            self.inner.start_node(kind);
+            self.depth += 1;
+            return;
+        }
+        let mut n_trivias = 0;
+        while self.pos + n_trivias < self.lexed.len()
+            && self.lexed.kind(self.pos + n_trivias).is_trivia()
+        {
+            n_trivias += 1;
+        }
+        let n_attached = if attaches_comments(kind) {
+            n_attached_trivias(self.lexed, self.pos, n_trivias)
+        } else {
+            0
+        };
+        self.eat_n_trivias(n_trivias - n_attached);
+        self.inner.start_node(kind);
+        self.depth += 1;
+        self.max_depth = self.max_depth.max(self.depth);
+        self.eat_n_trivias(n_attached);
+    }
+
+    fn finish_node(&mut self) {
+        if self.depth == 1 {
+            self.eat_trivias();
+        }
+        self.depth -= 1;
+        self.inner.finish_node();
+    }
+
+    fn finish(self) -> (rowan::GreenNode, usize) {
+        (self.inner.finish(), self.max_depth)
+    }
+}
+
+fn attaches_comments(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        CLASS_DECL
+            | INTERFACE_DECL
+            | ENUM_DECL
+            | RECORD_DECL
+            | ANNOTATION_TYPE_DECL
+            | FIELD_DECL
+            | METHOD_DECL
+            | CONSTRUCTOR_DECL
+            | COMPACT_CONSTRUCTOR_DECL
+            | ENUM_CONSTANT
+            | PACKAGE_DECL
+            | MODULE_DECL
+            | INITIALIZER
+            | RECORD_COMPONENT
+    )
+}
+
+fn n_attached_trivias(lexed: &Lexed<'_>, start: usize, n: usize) -> usize {
+    let mut res = 0;
+    for i in (0..n).rev() {
+        let idx = start + i;
+        let kind = lexed.kind(idx);
+        if kind == WHITESPACE {
+            let text = lexed.text(idx);
+            if text.contains("\n\n") || text.contains("\r\n\r\n") || text.contains("\r\r") {
+                break;
+            }
+        } else if kind.is_comment() {
+            res = n - i;
+        }
+    }
+    res
+}

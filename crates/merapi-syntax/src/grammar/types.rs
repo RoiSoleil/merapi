@@ -1,0 +1,600 @@
+use super::decls::annotation;
+use super::ident_or_error;
+use crate::SyntaxKind::{self, *};
+use crate::messages;
+use crate::parser::{CompletedMarker, Marker, Parser};
+
+pub(crate) fn type_annotations(p: &mut Parser<'_>) -> bool {
+    let mut any = false;
+    while p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
+        annotation(p);
+        any = true;
+    }
+    any
+}
+
+pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    crate::parser::guarded(|| parse_type_inner(p))
+}
+
+fn parse_type_inner(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    let m = p.start();
+    type_annotations(p);
+    let ty = unannotated_type_in(p, m)?;
+    Some(type_dims_opt(p, ty))
+}
+
+pub(crate) fn parse_type_or_void(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    if p.at(VOID_KW) {
+        let m = p.start();
+        p.bump(VOID_KW);
+        return Some(m.complete(p, VOID_TYPE));
+    }
+    parse_type(p)
+}
+
+fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker> {
+    let kind = p.current();
+    if kind.is_primitive_type() {
+        p.bump_any();
+        return Some(m.complete(p, PRIMITIVE_TYPE));
+    }
+    match kind {
+        IDENT | UNDERSCORE => Some(class_type_rest(p, m, false)),
+        VOID_KW => {
+            p.bump_any();
+            Some(m.complete(p, VOID_TYPE))
+        }
+        ASSERT_KW | ENUM_KW => {
+            p.error_expected(&[IDENT]);
+            p.bump_any();
+            Some(m.complete(p, CLASS_TYPE))
+        }
+        _ => {
+            p.error_here(messages::ILLEGAL_START_OF_TYPE);
+            m.abandon(p);
+            None
+        }
+    }
+}
+
+pub(crate) fn class_type_rest(p: &mut Parser<'_>, m: Marker, diamond: bool) -> CompletedMarker {
+    p.bump_any();
+    if p.at(LT) {
+        type_arguments_impl(p, false, diamond);
+    }
+    let mut cm = m.complete(p, CLASS_TYPE);
+    while p.at(DOT) && matches!(p.nth(1), IDENT | UNDERSCORE | AT) {
+        let m = cm.precede(p);
+        p.bump(DOT);
+        type_annotations(p);
+        ident_or_error(p);
+        if p.at(LT) {
+            type_arguments_impl(p, false, diamond);
+        }
+        cm = m.complete(p, CLASS_TYPE);
+    }
+    cm
+}
+
+pub(crate) fn at_dims(p: &Parser<'_>) -> bool {
+    if p.at(L_BRACK) && p.nth_at(1, R_BRACK) {
+        return true;
+    }
+    if p.at(AT) {
+        let n = skip_annotations(p, 0);
+        return p.nth_at(n, L_BRACK) && p.nth_at(n + 1, R_BRACK);
+    }
+    false
+}
+
+pub(crate) fn dims_opt(p: &mut Parser<'_>, mut ty: CompletedMarker) -> CompletedMarker {
+    while at_dims(p) {
+        let m = ty.precede(p);
+        type_annotations(p);
+        p.bump(L_BRACK);
+        p.bump(R_BRACK);
+        ty = m.complete(p, ARRAY_TYPE);
+    }
+    ty
+}
+
+fn type_dims_opt(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
+    let mut ty = dims_opt(p, ty);
+    if p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
+        let n = skip_annotations(p, 0);
+        if !p.nth_at(n, ELLIPSIS) && !p.nth_at(n, L_BRACK) {
+            let range = p.current_range();
+            let m = p.start();
+            type_annotations(p);
+            m.complete(p, ERROR);
+            p.push_error(range, messages::ILLEGAL_START_OF_TYPE, vec![]);
+        }
+    } else if p.at(L_BRACK) && !p.nth_at(1, R_BRACK) {
+        let m = ty.precede(p);
+        p.bump(L_BRACK);
+        p.expect(R_BRACK);
+        ty = m.complete(p, ARRAY_TYPE);
+    }
+    ty
+}
+
+pub(crate) fn declarator_dims(p: &mut Parser<'_>) {
+    if !at_dims(p) {
+        return;
+    }
+    let m = p.start();
+    while at_dims(p) {
+        type_annotations(p);
+        p.bump(L_BRACK);
+        p.bump(R_BRACK);
+    }
+    m.complete(p, DIMS);
+}
+
+pub(crate) fn type_arguments(p: &mut Parser<'_>, allow_void: bool) -> CompletedMarker {
+    type_arguments_impl(p, allow_void, false)
+}
+
+pub(crate) fn diamond_type_arguments(p: &mut Parser<'_>) -> CompletedMarker {
+    type_arguments_impl(p, false, true)
+}
+
+fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> CompletedMarker {
+    let m = p.start();
+    p.bump(LT);
+    if diamond && p.at(GT) {
+        p.bump(GT);
+        return m.complete(p, TYPE_ARGUMENTS);
+    }
+    loop {
+        type_argument(p, allow_void);
+        if !p.eat(COMMA) {
+            break;
+        }
+    }
+    if !p.eat(GT) {
+        p.error_expected_here(&[GT, COMMA]);
+    }
+    m.complete(p, TYPE_ARGUMENTS)
+}
+
+fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
+    let m = p.start();
+    type_annotations(p);
+    if p.at(QUESTION) {
+        p.bump(QUESTION);
+        if p.at(EXTENDS_KW) || p.at(SUPER_KW) {
+            p.bump_any();
+            parse_type(p);
+        }
+        m.complete(p, WILDCARD_TYPE);
+        return;
+    }
+    if allow_void && p.at(VOID_KW) {
+        p.bump_any();
+        m.complete(p, VOID_TYPE);
+        return;
+    }
+    if let Some(ty) = unannotated_type_in(p, m) {
+        dims_opt(p, ty);
+    }
+}
+
+pub(crate) fn type_parameters(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.bump(LT);
+    loop {
+        type_parameter(p);
+        if !p.eat(COMMA) {
+            break;
+        }
+    }
+    if !p.eat(GT) {
+        p.error_expected(&[GT, COMMA]);
+    }
+    m.complete(p, TYPE_PARAMETERS);
+}
+
+fn type_parameter(p: &mut Parser<'_>) {
+    let m = p.start();
+    type_annotations(p);
+    if let Some((name, release)) = super::decls::restricted_type_name(p, 0) {
+        let range = p.current_range();
+        p.push_error(
+            range,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED,
+            vec![name.into(), release.into()],
+        );
+    }
+    ident_or_error(p);
+    if p.at(EXTENDS_KW) {
+        let b = p.start();
+        p.bump(EXTENDS_KW);
+        parse_type(p);
+        while p.eat(AMP) {
+            parse_type(p);
+        }
+        b.complete(p, TYPE_BOUND);
+    }
+    m.complete(p, TYPE_PARAMETER);
+}
+
+pub(crate) fn type_list(p: &mut Parser<'_>) {
+    parse_type(p);
+    while p.eat(COMMA) {
+        parse_type(p);
+    }
+}
+
+pub(crate) fn skip_annotation(p: &Parser<'_>, n: usize) -> usize {
+    let mut n = n + 1;
+    if p.nth_at(n, IDENT) || p.nth(n).is_contextual_keyword() {
+        n += 1;
+    }
+    while p.nth_at(n, DOT) && p.nth_at(n + 1, IDENT) {
+        n += 2;
+    }
+    if p.nth_at(n, L_PAREN) {
+        let mut depth = 0usize;
+        loop {
+            match p.nth(n) {
+                EOF => return n,
+                L_PAREN => depth += 1,
+                R_PAREN => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return n + 1;
+                    }
+                }
+                _ => {}
+            }
+            n += 1;
+        }
+    }
+    n
+}
+
+pub(crate) fn skip_annotations(p: &Parser<'_>, mut n: usize) -> usize {
+    while p.nth_at(n, AT) && !p.nth_at(n + 1, INTERFACE_KW) {
+        n = skip_annotation(p, n);
+    }
+    n
+}
+
+fn javac_skip_annotation(p: &Parser<'_>, lookahead: usize) -> usize {
+    let mut lookahead = lookahead + 1;
+    while p.nth_at(lookahead + 1, DOT) {
+        lookahead += 2;
+    }
+    if p.nth_at(lookahead + 1, L_PAREN) {
+        lookahead += 1;
+        let mut nesting = 0i32;
+        loop {
+            match p.nth(lookahead) {
+                EOF => return lookahead,
+                L_PAREN => nesting += 1,
+                R_PAREN => {
+                    nesting -= 1;
+                    if nesting == 0 {
+                        return lookahead;
+                    }
+                }
+                _ => {}
+            }
+            lookahead += 1;
+        }
+    }
+    lookahead
+}
+
+fn scan_type_arguments(p: &Parser<'_>, mut n: usize) -> Option<usize> {
+    n += 1;
+    if p.nth_at(n, GT) {
+        return Some(n + 1);
+    }
+    loop {
+        n = skip_annotations(p, n);
+        if p.nth_at(n, QUESTION) {
+            n += 1;
+            if p.nth_at(n, EXTENDS_KW) || p.nth_at(n, SUPER_KW) {
+                n = scan_type(p, n + 1)?;
+            }
+        } else {
+            n = scan_type(p, n)?;
+        }
+        match p.nth(n) {
+            COMMA => n += 1,
+            GT => return Some(n + 1),
+            _ => return None,
+        }
+    }
+}
+
+pub(crate) fn scan_type(p: &Parser<'_>, n: usize) -> Option<usize> {
+    let mut n = skip_annotations(p, n);
+    let kind = p.nth(n);
+    if kind.is_primitive_type() {
+        n += 1;
+    } else if kind == IDENT {
+        n += 1;
+        if p.nth_at(n, LT) {
+            n = scan_type_arguments(p, n)?;
+        }
+        while p.nth_at(n, DOT) {
+            let after = skip_annotations(p, n + 1);
+            if !p.nth_at(after, IDENT) {
+                break;
+            }
+            n = after + 1;
+            if p.nth_at(n, LT) {
+                n = scan_type_arguments(p, n)?;
+            }
+        }
+    } else {
+        return None;
+    }
+    loop {
+        let after = skip_annotations(p, n);
+        if p.nth_at(after, L_BRACK) && p.nth_at(after + 1, R_BRACK) {
+            n = after + 2;
+        } else {
+            break;
+        }
+    }
+    Some(n)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ParensResult {
+    Cast,
+    ExplicitLambda,
+    ImplicitLambda,
+    Parens,
+}
+
+fn lax(kind: SyntaxKind) -> bool {
+    super::is_lax_ident(kind)
+}
+
+pub(crate) fn analyze_parens(p: &Parser<'_>, no_lambda: bool) -> ParensResult {
+    let mut depth: i32 = 0;
+    let mut is_type = false;
+    let mut default_result = ParensResult::Parens;
+    let mut lookahead = 0usize;
+    loop {
+        let tk = p.nth(lookahead);
+        match tk {
+            COMMA => {
+                is_type = true;
+            }
+            EXTENDS_KW | SUPER_KW | DOT | AMP => {}
+            QUESTION => {
+                if p.nth_at(lookahead + 1, EXTENDS_KW) || p.nth_at(lookahead + 1, SUPER_KW) {
+                    is_type = true;
+                }
+            }
+            BYTE_KW | SHORT_KW | INT_KW | LONG_KW | FLOAT_KW | DOUBLE_KW | BOOLEAN_KW | CHAR_KW
+            | VOID_KW => {
+                if p.nth_at(lookahead + 1, R_PAREN) {
+                    return ParensResult::Cast;
+                } else if lax(p.nth(lookahead + 1)) {
+                    return ParensResult::ExplicitLambda;
+                }
+            }
+            L_PAREN => {
+                if lookahead != 0 {
+                    return ParensResult::Parens;
+                } else if p.nth_at(lookahead + 1, R_PAREN) {
+                    return ParensResult::ExplicitLambda;
+                }
+            }
+            R_PAREN => {
+                if is_type {
+                    return ParensResult::Cast;
+                }
+                return match p.nth(lookahead + 1) {
+                    BANG | TILDE | L_PAREN | THIS_KW | SUPER_KW | INT_LITERAL | LONG_LITERAL
+                    | FLOAT_LITERAL | DOUBLE_LITERAL | CHAR_LITERAL | STRING_LITERAL
+                    | TEXT_BLOCK | TRUE_KW | FALSE_KW | NULL_KW | NEW_KW | IDENT | ASSERT_KW
+                    | ENUM_KW | UNDERSCORE | SWITCH_KW | BYTE_KW | SHORT_KW | CHAR_KW | INT_KW
+                    | LONG_KW | FLOAT_KW | DOUBLE_KW | BOOLEAN_KW | VOID_KW => ParensResult::Cast,
+                    _ => default_result,
+                };
+            }
+            UNDERSCORE | ASSERT_KW | ENUM_KW | IDENT => {
+                if lax(p.nth(lookahead + 1)) {
+                    return ParensResult::ExplicitLambda;
+                } else if p.nth_at(lookahead + 1, R_PAREN) && p.nth_at(lookahead + 2, ARROW) {
+                    return if !no_lambda {
+                        ParensResult::ImplicitLambda
+                    } else {
+                        ParensResult::Parens
+                    };
+                } else if depth == 0 && p.nth_at(lookahead + 1, COMMA) {
+                    default_result = ParensResult::ImplicitLambda;
+                }
+                is_type = false;
+            }
+            FINAL_KW | ELLIPSIS => return ParensResult::ExplicitLambda,
+            AT => {
+                is_type = true;
+                lookahead = javac_skip_annotation(p, lookahead);
+            }
+            L_BRACK => {
+                if p.nth_at(lookahead + 1, R_BRACK) && lax(p.nth(lookahead + 2)) {
+                    return ParensResult::ExplicitLambda;
+                } else if p.nth_at(lookahead + 1, R_BRACK)
+                    && (p.nth_at(lookahead + 2, R_PAREN) || p.nth_at(lookahead + 2, AMP))
+                {
+                    return ParensResult::Cast;
+                } else if p.nth_at(lookahead + 1, R_BRACK) {
+                    is_type = true;
+                    lookahead += 1;
+                } else {
+                    return ParensResult::Parens;
+                }
+            }
+            LT => depth += 1,
+            GT => {
+                depth -= 1;
+                if depth == 0 {
+                    if p.nth_at(lookahead + 1, R_PAREN) || p.nth_at(lookahead + 1, AMP) {
+                        return ParensResult::Cast;
+                    } else if (lax(p.nth(lookahead + 1)) && p.nth_at(lookahead + 2, COMMA))
+                        || (lax(p.nth(lookahead + 1))
+                            && p.nth_at(lookahead + 2, R_PAREN)
+                            && p.nth_at(lookahead + 3, ARROW))
+                        || p.nth_at(lookahead + 1, ELLIPSIS)
+                    {
+                        return ParensResult::ExplicitLambda;
+                    }
+                    is_type = true;
+                } else if depth < 0 {
+                    return ParensResult::Parens;
+                }
+            }
+            _ => return default_result,
+        }
+        lookahead += 1;
+    }
+}
+
+pub(crate) fn is_parameterized_type_prefix(p: &Parser<'_>) -> bool {
+    let mut pos = 0usize;
+    let mut depth: i32 = 0;
+    loop {
+        match p.nth(pos) {
+            IDENT | UNDERSCORE | QUESTION | EXTENDS_KW | SUPER_KW | DOT | R_BRACK | L_BRACK
+            | COMMA | BYTE_KW | SHORT_KW | INT_KW | LONG_KW | FLOAT_KW | DOUBLE_KW | BOOLEAN_KW
+            | CHAR_KW => {}
+            AT => {
+                pos = javac_skip_annotation(p, pos);
+            }
+            LT => depth += 1,
+            GT => {
+                depth -= 1;
+                if depth == 0 {
+                    pos += 1;
+                    let mut next = p.nth(pos);
+                    while next == AT {
+                        pos = javac_skip_annotation(p, pos);
+                        pos += 1;
+                        next = p.nth(pos);
+                    }
+                    return matches!(next, DOT | L_BRACK | COLON2);
+                } else if depth < 0 {
+                    return false;
+                }
+            }
+            COLON2 => return depth == 0,
+            _ => return false,
+        }
+        pos += 1;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PatternResult {
+    Expression,
+    Pattern,
+}
+
+pub(crate) fn analyze_pattern(p: &Parser<'_>, mut lookahead: usize) -> PatternResult {
+    let mut type_depth: i32 = 0;
+    let mut paren_depth: i32 = 0;
+    let mut pending = PatternResult::Expression;
+    loop {
+        let token = p.nth(lookahead);
+        match token {
+            BYTE_KW | SHORT_KW | INT_KW | LONG_KW | FLOAT_KW | DOUBLE_KW | BOOLEAN_KW | CHAR_KW
+            | VOID_KW | ASSERT_KW | ENUM_KW | IDENT => {
+                if type_depth == 0 && lax(p.nth(lookahead + 1)) {
+                    if paren_depth == 0 {
+                        return PatternResult::Pattern;
+                    } else {
+                        pending = PatternResult::Pattern;
+                    }
+                } else if type_depth == 0
+                    && paren_depth == 0
+                    && matches!(p.nth(lookahead + 1), ARROW | COMMA)
+                {
+                    return PatternResult::Expression;
+                }
+            }
+            UNDERSCORE => {
+                if type_depth == 0 && matches!(p.nth(lookahead + 1), R_PAREN | COMMA) {
+                    return PatternResult::Pattern;
+                } else if type_depth == 0 && lax(p.nth(lookahead + 1)) {
+                    if paren_depth == 0 {
+                        return PatternResult::Pattern;
+                    } else {
+                        pending = PatternResult::Pattern;
+                    }
+                }
+            }
+            DOT | QUESTION | EXTENDS_KW | SUPER_KW | COMMA => {}
+            LT => type_depth += 1,
+            GT => {
+                type_depth -= 1;
+                if type_depth == 0 && !p.nth_at(lookahead + 1, DOT) {
+                    if lax(p.nth(lookahead + 1)) || p.nth_at(lookahead + 1, L_PAREN) {
+                        return PatternResult::Pattern;
+                    } else if p.nth_at(lookahead + 1, L_BRACK) || p.nth_at(lookahead + 1, AT) {
+                    } else {
+                        return PatternResult::Expression;
+                    }
+                } else if type_depth < 0 {
+                    return PatternResult::Expression;
+                }
+            }
+            AT => {
+                lookahead = javac_skip_annotation(p, lookahead);
+            }
+            L_BRACK => {
+                if p.nth_at(lookahead + 1, R_BRACK) && lax(p.nth(lookahead + 2)) {
+                    return PatternResult::Pattern;
+                } else if p.nth_at(lookahead + 1, R_BRACK) {
+                    lookahead += 1;
+                } else {
+                    return pending;
+                }
+            }
+            L_PAREN => {
+                if p.nth_at(lookahead + 1, R_PAREN) {
+                    return if paren_depth != 0 && p.nth_at(lookahead + 2, ARROW) {
+                        PatternResult::Expression
+                    } else {
+                        PatternResult::Pattern
+                    };
+                }
+                paren_depth += 1;
+            }
+            R_PAREN => {
+                paren_depth -= 1;
+                if paren_depth == 0
+                    && type_depth == 0
+                    && p.nth_at(lookahead + 1, IDENT)
+                    && p.nth_at_ckw(lookahead + 1, WHEN_KW)
+                {
+                    return PatternResult::Pattern;
+                }
+            }
+            ARROW => {
+                return if paren_depth > 0 {
+                    PatternResult::Expression
+                } else {
+                    pending
+                };
+            }
+            FINAL_KW => {
+                if paren_depth > 0 {
+                    return PatternResult::Pattern;
+                }
+                return pending;
+            }
+            _ => return pending,
+        }
+        lookahead += 1;
+    }
+}

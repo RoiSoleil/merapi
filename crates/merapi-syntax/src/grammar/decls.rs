@@ -1,0 +1,1065 @@
+use super::exprs::{arg_list, element_value, variable_initializer};
+use super::stmts::{block, block_statement, is_definite_statement_start};
+use super::types::{
+    at_dims, declarator_dims, parse_type, parse_type_or_void, scan_type, skip_annotation,
+    skip_annotations, type_annotations, type_list, type_parameters,
+};
+use super::{MODIFIER_KEYWORDS, ident_or_error, is_lax_ident, qualified_name, recover_after_error};
+use crate::SyntaxKind::{self, *};
+use crate::literals::identifier_text;
+use crate::messages;
+use crate::parser::{CompletedMarker, Marker, Parser};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BodyKind {
+    Class,
+    Interface,
+    Record,
+    Enum,
+    Annotation,
+    TopLevel,
+}
+
+pub(crate) struct BodyCtx<'t> {
+    kind: BodyKind,
+    name: Option<&'t str>,
+}
+
+impl<'t> BodyCtx<'t> {
+    pub(crate) fn anonymous() -> BodyCtx<'t> {
+        BodyCtx {
+            kind: BodyKind::Class,
+            name: None,
+        }
+    }
+
+    pub(crate) fn top_level() -> BodyCtx<'t> {
+        BodyCtx {
+            kind: BodyKind::TopLevel,
+            name: None,
+        }
+    }
+
+    fn is_interface(&self) -> bool {
+        matches!(self.kind, BodyKind::Interface | BodyKind::Annotation)
+    }
+}
+
+fn modifier_flag(kind: SyntaxKind) -> u32 {
+    match kind {
+        PUBLIC_KW => 1,
+        PROTECTED_KW => 1 << 1,
+        PRIVATE_KW => 1 << 2,
+        STATIC_KW => 1 << 3,
+        ABSTRACT_KW => 1 << 4,
+        FINAL_KW => 1 << 5,
+        NATIVE_KW => 1 << 6,
+        SYNCHRONIZED_KW => 1 << 7,
+        TRANSIENT_KW => 1 << 8,
+        VOLATILE_KW => 1 << 9,
+        STRICTFP_KW => 1 << 10,
+        DEFAULT_KW => 1 << 11,
+        SEALED_KW => 1 << 12,
+        NON_SEALED_KW => 1 << 13,
+        VALUE_KW => 1 << 14,
+        _ => 0,
+    }
+}
+
+pub(crate) struct Modifiers {
+    pub(crate) flags: u32,
+    pub(crate) annotations: bool,
+}
+
+pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
+    let m = p.start();
+    let mut flags = 0u32;
+    let mut annotations = false;
+    let mut any = false;
+    loop {
+        let kind = if MODIFIER_KEYWORDS.contains(p.current()) {
+            p.current()
+        } else if p.at(AT) {
+            if p.nth_at(1, INTERFACE_KW) {
+                break;
+            }
+            annotation(p);
+            annotations = true;
+            any = true;
+            continue;
+        } else if p.at(IDENT) {
+            if p.at_non_sealed(0) && allowed_after_sealed(p, 3) {
+                NON_SEALED_KW
+            } else if p.at_ckw(SEALED_KW) && allowed_after_sealed(p, 1) {
+                SEALED_KW
+            } else if p.at_ckw(VALUE_KW) && allowed_after_sealed(p, 1) {
+                VALUE_KW
+            } else {
+                break;
+            }
+        } else {
+            break;
+        };
+        let flag = modifier_flag(kind);
+        if flags & flag != 0 {
+            let text = kind.text().unwrap_or("").to_string();
+            p.error_here_args(messages::REPEATED_MODIFIER, vec![text]);
+        }
+        flags |= flag;
+        any = true;
+        match kind {
+            NON_SEALED_KW => p.bump_composite(NON_SEALED_KW, 3),
+            SEALED_KW | VALUE_KW => p.bump_remap(kind),
+            _ => p.bump_any(),
+        }
+    }
+    p.last_modifier_flags = flags;
+    if any {
+        m.complete(p, MODIFIERS);
+        Some(Modifiers { flags, annotations })
+    } else {
+        m.abandon(p);
+        None
+    }
+}
+
+fn allowed_after_sealed(p: &Parser<'_>, mut lookahead: usize) -> bool {
+    loop {
+        match p.nth(lookahead) {
+            AT => {
+                if p.nth_at(lookahead + 1, INTERFACE_KW) {
+                    return true;
+                }
+                lookahead = skip_annotation(p, lookahead);
+            }
+            ABSTRACT_KW | STATIC_KW | FINAL_KW | STRICTFP_KW | CLASS_KW | INTERFACE_KW
+            | ENUM_KW => return true,
+            PUBLIC_KW | PROTECTED_KW | PRIVATE_KW => return true,
+            VOID_KW | BOOLEAN_KW | BYTE_KW | SHORT_KW | CHAR_KW | INT_KW | LONG_KW | FLOAT_KW
+            | DOUBLE_KW => return true,
+            IDENT => {
+                if p.nth_at_ckw(lookahead, RECORD_KW) && p.nth_at(lookahead + 1, IDENT) {
+                    return true;
+                } else if p.at_non_sealed(lookahead) {
+                    lookahead += 3;
+                } else if p.nth_at_ckw(lookahead, SEALED_KW) || p.nth_at_ckw(lookahead, VALUE_KW) {
+                    lookahead += 1;
+                } else {
+                    match p.nth(lookahead + 1) {
+                        IDENT | DOT | LT => return true,
+                        AT => lookahead += 1,
+                        _ => return false,
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+pub(crate) fn starts_after_extraneous_semicolon(p: &Parser<'_>) -> bool {
+    if p.at(IMPORT_KW) {
+        return true;
+    }
+    let mut n = 0;
+    loop {
+        let kind = p.nth(n);
+        if MODIFIER_KEYWORDS.contains(kind) {
+            n += 1;
+        } else if kind == AT && !p.nth_at(n + 1, INTERFACE_KW) {
+            n = skip_annotation(p, n);
+        } else {
+            break;
+        }
+    }
+    p.nth_at(n, IDENT)
+}
+
+pub(crate) fn annotation(p: &mut Parser<'_>) -> CompletedMarker {
+    let m = p.start();
+    p.bump(AT);
+    qualified_name(p);
+    if p.at(L_PAREN) {
+        let a = p.start();
+        p.bump(L_PAREN);
+        if !p.at(R_PAREN) {
+            loop {
+                if is_lax_ident(p.current()) && p.nth_at(1, EQ) {
+                    let pair = p.start();
+                    p.bump_any();
+                    p.bump(EQ);
+                    element_value(p);
+                    pair.complete(p, ANNOTATION_PAIR);
+                } else {
+                    element_value(p);
+                }
+                if !p.eat(COMMA) {
+                    break;
+                }
+            }
+        }
+        p.expect(R_PAREN);
+        a.complete(p, ANNOTATION_ARGS);
+    }
+    m.complete(p, ANNOTATION)
+}
+
+pub(crate) fn is_record_start(p: &Parser<'_>) -> bool {
+    p.at_ckw(RECORD_KW) && p.nth_at(1, IDENT)
+}
+
+pub(crate) fn is_declaration(p: &Parser<'_>) -> bool {
+    matches!(p.current(), CLASS_KW | INTERFACE_KW | ENUM_KW)
+        || (p.at(AT) && p.nth_at(1, INTERFACE_KW))
+        || is_record_start(p)
+}
+
+pub(crate) fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    let sealed = p.last_modifier_flags & modifier_flag(SEALED_KW) != 0;
+    p.last_modifier_flags = 0;
+    p.decl_is_sealed = sealed;
+    match p.current() {
+        CLASS_KW => class_decl(p, m),
+        INTERFACE_KW => interface_decl(p, m),
+        ENUM_KW => enum_decl(p, m),
+        AT => annotation_type_decl(p, m),
+        _ => record_decl(p, m),
+    }
+}
+
+pub(crate) fn restricted_type_name(
+    p: &Parser<'_>,
+    n: usize,
+) -> Option<(&'static str, &'static str)> {
+    match p.nth_ckw(n) {
+        VAR_KW => Some(("var", "10")),
+        YIELD_KW => Some(("yield", "14")),
+        RECORD_KW => Some(("record", "14")),
+        SEALED_KW => Some(("sealed", "15")),
+        PERMITS_KW => Some(("permits", "15")),
+        _ => None,
+    }
+}
+
+fn type_name<'t>(p: &mut Parser<'t>) -> Option<&'t str> {
+    let text = if matches!(p.current(), IDENT | UNDERSCORE) {
+        Some(p.nth_text(0))
+    } else {
+        None
+    };
+    if let Some((name, release)) = restricted_type_name(p, 0) {
+        let range = p.current_range();
+        p.push_error(
+            range,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED,
+            vec![name.into(), release.into()],
+        );
+    }
+    ident_or_error(p);
+    text
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DeclType {
+    restricted: Option<(&'static str, &'static str, merapi_span::TextRange)>,
+    array: bool,
+    local: bool,
+}
+
+pub(crate) fn parse_decl_type(p: &mut Parser<'_>, local: bool) -> DeclType {
+    let restricted = decl_type_restriction(p);
+    parse_type(p);
+    finish_decl_type(p, restricted, local)
+}
+
+fn decl_type_restriction(
+    p: &Parser<'_>,
+) -> Option<(&'static str, &'static str, merapi_span::TextRange)> {
+    if matches!(p.nth(1), DOT | LT) {
+        return None;
+    }
+    restricted_type_name(p, 0).map(|(name, release)| (name, release, p.current_range()))
+}
+
+fn finish_decl_type(
+    p: &Parser<'_>,
+    restricted: Option<(&'static str, &'static str, merapi_span::TextRange)>,
+    local: bool,
+) -> DeclType {
+    DeclType {
+        restricted,
+        array: p.prev_kind() == R_BRACK,
+        local,
+    }
+}
+
+fn class_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    let sealed = p.decl_is_sealed;
+    p.bump(CLASS_KW);
+    let name = type_name(p);
+    if p.at(LT) {
+        type_parameters(p);
+    }
+    if p.at(EXTENDS_KW) {
+        let c = p.start();
+        p.bump(EXTENDS_KW);
+        parse_type(p);
+        c.complete(p, EXTENDS_CLAUSE);
+    }
+    if p.at(IMPLEMENTS_KW) {
+        let c = p.start();
+        p.bump(IMPLEMENTS_KW);
+        type_list(p);
+        c.complete(p, IMPLEMENTS_CLAUSE);
+    }
+    permits_clause(p, sealed, "class", name);
+    class_body(
+        p,
+        &BodyCtx {
+            kind: BodyKind::Class,
+            name,
+        },
+    );
+    m.complete(p, CLASS_DECL)
+}
+
+fn permits_clause(p: &mut Parser<'_>, sealed: bool, what: &str, name: Option<&str>) {
+    if p.at_ckw(PERMITS_KW) {
+        if !sealed {
+            let range = p.current_range();
+            p.push_error_force_args(
+                range,
+                messages::INVALID_PERMITS_CLAUSE,
+                vec![
+                    format!("{what} must be sealed"),
+                    name.unwrap_or("").to_string(),
+                ],
+            );
+        }
+        let c = p.start();
+        p.bump_remap(PERMITS_KW);
+        loop {
+            if matches!(p.current(), IDENT | UNDERSCORE | AT) {
+                parse_type(p);
+            } else {
+                p.error_expected(&[IDENT]);
+                break;
+            }
+            if !p.eat(COMMA) {
+                break;
+            }
+        }
+        c.complete(p, PERMITS_CLAUSE);
+    }
+}
+
+fn interface_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    let sealed = p.decl_is_sealed;
+    p.bump(INTERFACE_KW);
+    let name = type_name(p);
+    if p.at(LT) {
+        type_parameters(p);
+    }
+    if p.at(EXTENDS_KW) {
+        let c = p.start();
+        p.bump(EXTENDS_KW);
+        type_list(p);
+        c.complete(p, EXTENDS_CLAUSE);
+    }
+    permits_clause(p, sealed, "interface", name);
+    class_body(
+        p,
+        &BodyCtx {
+            kind: BodyKind::Interface,
+            name,
+        },
+    );
+    m.complete(p, INTERFACE_DECL)
+}
+
+fn annotation_type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    let sealed = p.decl_is_sealed;
+    p.bump(AT);
+    p.bump(INTERFACE_KW);
+    let name = type_name(p);
+    if p.at(LT) {
+        type_parameters(p);
+    }
+    if p.at(EXTENDS_KW) {
+        let c = p.start();
+        p.bump(EXTENDS_KW);
+        type_list(p);
+        c.complete(p, EXTENDS_CLAUSE);
+    }
+    permits_clause(p, sealed, "interface", name);
+    class_body(
+        p,
+        &BodyCtx {
+            kind: BodyKind::Annotation,
+            name,
+        },
+    );
+    m.complete(p, ANNOTATION_TYPE_DECL)
+}
+
+fn record_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    p.bump_remap(RECORD_KW);
+    let name = type_name(p);
+    if p.at(LT) {
+        type_parameters(p);
+    }
+    formal_parameters(p, ParamCtx::Record);
+    if p.at(IMPLEMENTS_KW) {
+        let c = p.start();
+        p.bump(IMPLEMENTS_KW);
+        type_list(p);
+        c.complete(p, IMPLEMENTS_CLAUSE);
+    }
+    class_body(
+        p,
+        &BodyCtx {
+            kind: BodyKind::Record,
+            name,
+        },
+    );
+    m.complete(p, RECORD_DECL)
+}
+
+fn enum_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    p.bump(ENUM_KW);
+    let name = type_name(p);
+    if p.at(LT) {
+        let range = if p.nth_at(1, GT) {
+            p.current_range()
+        } else {
+            p.nth_range(1)
+        };
+        if p.nth_at(1, GT) {
+            let t = p.start();
+            p.bump(LT);
+            p.bump(GT);
+            t.complete(p, TYPE_PARAMETERS);
+        } else {
+            type_parameters(p);
+        }
+        p.push_error_force(range, messages::ENUM_CANT_BE_GENERIC);
+    }
+    if p.at(IMPLEMENTS_KW) {
+        let c = p.start();
+        p.bump(IMPLEMENTS_KW);
+        type_list(p);
+        c.complete(p, IMPLEMENTS_CLAUSE);
+    }
+    enum_body(p, name);
+    m.complete(p, ENUM_DECL)
+}
+
+pub(crate) fn class_body(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
+    crate::parser::guarded(|| class_body_inner(p, ctx))
+}
+
+fn class_body_inner(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
+    let m = p.start();
+    if !p.expect(L_BRACE) {
+        recover_after_error(p, false, true, false, false);
+        if !p.eat(L_BRACE) {
+            m.complete(p, CLASS_BODY);
+            return;
+        }
+    }
+    while !p.at(R_BRACE) && !p.at(EOF) {
+        let start = p.position();
+        member(p, ctx);
+        recover_after_error(p, false, true, true, false);
+        if p.position() == start {
+            p.bump_error();
+        }
+    }
+    p.expect(R_BRACE);
+    m.complete(p, CLASS_BODY);
+}
+
+fn names_equal(a: &str, b: &str) -> bool {
+    a == b || identifier_text(a) == identifier_text(b)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Estimate {
+    Enumerator,
+    Member,
+    Unknown,
+}
+
+fn estimate_enumerator_or_member(p: &Parser<'_>, enum_name: Option<&str>) -> Estimate {
+    let ident = matches!(p.current(), IDENT | UNDERSCORE);
+    if ident
+        && enum_name.is_none_or(|n| !names_equal(p.nth_text(0), n))
+        && !is_record_start(p)
+        && matches!(p.nth(1), L_PAREN | L_BRACE | COMMA | SEMICOLON)
+    {
+        return Estimate::Enumerator;
+    }
+    match p.current() {
+        IDENT if is_record_start(p) => Estimate::Member,
+        IDENT | AT | LT | UNDERSCORE => Estimate::Unknown,
+        _ => Estimate::Member,
+    }
+}
+
+fn enum_body(p: &mut Parser<'_>, name: Option<&str>) {
+    let m = p.start();
+    if !p.expect(L_BRACE) {
+        m.complete(p, ENUM_BODY);
+        return;
+    }
+    let ctx = BodyCtx {
+        kind: BodyKind::Enum,
+        name,
+    };
+    let mut was_semi = false;
+    let mut has_structural_errors = false;
+    let mut was_error = false;
+    if p.at(COMMA) {
+        p.bump(COMMA);
+        if p.at(SEMICOLON) {
+            was_semi = true;
+            p.bump(SEMICOLON);
+        } else if !p.at(R_BRACE) {
+            p.error_expected(&[R_BRACE, SEMICOLON]);
+            was_error = true;
+        }
+    }
+    while !p.at(R_BRACE) && !p.at(EOF) {
+        let start = p.position();
+        if p.at(SEMICOLON) {
+            p.bump(SEMICOLON);
+            was_semi = true;
+            if p.at(R_BRACE) || p.at(EOF) {
+                break;
+            }
+        }
+        let mut estimate = estimate_enumerator_or_member(p, name);
+        if estimate == Estimate::Unknown {
+            estimate = if was_semi {
+                Estimate::Member
+            } else {
+                Estimate::Enumerator
+            };
+        }
+        if estimate == Estimate::Enumerator {
+            was_error = false;
+            if was_semi && !has_structural_errors {
+                p.error_here(messages::ENUM_CONSTANT_NOT_EXPECTED);
+                has_structural_errors = true;
+            }
+            enum_constant(p);
+            if p.at_or_before_error_end() {
+                super::skip(p, false, true, true, false);
+            } else if !matches!(p.current(), R_BRACE | SEMICOLON | EOF) {
+                if p.at(COMMA) {
+                    p.bump(COMMA);
+                } else {
+                    p.error_expected(&[COMMA, R_BRACE, SEMICOLON]);
+                    was_error = true;
+                }
+            }
+        } else {
+            if !was_semi && !has_structural_errors && !was_error {
+                p.error_here(messages::ENUM_CONSTANT_EXPECTED);
+                has_structural_errors = true;
+            }
+            was_error = false;
+            member(p, &ctx);
+            recover_after_error(p, false, true, true, false);
+        }
+        if p.position() == start {
+            p.bump_error();
+        }
+    }
+    p.expect(R_BRACE);
+    m.complete(p, ENUM_BODY);
+}
+
+fn enum_constant(p: &mut Parser<'_>) {
+    let m = p.start();
+    let mods = p.start();
+    let mut any = false;
+    while p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
+        annotation(p);
+        any = true;
+    }
+    if any {
+        mods.complete(p, MODIFIERS);
+    } else {
+        mods.abandon(p);
+    }
+    if p.at(LT) {
+        super::types::type_arguments(p, false);
+    }
+    ident_or_error(p);
+    if p.at(L_PAREN) {
+        arg_list(p);
+    }
+    if p.at(L_BRACE) {
+        class_body(
+            p,
+            &BodyCtx {
+                kind: BodyKind::Class,
+                name: None,
+            },
+        );
+    }
+    m.complete(p, ENUM_CONSTANT);
+}
+
+fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
+    if p.at(SEMICOLON) {
+        let m = p.start();
+        p.bump(SEMICOLON);
+        m.complete(p, EMPTY_DECL);
+        return;
+    }
+    let m = p.start();
+    let mods = modifiers(p);
+    if is_declaration(p) {
+        type_decl(p, m);
+        return;
+    }
+    let only_static = mods
+        .as_ref()
+        .is_none_or(|mods| !mods.annotations && mods.flags & !modifier_flag(STATIC_KW) == 0);
+    if p.at(L_BRACE) && only_static {
+        let is_static = mods.is_some();
+        let range = p.current_range();
+        if ctx.is_interface() {
+            let name = ctx.name.unwrap_or("").to_string();
+            p.push_error_force_args(range, messages::INITIALIZER_NOT_ALLOWED, vec![name]);
+        } else if ctx.kind == BodyKind::Record && !is_static {
+            p.push_error_force(range, messages::INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS);
+        }
+        block(p);
+        m.complete(p, INITIALIZER);
+        return;
+    }
+    if is_definite_statement_start(p) {
+        let start = p.current_range();
+        block_statement(p);
+        p.push_error(start, messages::STATEMENT_NOT_EXPECTED, vec![]);
+        m.complete(p, ERROR);
+        return;
+    }
+    let is_static = mods.is_some_and(|mods| mods.flags & modifier_flag(STATIC_KW) != 0);
+    member_rest(p, m, ctx, is_static);
+}
+
+pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
+    let mut n = 0;
+    let mut has_type_params = false;
+    if p.at(LT) {
+        let mut depth = 0i32;
+        loop {
+            match p.nth(n) {
+                LT => depth += 1,
+                GT => {
+                    depth -= 1;
+                    if depth == 0 {
+                        n += 1;
+                        break;
+                    }
+                }
+                EOF | L_BRACE | R_BRACE | SEMICOLON | L_PAREN => return false,
+                _ => {}
+            }
+            n += 1;
+        }
+        has_type_params = true;
+    }
+    n = skip_annotations(p, n);
+    if p.nth_at(n, IDENT) && p.nth_at(n + 1, L_PAREN) {
+        return true;
+    }
+    let is_void = p.nth_at(n, VOID_KW);
+    let after = if is_void {
+        n + 1
+    } else {
+        match scan_type(p, n) {
+            Some(after) => after,
+            None => return false,
+        }
+    };
+    if !p.nth_at(after, IDENT) {
+        return false;
+    }
+    match p.nth(after + 1) {
+        L_PAREN => true,
+        EQ | SEMICOLON | COMMA => !is_void && !has_type_params,
+        _ => false,
+    }
+}
+
+pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_static: bool) {
+    let has_type_params = p.at(LT);
+    if has_type_params {
+        type_parameters(p);
+    }
+    type_annotations(p);
+    let is_record = ctx.kind == BodyKind::Record;
+    if p.at(IDENT) && p.nth_at(1, L_PAREN) && !ctx.is_interface() {
+        let matches_class = match (ctx.kind, ctx.name) {
+            (BodyKind::TopLevel, _) => false,
+            (_, Some(name)) => names_equal(p.nth_text(0), name),
+            (_, None) => false,
+        };
+        if !matches_class {
+            p.error_here_args(messages::INVALID_METH_DECL_RET_TYPE_REQ, vec![]);
+        }
+        p.bump(IDENT);
+        method_declarator_rest(p, true);
+        m.complete(p, CONSTRUCTOR_DECL);
+        return;
+    }
+    if is_record && p.at(IDENT) && p.nth_at(1, L_BRACE) {
+        p.bump(IDENT);
+        block(p);
+        m.complete(p, COMPACT_CONSTRUCTOR_DECL);
+        return;
+    }
+    let is_void = p.at(VOID_KW);
+    let restricted = decl_type_restriction(p);
+    if parse_type_or_void(p).is_none() {
+        m.complete(p, ERROR);
+        return;
+    }
+    let decl_type = finish_decl_type(p, restricted, false);
+    if !matches!(
+        p.current(),
+        IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
+    ) {
+        if p.at(L_PAREN) && ctx.is_interface() {
+            p.error_expected(&[IDENT]);
+            method_declarator_rest(p, false);
+            m.complete(p, METHOD_DECL);
+            return;
+        }
+        p.error_expected(&[IDENT]);
+        m.complete(p, ERROR);
+        return;
+    }
+    if p.nth_at(1, L_PAREN) {
+        ident_or_error(p);
+        method_declarator_rest(p, false);
+        m.complete(p, METHOD_DECL);
+        return;
+    }
+    if !is_void && !has_type_params {
+        if is_record && !is_static {
+            let range = p.current_range();
+            p.push_error_force(range, messages::RECORD_CANNOT_DECLARE_INSTANCE_FIELDS);
+        }
+        variable_declarators(p, decl_type);
+        p.expect(SEMICOLON);
+        m.complete(p, FIELD_DECL);
+        return;
+    }
+    ident_or_error(p);
+    p.error_expected_here(&[L_PAREN]);
+    m.complete(p, METHOD_DECL);
+}
+
+fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
+    formal_parameters(p, ParamCtx::Method);
+    if !is_constructor {
+        declarator_dims(p);
+    }
+    if p.at(THROWS_KW) {
+        let t = p.start();
+        p.bump(THROWS_KW);
+        type_list(p);
+        t.complete(p, THROWS_CLAUSE);
+    }
+    if p.at(L_BRACE) {
+        block(p);
+        return;
+    }
+    if p.at(DEFAULT_KW) {
+        let d = p.start();
+        p.bump(DEFAULT_KW);
+        element_value(p);
+        d.complete(p, DEFAULT_VALUE);
+        p.expect(SEMICOLON);
+    } else {
+        p.expect_or(SEMICOLON, &[L_BRACE, SEMICOLON]);
+    }
+    if p.at_or_before_error_end() {
+        super::skip(p, false, true, false, false);
+        if p.at(L_BRACE) {
+            block(p);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParamCtx {
+    Method,
+    Record,
+    Lambda,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LambdaParamKind {
+    Implicit,
+    Var,
+    Explicit,
+}
+
+fn lambda_mix_fragment(a: LambdaParamKind, b: LambdaParamKind) -> &'static str {
+    use LambdaParamKind::*;
+    match (a, b) {
+        (Implicit, Var) | (Var, Implicit) => "cannot mix 'var' and implicitly-typed parameters",
+        (Var, Explicit) | (Explicit, Var) => "cannot mix 'var' and explicitly-typed parameters",
+        _ => "cannot mix implicitly-typed and explicitly-typed parameters",
+    }
+}
+
+pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) {
+    let node = if ctx == ParamCtx::Record {
+        RECORD_HEADER
+    } else {
+        PARAMETER_LIST
+    };
+    let start_range = p.current_range();
+    let m = p.start();
+    if !p.expect(L_PAREN) {
+        m.complete(p, node);
+        return;
+    }
+    let mut lambda_kind: Option<LambdaParamKind> = None;
+    let mut lambda_error: Option<&'static str> = None;
+    if !p.at(R_PAREN) {
+        let mut seen_varargs: Option<merapi_span::TextRange> = None;
+        let mut first = true;
+        loop {
+            if let Some(range) = seen_varargs.take() {
+                p.push_error(range, messages::VARARGS_MUST_BE_LAST, vec![]);
+            }
+            let start = p.position();
+            let (varargs, kind) = formal_parameter(p, ctx, first);
+            first = false;
+            if let Some(range) = varargs {
+                seen_varargs = Some(range);
+            }
+            if ctx == ParamCtx::Lambda && lambda_error.is_none() {
+                match lambda_kind {
+                    None => lambda_kind = Some(kind),
+                    Some(current) if current != kind => {
+                        lambda_error = Some(lambda_mix_fragment(current, kind));
+                    }
+                    Some(_) => {}
+                }
+            }
+            if p.position() == start || !p.eat(COMMA) {
+                break;
+            }
+        }
+    }
+    if !p.eat(R_PAREN) {
+        p.error_expected(&[COMMA, R_PAREN, L_BRACK]);
+    }
+    m.complete(p, node);
+    if let Some(fragment) = lambda_error {
+        p.push_error_force_args(
+            start_range,
+            messages::INVALID_LAMBDA_PARAMETER_DECLARATION,
+            vec![fragment.to_string()],
+        );
+    }
+}
+
+fn formal_parameter(
+    p: &mut Parser<'_>,
+    ctx: ParamCtx,
+    first: bool,
+) -> (Option<merapi_span::TextRange>, LambdaParamKind) {
+    let node = if ctx == ParamCtx::Record {
+        RECORD_COMPONENT
+    } else {
+        PARAMETER
+    };
+    let m = p.start();
+    let mods_range = p.current_range();
+    let mods = modifiers(p);
+    let has_mods = mods.is_some();
+    let component_mods = ctx == ParamCtx::Record && mods.is_some_and(|m| m.flags != 0);
+    if ctx == ParamCtx::Lambda
+        && !has_mods
+        && matches!(p.current(), IDENT | UNDERSCORE)
+        && matches!(p.nth(1), COMMA | R_PAREN)
+    {
+        p.bump_any();
+        m.complete(p, PARAMETER);
+        return (None, LambdaParamKind::Implicit);
+    }
+    let kind = if p.at_ckw(VAR_KW) && !matches!(p.nth(1), DOT | LT) {
+        LambdaParamKind::Var
+    } else {
+        LambdaParamKind::Explicit
+    };
+    if parse_type(p).is_none() {
+        m.complete(p, node);
+        return (None, kind);
+    }
+    let mut varargs = None;
+    if p.at(AT) {
+        let n = skip_annotations(p, 0);
+        if p.nth_at(n, ELLIPSIS) {
+            type_annotations(p);
+        }
+    }
+    if p.at(ELLIPSIS) {
+        varargs = Some(p.current_range());
+        p.bump(ELLIPSIS);
+    }
+    let allow_this = ctx == ParamCtx::Method && first;
+    if allow_this && p.at(THIS_KW) {
+        p.bump(THIS_KW);
+        receiver_checks(p, varargs);
+        m.complete(p, RECEIVER_PARAMETER);
+        return (varargs, kind);
+    }
+    if ctx != ParamCtx::Record && p.at(IDENT) && p.nth_at(1, DOT) {
+        let q = p.start();
+        p.bump(IDENT);
+        let mut ends_with_this = false;
+        while p.at(DOT) {
+            p.bump(DOT);
+            if p.at(THIS_KW) && allow_this {
+                p.bump(THIS_KW);
+                ends_with_this = true;
+                break;
+            }
+            if !ident_or_error(p) {
+                break;
+            }
+        }
+        q.complete(p, NAME);
+        if allow_this {
+            receiver_checks(p, varargs);
+            if !ends_with_this {
+                let range = p.current_range();
+                p.push_error_force(range, messages::WRONG_RECEIVER);
+            }
+        }
+        m.complete(
+            p,
+            if ctx == ParamCtx::Method {
+                RECEIVER_PARAMETER
+            } else {
+                PARAMETER
+            },
+        );
+        return (varargs, kind);
+    }
+    let name_range = p.current_range();
+    if component_mods {
+        let name = p.nth_text(0).to_string();
+        p.push_error_force_args(
+            mods_range,
+            messages::RECORD_CANT_DECLARE_FIELD_MODIFIERS,
+            vec![name],
+        );
+    }
+    ident_or_error(p);
+    declarator_dims(p);
+    m.complete(p, node);
+    (varargs.map(|_| name_range), kind)
+}
+
+fn receiver_checks(p: &mut Parser<'_>, varargs: Option<merapi_span::TextRange>) {
+    if varargs.is_some() {
+        let range = p.current_range();
+        p.push_error_force(range, messages::VARARGS_AND_RECEIVER);
+    }
+    if p.at(L_BRACK) {
+        let range = p.current_range();
+        p.push_error_force(range, messages::ARRAY_AND_RECEIVER);
+        declarator_dims(p);
+    }
+}
+
+pub(crate) fn variable_declarators(p: &mut Parser<'_>, decl_type: DeclType) {
+    p.last_declarator_name = Some(p.current_range());
+    let mut compound = false;
+    loop {
+        variable_declarator(p, decl_type, compound);
+        compound = true;
+        if !p.eat(COMMA) {
+            break;
+        }
+    }
+}
+
+pub(crate) fn variable_declarator(p: &mut Parser<'_>, decl_type: DeclType, compound: bool) {
+    let m = p.start();
+    let head = variable_declarator_head(p);
+    variable_declarator_tail(p, m, decl_type, compound, head);
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DeclaratorHead {
+    unnamed: bool,
+    dims: bool,
+}
+
+pub(crate) fn variable_declarator_head(p: &mut Parser<'_>) -> DeclaratorHead {
+    let unnamed = p.at(UNDERSCORE);
+    ident_or_error(p);
+    let dims = at_dims(p);
+    declarator_dims(p);
+    DeclaratorHead { unnamed, dims }
+}
+
+pub(crate) fn variable_declarator_tail(
+    p: &mut Parser<'_>,
+    m: Marker,
+    decl_type: DeclType,
+    compound: bool,
+    head: DeclaratorHead,
+) {
+    if p.eat(EQ) {
+        variable_initializer(p);
+    } else if head.unnamed && decl_type.local && !p.at(COLON) {
+        p.error_expected_here(&[EQ]);
+    }
+    check_restricted_decl_type(p, decl_type, compound, head.dims);
+    m.complete(p, VARIABLE_DECLARATOR);
+}
+
+pub(crate) fn check_restricted_decl_type(
+    p: &mut Parser<'_>,
+    decl_type: DeclType,
+    compound: bool,
+    declarator_dims: bool,
+) {
+    let Some((name, release, range)) = decl_type.restricted else {
+        return;
+    };
+    if name != "var" {
+        p.push_error(
+            range,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
+            vec![name.into(), release.into()],
+        );
+    } else if (decl_type.array || declarator_dims) && !compound {
+        p.push_error(
+            range,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY,
+            vec![name.into()],
+        );
+    } else if compound {
+        p.push_error(
+            range,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_COMPOUND,
+            vec![name.into()],
+        );
+    }
+}
