@@ -1,0 +1,1284 @@
+use std::sync::Arc;
+
+use merapi_model::{ClassId, FieldLookup, Flags, PrimitiveType, Type};
+use merapi_span::{Span, TextSize};
+use merapi_syntax::SyntaxKind::{self, *};
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode, LiteralValue};
+
+use crate::attr::{Attr, pref, start, token_of};
+use crate::constfold;
+use crate::ir::*;
+use crate::messages;
+use crate::resolve::{Resolved, Selection};
+use crate::types::{binary_promote, fits, is_integral, is_numeric, unary_promote};
+
+fn bool_ty() -> Type {
+    Type::Primitive(PrimitiveType::Boolean)
+}
+
+fn int_ty() -> Type {
+    Type::Primitive(PrimitiveType::Int)
+}
+
+fn binary_op(kind: SyntaxKind) -> Option<BinaryOp> {
+    Some(match kind {
+        PLUS | PLUSEQ => BinaryOp::Add,
+        MINUS | MINUSEQ => BinaryOp::Sub,
+        STAR | STAREQ => BinaryOp::Mul,
+        SLASH | SLASHEQ => BinaryOp::Div,
+        PERCENT | PERCENTEQ => BinaryOp::Rem,
+        SHL | SHLEQ => BinaryOp::Shl,
+        SHR | SHREQ => BinaryOp::Shr,
+        USHR | USHREQ => BinaryOp::Ushr,
+        AMP | AMPEQ => BinaryOp::And,
+        PIPE | PIPEEQ => BinaryOp::Or,
+        CARET | CARETEQ => BinaryOp::Xor,
+        EQ2 => BinaryOp::Eq,
+        NEQ => BinaryOp::Ne,
+        LT => BinaryOp::Lt,
+        LTEQ => BinaryOp::Le,
+        GT => BinaryOp::Gt,
+        GTEQ => BinaryOp::Ge,
+        _ => return None,
+    })
+}
+
+impl Attr<'_, '_> {
+    pub fn value(&mut self, e: &ast::Expr) -> Expr {
+        let v = self.expr(e);
+        if matches!(v.ty, Type::Void) {
+            let at = self.span_of(e.syntax());
+            self.error(messages::VOID_NOT_ALLOWED, at, &[]);
+            return Expr::error(v.pos);
+        }
+        v
+    }
+
+    pub fn expr(&mut self, e: &ast::Expr) -> Expr {
+        let node = e.syntax();
+        let pos = pref(node);
+        match e {
+            ast::Expr::Literal(l) => self.literal(l, start(node)),
+            ast::Expr::NameExpr(n) => match n.name() {
+                Some(tok) => match self.resolve_simple(&tok, node, false, false) {
+                    Resolved::Value(v) => v,
+                    _ => Expr::error(pos),
+                },
+                None => Expr::error(pos),
+            },
+            ast::Expr::FieldAccess(_) => match self.qualifier(e, false, false) {
+                Resolved::Value(v) => v,
+                _ => Expr::error(pos),
+            },
+            ast::Expr::ThisExpr(t) => {
+                if t.qualifier().is_some() {
+                    self.unsupported(node, "qualified this");
+                    return Expr::error(pos);
+                }
+                if self.is_static {
+                    let at = self.span_of(node);
+                    self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+                    return Expr::error(pos);
+                }
+                Expr::new(ExprKind::This, Type::class(self.cx.class), pos)
+            }
+            ast::Expr::MethodCall(mc) => {
+                if mc.is_constructor_invocation() {
+                    let at = self.span_of(node);
+                    let name = mc.name().map(|t| t.text().to_string()).unwrap_or_default();
+                    self.error(messages::CALL_MUST_BE_FIRST, at, &[name]);
+                    return Expr::error(pos);
+                }
+                self.call(mc)
+            }
+            ast::Expr::NewExpr(n) => self.new_expr(n),
+            ast::Expr::ArrayCreationExpr(a) => self.array_creation(a),
+            ast::Expr::ArrayAccess(a) => self.array_access(a),
+            ast::Expr::CastExpr(c) => self.cast(c),
+            ast::Expr::ParenExpr(p) => match p.expr() {
+                Some(inner) => self.expr(&inner),
+                None => Expr::error(pos),
+            },
+            ast::Expr::PrefixExpr(p) => self.prefix(p),
+            ast::Expr::PostfixExpr(p) => {
+                let inc = p.op() == Some(PLUS2);
+                self.incdec(p.operand(), inc, false, node)
+            }
+            ast::Expr::BinaryExpr(b) => self.binary(b),
+            ast::Expr::InstanceofExpr(i) => self.instanceof(i),
+            ast::Expr::ConditionalExpr(c) => self.conditional(c),
+            ast::Expr::AssignExpr(a) => self.assign(a),
+            ast::Expr::ArrayInitializer(_) => {
+                let at = self.span_of(node);
+                self.error(
+                    merapi_diag::messages::NOT_IMPLEMENTED,
+                    at,
+                    &["array initializers outside declarations".to_string()],
+                );
+                Expr::error(pos)
+            }
+            ast::Expr::SuperExpr(_) => {
+                self.unsupported(node, "super as a value");
+                Expr::error(pos)
+            }
+            ast::Expr::LambdaExpr(_) => {
+                self.unsupported(node, "lambda expressions");
+                Expr::error(pos)
+            }
+            ast::Expr::MethodRef(_) => {
+                self.unsupported(node, "method references");
+                Expr::error(pos)
+            }
+            ast::Expr::ClassLiteral(_) => {
+                self.unsupported(node, "class literals");
+                Expr::error(pos)
+            }
+            ast::Expr::SwitchExpr(_) => {
+                self.unsupported(node, "switch expressions");
+                Expr::error(pos)
+            }
+            _ => {
+                self.unsupported(node, "this expression");
+                Expr::error(pos)
+            }
+        }
+    }
+
+    fn literal(&mut self, l: &ast::Literal, pos: TextSize) -> Expr {
+        let prim = |p| Type::Primitive(p);
+        match l.value() {
+            LiteralValue::Int(v) => Expr::constant(Const::Int(v), prim(PrimitiveType::Int), pos),
+            LiteralValue::Long(v) => Expr::constant(Const::Long(v), prim(PrimitiveType::Long), pos),
+            LiteralValue::Float(v) => {
+                Expr::constant(Const::Float(v), prim(PrimitiveType::Float), pos)
+            }
+            LiteralValue::Double(v) => {
+                Expr::constant(Const::Double(v), prim(PrimitiveType::Double), pos)
+            }
+            LiteralValue::Char(c) => {
+                Expr::constant(Const::Int(c as i32), prim(PrimitiveType::Char), pos)
+            }
+            LiteralValue::Boolean(b) => {
+                Expr::constant(Const::Int(b as i32), prim(PrimitiveType::Boolean), pos)
+            }
+            LiteralValue::String(units) => Expr::constant(
+                Const::String(Arc::from(units)),
+                self.syms().string_type(),
+                pos,
+            ),
+            LiteralValue::Null => Expr::new(ExprKind::Null, Type::Null, pos),
+            LiteralValue::Invalid => Expr::error(pos),
+        }
+    }
+
+    pub fn qualifier(&mut self, e: &ast::Expr, allow_type: bool, allow_pkg: bool) -> Resolved {
+        let node = e.syntax();
+        match e {
+            ast::Expr::NameExpr(n) => match n.name() {
+                Some(tok) => self.resolve_simple(&tok, node, allow_type, allow_pkg),
+                None => Resolved::Error,
+            },
+            ast::Expr::FieldAccess(f) => {
+                let (Some(recv), Some(name)) = (f.receiver(), f.name()) else {
+                    return Resolved::Error;
+                };
+                let site = match &recv {
+                    ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
+                        self.qualifier(&recv, true, allow_type)
+                    }
+                    ast::Expr::SuperExpr(s) => {
+                        if s.qualifier().is_some() {
+                            self.unsupported(recv.syntax(), "qualified super");
+                            return Resolved::Error;
+                        }
+                        if self.is_static {
+                            let at = self.span_of(recv.syntax());
+                            self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                            return Resolved::Error;
+                        }
+                        let sup = self.cx.info.superclass.clone().unwrap_or(Type::Error);
+                        Resolved::Value(Expr::new(ExprKind::This, sup, pref(recv.syntax())))
+                    }
+                    other => Resolved::Value(self.value(other)),
+                };
+                self.resolve_select(site, &name, node, recv.syntax(), allow_type, allow_pkg)
+            }
+            other => Resolved::Value(self.value(other)),
+        }
+    }
+
+    fn args(&mut self, list: Option<ast::ArgList>) -> Vec<Expr> {
+        match list {
+            Some(l) => l.args().map(|a| self.value(&a)).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn call(&mut self, mc: &ast::MethodCall) -> Expr {
+        let node = mc.syntax();
+        let pos = pref(node);
+        let Some(name_tok) = mc.name() else {
+            return Expr::error(pos);
+        };
+        let name = ast::token_name(&name_tok).to_string();
+        if mc.type_arguments().is_some() {
+            self.unsupported(node, "explicit method type arguments");
+            return Expr::error(pos);
+        }
+        let receiver_node = mc.receiver();
+        let at = match &receiver_node {
+            None => self.span_at(name_tok.text_range().start(), node),
+            Some(_) => {
+                let dot = token_of(node, |k| k == DOT)
+                    .map(|t| t.text_range().start())
+                    .unwrap_or_else(|| name_tok.text_range().start());
+                self.span_at(dot, node)
+            }
+        };
+        enum Site {
+            Implicit,
+            Super,
+            Type,
+            Value(Expr),
+        }
+        let (site_class, site) = match &receiver_node {
+            None => (self.cx.class, Site::Implicit),
+            Some(ast::Expr::SuperExpr(s)) => {
+                if s.qualifier().is_some() {
+                    self.unsupported(node, "qualified super");
+                    return Expr::error(pos);
+                }
+                match self.cx.info.superclass_id() {
+                    Some(c) => (c, Site::Super),
+                    None => return Expr::error(pos),
+                }
+            }
+            Some(r) => match self.qualifier(r, true, false) {
+                Resolved::Type(c) => (c, Site::Type),
+                Resolved::Value(v) => match &v.ty {
+                    Type::Class(c) => (c.class, Site::Value(v)),
+                    Type::Array(_) => {
+                        if name == "clone" {
+                            self.unsupported(node, "array clone");
+                            return Expr::error(pos);
+                        }
+                        (self.syms().object, Site::Value(v))
+                    }
+                    Type::Primitive(p) => {
+                        let args = [p.keyword().to_string(), format!("{name}()")];
+                        self.error(messages::CANT_DEREF, at, &args);
+                        return Expr::error(pos);
+                    }
+                    _ => {
+                        let _ = self.args(mc.args());
+                        return Expr::error(pos);
+                    }
+                },
+                _ => {
+                    let _ = self.args(mc.args());
+                    return Expr::error(pos);
+                }
+            },
+        };
+        let args = self.args(mc.args());
+        let (mut cands, mut hidden) = self.method_candidates(site_class, &name);
+        let mut site_class = site_class;
+        let mut via_static_import = false;
+        if cands.is_empty() && matches!(site, Site::Implicit) {
+            let scope = self
+                .cx
+                .sources
+                .scope(self.model(), self.cx.scope.file_index);
+            let sym = merapi_span::Symbol::intern(&name);
+            let classes: Vec<ClassId> = scope
+                .static_single
+                .iter()
+                .filter(|(_, n)| *n == sym)
+                .map(|(c, _)| *c)
+                .chain(scope.static_on_demand.iter().copied())
+                .collect();
+            for c in classes {
+                let (found, h) = self.method_candidates(c, &name);
+                let found: Vec<_> = found.into_iter().filter(|m| m.is_static()).collect();
+                hidden |= h;
+                if !found.is_empty() {
+                    cands = found;
+                    site_class = c;
+                    via_static_import = true;
+                    break;
+                }
+            }
+        }
+        if cands.is_empty() {
+            if hidden {
+                let owner = self.types().simple_name(site_class);
+                let desc = format!("{name}({})", self.arg_list(&args));
+                self.error(messages::PRIVATE_ACCESS, at, &[desc, owner]);
+            } else {
+                let location = match &site {
+                    Site::Value(v) => self.value_location(v, node),
+                    _ => self.types().location(site_class),
+                };
+                let args_text = self.arg_list(&args);
+                let simple = self.types().simple_name(site_class);
+                self.error(
+                    messages::CANT_RESOLVE_METHOD,
+                    at,
+                    &[name, args_text, location, simple],
+                );
+            }
+            return Expr::error(pos);
+        }
+        let (index, phase) = match self.select(&cands, &args) {
+            Selection::Found(i, p) => (i, p),
+            Selection::Ambiguous(_, _) if args.iter().any(Expr::is_error) => {
+                return Expr::error(pos);
+            }
+            Selection::Ambiguous(a, b) => {
+                let (a, b) = (cands[a].clone(), cands[b].clone());
+                self.report_ambiguous(&a, &b, &name, at);
+                return Expr::error(pos);
+            }
+            Selection::None => {
+                if !args.iter().any(Expr::is_error) {
+                    self.report_inapplicable(&cands, &args, &name, site_class, at, false);
+                }
+                return Expr::error(pos);
+            }
+        };
+        let cand = cands[index].clone();
+        let args = self.convert_args(&cand, phase, args, pos);
+        let super_call = matches!(site, Site::Super);
+        let (kind, member) = self.invoke_kind(&cand, site_class, super_call);
+        let ret = cand.ret.clone();
+        if cand.is_static() {
+            let call = Expr::new(
+                ExprKind::Invoke {
+                    kind,
+                    receiver: None,
+                    method: member,
+                    args,
+                },
+                ret.clone(),
+                pos,
+            );
+            return match site {
+                Site::Value(v) => Expr::new(
+                    ExprKind::Seq {
+                        first: Box::new(v),
+                        then: Box::new(call),
+                    },
+                    ret,
+                    pos,
+                ),
+                _ => call,
+            };
+        }
+        let receiver = match site {
+            Site::Value(v) => v,
+            Site::Type | Site::Implicit | Site::Super => {
+                let explicit = matches!(site, Site::Type) || via_static_import;
+                if explicit || self.is_static {
+                    let params = self.types().display_list(&cand.params);
+                    let owner = self.types().simple_name(site_class);
+                    self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
+                    return Expr::error(pos);
+                }
+                Expr::new(ExprKind::This, Type::class(self.cx.class), pos)
+            }
+        };
+        Expr::new(
+            ExprKind::Invoke {
+                kind,
+                receiver: Some(Box::new(receiver)),
+                method: member,
+                args,
+            },
+            ret,
+            pos,
+        )
+    }
+
+    pub fn ctor_invocation(&mut self, mc: &ast::MethodCall) -> (Expr, bool) {
+        let node = mc.syntax();
+        let pos = pref(node);
+        let is_this = mc.name().is_some_and(|t| t.kind() == THIS_KW);
+        let at = self.span_at(start(node), node);
+        let args = self.args(mc.args());
+        let site = if is_this {
+            Some(self.cx.class)
+        } else {
+            self.cx.info.superclass_id()
+        };
+        let Some(site) = site else {
+            return (Expr::error(pos), is_this);
+        };
+        (self.resolve_ctor_call(site, args, pos, at), is_this)
+    }
+
+    pub fn resolve_ctor_call(
+        &mut self,
+        site: ClassId,
+        args: Vec<Expr>,
+        pos: TextSize,
+        at: Span,
+    ) -> Expr {
+        let (cands, hidden) = self.ctor_candidates(site);
+        let name = self.types().simple_name(site);
+        if cands.is_empty() {
+            if hidden {
+                let desc = format!("{name}({})", self.arg_list(&args));
+                self.error(messages::PRIVATE_ACCESS, at, &[desc, name]);
+            }
+            return Expr::error(pos);
+        }
+        match self.select(&cands, &args) {
+            Selection::Found(i, phase) => {
+                let cand = cands[i].clone();
+                let args = self.convert_args(&cand, phase, args, pos);
+                let member = MemberRef {
+                    owner: site,
+                    name: cand.name,
+                    descriptor: cand.descriptor,
+                    owner_is_interface: false,
+                };
+                Expr::new(
+                    ExprKind::Invoke {
+                        kind: InvokeKind::Special,
+                        receiver: Some(Box::new(Expr::new(
+                            ExprKind::This,
+                            Type::class(self.cx.class),
+                            pos,
+                        ))),
+                        method: member,
+                        args,
+                    },
+                    Type::Void,
+                    pos,
+                )
+            }
+            Selection::Ambiguous(a, b) => {
+                let (a, b) = (cands[a].clone(), cands[b].clone());
+                self.report_ambiguous(&a, &b, &name, at);
+                Expr::error(pos)
+            }
+            Selection::None => {
+                if !args.iter().any(Expr::is_error) {
+                    self.report_inapplicable(&cands, &args, &name, site, at, true);
+                }
+                Expr::error(pos)
+            }
+        }
+    }
+
+    fn new_expr(&mut self, n: &ast::NewExpr) -> Expr {
+        let node = n.syntax();
+        let pos = start(node);
+        if n.outer().is_some() {
+            self.unsupported(node, "qualified class instance creation");
+            return Expr::error(pos);
+        }
+        if n.body().is_some() {
+            self.unsupported(node, "anonymous classes");
+            return Expr::error(pos);
+        }
+        let Some(ct) = n.ty() else {
+            return Expr::error(pos);
+        };
+        let mut diags = Vec::new();
+        let class = self.cx.scope.resolve_class_type(&ct, &mut diags);
+        self.diags.extend(diags);
+        let args = self.args(n.args());
+        let Some(class) = class else {
+            return Expr::error(pos);
+        };
+        let at = self.span_at(pos, node);
+        let flags = self
+            .model()
+            .complete(class)
+            .map(|i| i.flags)
+            .unwrap_or(Flags(0));
+        if flags.intersects(Flags(Flags::ABSTRACT.0 | Flags::INTERFACE.0)) {
+            let name = self.types().simple_name(class);
+            self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
+            return Expr::error(pos);
+        }
+        let call = self.resolve_ctor_call(class, args, pos, at);
+        match call.kind {
+            ExprKind::Invoke { method, args, .. } => Expr::new(
+                ExprKind::New {
+                    class,
+                    ctor: method,
+                    args,
+                },
+                Type::class(class),
+                pos,
+            ),
+            _ => Expr::error(pos),
+        }
+    }
+
+    fn index_value(&mut self, e: &ast::Expr) -> Expr {
+        let v = self.value(e);
+        if v.is_error() {
+            return v;
+        }
+        let prim = match &v.ty {
+            Type::Primitive(p) => Some(*p),
+            other => self.syms().unboxed(other),
+        };
+        match prim {
+            Some(p) if is_integral(p) && unary_promote(p) == PrimitiveType::Int => {
+                self.coerce(v, &int_ty())
+            }
+            _ => self.assign_convert(v, &int_ty(), e.syntax()),
+        }
+    }
+
+    fn array_creation(&mut self, a: &ast::ArrayCreationExpr) -> Expr {
+        let node = a.syntax();
+        let pos = start(node);
+        let Some(elem) = a.element_type() else {
+            return Expr::error(pos);
+        };
+        let elem = self.resolve_type_node(&elem);
+        let mut dims = Vec::new();
+        for d in a.dim_exprs() {
+            if let Some(e) = d.expr() {
+                dims.push(self.index_value(&e));
+            }
+        }
+        let total = dims.len() + a.extra_dims();
+        if matches!(elem, Type::Error) {
+            return Expr::error(pos);
+        }
+        let mut ty = elem;
+        for _ in 0..total.max(1) {
+            ty = Type::array(ty);
+        }
+        if let Some(init) = a.initializer() {
+            return self.array_literal(&init, &ty);
+        }
+        Expr::new(ExprKind::NewArray { dims }, ty, pos)
+    }
+
+    pub fn array_literal(&mut self, init: &ast::ArrayInitializer, ty: &Type) -> Expr {
+        let node = init.syntax();
+        let pos = start(node);
+        let component = match ty {
+            Type::Array(c) => (**c).clone(),
+            Type::Error => Type::Error,
+            other => {
+                let at = self.span_at(pos, node);
+                let shown = self.display(other);
+                self.error(messages::ILLEGAL_INITIALIZER, at, &[shown]);
+                return Expr::error(pos);
+            }
+        };
+        let mut elements = Vec::new();
+        for e in init.elements() {
+            elements.push(self.initializer(&e, &component));
+        }
+        Expr::new(ExprKind::ArrayLiteral { elements }, ty.clone(), pos)
+    }
+
+    fn array_access(&mut self, a: &ast::ArrayAccess) -> Expr {
+        let node = a.syntax();
+        let pos = pref(node);
+        let (Some(arr), Some(idx)) = (a.array(), a.index()) else {
+            return Expr::error(pos);
+        };
+        let array = self.value(&arr);
+        let index = self.index_value(&idx);
+        let component = match &array.ty {
+            Type::Array(c) => (**c).clone(),
+            Type::Error => return Expr::error(pos),
+            other => {
+                let at = self.span_at(pos, node);
+                let shown = self.display(other);
+                self.error(messages::ARRAY_REQUIRED, at, &[shown]);
+                return Expr::error(pos);
+            }
+        };
+        Expr::new(
+            ExprKind::ArrayElement {
+                array: Box::new(array),
+                index: Box::new(index),
+            },
+            component,
+            pos,
+        )
+    }
+
+    fn cast(&mut self, c: &ast::CastExpr) -> Expr {
+        let node = c.syntax();
+        let pos = start(node);
+        let (Some(ty), Some(inner)) = (c.ty(), c.expr()) else {
+            return Expr::error(pos);
+        };
+        let target = self.resolve_type_node(&ty);
+        let v = self.value(&inner);
+        if v.is_error() || matches!(target, Type::Error) {
+            return Expr::error(pos);
+        }
+        let syms = self.syms();
+        let ok = match (&v.ty, &target) {
+            (Type::Primitive(a), Type::Primitive(b)) => {
+                (*a == PrimitiveType::Boolean) == (*b == PrimitiveType::Boolean)
+            }
+            (Type::Primitive(a), t) => self.types().is_subtype(&syms.boxed(*a), t),
+            (s, Type::Primitive(b)) => match syms.unboxed(s) {
+                Some(a) => crate::types::prim_widens(a, *b),
+                None => self.types().is_castable(s, &syms.boxed(*b)),
+            },
+            (s, t) => self.types().is_castable(s, t),
+        };
+        if !ok {
+            let at = self.span_at(pos, node);
+            let args = [self.display(&v.ty), self.display(&target)];
+            self.error(messages::INCONVERTIBLE_CAST, at, &args);
+            return Expr::error(pos);
+        }
+        match (&v.ty, &target) {
+            (s, t) if s.is_reference() && t.is_reference() => {
+                if self.types().is_subtype(s, t) {
+                    let mut v = v;
+                    v.ty = target;
+                    v
+                } else {
+                    Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos)
+                }
+            }
+            _ => {
+                let mut out = self.coerce(v, &target);
+                out.pos = pos;
+                out
+            }
+        }
+    }
+
+    fn instanceof(&mut self, i: &ast::InstanceofExpr) -> Expr {
+        let node = i.syntax();
+        let pos = pref(node);
+        if i.pattern().is_some() {
+            self.unsupported(node, "instanceof patterns");
+            return Expr::error(pos);
+        }
+        let (Some(e), Some(ty)) = (i.expr(), i.ty()) else {
+            return Expr::error(pos);
+        };
+        let v = self.value(&e);
+        let target = self.resolve_type_node(&ty);
+        if v.is_error() || matches!(target, Type::Error) {
+            return Expr::new(ExprKind::Error, bool_ty(), pos);
+        }
+        if !v.ty.is_reference() || !self.types().is_castable(&v.ty, &target) {
+            let at = self.span_at(pos, node);
+            let args = [self.display(&v.ty), self.display(&target)];
+            self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+            return Expr::new(ExprKind::Error, bool_ty(), pos);
+        }
+        Expr::new(
+            ExprKind::InstanceOf {
+                expr: Box::new(v),
+                test: target,
+            },
+            bool_ty(),
+            pos,
+        )
+    }
+
+    pub fn numeric_of(&self, ty: &Type) -> Option<PrimitiveType> {
+        match ty {
+            Type::Primitive(p) if is_numeric(*p) => Some(*p),
+            Type::Primitive(_) => None,
+            other => self.syms().unboxed(other).filter(|p| is_numeric(*p)),
+        }
+    }
+
+    pub fn boolean_of(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Primitive(p) => *p == PrimitiveType::Boolean,
+            other => self.syms().unboxed(other) == Some(PrimitiveType::Boolean),
+        }
+    }
+
+    fn prefix(&mut self, p: &ast::PrefixExpr) -> Expr {
+        let node = p.syntax();
+        let pos = start(node);
+        let op = p.op();
+        let operand = p.operand();
+        if op == Some(MINUS)
+            && let Some(ast::Expr::Literal(l)) = &operand
+        {
+            let mut e = self.literal(l, pos);
+            e.constant = e
+                .constant
+                .as_ref()
+                .and_then(|c| constfold::unary(UnaryOp::Neg, c));
+            return e;
+        }
+        match op {
+            Some(PLUS2) | Some(MINUS2) => {
+                return self.incdec(operand, op == Some(PLUS2), true, node);
+            }
+            _ => {}
+        }
+        let Some(operand) = operand else {
+            return Expr::error(pos);
+        };
+        let v = self.value(&operand);
+        if v.is_error() {
+            return Expr::error(pos);
+        }
+        let symbol = match op {
+            Some(PLUS) => "+",
+            Some(MINUS) => "-",
+            Some(TILDE) => "~",
+            _ => "!",
+        };
+        let bad = |this: &mut Self, v: &Expr| {
+            let at = this.span_at(pos, node);
+            let shown = this.display(&v.ty);
+            this.error(
+                messages::BAD_UNARY_OPERAND,
+                at,
+                &[symbol.to_string(), shown],
+            );
+            Expr::error(pos)
+        };
+        if op == Some(BANG) {
+            if !self.boolean_of(&v.ty) {
+                return bad(self, &v);
+            }
+            let v = self.coerce(v, &bool_ty());
+            let constant = v
+                .constant
+                .as_ref()
+                .and_then(Const::as_int)
+                .map(|b| Const::Int(b ^ 1));
+            let mut e = Expr::new(ExprKind::Not(Box::new(v)), bool_ty(), pos);
+            e.constant = constant;
+            return e;
+        }
+        let Some(prim) = self.numeric_of(&v.ty) else {
+            return bad(self, &v);
+        };
+        if op == Some(TILDE) && !is_integral(prim) {
+            return bad(self, &v);
+        }
+        let promoted = unary_promote(prim);
+        let ty = Type::Primitive(promoted);
+        let v = self.coerce(v, &ty);
+        if op == Some(PLUS) {
+            let mut v = v;
+            v.pos = pos;
+            return v;
+        }
+        let uop = if op == Some(MINUS) {
+            UnaryOp::Neg
+        } else {
+            UnaryOp::BitNot
+        };
+        let constant = v.constant.as_ref().and_then(|c| constfold::unary(uop, c));
+        let mut e = Expr::new(
+            ExprKind::Unary {
+                op: uop,
+                operand: Box::new(v),
+            },
+            ty,
+            pos,
+        );
+        e.constant = constant;
+        e
+    }
+
+    pub fn lvalue(&mut self, e: Expr, node: &SyntaxNode) -> Option<Expr> {
+        let at = self.span_of(node);
+        let mut e = e;
+        match &e.kind {
+            ExprKind::Error => return None,
+            ExprKind::Local(id) => {
+                let info = &self.info[id.index()];
+                if info.is_final && info.has_init {
+                    let name = self.locals[id.index()].name.to_string();
+                    self.error(messages::CANT_ASSIGN_FINAL, at, &[name]);
+                    return None;
+                }
+            }
+            ExprKind::Field { field, receiver } => {
+                let this_receiver = matches!(receiver.kind, ExprKind::This);
+                if self.final_field(field)
+                    && !(self.in_ctor
+                        && !self.is_static
+                        && this_receiver
+                        && field.owner == self.cx.class)
+                {
+                    self.error(messages::CANT_ASSIGN_FINAL, at, &[field.name.to_string()]);
+                    return None;
+                }
+            }
+            ExprKind::StaticField(field) => {
+                if self.final_field(field)
+                    && !(self.in_ctor && self.is_static && field.owner == self.cx.class)
+                {
+                    self.error(messages::CANT_ASSIGN_FINAL, at, &[field.name.to_string()]);
+                    return None;
+                }
+            }
+            ExprKind::ArrayElement { .. } => {}
+            _ => {
+                self.error(messages::NOT_A_VARIABLE, at, &[]);
+                return None;
+            }
+        }
+        e.constant = None;
+        Some(e)
+    }
+
+    fn final_field(&self, field: &MemberRef) -> bool {
+        let model = self.model();
+        match model.find_field(field.owner, field.name.as_str()) {
+            Ok(FieldLookup::Found(f)) => model
+                .field(f)
+                .is_some_and(|i| i.flags.contains(Flags::FINAL)),
+            _ => false,
+        }
+    }
+
+    fn incdec(
+        &mut self,
+        operand: Option<ast::Expr>,
+        increment: bool,
+        prefix: bool,
+        node: &SyntaxNode,
+    ) -> Expr {
+        let pos = pref(node);
+        let Some(operand) = operand else {
+            return Expr::error(pos);
+        };
+        let target = self.expr(&operand);
+        if target.is_error() {
+            return Expr::error(pos);
+        }
+        let Some(prim) = self.numeric_of(&target.ty) else {
+            let at = self.span_at(pos, node);
+            let shown = self.display(&target.ty);
+            let symbol = if increment { "++" } else { "--" };
+            self.error(
+                messages::BAD_UNARY_OPERAND,
+                at,
+                &[symbol.to_string(), shown],
+            );
+            return Expr::error(pos);
+        };
+        let Some(target) = self.lvalue(target, operand.syntax()) else {
+            return Expr::error(pos);
+        };
+        let ty = target.ty.clone();
+        Expr::new(
+            ExprKind::IncDec {
+                target: Box::new(target),
+                increment,
+                prefix,
+                operand: prim,
+            },
+            ty,
+            pos,
+        )
+    }
+
+    fn bad_binary(
+        &mut self,
+        symbol: &str,
+        a: &Type,
+        b: &Type,
+        pos: TextSize,
+        node: &SyntaxNode,
+    ) -> Expr {
+        let at = self.span_at(pos, node);
+        let args = [symbol.to_string(), self.display(a), self.display(b)];
+        self.error(messages::BAD_BINARY_OPERANDS, at, &args);
+        Expr::error(pos)
+    }
+
+    fn binary(&mut self, b: &ast::BinaryExpr) -> Expr {
+        let node = b.syntax();
+        let pos = pref(node);
+        let (Some(l), Some(r), Some(op)) = (b.lhs(), b.rhs(), b.op()) else {
+            return Expr::error(pos);
+        };
+        let lhs = self.value(&l);
+        let rhs = self.value(&r);
+        if lhs.is_error() || rhs.is_error() {
+            return Expr::error(pos);
+        }
+        if matches!(op, AMP2 | PIPE2) {
+            let symbol = if op == AMP2 { "&&" } else { "||" };
+            if !self.boolean_of(&lhs.ty) || !self.boolean_of(&rhs.ty) {
+                return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+            }
+            let lhs = self.coerce(lhs, &bool_ty());
+            let rhs = self.coerce(rhs, &bool_ty());
+            let constant = match (
+                lhs.constant.as_ref().and_then(Const::as_bool),
+                rhs.constant.as_ref().and_then(Const::as_bool),
+            ) {
+                (Some(a), Some(b)) => {
+                    Some(Const::Int(if op == AMP2 { a && b } else { a || b } as i32))
+                }
+                _ => None,
+            };
+            let kind = if op == AMP2 {
+                ExprKind::CondAnd(Box::new(lhs), Box::new(rhs))
+            } else {
+                ExprKind::CondOr(Box::new(lhs), Box::new(rhs))
+            };
+            let mut e = Expr::new(kind, bool_ty(), pos);
+            e.constant = constant;
+            return e;
+        }
+        let Some(bop) = binary_op(op) else {
+            return Expr::error(pos);
+        };
+        self.binary_values(bop, lhs, rhs, pos, node)
+    }
+
+    pub fn binary_values(
+        &mut self,
+        bop: BinaryOp,
+        lhs: Expr,
+        rhs: Expr,
+        pos: TextSize,
+        node: &SyntaxNode,
+    ) -> Expr {
+        let syms = self.syms();
+        let symbol = bop.symbol();
+        if bop == BinaryOp::Add && (syms.is_string(&lhs.ty) || syms.is_string(&rhs.ty)) {
+            return self.concat(lhs, rhs, pos);
+        }
+        let ln = self.numeric_of(&lhs.ty);
+        let rn = self.numeric_of(&rhs.ty);
+        let lb = self.boolean_of(&lhs.ty);
+        let rb = self.boolean_of(&rhs.ty);
+        let (operand, result, lhs, rhs) = match bop {
+            BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::Div
+            | BinaryOp::Rem
+            | BinaryOp::Lt
+            | BinaryOp::Le
+            | BinaryOp::Gt
+            | BinaryOp::Ge => {
+                let (Some(a), Some(b)) = (ln, rn) else {
+                    return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                };
+                let p = binary_promote(a, b);
+                let ty = Type::Primitive(p);
+                let result = if bop.is_comparison() {
+                    bool_ty()
+                } else {
+                    ty.clone()
+                };
+                (p, result, self.coerce(lhs, &ty), self.coerce(rhs, &ty))
+            }
+            BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr => {
+                let (Some(a), Some(b)) = (ln, rn) else {
+                    return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                };
+                if !is_integral(a) || !is_integral(b) {
+                    return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                }
+                let p = unary_promote(a);
+                let ty = Type::Primitive(p);
+                let rp = Type::Primitive(unary_promote(b));
+                let rhs = self.coerce(rhs, &rp);
+                let rhs = self.coerce(rhs, &int_ty());
+                (p, ty.clone(), self.coerce(lhs, &ty), rhs)
+            }
+            BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => {
+                if lb && rb {
+                    let ty = bool_ty();
+                    (
+                        PrimitiveType::Boolean,
+                        ty.clone(),
+                        self.coerce(lhs, &ty),
+                        self.coerce(rhs, &ty),
+                    )
+                } else {
+                    match (ln, rn) {
+                        (Some(a), Some(b)) if is_integral(a) && is_integral(b) => {
+                            let p = binary_promote(a, b);
+                            let ty = Type::Primitive(p);
+                            (p, ty.clone(), self.coerce(lhs, &ty), self.coerce(rhs, &ty))
+                        }
+                        _ => return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node),
+                    }
+                }
+            }
+            BinaryOp::Eq | BinaryOp::Ne => {
+                let any_prim = lhs.ty.is_primitive() || rhs.ty.is_primitive();
+                if any_prim && ln.is_some() && rn.is_some() {
+                    let p = binary_promote(
+                        ln.unwrap_or(PrimitiveType::Int),
+                        rn.unwrap_or(PrimitiveType::Int),
+                    );
+                    let ty = Type::Primitive(p);
+                    (p, bool_ty(), self.coerce(lhs, &ty), self.coerce(rhs, &ty))
+                } else if any_prim && lb && rb {
+                    let ty = bool_ty();
+                    (
+                        PrimitiveType::Boolean,
+                        bool_ty(),
+                        self.coerce(lhs, &ty),
+                        self.coerce(rhs, &ty),
+                    )
+                } else if lhs.ty.is_reference() && rhs.ty.is_reference() {
+                    if !self.types().is_castable(&lhs.ty, &rhs.ty) {
+                        let at = self.span_at(pos, node);
+                        let args = [self.display(&lhs.ty), self.display(&rhs.ty)];
+                        self.error(messages::INCOMPARABLE_TYPES, at, &args);
+                        return Expr::error(pos);
+                    }
+                    let constant = match (&lhs.constant, &rhs.constant) {
+                        (Some(Const::String(a)), Some(Const::String(b))) => {
+                            Some(Const::Int(((a == b) == (bop == BinaryOp::Eq)) as i32))
+                        }
+                        _ => None,
+                    };
+                    let mut e = Expr::new(
+                        ExprKind::RefCompare {
+                            equal: bop == BinaryOp::Eq,
+                            lhs: Box::new(lhs),
+                            rhs: Box::new(rhs),
+                        },
+                        bool_ty(),
+                        pos,
+                    );
+                    e.constant = constant;
+                    return e;
+                } else {
+                    return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                }
+            }
+        };
+        let constant = match (&lhs.constant, &rhs.constant) {
+            (Some(a), Some(b)) => constfold::binary(bop, operand, a, b),
+            _ => None,
+        };
+        let mut e = Expr::new(
+            ExprKind::Binary {
+                op: bop,
+                operand,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            },
+            result,
+            pos,
+        );
+        e.constant = constant;
+        e
+    }
+
+    fn prim_of(ty: &Type) -> Option<PrimitiveType> {
+        match ty {
+            Type::Primitive(p) => Some(*p),
+            _ => None,
+        }
+    }
+
+    fn concat(&mut self, lhs: Expr, rhs: Expr, pos: TextSize) -> Expr {
+        let string = self.syms().string_type();
+        if let (Some(a), Some(b)) = (&lhs.constant, &rhs.constant) {
+            let mut units = constfold::to_java_string(a, Self::prim_of(&lhs.ty));
+            units.extend(constfold::to_java_string(b, Self::prim_of(&rhs.ty)));
+            return Expr::constant(Const::String(Arc::from(units)), string, pos);
+        }
+        let mut parts = Vec::new();
+        for side in [lhs, rhs] {
+            match side.kind {
+                ExprKind::StringConcat(inner) if side.constant.is_none() => parts.extend(inner),
+                _ => parts.push(side),
+            }
+        }
+        Expr::new(ExprKind::StringConcat(parts), string, pos)
+    }
+
+    fn conditional(&mut self, c: &ast::ConditionalExpr) -> Expr {
+        let node = c.syntax();
+        let pos = pref(node);
+        let (Some(ce), Some(te), Some(ee)) = (c.condition(), c.then_expr(), c.else_expr()) else {
+            return Expr::error(pos);
+        };
+        let cond = {
+            let v = self.value(&ce);
+            self.boolean_value(v, &ce)
+        };
+        let then = self.value(&te);
+        let otherwise = self.value(&ee);
+        if cond.is_error() || then.is_error() || otherwise.is_error() {
+            return Expr::error(pos);
+        }
+        let ty = self.conditional_type(&then, &otherwise);
+        let then = self.coerce(then, &ty);
+        let otherwise = self.coerce(otherwise, &ty);
+        let constant = match (
+            cond.constant.as_ref().and_then(Const::as_bool),
+            &then.constant,
+            &otherwise.constant,
+        ) {
+            (Some(b), Some(t), Some(o)) => Some(if b { t.clone() } else { o.clone() }),
+            _ => None,
+        };
+        let mut e = Expr::new(
+            ExprKind::Conditional {
+                cond: Box::new(cond),
+                then: Box::new(then),
+                otherwise: Box::new(otherwise),
+            },
+            ty,
+            pos,
+        );
+        e.constant = constant;
+        e
+    }
+
+    fn conditional_type(&self, a: &Expr, b: &Expr) -> Type {
+        let syms = self.syms();
+        if a.ty == b.ty {
+            return a.ty.clone();
+        }
+        if self.boolean_of(&a.ty) && self.boolean_of(&b.ty) {
+            return bool_ty();
+        }
+        if let (Some(pa), Some(pb)) = (self.numeric_of(&a.ty), self.numeric_of(&b.ty)) {
+            if pa == pb {
+                return Type::Primitive(pa);
+            }
+            use PrimitiveType::*;
+            if matches!((pa, pb), (Byte, Short) | (Short, Byte)) {
+                return Type::Primitive(Short);
+            }
+            for (narrow, other) in [(pa, b), (pb, a)] {
+                if matches!(narrow, Byte | Short | Char)
+                    && other.ty == Type::Primitive(Int)
+                    && let Some(Const::Int(v)) = &other.constant
+                    && fits(narrow, *v)
+                {
+                    return Type::Primitive(narrow);
+                }
+            }
+            return Type::Primitive(binary_promote(pa, pb));
+        }
+        let boxed = |t: &Type| match t {
+            Type::Primitive(p) => syms.boxed(*p),
+            other => other.clone(),
+        };
+        let (x, y) = (boxed(&a.ty), boxed(&b.ty));
+        if matches!(x, Type::Null) {
+            return y;
+        }
+        if matches!(y, Type::Null) {
+            return x;
+        }
+        if self.types().is_subtype(&x, &y) {
+            y
+        } else if self.types().is_subtype(&y, &x) {
+            x
+        } else {
+            syms.object_type()
+        }
+    }
+
+    fn assign(&mut self, a: &ast::AssignExpr) -> Expr {
+        let node = a.syntax();
+        let pos = pref(node);
+        let (Some(l), Some(r), Some(op)) = (a.lhs(), a.rhs(), a.op()) else {
+            return Expr::error(pos);
+        };
+        let target = self.expr(&l);
+        if op == EQ {
+            let target_ty = target.ty.clone();
+            let value = if let ast::Expr::ArrayInitializer(_) = r {
+                let _ = self.value(&r);
+                Expr::error(pos)
+            } else {
+                let v = self.expr(&r);
+                self.assign_convert(v, &target_ty, r.syntax())
+            };
+            let Some(target) = self.lvalue(target, l.syntax()) else {
+                return Expr::error(pos);
+            };
+            let ty = target.ty.clone();
+            return Expr::new(
+                ExprKind::Assign {
+                    target: Box::new(target),
+                    value: Box::new(value),
+                },
+                ty,
+                pos,
+            );
+        }
+        let value = self.value(&r);
+        if target.is_error() || value.is_error() {
+            return Expr::error(pos);
+        }
+        let Some(bop) = binary_op(op) else {
+            return Expr::error(pos);
+        };
+        let symbol = bop.symbol();
+        let ty = target.ty.clone();
+        let syms = self.syms();
+        let (operand, value) = if bop == BinaryOp::Add && syms.is_string(&ty) {
+            (Operand::String, value)
+        } else {
+            let ln = self.numeric_of(&ty);
+            let rn = self.numeric_of(&value.ty);
+            let lb = self.boolean_of(&ty);
+            let rb = self.boolean_of(&value.ty);
+            match bop {
+                BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr => match (ln, rn) {
+                    (Some(a), Some(b)) if is_integral(a) && is_integral(b) => {
+                        let rp = Type::Primitive(unary_promote(b));
+                        let v = self.coerce(value, &rp);
+                        (Operand::Prim(unary_promote(a)), self.coerce(v, &int_ty()))
+                    }
+                    _ => return self.bad_binary(symbol, &ty, &value.ty, pos, node),
+                },
+                BinaryOp::And | BinaryOp::Or | BinaryOp::Xor if lb && rb => (
+                    Operand::Prim(PrimitiveType::Boolean),
+                    self.coerce(value, &bool_ty()),
+                ),
+                BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => match (ln, rn) {
+                    (Some(a), Some(b)) if is_integral(a) && is_integral(b) => {
+                        let p = binary_promote(a, b);
+                        (Operand::Prim(p), self.coerce(value, &Type::Primitive(p)))
+                    }
+                    _ => return self.bad_binary(symbol, &ty, &value.ty, pos, node),
+                },
+                _ => match (ln, rn) {
+                    (Some(a), Some(b)) => {
+                        let p = binary_promote(a, b);
+                        (Operand::Prim(p), self.coerce(value, &Type::Primitive(p)))
+                    }
+                    _ => return self.bad_binary(symbol, &ty, &value.ty, pos, node),
+                },
+            }
+        };
+        let Some(target) = self.lvalue(target, l.syntax()) else {
+            return Expr::error(pos);
+        };
+        Expr::new(
+            ExprKind::CompoundAssign {
+                op: bop,
+                operand,
+                target: Box::new(target),
+                value: Box::new(value),
+            },
+            ty,
+            pos,
+        )
+    }
+}

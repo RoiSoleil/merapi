@@ -1,0 +1,395 @@
+use std::sync::Arc;
+
+use merapi_model::{ClassId, Flags, PrimitiveType, Type};
+use merapi_span::{FileId, Symbol, TextSize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct LocalId(pub u32);
+
+impl LocalId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct TargetId(pub u32);
+
+#[derive(Clone, Debug)]
+pub struct LocalVar {
+    pub name: Symbol,
+    pub ty: Type,
+    pub pos: TextSize,
+    pub synthetic: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Const {
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    String(Arc<[u16]>),
+}
+
+impl Const {
+    pub fn as_int(&self) -> Option<i32> {
+        match self {
+            Const::Int(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        self.as_int().map(|v| v != 0)
+    }
+
+    pub fn string(text: &str) -> Const {
+        Const::String(text.encode_utf16().collect::<Vec<_>>().into())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct MemberRef {
+    pub owner: ClassId,
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub owner_is_interface: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InvokeKind {
+    Static,
+    Virtual,
+    Interface,
+    Special,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UnaryOp {
+    Neg,
+    BitNot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    Ushr,
+    And,
+    Or,
+    Xor,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl BinaryOp {
+    pub fn is_comparison(self) -> bool {
+        matches!(
+            self,
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+        )
+    }
+
+    pub fn is_shift(self) -> bool {
+        matches!(self, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr)
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinaryOp::Add => "+",
+            BinaryOp::Sub => "-",
+            BinaryOp::Mul => "*",
+            BinaryOp::Div => "/",
+            BinaryOp::Rem => "%",
+            BinaryOp::Shl => "<<",
+            BinaryOp::Shr => ">>",
+            BinaryOp::Ushr => ">>>",
+            BinaryOp::And => "&",
+            BinaryOp::Or => "|",
+            BinaryOp::Xor => "^",
+            BinaryOp::Eq => "==",
+            BinaryOp::Ne => "!=",
+            BinaryOp::Lt => "<",
+            BinaryOp::Le => "<=",
+            BinaryOp::Gt => ">",
+            BinaryOp::Ge => ">=",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Operand {
+    Prim(PrimitiveType),
+    String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub ty: Type,
+    pub constant: Option<Const>,
+    pub pos: TextSize,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    Const,
+    Null,
+    Local(LocalId),
+    This,
+    StaticField(MemberRef),
+    Field {
+        receiver: Box<Expr>,
+        field: MemberRef,
+    },
+    ArrayLength(Box<Expr>),
+    ArrayElement {
+        array: Box<Expr>,
+        index: Box<Expr>,
+    },
+    Invoke {
+        kind: InvokeKind,
+        receiver: Option<Box<Expr>>,
+        method: MemberRef,
+        args: Vec<Expr>,
+    },
+    New {
+        class: ClassId,
+        ctor: MemberRef,
+        args: Vec<Expr>,
+    },
+    NewArray {
+        dims: Vec<Expr>,
+    },
+    ArrayLiteral {
+        elements: Vec<Expr>,
+    },
+    Unary {
+        op: UnaryOp,
+        operand: Box<Expr>,
+    },
+    Not(Box<Expr>),
+    Binary {
+        op: BinaryOp,
+        operand: PrimitiveType,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    RefCompare {
+        equal: bool,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
+    CondAnd(Box<Expr>, Box<Expr>),
+    CondOr(Box<Expr>, Box<Expr>),
+    Conditional {
+        cond: Box<Expr>,
+        then: Box<Expr>,
+        otherwise: Box<Expr>,
+    },
+    InstanceOf {
+        expr: Box<Expr>,
+        test: Type,
+    },
+    CheckCast(Box<Expr>),
+    Convert {
+        expr: Box<Expr>,
+        from: PrimitiveType,
+        to: PrimitiveType,
+    },
+    Box {
+        expr: Box<Expr>,
+        prim: PrimitiveType,
+    },
+    Unbox {
+        expr: Box<Expr>,
+        prim: PrimitiveType,
+    },
+    StringConcat(Vec<Expr>),
+    Seq {
+        first: Box<Expr>,
+        then: Box<Expr>,
+    },
+    Assign {
+        target: Box<Expr>,
+        value: Box<Expr>,
+    },
+    CompoundAssign {
+        op: BinaryOp,
+        operand: Operand,
+        target: Box<Expr>,
+        value: Box<Expr>,
+    },
+    IncDec {
+        target: Box<Expr>,
+        increment: bool,
+        prefix: bool,
+        operand: PrimitiveType,
+    },
+    Error,
+}
+
+impl Expr {
+    pub fn new(kind: ExprKind, ty: Type, pos: TextSize) -> Expr {
+        Expr {
+            kind,
+            ty,
+            constant: None,
+            pos,
+        }
+    }
+
+    pub fn constant(value: Const, ty: Type, pos: TextSize) -> Expr {
+        Expr {
+            kind: ExprKind::Const,
+            ty,
+            constant: Some(value),
+            pos,
+        }
+    }
+
+    pub fn error(pos: TextSize) -> Expr {
+        Expr::new(ExprKind::Error, Type::Error, pos)
+    }
+
+    pub fn is_error(&self) -> bool {
+        matches!(self.ty, Type::Error)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub pos: TextSize,
+}
+
+#[derive(Clone, Debug)]
+pub enum StmtKind {
+    Expr(Expr),
+    Local {
+        local: LocalId,
+        init: Option<Expr>,
+    },
+    Block(Block),
+    If {
+        cond: Expr,
+        then: Box<Stmt>,
+        otherwise: Option<Box<Stmt>>,
+    },
+    While {
+        target: TargetId,
+        cond: Expr,
+        body: Box<Stmt>,
+    },
+    DoWhile {
+        target: TargetId,
+        body: Box<Stmt>,
+        cond: Expr,
+    },
+    For {
+        target: TargetId,
+        init: Vec<Stmt>,
+        cond: Option<Expr>,
+        update: Vec<Stmt>,
+        body: Box<Stmt>,
+    },
+    ForEachArray {
+        target: TargetId,
+        var: LocalId,
+        array: Expr,
+        temps: [LocalId; 3],
+        body: Box<Stmt>,
+    },
+    Labeled {
+        target: TargetId,
+        body: Box<Stmt>,
+    },
+    Break(TargetId),
+    Continue(TargetId),
+    Return(Option<Expr>),
+    Throw(Expr),
+    Empty,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub end: TextSize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MethodKind {
+    Method,
+    Constructor { calls_this: bool },
+}
+
+#[derive(Clone, Debug)]
+pub struct MethodUnit {
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub flags: Flags,
+    pub kind: MethodKind,
+    pub ret: Type,
+    pub params: Vec<LocalId>,
+    pub locals: Vec<LocalVar>,
+    pub body: Option<Block>,
+    pub pos: TextSize,
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldUnit {
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub flags: Flags,
+    pub constant: Option<Const>,
+    pub ty: Type,
+}
+
+#[derive(Clone, Debug)]
+pub enum Initializer {
+    Field {
+        is_static: bool,
+        field: MemberRef,
+        value: Expr,
+        pos: TextSize,
+    },
+    Block {
+        is_static: bool,
+        locals: Vec<LocalVar>,
+        body: Block,
+    },
+}
+
+impl Initializer {
+    pub fn is_static(&self) -> bool {
+        match self {
+            Initializer::Field { is_static, .. } | Initializer::Block { is_static, .. } => {
+                *is_static
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ClassUnit {
+    pub class: ClassId,
+    pub name: Symbol,
+    pub flags: Flags,
+    pub superclass: Option<ClassId>,
+    pub interfaces: Vec<ClassId>,
+    pub fields: Vec<FieldUnit>,
+    pub methods: Vec<MethodUnit>,
+    pub initializers: Vec<Initializer>,
+    pub file: FileId,
+    pub source_file: Symbol,
+}

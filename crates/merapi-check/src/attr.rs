@@ -1,0 +1,1080 @@
+use merapi_diag::{Diagnostic, MessageKey};
+use merapi_model::{ClassId, ClassInfo, Flags, Model, PrimitiveType, Type};
+use merapi_span::{FileId, Span, Symbol, TextSize};
+use merapi_syntax::SyntaxKind::{self, *};
+use merapi_syntax::ast::{self, AstNode};
+use merapi_syntax::{SyntaxNode, SyntaxToken};
+
+use crate::enter::{
+    FieldSource, Header, MethodSource, Sources, TypeScope, node_span, not_implemented,
+};
+use crate::ir::*;
+use crate::messages;
+use crate::types::{Symtab, Types, fits, prim_widens};
+
+pub struct ClassCx<'a> {
+    pub model: &'a Model,
+    pub sources: &'a Sources,
+    pub syms: &'a Symtab,
+    pub types: Types<'a>,
+    pub index: usize,
+    pub class: ClassId,
+    pub info: &'a ClassInfo,
+    pub header: &'a Header,
+    pub file: FileId,
+    pub scope: TypeScope<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Target {
+    pub id: TargetId,
+    pub label: Option<Symbol>,
+    pub is_loop: bool,
+    pub loop_target: Option<TargetId>,
+}
+
+pub(crate) struct LocalInfo {
+    pub is_final: bool,
+    pub constant: Option<Const>,
+    pub has_init: bool,
+}
+
+pub struct Attr<'a, 'c> {
+    pub cx: &'c ClassCx<'a>,
+    pub diags: Vec<Diagnostic>,
+    pub locals: Vec<LocalVar>,
+    pub(crate) info: Vec<LocalInfo>,
+    pub(crate) scopes: Vec<Vec<LocalId>>,
+    pub is_static: bool,
+    pub ret: Option<Type>,
+    pub owner_desc: (&'static str, String),
+    pub(crate) targets: Vec<Target>,
+    pub(crate) next_target: u32,
+    pub in_ctor: bool,
+    pub constant_only: bool,
+}
+
+pub(crate) fn start(node: &SyntaxNode) -> TextSize {
+    node.descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| !t.kind().is_trivia())
+        .map(|t| t.text_range().start())
+        .unwrap_or_else(|| node.text_range().start())
+}
+
+pub(crate) fn token_of(
+    node: &SyntaxNode,
+    pred: impl Fn(SyntaxKind) -> bool,
+) -> Option<SyntaxToken> {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| pred(t.kind()))
+}
+
+pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
+    let found = match node.kind() {
+        FIELD_ACCESS => token_of(node, |k| k == DOT),
+        METHOD_CALL => {
+            return node
+                .children()
+                .find(|n| n.kind() == ARG_LIST)
+                .map(|n| start(&n))
+                .unwrap_or_else(|| start(node));
+        }
+        BINARY_EXPR | ASSIGN_EXPR => token_of(node, |k| k.is_punct()),
+        INSTANCEOF_EXPR => token_of(node, |k| k == INSTANCEOF_KW),
+        CONDITIONAL_EXPR => token_of(node, |k| k == QUESTION),
+        POSTFIX_EXPR => token_of(node, |k| matches!(k, PLUS2 | MINUS2)),
+        ARRAY_ACCESS => token_of(node, |k| k == L_BRACK),
+        LOCAL_VAR_DECL => node
+            .children()
+            .find(|n| n.kind() == VARIABLE_DECLARATOR)
+            .and_then(|d| token_of(&d, |k| matches!(k, IDENT | UNDERSCORE))),
+        _ => None,
+    };
+    match found {
+        Some(t) => t.text_range().start(),
+        None => start(node),
+    }
+}
+
+impl<'a, 'c> Attr<'a, 'c> {
+    pub fn new(cx: &'c ClassCx<'a>, is_static: bool) -> Attr<'a, 'c> {
+        Attr {
+            cx,
+            diags: Vec::new(),
+            locals: Vec::new(),
+            info: Vec::new(),
+            scopes: vec![Vec::new()],
+            is_static,
+            ret: None,
+            owner_desc: ("class", cx.types.simple_name(cx.class)),
+            targets: Vec::new(),
+            next_target: 0,
+            in_ctor: false,
+            constant_only: false,
+        }
+    }
+
+    pub fn types(&self) -> &Types<'a> {
+        &self.cx.types
+    }
+
+    pub fn model(&self) -> &'a Model {
+        self.cx.model
+    }
+
+    pub fn syms(&self) -> &'a Symtab {
+        self.cx.syms
+    }
+
+    pub fn span_at(&self, pos: TextSize, node: &SyntaxNode) -> Span {
+        node_span(self.cx.file, pos, node)
+    }
+
+    pub fn span_of(&self, node: &SyntaxNode) -> Span {
+        node_span(self.cx.file, pref(node), node)
+    }
+
+    pub fn error(&mut self, key: MessageKey, at: Span, args: &[String]) {
+        if self.constant_only {
+            return;
+        }
+        let mut d = Diagnostic::error(key).at(at);
+        d.args = args.to_vec();
+        self.diags.push(d);
+    }
+
+    pub fn unsupported(&mut self, node: &SyntaxNode, what: &str) {
+        if self.constant_only {
+            return;
+        }
+        self.diags.push(not_implemented(self.cx.file, node, what));
+    }
+
+    pub fn display(&self, ty: &Type) -> String {
+        self.types().display(ty)
+    }
+
+    pub fn location(&self) -> String {
+        self.types().location(self.cx.class)
+    }
+
+    pub(crate) fn declare_local(
+        &mut self,
+        name: Symbol,
+        ty: Type,
+        pos: TextSize,
+        at: Option<Span>,
+        info: LocalInfo,
+    ) -> LocalId {
+        if let Some(at) = at
+            && self.lookup_local(name).is_some()
+        {
+            let (kind, owner) = self.owner_desc.clone();
+            self.error(
+                messages::ALREADY_DEFINED_LOCAL,
+                at,
+                &[name.to_string(), kind.to_string(), owner],
+            );
+        }
+        let id = LocalId(self.locals.len() as u32);
+        self.locals.push(LocalVar {
+            name,
+            ty,
+            pos,
+            synthetic: false,
+        });
+        self.info.push(info);
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(id);
+        }
+        id
+    }
+
+    pub(crate) fn synthetic_local(&mut self, name: &str, ty: Type, pos: TextSize) -> LocalId {
+        let id = LocalId(self.locals.len() as u32);
+        self.locals.push(LocalVar {
+            name: Symbol::intern(name),
+            ty,
+            pos,
+            synthetic: true,
+        });
+        self.info.push(LocalInfo {
+            is_final: false,
+            constant: None,
+            has_init: true,
+        });
+        id
+    }
+
+    pub(crate) fn lookup_local(&self, name: Symbol) -> Option<LocalId> {
+        for scope in self.scopes.iter().rev() {
+            for &id in scope.iter().rev() {
+                if self.locals[id.index()].name == name {
+                    return Some(id);
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn resolve_type_node(&mut self, ty: &ast::Type) -> Type {
+        let mut diags = Vec::new();
+        let t = self.cx.scope.resolve_type(ty, &mut diags);
+        if !self.constant_only {
+            self.diags.extend(diags);
+        }
+        t
+    }
+
+    pub(crate) fn new_target(&mut self, label: Option<Symbol>, is_loop: bool) -> TargetId {
+        let id = TargetId(self.next_target);
+        self.next_target += 1;
+        self.targets.push(Target {
+            id,
+            label,
+            is_loop,
+            loop_target: None,
+        });
+        id
+    }
+
+    pub fn block(&mut self, block: &ast::Block) -> Block {
+        self.scopes.push(Vec::new());
+        let mut stmts = Vec::new();
+        for s in block.statements() {
+            self.stmt_into(&s, &mut stmts);
+        }
+        self.scopes.pop();
+        let end = block
+            .syntax()
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() == R_BRACE)
+            .last()
+            .map(|t| t.text_range().start())
+            .unwrap_or_else(|| block.syntax().text_range().end());
+        Block { stmts, end }
+    }
+
+    pub(crate) fn stmt_into(&mut self, s: &ast::Stmt, out: &mut Vec<Stmt>) {
+        if let ast::Stmt::LocalVarDecl(decl) = s {
+            self.local_var_decl(decl, out);
+            return;
+        }
+        out.push(self.stmt(s));
+    }
+
+    fn sub_stmt(&mut self, s: Option<ast::Stmt>, node: &SyntaxNode) -> Stmt {
+        match s {
+            Some(s) => {
+                self.scopes.push(Vec::new());
+                let mut out = Vec::new();
+                self.stmt_into(&s, &mut out);
+                self.scopes.pop();
+                if out.len() == 1 {
+                    out.pop().unwrap_or(Stmt {
+                        kind: StmtKind::Empty,
+                        pos: start(node),
+                    })
+                } else {
+                    Stmt {
+                        kind: StmtKind::Block(Block {
+                            stmts: out,
+                            end: s.syntax().text_range().end(),
+                        }),
+                        pos: start(s.syntax()),
+                    }
+                }
+            }
+            None => Stmt {
+                kind: StmtKind::Empty,
+                pos: start(node),
+            },
+        }
+    }
+
+    pub fn condition(&mut self, e: Option<ast::Expr>, node: &SyntaxNode) -> Expr {
+        let Some(e) = e else {
+            return Expr::error(start(node));
+        };
+        let value = self.value(&e);
+        self.boolean_value(value, &e)
+    }
+
+    pub fn boolean_value(&mut self, value: Expr, node: &ast::Expr) -> Expr {
+        let boolean = Type::Primitive(PrimitiveType::Boolean);
+        self.assign_convert(value, &boolean, node.syntax())
+    }
+
+    pub fn stmt(&mut self, s: &ast::Stmt) -> Stmt {
+        let node = s.syntax();
+        let pos = pref(node);
+        let kind = match s {
+            ast::Stmt::Block(b) => StmtKind::Block(self.block(b)),
+            ast::Stmt::LocalVarDecl(_) => {
+                let mut out = Vec::new();
+                self.stmt_into(s, &mut out);
+                StmtKind::Block(Block {
+                    stmts: out,
+                    end: node.text_range().end(),
+                })
+            }
+            ast::Stmt::ExprStmt(e) => match e.expr() {
+                Some(expr) => {
+                    if let ast::Expr::MethodCall(mc) = &expr
+                        && mc.is_constructor_invocation()
+                    {
+                        self.error(
+                            messages::CALL_MUST_BE_FIRST,
+                            self.span_of(mc.syntax()),
+                            &[mc.name().map(|t| t.text().to_string()).unwrap_or_default()],
+                        );
+                        StmtKind::Empty
+                    } else {
+                        StmtKind::Expr(self.expr(&expr))
+                    }
+                }
+                None => StmtKind::Empty,
+            },
+            ast::Stmt::IfStmt(i) => {
+                let cond = self.condition(i.condition(), node);
+                let then = Box::new(self.sub_stmt(i.then_branch(), node));
+                let otherwise = i
+                    .else_branch()
+                    .map(|e| Box::new(self.sub_stmt(Some(e), node)));
+                StmtKind::If {
+                    cond,
+                    then,
+                    otherwise,
+                }
+            }
+            ast::Stmt::WhileStmt(w) => {
+                let target = self.loop_target();
+                let cond = self.condition(w.condition(), node);
+                let body = Box::new(self.sub_stmt(w.body(), node));
+                self.targets.pop();
+                StmtKind::While { target, cond, body }
+            }
+            ast::Stmt::DoStmt(d) => {
+                let target = self.loop_target();
+                let body = Box::new(self.sub_stmt(d.body(), node));
+                self.targets.pop();
+                let cond = self.condition(d.condition(), node);
+                StmtKind::DoWhile { target, body, cond }
+            }
+            ast::Stmt::ForStmt(f) => {
+                self.scopes.push(Vec::new());
+                let mut init = Vec::new();
+                if let Some(fi) = f.init() {
+                    if let Some(decl) = fi.local_var_decl() {
+                        self.local_var_decl(&decl, &mut init);
+                    } else {
+                        for es in fi.expressions() {
+                            if let Some(e) = es.expr() {
+                                let ex = self.expr(&e);
+                                init.push(Stmt {
+                                    kind: StmtKind::Expr(ex),
+                                    pos: start(es.syntax()),
+                                });
+                            }
+                        }
+                    }
+                }
+                let cond = f.condition().map(|c| {
+                    let v = self.value(&c);
+                    self.boolean_value(v, &c)
+                });
+                let target = self.loop_target();
+                let mut update = Vec::new();
+                if let Some(fu) = f.update() {
+                    for es in fu.expressions() {
+                        if let Some(e) = es.expr() {
+                            let ex = self.expr(&e);
+                            update.push(Stmt {
+                                kind: StmtKind::Expr(ex),
+                                pos: start(es.syntax()),
+                            });
+                        }
+                    }
+                }
+                let body = Box::new(self.sub_stmt(f.body(), node));
+                self.targets.pop();
+                self.scopes.pop();
+                StmtKind::For {
+                    target,
+                    init,
+                    cond,
+                    update,
+                    body,
+                }
+            }
+            ast::Stmt::ForeachStmt(f) => self.foreach(f, node),
+            ast::Stmt::LabeledStmt(l) => {
+                let label = l.label().map(|t| Symbol::intern(&ast::token_name(&t)));
+                if let Some(name) = label
+                    && self.targets.iter().any(|t| t.label == Some(name))
+                {
+                    self.error(
+                        messages::LABEL_IN_USE,
+                        self.span_at(start(node), node),
+                        &[name.to_string()],
+                    );
+                }
+                let target = self.new_target(label, false);
+                let body = Box::new(self.sub_stmt(l.body(), node));
+                self.targets.pop();
+                StmtKind::Labeled { target, body }
+            }
+            ast::Stmt::BreakStmt(b) => self.jump(b.label(), node, true),
+            ast::Stmt::ContinueStmt(c) => self.jump(c.label(), node, false),
+            ast::Stmt::ReturnStmt(r) => self.return_stmt(r, node),
+            ast::Stmt::ThrowStmt(t) => match t.expr() {
+                Some(e) => {
+                    let v = self.value(&e);
+                    let throwable = self
+                        .model()
+                        .find("java/lang/Throwable")
+                        .map(Type::class)
+                        .unwrap_or(Type::Error);
+                    let v = self.assign_convert(v, &throwable, e.syntax());
+                    StmtKind::Throw(v)
+                }
+                None => StmtKind::Empty,
+            },
+            ast::Stmt::EmptyStmt(_) => StmtKind::Empty,
+            ast::Stmt::ClassDecl(_)
+            | ast::Stmt::InterfaceDecl(_)
+            | ast::Stmt::EnumDecl(_)
+            | ast::Stmt::RecordDecl(_)
+            | ast::Stmt::AnnotationTypeDecl(_) => {
+                self.unsupported(node, "local classes");
+                StmtKind::Empty
+            }
+            ast::Stmt::TryStmt(_) => {
+                self.unsupported(node, "try statements");
+                StmtKind::Empty
+            }
+            ast::Stmt::SwitchStmt(_) => {
+                self.unsupported(node, "switch statements");
+                StmtKind::Empty
+            }
+            ast::Stmt::SynchronizedStmt(_) => {
+                self.unsupported(node, "synchronized statements");
+                StmtKind::Empty
+            }
+            ast::Stmt::YieldStmt(_) => {
+                self.unsupported(node, "yield statements");
+                StmtKind::Empty
+            }
+            ast::Stmt::AssertStmt(_) => {
+                self.unsupported(node, "assert statements");
+                StmtKind::Empty
+            }
+        };
+        Stmt { kind, pos }
+    }
+
+    fn loop_target(&mut self) -> TargetId {
+        let id = TargetId(self.next_target);
+        self.next_target += 1;
+        if let Some(last) = self.targets.last_mut()
+            && !last.is_loop
+            && last.label.is_some()
+            && last.loop_target.is_none()
+        {
+            last.loop_target = Some(id);
+        }
+        self.targets.push(Target {
+            id,
+            label: None,
+            is_loop: true,
+            loop_target: None,
+        });
+        id
+    }
+
+    fn jump(&mut self, label: Option<SyntaxToken>, node: &SyntaxNode, is_break: bool) -> StmtKind {
+        let at = self.span_at(start(node), node);
+        match label {
+            Some(tok) => {
+                let name = Symbol::intern(&ast::token_name(&tok));
+                let found = self
+                    .targets
+                    .iter()
+                    .rev()
+                    .find(|t| t.label == Some(name))
+                    .copied();
+                match found {
+                    None => {
+                        self.error(messages::UNDEF_LABEL, at, &[name.to_string()]);
+                        StmtKind::Empty
+                    }
+                    Some(t) if is_break => StmtKind::Break(t.id),
+                    Some(t) => match t.loop_target {
+                        Some(l) => StmtKind::Continue(l),
+                        None => {
+                            self.error(messages::NOT_LOOP_LABEL, at, &[name.to_string()]);
+                            StmtKind::Empty
+                        }
+                    },
+                }
+            }
+            None => match self.targets.iter().rev().find(|t| t.is_loop).copied() {
+                Some(t) if is_break => StmtKind::Break(t.id),
+                Some(t) => StmtKind::Continue(t.id),
+                None => {
+                    let key = if is_break {
+                        messages::BREAK_OUTSIDE
+                    } else {
+                        messages::CONT_OUTSIDE
+                    };
+                    self.error(key, at, &[]);
+                    StmtKind::Empty
+                }
+            },
+        }
+    }
+
+    fn return_stmt(&mut self, r: &ast::ReturnStmt, node: &SyntaxNode) -> StmtKind {
+        let ret = self.ret.clone();
+        let at = self.span_at(start(node), node);
+        match (r.expr(), ret) {
+            (Some(e), Some(Type::Void)) => {
+                let _ = self.expr(&e);
+                self.error(
+                    messages::UNEXPECTED_RETURN_VALUE,
+                    self.span_of(e.syntax()),
+                    &[],
+                );
+                StmtKind::Return(None)
+            }
+            (Some(e), Some(ty)) => {
+                let v = self.expr(&e);
+                StmtKind::Return(Some(self.assign_convert(v, &ty, e.syntax())))
+            }
+            (None, Some(Type::Void)) | (None, Some(Type::Error)) => StmtKind::Return(None),
+            (None, Some(ty)) => {
+                self.error(messages::MISSING_RETURN_VALUE, at, &[self.display(&ty)]);
+                StmtKind::Return(None)
+            }
+            (_, None) => {
+                self.error(
+                    merapi_diag::messages::NOT_IMPLEMENTED,
+                    at,
+                    &["return in initializers".to_string()],
+                );
+                StmtKind::Return(None)
+            }
+        }
+    }
+
+    fn foreach(&mut self, f: &ast::ForeachStmt, node: &SyntaxNode) -> StmtKind {
+        self.scopes.push(Vec::new());
+        let iterable = match f.iterable() {
+            Some(e) => self.value(&e),
+            None => Expr::error(start(node)),
+        };
+        let pos = start(node);
+        let component = match &iterable.ty {
+            Type::Array(c) => Some((**c).clone()),
+            Type::Error => None,
+            _ => {
+                self.unsupported(node, "for-each over Iterable");
+                None
+            }
+        };
+        let decl = f.variable();
+        let declarator = decl.as_ref().and_then(|d| d.declarators().next());
+        let name_tok = declarator.as_ref().and_then(|d| d.name());
+        let declared = match decl.as_ref().and_then(|d| d.ty()) {
+            Some(ast::Type::ClassType(c)) if is_var(&c) => component.clone().unwrap_or(Type::Error),
+            Some(t) => {
+                let mut ty = self.resolve_type_node(&t);
+                for _ in 0..declarator.as_ref().map_or(0, |d| d.dims()) {
+                    ty = Type::array(ty);
+                }
+                ty
+            }
+            None => Type::Error,
+        };
+        let is_final = decl
+            .as_ref()
+            .and_then(|d| d.modifiers())
+            .is_some_and(|m| m.has(FINAL_KW));
+        let array_ty = iterable.ty.clone();
+        let temps = [
+            self.synthetic_local("arr$", array_ty, pos),
+            self.synthetic_local("len$", Type::Primitive(PrimitiveType::Int), pos),
+            self.synthetic_local("i$", Type::Primitive(PrimitiveType::Int), pos),
+        ];
+        if let (Some(component), Some(tok)) = (&component, &name_tok) {
+            let probe = Expr::new(ExprKind::Error, component.clone(), pos);
+            if !matches!(declared, Type::Error) && !self.assignable(&probe, &declared) {
+                let at = node_span(self.cx.file, tok.text_range().start(), node);
+                self.error(
+                    messages::INCOMPATIBLE_TYPES,
+                    at,
+                    &[self.display(component), self.display(&declared)],
+                );
+            }
+        }
+        let var = match &name_tok {
+            Some(tok) => {
+                let name = Symbol::intern(&ast::token_name(tok));
+                let at = node_span(self.cx.file, tok.text_range().start(), node);
+                self.declare_local(
+                    name,
+                    declared,
+                    tok.text_range().start(),
+                    Some(at),
+                    LocalInfo {
+                        is_final,
+                        constant: None,
+                        has_init: true,
+                    },
+                )
+            }
+            None => self.synthetic_local("v$", declared, pos),
+        };
+        let target = self.loop_target();
+        let body = Box::new(self.sub_stmt(f.body(), node));
+        self.targets.pop();
+        self.scopes.pop();
+        StmtKind::ForEachArray {
+            target,
+            var,
+            array: iterable,
+            temps,
+            body,
+        }
+    }
+
+    pub fn local_var_decl(&mut self, decl: &ast::LocalVarDecl, out: &mut Vec<Stmt>) {
+        let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
+        let ty_node = decl.ty();
+        let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if is_var(c));
+        let base = match (&ty_node, is_var_decl) {
+            (Some(_), true) => None,
+            (Some(t), false) => Some(self.resolve_type_node(t)),
+            (None, _) => Some(Type::Error),
+        };
+        for d in decl.declarators() {
+            let Some(name_tok) = d.name() else {
+                continue;
+            };
+            let name = Symbol::intern(&ast::token_name(&name_tok));
+            let name_pos = name_tok.text_range().start();
+            let at = node_span(self.cx.file, name_pos, d.syntax());
+            let init_node = d.initializer();
+            let (ty, init) = match &base {
+                Some(base) => {
+                    let mut ty = base.clone();
+                    for _ in 0..d.dims() {
+                        ty = Type::array(ty);
+                    }
+                    let init = init_node.as_ref().map(|e| self.initializer(e, &ty));
+                    (ty, init)
+                }
+                None => match &init_node {
+                    Some(e) => {
+                        if let ast::Expr::ArrayInitializer(_) = e {
+                            self.error(messages::CANT_INFER_NO_INIT, at, &[name.to_string()]);
+                            (Type::Error, None)
+                        } else {
+                            let v = self.value(e);
+                            match &v.ty {
+                                Type::Null => {
+                                    self.error(messages::CANT_INFER_NULL, at, &[name.to_string()]);
+                                    (Type::Error, Some(v))
+                                }
+                                ty => (ty.clone(), Some(v)),
+                            }
+                        }
+                    }
+                    None => {
+                        self.error(messages::CANT_INFER_NO_INIT, at, &[name.to_string()]);
+                        (Type::Error, None)
+                    }
+                },
+            };
+            let constant = if is_final && (ty.is_primitive() || self.syms().is_string(&ty)) {
+                init.as_ref().and_then(|e| e.constant.clone())
+            } else {
+                None
+            };
+            let local = self.declare_local(
+                name,
+                ty,
+                name_pos,
+                Some(at),
+                LocalInfo {
+                    is_final,
+                    constant,
+                    has_init: init.is_some(),
+                },
+            );
+            out.push(Stmt {
+                kind: StmtKind::Local { local, init },
+                pos: name_pos,
+            });
+        }
+    }
+
+    pub fn initializer(&mut self, e: &ast::Expr, ty: &Type) -> Expr {
+        if let ast::Expr::ArrayInitializer(init) = e {
+            return self.array_literal(init, ty);
+        }
+        let v = self.expr(e);
+        self.assign_convert(v, ty, e.syntax())
+    }
+
+    pub fn assignable(&self, e: &Expr, target: &Type) -> bool {
+        self.conversion_error(e, target).is_none()
+    }
+
+    pub fn conversion_error(&self, e: &Expr, target: &Type) -> Option<MessageKey> {
+        let types = self.types();
+        let syms = self.syms();
+        match (&e.ty, target) {
+            (Type::Error, _) | (_, Type::Error) => None,
+            (Type::Primitive(a), Type::Primitive(b)) => {
+                if prim_widens(*a, *b) {
+                    return None;
+                }
+                if matches!(
+                    a,
+                    PrimitiveType::Byte
+                        | PrimitiveType::Short
+                        | PrimitiveType::Char
+                        | PrimitiveType::Int
+                ) && matches!(
+                    b,
+                    PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char
+                ) && let Some(Const::Int(v)) = &e.constant
+                    && fits(*b, *v)
+                {
+                    return None;
+                }
+                if *a != PrimitiveType::Boolean && *b != PrimitiveType::Boolean {
+                    Some(messages::POSSIBLE_LOSS)
+                } else {
+                    Some(messages::INCOMPATIBLE_TYPES)
+                }
+            }
+            (Type::Primitive(a), t) => {
+                if types.is_subtype(&syms.boxed(*a), t) {
+                    return None;
+                }
+                if let Some(b) = syms.unboxed(t)
+                    && matches!(
+                        b,
+                        PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char
+                    )
+                    && matches!(
+                        a,
+                        PrimitiveType::Byte
+                            | PrimitiveType::Short
+                            | PrimitiveType::Char
+                            | PrimitiveType::Int
+                    )
+                    && let Some(Const::Int(v)) = &e.constant
+                    && fits(b, *v)
+                {
+                    return None;
+                }
+                Some(messages::INCOMPATIBLE_TYPES)
+            }
+            (s, Type::Primitive(b)) => match syms.unboxed(s) {
+                Some(a) if prim_widens(a, *b) => None,
+                _ => Some(messages::INCOMPATIBLE_TYPES),
+            },
+            (Type::Void, _) => Some(messages::INCOMPATIBLE_TYPES),
+            (s, t) => {
+                if types.is_subtype(s, t) {
+                    None
+                } else {
+                    Some(messages::INCOMPATIBLE_TYPES)
+                }
+            }
+        }
+    }
+
+    pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
+        if let Some(key) = self.conversion_error(&e, target) {
+            let at = self.span_of(node);
+            let args = [self.display(&e.ty), self.display(target)];
+            self.error(key, at, &args);
+            return Expr::new(e.kind, Type::Error, e.pos);
+        }
+        self.coerce(e, target)
+    }
+
+    pub fn coerce(&self, e: Expr, target: &Type) -> Expr {
+        let syms = self.syms();
+        if e.ty == *target || e.is_error() || matches!(target, Type::Error) {
+            return e;
+        }
+        let pos = e.pos;
+        let source = e.ty.clone();
+        match (&source, target) {
+            (Type::Primitive(a), Type::Primitive(b)) => convert_prim(e, *a, *b),
+            (Type::Primitive(a), t) => {
+                let prim = syms.unboxed(t).unwrap_or(*a);
+                let e = if prim != *a {
+                    convert_prim(e, *a, prim)
+                } else {
+                    e
+                };
+                Expr::new(
+                    ExprKind::Box {
+                        expr: Box::new(e),
+                        prim,
+                    },
+                    syms.boxed(prim),
+                    pos,
+                )
+            }
+            (s, Type::Primitive(b)) => {
+                let (e, from) = match syms.unboxed(s) {
+                    Some(p) => (e, p),
+                    None => {
+                        let boxed = syms.boxed(*b);
+                        (Expr::new(ExprKind::CheckCast(Box::new(e)), boxed, pos), *b)
+                    }
+                };
+                let unboxed = Expr::new(
+                    ExprKind::Unbox {
+                        expr: Box::new(e),
+                        prim: from,
+                    },
+                    Type::Primitive(from),
+                    pos,
+                );
+                convert_prim(unboxed, from, *b)
+            }
+            (Type::Null, _) => e,
+            (s, t) => {
+                if self.types().is_subtype(s, t) {
+                    e
+                } else {
+                    Expr::new(ExprKind::CheckCast(Box::new(e)), t.clone(), pos)
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn is_var(c: &ast::ClassType) -> bool {
+    c.qualifier().is_none()
+        && c.type_arguments().is_none()
+        && c.name().is_some_and(|t| t.text() == "var")
+}
+
+pub fn convert_prim(e: Expr, from: PrimitiveType, to: PrimitiveType) -> Expr {
+    if from == to {
+        return e;
+    }
+    let pos = e.pos;
+    let constant = e
+        .constant
+        .as_ref()
+        .and_then(|c| crate::constfold::convert(c, to));
+    Expr {
+        kind: ExprKind::Convert {
+            expr: Box::new(e),
+            from,
+            to,
+        },
+        ty: Type::Primitive(to),
+        constant,
+        pos,
+    }
+}
+
+pub struct Attributed {
+    pub unit: ClassUnit,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attributed> {
+    let class = &sources.classes()[index];
+    if !class.supported {
+        return None;
+    }
+    let info = model.complete(class.id).ok()?;
+    let header = sources.header(model, index)?;
+    let file = &sources.files[class.file];
+    let cx = ClassCx {
+        model,
+        sources,
+        syms: &sources.syms,
+        types: Types::new(model, &sources.syms),
+        index,
+        class: class.id,
+        info,
+        header,
+        file: file.file,
+        scope: TypeScope {
+            model,
+            sources,
+            file_index: class.file,
+            class: Some(class.id),
+        },
+    };
+    let mut diagnostics = Vec::new();
+    let decl = sources.decl(index)?;
+    let body = sources.body(index);
+    let members: Vec<ast::Member> = body
+        .as_ref()
+        .map(|b| b.members().collect())
+        .unwrap_or_default();
+    if !info.flags.contains(Flags::ABSTRACT)
+        && let Some((method, owner)) = crate::resolve::first_unimplemented(&cx)
+    {
+        let pos = crate::enter::decl_keyword_pos(&decl);
+        let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(node_span(
+            cx.file,
+            pos,
+            decl.syntax(),
+        ));
+        d.args = vec![
+            cx.types.simple_name(cx.class),
+            method,
+            cx.types.simple_name(owner),
+        ];
+        diagnostics.push(d);
+    }
+    let mut fields = Vec::new();
+    let mut initializers = Vec::new();
+    let mut methods = Vec::new();
+    let mut emitted_fields = vec![false; info.fields.len()];
+    let mut emitted_methods = vec![false; info.methods.len()];
+    let field_of_member = |member: usize| -> Vec<usize> {
+        header
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.member == member)
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let method_of_member = |member: usize| -> Option<usize> {
+        header
+            .methods
+            .iter()
+            .position(|m| *m == MethodSource::Declared { member })
+    };
+    if let Some(i) = header
+        .methods
+        .iter()
+        .position(|m| *m == MethodSource::DefaultConstructor)
+    {
+        let (unit, d) = crate::body::default_constructor(
+            &cx,
+            i,
+            crate::enter::decl_keyword_pos(&decl),
+            decl.syntax(),
+        );
+        diagnostics.extend(d);
+        methods.push(unit);
+        emitted_methods[i] = true;
+    }
+    for (member_index, member) in members.iter().enumerate() {
+        match member {
+            ast::Member::FieldDecl(f) => {
+                for fi in field_of_member(member_index) {
+                    let FieldSource { declarator, .. } = header.fields[fi];
+                    let finfo = &info.fields[fi];
+                    let d = f.declarators().nth(declarator);
+                    let constant = crate::body::field_constant(&cx, fi);
+                    let init = d.as_ref().and_then(|d| d.initializer());
+                    let is_static = finfo.flags.contains(Flags::STATIC);
+                    if let Some(init) = init
+                        && (!is_static || constant.is_none())
+                    {
+                        let mut attr = Attr::new(&cx, is_static);
+                        attr.in_ctor = true;
+                        let value = attr.initializer(&init, &finfo.ty);
+                        diagnostics.extend(attr.diags);
+                        initializers.push(Initializer::Field {
+                            is_static,
+                            field: MemberRef {
+                                owner: cx.class,
+                                name: finfo.name,
+                                descriptor: finfo.descriptor,
+                                owner_is_interface: info.is_interface(),
+                            },
+                            value,
+                            pos: d
+                                .as_ref()
+                                .and_then(|d| d.name())
+                                .map(|t| t.text_range().start())
+                                .unwrap_or_else(|| start(f.syntax())),
+                        });
+                    }
+                    fields.push(FieldUnit {
+                        name: finfo.name,
+                        descriptor: finfo.descriptor,
+                        flags: finfo.flags,
+                        constant,
+                        ty: finfo.ty.clone(),
+                    });
+                    emitted_fields[fi] = true;
+                }
+            }
+            ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) => {
+                if let Some(mi) = method_of_member(member_index) {
+                    let (unit, d) = crate::body::method(&cx, mi, member);
+                    diagnostics.extend(d);
+                    methods.push(unit);
+                    emitted_methods[mi] = true;
+                }
+            }
+            ast::Member::Initializer(init) => {
+                let is_static = init.is_static();
+                let mut attr = Attr::new(&cx, is_static);
+                attr.in_ctor = true;
+                attr.owner_desc = (
+                    if is_static {
+                        "static initializer"
+                    } else {
+                        "instance initializer"
+                    },
+                    String::new(),
+                );
+                let body = match init.body() {
+                    Some(b) => attr.block(&b),
+                    None => Block::default(),
+                };
+                diagnostics.extend(attr.diags);
+                initializers.push(Initializer::Block {
+                    is_static,
+                    locals: attr.locals,
+                    body,
+                });
+            }
+            _ => {}
+        }
+    }
+    let _ = (emitted_fields, emitted_methods);
+    let interfaces = info.interfaces.iter().filter_map(Type::class_id).collect();
+    Some(Attributed {
+        unit: ClassUnit {
+            class: cx.class,
+            name: info.name,
+            flags: info.flags,
+            superclass: info.superclass_id(),
+            interfaces,
+            fields,
+            methods,
+            initializers,
+            file: cx.file,
+            source_file: info
+                .source_file
+                .unwrap_or_else(|| Symbol::intern("Unknown.java")),
+        },
+        diagnostics,
+    })
+}

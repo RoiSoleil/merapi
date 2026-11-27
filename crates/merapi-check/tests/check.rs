@@ -1,0 +1,181 @@
+use merapi_check::ir::{ClassUnit, Const, ExprKind, Initializer, MethodKind, StmtKind};
+use merapi_check::{CheckOptions, ParsedFile, Types, messages};
+use merapi_diag::Diagnostic;
+use merapi_jimage::Platform;
+use merapi_model::{Model, ModelOptions};
+use merapi_span::SourceMap;
+use merapi_testkit::jdk;
+
+fn model() -> Option<Model> {
+    let jdk = jdk::latest()?;
+    let platform = Platform::current(&jdk.home).ok()?;
+    Model::new(ModelOptions {
+        platform: Some(platform),
+        class_path: Vec::new(),
+    })
+    .ok()
+}
+
+fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
+    let model = model()?;
+    let sources = SourceMap::new();
+    let file = sources.add("A.java", source);
+    let parse = merapi_syntax::parse(source);
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    let (green, _, _) = parse.into_parts();
+    let entered = merapi_check::enter(
+        &model,
+        vec![ParsedFile {
+            file,
+            path: "A.java".into(),
+            green,
+        }],
+        CheckOptions { major_version: 69 },
+    );
+    let mut diagnostics = entered.diagnostics.clone();
+    let db = entered.sources.clone();
+    diagnostics.extend(db.complete_all(&model));
+    let types = Types::new(&model, &db.syms);
+    let mut units = Vec::new();
+    for i in 0..db.classes().len() {
+        if let Some(a) = merapi_check::attribute(&model, &db, i) {
+            diagnostics.extend(a.diagnostics);
+            if diagnostics.is_empty() {
+                diagnostics.extend(merapi_check::flow(&a.unit, &types));
+            }
+            units.push(a.unit);
+        }
+    }
+    Some((units, diagnostics))
+}
+
+fn codes(diagnostics: &[Diagnostic]) -> Vec<&'static str> {
+    diagnostics.iter().map(|d| d.key.code).collect()
+}
+
+#[test]
+fn default_constructor_comes_first() {
+    let Some((units, diags)) = check("class A { void m() {} }") else {
+        return;
+    };
+    assert!(diags.is_empty(), "{diags:?}");
+    let names: Vec<&str> = units[0].methods.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["<init>", "m"]);
+    assert_eq!(
+        units[0].methods[0].kind,
+        MethodKind::Constructor { calls_this: false }
+    );
+}
+
+#[test]
+fn constant_fields_are_folded() {
+    let Some((units, diags)) = check(
+        "class A { static final int X = 2 + 3 * 4; static final String S = \"v\" + X + 'c'; static int y = X; }",
+    ) else {
+        return;
+    };
+    assert!(diags.is_empty(), "{diags:?}");
+    let unit = &units[0];
+    assert_eq!(unit.fields[0].constant, Some(Const::Int(14)));
+    assert_eq!(unit.fields[1].constant, Some(Const::string("v14c")));
+    assert_eq!(unit.fields[2].constant, None);
+    assert_eq!(unit.initializers.len(), 1);
+    match &unit.initializers[0] {
+        Initializer::Field { value, .. } => assert_eq!(value.constant, Some(Const::Int(14))),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn overload_resolution_prefers_most_specific() {
+    let Some((units, diags)) = check(
+        "class A { void m(char c, byte b) { System.out.println(c); System.out.println(b); } }",
+    ) else {
+        return;
+    };
+    assert!(diags.is_empty(), "{diags:?}");
+    let body = units[0].methods[1].body.as_ref().unwrap();
+    let descriptors: Vec<&str> = body
+        .stmts
+        .iter()
+        .filter_map(|s| match &s.kind {
+            StmtKind::Expr(e) => match &e.kind {
+                ExprKind::Invoke { method, .. } => Some(method.descriptor.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(descriptors, ["(C)V", "(I)V"]);
+}
+
+#[test]
+fn boxing_and_varargs() {
+    let Some((units, diags)) = check(
+        "class A { static void v(String f, Object... a) {} void m() { v(\"x\", 1, 2.0); Integer i = 3; int j = i + 1; } }",
+    ) else {
+        return;
+    };
+    assert!(diags.is_empty(), "{diags:?}");
+    let body = units[0].methods[2].body.as_ref().unwrap();
+    let StmtKind::Expr(call) = &body.stmts[0].kind else {
+        panic!()
+    };
+    let ExprKind::Invoke { args, .. } = &call.kind else {
+        panic!()
+    };
+    assert_eq!(args.len(), 2);
+    assert!(matches!(args[1].kind, ExprKind::ArrayLiteral { ref elements } if elements.len() == 2));
+}
+
+#[test]
+fn semantic_errors() {
+    let Some((_, diags)) = check(
+        "class A { int f() { return y; } void g() { int x = \"s\"; foo(); } int h(double d) { int i = d; return i; } }",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        codes(&diags),
+        [
+            messages::CANT_RESOLVE_VAR.code,
+            messages::INCOMPATIBLE_TYPES.code,
+            messages::CANT_RESOLVE_METHOD.code,
+            messages::POSSIBLE_LOSS.code,
+        ]
+    );
+}
+
+#[test]
+fn flow_errors() {
+    let Some((_, diags)) =
+        check("class A { int f(int x) { if (x > 0) return 1; } void g() { return; int y = 0; } }")
+    else {
+        return;
+    };
+    assert_eq!(
+        codes(&diags),
+        [messages::MISSING_RETURN.code, messages::UNREACHABLE.code]
+    );
+}
+
+#[test]
+fn not_applicable_and_ambiguous() {
+    let Some((_, diags)) = check(
+        "class A { static void f(int a, long b) {} static void f(long a, int b) {} static void g(int x) {} void m() { f(1, 2); g(\"s\"); } }",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        codes(&diags),
+        [
+            messages::REF_AMBIGUOUS.code,
+            messages::CANT_APPLY_METHOD.code
+        ]
+    );
+    assert!(
+        diags[1].args[6].starts_with("argument mismatch; String cannot be converted to int"),
+        "{:?}",
+        diags[1].args
+    );
+}

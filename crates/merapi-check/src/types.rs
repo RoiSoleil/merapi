@@ -1,0 +1,273 @@
+use merapi_model::{ClassId, Flags, Model, ModuleId, PrimitiveType, Type};
+
+pub const PRIMITIVES: [PrimitiveType; 8] = [
+    PrimitiveType::Boolean,
+    PrimitiveType::Byte,
+    PrimitiveType::Char,
+    PrimitiveType::Short,
+    PrimitiveType::Int,
+    PrimitiveType::Long,
+    PrimitiveType::Float,
+    PrimitiveType::Double,
+];
+
+fn prim_index(p: PrimitiveType) -> usize {
+    match p {
+        PrimitiveType::Boolean => 0,
+        PrimitiveType::Byte => 1,
+        PrimitiveType::Char => 2,
+        PrimitiveType::Short => 3,
+        PrimitiveType::Int => 4,
+        PrimitiveType::Long => 5,
+        PrimitiveType::Float => 6,
+        PrimitiveType::Double => 7,
+    }
+}
+
+const BOX_NAMES: [&str; 8] = [
+    "java/lang/Boolean",
+    "java/lang/Byte",
+    "java/lang/Character",
+    "java/lang/Short",
+    "java/lang/Integer",
+    "java/lang/Long",
+    "java/lang/Float",
+    "java/lang/Double",
+];
+
+pub fn box_name(p: PrimitiveType) -> &'static str {
+    BOX_NAMES[prim_index(p)]
+}
+
+#[derive(Clone, Debug)]
+pub struct Symtab {
+    pub object: ClassId,
+    pub string: ClassId,
+    pub cloneable: ClassId,
+    pub serializable: ClassId,
+    pub boxes: [ClassId; 8],
+}
+
+impl Symtab {
+    pub fn new(model: &Model) -> Symtab {
+        let class = |name: &str| model.enter_class(ModuleId::UNNAMED, name);
+        Symtab {
+            object: model.object_class(),
+            string: class("java/lang/String"),
+            cloneable: class("java/lang/Cloneable"),
+            serializable: class("java/io/Serializable"),
+            boxes: BOX_NAMES.map(class),
+        }
+    }
+
+    pub fn object_type(&self) -> Type {
+        Type::class(self.object)
+    }
+
+    pub fn string_type(&self) -> Type {
+        Type::class(self.string)
+    }
+
+    pub fn box_class(&self, p: PrimitiveType) -> ClassId {
+        self.boxes[prim_index(p)]
+    }
+
+    pub fn boxed(&self, p: PrimitiveType) -> Type {
+        Type::class(self.box_class(p))
+    }
+
+    pub fn unboxed(&self, ty: &Type) -> Option<PrimitiveType> {
+        let id = ty.class_id()?;
+        self.boxes
+            .iter()
+            .position(|b| *b == id)
+            .map(|i| PRIMITIVES[i])
+    }
+
+    pub fn is_string(&self, ty: &Type) -> bool {
+        ty.class_id() == Some(self.string)
+    }
+}
+
+pub fn is_numeric(p: PrimitiveType) -> bool {
+    p != PrimitiveType::Boolean
+}
+
+pub fn is_integral(p: PrimitiveType) -> bool {
+    matches!(
+        p,
+        PrimitiveType::Byte
+            | PrimitiveType::Char
+            | PrimitiveType::Short
+            | PrimitiveType::Int
+            | PrimitiveType::Long
+    )
+}
+
+pub fn prim_widens(from: PrimitiveType, to: PrimitiveType) -> bool {
+    use PrimitiveType::*;
+    if from == to {
+        return true;
+    }
+    match from {
+        Byte => matches!(to, Short | Int | Long | Float | Double),
+        Short => matches!(to, Int | Long | Float | Double),
+        Char => matches!(to, Int | Long | Float | Double),
+        Int => matches!(to, Long | Float | Double),
+        Long => matches!(to, Float | Double),
+        Float => matches!(to, Double),
+        Double | Boolean => false,
+    }
+}
+
+pub fn unary_promote(p: PrimitiveType) -> PrimitiveType {
+    match p {
+        PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char => PrimitiveType::Int,
+        other => other,
+    }
+}
+
+pub fn binary_promote(a: PrimitiveType, b: PrimitiveType) -> PrimitiveType {
+    use PrimitiveType::*;
+    if a == Double || b == Double {
+        Double
+    } else if a == Float || b == Float {
+        Float
+    } else if a == Long || b == Long {
+        Long
+    } else {
+        Int
+    }
+}
+
+pub fn fits(p: PrimitiveType, value: i32) -> bool {
+    match p {
+        PrimitiveType::Byte => i8::try_from(value).is_ok(),
+        PrimitiveType::Short => i16::try_from(value).is_ok(),
+        PrimitiveType::Char => u16::try_from(value).is_ok(),
+        PrimitiveType::Int => true,
+        _ => false,
+    }
+}
+
+pub struct Types<'a> {
+    pub model: &'a Model,
+    pub syms: &'a Symtab,
+}
+
+impl<'a> Types<'a> {
+    pub fn new(model: &'a Model, syms: &'a Symtab) -> Types<'a> {
+        Types { model, syms }
+    }
+
+    pub fn is_interface(&self, class: ClassId) -> bool {
+        self.model
+            .complete(class)
+            .is_ok_and(|info| info.flags.contains(Flags::INTERFACE))
+    }
+
+    pub fn is_final(&self, class: ClassId) -> bool {
+        self.model
+            .complete(class)
+            .is_ok_and(|info| info.flags.contains(Flags::FINAL))
+    }
+
+    pub fn erasure(&self, ty: &Type) -> Type {
+        ty.erasure(self.model)
+    }
+
+    pub fn is_subclass(&self, class: ClassId, base: ClassId) -> bool {
+        class == base
+            || base == self.syms.object
+            || self.model.is_subclass(class, base).unwrap_or(false)
+    }
+
+    pub fn is_subtype(&self, s: &Type, t: &Type) -> bool {
+        match (s, t) {
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Primitive(a), Type::Primitive(b)) => prim_widens(*a, *b),
+            (Type::Null, t) => t.is_reference(),
+            (Type::Class(a), Type::Class(b)) => self.is_subclass(a.class, b.class),
+            (Type::Array(_), Type::Class(b)) => {
+                b.class == self.syms.object
+                    || b.class == self.syms.cloneable
+                    || b.class == self.syms.serializable
+            }
+            (Type::Array(a), Type::Array(b)) => match (&**a, &**b) {
+                (Type::Primitive(x), Type::Primitive(y)) => x == y,
+                (x, y) if x.is_reference() && y.is_reference() => self.is_subtype(x, y),
+                (Type::Error, _) | (_, Type::Error) => true,
+                _ => false,
+            },
+            (Type::TypeVar(_), _) | (_, Type::TypeVar(_)) => {
+                self.is_subtype(&self.erasure(s), &self.erasure(t))
+            }
+            _ => s == t,
+        }
+    }
+
+    pub fn is_castable(&self, s: &Type, t: &Type) -> bool {
+        match (s, t) {
+            (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Primitive(a), Type::Primitive(b)) => {
+                (*a == PrimitiveType::Boolean) == (*b == PrimitiveType::Boolean)
+            }
+            (Type::Null, t) => t.is_reference(),
+            _ if self.is_subtype(s, t) || self.is_subtype(t, s) => true,
+            (Type::Class(a), Type::Class(b)) => {
+                let ai = self.is_interface(a.class);
+                let bi = self.is_interface(b.class);
+                match (ai, bi) {
+                    (false, false) => false,
+                    (true, true) => true,
+                    (true, false) => !self.is_final(b.class),
+                    (false, true) => !self.is_final(a.class),
+                }
+            }
+            (Type::Array(a), Type::Array(b)) => match (&**a, &**b) {
+                (Type::Primitive(x), Type::Primitive(y)) => x == y,
+                (x, y) if x.is_reference() && y.is_reference() => self.is_castable(x, y),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    pub fn simple_name(&self, class: ClassId) -> String {
+        let name = self.model.class_name(class).as_str();
+        let simple = name.rsplit('/').next().unwrap_or(name);
+        simple.rsplit('$').next().unwrap_or(simple).to_string()
+    }
+
+    pub fn display(&self, ty: &Type) -> String {
+        match ty {
+            Type::Primitive(p) => p.keyword().to_string(),
+            Type::Void => "void".to_string(),
+            Type::Null => "<null>".to_string(),
+            Type::Error => "<any>".to_string(),
+            Type::Class(c) => self.simple_name(c.class),
+            Type::Array(component) => format!("{}[]", self.display(component)),
+            _ => ty.display(self.model),
+        }
+    }
+
+    pub fn display_list(&self, types: &[Type]) -> String {
+        types
+            .iter()
+            .map(|t| self.display(t))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    pub fn kind_name(&self, class: ClassId) -> &'static str {
+        if self.is_interface(class) {
+            "interface"
+        } else {
+            "class"
+        }
+    }
+
+    pub fn location(&self, class: ClassId) -> String {
+        format!("{} {}", self.kind_name(class), self.simple_name(class))
+    }
+}

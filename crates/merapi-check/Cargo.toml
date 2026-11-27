@@ -1,0 +1,23 @@
+[package]
+name = "merapi-check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+merapi-diag = { version = "0.1.0", path = "../merapi-diag" }
+merapi-model = { path = "../merapi-model" }
+merapi-span = { version = "0.1.0", path = "../merapi-span" }
+merapi-syntax = { path = "../merapi-syntax" }
+parking_lot = "0.12.5"
+rowan = "0.16.1"
+rustc-hash = "2.1.1"
+
+[dev-dependencies]
+merapi-jimage = { path = "../merapi-jimage" }
+merapi-testkit = { path = "../merapi-testkit" }
+
+[lints]
+workspace = true

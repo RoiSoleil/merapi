@@ -1,0 +1,365 @@
+use merapi_diag::MessageKey;
+
+pub const CANT_RESOLVE_VAR: MessageKey = MessageKey {
+    code: "M2001",
+    merapi: "cannot find variable `{0}` in {1}",
+    javac: "cannot find symbol\n  symbol:   variable {0}\n  location: {1}",
+    ecj: "{0} cannot be resolved to a variable",
+};
+
+pub const CANT_RESOLVE_TYPE: MessageKey = MessageKey {
+    code: "M2002",
+    merapi: "cannot find class `{0}` in {1}",
+    javac: "cannot find symbol\n  symbol:   class {0}\n  location: {1}",
+    ecj: "{0} cannot be resolved to a type",
+};
+
+pub const CANT_RESOLVE_METHOD: MessageKey = MessageKey {
+    code: "M2003",
+    merapi: "cannot find method `{0}({1})` in {2}",
+    javac: "cannot find symbol\n  symbol:   method {0}({1})\n  location: {2}",
+    ecj: "The method {0}({1}) is undefined for the type {3}",
+};
+
+pub const PACKAGE_DOES_NOT_EXIST: MessageKey = MessageKey {
+    code: "M2004",
+    merapi: "package `{0}` does not exist",
+    javac: "package {0} does not exist",
+    ecj: "{0} cannot be resolved",
+};
+
+pub const INCOMPATIBLE_TYPES: MessageKey = MessageKey {
+    code: "M2005",
+    merapi: "mismatched types: `{0}` cannot be converted to `{1}`",
+    javac: "incompatible types: {0} cannot be converted to {1}",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+};
+
+pub const POSSIBLE_LOSS: MessageKey = MessageKey {
+    code: "M2006",
+    merapi: "mismatched types: converting `{0}` to `{1}` may lose precision",
+    javac: "incompatible types: possible lossy conversion from {0} to {1}",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+};
+
+pub const INCONVERTIBLE_CAST: MessageKey = MessageKey {
+    code: "M2007",
+    merapi: "cannot cast `{0}` to `{1}`",
+    javac: "incompatible types: {0} cannot be converted to {1}",
+    ecj: "Cannot cast from {0} to {1}",
+};
+
+pub const MISSING_RETURN: MessageKey = MessageKey {
+    code: "M2008",
+    merapi: "missing return statement in a method returning `{0}`",
+    javac: "missing return statement",
+    ecj: "This method must return a result of type {0}",
+};
+
+pub const UNREACHABLE: MessageKey = MessageKey {
+    code: "M2009",
+    merapi: "unreachable statement",
+    javac: "unreachable statement",
+    ecj: "Unreachable code",
+};
+
+pub const CANT_APPLY_METHOD: MessageKey = MessageKey {
+    code: "M2010",
+    merapi: "method `{0}` of {2} `{3}` cannot be applied to `({5})`: {6}",
+    javac: "method {0} in {2} {3} cannot be applied to given types;\n  required: {4}\n  found:    {5}\n  reason: {6}",
+    ecj: "The method {0}({4}) in the type {3} is not applicable for the arguments ({5})",
+};
+
+pub const CANT_APPLY_CTOR: MessageKey = MessageKey {
+    code: "M2011",
+    merapi: "constructor `{0}` of {2} `{3}` cannot be applied to `({5})`: {6}",
+    javac: "constructor {0} in {2} {3} cannot be applied to given types;\n  required: {4}\n  found:    {5}\n  reason: {6}",
+    ecj: "The constructor {0}({5}) is undefined",
+};
+
+pub const CANT_APPLY_SYMBOLS: MessageKey = MessageKey {
+    code: "M2012",
+    merapi: "no applicable {0} `{1}` for `({2})`{3}",
+    javac: "no suitable {0} found for {1}({2}){3}",
+    ecj: "The {0} {1}({2}) is undefined for the type {4}",
+};
+
+pub const REF_AMBIGUOUS: MessageKey = MessageKey {
+    code: "M2013",
+    merapi: "call to `{0}` is ambiguous: both {1} in {2} and {3} in {4} match",
+    javac: "reference to {0} is ambiguous\n  both {1} in {2} and {3} in {4} match",
+    ecj: "The method {0}({5}) is ambiguous for the type {2}",
+};
+
+pub const BAD_BINARY_OPERANDS: MessageKey = MessageKey {
+    code: "M2014",
+    merapi: "operator `{0}` cannot be applied to `{1}` and `{2}`",
+    javac: "bad operand types for binary operator '{0}'\n  first type:  {1}\n  second type: {2}",
+    ecj: "The operator {0} is undefined for the argument type(s) {1}, {2}",
+};
+
+pub const BAD_UNARY_OPERAND: MessageKey = MessageKey {
+    code: "M2015",
+    merapi: "operator `{0}` cannot be applied to `{1}`",
+    javac: "bad operand type {1} for unary operator '{0}'",
+    ecj: "The operator {0} is undefined for the argument type(s) {1}",
+};
+
+pub const INCOMPARABLE_TYPES: MessageKey = MessageKey {
+    code: "M2016",
+    merapi: "`{0}` and `{1}` cannot be compared",
+    javac: "incomparable types: {0} and {1}",
+    ecj: "Incompatible operand types {0} and {1}",
+};
+
+pub const NON_STATIC_VAR: MessageKey = MessageKey {
+    code: "M2017",
+    merapi: "instance variable `{0}` used in a static context",
+    javac: "non-static variable {0} cannot be referenced from a static context",
+    ecj: "Cannot make a static reference to the non-static field {0}",
+};
+
+pub const NON_STATIC_METHOD: MessageKey = MessageKey {
+    code: "M2018",
+    merapi: "instance method `{0}({1})` used in a static context",
+    javac: "non-static method {0}({1}) cannot be referenced from a static context",
+    ecj: "Cannot make a static reference to the non-static method {0}({1}) from the type {2}",
+};
+
+pub const ALREADY_DEFINED_LOCAL: MessageKey = MessageKey {
+    code: "M2019",
+    merapi: "variable `{0}` is already defined in {1} `{2}`",
+    javac: "variable {0} is already defined in {1} {2}",
+    ecj: "Duplicate local variable {0}",
+};
+
+pub const ALREADY_DEFINED_FIELD: MessageKey = MessageKey {
+    code: "M2020",
+    merapi: "field `{0}` is already defined in {1} `{2}`",
+    javac: "variable {0} is already defined in {1} {2}",
+    ecj: "Duplicate field {2}.{0}",
+};
+
+pub const ALREADY_DEFINED_METHOD: MessageKey = MessageKey {
+    code: "M2021",
+    merapi: "{0} `{1}` is already defined in {2} `{3}`",
+    javac: "{0} {1} is already defined in {2} {3}",
+    ecj: "Duplicate method {1} in type {3}",
+};
+
+pub const DUPLICATE_CLASS: MessageKey = MessageKey {
+    code: "M2022",
+    merapi: "class `{0}` is defined more than once",
+    javac: "duplicate class: {0}",
+    ecj: "The type {0} is already defined",
+};
+
+pub const CLASS_PUBLIC_IN_FILE: MessageKey = MessageKey {
+    code: "M2023",
+    merapi: "public {0} `{1}` must be declared in a file named `{1}.java`",
+    javac: "{0} {1} is public, should be declared in a file named {1}.java",
+    ecj: "The public type {1} must be defined in its own file",
+};
+
+pub const CANT_DEREF: MessageKey = MessageKey {
+    code: "M2024",
+    merapi: "`{0}` is a primitive type and has no members",
+    javac: "{0} cannot be dereferenced",
+    ecj: "Cannot invoke {1} on the primitive type {0}",
+};
+
+pub const ARRAY_REQUIRED: MessageKey = MessageKey {
+    code: "M2025",
+    merapi: "cannot index a value of type `{0}`",
+    javac: "array required, but {0} found",
+    ecj: "The type of the expression must be an array type but it resolved to {0}",
+};
+
+pub const BREAK_OUTSIDE: MessageKey = MessageKey {
+    code: "M2026",
+    merapi: "`break` outside of a loop or switch",
+    javac: "break outside switch or loop",
+    ecj: "break cannot be used outside of a loop or a switch",
+};
+
+pub const CONT_OUTSIDE: MessageKey = MessageKey {
+    code: "M2027",
+    merapi: "`continue` outside of a loop",
+    javac: "continue outside of loop",
+    ecj: "continue cannot be used outside of a loop",
+};
+
+pub const UNDEF_LABEL: MessageKey = MessageKey {
+    code: "M2028",
+    merapi: "undefined label `{0}`",
+    javac: "undefined label: {0}",
+    ecj: "The label {0} is missing",
+};
+
+pub const NOT_LOOP_LABEL: MessageKey = MessageKey {
+    code: "M2029",
+    merapi: "label `{0}` does not label a loop",
+    javac: "not a loop label: {0}",
+    ecj: "continue cannot be used outside of a loop",
+};
+
+pub const UNEXPECTED_RETURN_VALUE: MessageKey = MessageKey {
+    code: "M2030",
+    merapi: "a `void` method cannot return a value",
+    javac: "incompatible types: unexpected return value",
+    ecj: "Void methods cannot return a value",
+};
+
+pub const MISSING_RETURN_VALUE: MessageKey = MessageKey {
+    code: "M2031",
+    merapi: "missing return value in a method returning `{0}`",
+    javac: "incompatible types: missing return value",
+    ecj: "This method must return a result of type {0}",
+};
+
+pub const VOID_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M2032",
+    merapi: "a `void` expression cannot be used as a value",
+    javac: "'void' type not allowed here",
+    ecj: "Type mismatch: cannot convert from void to Object",
+};
+
+pub const ABSTRACT_INSTANTIATION: MessageKey = MessageKey {
+    code: "M2033",
+    merapi: "`{0}` is abstract and cannot be instantiated",
+    javac: "{0} is abstract; cannot be instantiated",
+    ecj: "Cannot instantiate the type {0}",
+};
+
+pub const CANT_ASSIGN_FINAL: MessageKey = MessageKey {
+    code: "M2034",
+    merapi: "cannot assign to final variable `{0}`",
+    javac: "cannot assign a value to final variable {0}",
+    ecj: "The final local variable {0} cannot be assigned. It must be blank and not using a compound assignment",
+};
+
+pub const NOT_A_VARIABLE: MessageKey = MessageKey {
+    code: "M2035",
+    merapi: "the left-hand side of an assignment must be a variable",
+    javac: "unexpected type\n  required: variable\n  found:    value",
+    ecj: "The left-hand side of an assignment must be a variable",
+};
+
+pub const CANT_INFER_NULL: MessageKey = MessageKey {
+    code: "M2036",
+    merapi: "cannot infer the type of `{0}` from `null`",
+    javac: "cannot infer type for local variable {0}\n  (variable initializer is 'null')",
+    ecj: "Cannot infer type for local variable initialized to 'null'",
+};
+
+pub const CANT_INFER_NO_INIT: MessageKey = MessageKey {
+    code: "M2037",
+    merapi: "`var` requires an initializer for `{0}`",
+    javac: "cannot infer type for local variable {0}\n  (cannot use 'var' on variable without initializer)",
+    ecj: "Cannot use 'var' on variable without initializer",
+};
+
+pub const PRIVATE_ACCESS: MessageKey = MessageKey {
+    code: "M2038",
+    merapi: "`{0}` is private in `{1}`",
+    javac: "{0} has private access in {1}",
+    ecj: "The member {0} of the type {1} is not visible",
+};
+
+pub const NOT_PUBLIC_ACCESS: MessageKey = MessageKey {
+    code: "M2039",
+    merapi: "`{0}` is not public in `{1}` and cannot be accessed from outside its package",
+    javac: "{0} is not public in {1}; cannot be accessed from outside package",
+    ecj: "The member {0} of the type {1} is not visible",
+};
+
+pub const NON_STATIC_THIS: MessageKey = MessageKey {
+    code: "M2040",
+    merapi: "`{0}` used in a static context",
+    javac: "non-static variable {0} cannot be referenced from a static context",
+    ecj: "Cannot use {0} in a static context",
+};
+
+pub const CALL_MUST_BE_FIRST: MessageKey = MessageKey {
+    code: "M2041",
+    merapi: "`{0}(...)` must be the first statement of a constructor",
+    javac: "explicit constructor invocation may only appear within a constructor body",
+    ecj: "Constructor call must be the first statement in a constructor",
+};
+
+pub const DOES_NOT_OVERRIDE_ABSTRACT: MessageKey = MessageKey {
+    code: "M2042",
+    merapi: "`{0}` must implement abstract method `{1}` of `{2}`",
+    javac: "{0} is not abstract and does not override abstract method {1} in {2}",
+    ecj: "The type {0} must implement the inherited abstract method {2}.{1}",
+};
+
+pub const LABEL_IN_USE: MessageKey = MessageKey {
+    code: "M2043",
+    merapi: "label `{0}` is already in use",
+    javac: "label {0} already in use",
+    ecj: "Duplicate label {0}",
+};
+
+pub const IMPORT_CANT_RESOLVE: MessageKey = MessageKey {
+    code: "M2044",
+    merapi: "cannot find class `{0}` in {1}",
+    javac: "cannot find symbol\n  symbol:   class {0}\n  location: {1}",
+    ecj: "The import {2} cannot be resolved",
+};
+
+pub const ILLEGAL_INITIALIZER: MessageKey = MessageKey {
+    code: "M2045",
+    merapi: "an array initializer cannot be used for `{0}`",
+    javac: "illegal initializer for {0}",
+    ecj: "Type mismatch: cannot convert from {0}[] to {0}",
+};
+
+pub const CYCLIC_INHERITANCE: MessageKey = MessageKey {
+    code: "M2046",
+    merapi: "cyclic inheritance involving `{0}`",
+    javac: "cyclic inheritance involving {0}",
+    ecj: "Cycle detected: the type {0} cannot extend/implement itself or one of its own member types",
+};
+
+pub const NO_INTERFACE_EXPECTED: MessageKey = MessageKey {
+    code: "M2047",
+    merapi: "a class cannot extend an interface",
+    javac: "no interface expected here",
+    ecj: "The type {0} cannot be the superclass of {1}; a superclass must be a class",
+};
+
+pub const INTERFACE_EXPECTED: MessageKey = MessageKey {
+    code: "M2048",
+    merapi: "only interfaces can be implemented",
+    javac: "interface expected here",
+    ecj: "The type {0} cannot be a superinterface of {1}; a superinterface must be an interface",
+};
+
+pub const CANT_INHERIT_FINAL: MessageKey = MessageKey {
+    code: "M2049",
+    merapi: "cannot extend final class `{0}`",
+    javac: "cannot inherit from final {0}",
+    ecj: "The type {1} cannot subclass the final class {0}",
+};
+
+pub const MISSING_METHOD_BODY: MessageKey = MessageKey {
+    code: "M2050",
+    merapi: "missing method body, or declare the method abstract",
+    javac: "missing method body, or declare abstract",
+    ecj: "This method requires a body instead of a semicolon",
+};
+
+pub const ABSTRACT_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
+    code: "M2051",
+    merapi: "an abstract method cannot have a body",
+    javac: "abstract methods cannot have a body",
+    ecj: "Abstract methods do not specify a body",
+};
+
+pub const INC_NOT_VARIABLE: MessageKey = MessageKey {
+    code: "M2052",
+    merapi: "the operand of `{0}` must be a variable",
+    javac: "unexpected type\n  required: variable\n  found:    value",
+    ecj: "Invalid argument to operation ++/--",
+};
