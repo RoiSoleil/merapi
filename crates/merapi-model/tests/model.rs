@@ -1,0 +1,954 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use merapi_classfile::{Attribute, ClassFile};
+use merapi_jimage::Platform;
+use merapi_model::{
+    ClassId, ClassSource, ConstValue, FieldLookup, Flags, Model, ModelOptions, ModuleId,
+    ModuleKind, Nesting, Type, TypeContext, TypeVarOwner,
+};
+use merapi_testkit::jdk::{self, Jdk};
+
+fn jdk_or_skip() -> Option<Jdk> {
+    let found = jdk::latest().filter(|j| j.home.join("lib").join("modules").is_file());
+    if found.is_none() {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("skipping: no JDK found");
+    }
+    found
+}
+
+fn model(jdk: &Jdk, class_path: Vec<PathBuf>) -> Model {
+    Model::new(ModelOptions {
+        platform: Some(Platform::current(&jdk.home).unwrap()),
+        class_path,
+    })
+    .unwrap()
+}
+
+fn release_model(jdk: &Jdk, release: u32, class_path: Vec<PathBuf>) -> Option<Model> {
+    let platform = Platform::release(&jdk.home, release).ok()?;
+    Some(
+        Model::new(ModelOptions {
+            platform: Some(platform),
+            class_path,
+        })
+        .unwrap(),
+    )
+}
+
+fn run(command: &mut Command) -> String {
+    let output = command.output().expect("failed to run JDK tool");
+    assert!(
+        output.status.success(),
+        "{:?} failed: {}",
+        command,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("tool output is UTF-8")
+}
+
+#[test]
+fn model_is_send_and_sync() {
+    fn check<T: Send + Sync>() {}
+    check::<Model>();
+    check::<Type>();
+}
+
+#[test]
+fn hello_world_lookups() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let start = Instant::now();
+    let model = model(&jdk, Vec::new());
+    let system = model.find("java/lang/System").expect("java.lang.System");
+    assert_eq!(
+        model.module_name(model.class_module(system)).as_str(),
+        "java.base"
+    );
+    let out = model
+        .find_field(system, "out")
+        .unwrap()
+        .found()
+        .expect("System.out");
+    let field = model.field(out).unwrap();
+    assert!(
+        field
+            .flags
+            .contains(Flags::PUBLIC | Flags::STATIC | Flags::FINAL)
+    );
+    assert_eq!(field.descriptor.as_str(), "Ljava/io/PrintStream;");
+    let print_stream = field.ty.class_id().unwrap();
+    assert_eq!(
+        model.class_name(print_stream).as_str(),
+        "java/io/PrintStream"
+    );
+    let println = model.methods_named(print_stream, "println").unwrap();
+    let elapsed = start.elapsed();
+    let descriptors: BTreeSet<&str> = println
+        .iter()
+        .map(|&m| model.method(m).unwrap().descriptor.as_str())
+        .collect();
+    let expected: BTreeSet<&str> = [
+        "()V",
+        "(Z)V",
+        "(C)V",
+        "(I)V",
+        "(J)V",
+        "(F)V",
+        "(D)V",
+        "([C)V",
+        "(Ljava/lang/String;)V",
+        "(Ljava/lang/Object;)V",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(descriptors, expected);
+    assert!(println.iter().all(|m| m.class == print_stream));
+    eprintln!("hello world lookups: {elapsed:?}");
+}
+
+#[test]
+fn string_supertypes() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    let start = Instant::now();
+    let string = model.find("java/lang/String").unwrap();
+    let info = model.complete(string).unwrap();
+    let supertypes = model.self_and_supertypes(string).unwrap();
+    let elapsed = start.elapsed();
+    eprintln!("complete String + supertypes: {elapsed:?}");
+    assert!(info.flags.contains(Flags::FINAL | Flags::PUBLIC));
+    let names: BTreeSet<&str> = supertypes
+        .iter()
+        .map(|&c| model.class_name(c).as_str())
+        .collect();
+    for expected in [
+        "java/lang/String",
+        "java/lang/Object",
+        "java/io/Serializable",
+        "java/lang/Comparable",
+        "java/lang/CharSequence",
+    ] {
+        assert!(
+            names.contains(expected),
+            "{expected} missing from {names:?}"
+        );
+    }
+    let object = model.object_class();
+    assert_eq!(model.superclass_chain(string).unwrap(), vec![object]);
+    let comparable = model.find("java/lang/Comparable").unwrap();
+    let char_sequence = model.find("java/lang/CharSequence").unwrap();
+    assert!(model.is_subclass(string, comparable).unwrap());
+    assert!(model.is_subclass(string, object).unwrap());
+    assert!(!model.is_subclass(object, string).unwrap());
+    assert!(!model.is_subclass(char_sequence, string).unwrap());
+    let comparable_type = info
+        .interfaces
+        .iter()
+        .find(|t| t.class_id() == Some(comparable))
+        .unwrap();
+    assert_eq!(
+        comparable_type.signature(&model),
+        "Ljava/lang/Comparable<Ljava/lang/String;>;"
+    );
+    assert_eq!(
+        comparable_type.display(&model),
+        "java.lang.Comparable<java.lang.String>"
+    );
+    assert_eq!(
+        comparable_type.erasure(&model).descriptor(&model),
+        "Ljava/lang/Comparable;"
+    );
+}
+
+#[test]
+fn field_lookup_through_supertypes() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    let integer = model.find("java/lang/Integer").unwrap();
+    let max = model
+        .find_field(integer, "MAX_VALUE")
+        .unwrap()
+        .found()
+        .unwrap();
+    assert_eq!(
+        model.field(max).unwrap().constant,
+        Some(ConstValue::Int(i32::MAX))
+    );
+    let hash_map = model.find("java/util/HashMap").unwrap();
+    assert_eq!(
+        model.find_field(hash_map, "noSuchField").unwrap(),
+        FieldLookup::NotFound
+    );
+    let abstract_map = model.find("java/util/AbstractMap").unwrap();
+    let key_set = model
+        .find_field(hash_map, "keySet")
+        .unwrap()
+        .found()
+        .unwrap();
+    assert_eq!(key_set.class, abstract_map);
+    let size = model.methods_named(hash_map, "size").unwrap();
+    assert!(size.iter().any(|m| m.class == hash_map));
+    assert!(size.iter().any(|m| m.class == abstract_map));
+    let map = model.find("java/util/Map").unwrap();
+    assert!(size.iter().any(|m| m.class == map));
+}
+
+fn raw_signatures(bytes: &[u8]) -> Vec<(String, String)> {
+    let cf = ClassFile::parse(bytes).unwrap();
+    let cp = &cf.constant_pool;
+    let sig = |attrs: merapi_classfile::Attributes<'_>| {
+        attrs.iter().find_map(|a| match a.decode(cp).unwrap() {
+            Attribute::Signature(i) => Some(cp.utf8(i).unwrap().to_str_lossy().into_owned()),
+            _ => None,
+        })
+    };
+    let mut out = Vec::new();
+    if let Some(s) = sig(cf.attributes) {
+        out.push(("class".to_string(), s));
+    }
+    for f in cf.fields.iter() {
+        if let Some(s) = sig(f.attributes) {
+            out.push((format!("field {}", f.name(cp).unwrap()), s));
+        }
+    }
+    for m in cf.methods.iter() {
+        if let Some(s) = sig(m.attributes) {
+            out.push((
+                format!(
+                    "method {}{}",
+                    m.name(cp).unwrap(),
+                    m.descriptor(cp).unwrap()
+                ),
+                s,
+            ));
+        }
+    }
+    out
+}
+
+fn model_signatures(model: &Model, class: ClassId) -> Vec<(String, String)> {
+    let info = model.complete(class).unwrap();
+    let mut out = Vec::new();
+    if info.generic_signature {
+        out.push(("class".to_string(), model.class_signature(info)));
+    }
+    for f in info.fields.iter() {
+        if f.generic_signature {
+            out.push((format!("field {}", f.name), f.ty.signature(model)));
+        }
+    }
+    for m in info.methods.iter() {
+        if m.generic_signature {
+            out.push((
+                format!("method {}{}", m.name, m.descriptor),
+                model.method_signature(m),
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn generic_signatures_round_trip() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    let platform = model.platform().unwrap();
+    for name in [
+        "java/util/Map",
+        "java/util/Map$Entry",
+        "java/util/HashMap",
+        "java/util/Collections",
+        "java/util/stream/Collectors",
+        "java/lang/Enum",
+        "java/lang/Class",
+    ] {
+        let class = model.find(name).unwrap();
+        let bytes = platform.class("java.base", name).unwrap().unwrap();
+        let expected = raw_signatures(&bytes);
+        assert!(!expected.is_empty(), "{name} has no signatures");
+        assert_eq!(model_signatures(&model, class), expected, "{name}");
+    }
+    let collections = model.find("java/util/Collections").unwrap();
+    let max_id = model
+        .declared_methods(collections, "max")
+        .unwrap()
+        .into_iter()
+        .find(|&m| model.method(m).unwrap().params.len() == 1)
+        .unwrap();
+    let max = model.method(max_id).unwrap();
+    assert_eq!(
+        model.method_signature(max),
+        "<T:Ljava/lang/Object;:Ljava/lang/Comparable<-TT;>;>(Ljava/util/Collection<+TT;>;)TT;"
+    );
+    let Type::TypeVar(t) = max.ret else {
+        panic!("max returns {:?}", max.ret);
+    };
+    assert_eq!(
+        model.type_var(t).unwrap().owner,
+        TypeVarOwner::Method(max_id)
+    );
+    assert_eq!(
+        max.ret.erasure(&model).descriptor(&model),
+        "Ljava/lang/Object;"
+    );
+}
+
+fn erased_descriptor(model: &Model, params: &[Type], ret: &Type) -> String {
+    let erased: Vec<Type> = params.iter().map(|p| p.erasure(model)).collect();
+    merapi_model::types::method_descriptor(&erased, &ret.erasure(model), model)
+}
+
+fn model_lines(model: &Model, package: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let package = model.lookup_package(ModuleId::UNNAMED, package);
+    assert_eq!(
+        model.module_name(model.package_module(package)).as_str(),
+        "java.base"
+    );
+    for &name in model.package_classes(package) {
+        let class = model.find(name.as_str()).unwrap();
+        let info = model
+            .complete(class)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let sig = if info.generic_signature {
+            model.class_signature(info)
+        } else {
+            "-".to_string()
+        };
+        lines.push(format!("class {name} {:x} {sig}", info.flags.access()));
+        for f in info.fields.iter() {
+            let sig = if f.generic_signature {
+                f.ty.signature(model)
+            } else {
+                "-".to_string()
+            };
+            lines.push(format!(
+                "field {name} {} {} {:x} {sig}",
+                f.name,
+                f.descriptor,
+                f.flags.access()
+            ));
+            if !f.generic_signature {
+                assert_eq!(f.ty.descriptor(model), f.descriptor.as_str());
+            }
+        }
+        for m in info.methods.iter() {
+            let sig = if m.generic_signature {
+                model.method_signature(m)
+            } else {
+                "-".to_string()
+            };
+            lines.push(format!(
+                "method {name} {} {} {:x} {sig}",
+                m.name,
+                m.descriptor,
+                m.flags.access()
+            ));
+            let descriptor_params =
+                merapi_classfile::MethodDescriptor::parse(m.descriptor.as_str())
+                    .unwrap()
+                    .parameters
+                    .len();
+            if descriptor_params == m.params.len() {
+                assert_eq!(
+                    erased_descriptor(model, &m.params, &m.ret),
+                    m.descriptor.as_str(),
+                    "{name}.{}",
+                    m.name
+                );
+            }
+        }
+    }
+    lines
+}
+
+#[test]
+fn members_match_class_file_api() {
+    let Some(jdk) = jdk::discover()
+        .into_iter()
+        .filter(|j| j.feature >= 24 && j.home.join("lib").join("modules").is_file())
+        .max_by_key(|j| j.feature)
+    else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK 24+ found on CI");
+        eprintln!("skipping: no JDK 24+ found");
+        return;
+    };
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("java")
+        .join("Members.java");
+    let packages = ["java/lang", "java/util"];
+    let expected = run(Command::new(jdk.java()).arg(source).args(packages));
+    let model = model(&jdk, Vec::new());
+    let start = Instant::now();
+    let mut actual = Vec::new();
+    for package in packages {
+        actual.extend(model_lines(&model, package));
+    }
+    eprintln!(
+        "completed {} classes in {:?}",
+        actual.iter().filter(|l| l.starts_with("class ")).count(),
+        start.elapsed()
+    );
+    let expected: Vec<&str> = expected.lines().collect();
+    let actual_set: BTreeSet<&str> = actual.iter().map(String::as_str).collect();
+    let expected_set: BTreeSet<&str> = expected.iter().copied().collect();
+    let missing: Vec<&&str> = expected_set.difference(&actual_set).take(20).collect();
+    let extra: Vec<&&str> = actual_set.difference(&expected_set).take(20).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "missing: {missing:#?}\nextra: {extra:#?}"
+    );
+    assert_eq!(actual.len(), expected.len());
+}
+
+#[test]
+fn parallel_completion() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    let package = model.lookup_package(ModuleId::UNNAMED, "java/util");
+    let names: Vec<_> = model.package_classes(package).to_vec();
+    assert!(names.len() > 100);
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            let model = &model;
+            let names = &names;
+            s.spawn(move || {
+                for name in names.iter().skip(t).step_by(3) {
+                    let class = model.find(name.as_str()).unwrap();
+                    model.complete(class).unwrap();
+                    model.self_and_supertypes(class).unwrap();
+                }
+            });
+        }
+    });
+    for name in &names {
+        let class = model.find(name.as_str()).unwrap();
+        assert!(model.is_completed(class));
+    }
+}
+
+#[test]
+fn modules_and_packages() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    assert!(model.is_modular());
+    let base = model.module("java.base").unwrap();
+    let info = model.module_info(base).unwrap().unwrap();
+    assert_eq!(info.name.as_str(), "java.base");
+    assert!(
+        info.exports
+            .iter()
+            .any(|e| e.package.as_str() == "java/lang" && e.to.is_empty())
+    );
+    assert!(
+        info.packages
+            .iter()
+            .any(|p| p.as_str() == "jdk/internal/misc")
+    );
+    assert!(
+        info.uses
+            .iter()
+            .any(|u| u.as_str() == "java/nio/file/spi/FileSystemProvider")
+    );
+    let sql = model.module("java.sql").unwrap();
+    let sql_info = model.module_info(sql).unwrap().unwrap();
+    assert!(
+        sql_info
+            .requires
+            .iter()
+            .any(|r| r.module.as_str() == "java.logging" && r.flags.contains(Flags(0x0020)))
+    );
+    let reads: BTreeSet<&str> = model
+        .reads(sql)
+        .iter()
+        .map(|&m| model.module_name(m).as_str())
+        .collect();
+    for m in ["java.base", "java.logging", "java.xml"] {
+        assert!(reads.contains(m), "java.sql should read {m}: {reads:?}");
+    }
+    assert_eq!(model.module_kind(ModuleId::UNNAMED), ModuleKind::Unnamed);
+    let internal = model.lookup_package(ModuleId::UNNAMED, "jdk/internal/misc");
+    assert_eq!(model.package_module(internal), ModuleId::UNNAMED);
+    assert!(model.find("jdk/internal/misc/Unsafe").is_none());
+    let from_base = model.lookup_package(base, "jdk/internal/misc");
+    assert_eq!(model.package_module(from_base), base);
+    assert!(model.find_class(base, "jdk/internal/misc/Unsafe").is_some());
+    let logging = model.lookup_package(sql, "java/util/logging");
+    assert_eq!(
+        model.module_name(model.package_module(logging)).as_str(),
+        "java.logging"
+    );
+    assert!(
+        model
+            .platform_packages()
+            .iter()
+            .any(|p| p.as_str() == "java/util/concurrent")
+    );
+}
+
+#[test]
+fn release_lookups() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let supported = Platform::supported_releases(&jdk.home).unwrap_or_default();
+    if supported.contains(&8) {
+        let model = release_model(&jdk, 8, Vec::new()).unwrap();
+        assert!(!model.is_modular());
+        assert!(model.find("java/lang/Record").is_none());
+        let object = model.find("java/lang/Object").unwrap();
+        let info = model.complete(object).unwrap();
+        assert!(info.superclass.is_none());
+        let list = model.find("java/util/List").unwrap();
+        assert!(model.methods_named(list, "of").unwrap().is_empty());
+        let system = model.find("java/lang/System").unwrap();
+        let out = model.find_field(system, "out").unwrap().found().unwrap();
+        assert_eq!(
+            model.field(out).unwrap().ty.descriptor(&model),
+            "Ljava/io/PrintStream;"
+        );
+    } else {
+        eprintln!("skipping --release 8: not supported by {}", jdk.version);
+    }
+    if supported.contains(&17) {
+        let model = release_model(&jdk, 17, Vec::new()).unwrap();
+        assert!(model.is_modular());
+        let record = model.find("java/lang/Record").unwrap();
+        let info = model.complete(record).unwrap();
+        assert!(info.flags.contains(Flags::ABSTRACT));
+        assert_eq!(
+            model.module_name(model.class_module(record)).as_str(),
+            "java.base"
+        );
+        let list = model.find("java/util/List").unwrap();
+        assert!(!model.methods_named(list, "of").unwrap().is_empty());
+        let list_info = model.complete(list).unwrap();
+        assert!(
+            !list_info
+                .methods
+                .iter()
+                .any(|m| m.name.as_str() == "reversed")
+        );
+    }
+}
+
+const SOURCES_DIR: &[(&str, &str)] = &[
+    (
+        "p/A.java",
+        "package p; public class A { public int fromDir; }",
+    ),
+    (
+        "p/G.java",
+        "package p; public class G<T extends Comparable<T>> { \
+           public class I { public T get() { return null; } } \
+           public static class N<V> { public V v; } \
+           public <U> Object local() { class L { public U u; } return new L(); } \
+           public Object anon() { return new Object() {}; } \
+           public static final int K = 42; \
+           public static final String S = \"hi\"; \
+           public static final long BIG = 1L << 40; \
+           public void named(int alpha, String beta) {} \
+           public void va(String... xs) {} \
+           @Deprecated(forRemoval = true) public void old() {} \
+           public <X extends Exception> void thrower() throws X {} \
+           public void io() throws java.io.IOException {} \
+         }",
+    ),
+    (
+        "p/R.java",
+        "package p; public record R(int x, java.util.List<String> names) {}",
+    ),
+    (
+        "p/S.java",
+        "package p; public sealed interface S permits S1, S2 { default int d() { return 0; } }",
+    ),
+    (
+        "p/S1.java",
+        "package p; public final class S1 implements S {}",
+    ),
+    (
+        "p/S2.java",
+        "package p; public non-sealed class S2 implements S {}",
+    ),
+    ("p/E.java", "package p; public enum E { ONE, TWO }"),
+];
+
+const SOURCES_JAR: &[(&str, &str)] = &[
+    (
+        "p/A.java",
+        "package p; public class A { public int fromJar; }",
+    ),
+    ("p/B.java", "package p; public class B extends A {}"),
+];
+
+fn compile(jdk: &Jdk, root: &Path, sources: &[(&str, &str)], out: &Path, extra: &[&str]) {
+    let mut files = Vec::new();
+    for (path, text) in sources {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        files.push(file);
+    }
+    std::fs::create_dir_all(out).unwrap();
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(out)
+        .args(extra)
+        .args(&files));
+}
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    dir: PathBuf,
+    jar: PathBuf,
+}
+
+fn fixture(jdk: &Jdk) -> Fixture {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("classes");
+    compile(
+        jdk,
+        &temp.path().join("src-dir"),
+        SOURCES_DIR,
+        &dir,
+        &["-parameters"],
+    );
+    let jar_classes = temp.path().join("jar-classes");
+    compile(
+        jdk,
+        &temp.path().join("src-jar"),
+        SOURCES_JAR,
+        &jar_classes,
+        &[],
+    );
+    let lang = temp.path().join("lang-classes");
+    compile(
+        jdk,
+        &temp.path().join("src-lang"),
+        &[(
+            "java/lang/Thing.java",
+            "package java.lang; public class Thing {}",
+        )],
+        &lang,
+        &["--release", "8"],
+    );
+    std::fs::create_dir_all(jar_classes.join("java/lang")).unwrap();
+    std::fs::copy(
+        lang.join("java/lang/Thing.class"),
+        jar_classes.join("java/lang/Thing.class"),
+    )
+    .unwrap();
+    let jar = temp.path().join("lib.jar");
+    run(Command::new(jdk.tool("jar"))
+        .arg("cf")
+        .arg(&jar)
+        .arg("-C")
+        .arg(&jar_classes)
+        .arg("."));
+    Fixture {
+        _temp: temp,
+        dir,
+        jar,
+    }
+}
+
+fn has_field(model: &Model, class: ClassId, name: &str) -> bool {
+    model.declared_field(class, name).unwrap().is_some()
+}
+
+#[test]
+fn class_path_precedence() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    let model = model(&jdk, vec![f.dir.clone(), f.jar.clone()]);
+    let a = model.find("p/A").unwrap();
+    assert!(matches!(model.source(a), ClassSource::ClassPath(0)));
+    assert!(has_field(&model, a, "fromDir"));
+    assert!(!has_field(&model, a, "fromJar"));
+    let b = model.find("p/B").unwrap();
+    assert!(matches!(model.source(b), ClassSource::ClassPath(1)));
+    assert_eq!(model.superclass(b).unwrap(), Some(a));
+    assert!(model.find("p/Missing").is_none());
+    assert!(model.find("java/lang/Thing").is_none());
+    let string = model.find("java/lang/String").unwrap();
+    assert_eq!(
+        model.module_kind(model.class_module(string)),
+        ModuleKind::Platform
+    );
+    let package = model.lookup_package(ModuleId::UNNAMED, "p");
+    let classes: Vec<&str> = model
+        .package_classes(package)
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
+    for expected in ["p/A", "p/B", "p/G", "p/G$I", "p/R", "p/S"] {
+        assert!(classes.contains(&expected), "{expected} in {classes:?}");
+    }
+    assert_eq!(classes.iter().filter(|c| **c == "p/A").count(), 1);
+
+    let reversed = model_with(&jdk, vec![f.jar.clone(), f.dir.clone()]);
+    let a = reversed.find("p/A").unwrap();
+    assert!(has_field(&reversed, a, "fromJar"));
+
+    if let Some(old) = release_model(&jdk, 8, vec![f.jar.clone()]) {
+        let thing = old.find("java/lang/Thing").unwrap();
+        assert!(matches!(old.source(thing), ClassSource::ClassPath(0)));
+        let string = old.find("java/lang/String").unwrap();
+        assert!(matches!(old.source(string), ClassSource::Bytes(_)));
+    }
+}
+
+fn model_with(jdk: &Jdk, class_path: Vec<PathBuf>) -> Model {
+    model(jdk, class_path)
+}
+
+#[test]
+fn class_file_details() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    let model = model(&jdk, vec![f.dir.clone()]);
+    let g = model.find("p/G").unwrap();
+    let g_info = model.complete(g).unwrap();
+    assert_eq!(
+        model.class_signature(g_info),
+        "<T::Ljava/lang/Comparable<TT;>;>Ljava/lang/Object;"
+    );
+    let t = g_info.type_params[0];
+    assert_eq!(model.type_var(t).unwrap().owner, TypeVarOwner::Class(g));
+    assert_eq!(
+        Type::TypeVar(t).erasure(&model).descriptor(&model),
+        "Ljava/lang/Comparable;"
+    );
+
+    let i = model.find("p/G$I").unwrap();
+    let i_info = model.complete(i).unwrap();
+    assert_eq!(i_info.nesting, Nesting::Member { outer: g });
+    assert_eq!(i_info.simple_name.as_str(), "I");
+    assert!(g_info.member_classes.contains(&i));
+    let get = model.declared_methods(i, "get").unwrap()[0];
+    assert_eq!(model.method(get).unwrap().ret, Type::TypeVar(t));
+    let ctor = model.declared_methods(i, "<init>").unwrap()[0];
+    let ctor = model.method(ctor).unwrap();
+    assert_eq!(ctor.descriptor.as_str(), "(Lp/G;)V");
+    assert!(ctor.params.is_empty());
+
+    let n = model.find("p/G$N").unwrap();
+    let n_info = model.complete(n).unwrap();
+    assert!(n_info.flags.contains(Flags::STATIC | Flags::PUBLIC));
+    let n_ctor = model.declared_methods(n, "<init>").unwrap()[0];
+    assert!(model.method(n_ctor).unwrap().params.is_empty());
+
+    let local = model.find("p/G$1L").unwrap();
+    let local_info = model.complete(local).unwrap();
+    assert_eq!(local_info.nesting, Nesting::Local { enclosing: g });
+    let em = local_info.enclosing_method.unwrap();
+    assert_eq!(em.class, g);
+    assert_eq!(em.method.unwrap().0.as_str(), "local");
+    let u = model.declared_field(local, "u").unwrap().unwrap();
+    let Type::TypeVar(u) = model.field(u).unwrap().ty else {
+        panic!("u is not a type variable");
+    };
+    let local_method = model.declared_methods(g, "local").unwrap()[0];
+    assert_eq!(
+        model.type_var(u).unwrap().owner,
+        TypeVarOwner::Method(local_method)
+    );
+
+    let anon = model.find("p/G$1").unwrap();
+    assert_eq!(
+        model.complete(anon).unwrap().nesting,
+        Nesting::Anonymous { enclosing: g }
+    );
+    assert_eq!(model.complete(anon).unwrap().nest_host, Some(g));
+    assert!(g_info.nest_members.contains(&anon));
+
+    let field = |name: &str| {
+        let id = model.declared_field(g, name).unwrap().unwrap();
+        model.field(id).unwrap()
+    };
+    assert_eq!(field("K").constant, Some(ConstValue::Int(42)));
+    assert_eq!(field("S").constant, Some(ConstValue::String("hi".into())));
+    assert_eq!(field("BIG").constant, Some(ConstValue::Long(1 << 40)));
+
+    let method = |name: &str| {
+        let id = model.declared_methods(g, name).unwrap()[0];
+        model.method(id).unwrap()
+    };
+    let names: Vec<&str> = method("named")
+        .parameters
+        .iter()
+        .map(|p| p.name.unwrap().as_str())
+        .collect();
+    assert_eq!(names, ["alpha", "beta"]);
+    assert!(method("va").is_varargs());
+    assert!(
+        method("old")
+            .flags
+            .contains(Flags::DEPRECATED | Flags::DEPRECATED_REMOVAL)
+    );
+    assert!(!method("va").flags.contains(Flags::DEPRECATED));
+    let thrower = method("thrower");
+    assert!(thrower.signature_throws);
+    assert_eq!(
+        model.method_signature(thrower),
+        "<X:Ljava/lang/Exception;>()V^TX;"
+    );
+    let io = method("io");
+    assert!(!io.generic_signature);
+    assert_eq!(io.throws[0].descriptor(&model), "Ljava/io/IOException;");
+
+    let r = model.find("p/R").unwrap();
+    let r_info = model.complete(r).unwrap();
+    assert!(r_info.flags.contains(Flags::RECORD | Flags::FINAL));
+    let components: Vec<(String, String)> = r_info
+        .record_components
+        .iter()
+        .map(|c| (c.name.to_string(), c.ty.signature(&model)))
+        .collect();
+    assert_eq!(
+        components,
+        [
+            ("x".to_string(), "I".to_string()),
+            (
+                "names".to_string(),
+                "Ljava/util/List<Ljava/lang/String;>;".to_string()
+            )
+        ]
+    );
+    assert_eq!(
+        model.class_name(r_info.superclass_id().unwrap()).as_str(),
+        "java/lang/Record"
+    );
+
+    let s = model.find("p/S").unwrap();
+    let s_info = model.complete(s).unwrap();
+    assert!(s_info.flags.contains(Flags::SEALED | Flags::INTERFACE));
+    let permitted: Vec<&str> = s_info
+        .permitted_subclasses
+        .iter()
+        .map(|&c| model.class_name(c).as_str())
+        .collect();
+    assert_eq!(permitted, ["p/S1", "p/S2"]);
+    let d = model.declared_methods(s, "d").unwrap()[0];
+    assert!(model.method(d).unwrap().flags.contains(Flags::DEFAULT));
+    let s1 = model.find("p/S1").unwrap();
+    assert!(model.is_subclass(s1, s).unwrap());
+
+    let e = model.find("p/E").unwrap();
+    let e_info = model.complete(e).unwrap();
+    assert!(e_info.flags.contains(Flags::ENUM));
+    assert_eq!(model.class_signature(e_info), "Ljava/lang/Enum<Lp/E;>;");
+    let one = model.declared_field(e, "ONE").unwrap().unwrap();
+    assert!(model.field(one).unwrap().flags.contains(Flags::ENUM));
+}
+
+struct Fixed;
+
+impl merapi_model::SourceCompleter for Fixed {
+    fn complete(
+        &self,
+        model: &Model,
+        class: ClassId,
+    ) -> merapi_model::Result<merapi_model::ClassInfo> {
+        let object = model.object_class();
+        Ok(merapi_model::ClassInfo {
+            name: model.class_name(class),
+            module: model.class_module(class),
+            package: model.class_package(class),
+            major_version: 69,
+            minor_version: 0,
+            flags: Flags::PUBLIC,
+            simple_name: "Src".into(),
+            nesting: Nesting::TopLevel,
+            superclass: Some(Type::class(object)),
+            interfaces: Box::new([]),
+            type_params: Box::new([]),
+            type_vars: Box::new([]),
+            generic_signature: false,
+            fields: Box::new([]),
+            methods: Box::new([]),
+            member_classes: Box::new([]),
+            enclosing_method: None,
+            nest_host: None,
+            nest_members: Box::new([]),
+            permitted_subclasses: Box::new([]),
+            record_components: Box::new([]),
+            source_file: Some("Src.java".into()),
+        })
+    }
+}
+
+#[test]
+fn source_classes_take_precedence() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    let model = model(&jdk, vec![f.dir.clone()]);
+    let a = model
+        .define_class(
+            ModuleId::UNNAMED,
+            "p/A",
+            ClassSource::Source(std::sync::Arc::new(Fixed)),
+        )
+        .unwrap();
+    assert_eq!(model.find("p/A"), Some(a));
+    assert!(model.declared_field(a, "fromDir").unwrap().is_none());
+    assert_eq!(
+        model.complete(a).unwrap().source_file.unwrap().as_str(),
+        "Src.java"
+    );
+    assert!(
+        model
+            .define_class(ModuleId::UNNAMED, "p/A", ClassSource::Missing)
+            .is_err()
+    );
+    let bytes: std::sync::Arc<[u8]> = std::fs::read(f.dir.join("p/S1.class")).unwrap().into();
+    let s1 = model
+        .define_class(ModuleId::UNNAMED, "p/S1", ClassSource::Bytes(bytes))
+        .unwrap();
+    assert!(model.complete(s1).unwrap().flags.contains(Flags::FINAL));
+    let wrong: std::sync::Arc<[u8]> = std::fs::read(f.dir.join("p/S2.class")).unwrap().into();
+    let bad = model
+        .define_class(ModuleId::UNNAMED, "p/Bad", ClassSource::Bytes(wrong))
+        .unwrap();
+    assert!(model.complete(bad).is_err());
+    for garbage in [&b""[..], b"\xCA\xFE\xBA\xBE\0\0\0\x45\0\x05", &[0xFF; 64]] {
+        let id = model
+            .define_class(
+                ModuleId::UNNAMED,
+                &format!("q/Garbage{}", garbage.len()),
+                ClassSource::Bytes(garbage.into()),
+            )
+            .unwrap();
+        assert_eq!(
+            model.complete(id).unwrap_err().kind,
+            merapi_model::ErrorKind::BadClassFile
+        );
+    }
+    let missing = model.enter_class(ModuleId::UNNAMED, "q/Nope");
+    assert_eq!(
+        model.complete(missing).unwrap_err().kind,
+        merapi_model::ErrorKind::NotFound
+    );
+}

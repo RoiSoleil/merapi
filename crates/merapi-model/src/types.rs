@@ -1,0 +1,389 @@
+use std::sync::Arc;
+
+use merapi_span::Symbol;
+
+use crate::ids::{ClassId, MethodId, TypeVarId};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PrimitiveType {
+    Boolean,
+    Byte,
+    Char,
+    Short,
+    Int,
+    Long,
+    Float,
+    Double,
+}
+
+impl PrimitiveType {
+    pub fn from_descriptor(c: u8) -> Option<PrimitiveType> {
+        Some(match c {
+            b'Z' => PrimitiveType::Boolean,
+            b'B' => PrimitiveType::Byte,
+            b'C' => PrimitiveType::Char,
+            b'S' => PrimitiveType::Short,
+            b'I' => PrimitiveType::Int,
+            b'J' => PrimitiveType::Long,
+            b'F' => PrimitiveType::Float,
+            b'D' => PrimitiveType::Double,
+            _ => return None,
+        })
+    }
+
+    pub fn descriptor(self) -> char {
+        match self {
+            PrimitiveType::Boolean => 'Z',
+            PrimitiveType::Byte => 'B',
+            PrimitiveType::Char => 'C',
+            PrimitiveType::Short => 'S',
+            PrimitiveType::Int => 'I',
+            PrimitiveType::Long => 'J',
+            PrimitiveType::Float => 'F',
+            PrimitiveType::Double => 'D',
+        }
+    }
+
+    pub fn keyword(self) -> &'static str {
+        match self {
+            PrimitiveType::Boolean => "boolean",
+            PrimitiveType::Byte => "byte",
+            PrimitiveType::Char => "char",
+            PrimitiveType::Short => "short",
+            PrimitiveType::Int => "int",
+            PrimitiveType::Long => "long",
+            PrimitiveType::Float => "float",
+            PrimitiveType::Double => "double",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Type {
+    Primitive(PrimitiveType),
+    Class(Arc<ClassType>),
+    Array(Arc<Type>),
+    TypeVar(TypeVarId),
+    Wildcard(Arc<Wildcard>),
+    Null,
+    Void,
+    Error,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct ClassType {
+    pub class: ClassId,
+    pub args: Box<[Type]>,
+    pub outer: Option<Type>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Wildcard {
+    Unbounded,
+    Extends(Type),
+    Super(Type),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum TypeVarOwner {
+    Class(ClassId),
+    Method(MethodId),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TypeVarInfo {
+    pub name: Symbol,
+    pub owner: TypeVarOwner,
+    pub class_bound: Option<Type>,
+    pub interface_bounds: Box<[Type]>,
+}
+
+impl TypeVarInfo {
+    pub fn bounds(&self) -> impl Iterator<Item = &Type> {
+        self.class_bound.iter().chain(self.interface_bounds.iter())
+    }
+}
+
+pub trait TypeContext {
+    fn class_name(&self, class: ClassId) -> Symbol;
+    fn type_var(&self, var: TypeVarId) -> Option<&TypeVarInfo>;
+    fn object_class(&self) -> ClassId;
+}
+
+impl Type {
+    pub fn class(class: ClassId) -> Type {
+        Type::Class(Arc::new(ClassType {
+            class,
+            args: Box::new([]),
+            outer: None,
+        }))
+    }
+
+    pub fn parameterized(class: ClassId, args: Vec<Type>, outer: Option<Type>) -> Type {
+        Type::Class(Arc::new(ClassType {
+            class,
+            args: args.into_boxed_slice(),
+            outer,
+        }))
+    }
+
+    pub fn array(component: Type) -> Type {
+        Type::Array(Arc::new(component))
+    }
+
+    pub fn class_id(&self) -> Option<ClassId> {
+        match self {
+            Type::Class(c) => Some(c.class),
+            _ => None,
+        }
+    }
+
+    pub fn as_class(&self) -> Option<&ClassType> {
+        match self {
+            Type::Class(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn is_primitive(&self) -> bool {
+        matches!(self, Type::Primitive(_))
+    }
+
+    pub fn is_reference(&self) -> bool {
+        matches!(
+            self,
+            Type::Class(_) | Type::Array(_) | Type::TypeVar(_) | Type::Null
+        )
+    }
+
+    pub fn is_parameterized(&self) -> bool {
+        match self {
+            Type::Class(c) => {
+                !c.args.is_empty() || c.outer.as_ref().is_some_and(Type::is_parameterized)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn erasure(&self, cx: &dyn TypeContext) -> Type {
+        match self {
+            Type::Class(c) => {
+                if c.args.is_empty() && c.outer.is_none() {
+                    self.clone()
+                } else {
+                    Type::class(c.class)
+                }
+            }
+            Type::Array(component) => match **component {
+                Type::Primitive(_) => self.clone(),
+                _ => Type::array(component.erasure(cx)),
+            },
+            Type::TypeVar(var) => match cx.type_var(*var).and_then(|v| v.bounds().next()) {
+                Some(bound) => bound.erasure(cx),
+                None => Type::class(cx.object_class()),
+            },
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(bound) => bound.erasure(cx),
+                Wildcard::Unbounded | Wildcard::Super(_) => Type::class(cx.object_class()),
+            },
+            Type::Primitive(_) | Type::Null | Type::Void | Type::Error => self.clone(),
+        }
+    }
+
+    pub fn descriptor(&self, cx: &dyn TypeContext) -> String {
+        let mut out = String::new();
+        self.write_descriptor(cx, &mut out);
+        out
+    }
+
+    pub fn write_descriptor(&self, cx: &dyn TypeContext, out: &mut String) {
+        match self {
+            Type::Primitive(p) => out.push(p.descriptor()),
+            Type::Void => out.push('V'),
+            Type::Class(c) => {
+                out.push('L');
+                out.push_str(cx.class_name(c.class).as_str());
+                out.push(';');
+            }
+            Type::Array(component) => {
+                out.push('[');
+                component.write_descriptor(cx, out);
+            }
+            Type::TypeVar(_) | Type::Wildcard(_) => self.erasure(cx).write_descriptor(cx, out),
+            Type::Null | Type::Error => {
+                out.push('L');
+                out.push_str(cx.class_name(cx.object_class()).as_str());
+                out.push(';');
+            }
+        }
+    }
+
+    pub fn signature(&self, cx: &dyn TypeContext) -> String {
+        let mut out = String::new();
+        self.write_signature(cx, &mut out);
+        out
+    }
+
+    pub fn write_signature(&self, cx: &dyn TypeContext, out: &mut String) {
+        match self {
+            Type::Class(c) => {
+                out.push('L');
+                write_class_body(c, cx, out);
+                out.push(';');
+            }
+            Type::Array(component) => {
+                out.push('[');
+                component.write_signature(cx, out);
+            }
+            Type::TypeVar(var) => {
+                out.push('T');
+                match cx.type_var(*var) {
+                    Some(v) => out.push_str(v.name.as_str()),
+                    None => out.push('?'),
+                }
+                out.push(';');
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => out.push('*'),
+                Wildcard::Extends(bound) => {
+                    out.push('+');
+                    bound.write_signature(cx, out);
+                }
+                Wildcard::Super(bound) => {
+                    out.push('-');
+                    bound.write_signature(cx, out);
+                }
+            },
+            _ => self.write_descriptor(cx, out),
+        }
+    }
+
+    pub fn display(&self, cx: &dyn TypeContext) -> String {
+        let mut out = String::new();
+        self.write_display(cx, &mut out);
+        out
+    }
+
+    fn write_display(&self, cx: &dyn TypeContext, out: &mut String) {
+        match self {
+            Type::Primitive(p) => out.push_str(p.keyword()),
+            Type::Void => out.push_str("void"),
+            Type::Null => out.push_str("<nulltype>"),
+            Type::Error => out.push_str("<any>"),
+            Type::Class(c) => {
+                match &c.outer {
+                    Some(outer) => {
+                        outer.write_display(cx, out);
+                        out.push('.');
+                        out.push_str(simple_suffix(cx, c.class, outer));
+                    }
+                    None => {
+                        out.extend(cx.class_name(c.class).as_str().chars().map(|ch| match ch {
+                            '/' | '$' => '.',
+                            ch => ch,
+                        }))
+                    }
+                }
+                if !c.args.is_empty() {
+                    out.push('<');
+                    for (i, arg) in c.args.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        arg.write_display(cx, out);
+                    }
+                    out.push('>');
+                }
+            }
+            Type::Array(component) => {
+                component.write_display(cx, out);
+                out.push_str("[]");
+            }
+            Type::TypeVar(var) => match cx.type_var(*var) {
+                Some(v) => out.push_str(v.name.as_str()),
+                None => out.push('?'),
+            },
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => out.push('?'),
+                Wildcard::Extends(bound) => {
+                    out.push_str("? extends ");
+                    bound.write_display(cx, out);
+                }
+                Wildcard::Super(bound) => {
+                    out.push_str("? super ");
+                    bound.write_display(cx, out);
+                }
+            },
+        }
+    }
+}
+
+fn simple_suffix(cx: &dyn TypeContext, class: ClassId, outer: &Type) -> &'static str {
+    let name = cx.class_name(class).as_str();
+    let prefix = outer
+        .class_id()
+        .map(|o| cx.class_name(o).as_str().len() + 1)
+        .unwrap_or(0);
+    name.get(prefix..).unwrap_or(name)
+}
+
+fn write_class_body(c: &ClassType, cx: &dyn TypeContext, out: &mut String) {
+    match &c.outer {
+        Some(outer_type @ Type::Class(outer)) => {
+            write_class_body(outer, cx, out);
+            out.push('.');
+            out.push_str(simple_suffix(cx, c.class, outer_type));
+        }
+        _ => out.push_str(cx.class_name(c.class).as_str()),
+    }
+    if !c.args.is_empty() {
+        out.push('<');
+        for arg in c.args.iter() {
+            arg.write_signature(cx, out);
+        }
+        out.push('>');
+    }
+}
+
+pub fn write_type_parameters(vars: &[TypeVarId], cx: &dyn TypeContext, out: &mut String) {
+    if vars.is_empty() {
+        return;
+    }
+    out.push('<');
+    for &var in vars {
+        let Some(info) = cx.type_var(var) else {
+            continue;
+        };
+        out.push_str(info.name.as_str());
+        out.push(':');
+        if let Some(bound) = &info.class_bound {
+            bound.write_signature(cx, out);
+        }
+        for bound in info.interface_bounds.iter() {
+            out.push(':');
+            bound.write_signature(cx, out);
+        }
+    }
+    out.push('>');
+}
+
+pub fn method_descriptor(params: &[Type], ret: &Type, cx: &dyn TypeContext) -> String {
+    let mut out = String::from("(");
+    for p in params {
+        p.write_descriptor(cx, &mut out);
+    }
+    out.push(')');
+    ret.write_descriptor(cx, &mut out);
+    out
+}
+
+pub fn display_list(types: &[Type], cx: &dyn TypeContext) -> String {
+    let mut out = String::new();
+    for (i, t) in types.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        t.write_display(cx, &mut out);
+    }
+    out
+}

@@ -1,0 +1,839 @@
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use merapi_classfile::{
+    Annotations, Attribute, ClassFile, ClassSignature, ClassTypeSignature, Constant, ConstantPool,
+    ElementType, ElementValue, FieldType, JavaStr, JavaTypeSignature, MethodDescriptor,
+    MethodSignature, ReferenceTypeSignature, ThrowsSignature, TypeArgument, TypeParameter,
+};
+use merapi_span::Symbol;
+
+use crate::error::{Error, Result};
+use crate::flags::Flags;
+use crate::ids::{ClassId, MethodId, ModuleId, TypeVarId};
+use crate::model::Model;
+use crate::symbols::{
+    ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo, FieldInfo, MethodInfo, ModuleInfo,
+    Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo, RequiresInfo,
+};
+use crate::types::{PrimitiveType, Type, TypeVarInfo, TypeVarOwner, Wildcard};
+
+const DEPRECATED: &[u8] = b"Ljava/lang/Deprecated;";
+const PREVIEW_FEATURE: &[u8] = b"Ljdk/internal/javac/PreviewFeature;";
+const VALUE_BASED: &[u8] = b"Ljdk/internal/ValueBased;";
+const RESTRICTED: &[u8] = b"Ljdk/internal/javac/Restricted;";
+
+fn text<'a>(s: JavaStr<'a>) -> std::result::Result<Cow<'a, str>, String> {
+    s.to_str()
+        .ok_or_else(|| format!("invalid modified UTF-8: {s:?}"))
+}
+
+fn sym(s: JavaStr<'_>) -> std::result::Result<Symbol, String> {
+    match s.as_ascii_str() {
+        Some(a) => Ok(Symbol::intern(a)),
+        None => text(s).map(|t| Symbol::intern(&t)),
+    }
+}
+
+fn fmt_err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+struct Reader<'m> {
+    model: &'m Model,
+    class: ClassId,
+    module: ModuleId,
+    type_vars: Vec<TypeVarInfo>,
+    class_vars: usize,
+    method_vars: Option<(usize, usize)>,
+    enclosing_method: Option<EnclosingMethodInfo>,
+    enclosing_class: Option<ClassId>,
+}
+
+impl<'m> Reader<'m> {
+    fn class_ref(&self, name: &str) -> ClassId {
+        self.model.enter_class(self.module, name)
+    }
+
+    fn class_ref_sym(&self, name: Symbol) -> ClassId {
+        self.model.enter_class_sym(self.module, name)
+    }
+
+    fn find_local_var(&self, name: &str) -> Option<TypeVarId> {
+        if let Some((start, end)) = self.method_vars
+            && let Some(i) = (start..end).find(|&i| self.type_vars[i].name.as_str() == name)
+        {
+            return Some(self.var_id(i));
+        }
+        (0..self.class_vars)
+            .find(|&i| self.type_vars[i].name.as_str() == name)
+            .map(|i| self.var_id(i))
+    }
+
+    fn var_id(&self, index: usize) -> TypeVarId {
+        TypeVarId {
+            class: self.class,
+            index: index as u32,
+        }
+    }
+
+    fn find_enclosing_var(&self, name: &str) -> Option<TypeVarId> {
+        let mut method = self
+            .enclosing_method
+            .and_then(|em| em.method.map(|m| (em.class, m)));
+        let mut class = self.enclosing_class;
+        let mut steps = 0;
+        while let Some(c) = class {
+            steps += 1;
+            if steps > 64 {
+                return None;
+            }
+            let info = self.model.complete(c).ok()?;
+            if let Some((owner, (mname, mdesc))) = method
+                && owner == c
+                && let Some(m) = info
+                    .methods
+                    .iter()
+                    .find(|m| m.name == mname && m.descriptor == mdesc)
+                && let Some(&v) = m
+                    .type_params
+                    .iter()
+                    .find(|v| info.type_vars[v.index as usize].name.as_str() == name)
+            {
+                return Some(v);
+            }
+            if let Some(&v) = info
+                .type_params
+                .iter()
+                .find(|v| info.type_vars[v.index as usize].name.as_str() == name)
+            {
+                return Some(v);
+            }
+            method = info
+                .enclosing_method
+                .and_then(|em| em.method.map(|m| (em.class, m)));
+            class = enclosing_of(info);
+        }
+        None
+    }
+
+    fn type_var(&self, name: &str) -> Type {
+        match self
+            .find_local_var(name)
+            .or_else(|| self.find_enclosing_var(name))
+        {
+            Some(v) => Type::TypeVar(v),
+            None => Type::Error,
+        }
+    }
+
+    fn java_type(&self, t: &JavaTypeSignature<'_>) -> Type {
+        match t {
+            JavaTypeSignature::Base(b) => primitive(b.char() as u8),
+            JavaTypeSignature::Reference(r) => self.reference(r),
+        }
+    }
+
+    fn reference(&self, r: &ReferenceTypeSignature<'_>) -> Type {
+        match r {
+            ReferenceTypeSignature::Class(c) => self.class_type(c),
+            ReferenceTypeSignature::TypeVariable(name) => self.type_var(name),
+            ReferenceTypeSignature::Array(component) => Type::array(self.java_type(component)),
+        }
+    }
+
+    fn class_type(&self, c: &ClassTypeSignature<'_>) -> Type {
+        let mut name = String::with_capacity(64);
+        if !c.package.is_empty() {
+            name.push_str(c.package);
+            name.push('/');
+        }
+        let mut outer: Option<Type> = None;
+        for (i, simple) in c.classes.iter().enumerate() {
+            if i > 0 {
+                name.push('$');
+            }
+            name.push_str(simple.name);
+            let args: Vec<Type> = simple
+                .type_arguments
+                .iter()
+                .map(|a| self.type_argument(a))
+                .collect();
+            let class = self.class_ref(&name);
+            outer = Some(Type::parameterized(class, args, outer.take()));
+        }
+        outer.unwrap_or(Type::Error)
+    }
+
+    fn type_argument(&self, a: &TypeArgument<'_>) -> Type {
+        Type::Wildcard(Arc::new(match a {
+            TypeArgument::Exact(r) => return self.reference(r),
+            TypeArgument::Any => Wildcard::Unbounded,
+            TypeArgument::Extends(r) => Wildcard::Extends(self.reference(r)),
+            TypeArgument::Super(r) => Wildcard::Super(self.reference(r)),
+        }))
+    }
+
+    fn field_type(&self, t: &FieldType<'_>) -> Type {
+        let mut ty = match t.element {
+            ElementType::Base(b) => primitive(b.char() as u8),
+            ElementType::Object(name) => Type::class(self.class_ref(name)),
+        };
+        for _ in 0..t.dimensions {
+            ty = Type::array(ty);
+        }
+        ty
+    }
+
+    fn declare_type_params(
+        &mut self,
+        params: &[TypeParameter<'_>],
+        owner: TypeVarOwner,
+    ) -> (usize, usize) {
+        let start = self.type_vars.len();
+        for p in params {
+            self.type_vars.push(TypeVarInfo {
+                name: Symbol::intern(p.name),
+                owner,
+                class_bound: None,
+                interface_bounds: Box::new([]),
+            });
+        }
+        (start, self.type_vars.len())
+    }
+
+    fn bound_type_params(&mut self, params: &[TypeParameter<'_>], start: usize) {
+        for (i, p) in params.iter().enumerate() {
+            let class_bound = p.class_bound.as_ref().map(|b| self.reference(b));
+            let interface_bounds: Box<[Type]> = p
+                .interface_bounds
+                .iter()
+                .map(|b| self.reference(b))
+                .collect();
+            let var = &mut self.type_vars[start + i];
+            var.class_bound = class_bound;
+            var.interface_bounds = interface_bounds;
+        }
+    }
+}
+
+fn enclosing_of(info: &ClassInfo) -> Option<ClassId> {
+    match info.nesting {
+        Nesting::TopLevel => None,
+        Nesting::Member { outer } => Some(outer),
+        Nesting::Local { enclosing } | Nesting::Anonymous { enclosing } => Some(enclosing),
+    }
+}
+
+fn primitive(c: u8) -> Type {
+    match PrimitiveType::from_descriptor(c) {
+        Some(p) => Type::Primitive(p),
+        None if c == b'V' => Type::Void,
+        None => Type::Error,
+    }
+}
+
+#[derive(Default)]
+struct AnnotationFlags(Flags);
+
+fn scan_annotations(
+    cp: &ConstantPool<'_>,
+    annotations: &Annotations<'_>,
+    out: &mut AnnotationFlags,
+) -> std::result::Result<(), String> {
+    for a in annotations.iter() {
+        let a = a.map_err(fmt_err)?;
+        let ty = cp.utf8(a.type_index).map_err(fmt_err)?;
+        match ty.as_bytes() {
+            DEPRECATED => {
+                out.0 |= Flags::DEPRECATED;
+                for pair in a.elements.iter() {
+                    let pair = pair.map_err(fmt_err)?;
+                    let name = cp.utf8(pair.name_index).map_err(fmt_err)?;
+                    if name.as_bytes() == b"forRemoval"
+                        && let ElementValue::Const { tag: b'Z', index } = pair.value
+                        && let Ok(Constant::Integer(v)) = cp.get(index)
+                        && v != 0
+                    {
+                        out.0 |= Flags::DEPRECATED_REMOVAL;
+                    }
+                }
+            }
+            PREVIEW_FEATURE => out.0 |= Flags::PREVIEW_API,
+            VALUE_BASED => out.0 |= Flags::VALUE_BASED,
+            RESTRICTED => out.0 |= Flags::RESTRICTED,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn member_flags(
+    cp: &ConstantPool<'_>,
+    attribute: &Attribute<'_>,
+    flags: &mut AnnotationFlags,
+) -> std::result::Result<(), String> {
+    match attribute {
+        Attribute::Deprecated => flags.0 |= Flags::DEPRECATED,
+        Attribute::RuntimeVisibleAnnotations(a) | Attribute::RuntimeInvisibleAnnotations(a) => {
+            scan_annotations(cp, a, flags)?
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn constant(cp: &ConstantPool<'_>, index: u16) -> std::result::Result<ConstValue, String> {
+    Ok(match cp.get(index).map_err(fmt_err)? {
+        Constant::Integer(v) => ConstValue::Int(v),
+        Constant::Long(v) => ConstValue::Long(v),
+        Constant::Float(v) => ConstValue::Float(v),
+        Constant::Double(v) => ConstValue::Double(v),
+        Constant::String { string } => {
+            let s = cp.utf8(string).map_err(fmt_err)?;
+            match s.to_str() {
+                Some(t) => ConstValue::String(Arc::from(&*t)),
+                None => ConstValue::StringUtf16(Arc::from(
+                    s.to_utf16()
+                        .ok_or_else(|| "invalid string constant".to_string())?,
+                )),
+            }
+        }
+        other => return Err(format!("bad constant value {other:?}")),
+    })
+}
+
+fn constant_fits(ty: &Type, value: &ConstValue) -> bool {
+    match (ty, value) {
+        (Type::Primitive(p), ConstValue::Int(v)) => match p {
+            PrimitiveType::Boolean => (0..=1).contains(v),
+            PrimitiveType::Byte => i8::try_from(*v).is_ok(),
+            PrimitiveType::Char => u16::try_from(*v).is_ok(),
+            PrimitiveType::Short => i16::try_from(*v).is_ok(),
+            PrimitiveType::Int => true,
+            _ => false,
+        },
+        (Type::Primitive(PrimitiveType::Long), ConstValue::Long(_))
+        | (Type::Primitive(PrimitiveType::Float), ConstValue::Float(_))
+        | (Type::Primitive(PrimitiveType::Double), ConstValue::Double(_)) => true,
+        (Type::Class(_), ConstValue::String(_) | ConstValue::StringUtf16(_)) => true,
+        _ => false,
+    }
+}
+
+pub(crate) fn read_class(model: &Model, class: ClassId, bytes: &[u8]) -> Result<ClassInfo> {
+    let name = model.class_name(class);
+    read_class_inner(model, class, bytes).map_err(|m| Error::bad_class(name.as_str(), m))
+}
+
+fn read_class_inner(
+    model: &Model,
+    class: ClassId,
+    bytes: &[u8],
+) -> std::result::Result<ClassInfo, String> {
+    let name = model.class_name(class);
+    let cf = ClassFile::parse(bytes).map_err(fmt_err)?;
+    let cp = &cf.constant_pool;
+    let this_name = cf.name().map_err(fmt_err)?;
+    if this_name != name.as_str() {
+        return Err(format!(
+            "class file contains wrong class: {}",
+            this_name.to_str_lossy()
+        ));
+    }
+    if cf.access_flags & 0x8000 != 0 {
+        return Err("module-info is not a class".to_string());
+    }
+    let module = model.class_module(class);
+    let mut flags = Flags::from_access(cf.access_flags);
+    let mut extra = AnnotationFlags::default();
+    let mut signature = None;
+    let mut nesting = Nesting::TopLevel;
+    let mut simple_name = None;
+    let mut member_classes = Vec::new();
+    let mut enclosing_method = None;
+    let mut nest_host = None;
+    let mut nest_members = Vec::new();
+    let mut permitted = Vec::new();
+    let mut record = None;
+    let mut source_file = None;
+    let mut inner_self = None;
+    let mut reader = Reader {
+        model,
+        class,
+        module,
+        type_vars: Vec::new(),
+        class_vars: 0,
+        method_vars: None,
+        enclosing_method: None,
+        enclosing_class: None,
+    };
+    for raw in cf.attributes.iter() {
+        let attribute = raw.decode(cp).map_err(fmt_err)?;
+        member_flags(cp, &attribute, &mut extra)?;
+        match attribute {
+            Attribute::Signature(index) => signature = Some(cp.utf8(index).map_err(fmt_err)?),
+            Attribute::SourceFile(index) => {
+                source_file = Some(sym(cp.utf8(index).map_err(fmt_err)?)?)
+            }
+            Attribute::InnerClasses(table) => {
+                for entry in table.iter() {
+                    let inner = sym(cp.class_name(entry.inner_class).map_err(fmt_err)?)?;
+                    let outer = cp.optional_class_name(entry.outer_class).map_err(fmt_err)?;
+                    if inner == name {
+                        let inner_name = if entry.inner_name == 0 {
+                            None
+                        } else {
+                            Some(sym(cp.utf8(entry.inner_name).map_err(fmt_err)?)?)
+                        };
+                        inner_self =
+                            Some((outer.map(sym).transpose()?, inner_name, entry.access_flags));
+                    } else if let Some(outer) = outer
+                        && sym(outer)? == name
+                    {
+                        member_classes.push(reader.class_ref_sym(inner));
+                    }
+                }
+            }
+            Attribute::EnclosingMethod(em) => {
+                let owner = reader.class_ref_sym(sym(cp.class_name(em.class).map_err(fmt_err)?)?);
+                let method = if em.method == 0 {
+                    None
+                } else {
+                    let (n, d) = cp.name_and_type(em.method).map_err(fmt_err)?;
+                    Some((sym(n)?, sym(d)?))
+                };
+                enclosing_method = Some(EnclosingMethodInfo {
+                    class: owner,
+                    method,
+                });
+            }
+            Attribute::NestHost(index) => {
+                nest_host = Some(reader.class_ref_sym(sym(cp.class_name(index).map_err(fmt_err)?)?))
+            }
+            Attribute::NestMembers(table) => {
+                for index in table.iter() {
+                    nest_members
+                        .push(reader.class_ref_sym(sym(cp.class_name(index).map_err(fmt_err)?)?));
+                }
+            }
+            Attribute::PermittedSubclasses(table) => {
+                for index in table.iter() {
+                    permitted
+                        .push(reader.class_ref_sym(sym(cp.class_name(index).map_err(fmt_err)?)?));
+                }
+            }
+            Attribute::Record(components) => record = Some(components),
+            _ => {}
+        }
+    }
+    if let Some((outer, inner_name, access)) = inner_self {
+        flags = Flags::from_access(access);
+        match (outer, inner_name) {
+            (Some(outer), _) => {
+                nesting = Nesting::Member {
+                    outer: reader.class_ref_sym(outer),
+                };
+                simple_name = inner_name;
+            }
+            (None, None) => {
+                if let Some(em) = enclosing_method {
+                    nesting = Nesting::Anonymous {
+                        enclosing: em.class,
+                    };
+                }
+                simple_name = Some(Symbol::intern(""));
+            }
+            (None, Some(inner_name)) => {
+                if let Some(em) = enclosing_method {
+                    nesting = Nesting::Local {
+                        enclosing: em.class,
+                    };
+                }
+                simple_name = Some(inner_name);
+            }
+        }
+    }
+    let simple_name = simple_name.unwrap_or_else(|| {
+        let full = name.as_str();
+        Symbol::intern(full.rfind('/').map_or(full, |slash| &full[slash + 1..]))
+    });
+    flags |= extra.0;
+    if record.is_some() {
+        flags |= Flags::RECORD;
+    }
+    if !permitted.is_empty() {
+        flags |= Flags::SEALED;
+    }
+    reader.enclosing_method = enclosing_method;
+    reader.enclosing_class = match nesting {
+        Nesting::TopLevel => None,
+        Nesting::Member { outer } => Some(outer),
+        Nesting::Local { enclosing } | Nesting::Anonymous { enclosing } => Some(enclosing),
+    };
+
+    let mut type_params = Vec::new();
+    let generic_signature = signature.is_some();
+    let (superclass, interfaces) = match signature {
+        Some(sig) => {
+            let sig = text(sig)?;
+            let parsed = ClassSignature::parse(&sig).map_err(fmt_err)?;
+            let (start, end) =
+                reader.declare_type_params(&parsed.type_parameters, TypeVarOwner::Class(class));
+            reader.class_vars = end;
+            reader.bound_type_params(&parsed.type_parameters, start);
+            type_params.extend((start..end).map(|i| reader.var_id(i)));
+            let superclass = (cf.super_class != 0).then(|| reader.class_type(&parsed.superclass));
+            let interfaces: Box<[Type]> = parsed
+                .interfaces
+                .iter()
+                .map(|i| reader.class_type(i))
+                .collect();
+            (superclass, interfaces)
+        }
+        None => {
+            let superclass = cf
+                .super_name()
+                .map_err(fmt_err)?
+                .map(|n| text(n).map(|n| Type::class(reader.class_ref(&n))))
+                .transpose()?;
+            let mut interfaces = Vec::with_capacity(cf.interfaces.len());
+            for i in cf.interface_names() {
+                let n = text(i.map_err(fmt_err)?)?;
+                interfaces.push(Type::class(reader.class_ref(&n)));
+            }
+            (superclass, interfaces.into_boxed_slice())
+        }
+    };
+
+    let mut fields = Vec::with_capacity(cf.fields.len());
+    for f in cf.fields.iter() {
+        let fname = sym(f.name(cp).map_err(fmt_err)?)?;
+        let fdesc_raw = f.descriptor(cp).map_err(fmt_err)?;
+        let fdesc = sym(fdesc_raw)?;
+        let mut fflags = Flags::from_access(f.access_flags);
+        let mut extra = AnnotationFlags::default();
+        let mut fsig = None;
+        let mut const_index = None;
+        for raw in f.attributes.iter() {
+            let attribute = raw.decode(cp).map_err(fmt_err)?;
+            member_flags(cp, &attribute, &mut extra)?;
+            match attribute {
+                Attribute::Signature(index) => fsig = Some(cp.utf8(index).map_err(fmt_err)?),
+                Attribute::ConstantValue(index) => const_index = Some(index),
+                _ => {}
+            }
+        }
+        fflags |= extra.0;
+        let ty = match fsig {
+            Some(s) => {
+                let s = text(s)?;
+                reader.reference(&ReferenceTypeSignature::parse_field(&s).map_err(fmt_err)?)
+            }
+            None => reader.field_type(&FieldType::parse(fdesc.as_str()).map_err(fmt_err)?),
+        };
+        let mut constant_value = None;
+        if let Some(index) = const_index
+            && fflags.contains(Flags::FINAL)
+        {
+            let value = constant(cp, index)?;
+            let erased = reader.field_type(&FieldType::parse(fdesc.as_str()).map_err(fmt_err)?);
+            let string_like = match &erased {
+                Type::Class(c) => model.class_name(c.class).as_str() == "java/lang/String",
+                _ => true,
+            };
+            if string_like {
+                if !constant_fits(&erased, &value) {
+                    return Err(format!("bad constant value for field {fname}"));
+                }
+                constant_value = Some(value);
+            }
+        }
+        fields.push(FieldInfo {
+            name: fname,
+            descriptor: fdesc,
+            flags: fflags,
+            ty,
+            generic_signature: fsig.is_some(),
+            constant: constant_value,
+        });
+    }
+
+    let is_interface = flags.contains(Flags::INTERFACE);
+    let has_outer_instance = matches!(nesting, Nesting::Member { .. })
+        && !flags.intersects(Flags::STATIC | Flags::INTERFACE);
+    let object_array_desc = |d: &str| d.starts_with("([Ljava/lang/Object;)");
+    let polymorphic_owner = matches!(
+        name.as_str(),
+        "java/lang/invoke/MethodHandle" | "java/lang/invoke/VarHandle"
+    );
+    let mut methods = Vec::with_capacity(cf.methods.len());
+    for (index, m) in cf.methods.iter().enumerate() {
+        let mname = sym(m.name(cp).map_err(fmt_err)?)?;
+        let mdesc = sym(m.descriptor(cp).map_err(fmt_err)?)?;
+        let mut mflags = Flags::from_access(m.access_flags);
+        let mut extra = AnnotationFlags::default();
+        let mut msig = None;
+        let mut exceptions = Vec::new();
+        let mut parameters = Vec::new();
+        for raw in m.attributes.iter() {
+            let attribute = raw.decode(cp).map_err(fmt_err)?;
+            member_flags(cp, &attribute, &mut extra)?;
+            match attribute {
+                Attribute::Signature(i) => msig = Some(cp.utf8(i).map_err(fmt_err)?),
+                Attribute::Exceptions(table) => {
+                    for i in table.iter() {
+                        let n = text(cp.class_name(i).map_err(fmt_err)?)?;
+                        exceptions.push(Type::class(reader.class_ref(&n)));
+                    }
+                }
+                Attribute::MethodParameters(table) => {
+                    for p in table.iter() {
+                        let pname = if p.name == 0 {
+                            None
+                        } else {
+                            Some(sym(cp.utf8(p.name).map_err(fmt_err)?)?)
+                        };
+                        parameters.push(ParameterInfo {
+                            name: pname,
+                            flags: Flags::from_access(p.access_flags),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        mflags |= extra.0;
+        if is_interface
+            && !mflags.intersects(Flags::ABSTRACT)
+            && mname.as_str() != "<clinit>"
+            && !mflags.intersects(Flags::STATIC | Flags::PRIVATE)
+        {
+            mflags |= Flags::DEFAULT;
+        }
+        if polymorphic_owner && mflags.contains(Flags::NATIVE) && object_array_desc(mdesc.as_str())
+        {
+            mflags |= Flags::SIGNATURE_POLYMORPHIC;
+        }
+        let owner = TypeVarOwner::Method(MethodId {
+            class,
+            index: index as u32,
+        });
+        let mut mtype_params = Vec::new();
+        let mut signature_throws = false;
+        let (params, ret, throws) = match msig {
+            Some(s) => {
+                let s = text(s)?;
+                let parsed = MethodSignature::parse(&s).map_err(fmt_err)?;
+                let (start, end) = reader.declare_type_params(&parsed.type_parameters, owner);
+                reader.method_vars = Some((start, end));
+                reader.bound_type_params(&parsed.type_parameters, start);
+                mtype_params.extend((start..end).map(|i| reader.var_id(i)));
+                let params: Box<[Type]> = parsed
+                    .parameters
+                    .iter()
+                    .map(|p| reader.java_type(p))
+                    .collect();
+                let ret = match &parsed.result {
+                    Some(r) => reader.java_type(r),
+                    None => Type::Void,
+                };
+                let throws: Box<[Type]> = if parsed.throws.is_empty() {
+                    exceptions.into_boxed_slice()
+                } else {
+                    signature_throws = true;
+                    parsed
+                        .throws
+                        .iter()
+                        .map(|t| match t {
+                            ThrowsSignature::Class(c) => reader.class_type(c),
+                            ThrowsSignature::TypeVariable(v) => reader.type_var(v),
+                        })
+                        .collect()
+                };
+                reader.method_vars = None;
+                (params, ret, throws)
+            }
+            None => {
+                let parsed = MethodDescriptor::parse(mdesc.as_str()).map_err(fmt_err)?;
+                let mut params: Vec<Type> = parsed
+                    .parameters
+                    .iter()
+                    .map(|p| reader.field_type(p))
+                    .collect();
+                if has_outer_instance && mname.as_str() == "<init>" && !params.is_empty() {
+                    params.remove(0);
+                }
+                let ret = match &parsed.return_type {
+                    Some(r) => reader.field_type(r),
+                    None => Type::Void,
+                };
+                (
+                    params.into_boxed_slice(),
+                    ret,
+                    exceptions.into_boxed_slice(),
+                )
+            }
+        };
+        methods.push(MethodInfo {
+            name: mname,
+            descriptor: mdesc,
+            flags: mflags,
+            type_params: mtype_params.into_boxed_slice(),
+            params,
+            ret,
+            throws,
+            parameters: parameters.into_boxed_slice(),
+            generic_signature: msig.is_some(),
+            signature_throws,
+        });
+    }
+
+    let mut record_components = Vec::new();
+    if let Some(components) = record {
+        for c in components.iter() {
+            let c = c.map_err(fmt_err)?;
+            let cname = sym(cp.utf8(c.name).map_err(fmt_err)?)?;
+            let cdesc = sym(cp.utf8(c.descriptor).map_err(fmt_err)?)?;
+            let mut csig = None;
+            for raw in c.attributes.iter() {
+                if let Attribute::Signature(i) = raw.decode(cp).map_err(fmt_err)? {
+                    csig = Some(cp.utf8(i).map_err(fmt_err)?);
+                }
+            }
+            let ty = match csig {
+                Some(s) => {
+                    let s = text(s)?;
+                    reader.reference(&ReferenceTypeSignature::parse_field(&s).map_err(fmt_err)?)
+                }
+                None => reader.field_type(&FieldType::parse(cdesc.as_str()).map_err(fmt_err)?),
+            };
+            record_components.push(RecordComponentInfo {
+                name: cname,
+                descriptor: cdesc,
+                ty,
+                generic_signature: csig.is_some(),
+            });
+        }
+    }
+
+    Ok(ClassInfo {
+        name,
+        module,
+        package: model.class_package(class),
+        major_version: cf.major_version,
+        minor_version: cf.minor_version,
+        flags,
+        simple_name,
+        nesting,
+        superclass,
+        interfaces,
+        type_params: type_params.into_boxed_slice(),
+        type_vars: reader.type_vars.into_boxed_slice(),
+        generic_signature,
+        fields: fields.into_boxed_slice(),
+        methods: methods.into_boxed_slice(),
+        member_classes: member_classes.into_boxed_slice(),
+        enclosing_method,
+        nest_host,
+        nest_members: nest_members.into_boxed_slice(),
+        permitted_subclasses: permitted.into_boxed_slice(),
+        record_components: record_components.into_boxed_slice(),
+        source_file,
+    })
+}
+
+pub(crate) fn read_module_info(bytes: &[u8]) -> Result<ModuleInfo> {
+    read_module_inner(bytes).map_err(|m| Error::bad_class("module-info", m))
+}
+
+fn opt_sym(cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Option<Symbol>, String> {
+    if index == 0 {
+        return Ok(None);
+    }
+    Ok(Some(sym(cp.utf8(index).map_err(fmt_err)?)?))
+}
+
+fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
+    let cf = ClassFile::parse(bytes).map_err(fmt_err)?;
+    let cp = &cf.constant_pool;
+    let mut module = None;
+    let mut packages = Vec::new();
+    let mut main_class = None;
+    for raw in cf.attributes.iter() {
+        match raw.decode(cp).map_err(fmt_err)? {
+            Attribute::Module(m) => module = Some(m),
+            Attribute::ModulePackages(table) => {
+                for i in table.iter() {
+                    packages.push(sym(cp.package_name(i).map_err(fmt_err)?)?);
+                }
+            }
+            Attribute::ModuleMainClass(i) => {
+                main_class = Some(sym(cp.class_name(i).map_err(fmt_err)?)?)
+            }
+            _ => {}
+        }
+    }
+    let m = module.ok_or_else(|| "missing Module attribute".to_string())?;
+    let requires = m
+        .requires
+        .iter()
+        .map(|r| {
+            Ok(RequiresInfo {
+                module: sym(cp.module_name(r.module).map_err(fmt_err)?)?,
+                flags: Flags::from_access(r.flags),
+                version: opt_sym(cp, r.version)?,
+            })
+        })
+        .collect::<std::result::Result<Box<[_]>, String>>()?;
+    let exports_of = |seq: merapi_classfile::Seq<'_, merapi_classfile::ModuleExport<'_>>| {
+        seq.iter()
+            .map(|e| {
+                let e = e.map_err(fmt_err)?;
+                Ok(ExportsInfo {
+                    package: sym(cp.package_name(e.package).map_err(fmt_err)?)?,
+                    flags: Flags::from_access(e.flags),
+                    to: e
+                        .to
+                        .iter()
+                        .map(|t| sym(cp.module_name(t).map_err(fmt_err)?))
+                        .collect::<std::result::Result<Box<[_]>, String>>()?,
+                })
+            })
+            .collect::<std::result::Result<Box<[_]>, String>>()
+    };
+    let exports = exports_of(m.exports)?;
+    let opens = exports_of(m.opens)?;
+    let uses = m
+        .uses
+        .iter()
+        .map(|u| sym(cp.class_name(u).map_err(fmt_err)?))
+        .collect::<std::result::Result<Box<[_]>, String>>()?;
+    let provides = m
+        .provides
+        .iter()
+        .map(|p| {
+            let p = p.map_err(fmt_err)?;
+            Ok(ProvidesInfo {
+                service: sym(cp.class_name(p.service).map_err(fmt_err)?)?,
+                with: p
+                    .with
+                    .iter()
+                    .map(|w| sym(cp.class_name(w).map_err(fmt_err)?))
+                    .collect::<std::result::Result<Box<[_]>, String>>()?,
+            })
+        })
+        .collect::<std::result::Result<Box<[_]>, String>>()?;
+    Ok(ModuleInfo {
+        name: sym(cp.module_name(m.name).map_err(fmt_err)?)?,
+        flags: Flags::from_access(m.flags),
+        version: opt_sym(cp, m.version)?,
+        requires,
+        exports,
+        opens,
+        uses,
+        provides,
+        packages: packages.into_boxed_slice(),
+        main_class,
+    })
+}

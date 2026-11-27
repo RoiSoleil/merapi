@@ -276,6 +276,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "merapi-model"
+version = "0.1.0"
+dependencies = [
+ "merapi-classfile",
+ "merapi-jimage",
+ "merapi-span",
+ "merapi-testkit",
+ "parking_lot",
+ "rustc-hash",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "merapi-span"
 version = "0.1.0"
 dependencies = [

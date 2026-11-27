@@ -1,0 +1,172 @@
+use std::sync::Arc;
+
+use merapi_span::Symbol;
+
+use crate::flags::Flags;
+use crate::ids::{ClassId, ModuleId, PackageId, TypeVarId};
+use crate::types::{Type, TypeVarInfo};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConstValue {
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    String(Arc<str>),
+    StringUtf16(Arc<[u16]>),
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldInfo {
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub flags: Flags,
+    pub ty: Type,
+    pub generic_signature: bool,
+    pub constant: Option<ConstValue>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParameterInfo {
+    pub name: Option<Symbol>,
+    pub flags: Flags,
+}
+
+#[derive(Clone, Debug)]
+pub struct MethodInfo {
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub flags: Flags,
+    pub type_params: Box<[TypeVarId]>,
+    pub params: Box<[Type]>,
+    pub ret: Type,
+    pub throws: Box<[Type]>,
+    pub parameters: Box<[ParameterInfo]>,
+    pub generic_signature: bool,
+    pub signature_throws: bool,
+}
+
+impl MethodInfo {
+    pub fn is_constructor(&self) -> bool {
+        self.name.as_str() == "<init>"
+    }
+
+    pub fn is_static_init(&self) -> bool {
+        self.name.as_str() == "<clinit>"
+    }
+
+    pub fn is_varargs(&self) -> bool {
+        self.flags.contains(Flags::VARARGS)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RecordComponentInfo {
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub ty: Type,
+    pub generic_signature: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nesting {
+    TopLevel,
+    Member { outer: ClassId },
+    Local { enclosing: ClassId },
+    Anonymous { enclosing: ClassId },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnclosingMethodInfo {
+    pub class: ClassId,
+    pub method: Option<(Symbol, Symbol)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClassInfo {
+    pub name: Symbol,
+    pub module: ModuleId,
+    pub package: PackageId,
+    pub major_version: u16,
+    pub minor_version: u16,
+    pub flags: Flags,
+    pub simple_name: Symbol,
+    pub nesting: Nesting,
+    pub superclass: Option<Type>,
+    pub interfaces: Box<[Type]>,
+    pub type_params: Box<[TypeVarId]>,
+    pub type_vars: Box<[TypeVarInfo]>,
+    pub generic_signature: bool,
+    pub fields: Box<[FieldInfo]>,
+    pub methods: Box<[MethodInfo]>,
+    pub member_classes: Box<[ClassId]>,
+    pub enclosing_method: Option<EnclosingMethodInfo>,
+    pub nest_host: Option<ClassId>,
+    pub nest_members: Box<[ClassId]>,
+    pub permitted_subclasses: Box<[ClassId]>,
+    pub record_components: Box<[RecordComponentInfo]>,
+    pub source_file: Option<Symbol>,
+}
+
+impl ClassInfo {
+    pub fn is_interface(&self) -> bool {
+        self.flags.contains(Flags::INTERFACE)
+    }
+
+    pub fn superclass_id(&self) -> Option<ClassId> {
+        self.superclass.as_ref().and_then(Type::class_id)
+    }
+
+    pub fn supertype_ids(&self) -> impl Iterator<Item = ClassId> + '_ {
+        self.superclass
+            .iter()
+            .chain(self.interfaces.iter())
+            .filter_map(Type::class_id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequiresInfo {
+    pub module: Symbol,
+    pub flags: Flags,
+    pub version: Option<Symbol>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportsInfo {
+    pub package: Symbol,
+    pub flags: Flags,
+    pub to: Box<[Symbol]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProvidesInfo {
+    pub service: Symbol,
+    pub with: Box<[Symbol]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleInfo {
+    pub name: Symbol,
+    pub flags: Flags,
+    pub version: Option<Symbol>,
+    pub requires: Box<[RequiresInfo]>,
+    pub exports: Box<[ExportsInfo]>,
+    pub opens: Box<[ExportsInfo]>,
+    pub uses: Box<[Symbol]>,
+    pub provides: Box<[ProvidesInfo]>,
+    pub packages: Box<[Symbol]>,
+    pub main_class: Option<Symbol>,
+}
+
+impl ModuleInfo {
+    pub fn is_open(&self) -> bool {
+        self.flags.contains(Flags(0x0020))
+    }
+
+    pub fn exports_to(&self, package: Symbol, module: Option<Symbol>) -> bool {
+        self.exports.iter().any(|e| {
+            e.package == package && (e.to.is_empty() || module.is_some_and(|m| e.to.contains(&m)))
+        })
+    }
+}

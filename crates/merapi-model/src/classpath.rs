@@ -1,0 +1,159 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
+use zip::ZipArchive;
+
+use crate::error::{Error, Result};
+
+pub(crate) enum Entry {
+    Directory(PathBuf),
+    Jar(Jar),
+}
+
+pub(crate) struct Jar {
+    path: PathBuf,
+    archive: Mutex<ZipArchive<File>>,
+    packages: FxHashMap<Box<str>, Vec<Box<str>>>,
+}
+
+fn split(internal: &str) -> (&str, &str) {
+    match internal.rfind('/') {
+        Some(slash) => (&internal[..slash], &internal[slash + 1..]),
+        None => ("", internal),
+    }
+}
+
+fn is_listed_class(base: &str) -> bool {
+    base != "module-info" && base != "package-info" && !base.is_empty()
+}
+
+impl Entry {
+    pub(crate) fn open(path: &Path) -> Result<Option<Entry>> {
+        if path.is_dir() {
+            return Ok(Some(Entry::Directory(path.to_path_buf())));
+        }
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let file = File::open(path).map_err(|e| Error::io(format!("{}: {e}", path.display())))?;
+        let archive =
+            ZipArchive::new(file).map_err(|e| Error::io(format!("{}: {e}", path.display())))?;
+        let mut packages: FxHashMap<Box<str>, Vec<Box<str>>> = FxHashMap::default();
+        for name in archive.file_names() {
+            let Some(internal) = name.strip_suffix(".class") else {
+                continue;
+            };
+            if internal.starts_with("META-INF/") {
+                continue;
+            }
+            let (package, base) = split(internal);
+            if !is_listed_class(base) {
+                continue;
+            }
+            packages
+                .entry(package.into())
+                .or_default()
+                .push(internal.into());
+        }
+        for classes in packages.values_mut() {
+            classes.sort();
+        }
+        Ok(Some(Entry::Jar(Jar {
+            path: path.to_path_buf(),
+            archive: Mutex::new(archive),
+            packages,
+        })))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            Entry::Directory(path) => path,
+            Entry::Jar(jar) => &jar.path,
+        }
+    }
+
+    pub(crate) fn classes(&self, package: &str) -> Vec<String> {
+        match self {
+            Entry::Directory(root) => {
+                let dir = if package.is_empty() {
+                    root.clone()
+                } else {
+                    root.join(package)
+                };
+                let Ok(entries) = std::fs::read_dir(dir) else {
+                    return Vec::new();
+                };
+                let mut out: Vec<String> = entries
+                    .flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                    .filter_map(|e| {
+                        let name = e.file_name().into_string().ok()?;
+                        let base = name.strip_suffix(".class")?;
+                        if !is_listed_class(base) {
+                            return None;
+                        }
+                        Some(if package.is_empty() {
+                            base.to_string()
+                        } else {
+                            format!("{package}/{base}")
+                        })
+                    })
+                    .collect();
+                out.sort();
+                out
+            }
+            Entry::Jar(jar) => jar
+                .packages
+                .get(package)
+                .map(|c| c.iter().map(|n| n.to_string()).collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn contains(&self, internal: &str) -> bool {
+        match self {
+            Entry::Directory(root) => class_path(root, internal).is_file(),
+            Entry::Jar(jar) => {
+                let (package, _) = split(internal);
+                jar.packages
+                    .get(package)
+                    .is_some_and(|c| c.binary_search_by(|n| (**n).cmp(internal)).is_ok())
+            }
+        }
+    }
+
+    pub(crate) fn read(&self, internal: &str) -> Result<Option<Vec<u8>>> {
+        match self {
+            Entry::Directory(root) => {
+                let path = class_path(root, internal);
+                match std::fs::read(&path) {
+                    Ok(bytes) => Ok(Some(bytes)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(e) => Err(Error::io(format!("{}: {e}", path.display()))),
+                }
+            }
+            Entry::Jar(jar) => {
+                let mut name = String::with_capacity(internal.len() + 6);
+                name.push_str(internal);
+                name.push_str(".class");
+                let mut archive = jar.archive.lock();
+                let mut file = match archive.by_name(&name) {
+                    Ok(file) => file,
+                    Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+                    Err(e) => return Err(Error::io(format!("{}: {e}", jar.path.display()))),
+                };
+                let mut bytes = Vec::with_capacity(file.size() as usize);
+                file.read_to_end(&mut bytes)
+                    .map_err(|e| Error::io(format!("{}({name}): {e}", jar.path.display())))?;
+                Ok(Some(bytes))
+            }
+        }
+    }
+}
+
+fn class_path(root: &Path, internal: &str) -> PathBuf {
+    root.join(format!("{internal}.class"))
+}
