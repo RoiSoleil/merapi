@@ -1,0 +1,23 @@
+[package]
+name = "merapi-jimage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flate2 = "1.1.9"
+memmap2 = "0.9.12"
+rustc-hash = "2.1.1"
+
+[dev-dependencies]
+merapi-testkit = { path = "../merapi-testkit" }
+tempfile = "3.27.0"
+
+[[bench]]
+name = "platform"
+harness = false
+
+[lints]
+workspace = true

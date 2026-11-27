@@ -1,0 +1,385 @@
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use crate::ctsym::{CtSym, ReleaseIndex, UNNAMED};
+use crate::error::{Error, Result};
+use crate::jimage::{JImage, LocationKind};
+
+#[derive(Clone, Debug)]
+pub struct ClassData<'a> {
+    pub module: Option<Cow<'a, str>>,
+    pub bytes: Cow<'a, [u8]>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Platform {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    java_home: PathBuf,
+    release: Option<u32>,
+    backend: Backend,
+}
+
+enum Backend {
+    Image {
+        image: JImage,
+        modules: Option<Vec<String>>,
+    },
+    CtSym {
+        ctsym: CtSym,
+        release: u32,
+        candidates: Vec<u32>,
+        index: OnceLock<std::result::Result<Box<ReleaseIndex>, Error>>,
+    },
+}
+
+impl std::fmt::Debug for Backend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Backend::Image { image, modules } => f
+                .debug_struct("Image")
+                .field("image", image)
+                .field("modules", modules)
+                .finish(),
+            Backend::CtSym { ctsym, release, .. } => f
+                .debug_struct("CtSym")
+                .field("ctsym", ctsym)
+                .field("release", release)
+                .finish(),
+        }
+    }
+}
+
+fn modules_path(java_home: &Path) -> PathBuf {
+    java_home.join("lib").join("modules")
+}
+
+fn ct_sym_path(java_home: &Path) -> PathBuf {
+    java_home.join("lib").join("ct.sym")
+}
+
+fn split_package(internal: &str) -> &str {
+    internal.rfind('/').map_or("", |slash| &internal[..slash])
+}
+
+impl Platform {
+    pub fn current(java_home: impl AsRef<Path>) -> Result<Platform> {
+        let java_home = java_home.as_ref();
+        let image = JImage::open(modules_path(java_home))?;
+        Ok(Platform::new(
+            java_home,
+            None,
+            Backend::Image {
+                image,
+                modules: None,
+            },
+        ))
+    }
+
+    pub fn release(java_home: impl AsRef<Path>, release: u32) -> Result<Platform> {
+        let java_home = java_home.as_ref();
+        let ctsym = CtSym::open(ct_sym_path(java_home))?;
+        let candidates = ctsym.release_candidates(release)?;
+        let supported = ctsym.supported_releases()?;
+        if !supported.contains(&release) {
+            return Err(Error::UnsupportedRelease { release, supported });
+        }
+        if release >= 9 {
+            if let Some(listed) = ctsym.system_modules(release)? {
+                let image = JImage::open(modules_path(java_home))?;
+                let mut modules: Vec<String> = listed
+                    .into_iter()
+                    .filter(|m| matches!(image.find(&format!("/modules/{m}")), Ok(Some(_))))
+                    .collect();
+                modules.sort();
+                modules.dedup();
+                return Ok(Platform::new(
+                    java_home,
+                    Some(release),
+                    Backend::Image {
+                        image,
+                        modules: Some(modules),
+                    },
+                ));
+            }
+        }
+        Ok(Platform::new(
+            java_home,
+            Some(release),
+            Backend::CtSym {
+                ctsym,
+                release,
+                candidates,
+                index: OnceLock::new(),
+            },
+        ))
+    }
+
+    pub fn supported_releases(java_home: impl AsRef<Path>) -> Result<Vec<u32>> {
+        CtSym::open(ct_sym_path(java_home.as_ref()))?.supported_releases()
+    }
+
+    fn new(java_home: &Path, release: Option<u32>, backend: Backend) -> Platform {
+        Platform {
+            inner: Arc::new(Inner {
+                java_home: java_home.to_path_buf(),
+                release,
+                backend,
+            }),
+        }
+    }
+
+    pub fn java_home(&self) -> &Path {
+        &self.inner.java_home
+    }
+
+    pub fn release_number(&self) -> Option<u32> {
+        self.inner.release
+    }
+
+    pub fn image(&self) -> Option<&JImage> {
+        match &self.inner.backend {
+            Backend::Image { image, .. } => Some(image),
+            Backend::CtSym { .. } => None,
+        }
+    }
+
+    pub fn is_modular(&self) -> bool {
+        match &self.inner.backend {
+            Backend::Image { .. } => true,
+            Backend::CtSym { release, .. } => *release >= 9,
+        }
+    }
+
+    fn index(&self) -> Result<Option<(&CtSym, &ReleaseIndex)>> {
+        match &self.inner.backend {
+            Backend::Image { .. } => Ok(None),
+            Backend::CtSym {
+                ctsym,
+                release,
+                candidates,
+                index,
+            } => index
+                .get_or_init(|| ctsym.release_index(*release, candidates).map(Box::new))
+                .as_ref()
+                .map(|index| Some((ctsym, &**index)))
+                .map_err(Error::duplicate),
+        }
+    }
+
+    fn allowed(filter: &Option<Vec<String>>, module: &str) -> bool {
+        filter
+            .as_ref()
+            .is_none_or(|modules| modules.binary_search_by(|m| m.as_str().cmp(module)).is_ok())
+    }
+
+    pub fn modules(&self) -> Result<Vec<String>> {
+        if let Backend::Image { image, modules } = &self.inner.backend {
+            if let Some(modules) = modules {
+                return Ok(modules.clone());
+            }
+            let mut all: Vec<String> = image.modules()?.into_iter().map(Cow::into_owned).collect();
+            all.sort();
+            return Ok(all);
+        }
+        let Some((_, index)) = self.index()? else {
+            return Ok(Vec::new());
+        };
+        let mut all: Vec<String> = index.modules.iter().map(|m| m.to_string()).collect();
+        all.sort();
+        Ok(all)
+    }
+
+    pub fn module_info(&self, module: &str) -> Result<Option<Cow<'_, [u8]>>> {
+        if let Backend::Image { image, modules } = &self.inner.backend {
+            if !Platform::allowed(modules, module) {
+                return Ok(None);
+            }
+            return match image.find_resource(module, "module-info.class")? {
+                Some(location) => image.read(&location).map(Some),
+                None => Ok(None),
+            };
+        }
+        let Some((ctsym, index)) = self.index()? else {
+            return Ok(None);
+        };
+        match index
+            .module_id(module)
+            .and_then(|id| index.module_info[id as usize])
+        {
+            Some(central) => ctsym.read(central).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub fn packages(&self) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        if let Backend::Image { image, modules } = &self.inner.backend {
+            for package in image.packages()? {
+                let links = image.package_links(&package)?;
+                if links
+                    .iter()
+                    .any(|l| l.has_resources && Platform::allowed(modules, &l.module))
+                {
+                    out.push(package.replace('.', "/"));
+                }
+            }
+        } else if let Some((_, index)) = self.index()? {
+            out.extend(
+                index
+                    .packages
+                    .iter()
+                    .filter(|p| !p.classes.is_empty())
+                    .map(|p| p.name.to_string()),
+            );
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    pub fn package_modules(&self, package: &str) -> Result<Vec<String>> {
+        if let Backend::Image { image, modules } = &self.inner.backend {
+            let dotted = package.replace('/', ".");
+            let mut out: Vec<String> = image
+                .package_links(&dotted)?
+                .into_iter()
+                .filter(|l| l.has_resources && Platform::allowed(modules, &l.module))
+                .map(|l| l.module.into_owned())
+                .collect();
+            out.sort();
+            return Ok(out);
+        }
+        let Some((_, index)) = self.index()? else {
+            return Ok(Vec::new());
+        };
+        let mut out: Vec<String> = index
+            .package(package)
+            .map(|p| {
+                p.modules
+                    .iter()
+                    .map(|&m| index.modules[m as usize].to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        Ok(out)
+    }
+
+    pub fn classes(&self, module: Option<&str>, package: &str) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        if let Backend::Image {
+            image,
+            modules: filter,
+        } = &self.inner.backend
+        {
+            let modules = match module {
+                Some(m) => vec![m.to_string()],
+                None => self.package_modules(package)?,
+            };
+            for m in modules {
+                if !Platform::allowed(filter, &m) {
+                    continue;
+                }
+                let directory = if package.is_empty() {
+                    format!("/modules/{m}")
+                } else {
+                    format!("/modules/{m}/{package}")
+                };
+                for child in image.directory(&directory)?.unwrap_or_default() {
+                    if child.kind()? != LocationKind::Resource || child.extension()? != "class" {
+                        continue;
+                    }
+                    let base = child.base()?;
+                    if base == "module-info" {
+                        continue;
+                    }
+                    out.push(if package.is_empty() {
+                        base.into_owned()
+                    } else {
+                        format!("{package}/{base}")
+                    });
+                }
+            }
+        } else if let Some((ctsym, index)) = self.index()? {
+            let wanted = match module {
+                Some(m) => match index.module_id(m) {
+                    Some(id) => Some(id),
+                    None => return Ok(out),
+                },
+                None => None,
+            };
+            if let Some(p) = index.package(package) {
+                for &class in &p.classes {
+                    let entry = &index.entries[class as usize];
+                    if wanted.is_some_and(|w| w != entry.module) {
+                        continue;
+                    }
+                    let name = index.relative_name(ctsym.entry_name(entry.central)?);
+                    out.push(String::from_utf8_lossy(name).into_owned());
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
+    pub fn class(&self, module: &str, internal_name: &str) -> Result<Option<Cow<'_, [u8]>>> {
+        if let Backend::Image { image, modules } = &self.inner.backend {
+            if !Platform::allowed(modules, module) {
+                return Ok(None);
+            }
+            let mut path = String::with_capacity(internal_name.len() + 6);
+            path.push_str(internal_name);
+            path.push_str(".class");
+            return match image.find_resource(module, &path)? {
+                Some(location) => image.read(&location).map(Some),
+                None => Ok(None),
+            };
+        }
+        let Some((ctsym, index)) = self.index()? else {
+            return Ok(None);
+        };
+        let Some(entry) = index.find(ctsym, internal_name)? else {
+            return Ok(None);
+        };
+        if entry.module == UNNAMED || *index.modules[entry.module as usize] != *module {
+            return Ok(None);
+        }
+        ctsym.read(entry.central).map(Some)
+    }
+
+    pub fn find_class(&self, internal_name: &str) -> Result<Option<ClassData<'_>>> {
+        if let Backend::Image { image, modules } = &self.inner.backend {
+            let package = split_package(internal_name).replace('/', ".");
+            for link in image.package_links(&package)? {
+                if !link.has_resources || !Platform::allowed(modules, &link.module) {
+                    continue;
+                }
+                if let Some(bytes) = self.class(&link.module, internal_name)? {
+                    return Ok(Some(ClassData {
+                        module: Some(link.module),
+                        bytes,
+                    }));
+                }
+            }
+            return Ok(None);
+        }
+        let Some((ctsym, index)) = self.index()? else {
+            return Ok(None);
+        };
+        let Some(entry) = index.find(ctsym, internal_name)? else {
+            return Ok(None);
+        };
+        let module = (entry.module != UNNAMED)
+            .then(|| Cow::Borrowed(&*index.modules[entry.module as usize]));
+        Ok(Some(ClassData {
+            module,
+            bytes: ctsym.read(entry.central)?,
+        }))
+    }
+}
