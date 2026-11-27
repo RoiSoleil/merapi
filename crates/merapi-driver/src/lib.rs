@@ -1,6 +1,7 @@
 pub mod argfile;
 pub mod encoding;
 pub mod options;
+mod pipeline;
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -282,12 +283,13 @@ fn compile(
         return ExitCode::CommandLine;
     }
     let mut status = ExitCode::Ok;
+    let mut files = Vec::new();
     for path in &options.sources {
         let shown = path.display().to_string();
         let diagnostic = match std::fs::read(path) {
             Ok(bytes) => match charset.decode(&bytes) {
                 Ok(text) => {
-                    sources.add(path.clone(), text);
+                    files.push(sources.add(path.clone(), text));
                     continue;
                 }
                 Err(unmappable) => {
@@ -328,10 +330,7 @@ fn compile(
         let _ = write!(out.stderr, "{}", emitter.summary());
         return status;
     }
-    let diagnostic = Diagnostic::error(messages::NOT_IMPLEMENTED).arg("compilation");
-    let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
-    let _ = write!(out.stderr, "{}", emitter.summary());
-    ExitCode::Error
+    pipeline::compile(options, &files, sources, emitter, out)
 }
 
 pub fn main_with_std(program: &str, args: Vec<String>) -> i32 {

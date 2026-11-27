@@ -76,3 +76,31 @@ pub const NOT_IMPLEMENTED: MessageKey = MessageKey {
     javac: "{0} is not implemented yet",
     ecj: "{0} is not implemented yet",
 };
+
+pub const NO_JDK: MessageKey = MessageKey {
+    code: "M0011",
+    merapi: "cannot find a JDK: set JAVA_HOME or put `java` on the PATH",
+    javac: "cannot find a JDK: set JAVA_HOME or put java on the PATH",
+    ecj: "cannot find a JDK: set JAVA_HOME or put java on the PATH",
+};
+
+pub const RELEASE_NOT_SUPPORTED: MessageKey = MessageKey {
+    code: "M0012",
+    merapi: "release `{0}` is not supported by the JDK at `{1}`",
+    javac: "release version {0} not supported",
+    ecj: "Invalid value for --release argument:{0}",
+};
+
+pub const CANT_WRITE: MessageKey = MessageKey {
+    code: "M0013",
+    merapi: "cannot write `{0}`: {1}",
+    javac: "error while writing {0}: {1}",
+    ecj: "Problem writing {0}: {1}",
+};
+
+pub const CODEGEN_FAILED: MessageKey = MessageKey {
+    code: "M0014",
+    merapi: "cannot generate `{0}`: {1}",
+    javac: "error while generating class {0}: {1}",
+    ecj: "Problem generating {0}: {1}",
+};

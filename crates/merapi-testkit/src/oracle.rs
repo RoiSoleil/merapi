@@ -28,6 +28,9 @@ impl Compiler {
             Compiler::Merapi { exe, mode } => {
                 let mut command = Command::new(exe);
                 command.arg(format!("--mode={mode}"));
+                if let Some(jdk) = crate::jdk::latest() {
+                    command.env("JAVA_HOME", jdk.home);
+                }
                 command
             }
             Compiler::Ecj { jar, jdk } => {
@@ -84,6 +87,7 @@ pub fn run(jdk: &Jdk, classes: &Path, fixture: &Fixture) -> std::io::Result<Opti
     let output = Command::new(jdk.java())
         .current_dir(&fixture.dir)
         .arg("-Xshare:auto")
+        .arg("-Xverify:all")
         .arg("-cp")
         .arg(classes)
         .arg(main)
