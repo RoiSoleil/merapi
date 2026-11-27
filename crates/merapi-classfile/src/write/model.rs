@@ -1,0 +1,329 @@
+use crate::attribute::{InnerClass, MethodParameter, ModuleRequire};
+use crate::write::WriteError;
+use crate::write::code::CodeBuilder;
+
+pub(crate) trait Put {
+    fn u1(&mut self, v: u8);
+    fn u2(&mut self, v: u16);
+    fn u4(&mut self, v: u32);
+    fn len_u2(&mut self, n: usize, what: &'static str) -> Result<(), WriteError>;
+    fn len_u1(&mut self, n: usize, what: &'static str) -> Result<(), WriteError>;
+}
+
+impl Put for Vec<u8> {
+    #[inline]
+    fn u1(&mut self, v: u8) {
+        self.push(v);
+    }
+
+    #[inline]
+    fn u2(&mut self, v: u16) {
+        self.extend_from_slice(&v.to_be_bytes());
+    }
+
+    #[inline]
+    fn u4(&mut self, v: u32) {
+        self.extend_from_slice(&v.to_be_bytes());
+    }
+
+    fn len_u2(&mut self, n: usize, what: &'static str) -> Result<(), WriteError> {
+        if n > 0xFFFF {
+            return Err(WriteError::TooMany(what));
+        }
+        self.u2(n as u16);
+        Ok(())
+    }
+
+    fn len_u1(&mut self, n: usize, what: &'static str) -> Result<(), WriteError> {
+        if n > 0xFF {
+            return Err(WriteError::TooMany(what));
+        }
+        self.u1(n as u8);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Annotation {
+    pub type_index: u16,
+    pub elements: Vec<(u16, ElementValue)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ElementValue {
+    Const { tag: u8, index: u16 },
+    Enum { type_name: u16, const_name: u16 },
+    Class(u16),
+    Annotation(Annotation),
+    Array(Vec<ElementValue>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LocalVarTarget<P> {
+    pub start: P,
+    pub end: P,
+    pub index: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TargetInfo<P> {
+    TypeParameter { index: u8 },
+    Supertype { index: u16 },
+    TypeParameterBound { type_parameter: u8, bound: u8 },
+    Empty,
+    FormalParameter { index: u8 },
+    Throws { type_index: u16 },
+    LocalVar(Vec<LocalVarTarget<P>>),
+    Catch { exception_table_index: u16 },
+    Offset(P),
+    TypeArgument { offset: P, index: u8 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TypeAnnotation<P> {
+    pub target_type: u8,
+    pub target_info: TargetInfo<P>,
+    pub target_path: Vec<(u8, u8)>,
+    pub annotation: Annotation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleExport {
+    pub package: u16,
+    pub flags: u16,
+    pub to: Vec<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleAttr {
+    pub name: u16,
+    pub flags: u16,
+    pub version: u16,
+    pub requires: Vec<ModuleRequire>,
+    pub exports: Vec<ModuleExport>,
+    pub opens: Vec<ModuleExport>,
+    pub uses: Vec<u16>,
+    pub provides: Vec<(u16, Vec<u16>)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RecordComponent {
+    pub name: u16,
+    pub descriptor: u16,
+    pub attributes: Vec<Attr>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Attr {
+    ConstantValue(u16),
+    Code(Box<CodeBuilder>),
+    Exceptions(Vec<u16>),
+    InnerClasses(Vec<InnerClass>),
+    EnclosingMethod { class: u16, method: u16 },
+    Synthetic,
+    Deprecated,
+    Signature(u16),
+    SourceFile(u16),
+    SourceDebugExtension(Vec<u8>),
+    RuntimeVisibleAnnotations(Vec<Annotation>),
+    RuntimeInvisibleAnnotations(Vec<Annotation>),
+    RuntimeVisibleParameterAnnotations(Vec<Vec<Annotation>>),
+    RuntimeInvisibleParameterAnnotations(Vec<Vec<Annotation>>),
+    RuntimeVisibleTypeAnnotations(Vec<TypeAnnotation<u32>>),
+    RuntimeInvisibleTypeAnnotations(Vec<TypeAnnotation<u32>>),
+    AnnotationDefault(ElementValue),
+    BootstrapMethods,
+    MethodParameters(Vec<MethodParameter>),
+    Module(Box<ModuleAttr>),
+    ModulePackages(Vec<u16>),
+    ModuleMainClass(u16),
+    NestHost(u16),
+    NestMembers(Vec<u16>),
+    Record(Vec<RecordComponent>),
+    PermittedSubclasses(Vec<u16>),
+    LoadableDescriptors(Vec<u16>),
+    Raw { name: u16, data: Vec<u8> },
+}
+
+impl Attr {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Attr::ConstantValue(_) => "ConstantValue",
+            Attr::Code(_) => "Code",
+            Attr::Exceptions(_) => "Exceptions",
+            Attr::InnerClasses(_) => "InnerClasses",
+            Attr::EnclosingMethod { .. } => "EnclosingMethod",
+            Attr::Synthetic => "Synthetic",
+            Attr::Deprecated => "Deprecated",
+            Attr::Signature(_) => "Signature",
+            Attr::SourceFile(_) => "SourceFile",
+            Attr::SourceDebugExtension(_) => "SourceDebugExtension",
+            Attr::RuntimeVisibleAnnotations(_) => "RuntimeVisibleAnnotations",
+            Attr::RuntimeInvisibleAnnotations(_) => "RuntimeInvisibleAnnotations",
+            Attr::RuntimeVisibleParameterAnnotations(_) => "RuntimeVisibleParameterAnnotations",
+            Attr::RuntimeInvisibleParameterAnnotations(_) => "RuntimeInvisibleParameterAnnotations",
+            Attr::RuntimeVisibleTypeAnnotations(_) => "RuntimeVisibleTypeAnnotations",
+            Attr::RuntimeInvisibleTypeAnnotations(_) => "RuntimeInvisibleTypeAnnotations",
+            Attr::AnnotationDefault(_) => "AnnotationDefault",
+            Attr::BootstrapMethods => "BootstrapMethods",
+            Attr::MethodParameters(_) => "MethodParameters",
+            Attr::Module(_) => "Module",
+            Attr::ModulePackages(_) => "ModulePackages",
+            Attr::ModuleMainClass(_) => "ModuleMainClass",
+            Attr::NestHost(_) => "NestHost",
+            Attr::NestMembers(_) => "NestMembers",
+            Attr::Record(_) => "Record",
+            Attr::PermittedSubclasses(_) => "PermittedSubclasses",
+            Attr::LoadableDescriptors(_) => "LoadableDescriptors",
+            Attr::Raw { .. } => "",
+        }
+    }
+}
+
+pub(crate) fn put_u2_list(
+    out: &mut Vec<u8>,
+    v: &[u16],
+    what: &'static str,
+) -> Result<(), WriteError> {
+    out.len_u2(v.len(), what)?;
+    for &x in v {
+        out.u2(x);
+    }
+    Ok(())
+}
+
+pub(crate) fn put_annotation(out: &mut Vec<u8>, a: &Annotation) -> Result<(), WriteError> {
+    out.u2(a.type_index);
+    out.len_u2(a.elements.len(), "annotation elements")?;
+    for (name, value) in &a.elements {
+        out.u2(*name);
+        put_element_value(out, value)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn put_element_value(out: &mut Vec<u8>, v: &ElementValue) -> Result<(), WriteError> {
+    match v {
+        ElementValue::Const { tag, index } => {
+            out.u1(*tag);
+            out.u2(*index);
+        }
+        ElementValue::Enum {
+            type_name,
+            const_name,
+        } => {
+            out.u1(b'e');
+            out.u2(*type_name);
+            out.u2(*const_name);
+        }
+        ElementValue::Class(i) => {
+            out.u1(b'c');
+            out.u2(*i);
+        }
+        ElementValue::Annotation(a) => {
+            out.u1(b'@');
+            put_annotation(out, a)?;
+        }
+        ElementValue::Array(values) => {
+            out.u1(b'[');
+            out.len_u2(values.len(), "array element values")?;
+            for v in values {
+                put_element_value(out, v)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn put_annotations(out: &mut Vec<u8>, list: &[Annotation]) -> Result<(), WriteError> {
+    out.len_u2(list.len(), "annotations")?;
+    for a in list {
+        put_annotation(out, a)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn put_type_annotations<P>(
+    out: &mut Vec<u8>,
+    list: &[TypeAnnotation<P>],
+    pos: &dyn Fn(&P) -> Result<u32, WriteError>,
+) -> Result<(), WriteError> {
+    out.len_u2(list.len(), "type annotations")?;
+    for a in list {
+        out.u1(a.target_type);
+        match &a.target_info {
+            TargetInfo::TypeParameter { index } | TargetInfo::FormalParameter { index } => {
+                out.u1(*index)
+            }
+            TargetInfo::Supertype { index } => out.u2(*index),
+            TargetInfo::TypeParameterBound {
+                type_parameter,
+                bound,
+            } => {
+                out.u1(*type_parameter);
+                out.u1(*bound);
+            }
+            TargetInfo::Empty => {}
+            TargetInfo::Throws { type_index } => out.u2(*type_index),
+            TargetInfo::LocalVar(entries) => {
+                out.len_u2(entries.len(), "localvar targets")?;
+                for e in entries {
+                    let start = pos(&e.start)?;
+                    let end = pos(&e.end)?;
+                    if end < start || start > 0xFFFF || end - start > 0xFFFF {
+                        return Err(WriteError::BadRange);
+                    }
+                    out.u2(start as u16);
+                    out.u2((end - start) as u16);
+                    out.u2(e.index);
+                }
+            }
+            TargetInfo::Catch {
+                exception_table_index,
+            } => out.u2(*exception_table_index),
+            TargetInfo::Offset(p) => out.u2(to_u16(pos(p)?)?),
+            TargetInfo::TypeArgument { offset, index } => {
+                out.u2(to_u16(pos(offset)?)?);
+                out.u1(*index);
+            }
+        }
+        out.len_u1(a.target_path.len(), "type path entries")?;
+        for (k, i) in &a.target_path {
+            out.u1(*k);
+            out.u1(*i);
+        }
+        put_annotation(out, &a.annotation)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn to_u16(v: u32) -> Result<u16, WriteError> {
+    u16::try_from(v).map_err(|_| WriteError::BadRange)
+}
+
+pub(crate) fn put_module(out: &mut Vec<u8>, m: &ModuleAttr) -> Result<(), WriteError> {
+    out.u2(m.name);
+    out.u2(m.flags);
+    out.u2(m.version);
+    out.len_u2(m.requires.len(), "requires")?;
+    for r in &m.requires {
+        out.u2(r.module);
+        out.u2(r.flags);
+        out.u2(r.version);
+    }
+    for list in [&m.exports, &m.opens] {
+        out.len_u2(list.len(), "exports")?;
+        for e in list {
+            out.u2(e.package);
+            out.u2(e.flags);
+            put_u2_list(out, &e.to, "exports targets")?;
+        }
+    }
+    put_u2_list(out, &m.uses, "uses")?;
+    out.len_u2(m.provides.len(), "provides")?;
+    for (service, with) in &m.provides {
+        out.u2(*service);
+        put_u2_list(out, with, "provides implementations")?;
+    }
+    Ok(())
+}

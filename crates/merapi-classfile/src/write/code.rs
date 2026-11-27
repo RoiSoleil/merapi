@@ -1,0 +1,1564 @@
+use crate::access;
+use crate::descriptor::{BaseType, ElementType, FieldType, MethodDescriptor, descriptor_slots};
+use crate::mutf8::JavaStr;
+use crate::opcode::{Opcode, OperandFormat};
+use crate::stackmap::VerificationType as RT;
+use crate::write::WriteError;
+use crate::write::model::{Put, TypeAnnotation, put_type_annotations, to_u16};
+use crate::write::pool::{ConstantPoolBuilder, PoolEntry};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Label(u32);
+
+impl Label {
+    pub fn id(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Insn {
+    Op(Opcode),
+    Local {
+        opcode: Opcode,
+        index: u16,
+        wide: bool,
+    },
+    Iinc {
+        index: u16,
+        delta: i16,
+        wide: bool,
+    },
+    Bipush(i8),
+    Sipush(i16),
+    Ldc {
+        index: u16,
+        wide: bool,
+    },
+    Constant {
+        opcode: Opcode,
+        index: u16,
+    },
+    InvokeInterface {
+        index: u16,
+        count: u8,
+    },
+    InvokeDynamic(u16),
+    MultiANewArray {
+        index: u16,
+        dimensions: u8,
+    },
+    NewArray(u8),
+    Branch {
+        opcode: Opcode,
+        target: Label,
+    },
+    TableSwitch {
+        default: Label,
+        low: i32,
+        targets: Vec<Label>,
+    },
+    LookupSwitch {
+        default: Label,
+        pairs: Vec<(i32, Label)>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VType {
+    Top,
+    Integer,
+    Float,
+    Double,
+    Long,
+    Null,
+    UninitializedThis,
+    Object(u16),
+    Uninitialized(Label),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrameSpec {
+    Auto {
+        locals: Vec<VType>,
+        stack: Vec<VType>,
+    },
+    Full {
+        locals: Vec<VType>,
+        stack: Vec<VType>,
+    },
+    Same {
+        extended: bool,
+    },
+    SameLocals1 {
+        stack: VType,
+        extended: bool,
+    },
+    Chop(u8),
+    Append(Vec<VType>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub label: Label,
+    pub spec: FrameSpec,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handler {
+    pub start: Label,
+    pub end: Label,
+    pub handler: Label,
+    pub catch_type: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalVar {
+    pub start: Label,
+    pub end: Label,
+    pub name: u16,
+    pub descriptor: u16,
+    pub index: u16,
+}
+
+#[derive(Clone, Debug)]
+pub enum CodeAttr {
+    LineNumberTable(Vec<(Label, u16)>),
+    LocalVariableTable(Vec<LocalVar>),
+    LocalVariableTypeTable(Vec<LocalVar>),
+    StackMapTable(Vec<Frame>),
+    RuntimeVisibleTypeAnnotations(Vec<TypeAnnotation<Label>>),
+    RuntimeInvisibleTypeAnnotations(Vec<TypeAnnotation<Label>>),
+    Raw { name: u16, data: Vec<u8> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Item {
+    Insn(Insn),
+    Label(Label),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    Int,
+    Long,
+    Float,
+    Double,
+    Reference,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CodeBuilder {
+    items: Vec<Item>,
+    next_label: u32,
+    pub max_stack: Option<u16>,
+    pub max_locals: Option<u16>,
+    pub handlers: Vec<Handler>,
+    pub attributes: Vec<CodeAttr>,
+}
+
+pub(crate) struct MethodContext {
+    pub this_class: u16,
+    pub access_flags: u16,
+    pub name: Vec<u8>,
+    pub descriptor: Vec<u8>,
+}
+
+struct Layout {
+    item_pos: Vec<u32>,
+    label_pos: Vec<u32>,
+    wide: Vec<bool>,
+    len: u32,
+}
+
+const UNBOUND: u32 = u32::MAX;
+
+impl Layout {
+    fn pos(&self, l: Label) -> Result<u32, WriteError> {
+        match self.label_pos.get(l.0 as usize) {
+            Some(&p) if p != UNBOUND => Ok(p),
+            _ => Err(WriteError::UnboundLabel(l.0)),
+        }
+    }
+}
+
+fn switch_pad(pos: u32) -> u32 {
+    (4 - (pos + 1) % 4) % 4
+}
+
+fn insn_size(insn: &Insn, pos: u32, wide: bool) -> u32 {
+    match insn {
+        Insn::Op(_) => 1,
+        Insn::Local { index, wide: w, .. } => {
+            if *w || *index > 0xFF {
+                4
+            } else {
+                2
+            }
+        }
+        Insn::Iinc {
+            index,
+            delta,
+            wide: w,
+        } => {
+            if *w || *index > 0xFF || i8::try_from(*delta).is_err() {
+                6
+            } else {
+                3
+            }
+        }
+        Insn::Bipush(_) | Insn::NewArray(_) => 2,
+        Insn::Sipush(_) | Insn::Constant { .. } => 3,
+        Insn::Ldc { index, wide: w } => {
+            if *w || *index > 0xFF {
+                3
+            } else {
+                2
+            }
+        }
+        Insn::InvokeInterface { .. } | Insn::InvokeDynamic(_) => 5,
+        Insn::MultiANewArray { .. } => 4,
+        Insn::Branch { opcode, .. } => {
+            if opcode.format() == OperandFormat::Branch4 {
+                5
+            } else if !wide {
+                3
+            } else if matches!(opcode, Opcode::Goto | Opcode::Jsr) {
+                5
+            } else {
+                8
+            }
+        }
+        Insn::TableSwitch { targets, .. } => 1 + switch_pad(pos) + 12 + 4 * targets.len() as u32,
+        Insn::LookupSwitch { pairs, .. } => 1 + switch_pad(pos) + 8 + 8 * pairs.len() as u32,
+    }
+}
+
+fn check_insn(insn: &Insn) -> Result<(), WriteError> {
+    let ok = match insn {
+        Insn::Op(op) => op.format() == OperandFormat::None,
+        Insn::Local { opcode, .. } => opcode.format() == OperandFormat::Local,
+        Insn::Constant { opcode, .. } => opcode.format() == OperandFormat::ConstantU2,
+        Insn::Branch { opcode, .. } => opcode.is_branch(),
+        Insn::TableSwitch { targets, low, .. } => {
+            !targets.is_empty() && (*low as i64 + targets.len() as i64 - 1) <= i32::MAX as i64
+        }
+        _ => true,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(WriteError::BadInstruction)
+    }
+}
+
+impl CodeBuilder {
+    pub fn new() -> CodeBuilder {
+        CodeBuilder::default()
+    }
+
+    pub fn new_label(&mut self) -> Label {
+        let l = Label(self.next_label);
+        self.next_label += 1;
+        l
+    }
+
+    pub fn bind(&mut self, label: Label) {
+        self.items.push(Item::Label(label));
+    }
+
+    pub fn here(&mut self) -> Label {
+        let l = self.new_label();
+        self.bind(l);
+        l
+    }
+
+    pub fn emit(&mut self, insn: Insn) {
+        self.items.push(Item::Insn(insn));
+    }
+
+    pub fn op(&mut self, op: Opcode) {
+        self.emit(Insn::Op(op));
+    }
+
+    pub fn branch(&mut self, opcode: Opcode, target: Label) {
+        self.emit(Insn::Branch { opcode, target });
+    }
+
+    pub fn constant(&mut self, opcode: Opcode, index: u16) {
+        self.emit(Insn::Constant { opcode, index });
+    }
+
+    pub fn ldc(&mut self, index: u16) {
+        self.emit(Insn::Ldc { index, wide: false });
+    }
+
+    pub fn ldc2(&mut self, index: u16) {
+        self.constant(Opcode::Ldc2W, index);
+    }
+
+    pub fn push_int(&mut self, pool: &mut ConstantPoolBuilder, v: i32) {
+        match v {
+            -1..=5 => {
+                let op = Opcode::from_u8((Opcode::Iconst0.code() as i32 + v) as u8);
+                self.op(op.unwrap_or(Opcode::Nop));
+            }
+            -128..=127 => self.emit(Insn::Bipush(v as i8)),
+            -32768..=32767 => self.emit(Insn::Sipush(v as i16)),
+            _ => {
+                let i = pool.integer(v);
+                self.ldc(i);
+            }
+        }
+    }
+
+    fn local_op(kind: LocalKind, store: bool, index: u16) -> Insn {
+        let k = match kind {
+            LocalKind::Int => 0,
+            LocalKind::Long => 1,
+            LocalKind::Float => 2,
+            LocalKind::Double => 3,
+            LocalKind::Reference => 4,
+        };
+        let (short_base, long_base) = if store { (0x3b, 0x36) } else { (0x1a, 0x15) };
+        if index <= 3 {
+            let op = Opcode::from_u8(short_base + k * 4 + index as u8);
+            Insn::Op(op.unwrap_or(Opcode::Nop))
+        } else {
+            Insn::Local {
+                opcode: Opcode::from_u8(long_base + k).unwrap_or(Opcode::Nop),
+                index,
+                wide: false,
+            }
+        }
+    }
+
+    pub fn load(&mut self, kind: LocalKind, index: u16) {
+        self.emit(Self::local_op(kind, false, index));
+    }
+
+    pub fn store(&mut self, kind: LocalKind, index: u16) {
+        self.emit(Self::local_op(kind, true, index));
+    }
+
+    pub fn iinc(&mut self, index: u16, delta: i16) {
+        self.emit(Insn::Iinc {
+            index,
+            delta,
+            wide: false,
+        });
+    }
+
+    pub fn exception_handler(&mut self, start: Label, end: Label, handler: Label, catch_type: u16) {
+        self.handlers.push(Handler {
+            start,
+            end,
+            handler,
+            catch_type,
+        });
+    }
+
+    pub fn line_number(&mut self, line: u16) {
+        let l = self.here();
+        for a in &mut self.attributes {
+            if let CodeAttr::LineNumberTable(v) = a {
+                v.push((l, line));
+                return;
+            }
+        }
+        self.attributes
+            .push(CodeAttr::LineNumberTable(vec![(l, line)]));
+    }
+
+    pub fn local_variable(&mut self, var: LocalVar) {
+        for a in &mut self.attributes {
+            if let CodeAttr::LocalVariableTable(v) = a {
+                v.push(var);
+                return;
+            }
+        }
+        self.attributes
+            .push(CodeAttr::LocalVariableTable(vec![var]));
+    }
+
+    pub fn frame(&mut self, label: Label, spec: FrameSpec) {
+        for a in &mut self.attributes {
+            if let CodeAttr::StackMapTable(v) = a {
+                v.push(Frame { label, spec });
+                return;
+            }
+        }
+        self.attributes
+            .push(CodeAttr::StackMapTable(vec![Frame { label, spec }]));
+    }
+
+    pub fn frame_here(&mut self, locals: Vec<VType>, stack: Vec<VType>) -> Label {
+        let l = self.here();
+        self.frame(l, FrameSpec::Auto { locals, stack });
+        l
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    fn layout(&self) -> Result<Layout, WriteError> {
+        let n = self.items.len();
+        let mut wide = vec![false; n];
+        let mut item_pos = vec![0u32; n];
+        let mut label_pos = vec![UNBOUND; self.next_label as usize];
+        loop {
+            let mut pos: u64 = 0;
+            for (k, item) in self.items.iter().enumerate() {
+                item_pos[k] = pos.min(u32::MAX as u64) as u32;
+                match item {
+                    Item::Label(l) => {
+                        let slot = label_pos
+                            .get_mut(l.0 as usize)
+                            .ok_or(WriteError::UnboundLabel(l.0))?;
+                        *slot = item_pos[k];
+                    }
+                    Item::Insn(i) => pos += insn_size(i, item_pos[k], wide[k]) as u64,
+                }
+                if pos > 0xFFFF {
+                    return Err(WriteError::CodeTooLarge);
+                }
+            }
+            let mut changed = false;
+            for (k, item) in self.items.iter().enumerate() {
+                if let Item::Insn(Insn::Branch { opcode, target }) = item
+                    && !wide[k]
+                    && opcode.format() == OperandFormat::Branch2
+                {
+                    let t = label_pos
+                        .get(target.0 as usize)
+                        .copied()
+                        .filter(|&p| p != UNBOUND)
+                        .ok_or(WriteError::UnboundLabel(target.0))?;
+                    let off = t as i64 - item_pos[k] as i64;
+                    if i16::try_from(off).is_err() {
+                        wide[k] = true;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return Ok(Layout {
+                    item_pos,
+                    label_pos,
+                    wide,
+                    len: pos as u32,
+                });
+            }
+        }
+    }
+
+    fn emit_code(&self, lay: &Layout) -> Result<Vec<u8>, WriteError> {
+        let mut out: Vec<u8> = Vec::with_capacity(lay.len as usize);
+        for (k, item) in self.items.iter().enumerate() {
+            let Item::Insn(insn) = item else { continue };
+            check_insn(insn)?;
+            let pos = lay.item_pos[k];
+            let rel = |l: &Label| -> Result<i32, WriteError> {
+                Ok((lay.pos(*l)? as i64 - pos as i64) as i32)
+            };
+            match insn {
+                Insn::Op(op) => out.u1(op.code()),
+                Insn::Local {
+                    opcode,
+                    index,
+                    wide,
+                } => {
+                    if *wide || *index > 0xFF {
+                        out.u1(Opcode::Wide.code());
+                        out.u1(opcode.code());
+                        out.u2(*index);
+                    } else {
+                        out.u1(opcode.code());
+                        out.u1(*index as u8);
+                    }
+                }
+                Insn::Iinc { index, delta, wide } => {
+                    if *wide || *index > 0xFF || i8::try_from(*delta).is_err() {
+                        out.u1(Opcode::Wide.code());
+                        out.u1(Opcode::Iinc.code());
+                        out.u2(*index);
+                        out.u2(*delta as u16);
+                    } else {
+                        out.u1(Opcode::Iinc.code());
+                        out.u1(*index as u8);
+                        out.u1(*delta as i8 as u8);
+                    }
+                }
+                Insn::Bipush(v) => {
+                    out.u1(Opcode::Bipush.code());
+                    out.u1(*v as u8);
+                }
+                Insn::Sipush(v) => {
+                    out.u1(Opcode::Sipush.code());
+                    out.u2(*v as u16);
+                }
+                Insn::Ldc { index, wide } => {
+                    if *wide || *index > 0xFF {
+                        out.u1(Opcode::LdcW.code());
+                        out.u2(*index);
+                    } else {
+                        out.u1(Opcode::Ldc.code());
+                        out.u1(*index as u8);
+                    }
+                }
+                Insn::Constant { opcode, index } => {
+                    out.u1(opcode.code());
+                    out.u2(*index);
+                }
+                Insn::InvokeInterface { index, count } => {
+                    out.u1(Opcode::Invokeinterface.code());
+                    out.u2(*index);
+                    out.u1(*count);
+                    out.u1(0);
+                }
+                Insn::InvokeDynamic(index) => {
+                    out.u1(Opcode::Invokedynamic.code());
+                    out.u2(*index);
+                    out.u2(0);
+                }
+                Insn::MultiANewArray { index, dimensions } => {
+                    out.u1(Opcode::Multianewarray.code());
+                    out.u2(*index);
+                    out.u1(*dimensions);
+                }
+                Insn::NewArray(t) => {
+                    out.u1(Opcode::Newarray.code());
+                    out.u1(*t);
+                }
+                Insn::Branch { opcode, target } => {
+                    let off = rel(target)?;
+                    if opcode.format() == OperandFormat::Branch4 {
+                        out.u1(opcode.code());
+                        out.u4(off as u32);
+                    } else if !lay.wide[k] {
+                        out.u1(opcode.code());
+                        out.u2(off as i16 as u16);
+                    } else if *opcode == Opcode::Goto || *opcode == Opcode::Jsr {
+                        out.u1(if *opcode == Opcode::Goto {
+                            Opcode::GotoW.code()
+                        } else {
+                            Opcode::JsrW.code()
+                        });
+                        out.u4(off as u32);
+                    } else {
+                        let neg = opcode.negate().ok_or(WriteError::BadInstruction)?;
+                        out.u1(neg.code());
+                        out.u2(8);
+                        out.u1(Opcode::GotoW.code());
+                        out.u4((off - 3) as u32);
+                    }
+                }
+                Insn::TableSwitch {
+                    default,
+                    low,
+                    targets,
+                } => {
+                    out.u1(Opcode::Tableswitch.code());
+                    out.resize(out.len() + switch_pad(pos) as usize, 0);
+                    out.u4(rel(default)? as u32);
+                    out.u4(*low as u32);
+                    out.u4((*low as i64 + targets.len() as i64 - 1) as i32 as u32);
+                    for t in targets {
+                        out.u4(rel(t)? as u32);
+                    }
+                }
+                Insn::LookupSwitch { default, pairs } => {
+                    out.u1(Opcode::Lookupswitch.code());
+                    out.resize(out.len() + switch_pad(pos) as usize, 0);
+                    out.u4(rel(default)? as u32);
+                    let mut sorted = pairs.clone();
+                    sorted.sort_by_key(|p| p.0);
+                    if sorted.windows(2).any(|w| w[0].0 == w[1].0) {
+                        return Err(WriteError::BadInstruction);
+                    }
+                    out.u4(sorted.len() as u32);
+                    for (key, t) in &sorted {
+                        out.u4(*key as u32);
+                        out.u4(rel(t)? as u32);
+                    }
+                }
+            }
+        }
+        debug_assert_eq!(out.len() as u32, lay.len);
+        Ok(out)
+    }
+
+    fn stack_delta(insn: &Insn, pool: &ConstantPoolBuilder) -> Result<(u16, u16), WriteError> {
+        let bad = |i: u16| WriteError::BadConstant(i);
+        Ok(match insn {
+            Insn::Constant { opcode, index } => match opcode {
+                Opcode::Getstatic
+                | Opcode::Putstatic
+                | Opcode::Getfield
+                | Opcode::Putfield
+                | Opcode::Invokevirtual
+                | Opcode::Invokespecial
+                | Opcode::Invokestatic => {
+                    let (_, _, d) = pool.member_at(*index).ok_or(bad(*index))?;
+                    let (args, ret) = descriptor_slots(d).ok_or(bad(*index))?;
+                    let ret = ret as u16;
+                    match opcode {
+                        Opcode::Getstatic => (0, ret),
+                        Opcode::Putstatic => (ret, 0),
+                        Opcode::Getfield => (1, ret),
+                        Opcode::Putfield => (1 + ret, 0),
+                        Opcode::Invokestatic => (args, ret),
+                        _ => (args + 1, ret),
+                    }
+                }
+                op => {
+                    let (p, q) = op.fixed_stack_effect().ok_or(WriteError::BadInstruction)?;
+                    (p as u16, q as u16)
+                }
+            },
+            Insn::InvokeInterface { index, .. } | Insn::InvokeDynamic(index) => {
+                let (_, _, d) = pool.member_at(*index).ok_or(bad(*index))?;
+                let (args, ret) = descriptor_slots(d).ok_or(bad(*index))?;
+                let recv = u16::from(matches!(insn, Insn::InvokeInterface { .. }));
+                (args + recv, ret as u16)
+            }
+            Insn::MultiANewArray { dimensions, .. } => (*dimensions as u16, 1),
+            Insn::Ldc { .. } => (0, 1),
+            Insn::Bipush(_) | Insn::Sipush(_) => (0, 1),
+            Insn::Iinc { .. } => (0, 0),
+            Insn::NewArray(_) => (1, 1),
+            Insn::TableSwitch { .. } | Insn::LookupSwitch { .. } => (1, 0),
+            Insn::Op(op) | Insn::Local { opcode: op, .. } | Insn::Branch { opcode: op, .. } => {
+                let (p, q) = op.fixed_stack_effect().ok_or(WriteError::BadInstruction)?;
+                (p as u16, q as u16)
+            }
+        })
+    }
+
+    fn label_items(&self) -> Vec<usize> {
+        let mut v = vec![usize::MAX; self.next_label as usize];
+        for (k, item) in self.items.iter().enumerate() {
+            if let Item::Label(l) = item
+                && let Some(slot) = v.get_mut(l.0 as usize)
+            {
+                *slot = k;
+            }
+        }
+        v
+    }
+
+    fn compute_max_stack(&self, pool: &ConstantPoolBuilder) -> Result<u16, WriteError> {
+        let n = self.items.len();
+        let label_item = self.label_items();
+        let target = |l: &Label| -> Result<usize, WriteError> {
+            match label_item.get(l.0 as usize) {
+                Some(&k) if k != usize::MAX => Ok(k),
+                _ => Err(WriteError::UnboundLabel(l.0)),
+            }
+        };
+        let mut seen = vec![false; n];
+        let mut work: Vec<(usize, u32)> = vec![(0, 0)];
+        for h in &self.handlers {
+            work.push((target(&h.handler)?, 1));
+        }
+        let mut max = 0u32;
+        while let Some((mut k, mut d)) = work.pop() {
+            max = max.max(d);
+            while k < n && !seen[k] {
+                seen[k] = true;
+                let insn = match &self.items[k] {
+                    Item::Label(_) => {
+                        k += 1;
+                        continue;
+                    }
+                    Item::Insn(i) => i,
+                };
+                let (pop, push) = Self::stack_delta(insn, pool)?;
+                if d < pop as u32 {
+                    return Err(WriteError::StackUnderflow);
+                }
+                d = d - pop as u32 + push as u32;
+                max = max.max(d);
+                match insn {
+                    Insn::Branch { opcode, target: t } => {
+                        work.push((target(t)?, d));
+                        if matches!(opcode, Opcode::Jsr | Opcode::JsrW) {
+                            d -= 1;
+                        }
+                    }
+                    Insn::TableSwitch {
+                        default, targets, ..
+                    } => {
+                        work.push((target(default)?, d));
+                        for t in targets {
+                            work.push((target(t)?, d));
+                        }
+                    }
+                    Insn::LookupSwitch { default, pairs } => {
+                        work.push((target(default)?, d));
+                        for (_, t) in pairs {
+                            work.push((target(t)?, d));
+                        }
+                    }
+                    _ => {}
+                }
+                let op = match insn {
+                    Insn::Op(op)
+                    | Insn::Local { opcode: op, .. }
+                    | Insn::Branch { opcode: op, .. } => *op,
+                    Insn::TableSwitch { .. } => Opcode::Tableswitch,
+                    Insn::LookupSwitch { .. } => Opcode::Lookupswitch,
+                    _ => Opcode::Nop,
+                };
+                if op.is_unconditional() {
+                    break;
+                }
+                k += 1;
+            }
+        }
+        u16::try_from(max).map_err(|_| WriteError::TooMany("stack slots"))
+    }
+
+    fn compute_max_locals(
+        &self,
+        pool: &ConstantPoolBuilder,
+        ctx: &MethodContext,
+    ) -> Result<u16, WriteError> {
+        let (args, _) = descriptor_slots(&ctx.descriptor).ok_or(WriteError::BadDescriptor)?;
+        let mut max = args as u32 + u32::from(ctx.access_flags & access::STATIC == 0);
+        for item in &self.items {
+            let Item::Insn(insn) = item else { continue };
+            let top = match insn {
+                Insn::Local { opcode, index, .. } => {
+                    *index as u32 + opcode.local_slot_size() as u32
+                }
+                Insn::Iinc { index, .. } => *index as u32 + 1,
+                Insn::Op(op) => match op.implicit_local() {
+                    Some(i) => i as u32 + op.local_slot_size() as u32,
+                    None => 0,
+                },
+                _ => 0,
+            };
+            max = max.max(top);
+        }
+        for a in &self.attributes {
+            match a {
+                CodeAttr::LocalVariableTable(vars) => {
+                    for v in vars {
+                        let size = pool
+                            .utf8_at(v.descriptor)
+                            .and_then(descriptor_slots)
+                            .map_or(1, |s| s.1 as u32);
+                        max = max.max(v.index as u32 + size);
+                    }
+                }
+                CodeAttr::StackMapTable(frames) => {
+                    for f in frames {
+                        if let FrameSpec::Auto { locals, .. } | FrameSpec::Full { locals, .. } =
+                            &f.spec
+                        {
+                            let slots: u32 = locals
+                                .iter()
+                                .map(|t| 1 + u32::from(matches!(t, VType::Long | VType::Double)))
+                                .sum();
+                            max = max.max(slots);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        u16::try_from(max).map_err(|_| WriteError::TooMany("local slots"))
+    }
+
+    pub(crate) fn encode(
+        &self,
+        pool: &mut ConstantPoolBuilder,
+        ctx: &MethodContext,
+        out: &mut Vec<u8>,
+    ) -> Result<(), WriteError> {
+        let lay = self.layout()?;
+        let code = self.emit_code(&lay)?;
+        let max_stack = match self.max_stack {
+            Some(v) => v,
+            None => self.compute_max_stack(pool)?,
+        };
+        let max_locals = match self.max_locals {
+            Some(v) => v,
+            None => self.compute_max_locals(pool, ctx)?,
+        };
+        out.u2(max_stack);
+        out.u2(max_locals);
+        out.u4(code.len() as u32);
+        out.extend_from_slice(&code);
+        out.len_u2(self.handlers.len(), "exception handlers")?;
+        for h in &self.handlers {
+            out.u2(to_u16(lay.pos(h.start)?)?);
+            out.u2(to_u16(lay.pos(h.end)?)?);
+            out.u2(to_u16(lay.pos(h.handler)?)?);
+            out.u2(h.catch_type);
+        }
+        let widened: Vec<usize> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(k, item)| {
+                lay.wide[*k]
+                    && matches!(item, Item::Insn(Insn::Branch { opcode, .. }) if opcode.is_conditional_branch())
+            })
+            .map(|(k, _)| k)
+            .collect();
+        let mut first_stack_map = true;
+        out.len_u2(self.attributes.len(), "code attributes")?;
+        for a in &self.attributes {
+            let name = match a {
+                CodeAttr::LineNumberTable(_) => pool.utf8_static("LineNumberTable"),
+                CodeAttr::LocalVariableTable(_) => pool.utf8_static("LocalVariableTable"),
+                CodeAttr::LocalVariableTypeTable(_) => pool.utf8_static("LocalVariableTypeTable"),
+                CodeAttr::StackMapTable(_) => pool.utf8_static("StackMapTable"),
+                CodeAttr::RuntimeVisibleTypeAnnotations(_) => {
+                    pool.utf8_static("RuntimeVisibleTypeAnnotations")
+                }
+                CodeAttr::RuntimeInvisibleTypeAnnotations(_) => {
+                    pool.utf8_static("RuntimeInvisibleTypeAnnotations")
+                }
+                CodeAttr::Raw { name, .. } => *name,
+            };
+            out.u2(name);
+            let at = out.len();
+            out.u4(0);
+            let pos = |l: &Label| lay.pos(*l);
+            match a {
+                CodeAttr::LineNumberTable(lines) => {
+                    out.len_u2(lines.len(), "line numbers")?;
+                    for (l, line) in lines {
+                        out.u2(to_u16(lay.pos(*l)?)?);
+                        out.u2(*line);
+                    }
+                }
+                CodeAttr::LocalVariableTable(vars) | CodeAttr::LocalVariableTypeTable(vars) => {
+                    out.len_u2(vars.len(), "local variables")?;
+                    for v in vars {
+                        let s = lay.pos(v.start)?;
+                        let e = lay.pos(v.end)?;
+                        if e < s {
+                            return Err(WriteError::BadRange);
+                        }
+                        out.u2(to_u16(s)?);
+                        out.u2(to_u16(e - s)?);
+                        out.u2(v.name);
+                        out.u2(v.descriptor);
+                        out.u2(v.index);
+                    }
+                }
+                CodeAttr::StackMapTable(frames) => {
+                    let insert = if first_stack_map { &widened[..] } else { &[] };
+                    first_stack_map = false;
+                    self.encode_stack_map(frames, insert, &lay, pool, ctx, out)?;
+                }
+                CodeAttr::RuntimeVisibleTypeAnnotations(v)
+                | CodeAttr::RuntimeInvisibleTypeAnnotations(v) => {
+                    put_type_annotations(out, v, &pos)?;
+                }
+                CodeAttr::Raw { data, .. } => out.extend_from_slice(data),
+            }
+            let len = out.len() - at - 4;
+            out[at..at + 4].copy_from_slice(&(len as u32).to_be_bytes());
+        }
+        Ok(())
+    }
+
+    fn resolve(t: &VType, lay: &Layout) -> Result<RT, WriteError> {
+        Ok(match t {
+            VType::Top => RT::Top,
+            VType::Integer => RT::Integer,
+            VType::Float => RT::Float,
+            VType::Double => RT::Double,
+            VType::Long => RT::Long,
+            VType::Null => RT::Null,
+            VType::UninitializedThis => RT::UninitializedThis,
+            VType::Object(i) => RT::Object(*i),
+            VType::Uninitialized(l) => RT::Uninitialized(to_u16(lay.pos(*l)?)?),
+        })
+    }
+
+    fn resolve_all(v: &[VType], lay: &Layout) -> Result<Vec<RT>, WriteError> {
+        v.iter().map(|t| Self::resolve(t, lay)).collect()
+    }
+
+    fn encode_stack_map(
+        &self,
+        frames: &[Frame],
+        widened: &[usize],
+        lay: &Layout,
+        pool: &mut ConstantPoolBuilder,
+        ctx: &MethodContext,
+        out: &mut Vec<u8>,
+    ) -> Result<(), WriteError> {
+        let mut resolved: Vec<(u32, &FrameSpec)> = frames
+            .iter()
+            .map(|f| Ok((lay.pos(f.label)?, &f.spec)))
+            .collect::<Result<_, WriteError>>()?;
+        resolved.sort_by_key(|f| f.0);
+        let needs_state = !widened.is_empty()
+            || resolved
+                .iter()
+                .any(|f| matches!(f.1, FrameSpec::Auto { .. }));
+        if !needs_state {
+            out.len_u2(resolved.len(), "stack map frames")?;
+            let mut prev: i64 = -1;
+            for (pos, spec) in resolved {
+                let delta = pos as i64 - prev - 1;
+                if delta < 0 {
+                    return Err(WriteError::DuplicateFrame(pos));
+                }
+                prev = pos as i64;
+                let delta = to_u16(delta as u32)?;
+                match spec {
+                    FrameSpec::Same { extended } => put_same(out, delta, *extended),
+                    FrameSpec::SameLocals1 { stack, extended } => {
+                        put_same1(out, delta, &Self::resolve(stack, lay)?, *extended)
+                    }
+                    FrameSpec::Chop(k) => {
+                        if !(1..=3).contains(k) {
+                            return Err(WriteError::BadFrame);
+                        }
+                        out.u1(251 - k);
+                        out.u2(delta);
+                    }
+                    FrameSpec::Append(locals) => {
+                        if !(1..=3).contains(&locals.len()) {
+                            return Err(WriteError::BadFrame);
+                        }
+                        out.u1(251 + locals.len() as u8);
+                        out.u2(delta);
+                        for t in locals {
+                            put_vtype(out, &Self::resolve(t, lay)?);
+                        }
+                    }
+                    FrameSpec::Full { locals, stack } | FrameSpec::Auto { locals, stack } => {
+                        put_full(
+                            out,
+                            delta,
+                            &Self::resolve_all(locals, lay)?,
+                            &Self::resolve_all(stack, lay)?,
+                        )?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let initial = initial_locals(pool, ctx)?;
+        let mut states: Vec<(u32, bool, Vec<RT>, Vec<RT>)> = Vec::with_capacity(resolved.len());
+        let mut prev_locals = initial.clone();
+        for (pos, spec) in &resolved {
+            let (full, locals, stack) = match spec {
+                FrameSpec::Auto { locals, stack } => (
+                    false,
+                    Self::resolve_all(locals, lay)?,
+                    Self::resolve_all(stack, lay)?,
+                ),
+                FrameSpec::Full { locals, stack } => (
+                    true,
+                    Self::resolve_all(locals, lay)?,
+                    Self::resolve_all(stack, lay)?,
+                ),
+                FrameSpec::Same { .. } => (false, prev_locals.clone(), Vec::new()),
+                FrameSpec::SameLocals1 { stack, .. } => {
+                    (false, prev_locals.clone(), vec![Self::resolve(stack, lay)?])
+                }
+                FrameSpec::Chop(k) => {
+                    let k = *k as usize;
+                    if k > prev_locals.len() {
+                        return Err(WriteError::BadFrame);
+                    }
+                    (
+                        false,
+                        prev_locals[..prev_locals.len() - k].to_vec(),
+                        Vec::new(),
+                    )
+                }
+                FrameSpec::Append(extra) => {
+                    let mut l = prev_locals.clone();
+                    l.extend(Self::resolve_all(extra, lay)?);
+                    (false, l, Vec::new())
+                }
+            };
+            prev_locals = locals.clone();
+            states.push((*pos, full, locals, stack));
+        }
+        for &k in widened {
+            let at = lay.item_pos[k] + 8;
+            if states.iter().any(|s| s.0 == at) {
+                continue;
+            }
+            let (locals, stack) = self.state_after_branch(k, &states, &initial, lay, pool, ctx)?;
+            let i = states.partition_point(|s| s.0 < at);
+            states.insert(i, (at, false, locals, stack));
+        }
+        out.len_u2(states.len(), "stack map frames")?;
+        let mut prev: i64 = -1;
+        let mut prev_locals: &[RT] = &initial;
+        for (pos, full, locals, stack) in &states {
+            let delta = *pos as i64 - prev - 1;
+            if delta < 0 {
+                return Err(WriteError::DuplicateFrame(*pos));
+            }
+            prev = *pos as i64;
+            let delta = to_u16(delta as u32)?;
+            if *full {
+                put_full(out, delta, locals, stack)?;
+            } else {
+                put_compact(out, delta, prev_locals, locals, stack)?;
+            }
+            prev_locals = locals;
+        }
+        Ok(())
+    }
+
+    fn state_after_branch(
+        &self,
+        k: usize,
+        states: &[(u32, bool, Vec<RT>, Vec<RT>)],
+        initial: &[RT],
+        lay: &Layout,
+        pool: &mut ConstantPoolBuilder,
+        ctx: &MethodContext,
+    ) -> Result<(Vec<RT>, Vec<RT>), WriteError> {
+        let branch_pos = lay.item_pos[k];
+        let start = states.iter().rev().find(|s| s.0 <= branch_pos);
+        let (start_pos, locals, stack) = match start {
+            Some(s) => (s.0, &s.2[..], &s.3[..]),
+            None => (0, initial, &[][..]),
+        };
+        let mut sim = Sim {
+            locals: to_slots(locals),
+            stack: to_slots(stack),
+        };
+        let first = lay.item_pos.partition_point(|&p| p < start_pos);
+        for j in first..k {
+            if let Item::Insn(insn) = &self.items[j] {
+                if lay.item_pos[j] < start_pos {
+                    continue;
+                }
+                self.simulate(&mut sim, insn, lay.item_pos[j], lay, pool, ctx)?;
+            }
+        }
+        let Item::Insn(Insn::Branch { opcode, .. }) = &self.items[k] else {
+            return Err(WriteError::CannotInsertFrame(branch_pos));
+        };
+        let (pop, _) = opcode
+            .fixed_stack_effect()
+            .ok_or(WriteError::CannotInsertFrame(branch_pos))?;
+        sim.pop(pop as usize, branch_pos)?;
+        let mut locals = from_slots(&sim.locals);
+        while locals.last() == Some(&RT::Top) {
+            locals.pop();
+        }
+        Ok((locals, from_slots(&sim.stack)))
+    }
+
+    fn new_class_at(&self, pos: u16, lay: &Layout) -> Option<u16> {
+        let k = lay.item_pos.partition_point(|&p| p < pos as u32);
+        self.items[k..]
+            .iter()
+            .zip(&lay.item_pos[k..])
+            .take_while(|(_, p)| **p == pos as u32)
+            .find_map(|(item, _)| match item {
+                Item::Insn(Insn::Constant {
+                    opcode: Opcode::New,
+                    index,
+                }) => Some(*index),
+                _ => None,
+            })
+    }
+
+    fn simulate(
+        &self,
+        sim: &mut Sim,
+        insn: &Insn,
+        pos: u32,
+        lay: &Layout,
+        pool: &mut ConstantPoolBuilder,
+        ctx: &MethodContext,
+    ) -> Result<(), WriteError> {
+        let fail = WriteError::CannotInsertFrame(pos);
+        match insn {
+            Insn::Op(op) | Insn::Local { opcode: op, .. } => {
+                let local = match insn {
+                    Insn::Local { index, .. } => Some(*index),
+                    _ => op.implicit_local(),
+                };
+                let c = op.code();
+                if let Some(index) = local {
+                    let i = index as usize;
+                    if (0x15..=0x19).contains(&c) || (0x1a..=0x2d).contains(&c) {
+                        let t = *sim.locals.get(i).ok_or(fail)?;
+                        sim.push(t);
+                        return Ok(());
+                    }
+                    if *op == Opcode::Ret {
+                        return Err(fail);
+                    }
+                    let n = op.local_slot_size() as usize;
+                    let v = sim.pop(n, pos)?;
+                    if sim.locals.len() < i + n {
+                        sim.locals.resize(i + n, RT::Top);
+                    }
+                    if i > 0 && sim.locals[i - 1].is_category2() {
+                        sim.locals[i - 1] = RT::Top;
+                    }
+                    if sim.locals[i + n - 1].is_category2() && i + n < sim.locals.len() {
+                        sim.locals[i + n] = RT::Top;
+                    }
+                    sim.locals[i..i + n].copy_from_slice(&v);
+                    return Ok(());
+                }
+                match op {
+                    Opcode::Aaload => {
+                        sim.pop(1, pos)?;
+                        let a = sim.pop(1, pos)?[0];
+                        let t = match a {
+                            RT::Object(i) => {
+                                let name = pool.class_name_at(i).ok_or(fail)?.to_vec();
+                                if name.first() != Some(&b'[') {
+                                    return Err(fail);
+                                }
+                                let elem = std::str::from_utf8(&name[1..])
+                                    .map_err(|_| fail)?
+                                    .to_string();
+                                field_vtype(pool, &elem).ok_or(fail)?
+                            }
+                            RT::Null => RT::Null,
+                            _ => return Err(fail),
+                        };
+                        sim.push(t);
+                    }
+                    Opcode::Dup => sim.dup(1, 0, pos)?,
+                    Opcode::DupX1 => sim.dup(1, 1, pos)?,
+                    Opcode::DupX2 => sim.dup(1, 2, pos)?,
+                    Opcode::Dup2 => sim.dup(2, 0, pos)?,
+                    Opcode::Dup2X1 => sim.dup(2, 1, pos)?,
+                    Opcode::Dup2X2 => sim.dup(2, 2, pos)?,
+                    Opcode::Swap => {
+                        let v = sim.pop(2, pos)?;
+                        sim.stack.push(v[1]);
+                        sim.stack.push(v[0]);
+                    }
+                    Opcode::AconstNull => sim.push(RT::Null),
+                    Opcode::Arraylength => {
+                        sim.pop(1, pos)?;
+                        sim.push(RT::Integer);
+                    }
+                    Opcode::Jsr | Opcode::JsrW => return Err(fail),
+                    _ => {
+                        if op.is_unconditional() {
+                            return Err(fail);
+                        }
+                        let (p, _) = op.fixed_stack_effect().ok_or(fail)?;
+                        sim.pop(p as usize, pos)?;
+                        if let Some(t) = result_type(*op) {
+                            sim.push(t);
+                        }
+                    }
+                }
+            }
+            Insn::Iinc { .. } => {}
+            Insn::Bipush(_) | Insn::Sipush(_) => sim.push(RT::Integer),
+            Insn::Ldc { index, .. }
+            | Insn::Constant {
+                opcode: Opcode::LdcW | Opcode::Ldc2W,
+                index,
+            } => {
+                let t = match pool.get(*index).ok_or(fail)?.clone() {
+                    PoolEntry::Integer(_) => RT::Integer,
+                    PoolEntry::Float(_) => RT::Float,
+                    PoolEntry::Long(_) => RT::Long,
+                    PoolEntry::Double(_) => RT::Double,
+                    PoolEntry::String(_) => RT::Object(pool.class("java/lang/String")),
+                    PoolEntry::Class(_) => RT::Object(pool.class("java/lang/Class")),
+                    PoolEntry::MethodType(_) => {
+                        RT::Object(pool.class("java/lang/invoke/MethodType"))
+                    }
+                    PoolEntry::MethodHandle(..) => {
+                        RT::Object(pool.class("java/lang/invoke/MethodHandle"))
+                    }
+                    PoolEntry::Dynamic(..) => {
+                        let d = pool.member_at(*index).ok_or(fail)?.2.to_vec();
+                        let d = String::from_utf8(d).map_err(|_| fail)?;
+                        field_vtype(pool, &d).ok_or(fail)?
+                    }
+                    _ => return Err(fail),
+                };
+                sim.push(t);
+            }
+            Insn::Constant { opcode, index } => match opcode {
+                Opcode::Getstatic | Opcode::Putstatic | Opcode::Getfield | Opcode::Putfield => {
+                    let d = pool.member_at(*index).ok_or(fail)?.2.to_vec();
+                    let d = String::from_utf8(d).map_err(|_| fail)?;
+                    let t = field_vtype(pool, &d).ok_or(fail)?;
+                    let size = 1 + usize::from(t.is_category2());
+                    match opcode {
+                        Opcode::Getstatic => sim.push(t),
+                        Opcode::Putstatic => {
+                            sim.pop(size, pos)?;
+                        }
+                        Opcode::Getfield => {
+                            sim.pop(1, pos)?;
+                            sim.push(t);
+                        }
+                        _ => {
+                            sim.pop(size + 1, pos)?;
+                        }
+                    }
+                }
+                Opcode::Invokevirtual | Opcode::Invokespecial | Opcode::Invokestatic => {
+                    let (_, name, d) = pool.member_at(*index).ok_or(fail)?;
+                    let is_init = name == &b"<init>"[..];
+                    let d = String::from_utf8(d.to_vec()).map_err(|_| fail)?;
+                    self.invoke(
+                        sim,
+                        pool,
+                        &d,
+                        *opcode != Opcode::Invokestatic,
+                        is_init,
+                        pos,
+                        lay,
+                        ctx,
+                    )?;
+                }
+                Opcode::New => sim.push(RT::Uninitialized(to_u16(pos)?)),
+                Opcode::Anewarray => {
+                    sim.pop(1, pos)?;
+                    let name = pool.class_name_at(*index).ok_or(fail)?.to_vec();
+                    let mut arr = vec![b'['];
+                    if name.first() == Some(&b'[') {
+                        arr.extend_from_slice(&name);
+                    } else {
+                        arr.push(b'L');
+                        arr.extend_from_slice(&name);
+                        arr.push(b';');
+                    }
+                    sim.push(RT::Object(pool.class_bytes(&arr)));
+                }
+                Opcode::Checkcast => {
+                    sim.pop(1, pos)?;
+                    sim.push(RT::Object(*index));
+                }
+                Opcode::Instanceof => {
+                    sim.pop(1, pos)?;
+                    sim.push(RT::Integer);
+                }
+                _ => return Err(fail),
+            },
+            Insn::InvokeInterface { index, .. } | Insn::InvokeDynamic(index) => {
+                let d = pool.member_at(*index).ok_or(fail)?.2.to_vec();
+                let d = String::from_utf8(d).map_err(|_| fail)?;
+                let recv = matches!(insn, Insn::InvokeInterface { .. });
+                self.invoke(sim, pool, &d, recv, false, pos, lay, ctx)?;
+            }
+            Insn::MultiANewArray { index, dimensions } => {
+                sim.pop(*dimensions as usize, pos)?;
+                sim.push(RT::Object(*index));
+            }
+            Insn::NewArray(t) => {
+                sim.pop(1, pos)?;
+                let name = match t {
+                    4 => "[Z",
+                    5 => "[C",
+                    6 => "[F",
+                    7 => "[D",
+                    8 => "[B",
+                    9 => "[S",
+                    10 => "[I",
+                    11 => "[J",
+                    _ => return Err(fail),
+                };
+                sim.push(RT::Object(pool.class(name)));
+            }
+            Insn::Branch { opcode, .. } => {
+                if opcode.is_unconditional() || matches!(opcode, Opcode::Jsr | Opcode::JsrW) {
+                    return Err(fail);
+                }
+                let (p, _) = opcode.fixed_stack_effect().ok_or(fail)?;
+                sim.pop(p as usize, pos)?;
+            }
+            Insn::TableSwitch { .. } | Insn::LookupSwitch { .. } => return Err(fail),
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn invoke(
+        &self,
+        sim: &mut Sim,
+        pool: &mut ConstantPoolBuilder,
+        desc: &str,
+        receiver: bool,
+        is_init: bool,
+        pos: u32,
+        lay: &Layout,
+        ctx: &MethodContext,
+    ) -> Result<(), WriteError> {
+        let fail = WriteError::CannotInsertFrame(pos);
+        let m = MethodDescriptor::parse(desc).map_err(|_| fail)?;
+        sim.pop(m.parameter_slots() as usize, pos)?;
+        if receiver {
+            let r = sim.pop(1, pos)?[0];
+            if is_init {
+                let init = match r {
+                    RT::UninitializedThis => RT::Object(ctx.this_class),
+                    RT::Uninitialized(p) => RT::Object(self.new_class_at(p, lay).ok_or(fail)?),
+                    _ => r,
+                };
+                for t in sim.locals.iter_mut().chain(sim.stack.iter_mut()) {
+                    if *t == r {
+                        *t = init;
+                    }
+                }
+            }
+        }
+        if let Some(rt) = m.return_type {
+            let t = field_type_vtype(pool, &rt);
+            sim.push(t);
+        }
+        Ok(())
+    }
+}
+
+struct Sim {
+    locals: Vec<RT>,
+    stack: Vec<RT>,
+}
+
+impl Sim {
+    fn push(&mut self, t: RT) {
+        self.stack.push(t);
+        if t.is_category2() {
+            self.stack.push(RT::Top);
+        }
+    }
+
+    fn pop(&mut self, n: usize, pos: u32) -> Result<Vec<RT>, WriteError> {
+        if self.stack.len() < n {
+            return Err(WriteError::CannotInsertFrame(pos));
+        }
+        Ok(self.stack.split_off(self.stack.len() - n))
+    }
+
+    fn dup(&mut self, m: usize, x: usize, pos: u32) -> Result<(), WriteError> {
+        let len = self.stack.len();
+        if len < m + x {
+            return Err(WriteError::CannotInsertFrame(pos));
+        }
+        let copy: Vec<RT> = self.stack[len - m..].to_vec();
+        let at = len - m - x;
+        self.stack.splice(at..at, copy);
+        Ok(())
+    }
+}
+
+fn to_slots(entries: &[RT]) -> Vec<RT> {
+    let mut v = Vec::with_capacity(entries.len() + 2);
+    for t in entries {
+        v.push(*t);
+        if t.is_category2() {
+            v.push(RT::Top);
+        }
+    }
+    v
+}
+
+fn from_slots(slots: &[RT]) -> Vec<RT> {
+    let mut v = Vec::with_capacity(slots.len());
+    let mut i = 0;
+    while i < slots.len() {
+        v.push(slots[i]);
+        i += if slots[i].is_category2() { 2 } else { 1 };
+    }
+    v
+}
+
+fn result_type(op: Opcode) -> Option<RT> {
+    let c = op.code();
+    let by4 = |b: u8| match (c - b) % 4 {
+        0 => RT::Integer,
+        1 => RT::Long,
+        2 => RT::Float,
+        _ => RT::Double,
+    };
+    Some(match c {
+        0x02..=0x08 => RT::Integer,
+        0x09 | 0x0a => RT::Long,
+        0x0b..=0x0d => RT::Float,
+        0x0e | 0x0f => RT::Double,
+        0x2e | 0x33..=0x35 => RT::Integer,
+        0x2f => RT::Long,
+        0x30 => RT::Float,
+        0x31 => RT::Double,
+        0x60..=0x77 => by4(0x60),
+        0x78..=0x83 => {
+            if (c - 0x78) % 2 == 0 {
+                RT::Integer
+            } else {
+                RT::Long
+            }
+        }
+        0x85 | 0x8c | 0x8f => RT::Long,
+        0x86 | 0x89 | 0x90 => RT::Float,
+        0x87 | 0x8a | 0x8d => RT::Double,
+        0x88 | 0x8b | 0x8e | 0x91..=0x98 => RT::Integer,
+        _ => return None,
+    })
+}
+
+fn field_type_vtype(pool: &mut ConstantPoolBuilder, t: &FieldType<'_>) -> RT {
+    if t.dimensions > 0 {
+        return RT::Object(pool.class(&t.to_string()));
+    }
+    match t.element {
+        ElementType::Base(BaseType::Long) => RT::Long,
+        ElementType::Base(BaseType::Double) => RT::Double,
+        ElementType::Base(BaseType::Float) => RT::Float,
+        ElementType::Base(_) => RT::Integer,
+        ElementType::Object(n) => RT::Object(pool.class(n)),
+    }
+}
+
+fn field_vtype(pool: &mut ConstantPoolBuilder, desc: &str) -> Option<RT> {
+    let t = FieldType::parse(desc).ok()?;
+    Some(field_type_vtype(pool, &t))
+}
+
+pub(crate) fn initial_locals(
+    pool: &mut ConstantPoolBuilder,
+    ctx: &MethodContext,
+) -> Result<Vec<RT>, WriteError> {
+    let desc = JavaStr::from_bytes(&ctx.descriptor)
+        .to_str()
+        .ok_or(WriteError::BadDescriptor)?
+        .into_owned();
+    let m = MethodDescriptor::parse(&desc).map_err(|_| WriteError::BadDescriptor)?;
+    let mut v = Vec::with_capacity(m.parameters.len() + 1);
+    if ctx.access_flags & access::STATIC == 0 {
+        let is_object = pool.class_name_at(ctx.this_class) == Some(b"java/lang/Object");
+        if ctx.name == b"<init>" && !is_object {
+            v.push(RT::UninitializedThis);
+        } else {
+            v.push(RT::Object(ctx.this_class));
+        }
+    }
+    for p in &m.parameters {
+        v.push(field_type_vtype(pool, p));
+    }
+    Ok(v)
+}
+
+fn put_vtype(out: &mut Vec<u8>, t: &RT) {
+    match t {
+        RT::Top => out.u1(0),
+        RT::Integer => out.u1(1),
+        RT::Float => out.u1(2),
+        RT::Double => out.u1(3),
+        RT::Long => out.u1(4),
+        RT::Null => out.u1(5),
+        RT::UninitializedThis => out.u1(6),
+        RT::Object(i) => {
+            out.u1(7);
+            out.u2(*i);
+        }
+        RT::Uninitialized(o) => {
+            out.u1(8);
+            out.u2(*o);
+        }
+    }
+}
+
+fn put_same(out: &mut Vec<u8>, delta: u16, extended: bool) {
+    if extended || delta > 63 {
+        out.u1(251);
+        out.u2(delta);
+    } else {
+        out.u1(delta as u8);
+    }
+}
+
+fn put_same1(out: &mut Vec<u8>, delta: u16, stack: &RT, extended: bool) {
+    if extended || delta > 63 {
+        out.u1(247);
+        out.u2(delta);
+    } else {
+        out.u1(64 + delta as u8);
+    }
+    put_vtype(out, stack);
+}
+
+fn put_full(out: &mut Vec<u8>, delta: u16, locals: &[RT], stack: &[RT]) -> Result<(), WriteError> {
+    out.u1(255);
+    out.u2(delta);
+    out.len_u2(locals.len(), "frame locals")?;
+    for t in locals {
+        put_vtype(out, t);
+    }
+    out.len_u2(stack.len(), "frame stack")?;
+    for t in stack {
+        put_vtype(out, t);
+    }
+    Ok(())
+}
+
+const MAX_LOCAL_LENGTH_DIFF: i64 = 4;
+
+fn compare_locals(prev: &[RT], next: &[RT]) -> Option<i64> {
+    let diff = prev.len() as i64 - next.len() as i64;
+    if !(-MAX_LOCAL_LENGTH_DIFF..=MAX_LOCAL_LENGTH_DIFF).contains(&diff) {
+        return None;
+    }
+    let n = prev.len().min(next.len());
+    if prev[..n] != next[..n] {
+        return None;
+    }
+    Some(diff)
+}
+
+fn put_compact(
+    out: &mut Vec<u8>,
+    delta: u16,
+    prev: &[RT],
+    locals: &[RT],
+    stack: &[RT],
+) -> Result<(), WriteError> {
+    if stack.len() == 1 {
+        if locals.len() == prev.len() && compare_locals(prev, locals) == Some(0) {
+            put_same1(out, delta, &stack[0], false);
+            return Ok(());
+        }
+    } else if stack.is_empty() {
+        match compare_locals(prev, locals) {
+            Some(0) => {
+                put_same(out, delta, false);
+                return Ok(());
+            }
+            Some(d) if -MAX_LOCAL_LENGTH_DIFF < d && d < 0 => {
+                out.u1((251 - d) as u8);
+                out.u2(delta);
+                for t in &locals[prev.len()..] {
+                    put_vtype(out, t);
+                }
+                return Ok(());
+            }
+            Some(d) if 0 < d && d < MAX_LOCAL_LENGTH_DIFF => {
+                out.u1((251 - d) as u8);
+                out.u2(delta);
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    put_full(out, delta, locals, stack)
+}
