@@ -576,6 +576,7 @@ fn read_class_inner(
         let mut msig = None;
         let mut exceptions = Vec::new();
         let mut parameters = Vec::new();
+        let mut has_method_parameters = false;
         for raw in m.attributes.iter() {
             let attribute = raw.decode(cp).map_err(fmt_err)?;
             member_flags(cp, &attribute, &mut extra)?;
@@ -588,7 +589,11 @@ fn read_class_inner(
                     }
                 }
                 Attribute::MethodParameters(table) => {
+                    has_method_parameters = true;
                     for p in table.iter() {
+                        if p.access_flags & (Flags::MANDATED.0 | Flags::SYNTHETIC.0) as u16 != 0 {
+                            continue;
+                        }
                         let pname = if p.name == 0 {
                             None
                         } else {
@@ -675,6 +680,7 @@ fn read_class_inner(
                 )
             }
         };
+        let param_count = params.len();
         methods.push(MethodInfo {
             name: mname,
             descriptor: mdesc,
@@ -683,7 +689,18 @@ fn read_class_inner(
             params,
             ret,
             throws,
-            parameters: parameters.into_boxed_slice(),
+            parameters: if has_method_parameters {
+                parameters.resize(
+                    param_count,
+                    ParameterInfo {
+                        name: None,
+                        flags: Flags::default(),
+                    },
+                );
+                parameters.into_boxed_slice()
+            } else {
+                Box::new([])
+            },
             generic_signature: msig.is_some(),
             signature_throws,
         });

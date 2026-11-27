@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use merapi_jimage::Platform;
@@ -74,14 +75,57 @@ struct ClassEntry {
     name: Symbol,
     module: ModuleId,
     package: PackageId,
-    source: OnceLock<ClassSource>,
-    info: OnceLock<Result<ClassInfo>>,
+    located: OnceLock<ClassSource>,
+    located_info: OnceLock<Result<ClassInfo>>,
+    defined: OnceLock<ClassSource>,
+    defined_info: OnceLock<Result<ClassInfo>>,
+}
+
+impl ClassEntry {
+    fn new(name: Symbol, module: ModuleId, package: PackageId) -> ClassEntry {
+        ClassEntry {
+            name,
+            module,
+            package,
+            located: OnceLock::new(),
+            located_info: OnceLock::new(),
+            defined: OnceLock::new(),
+            defined_info: OnceLock::new(),
+        }
+    }
+
+    fn info_cell(&self) -> &OnceLock<Result<ClassInfo>> {
+        if self.defined.get().is_some() {
+            &self.defined_info
+        } else {
+            &self.located_info
+        }
+    }
+}
+
+static NEXT_MODEL_ID: AtomicU64 = AtomicU64::new(0);
+
+struct CompletionGuard {
+    key: (u64, ClassId),
+}
+
+impl Drop for CompletionGuard {
+    fn drop(&mut self) {
+        let _ = COMPLETING.try_with(|c| {
+            let mut c = c.borrow_mut();
+            if let Some(pos) = c.iter().rposition(|k| *k == self.key) {
+                c.remove(pos);
+            }
+        });
+    }
 }
 
 pub struct Model {
+    id: u64,
     platform: Option<Platform>,
     modular: bool,
     class_path: Vec<Entry>,
+    bad_class_path: Vec<(PathBuf, Error)>,
     modules: OnceLock<ModuleTable>,
     packages: AppendVec<PackageEntry>,
     package_ids: RwLock<FxHashMap<(ModuleId, Symbol), PackageId>>,
@@ -90,11 +134,12 @@ pub struct Model {
     platform_packages: OnceLock<Box<[Symbol]>>,
     classes: AppendVec<ClassEntry>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
+    class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     object: OnceLock<ClassId>,
 }
 
 thread_local! {
-    static COMPLETING: RefCell<Vec<(usize, ClassId)>> = const { RefCell::new(Vec::new()) };
+    static COMPLETING: RefCell<Vec<(u64, ClassId)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn split_package(internal: &str) -> &str {
@@ -108,16 +153,21 @@ fn read_by_default(name: &str) -> bool {
 impl Model {
     pub fn new(options: ModelOptions) -> Result<Model> {
         let mut class_path = Vec::new();
+        let mut bad_class_path = Vec::new();
         for path in &options.class_path {
-            if let Some(entry) = Entry::open(path)? {
-                class_path.push(entry);
+            match Entry::open(path) {
+                Ok(Some(entry)) => class_path.push(entry),
+                Ok(None) => {}
+                Err(e) => bad_class_path.push((path.clone(), e)),
             }
         }
         let modular = options.platform.as_ref().is_some_and(Platform::is_modular);
         Ok(Model {
+            id: NEXT_MODEL_ID.fetch_add(1, Ordering::Relaxed),
             platform: options.platform,
             modular,
             class_path,
+            bad_class_path,
             modules: OnceLock::new(),
             packages: AppendVec::new(),
             package_ids: RwLock::new(FxHashMap::default()),
@@ -126,8 +176,13 @@ impl Model {
             platform_packages: OnceLock::new(),
             classes: AppendVec::new(),
             class_ids: RwLock::new(FxHashMap::default()),
+            class_refs: RwLock::new(FxHashMap::default()),
             object: OnceLock::new(),
         })
+    }
+
+    pub fn bad_class_path(&self) -> &[(PathBuf, Error)] {
+        &self.bad_class_path
     }
 
     pub fn platform(&self) -> Option<&Platform> {
@@ -403,31 +458,24 @@ impl Model {
     }
 
     pub(crate) fn enter_class_sym(&self, from: ModuleId, name: Symbol) -> ClassId {
-        if let Some(&id) = self.class_ids.read().get(&(from, name)) {
+        if let Some(&id) = self.class_refs.read().get(&(from, name)) {
             return id;
         }
         let package = self.lookup_package_sym(from, Symbol::intern(split_package(name.as_str())));
         let module = self.package_module(package);
-        let mut ids = self.class_ids.write();
-        if let Some(&id) = ids.get(&(from, name)) {
+        let id = self.canonical_class(module, name, package);
+        *self.class_refs.write().entry((from, name)).or_insert(id)
+    }
+
+    fn canonical_class(&self, module: ModuleId, name: Symbol, package: PackageId) -> ClassId {
+        if let Some(&id) = self.class_ids.read().get(&(module, name)) {
             return id;
         }
-        let id = match ids.get(&(module, name)) {
-            Some(&id) => id,
-            None => {
-                let id = ClassId(self.classes.push(ClassEntry {
-                    name,
-                    module,
-                    package,
-                    source: OnceLock::new(),
-                    info: OnceLock::new(),
-                }));
-                ids.insert((module, name), id);
-                id
-            }
-        };
-        ids.insert((from, name), id);
-        id
+        *self
+            .class_ids
+            .write()
+            .entry((module, name))
+            .or_insert_with(|| ClassId(self.classes.push(ClassEntry::new(name, module, package))))
     }
 
     pub fn define_class(
@@ -438,29 +486,30 @@ impl Model {
     ) -> Result<ClassId> {
         let name = Symbol::intern(internal_name);
         let package = self.package_sym(module, Symbol::intern(split_package(internal_name)));
-        let id = {
-            let mut ids = self.class_ids.write();
-            match ids.get(&(module, name)) {
-                Some(&id) => id,
-                None => {
-                    let id = ClassId(self.classes.push(ClassEntry {
-                        name,
-                        module,
-                        package,
-                        source: OnceLock::new(),
-                        info: OnceLock::new(),
-                    }));
-                    ids.insert((module, name), id);
-                    id
-                }
-            }
-        };
-        self.class_entry(id).source.set(source).map_err(|_| {
+        let mut ids = self.class_ids.write();
+        let id = *ids
+            .entry((module, name))
+            .or_insert_with(|| ClassId(self.classes.push(ClassEntry::new(name, module, package))));
+        let entry = self.class_entry(id);
+        let already = || {
             Error::new(
                 ErrorKind::AlreadyDefined,
                 format!("class {internal_name} is already defined"),
             )
-        })?;
+        };
+        if entry.module != module || entry.name != name {
+            return Err(already());
+        }
+        if entry.defined.get().is_some()
+            || entry
+                .located
+                .get()
+                .is_some_and(|s| !matches!(s, ClassSource::Missing))
+        {
+            return Err(already());
+        }
+        entry.defined.set(source).map_err(|_| already())?;
+        drop(ids);
         Ok(id)
     }
 
@@ -497,7 +546,10 @@ impl Model {
 
     pub fn source(&self, class: ClassId) -> &ClassSource {
         let entry = self.class_entry(class);
-        entry.source.get_or_init(|| self.locate(entry))
+        match entry.defined.get() {
+            Some(source) => source,
+            None => entry.located.get_or_init(|| self.locate(entry)),
+        }
     }
 
     pub fn exists(&self, class: ClassId) -> bool {
@@ -544,10 +596,11 @@ impl Model {
 
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
-        if let Some(done) = entry.info.get() {
+        let cell = entry.info_cell();
+        if let Some(done) = cell.get() {
             return done.as_ref().map_err(Clone::clone);
         }
-        let key = (self as *const Model as usize, class);
+        let key = (self.id, class);
         let reentrant = COMPLETING.with(|c| c.borrow().contains(&key));
         if reentrant {
             return Err(Error::new(
@@ -556,13 +609,9 @@ impl Model {
             ));
         }
         COMPLETING.with(|c| c.borrow_mut().push(key));
-        let result = entry.info.get_or_init(|| self.do_complete(class, entry));
-        COMPLETING.with(|c| {
-            let mut c = c.borrow_mut();
-            if let Some(pos) = c.iter().rposition(|k| *k == key) {
-                c.remove(pos);
-            }
-        });
+        let guard = CompletionGuard { key };
+        let result = cell.get_or_init(|| self.do_complete(class, entry));
+        drop(guard);
         result.as_ref().map_err(Clone::clone)
     }
 
@@ -596,7 +645,7 @@ impl Model {
     }
 
     pub fn is_completed(&self, class: ClassId) -> bool {
-        self.class_entry(class).info.get().is_some()
+        self.class_entry(class).info_cell().get().is_some()
     }
 
     pub fn object_class(&self) -> ClassId {

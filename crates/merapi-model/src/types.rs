@@ -166,6 +166,10 @@ impl Type {
     }
 
     pub fn erasure(&self, cx: &dyn TypeContext) -> Type {
+        self.erasure_with(cx, &mut Vec::new())
+    }
+
+    fn erasure_with(&self, cx: &dyn TypeContext, visiting: &mut Vec<TypeVarId>) -> Type {
         match self {
             Type::Class(c) => {
                 if c.args.is_empty() && c.outer.is_none() {
@@ -176,14 +180,24 @@ impl Type {
             }
             Type::Array(component) => match **component {
                 Type::Primitive(_) => self.clone(),
-                _ => Type::array(component.erasure(cx)),
+                _ => Type::array(component.erasure_with(cx, visiting)),
             },
-            Type::TypeVar(var) => match cx.type_var(*var).and_then(|v| v.bounds().next()) {
-                Some(bound) => bound.erasure(cx),
-                None => Type::class(cx.object_class()),
-            },
+            Type::TypeVar(var) => {
+                if visiting.contains(var) {
+                    return Type::class(cx.object_class());
+                }
+                match cx.type_var(*var).and_then(|v| v.bounds().next()) {
+                    Some(bound) => {
+                        visiting.push(*var);
+                        let erased = bound.erasure_with(cx, visiting);
+                        visiting.pop();
+                        erased
+                    }
+                    None => Type::class(cx.object_class()),
+                }
+            }
             Type::Wildcard(w) => match &**w {
-                Wildcard::Extends(bound) => bound.erasure(cx),
+                Wildcard::Extends(bound) => bound.erasure_with(cx, visiting),
                 Wildcard::Unbounded | Wildcard::Super(_) => Type::class(cx.object_class()),
             },
             Type::Primitive(_) | Type::Null | Type::Void | Type::Error => self.clone(),
@@ -386,4 +400,46 @@ pub fn display_list(types: &[Type], cx: &dyn TypeContext) -> String {
         t.write_display(cx, &mut out);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use merapi_span::Symbol;
+
+    use super::{Type, TypeContext, TypeVarInfo, TypeVarOwner};
+    use crate::ids::{ClassId, TypeVarId};
+
+    struct Cyclic(Vec<TypeVarInfo>);
+
+    impl TypeContext for Cyclic {
+        fn class_name(&self, _: ClassId) -> Symbol {
+            Symbol::intern("java/lang/Object")
+        }
+
+        fn type_var(&self, var: TypeVarId) -> Option<&TypeVarInfo> {
+            self.0.get(var.index as usize)
+        }
+
+        fn object_class(&self) -> ClassId {
+            ClassId(0)
+        }
+    }
+
+    #[test]
+    fn cyclic_bounds_erase_to_object() {
+        let class = ClassId(1);
+        let var = |index| TypeVarId { class, index };
+        let info = |name: &str, bound: u32| TypeVarInfo {
+            name: Symbol::intern(name),
+            owner: TypeVarOwner::Class(class),
+            class_bound: Some(Type::TypeVar(var(bound))),
+            interface_bounds: Box::new([]),
+        };
+        let cx = Cyclic(vec![info("T", 1), info("U", 0)]);
+        assert_eq!(Type::TypeVar(var(0)).erasure(&cx), Type::class(ClassId(0)));
+        assert_eq!(
+            Type::array(Type::TypeVar(var(1))).descriptor(&cx),
+            "[Ljava/lang/Object;"
+        );
+    }
 }

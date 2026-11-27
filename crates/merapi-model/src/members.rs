@@ -70,6 +70,9 @@ impl Model {
                 (FieldLookup::Found(a), FieldLookup::Found(b)) if a.class != b.class => {
                     FieldLookup::Ambiguous(a, b)
                 }
+                (FieldLookup::Found(a), FieldLookup::Ambiguous(b, c)) => {
+                    FieldLookup::Ambiguous(a, if b.class != a.class { b } else { c })
+                }
                 (FieldLookup::NotFound, other) => other,
                 (current, _) => current,
             };
@@ -168,13 +171,8 @@ impl Model {
     pub fn class_signature(&self, info: &ClassInfo) -> String {
         let mut out = String::new();
         write_type_parameters(&info.type_params, self, &mut out);
-        match &info.superclass {
-            Some(sup) => sup.write_signature(self, &mut out),
-            None => {
-                out.push('L');
-                out.push_str(self.class_name(self.object_class()).as_str());
-                out.push(';');
-            }
+        if let Some(sup) = &info.superclass {
+            sup.write_signature(self, &mut out);
         }
         for iface in info.interfaces.iter() {
             iface.write_signature(self, &mut out);

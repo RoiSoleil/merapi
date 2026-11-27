@@ -558,6 +558,7 @@ const SOURCES_DIR: &[(&str, &str)] = &[
         "package p; public class G<T extends Comparable<T>> { \
            public class I { public T get() { return null; } } \
            public static class N<V> { public V v; } \
+           public class J { public J(int count) {} } \
            public <U> Object local() { class L { public U u; } return new L(); } \
            public Object anon() { return new Object() {}; } \
            public static final int K = 42; \
@@ -586,7 +587,17 @@ const SOURCES_DIR: &[(&str, &str)] = &[
         "p/S2.java",
         "package p; public non-sealed class S2 implements S {}",
     ),
-    ("p/E.java", "package p; public enum E { ONE, TWO }"),
+    (
+        "p/E.java",
+        "package p; public enum E { ONE(1), TWO(2); E(int weight) {} }",
+    ),
+    (
+        "p/F.java",
+        "package p; interface FI { int X = 1; } interface FJ { int X = 2; } \
+         interface FK extends FI, FJ {} class FBase { public int X; } \
+         class FC extends FBase implements FK {} class FD implements FI, FK {}",
+    ),
+    ("p/package-info.java", "@Deprecated package p;"),
 ];
 
 const SOURCES_JAR: &[(&str, &str)] = &[
@@ -595,6 +606,7 @@ const SOURCES_JAR: &[(&str, &str)] = &[
         "package p; public class A { public int fromJar; }",
     ),
     ("p/B.java", "package p; public class B extends A {}"),
+    ("p/package-info.java", "@Deprecated package p;"),
 ];
 
 fn compile(jdk: &Jdk, root: &Path, sources: &[(&str, &str)], out: &Path, extra: &[&str]) {
@@ -951,4 +963,238 @@ fn source_classes_take_precedence() {
         model.complete(missing).unwrap_err().kind,
         merapi_model::ErrorKind::NotFound
     );
+}
+
+#[test]
+fn source_defined_after_failed_lookup() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    assert!(model.find("q/Late").is_none());
+    let late = model.enter_class(ModuleId::UNNAMED, "q/Late");
+    assert_eq!(
+        model.complete(late).unwrap_err().kind,
+        merapi_model::ErrorKind::NotFound
+    );
+    let defined = model
+        .define_class(
+            ModuleId::UNNAMED,
+            "q/Late",
+            ClassSource::Source(std::sync::Arc::new(Fixed)),
+        )
+        .unwrap();
+    assert_eq!(defined, late);
+    assert_eq!(model.find("q/Late"), Some(late));
+    assert!(model.is_completed(late) || model.complete(late).is_ok());
+    assert!(model.complete(late).is_ok());
+    let string = model.find("java/lang/String").unwrap();
+    assert!(
+        model
+            .define_class(
+                model.class_module(string),
+                "java/lang/String",
+                ClassSource::Missing
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn define_class_ignores_requester_aliases() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    let string = model.find("java/lang/String").unwrap();
+    let base = model.module("java.base").unwrap();
+    assert_eq!(model.class_module(string), base);
+    let shadow = model
+        .define_class(
+            ModuleId::UNNAMED,
+            "java/lang/String",
+            ClassSource::Source(std::sync::Arc::new(Fixed)),
+        )
+        .unwrap();
+    assert_ne!(shadow, string);
+    assert_eq!(model.class_module(shadow), ModuleId::UNNAMED);
+    assert_eq!(model.find("java/lang/String"), Some(string));
+    assert!(matches!(model.source(string), ClassSource::Platform));
+}
+
+#[test]
+fn method_parameters_align_with_parameter_types() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    let model = model(&jdk, vec![f.dir.clone()]);
+    let names = |class: &str| {
+        let class = model.find(class).unwrap();
+        let ctor = model.declared_methods(class, "<init>").unwrap()[0];
+        let ctor = model.method(ctor).unwrap();
+        assert_eq!(ctor.params.len(), ctor.parameters.len());
+        ctor.parameters
+            .iter()
+            .map(|p| p.name.map(|n| n.to_string()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("p/G$J"), [Some("count".to_string())]);
+    assert_eq!(names("p/E"), [Some("weight".to_string())]);
+    assert!(names("p/G$I").is_empty());
+    let g = model.find("p/G").unwrap();
+    let va = model.declared_methods(g, "va").unwrap()[0];
+    assert!(model.method(va).unwrap().parameters.len() == 1);
+    let string = model.find("java/lang/String").unwrap();
+    let length = model.declared_methods(string, "length").unwrap()[0];
+    assert!(model.method(length).unwrap().parameters.is_empty());
+}
+
+#[test]
+fn ambiguous_fields_from_superinterfaces() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    let model = model(&jdk, vec![f.dir.clone()]);
+    let fc = model.find("p/FC").unwrap();
+    let fbase = model.find("p/FBase").unwrap();
+    match model.find_field(fc, "X").unwrap() {
+        FieldLookup::Ambiguous(a, b) => {
+            assert_eq!(a.class, fbase);
+            assert_ne!(b.class, fbase);
+        }
+        other => panic!("expected ambiguity, got {other:?}"),
+    }
+    let fd = model.find("p/FD").unwrap();
+    assert!(matches!(
+        model.find_field(fd, "X").unwrap(),
+        FieldLookup::Ambiguous(..)
+    ));
+    let fbase_x = model.find_field(fbase, "X").unwrap();
+    assert!(matches!(fbase_x, FieldLookup::Found(_)));
+}
+
+#[test]
+fn package_info_lookup_is_consistent() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    for entry in [&f.dir, &f.jar] {
+        let model = model(&jdk, vec![entry.clone()]);
+        let info = model
+            .find("p/package-info")
+            .unwrap_or_else(|| panic!("package-info in {}", entry.display()));
+        assert!(
+            model
+                .complete(info)
+                .unwrap()
+                .flags
+                .contains(Flags::INTERFACE)
+        );
+        let package = model.lookup_package(ModuleId::UNNAMED, "p");
+        assert!(
+            !model
+                .package_classes(package)
+                .iter()
+                .any(|c| c.as_str() == "p/package-info")
+        );
+    }
+}
+
+#[test]
+fn unreadable_class_path_entries_are_skipped() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    let bad = f.dir.parent().unwrap().join("bad.jar");
+    std::fs::write(&bad, b"not a zip file").unwrap();
+    let model = model(
+        &jdk,
+        vec![bad.clone(), f.dir.clone(), f.dir.join("missing")],
+    );
+    assert_eq!(model.bad_class_path().len(), 1);
+    assert_eq!(model.bad_class_path()[0].0, bad);
+    let a = model.find("p/A").unwrap();
+    assert!(matches!(model.source(a), ClassSource::ClassPath(0)));
+}
+
+#[test]
+fn jar_entry_with_lying_size_is_rejected() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    use std::io::Write;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("lying.jar");
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    writer
+        .start_file(
+            "q/Big.class",
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )
+        .unwrap();
+    writer.write_all(b"\xCA\xFE\xBA\xBE").unwrap();
+    writer.finish().unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let central = bytes
+        .windows(4)
+        .position(|w| w == [0x50, 0x4b, 0x01, 0x02])
+        .unwrap();
+    bytes[central + 24..central + 28].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+    bytes[22..26].copy_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+    std::fs::write(&path, &bytes).unwrap();
+    let model = model(&jdk, vec![path]);
+    let big = model.find("q/Big").unwrap();
+    assert!(model.complete(big).is_err());
+}
+
+struct PanicsOnce(std::sync::atomic::AtomicBool);
+
+impl merapi_model::SourceCompleter for PanicsOnce {
+    fn complete(
+        &self,
+        model: &Model,
+        class: ClassId,
+    ) -> merapi_model::Result<merapi_model::ClassInfo> {
+        if !self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            panic!("completer failure");
+        }
+        merapi_model::SourceCompleter::complete(&Fixed, model, class)
+    }
+}
+
+#[test]
+fn completion_guard_unwinds_on_panic() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    let class = model
+        .define_class(
+            ModuleId::UNNAMED,
+            "q/Flaky",
+            ClassSource::Source(std::sync::Arc::new(PanicsOnce(
+                std::sync::atomic::AtomicBool::new(false),
+            ))),
+        )
+        .unwrap();
+    let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        model.complete(class).is_ok()
+    }));
+    assert!(first.is_err());
+    assert!(model.complete(class).is_ok());
+}
+
+#[test]
+fn object_class_signature_has_no_superclass() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let model = model(&jdk, Vec::new());
+    let object = model.complete(model.object_class()).unwrap();
+    assert_eq!(model.class_signature(object), "");
 }

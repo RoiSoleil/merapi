@@ -3,7 +3,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use zip::ZipArchive;
 
 use crate::error::{Error, Result};
@@ -17,7 +17,10 @@ pub(crate) struct Jar {
     path: PathBuf,
     archive: Mutex<ZipArchive<File>>,
     packages: FxHashMap<Box<str>, Vec<Box<str>>>,
+    entries: FxHashSet<Box<str>>,
 }
+
+const MAX_PREALLOCATION: u64 = 1 << 20;
 
 fn split(internal: &str) -> (&str, &str) {
     match internal.rfind('/') {
@@ -42,6 +45,7 @@ impl Entry {
         let archive =
             ZipArchive::new(file).map_err(|e| Error::io(format!("{}: {e}", path.display())))?;
         let mut packages: FxHashMap<Box<str>, Vec<Box<str>>> = FxHashMap::default();
+        let mut entries: FxHashSet<Box<str>> = FxHashSet::default();
         for name in archive.file_names() {
             let Some(internal) = name.strip_suffix(".class") else {
                 continue;
@@ -49,6 +53,7 @@ impl Entry {
             if internal.starts_with("META-INF/") {
                 continue;
             }
+            entries.insert(internal.into());
             let (package, base) = split(internal);
             if !is_listed_class(base) {
                 continue;
@@ -65,6 +70,7 @@ impl Entry {
             path: path.to_path_buf(),
             archive: Mutex::new(archive),
             packages,
+            entries,
         })))
     }
 
@@ -116,12 +122,7 @@ impl Entry {
     pub(crate) fn contains(&self, internal: &str) -> bool {
         match self {
             Entry::Directory(root) => class_path(root, internal).is_file(),
-            Entry::Jar(jar) => {
-                let (package, _) = split(internal);
-                jar.packages
-                    .get(package)
-                    .is_some_and(|c| c.binary_search_by(|n| (**n).cmp(internal)).is_ok())
-            }
+            Entry::Jar(jar) => jar.entries.contains(internal),
         }
     }
 
@@ -145,9 +146,17 @@ impl Entry {
                     Err(zip::result::ZipError::FileNotFound) => return Ok(None),
                     Err(e) => return Err(Error::io(format!("{}: {e}", jar.path.display()))),
                 };
-                let mut bytes = Vec::with_capacity(file.size() as usize);
+                let expected = file.size();
+                let mut bytes = Vec::with_capacity(expected.min(MAX_PREALLOCATION) as usize);
                 file.read_to_end(&mut bytes)
                     .map_err(|e| Error::io(format!("{}({name}): {e}", jar.path.display())))?;
+                if bytes.len() as u64 != expected {
+                    return Err(Error::io(format!(
+                        "{}({name}): size mismatch, expected {expected} bytes, read {}",
+                        jar.path.display(),
+                        bytes.len()
+                    )));
+                }
                 Ok(Some(bytes))
             }
         }
