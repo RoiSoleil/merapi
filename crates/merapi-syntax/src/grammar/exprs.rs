@@ -186,6 +186,7 @@ fn unary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
 fn unary_inner(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
     match p.current() {
         PLUS2 | MINUS2 | BANG | TILDE | PLUS | MINUS => {
+            p.type_allowed_head = false;
             let m = p.start();
             let op = p.current();
             p.bump_any();
@@ -272,6 +273,7 @@ fn literal(p: &mut Parser<'_>, negated: bool) -> CompletedMarker {
 }
 
 fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    let type_allowed = std::mem::take(&mut p.type_allowed_head);
     let cm = match p.current() {
         LT => {
             let m = p.start();
@@ -351,21 +353,21 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             if !ctx.no_lambda && p.nth_at(1, ARROW) {
                 return Some(lambda(p, false, false));
             }
-            name_chain(p)
+            name_chain(p, type_allowed)
         }
         kind if kind.is_primitive_type() => {
             let m = p.start();
             p.bump_any();
             let ty = m.complete(p, PRIMITIVE_TYPE);
             let ty = dims_opt(p, ty);
-            brackets_suffix(p, ty)
+            brackets_suffix(p, ty, type_allowed)
         }
         VOID_KW => {
             if p.nth_at(1, DOT) {
                 let m = p.start();
                 p.bump(VOID_KW);
                 let ty = m.complete(p, VOID_TYPE);
-                brackets_suffix(p, ty)
+                brackets_suffix(p, ty, type_allowed)
             } else {
                 p.error_here(messages::ILLEGAL_START_OF_EXPR);
                 return None;
@@ -397,7 +399,7 @@ fn postfix(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
     cm
 }
 
-fn brackets_suffix(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
+fn brackets_suffix(p: &mut Parser<'_>, ty: CompletedMarker, type_allowed: bool) -> CompletedMarker {
     if p.at(DOT) {
         let m = ty.precede(p);
         let op = p.position();
@@ -405,7 +407,7 @@ fn brackets_suffix(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
         p.expect(CLASS_KW);
         return m.complete_op(p, CLASS_LITERAL, op);
     }
-    if !p.at(COLON2) {
+    if !p.at(COLON2) && !type_allowed {
         p.error_here(messages::DOT_CLASS_EXPECTED);
     }
     ty
@@ -423,7 +425,7 @@ fn retag_types(p: &mut Parser<'_>, chain: &mut [CompletedMarker]) {
     }
 }
 
-fn name_chain(p: &mut Parser<'_>) -> CompletedMarker {
+fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
     let m = p.start();
     if p.at_ckw(YIELD_KW) && p.nth_at(1, L_PAREN) {
         let range = p.current_range();
@@ -439,7 +441,7 @@ fn name_chain(p: &mut Parser<'_>) -> CompletedMarker {
                 if p.nth_at(1, R_BRACK) {
                     retag_types(p, &mut chain);
                     let ty = dims_opt(p, cm);
-                    return brackets_suffix(p, ty);
+                    return brackets_suffix(p, ty, type_allowed);
                 }
                 let m = cm.precede(p);
                 let op = p.position();
@@ -451,7 +453,7 @@ fn name_chain(p: &mut Parser<'_>) -> CompletedMarker {
             AT if at_dims(p) => {
                 retag_types(p, &mut chain);
                 let ty = dims_opt(p, cm);
-                return brackets_suffix(p, ty);
+                return brackets_suffix(p, ty, type_allowed);
             }
             AT if !p.nth_at(1, INTERFACE_KW) => {
                 let start = p.current_range();

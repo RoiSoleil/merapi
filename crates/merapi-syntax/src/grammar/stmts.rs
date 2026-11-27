@@ -244,7 +244,10 @@ fn is_statement_expression(kind: SyntaxKind, first: SyntaxKind) -> bool {
 fn expression_statement(p: &mut Parser<'_>) -> SyntaxKind {
     let m = p.start();
     let first = p.current();
-    if let Some(e) = exprs::expr(p, Ctx::default())
+    p.type_allowed_head = true;
+    let e = exprs::expr(p, Ctx::default());
+    p.type_allowed_head = false;
+    if let Some(e) = e
         && !is_statement_expression(e.kind(), first)
     {
         let range = p.node_range(&e);

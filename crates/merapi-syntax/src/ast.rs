@@ -34,6 +34,54 @@ fn children<N: AstNode>(node: &SyntaxNode) -> AstChildren<N> {
     }
 }
 
+fn child_between<N: AstNode>(
+    node: &SyntaxNode,
+    from: impl Fn(SyntaxKind) -> bool,
+    until: impl Fn(SyntaxKind) -> bool,
+) -> Option<N> {
+    let mut open = false;
+    for element in node.children_with_tokens() {
+        match element {
+            rowan::NodeOrToken::Token(t) => {
+                if !open && from(t.kind()) {
+                    open = true;
+                } else if open && until(t.kind()) {
+                    return None;
+                }
+            }
+            rowan::NodeOrToken::Node(n) => {
+                if open && let Some(found) = N::cast(n) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn child_before<N: AstNode>(node: &SyntaxNode, until: impl Fn(SyntaxKind) -> bool) -> Option<N> {
+    for element in node.children_with_tokens() {
+        match element {
+            rowan::NodeOrToken::Token(t) if until(t.kind()) => return None,
+            rowan::NodeOrToken::Token(_) => {}
+            rowan::NodeOrToken::Node(n) => {
+                if let Some(found) = N::cast(n) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn child_after<N: AstNode>(node: &SyntaxNode, from: impl Fn(SyntaxKind) -> bool) -> Option<N> {
+    child_between(node, from, |_| false)
+}
+
+fn is_operator(kind: SyntaxKind) -> bool {
+    kind.is_punct() || kind == INSTANCEOF_KW
+}
+
 fn token(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToken> {
     node.children_with_tokens()
         .filter_map(|e| e.into_token())
@@ -958,11 +1006,11 @@ impl IfStmt {
     }
 
     pub fn then_branch(&self) -> Option<Stmt> {
-        stmts(&self.syntax).next()
+        child_before(&self.syntax, |k| k == ELSE_KW)
     }
 
     pub fn else_branch(&self) -> Option<Stmt> {
-        stmts(&self.syntax).nth(1)
+        child_after(&self.syntax, |k| k == ELSE_KW)
     }
 }
 
@@ -978,7 +1026,7 @@ impl WhileStmt {
 
 impl DoStmt {
     pub fn body(&self) -> Option<Stmt> {
-        stmts(&self.syntax).next()
+        child_before(&self.syntax, |k| k == WHILE_KW)
     }
 
     pub fn condition(&self) -> Option<Expr> {
@@ -992,7 +1040,24 @@ impl ForStmt {
     }
 
     pub fn condition(&self) -> Option<Expr> {
-        child(&self.syntax)
+        let mut semicolons = 0;
+        for element in self.syntax.children_with_tokens() {
+            match element {
+                rowan::NodeOrToken::Token(t) if t.kind() == SEMICOLON => {
+                    semicolons += 1;
+                    if semicolons == 2 {
+                        return None;
+                    }
+                }
+                rowan::NodeOrToken::Node(n) if semicolons == 1 => {
+                    if let Some(e) = Expr::cast(n) {
+                        return Some(e);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     pub fn update(&self) -> Option<ForUpdate> {
@@ -1000,7 +1065,7 @@ impl ForStmt {
     }
 
     pub fn body(&self) -> Option<Stmt> {
-        stmts(&self.syntax).next()
+        child_after(&self.syntax, |k| k == R_PAREN)
     }
 }
 
@@ -1022,15 +1087,15 @@ impl ForUpdate {
 
 impl ForeachStmt {
     pub fn variable(&self) -> Option<LocalVarDecl> {
-        child(&self.syntax)
+        child_before(&self.syntax, |k| k == COLON)
     }
 
     pub fn iterable(&self) -> Option<Expr> {
-        child(&self.syntax)
+        child_between(&self.syntax, |k| k == COLON, |k| k == R_PAREN)
     }
 
     pub fn body(&self) -> Option<Stmt> {
-        stmts(&self.syntax).find(|s| !matches!(s, Stmt::LocalVarDecl(_)))
+        child_after(&self.syntax, |k| k == R_PAREN)
     }
 }
 
@@ -1218,11 +1283,11 @@ impl SynchronizedStmt {
 
 impl AssertStmt {
     pub fn condition(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).next()
+        child_before(&self.syntax, |k| k == COLON)
     }
 
     pub fn detail(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).nth(1)
+        child_after(&self.syntax, |k| k == COLON)
     }
 }
 
@@ -1398,21 +1463,21 @@ impl ArrayInitializer {
 
 impl ArrayAccess {
     pub fn array(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).next()
+        child_before(&self.syntax, |k| k == L_BRACK)
     }
 
     pub fn index(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).nth(1)
+        child_between(&self.syntax, |k| k == L_BRACK, |k| k == R_BRACK)
     }
 }
 
 impl CastExpr {
     pub fn ty(&self) -> Option<Type> {
-        child(&self.syntax)
+        child_between(&self.syntax, |k| k == L_PAREN, |k| k == R_PAREN)
     }
 
     pub fn expr(&self) -> Option<Expr> {
-        self.syntax.children().skip(1).find_map(Expr::cast)
+        child_after(&self.syntax, |k| k == R_PAREN)
     }
 }
 
@@ -1436,21 +1501,21 @@ impl LambdaExpr {
     }
 
     pub fn body_block(&self) -> Option<Block> {
-        child(&self.syntax)
+        child_after(&self.syntax, |k| k == ARROW)
     }
 
     pub fn body_expr(&self) -> Option<Expr> {
-        child(&self.syntax)
+        child_after(&self.syntax, |k| k == ARROW)
     }
 }
 
 impl MethodRef {
     pub fn qualifier(&self) -> Option<Expr> {
-        child(&self.syntax)
+        child_before(&self.syntax, |k| k == COLON2)
     }
 
     pub fn type_arguments(&self) -> Option<TypeArguments> {
-        self.syntax.children().skip(1).find_map(TypeArguments::cast)
+        child_after(&self.syntax, |k| k == COLON2)
     }
 
     pub fn name(&self) -> Option<SyntaxToken> {
@@ -1510,11 +1575,11 @@ impl BinaryExpr {
     }
 
     pub fn lhs(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).next()
+        child_before(&self.syntax, is_operator)
     }
 
     pub fn rhs(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).nth(1)
+        child_after(&self.syntax, is_operator)
     }
 }
 
@@ -1524,39 +1589,39 @@ impl AssignExpr {
     }
 
     pub fn lhs(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).next()
+        child_before(&self.syntax, is_operator)
     }
 
     pub fn rhs(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).nth(1)
+        child_after(&self.syntax, is_operator)
     }
 }
 
 impl ConditionalExpr {
     pub fn condition(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).next()
+        child_before(&self.syntax, |k| k == QUESTION)
     }
 
     pub fn then_expr(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).nth(1)
+        child_between(&self.syntax, |k| k == QUESTION, |k| k == COLON)
     }
 
     pub fn else_expr(&self) -> Option<Expr> {
-        children::<Expr>(&self.syntax).nth(2)
+        child_after(&self.syntax, |k| k == COLON)
     }
 }
 
 impl InstanceofExpr {
     pub fn expr(&self) -> Option<Expr> {
-        child(&self.syntax)
+        child_before(&self.syntax, |k| k == INSTANCEOF_KW)
     }
 
     pub fn ty(&self) -> Option<Type> {
-        self.syntax.children().skip(1).find_map(Type::cast)
+        child_after(&self.syntax, |k| k == INSTANCEOF_KW)
     }
 
     pub fn pattern(&self) -> Option<Pattern> {
-        child(&self.syntax)
+        child_after(&self.syntax, |k| k == INSTANCEOF_KW)
     }
 }
 

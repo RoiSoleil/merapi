@@ -338,17 +338,7 @@ fn permits_clause(p: &mut Parser<'_>, sealed: bool, what: &str, name: Option<&st
         }
         let c = p.start();
         p.bump_remap(PERMITS_KW);
-        loop {
-            if matches!(p.current(), IDENT | UNDERSCORE | AT) {
-                parse_type(p);
-            } else {
-                p.error_expected(&[IDENT]);
-                break;
-            }
-            if !p.eat(COMMA) {
-                break;
-            }
-        }
+        super::types::qualident_list(p, false);
         c.complete(p, PERMITS_CLAUSE);
     }
 }
@@ -774,7 +764,7 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
     if p.at(THROWS_KW) {
         let t = p.start();
         p.bump(THROWS_KW);
-        type_list(p);
+        super::types::qualident_list(p, true);
         t.complete(p, THROWS_CLAUSE);
     }
     if p.at(L_BRACE) {

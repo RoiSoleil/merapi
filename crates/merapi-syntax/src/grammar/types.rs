@@ -220,6 +220,29 @@ fn type_parameter(p: &mut Parser<'_>) {
     m.complete(p, TYPE_PARAMETER);
 }
 
+pub(crate) fn qualident_list(p: &mut Parser<'_>, allow_annotations: bool) {
+    loop {
+        let m = p.start();
+        if allow_annotations {
+            type_annotations(p);
+        }
+        ident_or_error(p);
+        let mut cm = m.complete(p, CLASS_TYPE);
+        while p.at(DOT) {
+            let m = cm.precede(p);
+            p.bump(DOT);
+            if allow_annotations {
+                type_annotations(p);
+            }
+            ident_or_error(p);
+            cm = m.complete(p, CLASS_TYPE);
+        }
+        if !p.eat(COMMA) {
+            break;
+        }
+    }
+}
+
 pub(crate) fn type_list(p: &mut Parser<'_>) {
     parse_type(p);
     while p.eat(COMMA) {

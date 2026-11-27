@@ -271,7 +271,7 @@ fn text_block_errors() {
         vec![messages::UNCLOSED_TEXT_BLOCK.code]
     );
     assert_lossless("\"\"\"\nabc\nmore");
-    assert_eq!(kinds("\"\"\"\nabc\nx"), vec![TEXT_BLOCK, IDENT]);
+    assert_eq!(kinds("\"\"\"\nabc\nx"), vec![ERROR_TOKEN, IDENT]);
 }
 
 #[test]
@@ -352,6 +352,37 @@ fn unicode_escapes_before_lexing() {
     let text = "// comment \\u000a int x;";
     assert_eq!(kinds(text), vec![INT_KW, IDENT, SEMICOLON]);
     assert_lossless(text);
+}
+
+#[test]
+fn lexer_errors_follow_javac_emission_order_and_token_kinds() {
+    assert_eq!(
+        error_keys("'\\u00';"),
+        vec![
+            messages::ILLEGAL_UNICODE_ESC.code,
+            messages::EMPTY_CHAR_LIT.code
+        ]
+    );
+    assert_eq!(kinds("'\\u00';"), vec![ERROR_TOKEN, SEMICOLON]);
+    assert_eq!(kinds("0x.p1"), vec![ERROR_TOKEN, IDENT]);
+    assert_eq!(kinds("\"a\\qb\" x"), vec![ERROR_TOKEN, IDENT]);
+    assert_eq!(kinds("'ab'"), vec![ERROR_TOKEN, IDENT, ERROR_TOKEN]);
+    assert_eq!(kinds("\"\"\"abc"), vec![ERROR_TOKEN, IDENT]);
+    assert_eq!(kinds("0x1.0 1e"), vec![DOUBLE_LITERAL, DOUBLE_LITERAL]);
+    assert_eq!(kinds("٣٤ x٣"), vec![INT_LITERAL, IDENT]);
+    let lexed = tokenize("٣٤");
+    let starts: Vec<usize> = lexed
+        .errors()
+        .iter()
+        .map(|e| usize::from(e.range.start()))
+        .collect();
+    assert_eq!(starts, vec![0, 2]);
+    assert!(
+        lexed
+            .errors()
+            .iter()
+            .all(|e| e.key == messages::ILLEGAL_NONASCII_DIGIT)
+    );
 }
 
 #[test]

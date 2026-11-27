@@ -64,16 +64,11 @@ pub fn is_java_whitespace(unit: u16) -> bool {
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum EscapeError {
-    IllegalUnicodeEscape,
-}
-
 #[derive(Debug)]
 pub(crate) struct Translated {
     pub(crate) text: String,
     pub(crate) anchors: Vec<(u32, u32)>,
-    pub(crate) errors: Vec<(u32, EscapeError)>,
+    pub(crate) errors: Vec<(u32, u32)>,
 }
 
 impl Translated {
@@ -237,7 +232,7 @@ pub(crate) fn translate(text: &str) -> Translated {
             }
             Unit::Broken(end) => {
                 out.flush_lone_high(start);
-                errors.push((end as u32, EscapeError::IllegalUnicodeEscape));
+                errors.push((end as u32, out.text.len() as u32));
                 out.mark(end);
             }
         }

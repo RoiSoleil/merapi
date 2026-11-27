@@ -859,3 +859,119 @@ fn deep_nesting_does_not_overflow() {
         .unwrap();
     handle.join().unwrap();
 }
+
+#[test]
+fn indented_blank_lines_detach_comments() {
+    for sep in ["\n  \n  ", "\r\n  \r\n  ", "\r  \r  "] {
+        let text = format!(
+            "class A {{\n  // detached{sep}/** doc */\n  int x;\n  /** gone */{sep}int y;\n}}\n"
+        );
+        let parse = parse_ok(&text);
+        let TypeDecl::ClassDecl(class) = parse.tree().type_decls().next().unwrap() else {
+            panic!()
+        };
+        let members: Vec<_> = class.body().unwrap().members().collect();
+        let Member::FieldDecl(x) = &members[0] else {
+            panic!()
+        };
+        assert!(x.syntax().text().to_string().starts_with("/** doc */"));
+        assert!(x.doc_comment().is_some());
+        let Member::FieldDecl(y) = &members[1] else {
+            panic!()
+        };
+        assert!(y.syntax().text().to_string().starts_with("int y"));
+        assert!(y.doc_comment().is_none());
+    }
+}
+
+#[test]
+fn review_cases_match_javac_positions() {
+    assert_eq!(
+        errors("class T { char c = '\\u00'; }"),
+        vec![
+            (24, messages::ILLEGAL_UNICODE_ESC.code),
+            (19, messages::EMPTY_CHAR_LIT.code)
+        ]
+    );
+    assert_eq!(
+        errors("class T { void m() throws { } }"),
+        vec![(25, messages::EXPECTED.code)]
+    );
+    assert_eq!(
+        errors("class T { void m() throws A, { } }"),
+        vec![(28, messages::EXPECTED.code)]
+    );
+    assert!(errors("class T { void m() throws java.io.IOException, @A B, C.D { } }").is_empty());
+    assert_eq!(
+        errors("class T { double d = 0x.p1; }"),
+        vec![
+            (21, messages::INVALID_HEX_NUMBER.code),
+            (26, messages::EXPECTED.code)
+        ]
+    );
+    assert_eq!(
+        errors("class T { void m() { int \u{663} = 1; } }"),
+        vec![
+            (25, messages::ILLEGAL_NONASCII_DIGIT.code),
+            (21, messages::NOT_STMT.code),
+            (24, messages::EXPECTED.code)
+        ]
+    );
+    assert_eq!(
+        errors("class T { String s = \"a\\qb\" int y; }"),
+        vec![(24, messages::ILLEGAL_ESC_CHAR.code)]
+    );
+    assert_eq!(
+        errors("sealed class T permits A<B> { }"),
+        vec![(24, messages::EXPECTED.code)]
+    );
+    assert_eq!(
+        errors("sealed class T permits { }"),
+        vec![(22, messages::EXPECTED.code)]
+    );
+}
+
+fn find<N: AstNode>(text: &str) -> N {
+    parse(text)
+        .syntax_node()
+        .descendants()
+        .find_map(N::cast)
+        .expect("node")
+}
+
+#[test]
+fn accessors_on_error_trees_use_token_positions() {
+    let s: ast::IfStmt = find(&in_method("if (x) finally else y();"));
+    assert!(s.then_branch().is_none());
+    assert!(matches!(s.else_branch(), Some(Stmt::ExprStmt(_))));
+    let s: ast::IfStmt = find(&in_method("if (x) a(); else b();"));
+    assert!(s.then_branch().is_some() && s.else_branch().is_some());
+    let c: ast::ConditionalExpr = find(&in_method("x = a ? : b;"));
+    assert!(c.condition().is_some());
+    assert!(c.then_expr().is_none());
+    assert!(matches!(c.else_expr(), Some(Expr::NameExpr(_))));
+    let c: ast::ConditionalExpr = find(&in_method("x = a ? b : c;"));
+    assert_eq!(c.else_expr().unwrap().syntax().text().to_string(), "c");
+    let c: ast::CastExpr = find(&in_method("Object o = (int) ;"));
+    assert!(c.ty().is_some());
+    assert!(c.expr().is_none());
+    let b: ast::BinaryExpr = find(&in_method("x = a + ;"));
+    assert!(b.lhs().is_some());
+    assert!(b.rhs().is_none());
+    let a: ast::ArrayAccess = find(&in_method("x = a[;"));
+    assert!(a.array().is_some());
+    assert!(a.index().is_none());
+    let a: ast::AssertStmt = find(&in_method("assert : m;"));
+    assert!(a.condition().is_none());
+    assert!(a.detail().is_some());
+    let f: ast::ForStmt = find(&in_method("for (int i = 0; ; i++) x();"));
+    assert!(f.condition().is_none());
+    assert!(f.body().is_some());
+    let f: ast::ForeachStmt = find(&in_method("for (var e : list) x();"));
+    assert!(f.variable().is_some());
+    assert_eq!(f.iterable().unwrap().syntax().text().to_string(), "list");
+    assert!(f.body().is_some());
+    let i: ast::InstanceofExpr = find(&in_method("b = o instanceof String;"));
+    assert_eq!(i.expr().unwrap().syntax().text().to_string(), "o");
+    assert!(i.ty().is_some());
+}

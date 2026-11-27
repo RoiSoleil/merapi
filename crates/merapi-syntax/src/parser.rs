@@ -129,6 +129,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) last_declarator_name: Option<TextRange>,
     pub(crate) last_modifier_flags: u32,
     pub(crate) decl_is_sealed: bool,
+    pub(crate) type_allowed_head: bool,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
 }
@@ -228,6 +229,7 @@ impl<'t> Parser<'t> {
             last_declarator_name: None,
             last_modifier_flags: 0,
             decl_is_sealed: false,
+            type_allowed_head: false,
             error_end: None,
             last_completed: None,
         }
@@ -467,7 +469,12 @@ impl<'t> Parser<'t> {
         let end = self.current_range().end();
         let errors = self.lexed.errors();
         let idx = errors.partition_point(|e| e.range.start() < start);
-        idx < errors.len() && errors[idx].range.start() <= end
+        errors[idx..]
+            .iter()
+            .take_while(|e| e.range.start() <= end)
+            .any(|e| {
+                e.key != messages::ILLEGAL_UNICODE_ESC && e.key != messages::ILLEGAL_NONASCII_DIGIT
+            })
     }
 
     pub(crate) fn push_error(&mut self, range: TextRange, key: MessageKey, args: Vec<String>) {
@@ -862,8 +869,7 @@ fn n_attached_trivias(lexed: &Lexed<'_>, start: usize, n: usize) -> usize {
         let idx = start + i;
         let kind = lexed.kind(idx);
         if kind == WHITESPACE {
-            let text = lexed.text(idx);
-            if text.contains("\n\n") || text.contains("\r\n\r\n") || text.contains("\r\r") {
+            if line_terminators(lexed.text(idx)) >= 2 {
                 break;
             }
         } else if kind.is_comment() {
@@ -871,4 +877,24 @@ fn n_attached_trivias(lexed: &Lexed<'_>, start: usize, n: usize) -> usize {
         }
     }
     res
+}
+
+fn line_terminators(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut count = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => count += 1,
+            b'\r' => {
+                count += 1;
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    count
 }

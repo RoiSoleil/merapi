@@ -52,14 +52,30 @@ impl<'a> Lexed<'a> {
                     }
                 }
             }
-            for &(offset, _) in &translated.errors {
-                lexed.errors.push(LexError {
-                    range: TextRange::empty(offset.into()),
-                    key: messages::ILLEGAL_UNICODE_ESC,
-                    args: Vec::new(),
-                });
-            }
-            lexed.errors.sort_by_key(|e| e.range.start());
+            let mut ordered: Vec<(u32, u8, LexError)> = translated
+                .errors
+                .iter()
+                .map(|&(raw, decoded)| {
+                    (
+                        decoded,
+                        0,
+                        LexError {
+                            range: TextRange::empty(raw.into()),
+                            key: messages::ILLEGAL_UNICODE_ESC,
+                            args: Vec::new(),
+                        },
+                    )
+                })
+                .collect();
+            ordered.extend(
+                lexed
+                    .emitted
+                    .iter()
+                    .zip(lexed.errors.drain(..))
+                    .map(|(&emitted, error)| (emitted, 1, error)),
+            );
+            ordered.sort_by_key(|(emitted, source, _)| (*emitted, *source));
+            lexed.errors = ordered.into_iter().map(|(_, _, error)| error).collect();
             Lexed {
                 text,
                 kinds: lexed.kinds,
@@ -141,6 +157,7 @@ struct RawLexed {
     contextual: Vec<SyntaxKind>,
     starts: Vec<u32>,
     errors: Vec<LexError>,
+    emitted: Vec<u32>,
 }
 
 struct Lexer<'a> {
@@ -150,6 +167,7 @@ struct Lexer<'a> {
     out: RawLexed,
     contextual: SyntaxKind,
     failed: bool,
+    nonascii_digit_reported: Option<usize>,
 }
 
 const EOI: u8 = 0x1A;
@@ -166,9 +184,11 @@ impl<'a> Lexer<'a> {
                 contextual: Vec::with_capacity(estimate),
                 starts: Vec::with_capacity(estimate + 1),
                 errors: Vec::new(),
+                emitted: Vec::new(),
             },
             contextual: EOF,
             failed: false,
+            nonascii_digit_reported: None,
         }
     }
 
@@ -221,6 +241,7 @@ impl<'a> Lexer<'a> {
 
     fn error_args(&mut self, start: usize, end: usize, key: MessageKey, args: Vec<String>) {
         self.failed = true;
+        self.out.emitted.push(self.pos as u32);
         self.out.errors.push(LexError {
             range: TextRange::new((start as u32).into(), (end as u32).into()),
             key,
@@ -270,8 +291,15 @@ impl<'a> Lexer<'a> {
             b'?' => self.single(QUESTION),
             b'>' => self.single(GT),
             b'/' => self.slash(start),
-            b'\'' => self.char_literal(start),
-            b'"' => self.string(start),
+            b'\'' => {
+                let kind = self.char_literal(start);
+                if self.failed { ERROR_TOKEN } else { kind }
+            }
+            b'"' => {
+                self.failed = false;
+                let kind = self.string(start);
+                if self.failed { ERROR_TOKEN } else { kind }
+            }
             b'=' => self.op2(EQ, b'=', EQ2),
             b'!' => self.op2(BANG, b'=', NEQ),
             b'*' => self.op2(STAR, b'=', STAREQ),
@@ -338,14 +366,12 @@ impl<'a> Lexer<'a> {
                 let c = self.current_char();
                 if !c.is_ascii() && is_java_identifier_start(c) {
                     self.ident(start)
+                } else if unicode::is_non_ascii_digit(c) {
+                    self.scan_number(start, 10)
                 } else {
                     self.pos += c.len_utf8();
-                    if unicode::is_non_ascii_digit(c) {
-                        self.error(start, self.pos, messages::ILLEGAL_NONASCII_DIGIT);
-                    } else {
-                        let arg = illegal_char_arg(c);
-                        self.error_args(start, self.pos, messages::ILLEGAL_CHAR, vec![arg]);
-                    }
+                    let arg = illegal_char_arg(c);
+                    self.error_args(start, self.pos, messages::ILLEGAL_CHAR, vec![arg]);
                     ERROR_TOKEN
                 }
             }
@@ -420,8 +446,41 @@ impl<'a> Lexer<'a> {
         IDENT
     }
 
-    fn digit(&self, radix: u32) -> bool {
-        (self.peek() as char).is_digit(radix) && !self.at_end()
+    fn digit(&mut self, radix: u32) -> bool {
+        if self.at_end() {
+            return false;
+        }
+        let b = self.bytes[self.pos];
+        if b < 0x80 {
+            return (b as char).is_digit(radix);
+        }
+        let c = self.current_char();
+        if !unicode::is_non_ascii_digit(c) {
+            return false;
+        }
+        if self.nonascii_digit_reported != Some(self.pos) {
+            self.nonascii_digit_reported = Some(self.pos);
+            let p = self.pos;
+            self.out.emitted.push(p as u32);
+            self.out.errors.push(LexError {
+                range: TextRange::new((p as u32).into(), ((p + c.len_utf8()) as u32).into()),
+                key: messages::ILLEGAL_NONASCII_DIGIT,
+                args: Vec::new(),
+            });
+        }
+        true
+    }
+
+    fn advance_char(&mut self) {
+        if self.at_end() {
+            return;
+        }
+        let b = self.bytes[self.pos];
+        self.pos += if b < 0x80 {
+            1
+        } else {
+            self.current_char().len_utf8()
+        };
     }
 
     fn scan_digits(&mut self, radix: u32) {
@@ -429,7 +488,7 @@ impl<'a> Lexer<'a> {
         let mut trailing;
         loop {
             trailing = if self.is(b'_') { Some(self.pos) } else { None };
-            self.pos += 1;
+            self.advance_char();
             if !(self.digit(radix) || self.is(b'_')) {
                 break;
             }
@@ -555,7 +614,7 @@ impl<'a> Lexer<'a> {
         }
         if !seen_digit {
             self.error(start, self.pos, messages::INVALID_HEX_NUMBER);
-            return DOUBLE_LITERAL;
+            return ERROR_TOKEN;
         }
         self.scan_hex_exponent_and_suffix(start)
     }
