@@ -1,0 +1,168 @@
+# Merapi plan
+
+Merapi is a Java compiler written in Rust that aims to be a drop-in, faster replacement for `javac`.
+
+## 1. Goal
+
+Level 3: a real `javac` competitor.
+
+- Language: Java 21 up to the latest release, including `--enable-preview` features, tracked at every JDK release.
+- Targets: `--release` / `-source` / `-target` from 8 to the latest.
+- Same command line as `javac`, every option, same defaults (`-g`, `-d`, `-s`, `-h`, `-sourcepath`, `-parameters`, `-implicit`, `-proc`, `-processorpath`, `--module-path`, `--add-exports`, `-Xlint:*`, `-Werror`, `@argfiles`, ...).
+- Annotation processing, `com.sun.source` (Trees, TaskListener, `-Xplugin`) and `javax.tools` work, so Lombok, MapStruct, Dagger, Error Prone, NullAway and Checker Framework run unchanged.
+- Faster than `javac` from the first milestone: faster than a cold `javac` immediately, faster than a warm `javac` (Gradle daemon) as the target.
+- Usable later as an IDE compiler (error-tolerant, incremental), like ECJ in Eclipse.
+
+## 2. Decisions
+
+| Topic | Decision |
+|---|---|
+| License | EPL-2.0. ECJ algorithms may be ported (source cited). `javac` mechanisms are mirrored, its GPL code is never copied. |
+| JDK API | Read from the installed JDK: `lib/modules` (jimage) and `lib/ct.sym` for `--release`. No embedded API. |
+| Modules (JPMS) | Supported from the start: resolution is module-aware, the classpath is the unnamed module. |
+| Modes | Three compatibility modes: `merapi` (default), `javac`, `ecj` (section 3.4). |
+| Diagnostics | Per mode: rustc-style in `merapi` mode, `javac` format in `javac` mode, ECJ format in `ecj` mode. `--diagnostics=human|javac|ecj` overrides the format only. English only at first. |
+| Warnings | Every `-Xlint` category with the same triggers as `javac`, plus `-Werror`. |
+| Bytecode | Equivalent to `javac` (same behaviour, signatures, attributes, reflection view), not byte-identical. Deterministic output. |
+| Integration | Binary `merapi`, plus `javac` and `ecj` aliases that select their mode. Maven `<fork>`/`<executable>`, Gradle `forkOptions.executable`. A Java jar exposes `javax.tools.JavaCompiler` and `com.sun.source` over Merapi through JNI. |
+| Annotation processing | Embedded JVM through the `jni` crate, `javax.annotation.processing` / `javax.lang.model` implemented on top of Merapi's model. |
+| Platforms | Linux x86_64 and aarch64, macOS (x86_64, aarch64), Windows x86_64. |
+| Dependencies | Proven crates allowed (rayon, salsa, jni, clap, miette/ariadne, memchr, ...). |
+| Rust | Latest stable edition, Cargo workspace. |
+| Rusty-JavaC | Audited, not reused: start from scratch (section 9). |
+
+## 3. Architecture
+
+### 3.1 Workspace
+
+| Crate | Role |
+|---|---|
+| `merapi-span` | File ids, spans, line maps, interned names (`Symbol`), arenas. |
+| `merapi-diag` | Diagnostic model, rustc-style renderer, `javac`-format renderer, lint categories, `-Werror`. |
+| `merapi-syntax` | `logos` lexer (unicode escapes, text blocks), error-tolerant recursive-descent parser producing a lossless `rowan` tree, typed AST views. |
+| `merapi-classfile` | Class file reader (lazy, zero-copy) and writer, constant pool, attributes, signatures. |
+| `merapi-jimage` | `lib/modules` reader (memory-mapped) and `ct.sym` reader. |
+| `merapi-model` | Symbols: modules, packages, classes, members, from source and from binaries, behind one interface. |
+| `merapi-db` | Query database (salsa): every phase is a memoized query keyed by file or symbol, so batch, incremental and IDE modes share one engine. |
+| `merapi-resolve` | Module graph, package/type/member name resolution, imports, access control. |
+| `merapi-types` | Type system: subtyping, capture, erasure, wildcards, JLS 18 inference, overload resolution. |
+| `merapi-check` | Attribution of bodies, constant folding, definite assignment, reachability, exception checking, all language rules and lints. |
+| `merapi-lower` | Desugaring: inner/local/anonymous classes, nestmates, enums, records, lambdas and method references, switch on strings/enums/patterns, string concatenation, try-with-resources, assertions, bridge methods. |
+| `merapi-codegen` | Bytecode generation, StackMapTable computation, `--release` target constraints. |
+| `merapi-jvm` | Embedded JVM (JNI): annotation processing rounds, `-Xplugin`, TaskListener callbacks. |
+| `merapi-driver` | `javac`-compatible CLI, argfiles, output, exit codes, parallel scheduling. |
+| `java/merapi-api` | Java jar: `javax.tools`, `com.sun.source`, `javax.lang.model` bridges to Rust. |
+| `merapi-testkit` | Oracle harness against `javac`, corpus runners, benchmarks. |
+
+### 3.2 Performance principles (from day one)
+
+- Parallel everything that is independent: lexing/parsing per file, header resolution per type, body checking per method, codegen per class (rayon).
+- Interned names, arena-allocated trees, compact ids instead of pointers, no `String` clones on hot paths.
+- Lazy and memory-mapped binary reading: a JDK class is decoded only when a member is looked up.
+- Query memoization (salsa) gives incremental recompilation and a daemon mode for free.
+- One process, no JVM started unless annotation processors or plugins are present.
+- Benchmarks run in CI from milestone M1; a performance regression is a bug.
+
+### 3.3 Pipeline
+
+`argfiles/options → module graph → parse (parallel) → enter declarations → resolve headers (supertypes, signatures) → annotation processing rounds (JVM, if any) → attribute and check bodies (parallel) → flow analysis → lower → codegen + StackMapTable (parallel) → write classes`
+
+### 3.4 Compatibility modes
+
+One engine, three behaviours, selected by `--mode=merapi|javac|ecj` or by the name the binary is invoked with (`merapi`, `javac`, `ecj`).
+
+| Aspect | `merapi` (default) | `javac` | `ecj` |
+|---|---|---|---|
+| Command line | `javac` options plus Merapi's own (`--mode`, `--diagnostics`, `--jobs`, ...) | Exactly `javac`'s options | Exactly ECJ's batch options (`-warn:`, `-err:`, `-info:`, `-properties`, `-proceedOnError`, ...) |
+| Diagnostics | rustc-style, with codes, labels, notes and fix suggestions | `javac` format and messages, keyed like `compiler.properties` | ECJ format and messages, keyed by ECJ problem ids |
+| Errors on invalid code | Strict JLS | Same as `javac`, including its known deviations | Same as ECJ, including its known deviations |
+| Warnings | Curated default set, every `javac` and ECJ analysis available | `-Xlint` categories and defaults | ECJ tokens and defaults, null and resource analyses |
+| Error recovery | Keeps going, reports everything | Stops like `javac` (`-Xmaxerrs`) | `-proceedOnError` semantics (class files with problem methods) |
+| Bytecode | Merapi's own choices, behaviour equivalent to `javac` | Shape close to `javac` | Shape close to ECJ |
+
+Where the JLS leaves room or `javac` and ECJ disagree, `merapi` mode follows the JLS; when the JLS itself is unclear it follows `javac` as the reference implementation, and documents the case. Mode differences live in policy tables and renderers, never in duplicated analysis code.
+
+## 4. Testing
+
+- **javac as the oracle**: every fixture is compiled by `javac` and Merapi; compare acceptance/rejection, error positions and keys (mapped), produced class files through `javap -v` normalisation, and runtime output on the JVM.
+- **JDT Core tests**: the Java sources embedded in ECJ regression tests (`GenericTypeTest`, `LambdaExpressionsTest`, `SwitchPatternTest`, `RecordsRestrictedClassTest`, ...) are extracted into a corpus (EPL, can live in the repo).
+- **Real-world release gate: [ecj-non-regression-test](https://github.com/RoiSoleil/ecj-non-regression-test)**. It already builds the JDK modules and about a thousand open source projects (`projects.json`) with released ECJ, head ECJ and `javac`, records compile errors and compares performance (`scripts/metrics.py`, `scripts/perf-compare.py`). Merapi is added as a new label there (Maven through `<fork>`/`<executable>`, Gradle through `forkOptions.executable`). Eventually every project that `javac` compiles must compile with Merapi and pass its tests, and Merapi must beat `javac` in its performance report.
+- **JDT Core suite in `ecj` mode**: the `org.eclipse.jdt.core.tests.compiler` regression tests run with Merapi in `ecj` mode, with the exact expected problem logs (messages, positions, severities) and runtime output. The same sources also run in `javac` mode through a runner in the style of JDT's javac mode (`AbstractRegressionTest.runJavac`, `JavacTestOptions`), where ECJ's `Excuse` entries follow `javac`.
+- **Per-mode oracles**: `javac` mode is checked against `javac`, `ecj` mode against ECJ, `merapi` mode against the JLS-based expectations of the corpus.
+- **ECJ-only features** are implemented too, so 100% of the suite is in scope: annotation-based null analysis, resource leak analysis, ECJ options (`-warn:`, `-err:`, `-info:`, `-properties`, ...) and ECJ-only warnings.
+- **OpenJDK jtreg langtools tests**: GPL, never vendored; fetched at test time, run locally.
+- **Real projects**: the project ladder below, build with Merapi, run the project's own test suite.
+- **Fuzzing**: parser and class file reader fuzzed with `cargo fuzz`.
+- CI (GitHub Actions): unit tests, fixture oracle, small projects, benchmarks, on Linux/macOS/Windows and JDK 21/25/latest. Locally: jtreg, JDT corpus, big projects.
+
+## 5. Project ladder
+
+The rungs are taken from ecj-non-regression-test's `projects.json`, so each one is measured by the same runner, against `javac` and ECJ. Each rung must build with Merapi and pass its own tests; the final rung is the whole of `projects.json`.
+
+1. Hand-written fixtures and `Hello World`.
+2. Apache Commons CLI.
+3. Apache Commons Lang 3.
+4. Apache Commons Collections 4 (heavy generics).
+5. Jackson Core and Databind.
+6. Guava.
+7. JUnit 5.
+8. A Lombok + MapStruct project (annotation processing).
+9. A project built with Error Prone (`-Xplugin`, `com.sun.source`).
+10. Spring Framework.
+11. The JDK modules built by ecj-non-regression-test (`java.base`, `java.xml`, `java.net.http`, `java.desktop`).
+12. Every project of ecj-non-regression-test that `javac` compiles.
+
+## 6. Milestones
+
+| Milestone | Content | Exit criteria |
+|---|---|---|
+| M0 Foundations | Workspace, spans/interning/arenas, diagnostics renderers, CI, oracle harness, benchmark harness. | CI green on 3 OSes; harness compares a fixture with `javac`. |
+| M1 Hello World end to end | Lexer + full Java 25 parser (error-tolerant), class file writer, jimage reader, minimal resolution, codegen with StackMapTable, CLI skeleton. | `Hello World` and simple arithmetic/loops compile and run; faster than cold `javac`. |
+| M2 Core language | Classes, interfaces, fields, methods, constructors, statics, arrays, control flow, exceptions, strings, constant folding, definite assignment, overloads (non-generic). | JDT/jtreg subset for these features matches `javac`; rung 2. |
+| M3 Types and generics | Generic declarations, signatures, wildcards, capture, JLS 18 inference, bridges, raw types, unchecked warnings. | Rungs 3 and 4. |
+| M4 Nested and functional | Inner/local/anonymous classes, nestmates, lambdas, method references, enums, records, sealed, var. | Rungs 5 and 6. |
+| M5 Modern Java | Pattern matching (`instanceof`, switch, records, unnamed), switch expressions, text blocks, flexible constructor bodies, module imports, preview features of the latest JDK. | jtreg langtools for these features. |
+| M6 Modules and releases | `module-info.java`, `--module-path`, `--add-*`, `ct.sym`, `--release 8..latest`, multi-release outputs. | Modular test projects; `--release 8` builds of rungs 2-4. |
+| M7 Full CLI and lints | Every `javac` option, all `-Xlint` categories, `-Werror`, `-h` headers, `-parameters`, `-g` variants, javac-format diagnostics. | Option parity table complete; rung 7. |
+| M8 JVM bridge | Embedded JVM, annotation processing rounds, `javax.lang.model`, `com.sun.source`, `-Xplugin`, `javax.tools` jar. | Rungs 8 and 9; Maven and Gradle integration documented. |
+| M9 Scale | Incremental/daemon mode, memory and parallelism tuning, warm-`javac` benchmark. | Rung 10; faster than warm `javac` on rungs 3-6. |
+| M9b ECJ mode | Annotation-based null analysis, resource leak analysis, ECJ command-line options, messages and warnings, JDT Core runner. | ECJ-specific test classes (`NullAnnotationTest`, `ResourceLeakTests`, `BatchCompilerTest`, ...) pass in `ecj` mode. |
+| M10 Completeness | Remaining jtreg and JDT failures, JDK modules, the whole ecj-non-regression-test corpus. | Rungs 11 and 12; jtreg langtools pass rate tracked toward parity; JDT Core compiler suite passes in `ecj` mode. |
+
+Milestones overlap: once M1 lands, front-end, type system, codegen and test corpora progress in parallel worktrees.
+
+## 7. Working mode
+
+- Claude works autonomously and continuously on this plan, self-relaunching, using the full Max 5x quota; the user follows through commits.
+- Direct commits on `main`, each reviewed with `/code-review` before push.
+- Parallel agents in isolated git worktrees, one per crate/area, never two on the same files.
+- Every design decision and language rule is grounded in the sources, cited in the commit message, with any deliberate divergence stated:
+  - the JLS and JVMS of the targeted versions (docs.oracle.com/javase/specs);
+  - `javac`: `~/git/jdk` (sparse clone of openjdk/jdk: `src/jdk.compiler`, `src/java.compiler`, `test/langtools`);
+  - ECJ: `~/git/eclipse.jdt.core` (compiler and `org.eclipse.jdt.core.tests.compiler`);
+  - the tests of both, which show the edge cases and the expected diagnostics.
+- From M1 on, ecj-non-regression-test gets a `merapi` label, and its results drive the priorities: the most frequent failure families first.
+- Progress is tracked in this file: each milestone gets a status and the measured pass rates.
+
+## 8. Risks
+
+- Scope: level 3 is very large; the milestones keep the compiler usable at every step.
+- JLS 18 inference and overload resolution are the main compatibility risk: ported carefully from the specification, cross-checked with `javac` and ECJ.
+- Annotation processors relying on `javac` internals (Lombok) need a faithful `com.sun.tools.javac` facade, not just the public API.
+- JNI on four platforms: JVM discovery (`JAVA_HOME`, `libjvm` location) differs per OS.
+- Usage limits may throttle progress; work is split into small, resumable tasks.
+
+## 9. Rusty-JavaC audit
+
+[Rusty-JavaC](https://github.com/Eatgrapes/Rusty-JavaC) (MIT, 0.2.3, ~17.6k lines, 119 commits in May 2026, inactive since) was audited on 2026-11-27, built and tested, and run on small programs compared with `javac`.
+
+Findings:
+
+- Single crate, sequential file-by-file compilation, one top-level class per file, string-based type model.
+- No JDK class reading (no jimage, no `ct.sym`, no `--release`, no modules): JDK API and class hierarchy are hand-written tables.
+- No generic inference, no flow analysis, no definite assignment, no member/local classes, no method references, no switch patterns.
+- Backend delegated to `rust-asm`, whose frame computation uses a hard-coded class hierarchy (wrong frames for user classes).
+- Tests only check that `javac` accepts the fixtures; produced bytecode is never run or compared.
+- Small generic, lambda, inner-class and pattern programs hang, fail with `VerifyError`, or are rejected.
+
+Decision: **start from scratch**, no code copied. Ideas kept: a `logos` lexer and a `rowan` lossless syntax tree (as in rust-analyzer) for the error-tolerant front-end; rustc-style diagnostics. StackMapTable frames are computed by Merapi from its own type model, as `com.sun.tools.javac.jvm.Code` does in `javac`.
