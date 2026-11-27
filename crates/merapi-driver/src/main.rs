@@ -1,0 +1,23 @@
+fn main() {
+    let mut args = std::env::args_os();
+    let program = args
+        .next()
+        .map(|program| program.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "merapi".to_string());
+    let mut converted = Vec::new();
+    for arg in args {
+        match arg.into_string() {
+            Ok(arg) => converted.push(arg),
+            Err(arg) => {
+                eprintln!(
+                    "error: invalid argument encoding: {}",
+                    arg.to_string_lossy()
+                );
+                let mode = merapi_driver::mode_from_program(&program);
+                std::process::exit(merapi_driver::ExitCode::CommandLine.code(mode));
+            }
+        }
+    }
+    let code = merapi_driver::main_with_std(&program, converted);
+    std::process::exit(code);
+}

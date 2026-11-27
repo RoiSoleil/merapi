@@ -1,0 +1,460 @@
+pub mod argfile;
+pub mod encoding;
+pub mod options;
+
+use std::io::{IsTerminal, Write};
+use std::path::Path;
+
+use merapi_diag::{Diagnostic, Emitter, Format, Mode, messages};
+use merapi_span::SourceMap;
+
+use crate::encoding::Charset;
+use crate::options::{Action, DiagnosticsFormat, Options};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const JAVA_FEATURE: u32 = 27;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ExitCode {
+    Ok,
+    Error,
+    CommandLine,
+    System,
+}
+
+impl ExitCode {
+    pub fn code(self, mode: Mode) -> i32 {
+        match (mode, self) {
+            (_, ExitCode::Ok) => 0,
+            (Mode::Ecj, _) => -1,
+            (_, ExitCode::Error) => 1,
+            (_, ExitCode::CommandLine) => 2,
+            (_, ExitCode::System) => 3,
+        }
+    }
+}
+
+pub fn mode_from_program(program: &str) -> Mode {
+    let stem = Path::new(program)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    match stem {
+        "javac" => Mode::Javac,
+        "ecj" => Mode::Ecj,
+        _ => Mode::Merapi,
+    }
+}
+
+pub struct Output<'a> {
+    pub stdout: &'a mut dyn Write,
+    pub stderr: &'a mut dyn Write,
+    pub stderr_is_terminal: bool,
+}
+
+fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool) -> Format {
+    let color = terminal && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+    match requested {
+        DiagnosticsFormat::Human => Format::Human { color },
+        DiagnosticsFormat::Javac => Format::Javac,
+        DiagnosticsFormat::Ecj => Format::Ecj,
+        DiagnosticsFormat::Auto => match mode {
+            Mode::Merapi if !terminal => Format::Javac,
+            _ => Format::for_mode(mode, color),
+        },
+    }
+}
+
+fn version_text(mode: Mode) -> String {
+    match mode {
+        Mode::Merapi => format!("merapi {VERSION}\n"),
+        Mode::Javac => format!("javac {JAVA_FEATURE}\n"),
+        Mode::Ecj => format!("Eclipse Compiler for Java(TM) (Merapi {VERSION})\n"),
+    }
+}
+
+fn usage_text(mode: Mode) -> String {
+    let program = match mode {
+        Mode::Merapi => "merapi",
+        Mode::Javac => "javac",
+        Mode::Ecj => "ecj",
+    };
+    format!(
+        "Usage: {program} <options> <source files>\nuse --help for a list of possible options\n"
+    )
+}
+
+fn last_mode(args: &[String]) -> Option<Mode> {
+    args.iter()
+        .rev()
+        .find_map(|arg| arg.strip_prefix("--mode=").and_then(Mode::parse))
+}
+
+fn last_format(args: &[String]) -> DiagnosticsFormat {
+    args.iter()
+        .rev()
+        .find_map(|arg| match arg.strip_prefix("--diagnostics=")? {
+            "human" => Some(DiagnosticsFormat::Human),
+            "javac" => Some(DiagnosticsFormat::Javac),
+            "ecj" => Some(DiagnosticsFormat::Ecj),
+            _ => None,
+        })
+        .unwrap_or(DiagnosticsFormat::Auto)
+}
+
+fn argfile_diagnostic(error: argfile::ArgfileError) -> Diagnostic {
+    if error.error.kind() == std::io::ErrorKind::NotFound {
+        Diagnostic::error(messages::FILE_NOT_FOUND).arg(error.path)
+    } else {
+        Diagnostic::error(messages::ERROR_READING_FILE)
+            .arg(error.path)
+            .arg(error.error.to_string())
+    }
+}
+
+enum Trailer {
+    None,
+    Usage,
+    Summary,
+}
+
+struct Early<'o, 'w> {
+    out: &'o mut Output<'w>,
+    sources: SourceMap,
+}
+
+impl Early<'_, '_> {
+    fn fail(
+        &mut self,
+        mode: Mode,
+        format: DiagnosticsFormat,
+        diagnostic: &Diagnostic,
+        trailer: Trailer,
+        code: ExitCode,
+    ) -> (ExitCode, Mode) {
+        let format = select_format(mode, format, self.out.stderr_is_terminal);
+        let mut emitter = Emitter::new(mode, format);
+        let _ = write!(
+            self.out.stderr,
+            "{}",
+            emitter.emit(diagnostic, &self.sources)
+        );
+        match trailer {
+            Trailer::None => {}
+            Trailer::Usage => {
+                let _ = write!(self.out.stderr, "{}", usage_text(mode));
+            }
+            Trailer::Summary => {
+                let _ = write!(self.out.stderr, "{}", emitter.summary());
+            }
+        }
+        (code, mode)
+    }
+}
+
+pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode, Mode) {
+    let program_mode = mode_from_program(program);
+    let raw_mode = last_mode(&args).unwrap_or(program_mode);
+    let raw_format = last_format(&args);
+    let mut early = Early {
+        out,
+        sources: SourceMap::new(),
+    };
+    let expanded = match argfile::expand(args) {
+        Ok(expanded) => expanded,
+        Err(error) => {
+            let diagnostic = argfile_diagnostic(error);
+            return early.fail(
+                raw_mode,
+                raw_format,
+                &diagnostic,
+                Trailer::None,
+                ExitCode::System,
+            );
+        }
+    };
+    let mut mode = last_mode(&expanded).unwrap_or(program_mode);
+    let mut all_args = Vec::new();
+    if mode != Mode::Ecj {
+        if let Some(value) = std::env::var_os("JDK_JAVAC_OPTIONS") {
+            let value = value.to_string_lossy();
+            let tokens = match argfile::tokenize_env(&value) {
+                Ok(tokens) => tokens,
+                Err(argfile::UnmatchedQuote) => {
+                    let diagnostic =
+                        Diagnostic::error(messages::UNMATCHED_QUOTE).arg("JDK_JAVAC_OPTIONS");
+                    return early.fail(
+                        mode,
+                        last_format(&expanded),
+                        &diagnostic,
+                        Trailer::Usage,
+                        ExitCode::CommandLine,
+                    );
+                }
+            };
+            all_args = match argfile::expand(tokens) {
+                Ok(env_args) => env_args,
+                Err(error) => {
+                    let diagnostic = argfile_diagnostic(error);
+                    return early.fail(
+                        mode,
+                        last_format(&expanded),
+                        &diagnostic,
+                        Trailer::None,
+                        ExitCode::System,
+                    );
+                }
+            };
+            mode = last_mode(&expanded)
+                .or_else(|| last_mode(&all_args))
+                .unwrap_or(program_mode);
+        }
+    }
+    all_args.extend(expanded);
+    let requested_format = last_format(&all_args);
+    let options = match options::parse(mode, all_args) {
+        Ok(options) => options,
+        Err(diagnostic) => {
+            return early.fail(
+                mode,
+                requested_format,
+                &diagnostic,
+                Trailer::Usage,
+                ExitCode::CommandLine,
+            );
+        }
+    };
+    let mode = options.mode;
+    if !options.class_names.is_empty() && !options.processing_requested() {
+        let diagnostic = Diagnostic::error(messages::CLASS_NAMES_WITHOUT_PROCESSING)
+            .arg(options.class_names.join(","));
+        return early.fail(
+            mode,
+            options.diagnostics,
+            &diagnostic,
+            Trailer::Summary,
+            ExitCode::Error,
+        );
+    }
+    let charset = match options.encoding.as_deref() {
+        None => Charset::Utf8,
+        Some(name) => match Charset::for_java_name(name) {
+            Some(charset) => charset,
+            None => {
+                let diagnostic = Diagnostic::error(messages::UNSUPPORTED_ENCODING).arg(name);
+                return early.fail(
+                    mode,
+                    options.diagnostics,
+                    &diagnostic,
+                    Trailer::Summary,
+                    ExitCode::Error,
+                );
+            }
+        },
+    };
+    let format = select_format(mode, options.diagnostics, early.out.stderr_is_terminal);
+    let mut emitter = Emitter::new(mode, format);
+    let code = match options.action {
+        Action::Version => {
+            let _ = write!(early.out.stdout, "{}", version_text(mode));
+            ExitCode::Ok
+        }
+        Action::Help => {
+            let _ = write!(early.out.stdout, "{}", usage_text(mode));
+            ExitCode::Ok
+        }
+        Action::Compile => compile(&options, charset, &early.sources, &mut emitter, early.out),
+    };
+    (code, mode)
+}
+
+fn compile(
+    options: &Options,
+    charset: Charset,
+    sources: &SourceMap,
+    emitter: &mut Emitter,
+    out: &mut Output<'_>,
+) -> ExitCode {
+    if options.sources.is_empty() {
+        let diagnostic = Diagnostic::error(messages::NO_SOURCE_FILES);
+        let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
+        let _ = write!(out.stderr, "{}", usage_text(options.mode));
+        return ExitCode::CommandLine;
+    }
+    let mut status = ExitCode::Ok;
+    for path in &options.sources {
+        let shown = path.display().to_string();
+        let diagnostic = match std::fs::read(path) {
+            Ok(bytes) => match charset.decode(&bytes) {
+                Ok(text) => {
+                    sources.add(path.clone(), text);
+                    continue;
+                }
+                Err(unmappable) => {
+                    let valid = charset
+                        .decode(&bytes[..unmappable.offset])
+                        .unwrap_or_default();
+                    let offset = merapi_span::TextSize::of(valid.as_str());
+                    let lossy = charset.decode_lossy(&bytes);
+                    let file = sources.add(path.clone(), lossy);
+                    let span = merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
+                    let diagnostic = Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
+                        .arg(format!("{:X}", unmappable.byte))
+                        .arg(charset.name())
+                        .arg(shown)
+                        .at(span);
+                    let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
+                    if status == ExitCode::Ok {
+                        status = ExitCode::Error;
+                    }
+                    continue;
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Diagnostic::error(messages::FILE_NOT_FOUND).arg(shown)
+            }
+            Err(error) => Diagnostic::error(messages::ERROR_READING_FILE)
+                .arg(shown)
+                .arg(error.to_string()),
+        };
+        let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
+        status = ExitCode::CommandLine;
+    }
+    if status == ExitCode::CommandLine {
+        let _ = write!(out.stderr, "{}", usage_text(options.mode));
+        return status;
+    }
+    if status == ExitCode::Error {
+        let _ = write!(out.stderr, "{}", emitter.summary());
+        return status;
+    }
+    let diagnostic = Diagnostic::error(messages::NOT_IMPLEMENTED).arg("compilation");
+    let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
+    let _ = write!(out.stderr, "{}", emitter.summary());
+    ExitCode::Error
+}
+
+pub fn main_with_std(program: &str, args: Vec<String>) -> i32 {
+    let stdout = std::io::stdout();
+    let stderr = std::io::stderr();
+    let stderr_is_terminal = stderr.is_terminal();
+    let mut stdout = stdout.lock();
+    let mut stderr = stderr.lock();
+    let mut output = Output {
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        stderr_is_terminal,
+    };
+    let (code, mode) = run(program, args, &mut output);
+    code.code(mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_capture(program: &str, args: &[&str]) -> (ExitCode, Mode, String) {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut output = Output {
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            stderr_is_terminal: false,
+        };
+        let (code, mode) = run(
+            program,
+            args.iter().map(|s| s.to_string()).collect(),
+            &mut output,
+        );
+        (code, mode, String::from_utf8(stderr).unwrap())
+    }
+
+    #[test]
+    fn parse_errors_use_the_requested_mode() {
+        let (code, mode, stderr) = run_capture("merapi", &["--mode=ecj", "-bogus"]);
+        assert_eq!(code, ExitCode::CommandLine);
+        assert_eq!(mode, Mode::Ecj);
+        assert!(
+            stderr.starts_with("Unrecognized option : -bogus"),
+            "{stderr}"
+        );
+        assert_eq!(code.code(mode), -1);
+    }
+
+    #[test]
+    fn mode_from_argfile() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("args");
+        std::fs::write(&file, "--mode=ecj\n-bogus\n").unwrap();
+        let argfile = format!("@{}", file.display());
+        let (_, mode, _) = run_capture("merapi", &[&argfile]);
+        assert_eq!(mode, Mode::Ecj);
+    }
+
+    #[test]
+    fn missing_and_unreadable_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("Missing.java");
+        let (code, _, stderr) = run_capture("javac", &[missing.to_str().unwrap()]);
+        assert_eq!(code, ExitCode::CommandLine);
+        assert!(stderr.starts_with("error: file not found: "), "{stderr}");
+        assert!(stderr.contains("Usage: javac"), "{stderr}");
+        let (_, _, stderr) = run_capture("javac", &[dir.path().to_str().unwrap()]);
+        assert!(stderr.starts_with("error: invalid flag: "), "{stderr}");
+        let (code, _, stderr) = run_capture("javac", &["Foo"]);
+        assert_eq!(code, ExitCode::Error);
+        assert!(stderr.ends_with("1 error\n"), "{stderr}");
+        assert!(
+            stderr.starts_with("error: Class names, 'Foo', are only accepted if annotation processing is explicitly requested"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn latin1_source_is_decoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("L.java");
+        std::fs::write(&file, b"class L { String s = \"\xe9\"; }").unwrap();
+        let (_, _, stderr) = run_capture(
+            "javac",
+            &["-encoding", "ISO-8859-1", file.to_str().unwrap()],
+        );
+        assert!(!stderr.contains("error reading"), "{stderr}");
+        assert!(!stderr.contains("unmappable"), "{stderr}");
+        let (_, _, stderr) = run_capture("javac", &[file.to_str().unwrap()]);
+        assert!(
+            stderr.contains("unmappable character (0xE9) for encoding UTF-8"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn ecj_flags_before_mode() {
+        let (_, mode, stderr) = run_capture("merapi", &["-warn:+null", "--mode=ecj", "Nope.java"]);
+        assert_eq!(mode, Mode::Ecj);
+        assert!(!stderr.contains("Unrecognized option"), "{stderr}");
+    }
+
+    #[test]
+    fn unsupported_encoding_once() {
+        let (code, _, stderr) = run_capture("javac", &["-encoding", "FOO", "A.java", "B.java"]);
+        assert_eq!(code, ExitCode::Error);
+        assert_eq!(stderr, "error: unsupported encoding: FOO\n1 error\n");
+    }
+
+    #[test]
+    fn missing_argfile() {
+        let (code, _, stderr) = run_capture("javac", &["@missing-argfile.txt"]);
+        assert_eq!(code, ExitCode::System);
+        assert_eq!(stderr, "error: file not found: missing-argfile.txt\n");
+    }
+
+    #[test]
+    fn missing_option_value() {
+        let (_, _, stderr) = run_capture("javac", &["A.java", "-d"]);
+        assert!(
+            stderr.starts_with("error: -d requires an argument"),
+            "{stderr}"
+        );
+    }
+}

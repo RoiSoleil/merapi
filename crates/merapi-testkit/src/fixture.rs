@@ -1,0 +1,79 @@
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug)]
+pub struct Fixture {
+    pub name: String,
+    pub dir: PathBuf,
+    pub sources: Vec<PathBuf>,
+    pub options: Vec<String>,
+    pub main: Option<String>,
+    pub program_args: Vec<String>,
+}
+
+fn read_tokens(path: &Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .map(|text| text.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn collect_java(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_java(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "java") {
+            out.push(path);
+        }
+    }
+}
+
+impl Fixture {
+    pub fn load(root: &Path, dir: &Path) -> Option<Fixture> {
+        let mut sources = Vec::new();
+        collect_java(&dir.join("src"), &mut sources);
+        if sources.is_empty() {
+            return None;
+        }
+        sources.sort();
+        let name = dir
+            .strip_prefix(root)
+            .unwrap_or(dir)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let main = read_tokens(&dir.join("main")).into_iter().next();
+        Some(Fixture {
+            name,
+            dir: dir.to_path_buf(),
+            sources,
+            options: read_tokens(&dir.join("options")),
+            main,
+            program_args: read_tokens(&dir.join("args")),
+        })
+    }
+
+    pub fn discover(root: &Path) -> Vec<Fixture> {
+        let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+        let root = root.as_path();
+        let mut fixtures = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if let Some(fixture) = Fixture::load(root, &dir) {
+                fixtures.push(fixture);
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if entry.path().is_dir() {
+                    stack.push(entry.path());
+                }
+            }
+        }
+        fixtures.sort_by(|a, b| a.name.cmp(&b.name));
+        fixtures
+    }
+}

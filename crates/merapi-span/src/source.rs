@@ -1,0 +1,184 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use parking_lot::RwLock;
+use text_size::{TextRange, TextSize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct FileId(u32);
+
+impl FileId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Span {
+    pub file: FileId,
+    pub range: TextRange,
+}
+
+impl Span {
+    pub fn new(file: FileId, range: TextRange) -> Span {
+        Span { file, range }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LineCol {
+    pub line: u32,
+    pub col_utf16: u32,
+}
+
+#[derive(Debug)]
+pub struct SourceFile {
+    id: FileId,
+    path: PathBuf,
+    text: Arc<str>,
+    line_starts: Vec<TextSize>,
+}
+
+impl SourceFile {
+    fn new(id: FileId, path: PathBuf, text: Arc<str>) -> SourceFile {
+        let line_starts = compute_line_starts(&text);
+        SourceFile {
+            id,
+            path,
+            text,
+            line_starts,
+        }
+    }
+
+    pub fn id(&self) -> FileId {
+        self.id
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.line_starts.len()
+    }
+
+    pub fn line_index(&self, offset: TextSize) -> usize {
+        match self.line_starts.binary_search(&offset) {
+            Ok(index) => index,
+            Err(index) => index - 1,
+        }
+    }
+
+    pub fn line_range(&self, line_index: usize) -> TextRange {
+        let start = self.line_starts[line_index];
+        let end = self
+            .line_starts
+            .get(line_index + 1)
+            .copied()
+            .unwrap_or_else(|| TextSize::of(&*self.text));
+        let line = &self.text[TextRange::new(start, end)];
+        let content_len = line.trim_end_matches(['\n', '\r']).len();
+        TextRange::at(start, TextSize::from(content_len as u32))
+    }
+
+    pub fn line_text(&self, line_index: usize) -> &str {
+        &self.text[self.line_range(line_index)]
+    }
+
+    pub fn line_col(&self, offset: TextSize) -> LineCol {
+        let line_index = self.line_index(offset);
+        let start = self.line_starts[line_index];
+        let prefix = &self.text[TextRange::new(start, offset)];
+        LineCol {
+            line: line_index as u32 + 1,
+            col_utf16: prefix.encode_utf16().count() as u32,
+        }
+    }
+}
+
+fn compute_line_starts(text: &str) -> Vec<TextSize> {
+    let bytes = text.as_bytes();
+    let mut starts = vec![TextSize::from(0)];
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => starts.push(TextSize::from(i as u32 + 1)),
+            b'\r' => {
+                if bytes.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                starts.push(TextSize::from(i as u32 + 1));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    starts
+}
+
+#[derive(Default)]
+pub struct SourceMap {
+    files: RwLock<Vec<Arc<SourceFile>>>,
+}
+
+impl SourceMap {
+    pub fn new() -> SourceMap {
+        SourceMap::default()
+    }
+
+    pub fn add(&self, path: impl Into<PathBuf>, text: impl Into<Arc<str>>) -> FileId {
+        let mut files = self.files.write();
+        let id = FileId(files.len() as u32);
+        files.push(Arc::new(SourceFile::new(id, path.into(), text.into())));
+        id
+    }
+
+    pub fn get(&self, id: FileId) -> Arc<SourceFile> {
+        self.files.read()[id.index()].clone()
+    }
+
+    pub fn len(&self) -> usize {
+        self.files.read().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn java_line_terminators() {
+        let map = SourceMap::new();
+        let id = map.add("A.java", "a\nb\r\nc\rd");
+        let file = map.get(id);
+        assert_eq!(file.line_count(), 4);
+        assert_eq!(file.line_text(0), "a");
+        assert_eq!(file.line_text(1), "b");
+        assert_eq!(file.line_text(2), "c");
+        assert_eq!(file.line_text(3), "d");
+        assert_eq!(
+            file.line_col(TextSize::from(5)),
+            LineCol {
+                line: 3,
+                col_utf16: 0
+            }
+        );
+    }
+
+    #[test]
+    fn utf16_columns() {
+        let map = SourceMap::new();
+        let id = map.add("A.java", "String s = \"\u{1F600}\"; int x;");
+        let file = map.get(id);
+        let offset = file.text().find("int").unwrap();
+        assert_eq!(file.line_col(TextSize::from(offset as u32)).col_utf16, 17);
+    }
+}

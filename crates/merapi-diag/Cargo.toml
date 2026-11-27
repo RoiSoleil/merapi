@@ -1,0 +1,13 @@
+[package]
+name = "merapi-diag"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+merapi-span = { version = "0.1.0", path = "../merapi-span" }
+
+[lints]
+workspace = true

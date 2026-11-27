@@ -1,0 +1,126 @@
+use std::fmt::Write;
+
+use merapi_span::{SourceMap, TextSize};
+
+use crate::diagnostic::{Diagnostic, Severity};
+
+const SEPARATOR: &str = "----------";
+
+fn severity_word(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "ERROR",
+        Severity::Warning => "WARNING",
+        Severity::Info | Severity::Note => "INFO",
+    }
+}
+
+pub(crate) fn render(
+    diagnostic: &Diagnostic,
+    message: &str,
+    sources: &SourceMap,
+    index: usize,
+    opens_unit: bool,
+) -> String {
+    let mut out = String::new();
+    let Some(label) = &diagnostic.primary else {
+        let _ = writeln!(out, "{message}");
+        return out;
+    };
+    let file = sources.get(label.span.file);
+    if opens_unit {
+        out.push_str(SEPARATOR);
+        out.push('\n');
+    }
+    let line_index = file.line_index(label.span.range.start());
+    let _ = write!(
+        out,
+        "{}. {} in {} (at line {})\n\t",
+        index,
+        severity_word(diagnostic.severity),
+        std::path::absolute(file.path())
+            .unwrap_or_else(|_| file.path().to_path_buf())
+            .display(),
+        line_index + 1
+    );
+    let text = file.text();
+    let first_line = file.line_range(line_index);
+    let range = label.span.range;
+    let last_char = if range.is_empty() {
+        range.start()
+    } else {
+        range.end() - TextSize::from(1)
+    };
+    let last_line = file.line_range(file.line_index(last_char));
+    let begin = usize::from(first_line.start());
+    let begin = begin
+        + text[begin..]
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count()
+            .min(usize::from(label.span.range.start()) - begin);
+    let end = usize::from(last_line.end()).max(begin);
+    out.push_str(&text[begin..end]);
+    out.push_str("\n\t");
+    let start = usize::from(label.span.range.start());
+    for c in text[begin..start].chars() {
+        out.push(if c == '\t' { '\t' } else { ' ' });
+    }
+    let marked_end = if range.is_empty() {
+        start + text[start..].chars().next().map_or(0, char::len_utf8)
+    } else {
+        usize::from(range.end()).min(text.len())
+    };
+    for _ in text[start..marked_end.max(start)].encode_utf16() {
+        out.push('^');
+    }
+    out.push('\n');
+    out.push_str(message);
+    out.push('\n');
+    out.push_str(SEPARATOR);
+    out.push('\n');
+    out
+}
+
+pub(crate) fn summary(errors: usize, warnings: usize, infos: usize) -> String {
+    let problems = errors + warnings + infos;
+    if problems == 0 {
+        return String::new();
+    }
+    let count = |n: usize, one: &str, many: &str| {
+        if n == 1 {
+            one.to_string()
+        } else {
+            format!("{n} {many}")
+        }
+    };
+    let error_message = (errors > 0).then(|| count(errors, "1 error", "errors"));
+    let warning_message = (warnings > 0).then(|| count(warnings, "1 warning", "warnings"));
+    let info_message = (infos > 0).then(|| count(infos, "1 info", "infos"));
+    let line = if problems == 1 {
+        let what = error_message
+            .or(info_message)
+            .or(warning_message)
+            .unwrap_or_default();
+        format!("1 problem ({what})")
+    } else if problems == infos || problems == errors || problems == warnings {
+        let what = error_message
+            .or(warning_message)
+            .or(info_message)
+            .unwrap_or_default();
+        format!("{problems} problems ({what})")
+    } else if infos == 0 {
+        format!(
+            "{problems} problems ({}, {})",
+            error_message.unwrap_or_default(),
+            warning_message.unwrap_or_default()
+        )
+    } else {
+        format!(
+            "{problems} problems ({}, {}, {})",
+            error_message.unwrap_or_else(|| format!("{errors} errors")),
+            warning_message.unwrap_or_else(|| format!("{warnings} warnings")),
+            info_message.unwrap_or_default()
+        )
+    };
+    format!("{line}\n")
+}

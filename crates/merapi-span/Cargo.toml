@@ -1,0 +1,15 @@
+[package]
+name = "merapi-span"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lasso = { version = "0.7.3", features = ["multi-threaded"] }
+parking_lot = "0.12.5"
+text-size = "1.1.1"
+
+[lints]
+workspace = true
