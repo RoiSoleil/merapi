@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 use crate::mutf8;
 
 pub const MAGIC: u32 = 0xCAFE_DADA;
+pub(crate) const MAX_RESOURCE_SIZE: u64 = i32::MAX as u64;
 const HEADER_SIZE: usize = 28;
 const SUPPORTED_MAJOR: u16 = 1;
 
@@ -229,7 +230,7 @@ impl JImage {
         let slot = mutf8::hash(name, mutf8::HASH_MULTIPLIER) % count;
         let value = self.table_slot(self.header.redirect_offset(), slot as usize) as i32;
         match value {
-            v if v < 0 => Some((-v - 1) as usize),
+            v if v < 0 => Some((-(v as i64) - 1) as usize),
             v if v > 0 => Some((mutf8::hash(name, v) % count) as usize),
             _ => None,
         }
@@ -292,7 +293,16 @@ impl JImage {
     }
 
     pub fn read(&self, location: &Location<'_>) -> Result<Cow<'_, [u8]>> {
-        let offset = location.content_offset() as usize;
+        let offset =
+            usize::try_from(location.content_offset()).map_err(|_| self.corrupt("bad offset"))?;
+        for (what, size) in [
+            ("compressed", location.compressed_size()),
+            ("uncompressed", location.uncompressed_size()),
+        ] {
+            if size > MAX_RESOURCE_SIZE {
+                return Err(self.corrupt(format!("bad {what} size: {size}")));
+            }
+        }
         let start = self
             .header
             .index_size()
@@ -350,20 +360,24 @@ impl JImage {
 
     pub fn modules(&self) -> Result<Vec<Cow<'_, str>>> {
         let children = self.directory("/modules")?.unwrap_or_default();
-        children
-            .iter()
-            .filter(|c| matches!(c.kind(), Ok(LocationKind::ModulesDir)))
-            .map(|c| c.base())
-            .collect()
+        let mut out = Vec::with_capacity(children.len());
+        for child in &children {
+            if child.kind()? == LocationKind::ModulesDir {
+                out.push(child.base()?);
+            }
+        }
+        Ok(out)
     }
 
     pub fn packages(&self) -> Result<Vec<Cow<'_, str>>> {
         let children = self.directory("/packages")?.unwrap_or_default();
-        children
-            .iter()
-            .filter(|c| matches!(c.kind(), Ok(LocationKind::PackagesDir)))
-            .map(|c| c.base())
-            .collect()
+        let mut out = Vec::with_capacity(children.len());
+        for child in &children {
+            if child.kind()? == LocationKind::PackagesDir {
+                out.push(child.base()?);
+            }
+        }
+        Ok(out)
     }
 
     pub fn package_links(&self, package: &str) -> Result<Vec<PackageLink<'_>>> {

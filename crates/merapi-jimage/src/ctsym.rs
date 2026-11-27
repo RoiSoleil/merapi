@@ -15,6 +15,7 @@ use crate::zip::Zip;
 
 pub(crate) const UNNAMED: u32 = u32::MAX;
 const PREVIEW_CODE: char = '@';
+const MIN_KNOWN_TARGET: u32 = 5;
 const MODULES_SUFFIX: &str = "-modules";
 const SIG: &[u8] = b".sig";
 
@@ -159,7 +160,7 @@ impl CtSym {
                 if c == PREVIEW_CODE {
                     continue;
                 }
-                if let Some(release) = c.to_digit(36) {
+                if let Some(release) = c.to_digit(36).filter(|&r| r >= MIN_KNOWN_TARGET) {
                     if !releases.contains(&release) {
                         releases.push(release);
                     }

@@ -56,7 +56,8 @@ pub(crate) fn module_exports(data: &[u8]) -> Option<Vec<String>> {
     let mut i = 1;
     while i < count {
         let tag = r.bytes(1)?[0];
-        pool[i] = match tag {
+        let mut width = 1;
+        let constant = match tag {
             1 => {
                 let length = r.u16()? as usize;
                 Constant::Utf8(r.bytes(length)?)
@@ -67,8 +68,11 @@ pub(crate) fn module_exports(data: &[u8]) -> Option<Vec<String>> {
                 Constant::Other
             }
             5 | 6 => {
+                if i + 1 >= count {
+                    return None;
+                }
                 r.bytes(8)?;
-                i += 1;
+                width = 2;
                 Constant::Other
             }
             7 | 8 | 16 | 19 => {
@@ -81,7 +85,8 @@ pub(crate) fn module_exports(data: &[u8]) -> Option<Vec<String>> {
             }
             _ => return None,
         };
-        i += 1;
+        pool[i] = constant;
+        i += width;
     }
     let utf8 = |index: u16| match pool.get(index as usize) {
         Some(Constant::Utf8(bytes)) => Some(*bytes),
@@ -117,4 +122,59 @@ pub(crate) fn module_exports(data: &[u8]) -> Option<Vec<String>> {
         return Some(packages);
     }
     Some(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::module_exports;
+
+    fn header(count: u16) -> Vec<u8> {
+        let mut out = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 53];
+        out.extend_from_slice(&count.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn long_in_last_slot_is_rejected() {
+        let mut data = header(2);
+        data.push(5);
+        data.extend_from_slice(&[0; 8]);
+        assert_eq!(module_exports(&data), None);
+        let mut data = header(3);
+        data.push(6);
+        data.extend_from_slice(&[0; 8]);
+        data.extend_from_slice(&[0; 8]);
+        assert_eq!(module_exports(&data), None);
+    }
+
+    #[test]
+    fn truncated_inputs_are_rejected() {
+        assert_eq!(module_exports(&[]), None);
+        assert_eq!(module_exports(&[0xCA, 0xFE, 0xBA, 0xBE]), None);
+        let mut data = header(0xFFFF);
+        data.push(1);
+        assert_eq!(module_exports(&data), None);
+        let mut data = header(1);
+        data.extend_from_slice(&[0; 6]);
+        data.extend_from_slice(&[0xFF, 0xFF]);
+        assert_eq!(module_exports(&data), None);
+    }
+
+    #[test]
+    fn exports_are_read() {
+        let mut data = header(5);
+        for s in [&b"Module"[..], b"p/q"] {
+            data.push(1);
+            data.extend_from_slice(&(s.len() as u16).to_be_bytes());
+            data.extend_from_slice(s);
+        }
+        data.extend_from_slice(&[20, 0, 2]);
+        data.extend_from_slice(&[19, 0, 2]);
+        data.extend_from_slice(&[0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        data.extend_from_slice(&[0, 1, 0, 1]);
+        let body = [0, 4, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 0, 0, 0, 0];
+        data.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        data.extend_from_slice(&body);
+        assert_eq!(module_exports(&data), Some(vec!["p/q".to_string()]));
+    }
 }

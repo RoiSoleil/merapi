@@ -1,7 +1,7 @@
 use std::io::Read;
 
 use crate::error::Result;
-use crate::jimage::JImage;
+use crate::jimage::{JImage, MAX_RESOURCE_SIZE};
 
 const HEADER_MAGIC: u32 = 0xCAFE_FAFA;
 const HEADER_SIZE: usize = 29;
@@ -39,9 +39,11 @@ pub(crate) fn decompress(image: &JImage, compressed: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn inflate(image: &JImage, input: &[u8], uncompressed: u64) -> Result<Vec<u8>> {
-    let size = usize::try_from(uncompressed)
-        .map_err(|_| image.corrupt("required array size too large"))?;
-    let mut out = Vec::with_capacity(size);
+    if uncompressed > MAX_RESOURCE_SIZE {
+        return Err(image.corrupt(format!("bad uncompressed size: {uncompressed}")));
+    }
+    let size = uncompressed as usize;
+    let mut out = Vec::with_capacity(size.min(input.len().saturating_mul(4)));
     flate2::read::ZlibDecoder::new(input)
         .take(uncompressed)
         .read_to_end(&mut out)
@@ -97,7 +99,8 @@ impl<'a> StringSharing<'a> {
         out.extend_from_slice(self.bytes(8)?);
         let count = self.u16()?;
         out.extend_from_slice(&count.to_be_bytes());
-        let mut i = 1;
+        let count = count as usize;
+        let mut i: usize = 1;
         while i < count {
             let tag = self.u8()?;
             match tag {
@@ -123,6 +126,11 @@ impl<'a> StringSharing<'a> {
                         ))
                     })?;
                     if tag == 5 || tag == 6 {
+                        if i + 1 >= count {
+                            return Err(self.image.corrupt(
+                                "long or double constant in the last constant pool slot",
+                            ));
+                        }
                         i += 1;
                     }
                     out.push(tag);

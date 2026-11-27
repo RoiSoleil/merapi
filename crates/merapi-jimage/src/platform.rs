@@ -62,6 +62,29 @@ fn ct_sym_path(java_home: &Path) -> PathBuf {
     java_home.join("lib").join("ct.sym")
 }
 
+fn jdk_feature(java_home: &Path) -> Option<u32> {
+    let release = std::fs::read_to_string(java_home.join("release")).ok()?;
+    let version = release
+        .lines()
+        .find_map(|line| line.strip_prefix("JAVA_VERSION="))?
+        .trim()
+        .trim_matches('"');
+    let mut parts = version.split(['.', '_', '-', '+']);
+    let first: u32 = parts.next()?.parse().ok()?;
+    if first == 1 {
+        parts.next()?.parse().ok()
+    } else {
+        Some(first)
+    }
+}
+
+fn known_releases(java_home: &Path, releases: Vec<u32>) -> Vec<u32> {
+    match jdk_feature(java_home) {
+        Some(max) => releases.into_iter().filter(|&r| r <= max).collect(),
+        None => releases,
+    }
+}
+
 fn split_package(internal: &str) -> &str {
     internal.rfind('/').map_or("", |slash| &internal[..slash])
 }
@@ -84,7 +107,7 @@ impl Platform {
         let java_home = java_home.as_ref();
         let ctsym = CtSym::open(ct_sym_path(java_home))?;
         let candidates = ctsym.release_candidates(release)?;
-        let supported = ctsym.supported_releases()?;
+        let supported = known_releases(java_home, ctsym.supported_releases()?);
         if !supported.contains(&release) {
             return Err(Error::UnsupportedRelease { release, supported });
         }
@@ -120,7 +143,9 @@ impl Platform {
     }
 
     pub fn supported_releases(java_home: impl AsRef<Path>) -> Result<Vec<u32>> {
-        CtSym::open(ct_sym_path(java_home.as_ref()))?.supported_releases()
+        let java_home = java_home.as_ref();
+        let ctsym = CtSym::open(ct_sym_path(java_home))?;
+        Ok(known_releases(java_home, ctsym.supported_releases()?))
     }
 
     fn new(java_home: &Path, release: Option<u32>, backend: Backend) -> Platform {
