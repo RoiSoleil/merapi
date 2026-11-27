@@ -91,21 +91,26 @@ impl Instruction<'_> {
     }
 }
 
+pub const NONZERO_PADDING_BYTES_IN_SWITCH_MAJOR_VERSION: u16 = 51;
+
 #[derive(Clone)]
 pub struct Instructions<'a> {
     cursor: Cursor<'a>,
     failed: bool,
+    zero_padding: bool,
 }
 
 impl<'a> Instructions<'a> {
-    pub fn new(code: &'a [u8], base: usize) -> Instructions<'a> {
+    pub fn new(code: &'a [u8], base: usize, major_version: u16) -> Instructions<'a> {
         Instructions {
             cursor: Cursor::new(code, base),
             failed: false,
+            zero_padding: major_version >= NONZERO_PADDING_BYTES_IN_SWITCH_MAJOR_VERSION,
         }
     }
 
     fn decode(&mut self) -> Result<(u32, Instruction<'a>)> {
+        let zero_padding = self.zero_padding;
         let c = &mut self.cursor;
         let at = c.pos() as u32;
         let start = c.offset();
@@ -164,7 +169,7 @@ impl<'a> Instructions<'a> {
             OperandFormat::NewArray => Instruction::NewArray(c.u1()?),
             OperandFormat::TableSwitch => {
                 let pad = (4 - (at as usize + 1) % 4) % 4;
-                if c.bytes(pad)?.iter().any(|&b| b != 0) {
+                if c.bytes(pad)?.iter().any(|&b| b != 0) && zero_padding {
                     return Err(bad());
                 }
                 let default = c.i4()?;
@@ -186,7 +191,7 @@ impl<'a> Instructions<'a> {
             }
             OperandFormat::LookupSwitch => {
                 let pad = (4 - (at as usize + 1) % 4) % 4;
-                if c.bytes(pad)?.iter().any(|&b| b != 0) {
+                if c.bytes(pad)?.iter().any(|&b| b != 0) && zero_padding {
                     return Err(bad());
                 }
                 let default = c.i4()?;
@@ -238,5 +243,31 @@ impl<'a> Iterator for Instructions<'a> {
             self.failed = true;
         }
         Some(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn switch_with_padding(pad: u8) -> Vec<u8> {
+        let mut code = vec![0xaa, pad, 0, 0];
+        for v in [5i32, 0, 0, 5] {
+            code.extend_from_slice(&v.to_be_bytes());
+        }
+        code.push(0xb1);
+        code
+    }
+
+    #[test]
+    fn nonzero_switch_padding_is_only_accepted_before_version_51() {
+        let code = switch_with_padding(7);
+        let old: Vec<_> = Instructions::new(&code, 0, 50).collect();
+        assert!(old.iter().all(|r| r.is_ok()));
+        assert_eq!(old.len(), 2);
+        let new: Vec<_> = Instructions::new(&code, 0, 51).collect();
+        assert!(new[0].is_err());
+        let clean = switch_with_padding(0);
+        assert!(Instructions::new(&clean, 0, 69).all(|r| r.is_ok()));
     }
 }

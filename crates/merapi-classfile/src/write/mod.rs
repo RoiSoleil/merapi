@@ -20,6 +20,7 @@ pub use pool::{ConstantPoolBuilder, PoolEntry};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteError {
     PoolOverflow,
+    ConstantTooLong,
     UnboundLabel(u32),
     CodeTooLarge,
     StackUnderflow,
@@ -38,6 +39,9 @@ impl fmt::Display for WriteError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             WriteError::PoolOverflow => f.write_str("constant pool overflow"),
+            WriteError::ConstantTooLong => {
+                f.write_str("constant string too long (more than 65535 modified UTF-8 bytes)")
+            }
             WriteError::UnboundLabel(l) => write!(f, "label {l} is not bound"),
             WriteError::CodeTooLarge => f.write_str("code too large"),
             WriteError::StackUnderflow => f.write_str("operand stack underflow"),

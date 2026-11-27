@@ -113,10 +113,15 @@ pub struct ConstantPool<'a> {
     data: &'a [u8],
     offsets: Vec<u32>,
     end: usize,
+    major_version: u16,
 }
 
 impl<'a> ConstantPool<'a> {
-    pub(crate) fn parse(data: &'a [u8], c: &mut Cursor<'a>) -> Result<ConstantPool<'a>> {
+    pub(crate) fn parse(
+        data: &'a [u8],
+        c: &mut Cursor<'a>,
+        major_version: u16,
+    ) -> Result<ConstantPool<'a>> {
         let count = c.u2()? as usize;
         let mut offsets = vec![0u32; count.max(1)];
         let mut i = 1;
@@ -140,6 +145,9 @@ impl<'a> ConstantPool<'a> {
             };
             c.skip(len)?;
             if t == tag::LONG || t == tag::DOUBLE {
+                if i + 1 >= count {
+                    return Err(Error::new(ErrorKind::BadConstantIndex(i as u16), at));
+                }
                 i += 2;
             } else {
                 i += 1;
@@ -149,7 +157,12 @@ impl<'a> ConstantPool<'a> {
             data,
             offsets,
             end: c.offset(),
+            major_version,
         })
+    }
+
+    pub fn major_version(&self) -> u16 {
+        self.major_version
     }
 
     #[inline]
@@ -319,5 +332,32 @@ impl<'a> ConstantPool<'a> {
             Constant::Package { name } => self.utf8(name),
             _ => Err(Self::wrong(index, "Package")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::class::ClassFile;
+    use crate::error::ErrorKind;
+
+    fn class_with_pool(count: u16, entries: &[u8]) -> Vec<u8> {
+        let mut b = vec![0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 52];
+        b.extend_from_slice(&count.to_be_bytes());
+        b.extend_from_slice(entries);
+        b.extend_from_slice(&[0; 14]);
+        b
+    }
+
+    #[test]
+    fn wide_constant_in_the_last_slot_is_rejected() {
+        let long = [5, 0, 0, 0, 0, 0, 0, 0, 1];
+        let err = ClassFile::parse(&class_with_pool(2, &long)).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::BadConstantIndex(1));
+        let double = [6, 0, 0, 0, 0, 0, 0, 0, 1];
+        let err = ClassFile::parse(&class_with_pool(2, &double)).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::BadConstantIndex(1));
+        let bytes = class_with_pool(3, &long);
+        let cf = ClassFile::parse(&bytes).unwrap();
+        assert_eq!(cf.constant_pool.get(1).unwrap(), super::Constant::Long(1));
     }
 }

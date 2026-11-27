@@ -613,3 +613,73 @@ fn frames_use_the_most_compact_encoding() {
     ]);
     assert_eq!(kinds, vec![0, 64, 253, 249, 255, 255, 247, 252, 255]);
 }
+
+#[test]
+fn too_long_constant_fails_to_write() {
+    let mut b = ClassBuilder::new(
+        version::JAVA_25,
+        access::SUPER,
+        "gen/L",
+        Some("java/lang/Object"),
+    );
+    let s = b.pool.string(&"y".repeat(70_000));
+    let mut c = CodeBuilder::new();
+    c.emit(Insn::Ldc {
+        index: s,
+        wide: true,
+    });
+    c.op(Opcode::Pop);
+    c.op(Opcode::Return);
+    b.add_method(access::STATIC, "m", "()V").set_code(c);
+    assert_eq!(
+        b.to_bytes(),
+        Err(merapi_classfile::write::WriteError::ConstantTooLong)
+    );
+}
+
+#[test]
+fn old_class_with_nonzero_switch_padding_round_trips() {
+    let mut b = ClassBuilder::new(
+        version::JAVA_6,
+        access::SUPER,
+        "gen/P",
+        Some("java/lang/Object"),
+    );
+    let mut c = CodeBuilder::new();
+    let end = c.new_label();
+    c.op(Opcode::Iconst0);
+    c.emit(Insn::TableSwitch {
+        default: end,
+        low: 0,
+        targets: vec![end],
+    });
+    c.bind(end);
+    c.op(Opcode::Return);
+    b.add_method(access::STATIC, "m", "()V").set_code(c);
+    let mut bytes = b.to_bytes().unwrap();
+    let code_offset = {
+        let cf = ClassFile::parse(&bytes).unwrap();
+        let m = cf.methods.get(0).unwrap();
+        m.code(&cf.constant_pool).unwrap().unwrap().code_offset
+    };
+    bytes[code_offset + 2] = 0x11;
+    bytes[code_offset + 3] = 0x22;
+    common::walk(&bytes).unwrap();
+    let cf = ClassFile::parse(&bytes).unwrap();
+    let preserved =
+        merapi_classfile::write::from_class(&cf, merapi_classfile::write::Mode::Preserve)
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+    assert_eq!(preserved, bytes);
+    let rebuilt = merapi_classfile::write::from_class(
+        &cf,
+        merapi_classfile::write::Mode::Rebuild { compute_maxs: true },
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    common::walk(&rebuilt).unwrap();
+    bytes[6..8].copy_from_slice(&version::JAVA_7.to_be_bytes());
+    assert!(common::walk(&bytes).is_err());
+}

@@ -193,7 +193,7 @@ impl Index {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ConstantPoolBuilder {
     entries: Vec<Option<PoolEntry>>,
     index: Index,
@@ -201,6 +201,13 @@ pub struct ConstantPoolBuilder {
     bootstrap_map: HashMap<(u16, Vec<u16>), u16, FxBuild>,
     names: Vec<(&'static str, u16)>,
     overflow: bool,
+    too_long: bool,
+}
+
+impl Default for ConstantPoolBuilder {
+    fn default() -> ConstantPoolBuilder {
+        ConstantPoolBuilder::new()
+    }
 }
 
 impl ConstantPoolBuilder {
@@ -217,7 +224,11 @@ impl ConstantPoolBuilder {
                 slots: vec![0; (n * 2).next_power_of_two().max(64)],
                 len: 0,
             },
-            ..Default::default()
+            bootstrap: Vec::new(),
+            bootstrap_map: HashMap::default(),
+            names: Vec::new(),
+            overflow: false,
+            too_long: false,
         }
     }
 
@@ -233,11 +244,21 @@ impl ConstantPoolBuilder {
         self.overflow
     }
 
+    pub fn has_too_long_utf8(&self) -> bool {
+        self.too_long
+    }
+
     pub fn get(&self, index: u16) -> Option<&PoolEntry> {
         self.entries.get(index as usize)?.as_ref()
     }
 
     fn push(&mut self, entry: PoolEntry) -> u16 {
+        if let PoolEntry::Utf8(b) = &entry
+            && b.len() > 0xFFFF
+        {
+            self.too_long = true;
+            return 0;
+        }
         let size = if entry.is_wide() { 2 } else { 1 };
         if self.entries.len() + size > 0xFFFF {
             self.overflow = true;
@@ -293,7 +314,7 @@ impl ConstantPoolBuilder {
             return i;
         }
         let i = self.utf8(s);
-        if !self.overflow {
+        if i != 0 {
             self.names.push((s, i));
         }
         i
@@ -498,5 +519,31 @@ impl ConstantPoolBuilder {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_keeps_the_index_zero_placeholder() {
+        let mut p = ConstantPoolBuilder::default();
+        assert_eq!(p.utf8("a"), 1);
+        assert_eq!(p.len(), 2);
+        assert_eq!(p.utf8("a"), 1);
+    }
+
+    #[test]
+    fn utf8_longer_than_65535_bytes_is_rejected() {
+        let mut p = ConstantPoolBuilder::new();
+        let max = "x".repeat(0xFFFF);
+        assert_eq!(p.utf8(&max), 1);
+        assert!(!p.has_too_long_utf8());
+        assert_eq!(p.utf8(&"x".repeat(0x10000)), 0);
+        assert!(p.has_too_long_utf8());
+        let mut q = ConstantPoolBuilder::new();
+        q.string(&"\0".repeat(40_000));
+        assert!(q.has_too_long_utf8());
     }
 }

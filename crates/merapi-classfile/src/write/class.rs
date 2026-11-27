@@ -171,6 +171,9 @@ impl ClassBuilder {
         } else {
             put_attributes(&mut body, &self.attributes, pool, None)?;
         }
+        if pool.has_too_long_utf8() {
+            return Err(WriteError::ConstantTooLong);
+        }
         if pool.overflowed() {
             return Err(WriteError::PoolOverflow);
         }

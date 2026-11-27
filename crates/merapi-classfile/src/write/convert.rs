@@ -572,6 +572,18 @@ impl<'a> Converter<'a, '_> {
         };
         for r in code.instructions() {
             let (at, insn) = r?;
+            if self.mode == Mode::Preserve
+                && matches!(
+                    insn,
+                    Instruction::TableSwitch(_) | Instruction::LookupSwitch(_)
+                )
+            {
+                let start = at as usize + 1;
+                let pad = (4 - start % 4) % 4;
+                if code.code[start..start + pad].iter().any(|&b| b != 0) {
+                    return Err(unrepresentable(code.code_offset + start));
+                }
+            }
             ps.boundary[at as usize] = true;
             insns.push((at, insn));
         }

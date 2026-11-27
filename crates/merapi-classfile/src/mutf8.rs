@@ -31,7 +31,9 @@ impl<'a> JavaStr<'a> {
         let mut i = 0;
         while i < b.len() {
             let c = b[i];
-            if c & 0x80 == 0 {
+            if c == 0 {
+                return None;
+            } else if c & 0x80 == 0 {
                 out.push(c as u16);
                 i += 1;
             } else if c & 0xE0 == 0xC0 {
@@ -39,7 +41,11 @@ impl<'a> JavaStr<'a> {
                 if c2 & 0xC0 != 0x80 {
                     return None;
                 }
-                out.push((((c & 0x1F) as u16) << 6) | (c2 & 0x3F) as u16);
+                let u = (((c & 0x1F) as u16) << 6) | (c2 & 0x3F) as u16;
+                if u != 0 && u < 0x80 {
+                    return None;
+                }
+                out.push(u);
                 i += 2;
             } else if c & 0xF0 == 0xE0 {
                 let c2 = *b.get(i + 1)?;
@@ -47,9 +53,12 @@ impl<'a> JavaStr<'a> {
                 if c2 & 0xC0 != 0x80 || c3 & 0xC0 != 0x80 {
                     return None;
                 }
-                out.push(
-                    (((c & 0x0F) as u16) << 12) | (((c2 & 0x3F) as u16) << 6) | (c3 & 0x3F) as u16,
-                );
+                let u =
+                    (((c & 0x0F) as u16) << 12) | (((c2 & 0x3F) as u16) << 6) | (c3 & 0x3F) as u16;
+                if u < 0x800 {
+                    return None;
+                }
+                out.push(u);
                 i += 3;
             } else {
                 return None;
@@ -58,16 +67,27 @@ impl<'a> JavaStr<'a> {
         Some(out)
     }
 
+    fn fast_str(&self) -> Option<&'a str> {
+        if self.0.iter().any(|&b| b == 0 || b >= 0xF0) {
+            return None;
+        }
+        std::str::from_utf8(self.0).ok()
+    }
+
     pub fn to_str(&self) -> Option<Cow<'a, str>> {
-        if let Ok(s) = std::str::from_utf8(self.0) {
+        if let Some(s) = self.fast_str() {
             return Some(Cow::Borrowed(s));
         }
         let units = self.to_utf16()?;
         String::from_utf16(&units).ok().map(Cow::Owned)
     }
 
+    pub fn is_valid(&self) -> bool {
+        self.fast_str().is_some() || self.to_utf16().is_some()
+    }
+
     pub fn to_str_lossy(&self) -> Cow<'a, str> {
-        if let Ok(s) = std::str::from_utf8(self.0) {
+        if let Some(s) = self.fast_str() {
             return Cow::Borrowed(s);
         }
         match self.to_utf16() {
@@ -77,19 +97,28 @@ impl<'a> JavaStr<'a> {
     }
 
     pub fn as_ascii_str(&self) -> Option<&'a str> {
-        std::str::from_utf8(self.0).ok()
+        self.fast_str()
     }
+}
+
+fn needs_encoding(s: &str) -> bool {
+    s.bytes().any(|b| b == 0 || b >= 0xF0)
 }
 
 impl PartialEq<str> for JavaStr<'_> {
     fn eq(&self, other: &str) -> bool {
-        self.0 == other.as_bytes()
+        if !needs_encoding(other) {
+            return self.0 == other.as_bytes();
+        }
+        let mut encoded = Vec::with_capacity(other.len() + 8);
+        encode_mutf8(other, &mut encoded);
+        self.0 == encoded.as_slice()
     }
 }
 
 impl PartialEq<&str> for JavaStr<'_> {
     fn eq(&self, other: &&str) -> bool {
-        self.0 == other.as_bytes()
+        *self == **other
     }
 }
 
@@ -106,7 +135,7 @@ impl fmt::Display for JavaStr<'_> {
 }
 
 pub fn encode_mutf8(s: &str, out: &mut Vec<u8>) {
-    if !s.bytes().any(|b| b == 0 || b >= 0xF0) {
+    if !needs_encoding(s) {
         out.extend_from_slice(s.as_bytes());
         return;
     }
@@ -142,6 +171,33 @@ mod tests {
         assert_eq!(JavaStr::from_bytes(&out).to_str().unwrap(), s);
         let ascii = JavaStr::from_bytes(b"java/lang/Object");
         assert!(matches!(ascii.to_str(), Some(Cow::Borrowed(_))));
+    }
+
+    #[test]
+    fn rejects_forms_forbidden_by_jvms_4_4_7() {
+        for bad in [
+            &b"a\0b"[..],
+            &[0xF0, 0x9F, 0x98, 0x80],
+            &[0xC1, 0x81],
+            &[0xE0, 0x81, 0x81],
+            &[0x80],
+        ] {
+            let s = JavaStr::from_bytes(bad);
+            assert!(s.to_str().is_none(), "{bad:?}");
+            assert!(!s.is_valid(), "{bad:?}");
+            assert!(s.as_ascii_str().is_none(), "{bad:?}");
+        }
+        assert_eq!(JavaStr::from_bytes(&[0xC0, 0x80]).to_str().unwrap(), "\0");
+    }
+
+    #[test]
+    fn compares_with_str_through_the_encoding() {
+        let s = "x\0y\u{1F600}";
+        let mut enc = Vec::new();
+        encode_mutf8(s, &mut enc);
+        assert!(JavaStr::from_bytes(&enc) == s);
+        assert!(JavaStr::from_bytes(s.as_bytes()) != s);
+        assert!(JavaStr::from_bytes(b"java/lang/Object") == "java/lang/Object");
     }
 
     #[test]

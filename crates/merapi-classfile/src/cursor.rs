@@ -267,7 +267,8 @@ impl<'a, T: FixedEntry> Table<'a, T> {
     #[inline]
     pub fn get(&self, i: usize) -> Option<T> {
         let start = i.checked_mul(T::SIZE)?;
-        self.data.get(start..start + T::SIZE).map(T::read)
+        let end = start.checked_add(T::SIZE)?;
+        self.data.get(start..end).map(T::read)
     }
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = T> + 'a
@@ -384,5 +385,21 @@ impl<'a, T: Decode<'a>> Iterator for SeqIter<'a, T> {
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         (0, Some(self.left))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_get_does_not_overflow() {
+        let data = [0u8; 16];
+        let mut c = Cursor::new(&data, 0);
+        let t: Table<'_, (i32, i32)> = c.table(2).unwrap();
+        assert!(t.get(1).is_some());
+        assert!(t.get(2).is_none());
+        assert!(t.get(usize::MAX / 8).is_none());
+        assert!(t.get(usize::MAX).is_none());
     }
 }

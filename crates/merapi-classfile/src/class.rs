@@ -27,7 +27,7 @@ impl<'a> ClassFile<'a> {
         }
         let minor_version = c.u2()?;
         let major_version = c.u2()?;
-        let constant_pool = ConstantPool::parse(data, &mut c)?;
+        let constant_pool = ConstantPool::parse(data, &mut c, major_version)?;
         let access_flags = c.u2()?;
         let this_class = c.u2()?;
         let super_class = c.u2()?;

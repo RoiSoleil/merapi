@@ -206,13 +206,14 @@ pub struct Code<'a> {
     pub max_locals: u16,
     pub code: &'a [u8],
     pub code_offset: usize,
+    pub major_version: u16,
     pub exception_table: Table<'a, ExceptionHandler>,
     pub attributes: Attributes<'a>,
 }
 
 impl<'a> Code<'a> {
     pub fn instructions(&self) -> Instructions<'a> {
-        Instructions::new(self.code, self.code_offset)
+        Instructions::new(self.code, self.code_offset, self.major_version)
     }
 }
 
@@ -273,6 +274,7 @@ impl<'a> Attribute<'a> {
                     max_locals,
                     code,
                     code_offset,
+                    major_version: cp.major_version(),
                     exception_table,
                     attributes,
                 })
