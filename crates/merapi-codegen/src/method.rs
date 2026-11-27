@@ -1,0 +1,2011 @@
+use merapi_check::ir::*;
+use merapi_check::types::box_name;
+use merapi_classfile::Opcode;
+use merapi_classfile::array_type;
+use merapi_classfile::method_handle_kind;
+use merapi_classfile::write::{
+    CodeAttr, CodeBuilder, ConstantPoolBuilder, FrameSpec, Insn, Label, LocalKind, LocalVar as Lvt,
+};
+use merapi_model::{Model, PrimitiveType, Type};
+use merapi_span::{SourceFile, Symbol, TextSize};
+use rustc_hash::FxHashMap;
+
+use crate::CodegenOptions;
+use crate::state::{State, VT};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CondOp {
+    Always,
+    Never,
+    Op(Opcode),
+}
+
+struct Cond {
+    op: CondOp,
+    true_jumps: Vec<Label>,
+    false_jumps: Vec<Label>,
+}
+
+impl Cond {
+    fn new(op: CondOp) -> Cond {
+        Cond {
+            op,
+            true_jumps: Vec::new(),
+            false_jumps: Vec::new(),
+        }
+    }
+
+    fn is_true(&self) -> bool {
+        self.op == CondOp::Always && self.false_jumps.is_empty()
+    }
+
+    fn is_false(&self) -> bool {
+        self.op == CondOp::Never && self.true_jumps.is_empty()
+    }
+
+    fn negate(self) -> Cond {
+        let op = match self.op {
+            CondOp::Always => CondOp::Never,
+            CondOp::Never => CondOp::Always,
+            CondOp::Op(o) => CondOp::Op(o.negate().unwrap_or(o)),
+        };
+        Cond {
+            op,
+            true_jumps: self.false_jumps,
+            false_jumps: self.true_jumps,
+        }
+    }
+}
+
+enum Lv {
+    Local(u16, Type),
+    Static(MemberRef, Type),
+    Field(MemberRef, Type),
+    Array(Type),
+}
+
+impl Lv {
+    fn ty(&self) -> &Type {
+        match self {
+            Lv::Local(_, t) | Lv::Static(_, t) | Lv::Field(_, t) | Lv::Array(t) => t,
+        }
+    }
+
+    fn receiver_entries(&self) -> usize {
+        match self {
+            Lv::Field(..) => 1,
+            Lv::Array(_) => 2,
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Default)]
+struct JumpEnv {
+    breaks: Vec<Label>,
+    conts: Vec<Label>,
+}
+
+struct Table<'u> {
+    vars: &'u [LocalVar],
+    slots: Vec<Option<u16>>,
+}
+
+struct OpenVar {
+    slot: u16,
+    start: Label,
+    name: Symbol,
+    descriptor: String,
+}
+
+pub struct MethodGen<'a, 'u> {
+    pub model: &'a Model,
+    pub source: &'a SourceFile,
+    pub opts: &'a CodegenOptions,
+    pub pool: &'a mut ConstantPoolBuilder,
+    pub uses_indy: bool,
+    code: CodeBuilder,
+    tables: Vec<Table<'u>>,
+    next_reg: u16,
+    lvar: Vec<Option<VT>>,
+    state: State,
+    alive: bool,
+    pending: FxHashMap<Label, (State, usize)>,
+    pending_goto: Option<Label>,
+    insns: usize,
+    frames: Vec<(Label, usize, Vec<VT>, Vec<VT>)>,
+    lines: Vec<(Label, u16, usize)>,
+    pending_line: Option<TextSize>,
+    targets: FxHashMap<TargetId, JumpEnv>,
+    scopes: Vec<Vec<OpenVar>>,
+    lvt: Vec<Lvt>,
+    ret: Type,
+    class_name: Symbol,
+    bound: rustc_hash::FxHashSet<Label>,
+}
+
+fn local_kind(ty: &Type) -> LocalKind {
+    match ty {
+        Type::Primitive(PrimitiveType::Long) => LocalKind::Long,
+        Type::Primitive(PrimitiveType::Float) => LocalKind::Float,
+        Type::Primitive(PrimitiveType::Double) => LocalKind::Double,
+        Type::Primitive(_) => LocalKind::Int,
+        _ => LocalKind::Reference,
+    }
+}
+
+fn is_wide(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Primitive(PrimitiveType::Long) | Type::Primitive(PrimitiveType::Double)
+    )
+}
+
+fn width(ty: &Type) -> u16 {
+    if is_wide(ty) { 2 } else { 1 }
+}
+
+fn prim(ty: &Type) -> Option<PrimitiveType> {
+    match ty {
+        Type::Primitive(p) => Some(*p),
+        _ => None,
+    }
+}
+
+fn type_index(p: PrimitiveType) -> u8 {
+    match p {
+        PrimitiveType::Long => 1,
+        PrimitiveType::Float => 2,
+        PrimitiveType::Double => 3,
+        _ => 0,
+    }
+}
+
+fn arith(op: BinaryOp, p: PrimitiveType) -> Opcode {
+    let k = type_index(p);
+    let base = match op {
+        BinaryOp::Add => 0x60,
+        BinaryOp::Sub => 0x64,
+        BinaryOp::Mul => 0x68,
+        BinaryOp::Div => 0x6c,
+        BinaryOp::Rem => 0x70,
+        BinaryOp::Shl => return if k == 1 { Opcode::Lshl } else { Opcode::Ishl },
+        BinaryOp::Shr => return if k == 1 { Opcode::Lshr } else { Opcode::Ishr },
+        BinaryOp::Ushr => return if k == 1 { Opcode::Lushr } else { Opcode::Iushr },
+        BinaryOp::And => return if k == 1 { Opcode::Land } else { Opcode::Iand },
+        BinaryOp::Or => return if k == 1 { Opcode::Lor } else { Opcode::Ior },
+        BinaryOp::Xor => return if k == 1 { Opcode::Lxor } else { Opcode::Ixor },
+        _ => return Opcode::Nop,
+    };
+    Opcode::from_u8(base + k).unwrap_or(Opcode::Nop)
+}
+
+fn compare_jump(op: BinaryOp, two_operands: bool) -> Opcode {
+    match (op, two_operands) {
+        (BinaryOp::Eq, true) => Opcode::IfIcmpeq,
+        (BinaryOp::Ne, true) => Opcode::IfIcmpne,
+        (BinaryOp::Lt, true) => Opcode::IfIcmplt,
+        (BinaryOp::Ge, true) => Opcode::IfIcmpge,
+        (BinaryOp::Gt, true) => Opcode::IfIcmpgt,
+        (BinaryOp::Le, true) => Opcode::IfIcmple,
+        (BinaryOp::Eq, false) => Opcode::Ifeq,
+        (BinaryOp::Ne, false) => Opcode::Ifne,
+        (BinaryOp::Lt, false) => Opcode::Iflt,
+        (BinaryOp::Ge, false) => Opcode::Ifge,
+        (BinaryOp::Gt, false) => Opcode::Ifgt,
+        _ => Opcode::Ifle,
+    }
+}
+
+fn branch_pops(op: Opcode) -> usize {
+    match op {
+        Opcode::Goto | Opcode::GotoW => 0,
+        Opcode::Ifeq
+        | Opcode::Ifne
+        | Opcode::Iflt
+        | Opcode::Ifge
+        | Opcode::Ifgt
+        | Opcode::Ifle
+        | Opcode::Ifnull
+        | Opcode::Ifnonnull => 1,
+        _ => 2,
+    }
+}
+
+fn unbox_method(p: PrimitiveType) -> &'static str {
+    match p {
+        PrimitiveType::Boolean => "booleanValue",
+        PrimitiveType::Byte => "byteValue",
+        PrimitiveType::Char => "charValue",
+        PrimitiveType::Short => "shortValue",
+        PrimitiveType::Int => "intValue",
+        PrimitiveType::Long => "longValue",
+        PrimitiveType::Float => "floatValue",
+        PrimitiveType::Double => "doubleValue",
+    }
+}
+
+impl<'a, 'u> MethodGen<'a, 'u> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        model: &'a Model,
+        unit: &'u ClassUnit,
+        source: &'a SourceFile,
+        opts: &'a CodegenOptions,
+        pool: &'a mut ConstantPoolBuilder,
+        is_static: bool,
+        ctor: bool,
+        ret: Type,
+    ) -> MethodGen<'a, 'u> {
+        let mut g = MethodGen {
+            model,
+            source,
+            opts,
+            pool,
+            uses_indy: false,
+            code: CodeBuilder::new(),
+            tables: Vec::new(),
+            next_reg: 0,
+            lvar: Vec::new(),
+            state: State::default(),
+            alive: true,
+            pending: FxHashMap::default(),
+            pending_goto: None,
+            insns: 0,
+            frames: Vec::new(),
+            lines: Vec::new(),
+            pending_line: None,
+            targets: FxHashMap::default(),
+            scopes: vec![Vec::new()],
+            lvt: Vec::new(),
+            ret,
+            class_name: unit.name,
+            bound: rustc_hash::FxHashSet::default(),
+        };
+        if !is_static {
+            let this = if ctor && unit.superclass.is_some() {
+                VT::UninitThis
+            } else {
+                VT::Ref(unit.name)
+            };
+            g.lvar.push(Some(this));
+            g.state.define(0, true);
+            g.next_reg = 1;
+            if g.opts.vars {
+                let start = g.code.here();
+                g.bound.insert(start);
+                g.scopes[0].push(OpenVar {
+                    slot: 0,
+                    start,
+                    name: Symbol::intern("this"),
+                    descriptor: format!("L{};", unit.name),
+                });
+            }
+        }
+        g
+    }
+
+    pub fn enter_table(&mut self, vars: &'u [LocalVar]) {
+        self.tables.push(Table {
+            vars,
+            slots: vec![None; vars.len()],
+        });
+    }
+
+    pub fn leave_table(&mut self) {
+        self.tables.pop();
+    }
+
+    pub fn param(&mut self, id: LocalId) {
+        self.declare(id, true);
+    }
+
+    fn declare(&mut self, id: LocalId, defined: bool) -> u16 {
+        let model = self.model;
+        let Some(table) = self.tables.last_mut() else {
+            return 0;
+        };
+        let var = &table.vars[id.index()];
+        let slot = self.next_reg;
+        table.slots[id.index()] = Some(slot);
+        let w = width(&var.ty);
+        self.next_reg += w;
+        let needed = self.next_reg as usize;
+        if self.lvar.len() < needed {
+            self.lvar.resize(needed, None);
+        }
+        self.lvar[slot as usize] = Some(VT::of(&var.ty, model));
+        if w == 2 {
+            self.lvar[slot as usize + 1] = None;
+        }
+        self.state.define(slot as usize, defined);
+        if w == 2 {
+            self.state.define(slot as usize + 1, false);
+        }
+        if self.opts.vars && !var.synthetic {
+            let start = if defined {
+                let l = self.code.here();
+                self.bound.insert(l);
+                l
+            } else {
+                self.code.new_label()
+            };
+            let descriptor = var.ty.erasure(model).descriptor(model);
+            let name = var.name;
+            if let Some(scope) = self.scopes.last_mut() {
+                scope.push(OpenVar {
+                    slot,
+                    start,
+                    name,
+                    descriptor,
+                });
+            }
+        }
+        slot
+    }
+
+    fn slot(&self, id: LocalId) -> u16 {
+        self.tables
+            .last()
+            .and_then(|t| t.slots[id.index()])
+            .unwrap_or(0)
+    }
+
+    fn local_ty(&self, id: LocalId) -> Type {
+        self.tables
+            .last()
+            .map(|t| t.vars[id.index()].ty.clone())
+            .unwrap_or(Type::Error)
+    }
+
+    fn open_scope(&mut self) -> (u16, usize) {
+        self.scopes.push(Vec::new());
+        (self.next_reg, self.lvar.len())
+    }
+
+    fn close_scope(&mut self, saved: (u16, usize)) {
+        let vars = self.scopes.pop().unwrap_or_default();
+        if !vars.is_empty() {
+            self.flush_goto();
+            let end = self.code.here();
+            for v in vars {
+                if self.code_bound(v.start) {
+                    let name = self.pool.utf8(v.name.as_str());
+                    let descriptor = self.pool.utf8(&v.descriptor);
+                    self.lvt.push(Lvt {
+                        start: v.start,
+                        end,
+                        name,
+                        descriptor,
+                        index: v.slot,
+                    });
+                }
+            }
+        }
+        for slot in saved.0 as usize..self.lvar.len() {
+            self.lvar[slot] = None;
+            self.state.define(slot, false);
+        }
+        self.next_reg = saved.0;
+    }
+
+    fn code_bound(&self, label: Label) -> bool {
+        self.bound.contains(&label)
+    }
+
+    pub fn finish(mut self) -> (CodeBuilder, bool) {
+        let saved = (0u16, 0usize);
+        while self.scopes.len() > 1 {
+            let s = self.scopes.len();
+            let _ = s;
+            let vars = self.scopes.pop().unwrap_or_default();
+            self.scopes[0].extend(vars);
+        }
+        let vars = self.scopes.pop().unwrap_or_default();
+        let _ = saved;
+        if !vars.is_empty() {
+            let end = self.code.here();
+            for v in vars {
+                if self.code_bound(v.start) {
+                    let name = self.pool.utf8(v.name.as_str());
+                    let descriptor = self.pool.utf8(&v.descriptor);
+                    self.lvt.push(Lvt {
+                        start: v.start,
+                        end,
+                        name,
+                        descriptor,
+                        index: v.slot,
+                    });
+                }
+            }
+        }
+        let frames = std::mem::take(&mut self.frames);
+        for (label, _, locals, stack) in frames {
+            let locals = locals.iter().map(|v| v.to_vtype(self.pool)).collect();
+            let stack = stack.iter().map(|v| v.to_vtype(self.pool)).collect();
+            self.code.frame(label, FrameSpec::Auto { locals, stack });
+        }
+        if self.opts.lines && !self.lines.is_empty() {
+            let lines = self.lines.iter().map(|(l, n, _)| (*l, *n)).collect();
+            self.code
+                .attributes
+                .insert(0, CodeAttr::LineNumberTable(lines));
+        }
+        if self.opts.vars && !self.lvt.is_empty() {
+            let mut lvt = std::mem::take(&mut self.lvt);
+            lvt.sort_by_key(|v| v.index);
+            self.code.attributes.push(CodeAttr::LocalVariableTable(lvt));
+        }
+        (self.code, self.uses_indy)
+    }
+
+    fn line_of(&self, pos: TextSize) -> u16 {
+        self.source.line_col(pos).line.min(u16::MAX as u32) as u16
+    }
+
+    pub fn stat_begin(&mut self, pos: TextSize) {
+        self.pending_line = Some(pos);
+    }
+
+    fn mark_line(&mut self) {
+        let Some(pos) = self.pending_line.take() else {
+            return;
+        };
+        if !self.opts.lines {
+            return;
+        }
+        let line = self.line_of(pos);
+        if let Some(last) = self.lines.last()
+            && last.2 == self.insns
+        {
+            self.lines.pop();
+        }
+        if self.lines.last().is_none_or(|l| l.1 != line) {
+            let label = self.code.here();
+            self.bound.insert(label);
+            self.lines.push((label, line, self.insns));
+        }
+    }
+
+    fn flush_goto(&mut self) {
+        if let Some(target) = self.pending_goto.take() {
+            self.code.branch(Opcode::Goto, target);
+            self.insns += 1;
+        }
+    }
+
+    fn emit(&mut self, insn: Insn, pop: usize, push: Option<VT>) {
+        if !self.alive {
+            return;
+        }
+        self.flush_goto();
+        self.mark_line();
+        self.code.emit(insn);
+        self.insns += 1;
+        self.state.pop(pop);
+        if let Some(vt) = push {
+            self.state.push(vt);
+        }
+    }
+
+    fn op(&mut self, op: Opcode, pop: usize, push: Option<VT>) {
+        self.emit(Insn::Op(op), pop, push);
+    }
+
+    fn here(&mut self) -> Label {
+        self.flush_goto();
+        let l = self.code.here();
+        self.bound.insert(l);
+        l
+    }
+
+    fn frame_here(&mut self, label: Label) {
+        let mut locals = Vec::new();
+        let mut slot = 0;
+        while slot < self.lvar.len() {
+            match &self.lvar[slot] {
+                Some(vt) if self.state.is_defined(slot) => {
+                    locals.push(vt.clone());
+                    slot += if vt.is_wide() { 2 } else { 1 };
+                }
+                _ => {
+                    locals.push(VT::Top);
+                    slot += 1;
+                }
+            }
+        }
+        while locals.last() == Some(&VT::Top) {
+            locals.pop();
+        }
+        let stack = self.state.stack.clone();
+        if let Some(last) = self.frames.last_mut()
+            && last.1 == self.insns
+        {
+            last.2 = locals;
+            last.3 = stack;
+            return;
+        }
+        self.frames.push((label, self.insns, locals, stack));
+    }
+
+    fn branch(&mut self, op: Opcode) -> Option<Label> {
+        if !self.alive {
+            return None;
+        }
+        let label = self.code.new_label();
+        self.flush_goto();
+        self.mark_line();
+        self.state.pop(branch_pops(op));
+        let snapshot = self.state.clone();
+        match self.pending.get_mut(&label) {
+            Some((st, n)) => {
+                st.join(&snapshot);
+                *n += 1;
+            }
+            None => {
+                self.pending.insert(label, (snapshot, 1));
+            }
+        }
+        if op == Opcode::Goto {
+            self.pending_goto = Some(label);
+            self.alive = false;
+        } else {
+            self.code.branch(op, label);
+            self.insns += 1;
+        }
+        Some(label)
+    }
+
+    fn branch_to(&mut self, op: Opcode, target: Label) {
+        if !self.alive {
+            return;
+        }
+        self.flush_goto();
+        self.mark_line();
+        self.state.pop(branch_pops(op));
+        self.code.branch(op, target);
+        self.insns += 1;
+        if op == Opcode::Goto {
+            self.alive = false;
+        }
+    }
+
+    fn resolve(&mut self, chain: Vec<Label>) {
+        for label in chain {
+            self.resolve_one(label);
+        }
+    }
+
+    fn resolve_one(&mut self, label: Label) {
+        let Some((st, count)) = self.pending.remove(&label) else {
+            return;
+        };
+        let mut count = count;
+        if self.pending_goto == Some(label) {
+            self.pending_goto = None;
+            count -= 1;
+        } else {
+            self.flush_goto();
+        }
+        self.code.bind(label);
+        self.bound.insert(label);
+        if self.alive {
+            self.state.join(&st);
+        } else {
+            self.state = st;
+            self.alive = true;
+        }
+        let _ = count;
+        if count > 0 || self.frames.last().is_some_and(|f| f.1 == self.insns) {
+            self.frame_here(label);
+        }
+    }
+
+    fn entry_point(&mut self) -> Label {
+        let label = self.here();
+        self.frame_here(label);
+        label
+    }
+
+    pub fn gen_block(&mut self, block: &Block) {
+        let saved = self.open_scope();
+        for s in &block.stmts {
+            self.gen_stmt(s);
+        }
+        self.close_scope(saved);
+    }
+
+    pub fn gen_field_init(
+        &mut self,
+        field: &MemberRef,
+        value: &Expr,
+        is_static: bool,
+        pos: TextSize,
+    ) {
+        if !self.alive {
+            return;
+        }
+        self.stat_begin(pos);
+        if is_static {
+            self.gen_expr(value);
+            let i = self.member_ref(field, true);
+            self.op_const(Opcode::Putstatic, i, 1, None);
+        } else {
+            let vt = self
+                .lvar
+                .first()
+                .cloned()
+                .flatten()
+                .unwrap_or(VT::Ref(self.class_name));
+            self.emit(Insn::Op(Opcode::Aload0), 0, Some(vt));
+            self.gen_expr(value);
+            let i = self.member_ref(field, true);
+            self.op_const(Opcode::Putfield, i, 2, None);
+        }
+    }
+
+    pub fn gen_return_if_alive(&mut self, end: TextSize) {
+        if self.alive {
+            self.stat_begin(end);
+            self.op(Opcode::Return, 0, None);
+            self.alive = false;
+        }
+    }
+
+    pub fn gen_stmt(&mut self, s: &Stmt) {
+        if !self.alive {
+            return;
+        }
+        self.stat_begin(s.pos);
+        match &s.kind {
+            StmtKind::Expr(e) => self.gen_discard(e),
+            StmtKind::Local { local, init } => {
+                let slot = self.declare(*local, false);
+                if let Some(init) = init {
+                    self.gen_expr(init);
+                    let ty = self.local_ty(*local);
+                    self.store_local(slot, &ty);
+                }
+            }
+            StmtKind::Block(b) => {
+                let saved = self.open_scope();
+                for s in &b.stmts {
+                    self.gen_stmt(s);
+                }
+                self.close_scope(saved);
+            }
+            StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let c = self.gen_cond(cond);
+                let else_chain = self.jump_false(&c);
+                let mut then_exit = Vec::new();
+                if !c.is_false() {
+                    self.resolve(c.true_jumps);
+                    self.gen_scoped(then);
+                    then_exit.extend(self.branch(Opcode::Goto));
+                }
+                if !else_chain.is_empty() {
+                    self.resolve(else_chain);
+                    if let Some(o) = otherwise {
+                        self.gen_scoped(o);
+                    }
+                }
+                self.resolve(then_exit);
+            }
+            StmtKind::While { target, cond, body } => {
+                self.gen_loop(*target, body, Some(cond), &[], true);
+            }
+            StmtKind::DoWhile { target, body, cond } => {
+                self.gen_loop(*target, body, Some(cond), &[], false);
+            }
+            StmtKind::For {
+                target,
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                let saved = self.open_scope();
+                for s in init {
+                    self.gen_stmt(s);
+                }
+                self.gen_loop(*target, body, cond.as_ref(), update, true);
+                self.close_scope(saved);
+            }
+            StmtKind::ForEachArray {
+                target,
+                var,
+                array,
+                temps,
+                body,
+            } => self.gen_foreach(*target, *var, array, temps, body),
+            StmtKind::Labeled { target, body } => {
+                self.targets.insert(*target, JumpEnv::default());
+                self.gen_scoped(body);
+                let env = self.targets.remove(target).unwrap_or_default();
+                self.resolve(env.breaks);
+            }
+            StmtKind::Break(t) => {
+                if let Some(l) = self.branch(Opcode::Goto)
+                    && let Some(env) = self.targets.get_mut(t)
+                {
+                    env.breaks.push(l);
+                }
+            }
+            StmtKind::Continue(t) => {
+                if let Some(l) = self.branch(Opcode::Goto)
+                    && let Some(env) = self.targets.get_mut(t)
+                {
+                    env.conts.push(l);
+                }
+            }
+            StmtKind::Return(value) => {
+                match value {
+                    Some(v) => {
+                        self.gen_expr(v);
+                        let op = match &self.ret {
+                            Type::Primitive(PrimitiveType::Long) => Opcode::Lreturn,
+                            Type::Primitive(PrimitiveType::Float) => Opcode::Freturn,
+                            Type::Primitive(PrimitiveType::Double) => Opcode::Dreturn,
+                            Type::Primitive(_) => Opcode::Ireturn,
+                            _ => Opcode::Areturn,
+                        };
+                        self.op(op, 1, None);
+                    }
+                    None => self.op(Opcode::Return, 0, None),
+                }
+                self.alive = false;
+            }
+            StmtKind::Throw(e) => {
+                self.gen_expr(e);
+                self.op(Opcode::Athrow, 1, None);
+                self.alive = false;
+            }
+            StmtKind::Empty => {}
+        }
+    }
+
+    fn gen_scoped(&mut self, s: &Stmt) {
+        let saved = self.open_scope();
+        self.gen_stmt(s);
+        self.close_scope(saved);
+    }
+
+    fn gen_loop(
+        &mut self,
+        target: TargetId,
+        body: &Stmt,
+        cond: Option<&Expr>,
+        step: &[Stmt],
+        test_first: bool,
+    ) {
+        self.targets.insert(target, JumpEnv::default());
+        let start = self.entry_point();
+        if test_first {
+            let c = match cond {
+                Some(cond) => {
+                    self.stat_begin(cond.pos);
+                    self.gen_cond(cond)
+                }
+                None => Cond::new(CondOp::Always),
+            };
+            let done = self.jump_false(&c);
+            let c_true = c.true_jumps;
+            self.resolve(c_true);
+            self.gen_scoped(body);
+            let conts = std::mem::take(&mut self.targets.entry(target).or_default().conts);
+            self.resolve(conts);
+            for s in step {
+                self.gen_stmt(s);
+            }
+            self.branch_to(Opcode::Goto, start);
+            self.resolve(done);
+        } else {
+            self.gen_scoped(body);
+            let conts = std::mem::take(&mut self.targets.entry(target).or_default().conts);
+            self.resolve(conts);
+            if let Some(cond) = cond {
+                self.stat_begin(cond.pos);
+                let c = self.gen_cond(cond);
+                match c.op {
+                    CondOp::Op(op) if c.true_jumps.is_empty() => {
+                        self.branch_to(op, start);
+                        self.resolve(c.false_jumps);
+                    }
+                    CondOp::Always if c.true_jumps.is_empty() && c.false_jumps.is_empty() => {
+                        self.branch_to(Opcode::Goto, start);
+                    }
+                    _ => {
+                        let exit = self.jump_false(&c);
+                        self.resolve(c.true_jumps);
+                        self.branch_to(Opcode::Goto, start);
+                        self.resolve(exit);
+                    }
+                }
+            }
+        }
+        let env = self.targets.remove(&target).unwrap_or_default();
+        self.resolve(env.breaks);
+    }
+
+    fn gen_foreach(
+        &mut self,
+        target: TargetId,
+        var: LocalId,
+        array: &Expr,
+        temps: &[LocalId; 3],
+        body: &Stmt,
+    ) {
+        let saved = self.open_scope();
+        let int = Type::Primitive(PrimitiveType::Int);
+        self.gen_expr(array);
+        let arr = self.declare(temps[0], false);
+        let arr_ty = array.ty.clone();
+        self.store_local(arr, &arr_ty);
+        let len = self.declare(temps[1], false);
+        self.load_local(arr, &arr_ty);
+        self.op(Opcode::Arraylength, 1, Some(VT::Int));
+        self.store_local(len, &int);
+        let idx = self.declare(temps[2], false);
+        self.op(Opcode::Iconst0, 0, Some(VT::Int));
+        self.store_local(idx, &int);
+        self.targets.insert(target, JumpEnv::default());
+        let start = self.entry_point();
+        self.load_local(idx, &int);
+        self.load_local(len, &int);
+        let done = self
+            .branch(Opcode::IfIcmpge)
+            .into_iter()
+            .collect::<Vec<_>>();
+        let inner = self.open_scope();
+        let component = match &arr_ty {
+            Type::Array(c) => (**c).clone(),
+            _ => Type::Error,
+        };
+        let var_ty = self.local_ty(var);
+        let slot = self.declare(var, false);
+        self.load_local(arr, &arr_ty);
+        self.load_local(idx, &int);
+        self.array_load(&component);
+        self.coerce_value(&component, &var_ty);
+        self.store_local(slot, &var_ty);
+        self.gen_stmt(body);
+        self.close_scope(inner);
+        let conts = std::mem::take(&mut self.targets.entry(target).or_default().conts);
+        self.resolve(conts);
+        if self.alive {
+            self.emit(
+                Insn::Iinc {
+                    index: idx,
+                    delta: 1,
+                    wide: false,
+                },
+                0,
+                None,
+            );
+        }
+        self.branch_to(Opcode::Goto, start);
+        self.resolve(done);
+        let env = self.targets.remove(&target).unwrap_or_default();
+        self.resolve(env.breaks);
+        self.close_scope(saved);
+    }
+
+    fn jump_true(&mut self, c: &Cond) -> Vec<Label> {
+        let mut out = c.true_jumps.clone();
+        match c.op {
+            CondOp::Op(op) => out.extend(self.branch(op)),
+            CondOp::Always => out.extend(self.branch(Opcode::Goto)),
+            CondOp::Never => {}
+        }
+        out
+    }
+
+    fn jump_false(&mut self, c: &Cond) -> Vec<Label> {
+        let mut out = c.false_jumps.clone();
+        match c.op {
+            CondOp::Op(op) => out.extend(self.branch(op.negate().unwrap_or(op))),
+            CondOp::Never => out.extend(self.branch(Opcode::Goto)),
+            CondOp::Always => {}
+        }
+        out
+    }
+
+    fn gen_cond(&mut self, e: &Expr) -> Cond {
+        if let Some(c) = &e.constant {
+            return Cond::new(if c.as_bool() == Some(true) {
+                CondOp::Always
+            } else {
+                CondOp::Never
+            });
+        }
+        match &e.kind {
+            ExprKind::Not(inner) => self.gen_cond(inner).negate(),
+            ExprKind::CondAnd(a, b) => {
+                let l = self.gen_cond(a);
+                if l.is_false() {
+                    return l;
+                }
+                let false_jumps = self.jump_false(&l);
+                self.resolve(l.true_jumps);
+                let mut r = self.gen_cond(b);
+                let mut merged = false_jumps;
+                merged.append(&mut r.false_jumps);
+                Cond {
+                    op: r.op,
+                    true_jumps: r.true_jumps,
+                    false_jumps: merged,
+                }
+            }
+            ExprKind::CondOr(a, b) => {
+                let l = self.gen_cond(a);
+                if l.is_true() {
+                    return l;
+                }
+                let true_jumps = self.jump_true(&l);
+                self.resolve(l.false_jumps);
+                let mut r = self.gen_cond(b);
+                let mut merged = true_jumps;
+                merged.append(&mut r.true_jumps);
+                Cond {
+                    op: r.op,
+                    true_jumps: merged,
+                    false_jumps: r.false_jumps,
+                }
+            }
+            ExprKind::Binary {
+                op,
+                operand,
+                lhs,
+                rhs,
+            } if op.is_comparison() => {
+                self.gen_expr(lhs);
+                match operand {
+                    PrimitiveType::Long => {
+                        self.gen_expr(rhs);
+                        self.op(Opcode::Lcmp, 2, Some(VT::Int));
+                        Cond::new(CondOp::Op(compare_jump(*op, false)))
+                    }
+                    PrimitiveType::Float | PrimitiveType::Double => {
+                        self.gen_expr(rhs);
+                        let g = matches!(op, BinaryOp::Lt | BinaryOp::Le);
+                        let cmp = match (operand, g) {
+                            (PrimitiveType::Float, true) => Opcode::Fcmpg,
+                            (PrimitiveType::Float, false) => Opcode::Fcmpl,
+                            (_, true) => Opcode::Dcmpg,
+                            (_, false) => Opcode::Dcmpl,
+                        };
+                        self.op(cmp, 2, Some(VT::Int));
+                        Cond::new(CondOp::Op(compare_jump(*op, false)))
+                    }
+                    _ => {
+                        if rhs.constant == Some(Const::Int(0)) {
+                            Cond::new(CondOp::Op(compare_jump(*op, false)))
+                        } else {
+                            self.gen_expr(rhs);
+                            Cond::new(CondOp::Op(compare_jump(*op, true)))
+                        }
+                    }
+                }
+            }
+            ExprKind::RefCompare { equal, lhs, rhs } => {
+                if matches!(rhs.kind, ExprKind::Null) {
+                    self.gen_expr(lhs);
+                    Cond::new(CondOp::Op(if *equal {
+                        Opcode::Ifnull
+                    } else {
+                        Opcode::Ifnonnull
+                    }))
+                } else if matches!(lhs.kind, ExprKind::Null) {
+                    self.gen_expr(rhs);
+                    Cond::new(CondOp::Op(if *equal {
+                        Opcode::Ifnull
+                    } else {
+                        Opcode::Ifnonnull
+                    }))
+                } else {
+                    self.gen_expr(lhs);
+                    self.gen_expr(rhs);
+                    Cond::new(CondOp::Op(if *equal {
+                        Opcode::IfAcmpeq
+                    } else {
+                        Opcode::IfAcmpne
+                    }))
+                }
+            }
+            _ => {
+                self.gen_expr(e);
+                Cond::new(CondOp::Op(Opcode::Ifne))
+            }
+        }
+    }
+
+    fn load_cond(&mut self, c: Cond) {
+        let false_chain = self.jump_false(&c);
+        let mut true_chain = Vec::new();
+        if !c.is_false() {
+            self.resolve(c.true_jumps);
+            self.op(Opcode::Iconst1, 0, Some(VT::Int));
+            true_chain.extend(self.branch(Opcode::Goto));
+        }
+        if !false_chain.is_empty() {
+            self.resolve(false_chain);
+            self.op(Opcode::Iconst0, 0, Some(VT::Int));
+        }
+        self.resolve(true_chain);
+    }
+
+    fn vt(&self, ty: &Type) -> VT {
+        VT::of(ty, self.model)
+    }
+
+    fn class_ref(&mut self, ty: &Type) -> u16 {
+        let model = self.model;
+        match ty {
+            Type::Class(c) => self.pool.class(model.class_name(c.class).as_str()),
+            Type::Array(_) => {
+                let d = ty.erasure(model).descriptor(model);
+                self.pool.class(&d)
+            }
+            _ => self.pool.class("java/lang/Object"),
+        }
+    }
+
+    fn push_const(&mut self, c: &Const, ty: &Type) {
+        match c {
+            Const::Int(v) => {
+                if self.alive {
+                    self.flush_goto();
+                    self.mark_line();
+                    self.code.push_int(self.pool, *v);
+                    self.insns += 1;
+                    self.state.push(VT::Int);
+                }
+            }
+            Const::Long(v) => match v {
+                0 => self.op(Opcode::Lconst0, 0, Some(VT::Long)),
+                1 => self.op(Opcode::Lconst1, 0, Some(VT::Long)),
+                _ => {
+                    let i = self.pool.long(*v);
+                    self.emit(
+                        Insn::Constant {
+                            opcode: Opcode::Ldc2W,
+                            index: i,
+                        },
+                        0,
+                        Some(VT::Long),
+                    );
+                }
+            },
+            Const::Float(v) => {
+                let bits = v.to_bits();
+                if bits == 0f32.to_bits() {
+                    self.op(Opcode::Fconst0, 0, Some(VT::Float))
+                } else if bits == 1f32.to_bits() {
+                    self.op(Opcode::Fconst1, 0, Some(VT::Float))
+                } else if bits == 2f32.to_bits() {
+                    self.op(Opcode::Fconst2, 0, Some(VT::Float))
+                } else {
+                    let i = self.pool.float(*v);
+                    self.emit(
+                        Insn::Ldc {
+                            index: i,
+                            wide: false,
+                        },
+                        0,
+                        Some(VT::Float),
+                    );
+                }
+            }
+            Const::Double(v) => {
+                let bits = v.to_bits();
+                if bits == 0f64.to_bits() {
+                    self.op(Opcode::Dconst0, 0, Some(VT::Double))
+                } else if bits == 1f64.to_bits() {
+                    self.op(Opcode::Dconst1, 0, Some(VT::Double))
+                } else {
+                    let i = self.pool.double(*v);
+                    self.emit(
+                        Insn::Constant {
+                            opcode: Opcode::Ldc2W,
+                            index: i,
+                        },
+                        0,
+                        Some(VT::Double),
+                    );
+                }
+            }
+            Const::String(units) => {
+                let i = self.pool.string_utf16(units);
+                let _ = ty;
+                self.emit(
+                    Insn::Ldc {
+                        index: i,
+                        wide: false,
+                    },
+                    0,
+                    Some(VT::Ref(Symbol::intern("java/lang/String"))),
+                );
+            }
+        }
+    }
+
+    fn load_local(&mut self, slot: u16, ty: &Type) {
+        let vt = self
+            .lvar
+            .get(slot as usize)
+            .cloned()
+            .flatten()
+            .unwrap_or_else(|| self.vt(ty));
+        let insn = local_insn(local_kind(ty), false, slot);
+        self.emit(insn, 0, Some(vt));
+    }
+
+    fn store_local(&mut self, slot: u16, ty: &Type) {
+        let insn = local_insn(local_kind(ty), true, slot);
+        let alive = self.alive;
+        self.emit(insn, 1, None);
+        if alive {
+            self.state.define(slot as usize, true);
+            if is_wide(ty) {
+                self.state.define(slot as usize + 1, false);
+            }
+            let here_needed = self
+                .scopes
+                .iter()
+                .flatten()
+                .any(|v| v.slot == slot && !self.bound.contains(&v.start));
+            if here_needed {
+                let label = self.here();
+                let _ = label;
+                let pending: Vec<Label> = self
+                    .scopes
+                    .iter()
+                    .flatten()
+                    .filter(|v| v.slot == slot && !self.bound.contains(&v.start))
+                    .map(|v| v.start)
+                    .collect();
+                for l in pending {
+                    self.code.bind(l);
+                    self.bound.insert(l);
+                }
+            }
+        }
+    }
+
+    fn array_load(&mut self, component: &Type) {
+        let op = match component {
+            Type::Primitive(PrimitiveType::Int) => Opcode::Iaload,
+            Type::Primitive(PrimitiveType::Long) => Opcode::Laload,
+            Type::Primitive(PrimitiveType::Float) => Opcode::Faload,
+            Type::Primitive(PrimitiveType::Double) => Opcode::Daload,
+            Type::Primitive(PrimitiveType::Byte) | Type::Primitive(PrimitiveType::Boolean) => {
+                Opcode::Baload
+            }
+            Type::Primitive(PrimitiveType::Char) => Opcode::Caload,
+            Type::Primitive(PrimitiveType::Short) => Opcode::Saload,
+            _ => Opcode::Aaload,
+        };
+        let vt = self.vt(component);
+        self.op(op, 2, Some(vt));
+    }
+
+    fn array_store(&mut self, component: &Type) {
+        let op = match component {
+            Type::Primitive(PrimitiveType::Int) => Opcode::Iastore,
+            Type::Primitive(PrimitiveType::Long) => Opcode::Lastore,
+            Type::Primitive(PrimitiveType::Float) => Opcode::Fastore,
+            Type::Primitive(PrimitiveType::Double) => Opcode::Dastore,
+            Type::Primitive(PrimitiveType::Byte) | Type::Primitive(PrimitiveType::Boolean) => {
+                Opcode::Bastore
+            }
+            Type::Primitive(PrimitiveType::Char) => Opcode::Castore,
+            Type::Primitive(PrimitiveType::Short) => Opcode::Sastore,
+            _ => Opcode::Aastore,
+        };
+        self.op(op, 3, None);
+    }
+
+    fn pop_value(&mut self, ty: &Type) {
+        match ty {
+            Type::Void => {}
+            t if is_wide(t) => self.op(Opcode::Pop2, 1, None),
+            _ => self.op(Opcode::Pop, 1, None),
+        }
+    }
+
+    fn member_ref(&mut self, m: &MemberRef, field: bool) -> u16 {
+        let owner = self.model.class_name(m.owner);
+        if field {
+            self.pool
+                .field_ref(owner.as_str(), m.name.as_str(), m.descriptor.as_str())
+        } else if m.owner_is_interface {
+            self.pool
+                .interface_method_ref(owner.as_str(), m.name.as_str(), m.descriptor.as_str())
+        } else {
+            self.pool
+                .method_ref(owner.as_str(), m.name.as_str(), m.descriptor.as_str())
+        }
+    }
+
+    fn convert(&mut self, from: PrimitiveType, to: PrimitiveType) {
+        use PrimitiveType::*;
+        let promote = |p: PrimitiveType| match p {
+            Byte | Short | Char | Boolean => Int,
+            other => other,
+        };
+        let f = promote(from);
+        let first = match (f, to) {
+            (Int, Long) => Some((Opcode::I2l, VT::Long)),
+            (Int, Float) => Some((Opcode::I2f, VT::Float)),
+            (Int, Double) => Some((Opcode::I2d, VT::Double)),
+            (Long, Int | Byte | Short | Char) => Some((Opcode::L2i, VT::Int)),
+            (Long, Float) => Some((Opcode::L2f, VT::Float)),
+            (Long, Double) => Some((Opcode::L2d, VT::Double)),
+            (Float, Int | Byte | Short | Char) => Some((Opcode::F2i, VT::Int)),
+            (Float, Long) => Some((Opcode::F2l, VT::Long)),
+            (Float, Double) => Some((Opcode::F2d, VT::Double)),
+            (Double, Int | Byte | Short | Char) => Some((Opcode::D2i, VT::Int)),
+            (Double, Long) => Some((Opcode::D2l, VT::Long)),
+            (Double, Float) => Some((Opcode::D2f, VT::Float)),
+            _ => None,
+        };
+        if let Some((op, vt)) = first {
+            self.op(op, 1, Some(vt));
+        }
+        let narrow = match to {
+            Byte if from != Byte => Some(Opcode::I2b),
+            Short if !matches!(from, Short | Byte) => Some(Opcode::I2s),
+            Char if from != Char => Some(Opcode::I2c),
+            _ => None,
+        };
+        if let Some(op) = narrow {
+            self.op(op, 1, Some(VT::Int));
+        }
+    }
+
+    fn box_value(&mut self, p: PrimitiveType) {
+        let owner = box_name(p);
+        let desc = format!("({})L{};", p.descriptor(), owner);
+        let i = self.pool.method_ref(owner, "valueOf", &desc);
+        self.op_const(
+            Opcode::Invokestatic,
+            i,
+            1,
+            Some(VT::Ref(Symbol::intern(owner))),
+        );
+    }
+
+    fn unbox_value(&mut self, p: PrimitiveType) {
+        let owner = box_name(p);
+        let desc = format!("(){}", p.descriptor());
+        let i = self.pool.method_ref(owner, unbox_method(p), &desc);
+        let vt = self.vt(&Type::Primitive(p));
+        self.op_const(Opcode::Invokevirtual, i, 1, Some(vt));
+    }
+
+    fn op_const(&mut self, op: Opcode, index: u16, pop: usize, push: Option<VT>) {
+        self.emit(Insn::Constant { opcode: op, index }, pop, push);
+    }
+
+    fn unboxed(&self, ty: &Type) -> Option<PrimitiveType> {
+        let id = ty.class_id()?;
+        let name = self.model.class_name(id);
+        merapi_check::types::PRIMITIVES
+            .iter()
+            .copied()
+            .find(|p| box_name(*p) == name.as_str())
+    }
+
+    fn coerce_value(&mut self, from: &Type, to: &Type) {
+        if from == to || matches!(to, Type::Error) {
+            return;
+        }
+        match (from, to) {
+            (Type::Primitive(a), Type::Primitive(b)) => self.convert(*a, *b),
+            (Type::Primitive(a), t) => {
+                let p = self.unboxed(t).unwrap_or(*a);
+                self.convert(*a, p);
+                self.box_value(p);
+            }
+            (s, Type::Primitive(b)) => {
+                let p = match self.unboxed(s) {
+                    Some(p) => p,
+                    None => {
+                        let boxed = Type::class(
+                            self.model
+                                .enter_class(merapi_model::ModuleId::UNNAMED, box_name(*b)),
+                        );
+                        let c = self.class_ref(&boxed);
+                        let vt = self.vt(&boxed);
+                        self.op_const(Opcode::Checkcast, c, 1, Some(vt));
+                        *b
+                    }
+                };
+                self.unbox_value(p);
+                self.convert(p, *b);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn gen_discard(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
+                self.gen_assign(e, false)
+            }
+            _ => {
+                self.gen_expr(e);
+                self.pop_value(&e.ty);
+            }
+        }
+    }
+
+    fn mark_initialized(&mut self, from: &VT, to: VT) {
+        for v in self.state.stack.iter_mut() {
+            if v == from {
+                *v = to.clone();
+            }
+        }
+        for v in self.lvar.iter_mut().flatten() {
+            if v == from {
+                *v = to.clone();
+            }
+        }
+    }
+
+    fn arg_entries(&self, args: &[Expr]) -> usize {
+        args.len()
+    }
+
+    pub fn gen_expr(&mut self, e: &Expr) {
+        if let Some(c) = &e.constant {
+            self.push_const(c, &e.ty);
+            return;
+        }
+        match &e.kind {
+            ExprKind::Const | ExprKind::Error => {}
+            ExprKind::Null => self.op(Opcode::AconstNull, 0, Some(VT::Null)),
+            ExprKind::Local(id) => {
+                let slot = self.slot(*id);
+                let ty = self.local_ty(*id);
+                self.load_local(slot, &ty);
+            }
+            ExprKind::This => {
+                let vt = self
+                    .lvar
+                    .first()
+                    .cloned()
+                    .flatten()
+                    .unwrap_or(VT::Ref(self.class_name));
+                self.emit(Insn::Op(Opcode::Aload0), 0, Some(vt));
+            }
+            ExprKind::StaticField(f) => {
+                let i = self.member_ref(f, true);
+                let vt = self.vt(&e.ty);
+                self.op_const(Opcode::Getstatic, i, 0, Some(vt));
+            }
+            ExprKind::Field { receiver, field } => {
+                self.gen_expr(receiver);
+                let i = self.member_ref(field, true);
+                let vt = self.vt(&e.ty);
+                self.op_const(Opcode::Getfield, i, 1, Some(vt));
+            }
+            ExprKind::ArrayLength(a) => {
+                self.gen_expr(a);
+                self.op(Opcode::Arraylength, 1, Some(VT::Int));
+            }
+            ExprKind::ArrayElement { array, index } => {
+                self.gen_expr(array);
+                self.gen_expr(index);
+                self.array_load(&e.ty);
+            }
+            ExprKind::Invoke {
+                kind,
+                receiver,
+                method,
+                args,
+            } => {
+                let mut pops = self.arg_entries(args);
+                let mut receiver_vt = None;
+                if let Some(r) = receiver {
+                    self.gen_expr(r);
+                    receiver_vt = self.state.top().cloned();
+                    pops += 1;
+                }
+                for a in args {
+                    self.gen_expr(a);
+                }
+                self.stat_begin(e.pos);
+                let i = self.member_ref(method, false);
+                let push = if matches!(e.ty, Type::Void) {
+                    None
+                } else {
+                    Some(self.vt(&e.ty))
+                };
+                match kind {
+                    InvokeKind::Static => self.op_const(Opcode::Invokestatic, i, pops, push),
+                    InvokeKind::Virtual => self.op_const(Opcode::Invokevirtual, i, pops, push),
+                    InvokeKind::Special => self.op_const(Opcode::Invokespecial, i, pops, push),
+                    InvokeKind::Interface => {
+                        let count: usize =
+                            1 + args.iter().map(|a| width(&a.ty) as usize).sum::<usize>();
+                        self.emit(
+                            Insn::InvokeInterface {
+                                index: i,
+                                count: count.min(255) as u8,
+                            },
+                            pops,
+                            push,
+                        );
+                    }
+                }
+                if method.name.as_str() == "<init>" && receiver_vt == Some(VT::UninitThis) {
+                    self.mark_initialized(&VT::UninitThis, VT::Ref(self.class_name));
+                }
+            }
+            ExprKind::New { class, ctor, args } => {
+                let label = self.here();
+                let c = self.pool.class(self.model.class_name(*class).as_str());
+                self.op_const(Opcode::New, c, 0, Some(VT::Uninit(label)));
+                self.op(Opcode::Dup, 0, Some(VT::Uninit(label)));
+                for a in args {
+                    self.gen_expr(a);
+                }
+                self.stat_begin(e.pos);
+                let i = self.member_ref(ctor, false);
+                self.op_const(Opcode::Invokespecial, i, args.len() + 1, None);
+                let vt = self.vt(&e.ty);
+                self.mark_initialized(&VT::Uninit(label), vt);
+            }
+            ExprKind::NewArray { dims } => {
+                for d in dims {
+                    self.gen_expr(d);
+                }
+                let vt = self.vt(&e.ty);
+                if dims.len() == 1 {
+                    let component = match &e.ty {
+                        Type::Array(c) => (**c).clone(),
+                        _ => Type::Error,
+                    };
+                    self.new_array(&component, vt);
+                } else {
+                    let c = self.class_ref(&e.ty);
+                    self.emit(
+                        Insn::MultiANewArray {
+                            index: c,
+                            dimensions: dims.len() as u8,
+                        },
+                        dims.len(),
+                        Some(vt),
+                    );
+                }
+            }
+            ExprKind::ArrayLiteral { elements } => {
+                let component = match &e.ty {
+                    Type::Array(c) => (**c).clone(),
+                    _ => Type::Error,
+                };
+                self.push_const(
+                    &Const::Int(elements.len() as i32),
+                    &Type::Primitive(PrimitiveType::Int),
+                );
+                let vt = self.vt(&e.ty);
+                self.new_array(&component, vt.clone());
+                for (i, el) in elements.iter().enumerate() {
+                    self.op(Opcode::Dup, 0, Some(vt.clone()));
+                    self.push_const(&Const::Int(i as i32), &Type::Primitive(PrimitiveType::Int));
+                    self.gen_expr(el);
+                    self.array_store(&component);
+                }
+            }
+            ExprKind::Unary { op, operand } => {
+                self.gen_expr(operand);
+                let p = prim(&e.ty).unwrap_or(PrimitiveType::Int);
+                let vt = self.vt(&e.ty);
+                match op {
+                    UnaryOp::Neg => {
+                        let o = match p {
+                            PrimitiveType::Long => Opcode::Lneg,
+                            PrimitiveType::Float => Opcode::Fneg,
+                            PrimitiveType::Double => Opcode::Dneg,
+                            _ => Opcode::Ineg,
+                        };
+                        self.op(o, 1, Some(vt));
+                    }
+                    UnaryOp::BitNot => {
+                        if p == PrimitiveType::Long {
+                            self.push_const(&Const::Long(-1), &e.ty);
+                            self.op(Opcode::Lxor, 2, Some(vt));
+                        } else {
+                            self.push_const(&Const::Int(-1), &e.ty);
+                            self.op(Opcode::Ixor, 2, Some(vt));
+                        }
+                    }
+                }
+            }
+            ExprKind::Binary {
+                op,
+                operand,
+                lhs,
+                rhs,
+            } if !op.is_comparison() => {
+                self.gen_expr(lhs);
+                self.gen_expr(rhs);
+                let vt = self.vt(&e.ty);
+                self.op(arith(*op, *operand), 2, Some(vt));
+            }
+            ExprKind::Not(_)
+            | ExprKind::CondAnd(..)
+            | ExprKind::CondOr(..)
+            | ExprKind::Binary { .. }
+            | ExprKind::RefCompare { .. } => {
+                let c = self.gen_cond(e);
+                self.load_cond(c);
+            }
+            ExprKind::InstanceOf { expr, test } => {
+                self.gen_expr(expr);
+                let c = self.class_ref(test);
+                self.op_const(Opcode::Instanceof, c, 1, Some(VT::Int));
+            }
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.stat_begin(cond.pos);
+                let c = self.gen_cond(cond);
+                let else_chain = self.jump_false(&c);
+                let mut then_exit = Vec::new();
+                let vt = self.vt(&e.ty);
+                if !c.is_false() {
+                    self.resolve(c.true_jumps);
+                    self.gen_expr(then);
+                    if let Some(top) = self.state.stack.last_mut() {
+                        *top = vt.clone();
+                    }
+                    then_exit.extend(self.branch(Opcode::Goto));
+                }
+                if !else_chain.is_empty() {
+                    self.resolve(else_chain);
+                    self.gen_expr(otherwise);
+                    if let Some(top) = self.state.stack.last_mut() {
+                        *top = vt.clone();
+                    }
+                }
+                self.resolve(then_exit);
+            }
+            ExprKind::CheckCast(inner) => {
+                self.gen_expr(inner);
+                let c = self.class_ref(&e.ty);
+                let vt = self.vt(&e.ty);
+                self.op_const(Opcode::Checkcast, c, 1, Some(vt));
+            }
+            ExprKind::Convert { expr, from, to } => {
+                self.gen_expr(expr);
+                self.convert(*from, *to);
+            }
+            ExprKind::Box { expr, prim } => {
+                self.gen_expr(expr);
+                self.box_value(*prim);
+            }
+            ExprKind::Unbox { expr, prim } => {
+                self.gen_expr(expr);
+                self.unbox_value(*prim);
+            }
+            ExprKind::StringConcat(parts) => self.concat(parts, None),
+            ExprKind::Seq { first, then } => {
+                self.gen_expr(first);
+                self.pop_value(&first.ty);
+                self.gen_expr(then);
+            }
+            ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
+                self.gen_assign(e, true)
+            }
+        }
+    }
+
+    fn new_array(&mut self, component: &Type, vt: VT) {
+        match component {
+            Type::Primitive(p) => {
+                let t = match p {
+                    PrimitiveType::Boolean => array_type::BOOLEAN,
+                    PrimitiveType::Char => array_type::CHAR,
+                    PrimitiveType::Float => array_type::FLOAT,
+                    PrimitiveType::Double => array_type::DOUBLE,
+                    PrimitiveType::Byte => array_type::BYTE,
+                    PrimitiveType::Short => array_type::SHORT,
+                    PrimitiveType::Int => array_type::INT,
+                    PrimitiveType::Long => array_type::LONG,
+                };
+                self.emit(Insn::NewArray(t), 1, Some(vt));
+            }
+            other => {
+                let c = self.class_ref(other);
+                self.op_const(Opcode::Anewarray, c, 1, Some(vt));
+            }
+        }
+    }
+
+    fn lv_prepare(&mut self, target: &Expr) -> Lv {
+        match &target.kind {
+            ExprKind::Local(id) => Lv::Local(self.slot(*id), self.local_ty(*id)),
+            ExprKind::StaticField(f) => Lv::Static(*f, target.ty.clone()),
+            ExprKind::Field { receiver, field } => {
+                self.gen_expr(receiver);
+                Lv::Field(*field, target.ty.clone())
+            }
+            ExprKind::ArrayElement { array, index } => {
+                self.gen_expr(array);
+                self.gen_expr(index);
+                Lv::Array(target.ty.clone())
+            }
+            _ => Lv::Local(0, Type::Error),
+        }
+    }
+
+    fn lv_dup_receiver(&mut self, lv: &Lv) {
+        match lv {
+            Lv::Field(..) => {
+                let top = self.state.top().cloned().unwrap_or(VT::Null);
+                self.op(Opcode::Dup, 0, Some(top));
+            }
+            Lv::Array(_) => {
+                let n = self.state.stack.len();
+                let pair: Vec<VT> = self.state.stack[n.saturating_sub(2)..].to_vec();
+                self.op(Opcode::Dup2, 0, None);
+                if self.alive {
+                    self.state.stack.extend(pair);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn lv_load(&mut self, lv: &Lv) {
+        match lv {
+            Lv::Local(slot, ty) => self.load_local(*slot, &ty.clone()),
+            Lv::Static(f, ty) => {
+                let i = self.member_ref(f, true);
+                let vt = self.vt(ty);
+                self.op_const(Opcode::Getstatic, i, 0, Some(vt));
+            }
+            Lv::Field(f, ty) => {
+                let i = self.member_ref(f, true);
+                let vt = self.vt(ty);
+                self.op_const(Opcode::Getfield, i, 1, Some(vt));
+            }
+            Lv::Array(ty) => self.array_load(&ty.clone()),
+        }
+    }
+
+    fn lv_store(&mut self, lv: &Lv) {
+        match lv {
+            Lv::Local(slot, ty) => self.store_local(*slot, &ty.clone()),
+            Lv::Static(f, _) => {
+                let i = self.member_ref(f, true);
+                self.op_const(Opcode::Putstatic, i, 1, None);
+            }
+            Lv::Field(f, _) => {
+                let i = self.member_ref(f, true);
+                self.op_const(Opcode::Putfield, i, 2, None);
+            }
+            Lv::Array(ty) => self.array_store(&ty.clone()),
+        }
+    }
+
+    fn dup_under(&mut self, depth: usize) {
+        let Some(top) = self.state.top().cloned() else {
+            return;
+        };
+        let wide = top.is_wide();
+        let n = self.state.stack.len();
+        let under: usize = self.state.stack[n.saturating_sub(1 + depth)..n - 1]
+            .iter()
+            .map(|v| if v.is_wide() { 2 } else { 1 })
+            .sum();
+        let op = match (wide, under) {
+            (false, 0) => Opcode::Dup,
+            (false, 1) => Opcode::DupX1,
+            (false, _) => Opcode::DupX2,
+            (true, 0) => Opcode::Dup2,
+            (true, 1) => Opcode::Dup2X1,
+            (true, _) => Opcode::Dup2X2,
+        };
+        let alive = self.alive;
+        self.op(op, 0, None);
+        if alive {
+            let at = self.state.stack.len() - 1 - depth;
+            self.state.stack.insert(at, top);
+        }
+    }
+
+    fn gen_assign(&mut self, e: &Expr, need: bool) {
+        match &e.kind {
+            ExprKind::Assign { target, value } => {
+                let lv = self.lv_prepare(target);
+                self.gen_expr(value);
+                if need {
+                    self.dup_under(lv.receiver_entries());
+                }
+                self.lv_store(&lv);
+            }
+            ExprKind::CompoundAssign {
+                op,
+                operand,
+                target,
+                value,
+            } => {
+                let lv = self.lv_prepare(target);
+                let ty = lv.ty().clone();
+                if let (
+                    Lv::Local(slot, Type::Primitive(PrimitiveType::Int)),
+                    Some(Const::Int(v)),
+                    true,
+                ) = (
+                    &lv,
+                    &value.constant,
+                    matches!(op, BinaryOp::Add | BinaryOp::Sub),
+                ) {
+                    let delta = if *op == BinaryOp::Sub {
+                        v.wrapping_neg()
+                    } else {
+                        *v
+                    };
+                    if let Ok(d) = i16::try_from(delta) {
+                        let slot = *slot;
+                        self.emit(
+                            Insn::Iinc {
+                                index: slot,
+                                delta: d,
+                                wide: false,
+                            },
+                            0,
+                            None,
+                        );
+                        if need {
+                            self.load_local(slot, &ty);
+                        }
+                        return;
+                    }
+                }
+                self.lv_dup_receiver(&lv);
+                match operand {
+                    Operand::String => {
+                        if self.opts.major_version >= 53 {
+                            self.lv_load(&lv);
+                            self.concat(std::slice::from_ref(value), Some(ty.clone()));
+                        } else {
+                            self.string_builder_start();
+                            self.lv_load(&lv);
+                            self.append(&ty);
+                            self.gen_expr(value);
+                            self.append(&value.ty);
+                            self.string_builder_end();
+                        }
+                    }
+                    Operand::Prim(p) => {
+                        self.lv_load(&lv);
+                        let pt = Type::Primitive(*p);
+                        self.coerce_value(&ty, &pt);
+                        self.gen_expr(value);
+                        let vt = self.vt(&pt);
+                        self.op(arith(*op, *p), 2, Some(vt));
+                        self.coerce_value(&pt, &ty);
+                    }
+                }
+                if need {
+                    self.dup_under(lv.receiver_entries());
+                }
+                self.lv_store(&lv);
+            }
+            ExprKind::IncDec {
+                target,
+                increment,
+                prefix,
+                operand,
+            } => {
+                let lv = self.lv_prepare(target);
+                let ty = lv.ty().clone();
+                if let Lv::Local(slot, Type::Primitive(PrimitiveType::Int)) = &lv {
+                    let slot = *slot;
+                    let delta = if *increment { 1 } else { -1 };
+                    if need && !*prefix {
+                        self.load_local(slot, &ty);
+                    }
+                    self.emit(
+                        Insn::Iinc {
+                            index: slot,
+                            delta,
+                            wide: false,
+                        },
+                        0,
+                        None,
+                    );
+                    if need && *prefix {
+                        self.load_local(slot, &ty);
+                    }
+                    return;
+                }
+                self.lv_dup_receiver(&lv);
+                self.lv_load(&lv);
+                let depth = lv.receiver_entries();
+                if need && !*prefix {
+                    self.dup_under(depth);
+                }
+                let p = merapi_check::types::binary_promote(*operand, PrimitiveType::Int);
+                let pt = Type::Primitive(p);
+                self.coerce_value(&ty, &pt);
+                let one = match p {
+                    PrimitiveType::Long => Const::Long(1),
+                    PrimitiveType::Float => Const::Float(1.0),
+                    PrimitiveType::Double => Const::Double(1.0),
+                    _ => Const::Int(1),
+                };
+                self.push_const(&one, &pt);
+                let op = if *increment {
+                    BinaryOp::Add
+                } else {
+                    BinaryOp::Sub
+                };
+                let vt = self.vt(&pt);
+                self.op(arith(op, p), 2, Some(vt));
+                self.coerce_value(&pt, &ty);
+                if need && *prefix {
+                    self.dup_under(depth);
+                }
+                self.lv_store(&lv);
+            }
+            _ => {}
+        }
+    }
+
+    fn string_builder_start(&mut self) {
+        let sb = "java/lang/StringBuilder";
+        let c = self.pool.class(sb);
+        let label = self.here();
+        self.op_const(Opcode::New, c, 0, Some(VT::Uninit(label)));
+        self.op(Opcode::Dup, 0, Some(VT::Uninit(label)));
+        let i = self.pool.method_ref(sb, "<init>", "()V");
+        self.op_const(Opcode::Invokespecial, i, 1, None);
+        self.mark_initialized(&VT::Uninit(label), VT::Ref(Symbol::intern(sb)));
+    }
+
+    fn append(&mut self, ty: &Type) {
+        let arg = match ty {
+            Type::Primitive(PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Int) => {
+                "I".to_string()
+            }
+            Type::Primitive(p) => p.descriptor().to_string(),
+            Type::Class(c) if self.model.class_name(c.class).as_str() == "java/lang/String" => {
+                "Ljava/lang/String;".to_string()
+            }
+            _ => "Ljava/lang/Object;".to_string(),
+        };
+        let sb = "java/lang/StringBuilder";
+        let i = self
+            .pool
+            .method_ref(sb, "append", &format!("({arg})Ljava/lang/StringBuilder;"));
+        self.op_const(
+            Opcode::Invokevirtual,
+            i,
+            2,
+            Some(VT::Ref(Symbol::intern(sb))),
+        );
+    }
+
+    fn string_builder_end(&mut self) {
+        let i = self.pool.method_ref(
+            "java/lang/StringBuilder",
+            "toString",
+            "()Ljava/lang/String;",
+        );
+        self.op_const(
+            Opcode::Invokevirtual,
+            i,
+            1,
+            Some(VT::Ref(Symbol::intern("java/lang/String"))),
+        );
+    }
+
+    fn concat(&mut self, parts: &[Expr], first_on_stack: Option<Type>) {
+        if self.opts.major_version < 53 {
+            self.string_builder_start();
+            for p in parts {
+                self.gen_expr(p);
+                self.append(&p.ty);
+            }
+            self.string_builder_end();
+            return;
+        }
+        let mut recipe: Vec<u16> = Vec::new();
+        let mut desc = String::from("(");
+        let mut pops = 0;
+        let model = self.model;
+        let push_arg = |ty: &Type, desc: &mut String, recipe: &mut Vec<u16>| {
+            recipe.push(1);
+            match ty {
+                Type::Null => desc.push_str("Ljava/lang/Object;"),
+                t => desc.push_str(&t.erasure(model).descriptor(model)),
+            }
+        };
+        if let Some(ty) = &first_on_stack {
+            push_arg(ty, &mut desc, &mut recipe);
+            pops += 1;
+        }
+        for p in parts {
+            if let Some(c) = &p.constant {
+                let units = merapi_check_string(c, &p.ty);
+                if !units.iter().any(|u| *u == 1 || *u == 2) {
+                    recipe.extend(units);
+                    continue;
+                }
+            }
+            self.gen_expr(p);
+            push_arg(&p.ty, &mut desc, &mut recipe);
+            pops += 1;
+        }
+        desc.push_str(")Ljava/lang/String;");
+        let factory = self.pool.method_ref(
+            "java/lang/invoke/StringConcatFactory",
+            "makeConcatWithConstants",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;",
+        );
+        let handle = self
+            .pool
+            .method_handle(method_handle_kind::INVOKE_STATIC, factory);
+        let recipe_index = self.pool.string_utf16(&recipe);
+        let bsm = self.pool.bootstrap_method(handle, &[recipe_index]);
+        let indy = self
+            .pool
+            .invoke_dynamic(bsm, "makeConcatWithConstants", &desc);
+        self.uses_indy = true;
+        self.emit(
+            Insn::InvokeDynamic(indy),
+            pops,
+            Some(VT::Ref(Symbol::intern("java/lang/String"))),
+        );
+    }
+}
+
+fn merapi_check_string(c: &Const, ty: &Type) -> Vec<u16> {
+    let p = prim(ty);
+    match (c, p) {
+        (Const::String(s), _) => s.to_vec(),
+        (Const::Int(v), Some(PrimitiveType::Boolean)) => (if *v != 0 { "true" } else { "false" })
+            .encode_utf16()
+            .collect(),
+        (Const::Int(v), Some(PrimitiveType::Char)) => vec![*v as u16],
+        (Const::Int(v), _) => v.to_string().encode_utf16().collect(),
+        (Const::Long(v), _) => v.to_string().encode_utf16().collect(),
+        (Const::Float(v), _) => merapi_check::jstring::float_to_string(*v)
+            .encode_utf16()
+            .collect(),
+        (Const::Double(v), _) => merapi_check::jstring::double_to_string(*v)
+            .encode_utf16()
+            .collect(),
+    }
+}
+
+fn local_insn(kind: LocalKind, store: bool, index: u16) -> Insn {
+    let k = match kind {
+        LocalKind::Int => 0,
+        LocalKind::Long => 1,
+        LocalKind::Float => 2,
+        LocalKind::Double => 3,
+        LocalKind::Reference => 4,
+    };
+    let (short_base, long_base) = if store { (0x3b, 0x36) } else { (0x1a, 0x15) };
+    if index <= 3 {
+        Insn::Op(Opcode::from_u8(short_base + k * 4 + index as u8).unwrap_or(Opcode::Nop))
+    } else {
+        Insn::Local {
+            opcode: Opcode::from_u8(long_base + k).unwrap_or(Opcode::Nop),
+            index,
+            wide: false,
+        }
+    }
+}

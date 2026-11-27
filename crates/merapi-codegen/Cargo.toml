@@ -1,0 +1,22 @@
+[package]
+name = "merapi-codegen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+merapi-check = { path = "../merapi-check" }
+merapi-classfile = { path = "../merapi-classfile" }
+merapi-model = { path = "../merapi-model" }
+merapi-span = { version = "0.1.0", path = "../merapi-span" }
+rustc-hash = "2.1.1"
+
+[dev-dependencies]
+merapi-jimage = { path = "../merapi-jimage" }
+merapi-syntax = { path = "../merapi-syntax" }
+merapi-testkit = { path = "../merapi-testkit" }
+
+[lints]
+workspace = true
