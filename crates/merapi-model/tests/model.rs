@@ -267,6 +267,9 @@ fn generic_signatures_round_trip() {
     for name in [
         "java/util/Map",
         "java/util/Map$Entry",
+        "java/lang/Comparable",
+        "java/lang/Iterable",
+        "java/util/function/Function",
         "java/util/HashMap",
         "java/util/Collections",
         "java/util/stream/Collectors",
@@ -559,6 +562,10 @@ const SOURCES_DIR: &[(&str, &str)] = &[
            public class I { public T get() { return null; } } \
            public static class N<V> { public V v; } \
            public class J { public J(int count) {} } \
+           public class H<Q> { public H(Q q, int n) {} } \
+           public Object capture(int base) { String s = \"\"; \
+             class C { C(int x) { System.out.println(base + x + s); } } return new C(1); } \
+           public enum GE { ONE(java.util.List.of()); GE(java.util.List<String> names) {} } \
            public <U> Object local() { class L { public U u; } return new L(); } \
            public Object anon() { return new Object() {}; } \
            public static final int K = 42; \
@@ -1039,9 +1046,13 @@ fn method_parameters_align_with_parameter_types() {
             .map(|p| p.name.map(|n| n.to_string()))
             .collect::<Vec<_>>()
     };
-    assert_eq!(names("p/G$J"), [Some("count".to_string())]);
-    assert_eq!(names("p/E"), [Some("weight".to_string())]);
+    let some = |n: &[&str]| n.iter().map(|n| Some(n.to_string())).collect::<Vec<_>>();
+    assert_eq!(names("p/G$J"), some(&["count"]));
     assert!(names("p/G$I").is_empty());
+    assert_eq!(names("p/E"), some(&["weight"]));
+    assert_eq!(names("p/G$GE"), some(&["names"]));
+    assert_eq!(names("p/G$H"), some(&["q", "n"]));
+    assert_eq!(names("p/G$1C"), some(&["x"]));
     let g = model.find("p/G").unwrap();
     let va = model.declared_methods(g, "va").unwrap()[0];
     assert!(model.method(va).unwrap().parameters.len() == 1);
@@ -1197,4 +1208,17 @@ fn object_class_signature_has_no_superclass() {
     let model = model(&jdk, Vec::new());
     let object = model.complete(model.object_class()).unwrap();
     assert_eq!(model.class_signature(object), "");
+    let comparable = model.find("java/lang/Comparable").unwrap();
+    let info = model.complete(comparable).unwrap();
+    assert!(info.is_interface());
+    assert_eq!(
+        model.class_signature(info),
+        "<T:Ljava/lang/Object;>Ljava/lang/Object;"
+    );
+    let mut stripped = info.clone();
+    stripped.superclass = None;
+    assert_eq!(
+        model.class_signature(&stripped),
+        "<T:Ljava/lang/Object;>Ljava/lang/Object;"
+    );
 }

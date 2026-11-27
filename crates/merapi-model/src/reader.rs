@@ -217,6 +217,29 @@ impl<'m> Reader<'m> {
     }
 }
 
+fn align_parameters(all: Vec<ParameterInfo>, count: usize) -> Box<[ParameterInfo]> {
+    if all.len() == count {
+        return all.into_boxed_slice();
+    }
+    let real: Vec<ParameterInfo> = all
+        .iter()
+        .filter(|p| !p.flags.intersects(Flags::MANDATED | Flags::SYNTHETIC))
+        .copied()
+        .collect();
+    if real.len() == count {
+        return real.into_boxed_slice();
+    }
+    let mut out: Vec<ParameterInfo> = all[all.len().saturating_sub(count)..].to_vec();
+    out.resize(
+        count,
+        ParameterInfo {
+            name: None,
+            flags: Flags::default(),
+        },
+    );
+    out.into_boxed_slice()
+}
+
 fn enclosing_of(info: &ClassInfo) -> Option<ClassId> {
     match info.nesting {
         Nesting::TopLevel => None,
@@ -591,9 +614,6 @@ fn read_class_inner(
                 Attribute::MethodParameters(table) => {
                     has_method_parameters = true;
                     for p in table.iter() {
-                        if p.access_flags & (Flags::MANDATED.0 | Flags::SYNTHETIC.0) as u16 != 0 {
-                            continue;
-                        }
                         let pname = if p.name == 0 {
                             None
                         } else {
@@ -690,14 +710,7 @@ fn read_class_inner(
             ret,
             throws,
             parameters: if has_method_parameters {
-                parameters.resize(
-                    param_count,
-                    ParameterInfo {
-                        name: None,
-                        flags: Flags::default(),
-                    },
-                );
-                parameters.into_boxed_slice()
+                align_parameters(parameters, param_count)
             } else {
                 Box::new([])
             },
@@ -853,4 +866,53 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
         packages: packages.into_boxed_slice(),
         main_class,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use merapi_span::Symbol;
+
+    use super::align_parameters;
+    use crate::flags::Flags;
+    use crate::symbols::ParameterInfo;
+
+    fn param(name: &str, flags: Flags) -> ParameterInfo {
+        ParameterInfo {
+            name: Some(Symbol::intern(name)),
+            flags,
+        }
+    }
+
+    fn names(p: &[ParameterInfo]) -> Vec<&'static str> {
+        p.iter()
+            .map(|p| p.name.map_or("", |n| n.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn descriptor_parameters_keep_synthetic_entries() {
+        let all = vec![
+            param("this$0", Flags::FINAL | Flags::MANDATED),
+            param("x", Flags::default()),
+            param("val$s", Flags::FINAL | Flags::SYNTHETIC),
+        ];
+        assert_eq!(names(&align_parameters(all, 3)), ["this$0", "x", "val$s"]);
+    }
+
+    #[test]
+    fn signature_parameters_skip_synthetic_entries() {
+        let all = vec![
+            param("$enum$name", Flags::SYNTHETIC),
+            param("$enum$ordinal", Flags::SYNTHETIC),
+            param("weight", Flags::default()),
+        ];
+        assert_eq!(names(&align_parameters(all, 1)), ["weight"]);
+    }
+
+    #[test]
+    fn mismatched_counts_drop_leading_or_pad() {
+        let all = vec![param("a", Flags::default()), param("b", Flags::default())];
+        assert_eq!(names(&align_parameters(all.clone(), 1)), ["b"]);
+        assert_eq!(names(&align_parameters(all, 3)), ["a", "b", ""]);
+    }
 }
