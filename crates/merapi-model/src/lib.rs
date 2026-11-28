@@ -15,8 +15,8 @@ pub use ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};
 pub use members::FieldLookup;
 pub use model::{ClassSource, Model, ModelOptions, ModuleKind, SourceCompleter};
 pub use symbols::{
-    ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo, FieldInfo, MethodInfo, ModuleInfo,
-    Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo, RequiresInfo,
+    AnnotationMeta, ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo, FieldInfo, MethodInfo,
+    ModuleInfo, Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo, RequiresInfo, Retention,
 };
 pub use types::{
     CapturedType, ClassType, InferVar, IntersectionType, PrimitiveType, Type, TypeContext,

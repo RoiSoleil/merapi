@@ -433,7 +433,6 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
 struct Pending {
     internal: String,
     span: Span,
-    node: SyntaxNode,
     duplicate: bool,
 }
 
@@ -490,7 +489,10 @@ impl Discover<'_> {
             None => node.text_range().start(),
         };
         let decl_span = node_span(self.file, pos, node);
-        let is_interface = matches!(node.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL);
+        let is_interface = matches!(
+            node.kind(),
+            INTERFACE_DECL | ANNOTATION_TYPE_DECL | PACKAGE_DECL
+        );
         if kind == NestKind::Member && decl.is_some() {
             let mut checked = flags.0;
             if is_interface {
@@ -516,10 +518,23 @@ impl Discover<'_> {
             NestKind::Local => !static_ctx && !implicitly_static(node.kind()),
             NestKind::Anonymous => !static_ctx,
         };
-        let supported = matches!(
-            node.kind(),
-            CLASS_DECL | INTERFACE_DECL | CLASS_BODY | ENUM_DECL | RECORD_DECL
-        );
+        let local_annotation = node.kind() == ANNOTATION_TYPE_DECL
+            && (kind == NestKind::Local || self.inside_local(outer));
+        if local_annotation && kind != NestKind::Local {
+            self.diagnostics
+                .push(Diagnostic::error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE).at(decl_span));
+        }
+        let supported = !local_annotation
+            && matches!(
+                node.kind(),
+                CLASS_DECL
+                    | INTERFACE_DECL
+                    | CLASS_BODY
+                    | ENUM_DECL
+                    | RECORD_DECL
+                    | ANNOTATION_TYPE_DECL
+                    | PACKAGE_DECL
+            );
         let index = self.base + self.classes.len();
         let key = Symbol::intern(&internal);
         let duplicate = self.seen.insert(key, ()).is_some();
@@ -546,7 +561,6 @@ impl Discover<'_> {
         self.pending.push(Pending {
             internal: internal.clone(),
             span: decl_span,
-            node: node.clone(),
             duplicate,
         });
         if duplicate {
@@ -622,6 +636,19 @@ impl Discover<'_> {
             self.code(&child, index, &internal, Some(this_member), member_static);
         }
         index
+    }
+
+    fn inside_local(&self, mut outer: Option<usize>) -> bool {
+        while let Some(o) = outer {
+            let Some(c) = o.checked_sub(self.base).and_then(|i| self.classes.get(i)) else {
+                return false;
+            };
+            if matches!(c.kind, NestKind::Local | NestKind::Anonymous) {
+                return true;
+            }
+            outer = c.outer;
+        }
+        false
     }
 
     fn local_name(&mut self, encl: &str, name: &str) -> String {
@@ -727,6 +754,32 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             counters: FxHashMap::default(),
             diagnostics: &mut diagnostics,
         };
+        let is_package_info = unit
+            .path
+            .file_name()
+            .is_some_and(|n| n == "package-info.java");
+        if let Some(pd) = root.package() {
+            if is_package_info {
+                let internal = format!("{package}/package-info");
+                let index = discover.class(
+                    pd.syntax(),
+                    NestKind::Top,
+                    None,
+                    internal,
+                    "package-info".to_string(),
+                    true,
+                    None,
+                    false,
+                );
+                file_classes.push(index);
+            } else if let Some(a) = pd.modifiers().and_then(|m| m.annotations().next()) {
+                discover.diagnostics.push(
+                    Diagnostic::error(messages::PKG_ANNOTATIONS_SB_IN_PACKAGE_INFO_JAVA).at(
+                        node_span(unit.file, a.syntax().text_range().start(), a.syntax()),
+                    ),
+                );
+            }
+        }
         for decl in root.type_decls() {
             let Some(name) = decl_name(&decl) else {
                 continue;
@@ -839,14 +892,6 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         ) {
             Ok(id) => {
                 class.id = id;
-                if !class.supported {
-                    let what = "annotation type declarations";
-                    diagnostics.push(not_implemented(
-                        sources.files[class.file].file,
-                        &p.node,
-                        what,
-                    ));
-                }
             }
             Err(_) => {
                 diagnostics.push(
@@ -1464,6 +1509,12 @@ impl Sources {
         if superclass.is_none() && class.id != self.syms.object {
             superclass = Some(self.syms.object_type());
         }
+        if class.node.kind == ANNOTATION_TYPE_DECL {
+            interfaces.clear();
+            if let Some(a) = model.find("java/lang/annotation/Annotation") {
+                interfaces.push(Type::class(a));
+            }
+        }
         Supers {
             superclass,
             interfaces,
@@ -1571,6 +1622,12 @@ impl Sources {
             flags.0 & (Flags::PUBLIC.0 | Flags::FINAL.0 | Flags::ABSTRACT.0 | nested_mask);
         if class.is_interface {
             class_flags |= Flags::INTERFACE.0 | Flags::ABSTRACT.0;
+            if class.node.kind == ANNOTATION_TYPE_DECL {
+                class_flags |= Flags::ANNOTATION.0;
+            }
+            if class.node.kind == PACKAGE_DECL {
+                class_flags |= Flags::SYNTHETIC.0;
+            }
         } else {
             class_flags |= Flags::SUPER.0;
         }
@@ -2017,6 +2074,9 @@ impl Sources {
                             mflags |= Flags::VARARGS.0;
                         }
                         mflags |= deprecation_flags(m.modifiers().as_ref());
+                        if class.node.kind == ANNOTATION_TYPE_DECL && m.default_value().is_some() {
+                            mflags |= Flags::ANNOTATION_DEFAULT.0;
+                        }
                         if has_annotation(m.modifiers().as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
@@ -2446,6 +2506,11 @@ impl Sources {
                 .path
                 .file_name()
                 .map(|n| Symbol::intern(&n.to_string_lossy())),
+            annotation_meta: if class_flags & Flags::ANNOTATION.0 != 0 {
+                self.annotation_meta(&scope, mods.as_ref())
+            } else {
+                merapi_model::AnnotationMeta::default()
+            },
         })
     }
 
@@ -2716,33 +2781,6 @@ impl Sources {
             if let Some(header) = self.header(model, index) {
                 out.extend(header.diagnostics.iter().cloned());
             }
-        }
-        for index in 0..self.classes().len() {
-            let class = &self.classes()[index];
-            if !class.supported {
-                continue;
-            }
-            let Some(anno) = self.functional_interface_annotation(model, index) else {
-                continue;
-            };
-            let flags = model
-                .complete(class.id)
-                .map(|i| i.flags)
-                .unwrap_or_default();
-            if flags.contains(Flags::INTERFACE) && !flags.contains(Flags::ANNOTATION) {
-                continue;
-            }
-            let pos = crate::attr::start(anno.syntax());
-            let file = self.files[class.file].file;
-            let simple =
-                crate::types::Types::new(model, &self.syms).display(&Type::class(class.id));
-            let mut d = Diagnostic::error(crate::messages::BAD_FUNCTIONAL_INTF_ANNO).at(node_span(
-                file,
-                pos,
-                anno.syntax(),
-            ));
-            d.args = vec![format!("{simple} is not a functional interface"), simple];
-            out.push(d);
         }
         out
     }
@@ -3099,7 +3137,122 @@ impl SourceClass {
     }
 }
 
+pub fn annotation_arg(a: &ast::Annotation, element: &str) -> Option<SyntaxNode> {
+    let args = a.args()?;
+    let nodes: Vec<SyntaxNode> = args.syntax().children().collect();
+    if let [single] = nodes.as_slice()
+        && single.kind() != ANNOTATION_PAIR
+    {
+        return (element == "value").then(|| single.clone());
+    }
+    nodes.into_iter().find_map(|n| {
+        let pair = ast::AnnotationPair::cast(n)?;
+        let name = pair.name()?;
+        if ast::token_name(&name) != element {
+            return None;
+        }
+        pair.syntax().children().last()
+    })
+}
+
+pub fn last_ident(node: &SyntaxNode) -> Option<String> {
+    node.descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| matches!(t.kind(), IDENT | UNDERSCORE))
+        .last()
+        .map(|t| ast::token_name(&t).to_string())
+}
+
+pub fn ident_segments(node: &SyntaxNode) -> Vec<String> {
+    node.descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| matches!(t.kind(), IDENT | UNDERSCORE))
+        .map(|t| ast::token_name(&t).to_string())
+        .collect()
+}
+
+impl Sources {
+    pub fn annotation_meta(
+        &self,
+        scope: &TypeScope<'_>,
+        mods: Option<&ast::Modifiers>,
+    ) -> merapi_model::AnnotationMeta {
+        let mut meta = merapi_model::AnnotationMeta::default();
+        let Some(mods) = mods else {
+            return meta;
+        };
+        for a in mods.annotations() {
+            let Some(name) = a.name() else {
+                continue;
+            };
+            let segments: Vec<String> = name
+                .segments()
+                .map(|t| ast::token_name(&t).to_string())
+                .collect();
+            let Some(c) = scope.resolve_dotted(&segments, a.syntax()) else {
+                continue;
+            };
+            let values = |element: &str| -> Vec<SyntaxNode> {
+                match annotation_arg(&a, element) {
+                    Some(v) if v.kind() == ELEMENT_VALUE_ARRAY => v.children().collect(),
+                    Some(v) => vec![v],
+                    None => Vec::new(),
+                }
+            };
+            match scope.model.class_name(c).as_str() {
+                "java/lang/annotation/Retention" => {
+                    meta.retention = values("value")
+                        .first()
+                        .and_then(last_ident)
+                        .and_then(|n| merapi_model::Retention::from_name(&n));
+                }
+                "java/lang/annotation/Target" => {
+                    meta.targets = Some(
+                        values("value")
+                            .iter()
+                            .filter_map(last_ident)
+                            .map(|n| Symbol::intern(&n))
+                            .collect(),
+                    );
+                }
+                "java/lang/annotation/Repeatable" => {
+                    meta.repeatable = values("value").first().and_then(|v| {
+                        let lit = ast::ClassLiteral::cast(v.clone())?;
+                        let ty = lit
+                            .class_type()
+                            .map(|t| t.syntax().clone())
+                            .or_else(|| lit.ty().map(|t| t.syntax().clone()))?;
+                        scope.resolve_dotted(&ident_segments(&ty), &ty)
+                    });
+                }
+                "java/lang/annotation/Inherited" => meta.inherited = true,
+                "java/lang/annotation/Documented" => meta.documented = true,
+                _ => {}
+            }
+        }
+        meta
+    }
+}
+
 impl TypeScope<'_> {
+    pub fn resolve_dotted(&self, segments: &[String], node: &SyntaxNode) -> Option<ClassId> {
+        let first = segments.first()?;
+        let (mut current, next) = match self.lookup_type(first, node) {
+            Lookup::Found(c) => (c, 1),
+            _ => (1..segments.len()).find_map(|i| {
+                let internal = segments[..=i].join("/");
+                self.model
+                    .find(&internal)
+                    .or_else(|| self.sources.class_named(&internal))
+                    .map(|c| (c, i + 1))
+            })?,
+        };
+        for s in &segments[next..] {
+            current = self.member_type(current, s)?;
+        }
+        Some(current)
+    }
+
     pub fn file_id(&self) -> FileId {
         self.sources.files[self.file_index].file
     }

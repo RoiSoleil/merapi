@@ -82,6 +82,47 @@ pub struct EnclosingMethodInfo {
     pub method: Option<(Symbol, Symbol)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Retention {
+    Source,
+    Class,
+    Runtime,
+}
+
+impl Retention {
+    pub fn name(self) -> &'static str {
+        match self {
+            Retention::Source => "SOURCE",
+            Retention::Class => "CLASS",
+            Retention::Runtime => "RUNTIME",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Retention> {
+        Some(match name {
+            "SOURCE" => Retention::Source,
+            "CLASS" => Retention::Class,
+            "RUNTIME" => Retention::Runtime,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AnnotationMeta {
+    pub retention: Option<Retention>,
+    pub targets: Option<Box<[Symbol]>>,
+    pub repeatable: Option<ClassId>,
+    pub inherited: bool,
+    pub documented: bool,
+}
+
+impl AnnotationMeta {
+    pub fn retention(&self) -> Retention {
+        self.retention.unwrap_or(Retention::Class)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ClassInfo {
     pub name: Symbol,
@@ -107,6 +148,7 @@ pub struct ClassInfo {
     pub permitted_subclasses: Box<[ClassId]>,
     pub record_components: Box<[RecordComponentInfo]>,
     pub source_file: Option<Symbol>,
+    pub annotation_meta: AnnotationMeta,
 }
 
 impl ClassInfo {

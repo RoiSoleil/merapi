@@ -371,6 +371,12 @@ impl ConstantPoolBuilder {
         self.add(PoolEntry::String(n))
     }
 
+    pub fn utf8_utf16(&mut self, units: &[u16]) -> u16 {
+        let mut b = Vec::with_capacity(units.len());
+        encode_mutf8_utf16(units, &mut b);
+        self.utf8_bytes(&b)
+    }
+
     pub fn name_and_type(&mut self, name: &str, descriptor: &str) -> u16 {
         let n = self.utf8(name);
         let d = self.utf8(descriptor);

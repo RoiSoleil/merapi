@@ -461,7 +461,14 @@ pub fn compile(
         reporter.flush();
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
-        for a in attributed.into_iter().flatten() {
+        let attributed: Vec<_> = attributed.into_iter().flatten().collect();
+        for a in &attributed {
+            reporter.emit(&a.annotate_diagnostics);
+        }
+        for a in &attributed {
+            reporter.emit(&a.validate_diagnostics);
+        }
+        for a in attributed {
             reporter.emit(&a.diagnostics);
             let stop = |state, errors: usize| options.should_stop.should_stop(state, errors > 0);
             if !stop(CompileState::Flow, reporter.emitter.error_count()) {
@@ -471,6 +478,11 @@ pub fn compile(
             if reporter.emitter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
                 for mut unit in a.units {
                     if implicit_none && implicit.contains(&unit.file) {
+                        continue;
+                    }
+                    if unit.name.as_str().ends_with("/package-info")
+                        && !needs_package_info(&model, &unit, options.pkginfo)
+                    {
                         continue;
                     }
                     merapi_check::translate_class(&types, &mut unit);
@@ -590,6 +602,22 @@ fn skipped_implicit(
         }
     }
     skipped
+}
+
+fn needs_package_info(
+    model: &Model,
+    unit: &merapi_check::ir::ClassUnit,
+    policy: crate::options::PkgInfo,
+) -> bool {
+    match policy {
+        crate::options::PkgInfo::Always => true,
+        crate::options::PkgInfo::Legacy => unit.annotations.package_annotated,
+        crate::options::PkgInfo::NonEmpty => unit.annotations.class.iter().any(|c| {
+            model
+                .complete(c.ty)
+                .is_ok_and(|i| i.annotation_meta.retention() != merapi_model::Retention::Source)
+        }),
+    }
 }
 
 fn canonical(path: &Path) -> PathBuf {

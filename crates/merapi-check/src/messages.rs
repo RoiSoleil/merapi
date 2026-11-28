@@ -1119,3 +1119,297 @@ pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
     javac: "invalid permits clause\n  ({0})",
     ecj: "Permitted type {0} does not declare {1} as a direct supertype",
 };
+
+pub const ANNOTATION_DECL_NOT_ALLOWED_HERE: MessageKey = MessageKey {
+    code: "M2600",
+    merapi: "annotation interface declaration not allowed here",
+    javac: "annotation interface declaration not allowed here",
+    ecj: "The member annotation {0} can only be defined inside a top-level class or interface",
+};
+
+pub const NOT_ANNOTATION_TYPE: MessageKey = MessageKey {
+    code: "M2601",
+    merapi: "`{0}` is not an annotation interface",
+    javac: "{0} is not an annotation interface",
+    ecj: "{0} is not an annotation type",
+};
+
+pub const ANNOTATION_VALUE_MUST_BE_NAME_VALUE: MessageKey = MessageKey {
+    code: "M2602",
+    merapi: "annotation values must be of the form `name=value`",
+    javac: "annotation values must be of the form 'name=value'",
+    ecj: "annotation values must be of the form 'name=value'",
+};
+
+pub const NO_ANNOTATION_MEMBER: MessageKey = MessageKey {
+    code: "M2603",
+    merapi: "no annotation member `{0}` in `{1}`",
+    javac: "no annotation member {0} in {1}",
+    ecj: "The attribute {0} is undefined for the annotation type {1}",
+};
+
+pub const ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE: MessageKey = MessageKey {
+    code: "M2604",
+    merapi: "annotation value not of an allowable type",
+    javac: "annotation value not of an allowable type",
+    ecj: "The value for annotation attribute must be a constant expression",
+};
+
+pub const NEW_NOT_ALLOWED_IN_ANNOTATION: MessageKey = MessageKey {
+    code: "M2605",
+    merapi: "`new` not allowed in an annotation",
+    javac: "'new' not allowed in an annotation",
+    ecj: "The value for annotation attribute must be a constant expression",
+};
+
+pub const ANNOTATION_VALUE_MUST_BE_ANNOTATION: MessageKey = MessageKey {
+    code: "M2606",
+    merapi: "annotation value must be an annotation",
+    javac: "annotation value must be an annotation",
+    ecj: "The value for annotation attribute must be an annotation",
+};
+
+pub const ANNOTATION_NOT_VALID_FOR_TYPE: MessageKey = MessageKey {
+    code: "M2607",
+    merapi: "annotation not valid for an element of type `{0}`",
+    javac: "annotation not valid for an element of type {0}",
+    ecj: "Type mismatch: cannot convert to {0}",
+};
+
+pub const EXPRESSION_NOT_ALLOWABLE_AS_ANNOTATION_VALUE: MessageKey = MessageKey {
+    code: "M2608",
+    merapi: "expression not allowed as annotation value",
+    javac: "expression not allowed as annotation value",
+    ecj: "The value for annotation attribute must be a constant expression",
+};
+
+pub const ATTRIBUTE_VALUE_MUST_BE_CONSTANT: MessageKey = MessageKey {
+    code: "M2609",
+    merapi: "element value must be a constant expression",
+    javac: "element value must be a constant expression",
+    ecj: "The value for annotation attribute must be a constant expression",
+};
+
+pub const ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL: MessageKey = MessageKey {
+    code: "M2610",
+    merapi: "annotation value must be a class literal",
+    javac: "annotation value must be a class literal",
+    ecj: "The value for annotation attribute must be a class literal",
+};
+
+pub const ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
+    code: "M2611",
+    merapi: "an enum annotation value must be an enum constant",
+    javac: "an enum annotation value must be an enum constant",
+    ecj: "The value for annotation attribute must be an enum constant expression",
+};
+
+pub const DUPLICATE_ANNOTATION_MEMBER_VALUE: MessageKey = MessageKey {
+    code: "M2612",
+    merapi: "duplicate element `{0}` in annotation @{1}",
+    javac: "duplicate element '{0}' in annotation @{1}.",
+    ecj: "Duplicate attribute {0} in annotation @{1}",
+};
+
+pub const ANNOTATION_MISSING_DEFAULT_VALUE: MessageKey = MessageKey {
+    code: "M2613",
+    merapi: "annotation @{0} is missing a default value for the element `{1}`",
+    javac: "annotation @{0} is missing a default value for the element '{1}'",
+    ecj: "The annotation @{0} must define the attribute {1}",
+};
+
+pub const ANNOTATION_MISSING_DEFAULT_VALUE_1: MessageKey = MessageKey {
+    code: "M2614",
+    merapi: "annotation @{0} is missing default values for elements {1}",
+    javac: "annotation @{0} is missing default values for elements {1}",
+    ecj: "The annotation @{0} must define the attributes {1}",
+};
+
+pub const ANNOTATION_TYPE_NOT_APPLICABLE: MessageKey = MessageKey {
+    code: "M2615",
+    merapi: "annotation interface not applicable to this kind of declaration",
+    javac: "annotation interface not applicable to this kind of declaration",
+    ecj: "The annotation @{0} is disallowed for this location",
+};
+
+pub const ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE: MessageKey = MessageKey {
+    code: "M2616",
+    merapi: "annotation @{0} not applicable in this type context",
+    javac: "annotation @{0} not applicable in this type context",
+    ecj: "The annotation @{0} is disallowed for this location",
+};
+
+pub const DUPLICATE_ANNOTATION_MISSING_CONTAINER: MessageKey = MessageKey {
+    code: "M2617",
+    merapi: "`{0}` is not a repeatable annotation interface",
+    javac: "{0} is not a repeatable annotation interface",
+    ecj: "Duplicate annotation of non-repeatable type @{0}. Only annotation types marked @Repeatable can be used multiple times at one target.",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION: MessageKey = MessageKey {
+    code: "M2618",
+    merapi: "duplicate annotation: `{0}` is annotated with an invalid @Repeatable annotation",
+    javac: "duplicate annotation: {0} is annotated with an invalid @Repeatable annotation",
+    ecj: "Duplicate annotation: {0} is annotated with an invalid @Repeatable annotation",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_NO_VALUE: MessageKey = MessageKey {
+    code: "M2619",
+    merapi: "`{0}` is not a valid @Repeatable, no value element method declared",
+    javac: "{0} is not a valid @Repeatable, no value element method declared",
+    ecj: "The container annotation type @{0} must declare a member value()",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_VALUE_RETURN: MessageKey = MessageKey {
+    code: "M2620",
+    merapi: "containing annotation interface `{0}` must declare an element named `value` of type `{2}`",
+    javac: "containing annotation interface ({0}) must declare an element named 'value' of type {2}",
+    ecj: "The value method in the container annotation type @{0} must be of type {2} but is {1}",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_ELEM_NONDEFAULT: MessageKey = MessageKey {
+    code: "M2621",
+    merapi: "containing annotation interface `{0}` does not have a default value for element `{1}`",
+    javac: "containing annotation interface ({0}) does not have a default value for element {1}",
+    ecj: "The container annotation type @{0} must declare a default value for the annotation attribute '{1}'",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_RETENTION: MessageKey = MessageKey {
+    code: "M2622",
+    merapi: "retention of containing annotation interface `{0}` is shorter than the retention of repeatable annotation interface `{2}`",
+    javac: "retention of containing annotation interface ({0}) is shorter than the retention of repeatable annotation interface ({2})",
+    ecj: "Retention '{1}' of @{0} is shorter than the retention '{3}' of @{2}",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_NOT_DOCUMENTED: MessageKey = MessageKey {
+    code: "M2623",
+    merapi: "repeatable annotation interface `{1}` is @Documented while containing annotation interface `{0}` is not",
+    javac: "repeatable annotation interface ({1}) is @Documented while containing annotation interface ({0}) is not",
+    ecj: "The repeatable annotation type @{1} is marked @Documented, but the container annotation type @{0} is not",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_NOT_INHERITED: MessageKey = MessageKey {
+    code: "M2624",
+    merapi: "repeatable annotation interface `{1}` is @Inherited while containing annotation interface `{0}` is not",
+    javac: "repeatable annotation interface ({1}) is @Inherited while containing annotation interface ({0}) is not",
+    ecj: "The repeatable annotation type @{1} is marked @Inherited, but the container annotation type @{0} is not",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_INCOMPATIBLE_TARGET: MessageKey = MessageKey {
+    code: "M2625",
+    merapi: "containing annotation interface `{0}` is applicable to more targets than repeatable annotation interface `{1}`",
+    javac: "containing annotation interface ({0}) is applicable to more targets than repeatable annotation interface ({1})",
+    ecj: "The container annotation type @{0} is allowed at targets where the repeatable annotation type @{1} is not",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_REPEATED_AND_CONTAINER_PRESENT: MessageKey = MessageKey {
+    code: "M2626",
+    merapi: "container `{0}` must not be present at the same time as the element it contains",
+    javac: "container {0} must not be present at the same time as the element it contains",
+    ecj: "The repeatable annotation @{0} may not be present along with its container annotation",
+};
+
+pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE: MessageKey = MessageKey {
+    code: "M2627",
+    merapi: "container `{0}` is not applicable to element `{1}`",
+    javac: "container {0} is not applicable to element {1}",
+    ecj: "The container annotation type @{0} is disallowed for this location",
+};
+
+pub const DUPLICATE_ANNOTATION_INVALID_REPEATED: MessageKey = MessageKey {
+    code: "M2628",
+    merapi: "annotation `{0}` is not a valid repeatable annotation",
+    javac: "annotation {0} is not a valid repeatable annotation",
+    ecj: "Duplicate annotation @{0}",
+};
+
+pub const REPEATED_ANNOTATION_TARGET: MessageKey = MessageKey {
+    code: "M2629",
+    merapi: "repeated annotation target",
+    javac: "repeated annotation target",
+    ecj: "Duplicate element {0} specified in annotation @Target",
+};
+
+pub const CANT_EXTEND_INTF_ANNOTATION: MessageKey = MessageKey {
+    code: "M2630",
+    merapi: "`extends` not allowed for @interfaces",
+    javac: "'extends' not allowed for @interfaces",
+    ecj: "Annotation type declaration cannot have an explicit superinterface",
+};
+
+pub const INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS: MessageKey = MessageKey {
+    code: "M2631",
+    merapi: "annotation interface `{0}` cannot be generic",
+    javac: "annotation interface {0} cannot be generic",
+    ecj: "Annotation type declaration cannot have type parameters",
+};
+
+pub const INTF_ANNOTATION_MEMBERS_CANT_HAVE_PARAMS: MessageKey = MessageKey {
+    code: "M2632",
+    merapi: "elements in annotation interface declarations cannot declare formal parameters",
+    javac: "elements in annotation interface declarations cannot declare formal parameters",
+    ecj: "Annotation attributes cannot have parameters",
+};
+
+pub const INTF_ANNOTATION_MEMBERS_CANT_HAVE_TYPE_PARAMS: MessageKey = MessageKey {
+    code: "M2633",
+    merapi: "elements in annotation interface declarations cannot be generic methods",
+    javac: "elements in annotation interface declarations cannot be generic methods",
+    ecj: "Annotation attributes cannot be generic",
+};
+
+pub const THROWS_NOT_ALLOWED_IN_INTF_ANNOTATION: MessageKey = MessageKey {
+    code: "M2634",
+    merapi: "throws clause not allowed in @interface members",
+    javac: "throws clause not allowed in @interface members",
+    ecj: "Annotation attributes cannot have a throws clause",
+};
+
+pub const INTF_ANNOTATION_MEMBER_CLASH: MessageKey = MessageKey {
+    code: "M2635",
+    merapi: "annotation interface `{1}` declares an element with the same name as method `{0}`",
+    javac: "annotation interface {1} declares an element with the same name as method {0}",
+    ecj: "The annotation type {1} cannot override the method {0}",
+};
+
+pub const INVALID_ANNOTATION_MEMBER_TYPE: MessageKey = MessageKey {
+    code: "M2636",
+    merapi: "invalid type for annotation interface element",
+    javac: "invalid type for annotation interface element",
+    ecj: "Invalid type for annotation attribute; only primitive type, String, Class, annotation, enumeration are permitted or 1-dimensional arrays thereof",
+};
+
+pub const CYCLIC_ANNOTATION_ELEMENT: MessageKey = MessageKey {
+    code: "M2637",
+    merapi: "type of element `{0}` is cyclic",
+    javac: "type of element {0} is cyclic",
+    ecj: "Cycle detected: the annotation type {0} cannot contain attributes of the annotation type itself",
+};
+
+pub const DEFAULT_ALLOWED_IN_INTF_ANNOTATION_MEMBER: MessageKey = MessageKey {
+    code: "M2638",
+    merapi: "default value only allowed in an annotation interface declaration",
+    javac: "default value only allowed in an annotation interface declaration",
+    ecj: "Syntax error on token \"default\"",
+};
+
+pub const BAD_FUNCTIONAL_INTF_ANNO_NOT_TYPE: MessageKey = MessageKey {
+    code: "M2639",
+    merapi: "unexpected @FunctionalInterface annotation",
+    javac: "Unexpected @FunctionalInterface annotation",
+    ecj: "The annotation @FunctionalInterface is disallowed for this location",
+};
+
+pub const TYPE_ANNOTATION_INADMISSIBLE: MessageKey = MessageKey {
+    code: "M2640",
+    merapi: "{0} not expected here (to annotate a qualified type, write `{1}.{2}`)",
+    javac: "{0} not expected here\n  (to annotate a qualified type, write {1}.{2})",
+    ecj: "Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)",
+};
+
+pub const PKG_ANNOTATIONS_SB_IN_PACKAGE_INFO_JAVA: MessageKey = MessageKey {
+    code: "M2641",
+    merapi: "package annotations should be in file package-info.java",
+    javac: "package annotations should be in file package-info.java",
+    ecj: "Package annotations must be in file package-info.java",
+};

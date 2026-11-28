@@ -615,6 +615,7 @@ pub struct ClassUnit {
     pub source_file: Symbol,
     pub signature: Option<Symbol>,
     pub nest: Nest,
+    pub annotations: crate::annotate::ClassAnnotations,
 }
 
 #[derive(Clone, Debug, Default)]

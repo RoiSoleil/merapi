@@ -152,6 +152,7 @@ pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
         }
         BINARY_EXPR | ASSIGN_EXPR => token_of(node, |k| k.is_punct()),
         INSTANCEOF_EXPR => token_of(node, |k| k == INSTANCEOF_KW),
+        CLASS_LITERAL => token_of(node, |k| k == DOT),
         CONDITIONAL_EXPR => token_of(node, |k| k == QUESTION),
         POSTFIX_EXPR => token_of(node, |k| matches!(k, PLUS2 | MINUS2)),
         ARRAY_ACCESS => token_of(node, |k| k == L_BRACK),
@@ -559,8 +560,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Stmt::ClassDecl(_)
             | ast::Stmt::InterfaceDecl(_)
             | ast::Stmt::EnumDecl(_)
-            | ast::Stmt::RecordDecl(_)
-            | ast::Stmt::AnnotationTypeDecl(_) => self.local_class_stmt(node),
+            | ast::Stmt::RecordDecl(_) => self.local_class_stmt(node),
+            ast::Stmt::AnnotationTypeDecl(_) => {
+                let pos = token_of(node, |k| k == INTERFACE_KW)
+                    .map(|t| t.text_range().start())
+                    .unwrap_or_else(|| start(node));
+                let at = self.span_at(pos, node);
+                self.error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE, at, &[]);
+                StmtKind::Empty
+            }
             ast::Stmt::TryStmt(t) => self.try_stmt(t, node),
             ast::Stmt::SwitchStmt(sw) => self.switch_stmt(sw, node),
             ast::Stmt::SynchronizedStmt(sy) => self.synchronized_stmt(sy, node),
@@ -1183,6 +1191,8 @@ pub fn convert_prim(e: Expr, from: PrimitiveType, to: PrimitiveType) -> Expr {
 pub struct Attributed {
     pub units: Vec<ClassUnit>,
     pub diagnostics: Vec<Diagnostic>,
+    pub annotate_diagnostics: Vec<Diagnostic>,
+    pub validate_diagnostics: Vec<Diagnostic>,
 }
 
 #[derive(Clone, Debug)]
@@ -1392,6 +1402,14 @@ pub fn attribute_with<'a>(
             )),
         );
     }
+    let (annotations, anno_diags) = crate::annotate::class_annotations(&cx);
+    let local = matches!(
+        sources.classes()[index].kind,
+        crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
+    );
+    let mut annotate_diagnostics = anno_diags.annotate;
+    let mut validate_diagnostics = anno_diags.validate;
+    diagnostics.extend(anno_diags.attr);
     diagnostics.extend(crate::sealed::check(&cx));
     diagnostics.extend(cx.check_implementations());
     if let Some(mt) = mt
@@ -1642,6 +1660,8 @@ pub fn attribute_with<'a>(
                 crate::nested::recompute_instances(sources, m, &mut outers);
                 if let Some(a) = attribute_with(model, mt, sources, m, outers) {
                     diagnostics.extend(a.diagnostics);
+                    annotate_diagnostics.extend(a.annotate_diagnostics);
+                    validate_diagnostics.extend(a.validate_diagnostics);
                     member_units.extend(a.units);
                 }
             }
@@ -1688,12 +1708,24 @@ pub fn attribute_with<'a>(
             .generic_signature
             .then(|| Symbol::intern(&model.class_signature(info))),
         nest: crate::nested::nest_info(&cx),
+        annotations,
     };
     diagnostics.extend(crate::check::cyclic_constructors(&unit));
     let mut units = vec![unit];
     units.extend(cx.nested.take());
     units.extend(member_units);
-    Some(Attributed { units, diagnostics })
+    if local {
+        annotate_diagnostics.append(&mut validate_diagnostics);
+        annotate_diagnostics.append(&mut diagnostics);
+        diagnostics = annotate_diagnostics;
+        annotate_diagnostics = Vec::new();
+    }
+    Some(Attributed {
+        units,
+        diagnostics,
+        annotate_diagnostics,
+        validate_diagnostics,
+    })
 }
 
 fn mentions_captured(t: &Type) -> bool {

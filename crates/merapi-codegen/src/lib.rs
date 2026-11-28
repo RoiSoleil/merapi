@@ -1,3 +1,4 @@
+mod annotations;
 mod method;
 mod state;
 
@@ -41,6 +42,10 @@ pub fn generate(
     for &i in &unit.interfaces {
         cb.add_interface(model.class_name(i).as_str());
     }
+    let mut annos = annotations::Emitter {
+        model,
+        descriptors: Vec::new(),
+    };
     for f in &unit.fields {
         let constant = f.constant.as_ref().map(|c| match (c, &f.ty) {
             (Const::Int(v), _) => cb.pool.integer(*v),
@@ -64,6 +69,14 @@ pub fn generate(
                 .expect("field just added")
                 .attributes
                 .push(Attr::Signature(i));
+        }
+        if let Some(a) = unit.annotations.field(f.name, f.descriptor) {
+            let attrs = annos.member(&mut cb.pool, a);
+            cb.fields
+                .last_mut()
+                .expect("field just added")
+                .attributes
+                .extend(attrs);
         }
     }
     if unit.uses_assert {
@@ -137,6 +150,9 @@ pub fn generate(
                     })
                     .collect::<Vec<_>>()
             });
+        let method_annos = method_annotations(unit, m)
+            .map(|a| annos.member(&mut cb.pool, a))
+            .unwrap_or_default();
         let mb = cb.add_method(
             access(m.flags, method_mask),
             m.name.as_str(),
@@ -154,6 +170,7 @@ pub fn generate(
         if let Some(i) = signature {
             mb.attributes.push(Attr::Signature(i));
         }
+        mb.attributes.extend(method_annos);
     }
     if unit.uses_assert || unit.initializers.iter().any(Initializer::is_static) {
         let mut g = MethodGen::new(
@@ -197,6 +214,10 @@ pub fn generate(
         let i = cb.pool.utf8(unit.source_file.as_str());
         cb.attributes.push(Attr::SourceFile(i));
     }
+    let class_annos = annos.declaration(&mut cb.pool, &unit.annotations.class);
+    cb.attributes.extend(class_annos);
+    let class_types = annos.types(&mut cb.pool, &unit.annotations.class_types);
+    cb.attributes.extend(class_types);
     let _ = uses_indy;
     let attr_start = cb.pool.len() as u16;
     if let Some((class, method)) = unit.nest.enclosing_method {
@@ -238,6 +259,9 @@ pub fn generate(
                     let sig = cb.pool.utf8(&c.ty.signature(model));
                     attributes.push(Attr::Signature(sig));
                 }
+                if let Some(a) = unit.annotations.component(c.name) {
+                    attributes.extend(annos.member(&mut cb.pool, a));
+                }
                 merapi_classfile::write::RecordComponent {
                     name,
                     descriptor,
@@ -256,7 +280,7 @@ pub fn generate(
             .collect();
         cb.attributes.push(Attr::PermittedSubclasses(permitted));
     }
-    let inner = inner_classes(model, unit, &mut cb, attr_start);
+    let inner = inner_classes(model, unit, &mut cb, attr_start, &annos.descriptors);
     if !inner.is_empty() {
         cb.attributes.push(Attr::InnerClasses(inner));
     }
@@ -381,11 +405,37 @@ impl SigScan<'_, '_> {
     }
 }
 
+fn method_annotations<'u>(
+    unit: &'u ClassUnit,
+    m: &merapi_check::ir::MethodUnit,
+) -> Option<&'u merapi_check::annotate::MemberAnnotations> {
+    if m.flags.contains(Flags::BRIDGE) {
+        let call = m.body.as_ref()?.stmts.first().and_then(|s| match &s.kind {
+            StmtKind::Return(Some(e)) | StmtKind::Expr(e) => Some(e),
+            _ => None,
+        })?;
+        let merapi_check::ir::ExprKind::Invoke { method, .. } = &call.kind else {
+            return None;
+        };
+        if method.owner != unit.class {
+            return None;
+        }
+        return unit
+            .annotations
+            .method(method.name, method.descriptor, m.pos);
+    }
+    if m.flags.contains(Flags::SYNTHETIC) {
+        return None;
+    }
+    unit.annotations.method(m.name, m.descriptor, m.pos)
+}
+
 fn inner_classes(
     model: &Model,
     unit: &ClassUnit,
     cb: &mut ClassBuilder,
     attr_start: u16,
+    annotation_descriptors: &[String],
 ) -> Vec<InnerClass> {
     let mut names: Vec<Vec<u8>> = Vec::new();
     let count = cb.pool.len() as u16;
@@ -472,6 +522,9 @@ fn inner_classes(
         descriptor_classes(s.as_str().as_bytes(), &mut names);
     }
     names.extend(attrs);
+    for d in annotation_descriptors {
+        descriptor_classes(d.as_bytes(), &mut names);
+    }
     names.extend(bootstrap);
     let mut entered: Vec<merapi_model::ClassId> = Vec::new();
     for n in names {

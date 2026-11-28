@@ -52,6 +52,7 @@ impl SourceCompleter for MapCompleter {
             permitted_subclasses: Box::new([]),
             record_components: Box::new([]),
             source_file: self.source_file,
+            annotation_meta: Default::default(),
         })
     }
 }
@@ -327,6 +328,7 @@ impl Sources {
                 .unwrap_or_else(|| Symbol::intern("Unknown.java")),
             signature: None,
             nest,
+            annotations: Default::default(),
         })
     }
 }

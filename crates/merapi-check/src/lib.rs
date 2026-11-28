@@ -1,4 +1,5 @@
 mod access;
+pub mod annotate;
 mod assign;
 mod attr;
 mod bits;

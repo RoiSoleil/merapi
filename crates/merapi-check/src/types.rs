@@ -392,7 +392,13 @@ impl<'a> Types<'a> {
     }
 
     pub fn kind_name(&self, class: ClassId) -> &'static str {
-        if self.is_interface(class) {
+        if self
+            .model
+            .complete(class)
+            .is_ok_and(|i| i.flags.contains(Flags::ANNOTATION))
+        {
+            "@interface"
+        } else if self.is_interface(class) {
             "interface"
         } else {
             "class"

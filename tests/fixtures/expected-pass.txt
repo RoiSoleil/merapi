@@ -1,3 +1,4 @@
+basic/annotations
 basic/arith-int
 basic/arith-wide
 basic/array-clone
@@ -95,6 +96,7 @@ basic/throws-own-class
 basic/try-catch
 basic/try-finally
 basic/try-with-resources
+basic/type-annotations
 basic/var-locals
 basic/var-projection
 basic/wildcard-formal-bound
@@ -103,6 +105,9 @@ errors/access-class
 errors/access-protected
 errors/already-defined
 errors/ambiguous
+errors/annotation-decls
+errors/annotation-targets
+errors/annotation-values
 errors/bad-operands
 errors/cant-resolve-method-args
 errors/cant-resolve-type

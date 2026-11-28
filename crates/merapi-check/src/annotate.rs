@@ -1,0 +1,2110 @@
+use merapi_diag::Diagnostic;
+use merapi_model::{ClassId, Flags, PrimitiveType, Type};
+use merapi_span::{Symbol, TextSize};
+use merapi_syntax::SyntaxKind::*;
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+
+use crate::attr::{Attr, ClassCx, pref, start};
+use crate::enter::{FieldSource, MethodSource, ident_segments, node_span};
+use crate::ir::{Const, ExprKind};
+use crate::messages;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AValue {
+    Const { tag: u8, value: Const },
+    Enum { ty: ClassId, name: Symbol },
+    Class(Type),
+    Annotation(Compound),
+    Array(Vec<AValue>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Compound {
+    pub ty: ClassId,
+    pub values: Vec<(Symbol, AValue)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeTarget {
+    ClassTypeParameter(u8),
+    MethodTypeParameter(u8),
+    Supertype(u16),
+    ClassTypeParameterBound(u8, u8),
+    MethodTypeParameterBound(u8, u8),
+    Field,
+    Return,
+    Receiver,
+    Parameter(u8),
+    Throws(u16),
+}
+
+impl TypeTarget {
+    pub fn code(self) -> u8 {
+        match self {
+            TypeTarget::ClassTypeParameter(_) => 0x00,
+            TypeTarget::MethodTypeParameter(_) => 0x01,
+            TypeTarget::Supertype(_) => 0x10,
+            TypeTarget::ClassTypeParameterBound(..) => 0x11,
+            TypeTarget::MethodTypeParameterBound(..) => 0x12,
+            TypeTarget::Field => 0x13,
+            TypeTarget::Return => 0x14,
+            TypeTarget::Receiver => 0x15,
+            TypeTarget::Parameter(_) => 0x16,
+            TypeTarget::Throws(_) => 0x17,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeCompound {
+    pub anno: Compound,
+    pub target: TypeTarget,
+    pub path: Vec<(u8, u8)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MemberAnnotations {
+    pub field: bool,
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub pos: TextSize,
+    pub decl: Vec<Compound>,
+    pub types: Vec<TypeCompound>,
+    pub params: Vec<Vec<Compound>>,
+    pub default: Option<AValue>,
+}
+
+impl Default for MemberAnnotations {
+    fn default() -> MemberAnnotations {
+        MemberAnnotations {
+            field: false,
+            name: Symbol::intern(""),
+            descriptor: Symbol::intern(""),
+            pos: TextSize::from(0),
+            decl: Vec::new(),
+            types: Vec::new(),
+            params: Vec::new(),
+            default: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ClassAnnotations {
+    pub package_annotated: bool,
+    pub class: Vec<Compound>,
+    pub class_types: Vec<TypeCompound>,
+    pub members: Vec<MemberAnnotations>,
+    pub components: Vec<MemberAnnotations>,
+}
+
+impl ClassAnnotations {
+    pub fn field(&self, name: Symbol, descriptor: Symbol) -> Option<&MemberAnnotations> {
+        self.members
+            .iter()
+            .find(|m| m.field && m.name == name && m.descriptor == descriptor)
+    }
+
+    pub fn method(
+        &self,
+        name: Symbol,
+        descriptor: Symbol,
+        pos: TextSize,
+    ) -> Option<&MemberAnnotations> {
+        self.members
+            .iter()
+            .find(|m| !m.field && m.name == name && m.descriptor == descriptor)
+            .or_else(|| {
+                self.members.iter().find(|m| {
+                    !m.field && m.name == name && m.pos == pos && name.as_str() == "<init>"
+                })
+            })
+    }
+
+    pub fn component(&self, name: Symbol) -> Option<&MemberAnnotations> {
+        self.components.iter().find(|m| m.name == name)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.class.is_empty() && self.members.is_empty() && self.components.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DeclKind {
+    Type { annotation: bool },
+    Field,
+    EnumConstant,
+    Method { void: bool },
+    Constructor,
+    Parameter,
+    Package,
+    RecordComponent,
+}
+
+const DEFAULT_TARGETS: [&str; 10] = [
+    "PACKAGE",
+    "TYPE",
+    "FIELD",
+    "METHOD",
+    "CONSTRUCTOR",
+    "ANNOTATION_TYPE",
+    "LOCAL_VARIABLE",
+    "PARAMETER",
+    "RECORD_COMPONENT",
+    "MODULE",
+];
+
+pub(crate) struct Annotated {
+    pub decl: Vec<Compound>,
+    pub types: Vec<(Compound, bool)>,
+}
+
+struct Occurrence {
+    compound: Compound,
+    pos: TextSize,
+    node: SyntaxNode,
+    is_type: bool,
+    is_decl: bool,
+}
+
+fn decl_applicable(target: &str, kind: DeclKind) -> bool {
+    match target {
+        "TYPE" => matches!(kind, DeclKind::Type { .. }),
+        "FIELD" => matches!(
+            kind,
+            DeclKind::Field | DeclKind::EnumConstant | DeclKind::RecordComponent
+        ),
+        "RECORD_COMPONENT" => matches!(kind, DeclKind::RecordComponent),
+        "METHOD" => matches!(kind, DeclKind::Method { .. }),
+        "PARAMETER" => matches!(kind, DeclKind::Parameter),
+        "CONSTRUCTOR" => matches!(kind, DeclKind::Constructor),
+        "ANNOTATION_TYPE" => matches!(kind, DeclKind::Type { annotation: true }),
+        "PACKAGE" => matches!(kind, DeclKind::Package),
+        _ => false,
+    }
+}
+
+fn type_use_applicable(kind: DeclKind) -> bool {
+    match kind {
+        DeclKind::Type { .. }
+        | DeclKind::Field
+        | DeclKind::EnumConstant
+        | DeclKind::Parameter
+        | DeclKind::RecordComponent
+        | DeclKind::Constructor => true,
+        DeclKind::Method { void } => !void,
+        DeclKind::Package => false,
+    }
+}
+
+fn separates(kind: DeclKind) -> bool {
+    !matches!(
+        kind,
+        DeclKind::Type { .. } | DeclKind::EnumConstant | DeclKind::Package
+    )
+}
+
+fn targets(cx: &ClassCx<'_>, c: ClassId) -> Option<Vec<Symbol>> {
+    cx.model
+        .complete(c)
+        .ok()
+        .and_then(|i| i.annotation_meta.targets.as_ref().map(|t| t.to_vec()))
+}
+
+fn target_names(cx: &ClassCx<'_>, c: ClassId) -> Vec<String> {
+    match targets(cx, c) {
+        Some(t) => t.iter().map(|s| s.as_str().to_string()).collect(),
+        None => DEFAULT_TARGETS.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+thread_local! {
+    static VALIDATION: std::cell::RefCell<Vec<Diagnostic>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Attr<'_, '_> {
+    fn validation_error(
+        &mut self,
+        key: merapi_diag::MessageKey,
+        at: merapi_span::Span,
+        args: &[String],
+    ) {
+        let mark = self.diags.len();
+        self.error(key, at, args);
+        let moved: Vec<Diagnostic> = self.diags.drain(mark..).collect();
+        VALIDATION.with(|v| v.borrow_mut().extend(moved));
+    }
+
+    fn resolve_annotation_type(&mut self, a: &ast::Annotation) -> Option<ClassId> {
+        let name = a.name()?;
+        let tokens: Vec<_> = name.segments().collect();
+        let segments: Vec<String> = tokens
+            .iter()
+            .map(|t| ast::token_name(t).to_string())
+            .collect();
+        if let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) {
+            return Some(c);
+        }
+        let first = tokens.first()?;
+        let file = self.cx.file;
+        if segments.len() == 1 {
+            let at = node_span(file, first.text_range().start(), name.syntax());
+            let location = self.location();
+            self.error(
+                messages::CANT_RESOLVE_TYPE,
+                at,
+                &[segments[0].clone(), location],
+            );
+        } else {
+            let dot = name
+                .syntax()
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() == DOT)
+                .last()
+                .map(|t| t.text_range().start())
+                .unwrap_or_else(|| first.text_range().start());
+            let at = node_span(file, dot, name.syntax());
+            let prefix = segments[..segments.len() - 1].join(".");
+            self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[prefix]);
+        }
+        None
+    }
+
+    fn is_annotation_type(&self, c: ClassId) -> bool {
+        self.model()
+            .complete(c)
+            .is_ok_and(|i| i.flags.contains(Flags::ANNOTATION))
+    }
+
+    pub(crate) fn compound(
+        &mut self,
+        a: &ast::Annotation,
+        expected: Option<ClassId>,
+    ) -> Option<Compound> {
+        let ty = self.resolve_annotation_type(a)?;
+        let name_node = a.name().map(|n| n.syntax().clone());
+        let name_at = match &name_node {
+            Some(n) => self.span_at(start(n), n),
+            None => self.span_at(start(a.syntax()), a.syntax()),
+        };
+        if let Some(e) = expected
+            && e != ty
+        {
+            let args = [
+                self.display(&Type::class(ty)),
+                self.display(&Type::class(e)),
+            ];
+            self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
+            return None;
+        }
+        if !self.is_annotation_type(ty) {
+            let shown = self.display(&Type::class(ty));
+            let annotation = self.model().find("java/lang/annotation/Annotation");
+            let subtype = annotation.is_some_and(|a| self.types().is_subclass(ty, a));
+            if subtype {
+                self.error(messages::NOT_ANNOTATION_TYPE, name_at, &[shown]);
+            } else {
+                let args = [shown, "Annotation".to_string()];
+                self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
+            }
+            return None;
+        }
+        let args: Vec<SyntaxNode> = a
+            .args()
+            .map(|args| args.syntax().children().collect())
+            .unwrap_or_default();
+        let elided = args.len() == 1 && args[0].kind() != ANNOTATION_PAIR;
+        let mut values = Vec::new();
+        let mut assigned: Vec<(Symbol, SyntaxNode)> = Vec::new();
+        let mut ok = true;
+        for arg in &args {
+            let (name, name_pos, value) = if elided {
+                (Symbol::intern("value"), start(arg), arg.clone())
+            } else if let Some(pair) = ast::AnnotationPair::cast(arg.clone()) {
+                let Some(tok) = pair.name() else {
+                    continue;
+                };
+                let Some(value) = pair.syntax().children().last() else {
+                    continue;
+                };
+                (
+                    Symbol::intern(&ast::token_name(&tok)),
+                    tok.text_range().start(),
+                    value,
+                )
+            } else {
+                let at = self.span_of(arg);
+                self.error(messages::ANNOTATION_VALUE_MUST_BE_NAME_VALUE, at, &[]);
+                ok = false;
+                continue;
+            };
+            let name_at = self.span_at(name_pos, arg);
+            let Some((element_ty, deprecated)) = self.annotation_element(ty, name, name_at) else {
+                ok = false;
+                continue;
+            };
+            let _ = deprecated;
+            if assigned.iter().any(|(n, _)| *n == name) {
+                let shown = self.display(&Type::class(ty));
+                self.validation_error(
+                    messages::DUPLICATE_ANNOTATION_MEMBER_VALUE,
+                    name_at,
+                    &[name.as_str().to_string(), shown],
+                );
+                ok = false;
+            }
+            assigned.push((name, value.clone()));
+            match self.element_value(&element_ty, &value) {
+                Some(v) => values.push((name, v)),
+                None => ok = false,
+            }
+        }
+        let missing: Vec<String> = self
+            .model()
+            .complete(ty)
+            .map(|info| {
+                info.methods
+                    .iter()
+                    .filter(|m| {
+                        !m.flags.contains(Flags::STATIC)
+                            && m.params.is_empty()
+                            && !m.flags.contains(Flags::ANNOTATION_DEFAULT)
+                            && !m.is_constructor()
+                            && !m.is_static_init()
+                            && !assigned.iter().any(|(n, _)| *n == m.name)
+                    })
+                    .map(|m| m.name.as_str().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !missing.is_empty() {
+            let shown = self.display(&Type::class(ty));
+            let at = self.span_at(start(a.syntax()), a.syntax());
+            if missing.len() == 1 {
+                self.validation_error(
+                    messages::ANNOTATION_MISSING_DEFAULT_VALUE,
+                    at,
+                    &[shown, missing[0].clone()],
+                );
+            } else {
+                self.validation_error(
+                    messages::ANNOTATION_MISSING_DEFAULT_VALUE_1,
+                    at,
+                    &[shown, missing.join(",")],
+                );
+            }
+            ok = false;
+        }
+        if self.model().class_name(ty).as_str() == "java/lang/annotation/Target"
+            && let Some((_, value)) = assigned.first()
+            && value.kind() == ELEMENT_VALUE_ARRAY
+        {
+            let mut seen: Vec<String> = Vec::new();
+            for elem in value.children() {
+                let text = ident_segments(&elem).last().cloned().unwrap_or_default();
+                if seen.contains(&text) {
+                    let at = self.span_of(&elem);
+                    self.validation_error(messages::REPEATED_ANNOTATION_TARGET, at, &[]);
+                    ok = false;
+                } else {
+                    seen.push(text);
+                }
+            }
+        }
+        ok.then_some(Compound { ty, values })
+    }
+
+    fn annotation_element(
+        &mut self,
+        ty: ClassId,
+        name: Symbol,
+        at: merapi_span::Span,
+    ) -> Option<(Type, bool)> {
+        let model = self.model();
+        if let Ok(info) = model.complete(ty)
+            && let Some(m) = info
+                .methods
+                .iter()
+                .find(|m| m.name == name && m.params.is_empty() && !m.flags.contains(Flags::STATIC))
+        {
+            return Some((m.ret.clone(), m.flags.contains(Flags::DEPRECATED)));
+        }
+        let inherited = self
+            .model()
+            .methods_named(ty, name.as_str())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(
+                self.model()
+                    .methods_named(self.syms().object, name.as_str())
+                    .unwrap_or_default(),
+            )
+            .any(|m| self.model().method(m).is_some_and(|i| i.params.is_empty()));
+        if inherited {
+            let shown = self.display(&Type::class(ty));
+            self.error(
+                messages::NO_ANNOTATION_MEMBER,
+                at,
+                &[name.as_str().to_string(), shown],
+            );
+        } else {
+            let location = self.types().location(ty);
+            let simple = self.types().simple_name(ty);
+            self.error(
+                messages::CANT_RESOLVE_METHOD,
+                at,
+                &[name.as_str().to_string(), String::new(), location, simple],
+            );
+        }
+        None
+    }
+
+    fn allowed_value_tree(e: &ast::Expr) -> bool {
+        match e {
+            ast::Expr::Literal(_) | ast::Expr::NameExpr(_) | ast::Expr::ClassLiteral(_) => true,
+            ast::Expr::FieldAccess(f) => f.receiver().is_none_or(|r| Self::allowed_value_tree(&r)),
+            ast::Expr::ParenExpr(p) => p.expr().is_none_or(|e| Self::allowed_value_tree(&e)),
+            ast::Expr::CastExpr(c) => c.expr().is_none_or(|e| Self::allowed_value_tree(&e)),
+            ast::Expr::PrefixExpr(p) => {
+                matches!(p.op(), Some(PLUS | MINUS | BANG | TILDE))
+                    && p.operand().is_none_or(|e| Self::allowed_value_tree(&e))
+            }
+            ast::Expr::BinaryExpr(b) => {
+                matches!(
+                    b.op(),
+                    Some(
+                        PLUS | MINUS
+                            | STAR
+                            | SLASH
+                            | PERCENT
+                            | SHL
+                            | SHR
+                            | USHR
+                            | LT
+                            | LTEQ
+                            | GT
+                            | GTEQ
+                            | EQ2
+                            | NEQ
+                            | AMP
+                            | CARET
+                            | PIPE
+                            | AMP2
+                            | PIPE2
+                    )
+                ) && b.lhs().is_none_or(|e| Self::allowed_value_tree(&e))
+                    && b.rhs().is_none_or(|e| Self::allowed_value_tree(&e))
+            }
+            ast::Expr::ConditionalExpr(c) => {
+                c.condition().is_none_or(|e| Self::allowed_value_tree(&e))
+                    && c.then_expr().is_none_or(|e| Self::allowed_value_tree(&e))
+                    && c.else_expr().is_none_or(|e| Self::allowed_value_tree(&e))
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn element_value(&mut self, expected: &Type, node: &SyntaxNode) -> Option<AValue> {
+        if let Type::Array(elem) = expected {
+            let elems: Vec<SyntaxNode> = match node.kind() {
+                ELEMENT_VALUE_ARRAY => node.children().collect(),
+                _ => {
+                    if let Some(ast::Expr::ArrayCreationExpr(n)) = ast::Expr::cast(node.clone()) {
+                        let at = match n.element_type() {
+                            Some(t) => self.span_at(start(t.syntax()), t.syntax()),
+                            None => self.span_of(node),
+                        };
+                        self.error(messages::NEW_NOT_ALLOWED_IN_ANNOTATION, at, &[]);
+                        return None;
+                    }
+                    vec![node.clone()]
+                }
+            };
+            let mut out = Vec::new();
+            let mut ok = true;
+            for e in elems {
+                match self.element_value(elem, &e) {
+                    Some(v) => out.push(v),
+                    None => ok = false,
+                }
+            }
+            return ok.then_some(AValue::Array(out));
+        }
+        let error_ty = matches!(expected, Type::Error);
+        if node.kind() == ELEMENT_VALUE_ARRAY {
+            if !error_ty {
+                let at = self.span_of(node);
+                self.error(messages::ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE, at, &[]);
+            }
+            for e in node.children() {
+                let _ = self.element_value(&Type::Error, &e);
+            }
+            return None;
+        }
+        let expected_annotation = expected.class_id().filter(|&c| self.is_annotation_type(c));
+        if let Some(c) = expected_annotation {
+            if let Some(a) = ast::Annotation::cast(node.clone()) {
+                return self.compound(&a, Some(c)).map(AValue::Annotation);
+            }
+            let at = self.span_of(node);
+            self.error(messages::ANNOTATION_VALUE_MUST_BE_ANNOTATION, at, &[]);
+            return None;
+        }
+        if let Some(a) = ast::Annotation::cast(node.clone()) {
+            if !error_ty {
+                let at = self.span_of(node);
+                let shown = self.display(expected);
+                self.error(messages::ANNOTATION_NOT_VALID_FOR_TYPE, at, &[shown]);
+            }
+            let _ = self.compound(&a, None);
+            return None;
+        }
+        let expr = ast::Expr::cast(node.clone())?;
+        if !Self::allowed_value_tree(&expr) {
+            let at = self.span_of(node);
+            self.error(
+                messages::EXPRESSION_NOT_ALLOWABLE_AS_ANNOTATION_VALUE,
+                at,
+                &[],
+            );
+            return None;
+        }
+        if error_ty {
+            let _ = self.value(&expr);
+            return None;
+        }
+        let string = self.syms().string_type();
+        if let Type::Primitive(p) = expected {
+            return self.constant_value(&expr, expected, Some(*p));
+        }
+        if *expected == string {
+            return self.constant_value(&expr, expected, None);
+        }
+        if expected.class_id() == Some(self.syms().class) {
+            let v = self.expr_to(&expr, expected);
+            if v.is_error() {
+                return None;
+            }
+            let inner = crate::lambda::strip_parens(&expr);
+            return match (&v.kind, inner) {
+                (ExprKind::ClassLit(t), ast::Expr::ClassLiteral(_)) => {
+                    Some(AValue::Class(self.types().erasure(t)))
+                }
+                _ => {
+                    let at = self.span_of(node);
+                    self.error(messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL, at, &[]);
+                    None
+                }
+            };
+        }
+        if let Some(c) = expected.class_id()
+            && self
+                .model()
+                .complete(c)
+                .is_ok_and(|i| i.flags.contains(Flags::ENUM))
+        {
+            let v = self.expr_to(&expr, expected);
+            if v.is_error() {
+                return None;
+            }
+            let inner = crate::lambda::strip_parens(&expr);
+            let syntax_ok = match &inner {
+                ast::Expr::NameExpr(_) => true,
+                ast::Expr::FieldAccess(f) => f.receiver().is_some_and(|r| {
+                    matches!(
+                        crate::lambda::strip_parens(&r),
+                        ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
+                    )
+                }),
+                _ => false,
+            };
+            if let ExprKind::StaticField { field, .. } = &v.kind
+                && syntax_ok
+                && self
+                    .model()
+                    .declared_field(field.owner, field.name.as_str())
+                    .ok()
+                    .flatten()
+                    .and_then(|f| self.model().field(f))
+                    .is_some_and(|f| f.flags.contains(Flags::ENUM))
+            {
+                return Some(AValue::Enum {
+                    ty: field.owner,
+                    name: field.name,
+                });
+            }
+            let at = self.span_of(node);
+            self.error(messages::ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT, at, &[]);
+            return None;
+        }
+        let at = self.span_of(node);
+        self.error(messages::ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE, at, &[]);
+        let _ = self.value(&expr);
+        None
+    }
+
+    fn constant_value(
+        &mut self,
+        expr: &ast::Expr,
+        expected: &Type,
+        prim: Option<PrimitiveType>,
+    ) -> Option<AValue> {
+        let v = self.expr_to(expr, expected);
+        if v.is_error() || matches!(v.ty, Type::Error) {
+            return None;
+        }
+        let Some(c) = v.constant.clone() else {
+            let at = self.span_of(expr.syntax());
+            self.error(messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT, at, &[]);
+            return None;
+        };
+        let (tag, value) = match prim {
+            None => (b's', c),
+            Some(p) => {
+                let value = convert_const(c, p)?;
+                let tag = match p {
+                    PrimitiveType::Byte => b'B',
+                    PrimitiveType::Char => b'C',
+                    PrimitiveType::Double => b'D',
+                    PrimitiveType::Float => b'F',
+                    PrimitiveType::Int => b'I',
+                    PrimitiveType::Long => b'J',
+                    PrimitiveType::Short => b'S',
+                    PrimitiveType::Boolean => b'Z',
+                };
+                (tag, value)
+            }
+        };
+        Some(AValue::Const { tag, value })
+    }
+
+    pub(crate) fn annotate(
+        &mut self,
+        mods: Option<&ast::Modifiers>,
+        kind: DeclKind,
+        element: &str,
+    ) -> Annotated {
+        let list: Vec<ast::Annotation> =
+            mods.map(|m| m.annotations().collect()).unwrap_or_default();
+        self.annotate_list(list, kind, element)
+    }
+
+    pub(crate) fn annotate_list(
+        &mut self,
+        list: Vec<ast::Annotation>,
+        kind: DeclKind,
+        element: &str,
+    ) -> Annotated {
+        let mut out = Annotated {
+            decl: Vec::new(),
+            types: Vec::new(),
+        };
+        let mut occurrences: Vec<Occurrence> = Vec::new();
+        for a in list {
+            let pos = start(a.syntax());
+            let Some(compound) = self.compound(&a, None) else {
+                continue;
+            };
+            let names = target_names(self.cx, compound.ty);
+            let mut is_decl = names.iter().any(|t| decl_applicable(t, kind));
+            let mut is_type = names.iter().any(|t| t == "TYPE_USE") && type_use_applicable(kind);
+            if !separates(kind) && is_type {
+                is_decl = true;
+                is_type = false;
+            }
+            if kind == DeclKind::RecordComponent {
+                let applies = names.iter().any(|t| {
+                    matches!(
+                        t.as_str(),
+                        "FIELD" | "PARAMETER" | "METHOD" | "TYPE_USE" | "RECORD_COMPONENT"
+                    )
+                });
+                if !applies {
+                    let at = self.span_at(pos, a.syntax());
+                    self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &[]);
+                    continue;
+                }
+                is_decl = true;
+            } else if !is_decl && !is_type {
+                let at = self.span_at(pos, a.syntax());
+                self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &[]);
+                continue;
+            }
+            let functional =
+                self.model().class_name(compound.ty).as_str() == "java/lang/FunctionalInterface";
+            if functional
+                && matches!(kind, DeclKind::Type { .. })
+                && (!self.cx.info.is_interface() || self.cx.info.flags.contains(Flags::ANNOTATION))
+            {
+                let at = self.span_at(pos, a.syntax());
+                let simple = self.display(&Type::class(self.cx.class));
+                let args = [format!("{simple} is not a functional interface"), simple];
+                self.validation_error(messages::BAD_FUNCTIONAL_INTF_ANNO, at, &args);
+            }
+            if functional && !matches!(kind, DeclKind::Type { .. }) {
+                let at = self.span_at(pos, a.syntax());
+                self.validation_error(messages::BAD_FUNCTIONAL_INTF_ANNO_NOT_TYPE, at, &[]);
+            }
+            occurrences.push(Occurrence {
+                compound,
+                pos,
+                node: a.syntax().clone(),
+                is_type,
+                is_decl,
+            });
+        }
+        let mut order: Vec<ClassId> = Vec::new();
+        for o in &occurrences {
+            if !order.contains(&o.compound.ty) {
+                order.push(o.compound.ty);
+            }
+        }
+        let mut containers: Vec<(ClassId, TextSize, SyntaxNode)> = Vec::new();
+        for ty in order {
+            let group: Vec<&Occurrence> =
+                occurrences.iter().filter(|o| o.compound.ty == ty).collect();
+            if group.len() == 1 {
+                let o = group[0];
+                if o.is_decl {
+                    out.decl.push(o.compound.clone());
+                }
+                if o.is_type {
+                    out.types.push((o.compound.clone(), !o.is_decl));
+                }
+                continue;
+            }
+            if let Some(container) = self.repeated_container(&group, kind, element) {
+                let first = group[0];
+                containers.push((container.ty, first.pos, first.node.clone()));
+                let names = target_names(self.cx, container.ty);
+                let c_decl = names.iter().any(|t| decl_applicable(t, kind))
+                    || (!separates(kind) && names.iter().any(|t| t == "TYPE_USE"));
+                let c_type = separates(kind)
+                    && names.iter().any(|t| t == "TYPE_USE")
+                    && type_use_applicable(kind);
+                if first.is_decl && c_decl {
+                    out.decl.push(container.clone());
+                }
+                if first.is_type && c_type {
+                    out.types.push((container, !first.is_decl));
+                }
+            }
+        }
+        for (container, _, _) in &containers {
+            if let Some(manual) = occurrences.iter().find(|o| o.compound.ty == *container) {
+                let at = self.span_at(manual.pos, &manual.node);
+                let shown = self.display(&Type::class(*container));
+                self.error(
+                    messages::INVALID_REPEATABLE_ANNOTATION_REPEATED_AND_CONTAINER_PRESENT,
+                    at,
+                    &[shown],
+                );
+            }
+        }
+        out
+    }
+
+    fn repeated_container(
+        &mut self,
+        group: &[&Occurrence],
+        kind: DeclKind,
+        element: &str,
+    ) -> Option<Compound> {
+        let ty = group[0].compound.ty;
+        let shown = self.display(&Type::class(ty));
+        let meta = self
+            .model()
+            .complete(ty)
+            .map(|i| i.annotation_meta.clone())
+            .unwrap_or_default();
+        let Some(container) = meta.repeatable.filter(|&c| c != ty) else {
+            for o in &group[1..] {
+                let at = self.span_at(o.pos, &o.node);
+                self.error(
+                    messages::DUPLICATE_ANNOTATION_MISSING_CONTAINER,
+                    at,
+                    std::slice::from_ref(&shown),
+                );
+            }
+            return None;
+        };
+        let value = self.model().complete(container).ok().and_then(|info| {
+            info.methods
+                .iter()
+                .find(|m| m.name.as_str() == "value" && m.params.is_empty())
+                .map(|m| m.ret.clone())
+        });
+        let expected = Type::array(Type::class(ty));
+        let container_shown = self.display(&Type::class(container));
+        let mut valid = true;
+        for o in group {
+            let at = self.span_at(o.pos, &o.node);
+            match &value {
+                None => {
+                    self.error(
+                        messages::INVALID_REPEATABLE_ANNOTATION_NO_VALUE,
+                        at,
+                        std::slice::from_ref(&container_shown),
+                    );
+                    valid = false;
+                }
+                Some(ret) if *ret != expected => {
+                    let args = [
+                        container_shown.clone(),
+                        self.display(ret),
+                        self.display(&expected),
+                    ];
+                    self.error(
+                        messages::INVALID_REPEATABLE_ANNOTATION_VALUE_RETURN,
+                        at,
+                        &args,
+                    );
+                    valid = false;
+                }
+                _ => {}
+            }
+        }
+        if !valid {
+            return None;
+        }
+        let compound = Compound {
+            ty: container,
+            values: vec![(
+                Symbol::intern("value"),
+                AValue::Array(
+                    group
+                        .iter()
+                        .map(|o| AValue::Annotation(o.compound.clone()))
+                        .collect(),
+                ),
+            )],
+        };
+        let first = group[0];
+        let at = self.span_at(first.pos, &first.node);
+        let names = target_names(self.cx, container);
+        let applicable = names.iter().any(|t| decl_applicable(t, kind))
+            || (names.iter().any(|t| t == "TYPE_USE") && type_use_applicable(kind));
+        if !applicable && kind != DeclKind::RecordComponent {
+            self.error(
+                messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
+                at,
+                &[container_shown.clone(), element.to_string()],
+            );
+        }
+        let missing = self.model().complete(container).is_ok_and(|info| {
+            info.methods.iter().any(|m| {
+                m.name.as_str() != "value"
+                    && m.params.is_empty()
+                    && !m.flags.contains(Flags::STATIC)
+                    && !m.flags.contains(Flags::ANNOTATION_DEFAULT)
+                    && !m.is_constructor()
+                    && !m.is_static_init()
+            })
+        });
+        if missing {
+            self.error(
+                messages::DUPLICATE_ANNOTATION_INVALID_REPEATED,
+                at,
+                &[shown],
+            );
+        }
+        Some(compound)
+    }
+}
+
+fn convert_const(c: Const, p: PrimitiveType) -> Option<Const> {
+    let as_f64 = |c: &Const| -> f64 {
+        match c {
+            Const::Int(v) => *v as f64,
+            Const::Long(v) => *v as f64,
+            Const::Float(v) => *v as f64,
+            Const::Double(v) => *v,
+            Const::String(_) => 0.0,
+        }
+    };
+    let as_i64 = |c: &Const| -> i64 {
+        match c {
+            Const::Int(v) => *v as i64,
+            Const::Long(v) => *v,
+            Const::Float(v) => *v as i64,
+            Const::Double(v) => *v as i64,
+            Const::String(_) => 0,
+        }
+    };
+    if matches!(c, Const::String(_)) {
+        return None;
+    }
+    Some(match p {
+        PrimitiveType::Long => Const::Long(as_i64(&c)),
+        PrimitiveType::Float => Const::Float(as_f64(&c) as f32),
+        PrimitiveType::Double => match c {
+            Const::Float(v) => Const::Double(v as f64),
+            other => Const::Double(as_f64(&other)),
+        },
+        PrimitiveType::Byte => Const::Int(as_i64(&c) as i8 as i32),
+        PrimitiveType::Short => Const::Int(as_i64(&c) as i16 as i32),
+        PrimitiveType::Char => Const::Int(as_i64(&c) as u16 as i32),
+        PrimitiveType::Int | PrimitiveType::Boolean => Const::Int(as_i64(&c) as i32),
+    })
+}
+
+fn inner_depth(cx: &ClassCx<'_>, mut c: ClassId) -> usize {
+    let mut depth = 0;
+    while cx.sources.has_outer_instance(cx.model, c) {
+        let Some(o) = cx.sources.outer_class(cx.model, c) else {
+            break;
+        };
+        depth += 1;
+        c = o;
+        if depth > 64 {
+            break;
+        }
+    }
+    depth
+}
+
+pub(crate) enum TypePath {
+    Path(Vec<(u8, u8)>),
+    Qualified(String),
+    None,
+}
+
+pub(crate) fn type_path(
+    cx: &ClassCx<'_>,
+    syntax: Option<&ast::Type>,
+    ty: &Type,
+    extra_dims: usize,
+) -> TypePath {
+    let mut path = Vec::new();
+    let mut t = ty.clone();
+    while let Type::Array(e) = t {
+        path.push((0u8, 0u8));
+        t = (*e).clone();
+    }
+    let _ = extra_dims;
+    let Some(c) = t.class_id() else {
+        return TypePath::Path(path);
+    };
+    let mut element = syntax.cloned();
+    while let Some(ast::Type::ArrayType(a)) = &element {
+        element = a.element();
+    }
+    let qualifier = match &element {
+        Some(ast::Type::ClassType(ct)) => ct.qualifier(),
+        _ => None,
+    };
+    let mut current = c;
+    let mut q = qualifier;
+    while let Some(outer_syntax) = q {
+        if !cx.sources.has_outer_instance(cx.model, current) {
+            return TypePath::Qualified(
+                outer_syntax
+                    .syntax()
+                    .text()
+                    .to_string()
+                    .split_whitespace()
+                    .collect(),
+            );
+        }
+        let Some(o) = cx.sources.outer_class(cx.model, current) else {
+            return TypePath::None;
+        };
+        current = o;
+        q = outer_syntax.qualifier();
+    }
+    for _ in 0..inner_depth(cx, current) {
+        path.push((1, 0));
+    }
+    TypePath::Path(path)
+}
+
+impl Attr<'_, '_> {
+    fn type_use(&mut self, a: &ast::Annotation, type_param: bool) -> Option<Compound> {
+        let c = self.compound(a, None)?;
+        let ok = match targets(self.cx, c.ty) {
+            Some(t) => t.iter().any(|n| {
+                n.as_str() == "TYPE_USE" || (type_param && n.as_str() == "TYPE_PARAMETER")
+            }),
+            None => type_param,
+        };
+        if !ok {
+            let at = self.span_at(start(a.syntax()), a.syntax());
+            let shown = self.display(&Type::class(c.ty));
+            self.error(
+                messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
+                at,
+                &[shown],
+            );
+            return None;
+        }
+        Some(c)
+    }
+
+    fn direct_annotations(
+        &mut self,
+        node: &SyntaxNode,
+        path: &[(u8, u8)],
+        out: &mut Vec<(Compound, Vec<(u8, u8)>)>,
+    ) {
+        for a in node.children().filter_map(ast::Annotation::cast) {
+            if let Some(c) = self.type_use(&a, false) {
+                out.push((c, path.to_vec()));
+            }
+        }
+    }
+
+    pub(crate) fn inner_type_annotations(
+        &mut self,
+        syntax: &ast::Type,
+        ty: &Type,
+        base: Vec<(u8, u8)>,
+        out: &mut Vec<(Compound, Vec<(u8, u8)>)>,
+    ) {
+        match syntax {
+            ast::Type::ArrayType(_) => {
+                let mut chain = Vec::new();
+                let mut current = Some(syntax.clone());
+                while let Some(ast::Type::ArrayType(a)) = &current {
+                    chain.push(a.syntax().clone());
+                    current = a.element();
+                }
+                let n = chain.len();
+                for (k, node) in chain.iter().enumerate() {
+                    let mut path = base.clone();
+                    path.extend(std::iter::repeat_n((0u8, 0u8), n - 1 - k));
+                    self.direct_annotations(node, &path, out);
+                }
+                let mut elem_ty = ty.clone();
+                for _ in 0..n {
+                    if let Type::Array(e) = elem_ty {
+                        elem_ty = (*e).clone();
+                    }
+                }
+                if let Some(e) = current {
+                    let mut path = base;
+                    path.extend(std::iter::repeat_n((0u8, 0u8), n));
+                    self.inner_type_annotations(&e, &elem_ty, path, out);
+                }
+            }
+            ast::Type::PrimitiveType(p) => self.direct_annotations(p.syntax(), &base, out),
+            ast::Type::WildcardType(w) => {
+                self.direct_annotations(w.syntax(), &base, out);
+                if let Some(bound) = w.bound() {
+                    let bound_ty = match ty {
+                        Type::Wildcard(wc) => match &**wc {
+                            merapi_model::Wildcard::Extends(b)
+                            | merapi_model::Wildcard::Super(b) => b.clone(),
+                            merapi_model::Wildcard::Unbounded => Type::Error,
+                        },
+                        _ => Type::Error,
+                    };
+                    let mut path = base;
+                    path.push((2, 0));
+                    self.inner_type_annotations(&bound, &bound_ty, path, out);
+                }
+            }
+            ast::Type::ClassType(ct) => {
+                let mut segments = vec![ct.clone()];
+                while let Some(q) = segments.last().and_then(|s| s.qualifier()) {
+                    segments.push(q);
+                }
+                let mut current = Some(ty.clone());
+                for seg in segments {
+                    let Some(t) = current.clone() else {
+                        break;
+                    };
+                    let class = match &t {
+                        Type::Class(c) => Some(c.class),
+                        _ => None,
+                    };
+                    let mut path = base.clone();
+                    if let Some(c) = class {
+                        path.extend(std::iter::repeat_n((1u8, 0u8), inner_depth(self.cx, c)));
+                    }
+                    self.direct_annotations(seg.syntax(), &path, out);
+                    if let Some(args) = seg.type_arguments() {
+                        let arg_types: Vec<Type> = match &t {
+                            Type::Class(c) => c.args.to_vec(),
+                            _ => Vec::new(),
+                        };
+                        for (i, a) in args.args().enumerate() {
+                            let mut p = path.clone();
+                            p.push((3, i as u8));
+                            let at = arg_types.get(i).cloned().unwrap_or(Type::Error);
+                            self.inner_type_annotations(&a, &at, p, out);
+                        }
+                    }
+                    current = match (&t, class) {
+                        (Type::Class(c), Some(id))
+                            if self.cx.sources.has_outer_instance(self.cx.model, id) =>
+                        {
+                            c.outer.clone().or_else(|| {
+                                self.cx
+                                    .sources
+                                    .outer_class(self.cx.model, id)
+                                    .map(Type::class)
+                            })
+                        }
+                        _ => None,
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn strip_arrays(ty: &Type, n: usize) -> Type {
+    let mut t = ty.clone();
+    for _ in 0..n {
+        if let Type::Array(e) = t {
+            t = (*e).clone();
+        }
+    }
+    t
+}
+
+fn with_target(list: Vec<(Compound, Vec<(u8, u8)>)>, target: TypeTarget) -> Vec<TypeCompound> {
+    list.into_iter()
+        .map(|(anno, path)| TypeCompound { anno, target, path })
+        .collect()
+}
+
+impl ClassCx<'_> {
+    fn inner(
+        &self,
+        attr: &mut Attr<'_, '_>,
+        syntax: Option<&ast::Type>,
+        ty: &Type,
+        dims: usize,
+        target: TypeTarget,
+    ) -> Vec<TypeCompound> {
+        let Some(syntax) = syntax else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let base = vec![(0u8, 0u8); dims];
+        attr.inner_type_annotations(syntax, &strip_arrays(ty, dims), base, &mut out);
+        with_target(out, target)
+    }
+
+    fn type_parameters(
+        &self,
+        attr: &mut Attr<'_, '_>,
+        tps: Option<ast::TypeParameters>,
+        vars: &[merapi_model::TypeVarId],
+        class: bool,
+    ) -> Vec<TypeCompound> {
+        let mut out = Vec::new();
+        let Some(tps) = tps else {
+            return out;
+        };
+        for (i, tp) in tps.params().enumerate() {
+            let target = if class {
+                TypeTarget::ClassTypeParameter(i as u8)
+            } else {
+                TypeTarget::MethodTypeParameter(i as u8)
+            };
+            for a in tp.annotations() {
+                if let Some(c) = attr.type_use(&a, true) {
+                    out.push(TypeCompound {
+                        anno: c,
+                        target,
+                        path: Vec::new(),
+                    });
+                }
+            }
+            let info = vars
+                .get(i)
+                .and_then(|v| self.model.type_var_info(*v).cloned());
+            let bounds: Vec<Type> = info
+                .as_ref()
+                .map(|i| i.bounds().cloned().collect())
+                .unwrap_or_default();
+            let shift = usize::from(info.as_ref().is_some_and(|i| i.class_bound.is_none()));
+            for (b, bound) in tp.bounds().iter().enumerate() {
+                let index = (b + shift) as u8;
+                let target = if class {
+                    TypeTarget::ClassTypeParameterBound(i as u8, index)
+                } else {
+                    TypeTarget::MethodTypeParameterBound(i as u8, index)
+                };
+                let bt = bounds.get(b).cloned().unwrap_or(Type::Error);
+                out.extend(self.inner(attr, Some(bound), &bt, 0, target));
+            }
+        }
+        out
+    }
+}
+
+fn member_display(cx: &ClassCx<'_>, name: Symbol, params: &[Type]) -> String {
+    if name.as_str() == "<init>" {
+        format!(
+            "{}({})",
+            cx.types.simple_name(cx.class),
+            cx.types.display_list(params)
+        )
+    } else {
+        format!("{}({})", name, cx.types.display_list(params))
+    }
+}
+
+impl ClassCx<'_> {
+    #[allow(clippy::too_many_arguments)]
+    fn type_compounds(
+        &self,
+        attr: &mut Attr<'_, '_>,
+        types: Vec<(Compound, bool)>,
+        target: TypeTarget,
+        syntax: Option<&ast::Type>,
+        ty: &Type,
+        at: TextSize,
+        node: &SyntaxNode,
+    ) -> Vec<TypeCompound> {
+        if types.is_empty() {
+            return Vec::new();
+        }
+        match type_path(self, syntax, ty, 0) {
+            TypePath::Path(path) => types
+                .into_iter()
+                .map(|(anno, _)| TypeCompound {
+                    anno,
+                    target,
+                    path: path.clone(),
+                })
+                .collect(),
+            TypePath::Qualified(qualifier) => {
+                let only: Vec<&Compound> = types
+                    .iter()
+                    .filter(|(_, only)| *only)
+                    .map(|(c, _)| c)
+                    .collect();
+                if !only.is_empty() {
+                    let shown: Vec<String> = only
+                        .iter()
+                        .map(|c| format!("@{}", attr.display(&Type::class(c.ty))))
+                        .collect();
+                    let what = if shown.len() == 1 {
+                        format!("type annotation {} is", shown[0])
+                    } else {
+                        format!("type annotations {} are", shown.join(","))
+                    };
+                    let simple = ty
+                        .class_id()
+                        .map(|c| self.types.simple_name(c))
+                        .unwrap_or_default();
+                    let span = node_span(self.file, at, node);
+                    attr.error(
+                        messages::TYPE_ANNOTATION_INADMISSIBLE,
+                        span,
+                        &[what, qualifier, format!("{} {}", shown.join(" "), simple)],
+                    );
+                }
+                Vec::new()
+            }
+            TypePath::None => Vec::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct AnnotationDiagnostics {
+    pub annotate: Vec<Diagnostic>,
+    pub validate: Vec<Diagnostic>,
+    pub attr: Vec<Diagnostic>,
+}
+
+pub fn class_annotations(cx: &ClassCx<'_>) -> (ClassAnnotations, AnnotationDiagnostics) {
+    VALIDATION.with(|v| v.borrow_mut().clear());
+    let mut attr = Attr::new(cx, false);
+    let mut decl_diags = Vec::new();
+    let out = collect_annotations(cx, &mut attr, &mut decl_diags);
+    let validate = VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut()));
+    (
+        out,
+        AnnotationDiagnostics {
+            annotate: attr.diags,
+            validate,
+            attr: decl_diags,
+        },
+    )
+}
+
+fn collect_annotations(
+    cx: &ClassCx<'_>,
+    attr: &mut Attr<'_, '_>,
+    decl_diags: &mut Vec<Diagnostic>,
+) -> ClassAnnotations {
+    let mut out = ClassAnnotations::default();
+    let info = cx.info;
+    let sources = cx.sources;
+    let index = cx.index;
+    let class_node = sources.class_node(index);
+    if let Some(node) = &class_node
+        && node.kind() == PACKAGE_DECL
+    {
+        if let Some(pd) = ast::PackageDecl::cast(node.clone()) {
+            out.package_annotated = pd
+                .modifiers()
+                .is_some_and(|m| m.annotations().next().is_some());
+            let a = attr.annotate(pd.modifiers().as_ref(), DeclKind::Package, "");
+            out.class = a.decl;
+        }
+        return out;
+    }
+    let decl = sources.decl(index);
+    let is_annotation = info.flags.contains(Flags::ANNOTATION);
+    if let Some(d) = &decl {
+        let mods = crate::enter::decl_modifiers(d);
+        let shown = cx.types.simple_name(cx.class);
+        let a = attr.annotate(
+            mods.as_ref(),
+            DeclKind::Type {
+                annotation: is_annotation,
+            },
+            &shown,
+        );
+        out.class = a.decl;
+        out.class_types = cx.type_parameters(
+            attr,
+            sources.decl_type_params(index),
+            &info.type_params,
+            true,
+        );
+        let (superclass, interfaces): (Option<ast::Type>, Vec<ast::Type>) = match d {
+            ast::TypeDecl::ClassDecl(c) => (
+                c.extends_clause().and_then(|e| e.types().next()),
+                c.implements_clause()
+                    .map(|i| i.types().collect())
+                    .unwrap_or_default(),
+            ),
+            ast::TypeDecl::InterfaceDecl(c) => (
+                None,
+                c.extends_clause()
+                    .map(|e| e.types().collect())
+                    .unwrap_or_default(),
+            ),
+            ast::TypeDecl::EnumDecl(c) => (
+                None,
+                c.implements_clause()
+                    .map(|i| i.types().collect())
+                    .unwrap_or_default(),
+            ),
+            ast::TypeDecl::RecordDecl(c) => (
+                None,
+                c.implements_clause()
+                    .map(|i| i.types().collect())
+                    .unwrap_or_default(),
+            ),
+            _ => (None, Vec::new()),
+        };
+        if let Some(t) = &superclass {
+            let st = info.superclass.clone().unwrap_or(Type::Error);
+            let found = cx.inner(attr, Some(t), &st, 0, TypeTarget::Supertype(u16::MAX));
+            out.class_types.extend(found);
+        }
+        for (i, t) in interfaces.iter().enumerate() {
+            let it = info.interfaces.get(i).cloned().unwrap_or(Type::Error);
+            let found = cx.inner(attr, Some(t), &it, 0, TypeTarget::Supertype(i as u16));
+            out.class_types.extend(found);
+        }
+    }
+    if is_annotation && let Some(ast::TypeDecl::AnnotationTypeDecl(d)) = &decl {
+        let mark = attr.diags.len();
+        check_annotation_decl(cx, attr, d);
+        decl_diags.extend(attr.diags.drain(mark..));
+    }
+    let members = sources.members(index);
+    let header = cx.header;
+    let constants = sources.enum_constants(index);
+    for (fi, source) in header.fields.iter().enumerate() {
+        let Some(finfo) = info.fields.get(fi) else {
+            continue;
+        };
+        let FieldSource { member, declarator } = *source;
+        let mut raw: Option<(ast::Type, usize)> = None;
+        let (mods, syntax, decl_node, pos, kind) = if member == usize::MAX {
+            let Some(c) = constants.get(declarator) else {
+                continue;
+            };
+            let pos = c
+                .name()
+                .map(|t| t.text_range().start())
+                .unwrap_or_else(|| start(c.syntax()));
+            (
+                c.modifiers(),
+                None,
+                c.syntax().clone(),
+                pos,
+                DeclKind::EnumConstant,
+            )
+        } else if member == usize::MAX - 1 {
+            continue;
+        } else {
+            let Some(ast::Member::FieldDecl(f)) = members.get(member) else {
+                continue;
+            };
+            let d = f.declarators().nth(declarator);
+            let pos = d
+                .as_ref()
+                .and_then(|d| d.name())
+                .map(|t| t.text_range().start())
+                .unwrap_or_else(|| start(f.syntax()));
+            let dims = d.as_ref().map_or(0, |d| d.dims());
+            raw = f.ty().map(|t| (t, dims));
+            let syntax = if dims > 0 { None } else { f.ty() };
+            (
+                f.modifiers(),
+                syntax,
+                f.syntax().clone(),
+                pos,
+                DeclKind::Field,
+            )
+        };
+        let a = attr.annotate(mods.as_ref(), kind, finfo.name.as_str());
+        let type_at = syntax.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
+        let mut types = cx.type_compounds(
+            attr,
+            a.types,
+            TypeTarget::Field,
+            syntax.as_ref(),
+            &finfo.ty,
+            type_at,
+            &decl_node,
+        );
+        if let Some((t, dims)) = &raw {
+            types.extend(cx.inner(attr, Some(t), &finfo.ty, *dims, TypeTarget::Field));
+        }
+        if !a.decl.is_empty() || !types.is_empty() {
+            out.members.push(MemberAnnotations {
+                field: true,
+                name: finfo.name,
+                descriptor: finfo.descriptor,
+                pos,
+                decl: a.decl,
+                types,
+                ..MemberAnnotations::default()
+            });
+        }
+    }
+    for (mi, source) in header.methods.iter().enumerate() {
+        let MethodSource::Declared { member } = *source else {
+            continue;
+        };
+        let Some(minfo) = info.methods.get(mi) else {
+            continue;
+        };
+        let Some(m) = members.get(member) else {
+            continue;
+        };
+        let (mods, params, ret_syntax, node) = match m {
+            ast::Member::MethodDecl(d) => (
+                d.modifiers(),
+                d.parameters(),
+                if d.extra_dims() > 0 {
+                    None
+                } else {
+                    d.return_type()
+                },
+                d.syntax().clone(),
+            ),
+            ast::Member::ConstructorDecl(d) => {
+                (d.modifiers(), d.parameters(), None, d.syntax().clone())
+            }
+            ast::Member::CompactConstructorDecl(d) => {
+                (d.modifiers(), None, None, d.syntax().clone())
+            }
+            _ => continue,
+        };
+        let ctor = minfo.is_constructor();
+        let kind = if ctor {
+            DeclKind::Constructor
+        } else {
+            DeclKind::Method {
+                void: matches!(minfo.ret, Type::Void),
+            }
+        };
+        let shown = member_display(cx, minfo.name, &minfo.params);
+        let pos = start(&node);
+        let mut list: Vec<ast::Annotation> = mods
+            .as_ref()
+            .map(|m| m.annotations().collect())
+            .unwrap_or_default();
+        list.extend(node.children().filter_map(ast::Annotation::cast));
+        let a = attr.annotate_list(list, kind, &shown);
+        let ret_ty = if ctor {
+            Type::class(cx.class)
+        } else {
+            minfo.ret.clone()
+        };
+        let type_at = ret_syntax
+            .as_ref()
+            .map(|t| start(t.syntax()))
+            .unwrap_or(pos);
+        let mut types = cx.type_compounds(
+            attr,
+            a.types,
+            TypeTarget::Return,
+            ret_syntax.as_ref(),
+            &ret_ty,
+            type_at,
+            &node,
+        );
+        let (raw_ret, tparams, throws) = match m {
+            ast::Member::MethodDecl(d) => (
+                d.return_type().map(|t| (t, d.extra_dims())),
+                d.type_parameters(),
+                d.throws_clause(),
+            ),
+            ast::Member::ConstructorDecl(d) => (None, d.type_parameters(), d.throws_clause()),
+            _ => (None, None, None),
+        };
+        if let Some((t, dims)) = &raw_ret {
+            types.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
+        }
+        types.extend(cx.type_parameters(attr, tparams, &minfo.type_params, false));
+        let mut param_annos = Vec::new();
+        if let Some(list) = &params {
+            if let Some(recv) = list.receiver() {
+                let recv_mods = recv.syntax().children().find_map(ast::Modifiers::cast);
+                let ra = attr.annotate(recv_mods.as_ref(), DeclKind::Parameter, "this");
+                let recv_ty = cx.this_type.clone();
+                let rt = recv.syntax().children().find_map(ast::Type::cast);
+                let at = rt.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
+                let mut ts = ra.types;
+                ts.extend(ra.decl.into_iter().map(|c| (c, true)));
+                types.extend(cx.type_compounds(
+                    attr,
+                    ts,
+                    TypeTarget::Receiver,
+                    rt.as_ref(),
+                    &recv_ty,
+                    at,
+                    &node,
+                ));
+            }
+            for (i, p) in list.params().enumerate() {
+                let name = p
+                    .name()
+                    .map(|t| ast::token_name(&t).to_string())
+                    .unwrap_or_default();
+                let pa = attr.annotate(p.modifiers().as_ref(), DeclKind::Parameter, &name);
+                let pty = minfo.params.get(i).cloned().unwrap_or(Type::Error);
+                let syntax = if p.dims() > 0 || p.is_varargs() {
+                    None
+                } else {
+                    p.ty()
+                };
+                let at = p.ty().map(|t| start(t.syntax())).unwrap_or(pos);
+                types.extend(cx.type_compounds(
+                    attr,
+                    pa.types,
+                    TypeTarget::Parameter(i as u8),
+                    syntax.as_ref(),
+                    &pty,
+                    at,
+                    p.syntax(),
+                ));
+                let dims = p.dims() + usize::from(p.is_varargs());
+                let mut va = Vec::new();
+                attr.direct_annotations(p.syntax(), &[], &mut va);
+                types.extend(with_target(va, TypeTarget::Parameter(i as u8)));
+                types.extend(cx.inner(
+                    attr,
+                    p.ty().as_ref(),
+                    &pty,
+                    dims,
+                    TypeTarget::Parameter(i as u8),
+                ));
+                param_annos.push(pa.decl);
+            }
+        }
+        for (i, t) in throws.iter().flat_map(|t| t.types()).enumerate() {
+            let tt = minfo.throws.get(i).cloned().unwrap_or(Type::Error);
+            types.extend(cx.inner(attr, Some(&t), &tt, 0, TypeTarget::Throws(i as u16)));
+        }
+        let default = match m {
+            ast::Member::MethodDecl(d) => d.default_value().and_then(|dv| {
+                let value = dv.syntax().children().last()?;
+                if !is_annotation {
+                    let name_pos = d.name().map(|t| t.text_range().start()).unwrap_or(pos);
+                    let at = node_span(cx.file, name_pos, &node);
+                    let mark = attr.diags.len();
+                    attr.error(messages::DEFAULT_ALLOWED_IN_INTF_ANNOTATION_MEMBER, at, &[]);
+                    decl_diags.extend(attr.diags.drain(mark..));
+                    return None;
+                }
+                attr.element_value(&minfo.ret, &value)
+            }),
+            _ => None,
+        };
+        let has_params = param_annos.iter().any(|p| !p.is_empty());
+        if !a.decl.is_empty() || !types.is_empty() || has_params || default.is_some() {
+            out.members.push(MemberAnnotations {
+                field: false,
+                name: minfo.name,
+                descriptor: minfo.descriptor,
+                pos: minfo_pos(m),
+                decl: a.decl,
+                types,
+                params: if has_params { param_annos } else { Vec::new() },
+                default,
+            });
+        }
+    }
+    record_annotations(cx, attr, &mut out);
+    out
+}
+
+fn minfo_pos(m: &ast::Member) -> TextSize {
+    start(m.syntax())
+}
+
+fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut ClassAnnotations) {
+    let Some(record) = &cx.header.record else {
+        return;
+    };
+    let Some(ast::TypeDecl::RecordDecl(d)) = cx.sources.decl(cx.index) else {
+        return;
+    };
+    let Some(h) = d.header() else {
+        return;
+    };
+    let syntax: Vec<ast::RecordComponent> = h.components().collect();
+    let info = cx.info;
+    let header = cx.header;
+    let mut canonical_params: Vec<Vec<Compound>> = Vec::new();
+    let mut canonical_types: Vec<TypeCompound> = Vec::new();
+    let canonical = header
+        .methods
+        .iter()
+        .position(|m| *m == MethodSource::RecordCanonical)
+        .or_else(|| {
+            record
+                .canonical
+                .and_then(|(mi, k)| (k == crate::enter::CanonicalKind::Compact).then_some(mi))
+        });
+    for (i, (name, ty, pos)) in record.components.iter().enumerate() {
+        let Some(c) = syntax.get(i) else {
+            continue;
+        };
+        let mods = c.modifiers();
+        let a = attr.annotate(mods.as_ref(), DeclKind::RecordComponent, name.as_str());
+        let mut constant_attr = Vec::new();
+        let mut field = Vec::new();
+        let mut method = Vec::new();
+        let mut param = Vec::new();
+        for compound in &a.decl {
+            let names = target_names(cx, compound.ty);
+            if names.iter().any(|t| t == "RECORD_COMPONENT") {
+                constant_attr.push(compound.clone());
+            }
+            if names.iter().any(|t| t == "FIELD") {
+                field.push(compound.clone());
+            }
+            if names.iter().any(|t| t == "METHOD") {
+                method.push(compound.clone());
+            }
+            if names.iter().any(|t| t == "PARAMETER") {
+                param.push(compound.clone());
+            }
+        }
+        let type_annos: Vec<(Compound, bool)> = a
+            .decl
+            .iter()
+            .filter(|c| target_names(cx, c.ty).iter().any(|t| t == "TYPE_USE"))
+            .map(|c| (c.clone(), true))
+            .collect();
+        let syntax_ty = if c.is_varargs() { None } else { c.ty() };
+        let at = c.ty().map(|t| start(t.syntax())).unwrap_or(*pos);
+        let varargs = usize::from(c.is_varargs());
+        let mut field_types = cx.type_compounds(
+            attr,
+            type_annos.clone(),
+            TypeTarget::Field,
+            syntax_ty.as_ref(),
+            ty,
+            at,
+            c.syntax(),
+        );
+        field_types.extend(cx.inner(attr, c.ty().as_ref(), ty, varargs, TypeTarget::Field));
+        if let Some(f) = info.fields.get(i) {
+            if !field.is_empty() || !field_types.is_empty() {
+                out.members.push(MemberAnnotations {
+                    field: true,
+                    name: f.name,
+                    descriptor: f.descriptor,
+                    pos: *pos,
+                    decl: field,
+                    types: field_types.clone(),
+                    ..MemberAnnotations::default()
+                });
+            }
+        }
+        if !constant_attr.is_empty() || !field_types.is_empty() {
+            out.components.push(MemberAnnotations {
+                field: true,
+                name: *name,
+                decl: constant_attr,
+                types: field_types,
+                ..MemberAnnotations::default()
+            });
+        }
+        if let Some(mi) = header
+            .methods
+            .iter()
+            .position(|m| *m == MethodSource::RecordAccessor { component: i })
+            && let Some(m) = info.methods.get(mi)
+        {
+            let mut types = cx.type_compounds(
+                attr,
+                type_annos.clone(),
+                TypeTarget::Return,
+                syntax_ty.as_ref(),
+                ty,
+                at,
+                c.syntax(),
+            );
+            types.extend(cx.inner(attr, c.ty().as_ref(), ty, varargs, TypeTarget::Return));
+            if !method.is_empty() || !types.is_empty() {
+                out.members.push(MemberAnnotations {
+                    field: false,
+                    name: m.name,
+                    descriptor: m.descriptor,
+                    pos: *pos,
+                    decl: method,
+                    types,
+                    ..MemberAnnotations::default()
+                });
+            }
+        }
+        canonical_types.extend(cx.type_compounds(
+            attr,
+            type_annos,
+            TypeTarget::Parameter(i as u8),
+            syntax_ty.as_ref(),
+            ty,
+            at,
+            c.syntax(),
+        ));
+        canonical_types.extend(cx.inner(
+            attr,
+            c.ty().as_ref(),
+            ty,
+            varargs,
+            TypeTarget::Parameter(i as u8),
+        ));
+        canonical_params.push(param);
+    }
+    let Some(mi) = canonical else {
+        return;
+    };
+    let Some(m) = info.methods.get(mi) else {
+        return;
+    };
+    let has_params = canonical_params.iter().any(|p| !p.is_empty());
+    if !has_params && canonical_types.is_empty() {
+        return;
+    }
+    if let Some(existing) = out
+        .members
+        .iter_mut()
+        .find(|e| !e.field && e.name == m.name && e.descriptor == m.descriptor)
+    {
+        if has_params {
+            existing.params = canonical_params;
+        }
+        existing.types.extend(canonical_types);
+        return;
+    }
+    out.members.push(MemberAnnotations {
+        field: false,
+        name: m.name,
+        descriptor: m.descriptor,
+        pos: TextSize::from(u32::MAX),
+        params: if has_params {
+            canonical_params
+        } else {
+            Vec::new()
+        },
+        types: canonical_types,
+        ..MemberAnnotations::default()
+    });
+}
+
+fn valid_element_type(cx: &ClassCx<'_>, t: &Type, top: bool) -> bool {
+    match t {
+        Type::Primitive(_) => true,
+        Type::Array(e) => top && valid_element_type(cx, e, false),
+        Type::Class(c) => {
+            if c.class == cx.syms.string || c.class == cx.syms.class {
+                return true;
+            }
+            cx.model
+                .complete(c.class)
+                .is_ok_and(|i| i.flags.intersects(Flags::ENUM | Flags::ANNOTATION))
+        }
+        Type::Error => true,
+        _ => false,
+    }
+}
+
+fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::AnnotationTypeDecl) {
+    let file = cx.file;
+    if let Some(ext) = d.extends_clause()
+        && let Some(t) = ext.types().next()
+    {
+        let at = node_span(file, start(t.syntax()), t.syntax());
+        attr.error(messages::CANT_EXTEND_INTF_ANNOTATION, at, &[]);
+    }
+    if let Some(tps) = d.type_parameters()
+        && let Some(p) = tps.params().next()
+    {
+        let at = node_span(file, start(p.syntax()), p.syntax());
+        let shown = cx.types.simple_name(cx.class);
+        attr.error(
+            messages::INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS,
+            at,
+            &[shown],
+        );
+    }
+    let members = cx.sources.members(cx.index);
+    for m in &members {
+        let ast::Member::MethodDecl(md) = m else {
+            continue;
+        };
+        let Some(name_tok) = md.name() else {
+            continue;
+        };
+        let name_at = node_span(file, name_tok.text_range().start(), md.syntax());
+        if let Some(list) = md.parameters() {
+            let first = list
+                .params()
+                .next()
+                .map(|p| p.syntax().clone())
+                .or_else(|| list.receiver().map(|r| r.syntax().clone()));
+            if let Some(p) = first {
+                let pos = p
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| matches!(t.kind(), IDENT | UNDERSCORE | THIS_KW))
+                    .map(|t| t.text_range().start())
+                    .unwrap_or_else(|| pref(&p));
+                let at = node_span(file, pos, &p);
+                attr.error(messages::INTF_ANNOTATION_MEMBERS_CANT_HAVE_PARAMS, at, &[]);
+            }
+        }
+        if let Some(t) = md.throws_clause().and_then(|t| t.types().next()) {
+            let at = node_span(file, start(t.syntax()), t.syntax());
+            attr.error(messages::THROWS_NOT_ALLOWED_IN_INTF_ANNOTATION, at, &[]);
+        }
+        if let Some(p) = md.type_parameters().and_then(|t| t.params().next()) {
+            let at = node_span(file, start(p.syntax()), p.syntax());
+            attr.error(
+                messages::INTF_ANNOTATION_MEMBERS_CANT_HAVE_TYPE_PARAMS,
+                at,
+                &[],
+            );
+        }
+        let name = ast::token_name(&name_tok).to_string();
+        let ret = cx
+            .info
+            .methods
+            .iter()
+            .find(|mi| mi.name.as_str() == name && mi.params.is_empty())
+            .map(|mi| mi.ret.clone())
+            .unwrap_or(Type::Error);
+        if let Some(rt) = md.return_type()
+            && !valid_element_type(cx, &ret, true)
+        {
+            let at = node_span(file, type_tree_pos(rt.syntax()), rt.syntax());
+            attr.error(messages::INVALID_ANNOTATION_MEMBER_TYPE, at, &[]);
+        }
+        let has_params = md.parameters().is_some_and(|l| l.params().next().is_some());
+        if !has_params {
+            let annotation = cx.model.find("java/lang/annotation/Annotation");
+            for owner in annotation.into_iter().chain([cx.syms.object]) {
+                let clash = cx
+                    .model
+                    .declared_methods(owner, &name)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|id| cx.model.method(id))
+                    .find(|i| {
+                        i.params.is_empty() && i.flags.intersects(Flags::PUBLIC | Flags::PROTECTED)
+                    })
+                    .map(|i| format!("{}()", i.name));
+                if let Some(sig) = clash {
+                    let shown = cx.types.display(&Type::class(owner));
+                    attr.error(
+                        messages::INTF_ANNOTATION_MEMBER_CLASH,
+                        name_at,
+                        &[sig, shown],
+                    );
+                }
+            }
+        }
+        let mut visiting = vec![cx.class];
+        if let Some(cycle) = element_cycle(cx, &ret, &mut visiting)
+            && !cycle
+                .iter()
+                .any(|c| cx.sources.class_index(*c).is_some_and(|i| i < cx.index))
+        {
+            let shown = cx.types.display(&Type::class(cx.class));
+            attr.error(messages::CYCLIC_ANNOTATION_ELEMENT, name_at, &[shown]);
+        }
+    }
+    let meta = &cx.info.annotation_meta;
+    if let Some(container) = meta.repeatable {
+        let mods = d.modifiers();
+        let Some(repeatable) = mods.as_ref().and_then(|m| {
+            m.annotations()
+                .find(|a| a.name().is_some_and(|n| n.text().ends_with("Repeatable")))
+        }) else {
+            return;
+        };
+        let at = node_span(file, start(repeatable.syntax()), repeatable.syntax());
+        validate_repeatable(cx, attr, container, at);
+    }
+}
+
+fn type_tree_pos(node: &SyntaxNode) -> TextSize {
+    let token = match node.kind() {
+        ARRAY_TYPE => node
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == L_BRACK),
+        CLASS_TYPE => node
+            .children()
+            .find(|n| n.kind() == TYPE_ARGUMENTS)
+            .and_then(|n| n.first_token())
+            .filter(|t| t.kind() == LT),
+        _ => None,
+    };
+    token
+        .map(|t| t.text_range().start())
+        .unwrap_or_else(|| start(node))
+}
+
+fn element_cycle(cx: &ClassCx<'_>, t: &Type, visiting: &mut Vec<ClassId>) -> Option<Vec<ClassId>> {
+    match t {
+        Type::Array(e) => element_cycle(cx, e, visiting),
+        Type::Class(c) => {
+            let info = cx.model.complete(c.class).ok()?;
+            if !info.flags.contains(Flags::ANNOTATION) {
+                return None;
+            }
+            if visiting.contains(&c.class) {
+                return Some(visiting.clone());
+            }
+            visiting.push(c.class);
+            let found = info
+                .methods
+                .iter()
+                .find_map(|m| element_cycle(cx, &m.ret, visiting));
+            visiting.pop();
+            found
+        }
+        _ => None,
+    }
+}
+
+fn validate_repeatable(
+    cx: &ClassCx<'_>,
+    attr: &mut Attr<'_, '_>,
+    container: ClassId,
+    at: merapi_span::Span,
+) {
+    let model = cx.model;
+    let contained = cx.class;
+    let Ok(cinfo) = model.complete(container) else {
+        return;
+    };
+    let cname = cx.types.display(&Type::class(container));
+    let shown = cx.types.display(&Type::class(contained));
+    let expected = Type::array(Type::class(contained));
+    match cinfo
+        .methods
+        .iter()
+        .find(|m| m.name.as_str() == "value" && m.params.is_empty())
+    {
+        Some(m) if m.ret != expected => {
+            let args = [
+                cname.clone(),
+                cx.types.display(&m.ret),
+                cx.types.display(&expected),
+            ];
+            attr.error(
+                messages::INVALID_REPEATABLE_ANNOTATION_VALUE_RETURN,
+                at,
+                &args,
+            );
+        }
+        Some(_) => {}
+        None => attr.error(
+            messages::INVALID_REPEATABLE_ANNOTATION_NO_VALUE,
+            at,
+            std::slice::from_ref(&cname),
+        ),
+    }
+    let mine = &cx.info.annotation_meta;
+    let theirs = &cinfo.annotation_meta;
+    if theirs.retention() < mine.retention() {
+        let args = [
+            cname.clone(),
+            theirs.retention().name().to_string(),
+            shown.clone(),
+            mine.retention().name().to_string(),
+        ];
+        attr.error(messages::INVALID_REPEATABLE_ANNOTATION_RETENTION, at, &args);
+    }
+    if mine.documented && !theirs.documented {
+        attr.error(
+            messages::INVALID_REPEATABLE_ANNOTATION_NOT_DOCUMENTED,
+            at,
+            &[cname.clone(), shown.clone()],
+        );
+    }
+    if mine.inherited && !theirs.inherited {
+        attr.error(
+            messages::INVALID_REPEATABLE_ANNOTATION_NOT_INHERITED,
+            at,
+            &[cname.clone(), shown.clone()],
+        );
+    }
+    let container_targets = target_names(cx, container);
+    let contained_targets = target_names(cx, contained);
+    let subset = container_targets.iter().all(|n2| {
+        contained_targets.iter().any(|n1| {
+            n1 == n2
+                || (n1 == "TYPE" && n2 == "ANNOTATION_TYPE")
+                || (n1 == "TYPE_USE"
+                    && matches!(n2.as_str(), "TYPE" | "ANNOTATION_TYPE" | "TYPE_PARAMETER"))
+        })
+    });
+    if !subset {
+        attr.error(
+            messages::INVALID_REPEATABLE_ANNOTATION_INCOMPATIBLE_TARGET,
+            at,
+            &[cname.clone(), shown.clone()],
+        );
+    }
+    for m in cinfo.methods.iter() {
+        if m.name.as_str() != "value"
+            && m.params.is_empty()
+            && !m.flags.contains(Flags::STATIC)
+            && !m.flags.contains(Flags::ANNOTATION_DEFAULT)
+            && !m.is_constructor()
+            && !m.is_static_init()
+        {
+            attr.error(
+                messages::INVALID_REPEATABLE_ANNOTATION_ELEM_NONDEFAULT,
+                at,
+                &[cname.clone(), format!("{}()", m.name)],
+            );
+        }
+    }
+}

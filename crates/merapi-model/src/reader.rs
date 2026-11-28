@@ -13,8 +13,8 @@ use crate::flags::Flags;
 use crate::ids::{ClassId, MethodId, ModuleId, TypeVarId};
 use crate::model::Model;
 use crate::symbols::{
-    ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo, FieldInfo, MethodInfo, ModuleInfo,
-    Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo, RequiresInfo,
+    AnnotationMeta, ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo, FieldInfo, MethodInfo,
+    ModuleInfo, Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo, RequiresInfo, Retention,
 };
 use crate::types::{PrimitiveType, Type, TypeVarInfo, TypeVarOwner, Wildcard};
 
@@ -293,6 +293,70 @@ fn scan_annotations(
     Ok(())
 }
 
+fn scan_meta(
+    cp: &ConstantPool<'_>,
+    annotations: &Annotations<'_>,
+    reader: &Reader<'_>,
+    meta: &mut AnnotationMeta,
+) -> std::result::Result<(), String> {
+    let enum_name = |v: &ElementValue<'_>| -> Option<Symbol> {
+        match v {
+            ElementValue::Enum { const_name, .. } => {
+                cp.utf8(*const_name).ok().and_then(|n| sym(n).ok())
+            }
+            _ => None,
+        }
+    };
+    for a in annotations.iter() {
+        let a = a.map_err(fmt_err)?;
+        let ty = cp.utf8(a.type_index).map_err(fmt_err)?;
+        let value = || -> std::result::Result<Option<ElementValue<'_>>, String> {
+            for pair in a.elements.iter() {
+                let pair = pair.map_err(fmt_err)?;
+                if cp.utf8(pair.name_index).map_err(fmt_err)?.as_bytes() == b"value" {
+                    return Ok(Some(pair.value));
+                }
+            }
+            Ok(None)
+        };
+        match ty.as_bytes() {
+            b"Ljava/lang/annotation/Retention;" => {
+                meta.retention = value()?
+                    .as_ref()
+                    .and_then(enum_name)
+                    .and_then(|n| Retention::from_name(n.as_str()));
+            }
+            b"Ljava/lang/annotation/Target;" => {
+                let mut targets = Vec::new();
+                match value()? {
+                    Some(ElementValue::Array(values)) => {
+                        for v in values.iter() {
+                            if let Some(n) = enum_name(&v.map_err(fmt_err)?) {
+                                targets.push(n);
+                            }
+                        }
+                    }
+                    Some(v) => targets.extend(enum_name(&v)),
+                    None => {}
+                }
+                meta.targets = Some(targets.into_boxed_slice());
+            }
+            b"Ljava/lang/annotation/Repeatable;" => {
+                if let Some(ElementValue::Class(index)) = value()? {
+                    let desc = text(cp.utf8(index).map_err(fmt_err)?)?;
+                    if let Some(name) = desc.strip_prefix('L').and_then(|d| d.strip_suffix(';')) {
+                        meta.repeatable = Some(reader.class_ref(name));
+                    }
+                }
+            }
+            b"Ljava/lang/annotation/Inherited;" => meta.inherited = true,
+            b"Ljava/lang/annotation/Documented;" => meta.documented = true,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn member_flags(
     cp: &ConstantPool<'_>,
     attribute: &Attribute<'_>,
@@ -394,9 +458,15 @@ fn read_class_inner(
         enclosing_method: None,
         enclosing_class: None,
     };
+    let mut annotation_meta = AnnotationMeta::default();
     for raw in cf.attributes.iter() {
         let attribute = raw.decode(cp).map_err(fmt_err)?;
         member_flags(cp, &attribute, &mut extra)?;
+        if let Attribute::RuntimeVisibleAnnotations(a) = &attribute
+            && cf.access_flags & 0x2000 != 0
+        {
+            scan_meta(cp, a, &reader, &mut annotation_meta)?;
+        }
         match attribute {
             Attribute::Signature(index) => signature = Some(cp.utf8(index).map_err(fmt_err)?),
             Attribute::SourceFile(index) => {
@@ -619,6 +689,7 @@ fn read_class_inner(
                         exceptions.push(Type::class(reader.class_ref(&n)));
                     }
                 }
+                Attribute::AnnotationDefault(_) => mflags |= Flags::ANNOTATION_DEFAULT,
                 Attribute::MethodParameters(table) => {
                     has_method_parameters = true;
                     for p in table.iter() {
@@ -779,6 +850,7 @@ fn read_class_inner(
         permitted_subclasses: permitted.into_boxed_slice(),
         record_components: record_components.into_boxed_slice(),
         source_file,
+        annotation_meta,
     })
 }
 
