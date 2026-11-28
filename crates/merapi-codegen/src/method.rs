@@ -726,6 +726,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 for f in &fresh {
                     self.code.retarget(*f, label);
                 }
+                if let Some((_, n)) = self.pending.get_mut(&label) {
+                    *n += fresh.len();
+                }
                 if self
                     .frames
                     .last()

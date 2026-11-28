@@ -33,6 +33,7 @@ basic/generics-raw
 basic/generics-review
 basic/generics-review2
 basic/generics-wildcards
+basic/goto-thread-frame
 basic/hello
 basic/iface-member-types
 basic/iface-object-methods
