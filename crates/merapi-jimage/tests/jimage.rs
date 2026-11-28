@@ -1,7 +1,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use merapi_jimage::{JImage, LocationKind, Platform};
@@ -208,14 +208,36 @@ fn packages_cover_all_classes() {
     }
 }
 
-fn jlink(jdk: &Jdk, options: &[&str], out: &Path) -> bool {
+fn jlink(jdk: &Jdk, options: &[&str]) -> Option<PathBuf> {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&jdk.home, &mut hasher);
+    std::hash::Hash::hash(&jdk.version, &mut hasher);
+    std::hash::Hash::hash(options, &mut hasher);
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("jlink")
+        .join(format!(
+            "{}-{:016x}",
+            jdk.feature,
+            std::hash::Hasher::finish(&hasher)
+        ));
+    let done = out.join("merapi-complete");
+    if done.is_file() {
+        return Some(out);
+    }
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(out.parent()?).ok()?;
     let mut command = Command::new(jdk.tool("jlink"));
     command
         .args(["--add-modules", "java.base,java.sql"])
         .args(options)
         .arg("--output")
-        .arg(out);
-    command.output().is_ok_and(|o| o.status.success())
+        .arg(&out);
+    if !command.output().is_ok_and(|o| o.status.success()) {
+        let _ = std::fs::remove_dir_all(&out);
+        return None;
+    }
+    std::fs::write(&done, b"").ok()?;
+    Some(out)
 }
 
 fn compare_with_system(jdk: &Jdk, image_path: &Path) -> usize {
@@ -243,23 +265,36 @@ fn compare_with_system(jdk: &Jdk, image_path: &Path) -> usize {
 
 #[test]
 fn decompresses_jlink_images() {
-    let mut zip = false;
-    let mut sharing = false;
-    for jdk in modular_jdks() {
-        let dir = tempfile::tempdir().unwrap();
-        let zipped = dir.path().join("zip");
-        if jlink(&jdk, &["--compress=zip-6"], &zipped) || jlink(&jdk, &["--compress=2"], &zipped) {
-            let count = compare_with_system(&jdk, &zipped.join("lib").join("modules"));
-            assert!(count > 0, "JDK {}: no compressed resource", jdk.feature);
-            zip = true;
-        }
-        let shared = dir.path().join("shared");
-        if jdk.feature < 21 && jlink(&jdk, &["--compress=1"], &shared) {
-            let count = compare_with_system(&jdk, &shared.join("lib").join("modules"));
-            assert!(count > 0, "JDK {}: no shared resource", jdk.feature);
-            sharing = true;
-        }
-    }
+    let jdks = modular_jdks();
+    let results: Vec<(bool, bool)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = jdks
+            .iter()
+            .map(|jdk| {
+                scope.spawn(move || {
+                    let mut zip = false;
+                    let mut sharing = false;
+                    if let Some(zipped) =
+                        jlink(jdk, &["--compress=zip-6"]).or_else(|| jlink(jdk, &["--compress=2"]))
+                    {
+                        let count = compare_with_system(jdk, &zipped.join("lib").join("modules"));
+                        assert!(count > 0, "JDK {}: no compressed resource", jdk.feature);
+                        zip = true;
+                    }
+                    if jdk.feature < 21
+                        && let Some(shared) = jlink(jdk, &["--compress=1"])
+                    {
+                        let count = compare_with_system(jdk, &shared.join("lib").join("modules"));
+                        assert!(count > 0, "JDK {}: no shared resource", jdk.feature);
+                        sharing = true;
+                    }
+                    (zip, sharing)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let zip = results.iter().any(|r| r.0);
+    let sharing = results.iter().any(|r| r.1);
     if !modular_jdks().is_empty() {
         assert!(zip, "no JDK could build a zip-compressed image");
     }

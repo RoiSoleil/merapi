@@ -42,6 +42,9 @@ fn fixtures_match_javac() {
                 .unwrap_or(4)
                 .div_ceil(2)
         });
+    let cache = std::env::var_os("MERAPI_ORACLE_NO_CACHE")
+        .is_none()
+        .then(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("oracle-cache"));
     let next = AtomicUsize::new(0);
     let results = Mutex::new(vec![None; fixtures.len()]);
     std::thread::scope(|scope| {
@@ -56,8 +59,15 @@ fn fixtures_match_javac() {
                         None
                     } else {
                         let dir = work.path().join(index.to_string());
-                        let comparison =
-                            oracle::compare(&jdk, &javac, &merapi, fixture, &dir).unwrap();
+                        let comparison = oracle::compare_cached(
+                            &jdk,
+                            &javac,
+                            &merapi,
+                            fixture,
+                            &dir,
+                            cache.as_deref(),
+                        )
+                        .unwrap();
                         Some((comparison.passed(), comparison.mismatches))
                     };
                     results.lock().unwrap()[index] = Some(outcome);

@@ -292,9 +292,22 @@ pub fn compile_corpus() -> Option<Corpus> {
         &base,
         Some("corpus.Main"),
     ));
-    for (name, javac, args, sources, main) in variants {
-        let out = dir.path().join(&name);
-        if compile(&javac, &out, &args, sources) {
+    let compiled: Vec<(PathBuf, Option<&'static str>, bool, String)> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = variants
+                .into_iter()
+                .map(|(name, javac, args, sources, main)| {
+                    let out = dir.path().join(&name);
+                    scope.spawn(move || {
+                        let ok = compile(&javac, &out, &args, sources);
+                        (out, main, ok, name)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+    for (out, main, ok, name) in compiled {
+        if ok {
             outputs.push((out, main.map(String::from)));
         } else {
             eprintln!("variant {name} did not compile");

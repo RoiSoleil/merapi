@@ -18,6 +18,14 @@ impl Rng {
     }
 }
 
+fn scaled(full: usize) -> usize {
+    if std::env::var_os("CI").is_some() || std::env::var_os("MERAPI_FULL_FUZZ").is_some() {
+        full
+    } else {
+        full / 5
+    }
+}
+
 fn exercise(bytes: &[u8]) {
     let _ = common::walk(bytes);
     if let Ok(cf) = ClassFile::parse(bytes) {
@@ -52,7 +60,7 @@ fn seeds() -> Vec<Vec<u8>> {
 #[test]
 fn random_bytes_never_panic() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    for i in 0..20_000 {
+    for i in 0..scaled(20_000) {
         let len = rng.below(600);
         let mut data: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
         if i % 2 == 0 && data.len() >= 10 {
@@ -68,7 +76,7 @@ fn random_bytes_never_panic() {
 fn mutated_class_files_never_panic() {
     let seeds = seeds();
     let mut rng = Rng(0xD1B5_4A32_D192_ED03);
-    for _ in 0..30_000 {
+    for _ in 0..scaled(30_000) {
         let seed = &seeds[rng.below(seeds.len())];
         let mut data = seed.clone();
         match rng.below(4) {
@@ -101,7 +109,7 @@ fn mutated_class_files_never_panic() {
 fn random_text_never_panics_in_signature_parsers() {
     let alphabet = b"LTI[;<>:+-*.()V^/JZaB";
     let mut rng = Rng(42);
-    for _ in 0..100_000 {
+    for _ in 0..scaled(100_000) {
         let len = rng.below(24);
         let s: String = (0..len)
             .map(|_| alphabet[rng.below(alphabet.len())] as char)

@@ -50,7 +50,7 @@ pub struct CompileOutcome {
     pub elapsed: Duration,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RunOutcome {
     pub code: Option<i32>,
     pub stdout: String,
@@ -120,13 +120,17 @@ pub fn class_shapes(jdk: &Jdk, classes: &Path) -> std::io::Result<BTreeMap<Strin
     files.sort();
     let mut shapes = BTreeMap::new();
     for file in files {
-        let output = Command::new(jdk.javap())
-            .arg("-p")
-            .arg("-s")
-            .arg("-constants")
-            .arg(classes.join(&file))
-            .output()?;
-        let text = String::from_utf8_lossy(&output.stdout);
+        let output = crate::toolserver::run(
+            jdk,
+            "javap",
+            &[
+                "-p".to_string(),
+                "-s".to_string(),
+                "-constants".to_string(),
+                classes.join(&file).to_string_lossy().into_owned(),
+            ],
+        )?;
+        let text = output.stdout;
         let shape: String = text
             .lines()
             .filter(|line| !line.starts_with("Compiled from"))
@@ -213,12 +217,13 @@ pub fn class_annotations(jdk: &Jdk, classes: &Path) -> std::io::Result<BTreeMap<
     if files.is_empty() {
         return Ok(out);
     }
-    let output = Command::new(jdk.javap())
-        .arg("-v")
-        .arg("-p")
-        .args(files.iter().map(|f| classes.join(f)))
-        .output()?;
-    let text = String::from_utf8_lossy(&output.stdout);
+    let mut args = vec!["-v".to_string(), "-p".to_string()];
+    args.extend(
+        files
+            .iter()
+            .map(|f| classes.join(f).to_string_lossy().into_owned()),
+    );
+    let text = crate::toolserver::run(jdk, "javap", &args)?.stdout;
     let mut sections: Vec<String> = Vec::new();
     for line in text.lines() {
         if line.starts_with("Classfile ") {
@@ -301,6 +306,87 @@ impl Comparison {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OracleResult {
+    success: bool,
+    stderr: String,
+    shapes: BTreeMap<String, String>,
+    annotations: BTreeMap<String, String>,
+    run: Option<RunOutcome>,
+}
+
+const CACHE_FORMAT: u32 = 1;
+
+fn hash_tree(dir: &Path, base: &Path, hasher: &mut impl std::hash::Hasher) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            hash_tree(&path, base, hasher);
+        } else if let Ok(bytes) = std::fs::read(&path) {
+            std::hash::Hash::hash(&path.strip_prefix(base).unwrap_or(&path), hasher);
+            std::hash::Hash::hash(&bytes, hasher);
+        }
+    }
+}
+
+fn cache_key(oracle_jdk: &Jdk, oracle: &Compiler, fixture: &Fixture) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&CACHE_FORMAT, &mut hasher);
+    std::hash::Hash::hash(&oracle_jdk.home, &mut hasher);
+    std::hash::Hash::hash(&oracle_jdk.version, &mut hasher);
+    std::hash::Hash::hash(&oracle.name(), &mut hasher);
+    std::hash::Hash::hash(&fixture.dir, &mut hasher);
+    hash_tree(&fixture.dir, &fixture.dir, &mut hasher);
+    format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
+fn oracle_result(
+    oracle_jdk: &Jdk,
+    oracle: &Compiler,
+    fixture: &Fixture,
+    work: &Path,
+    cache: Option<&Path>,
+) -> std::io::Result<(OracleResult, Duration)> {
+    let cached =
+        cache.map(|dir| dir.join(format!("{}.json", cache_key(oracle_jdk, oracle, fixture))));
+    if let Some(path) = &cached
+        && let Ok(text) = std::fs::read_to_string(path)
+        && let Ok(result) = serde_json::from_str::<OracleResult>(&text)
+    {
+        return Ok((result, Duration::ZERO));
+    }
+    let out = work.join("oracle");
+    let compiled = compile(oracle, fixture, &out)?;
+    let mut result = OracleResult {
+        success: compiled.success,
+        stderr: compiled.stderr,
+        shapes: BTreeMap::new(),
+        annotations: BTreeMap::new(),
+        run: None,
+    };
+    if result.success {
+        result.shapes = class_shapes(oracle_jdk, &out)?;
+        result.annotations = class_annotations(oracle_jdk, &out)?;
+        result.run = run(oracle_jdk, &out, fixture)?;
+    }
+    if let Some(path) = &cached {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::write(
+            &temp,
+            serde_json::to_string(&result).map_err(std::io::Error::other)?,
+        )?;
+        std::fs::rename(&temp, path)?;
+    }
+    Ok((result, compiled.elapsed))
+}
+
 pub fn compare(
     oracle_jdk: &Jdk,
     oracle: &Compiler,
@@ -308,12 +394,22 @@ pub fn compare(
     fixture: &Fixture,
     work: &Path,
 ) -> std::io::Result<Comparison> {
-    let oracle_out = work.join("oracle");
+    compare_cached(oracle_jdk, oracle, candidate, fixture, work, None)
+}
+
+pub fn compare_cached(
+    oracle_jdk: &Jdk,
+    oracle: &Compiler,
+    candidate: &Compiler,
+    fixture: &Fixture,
+    work: &Path,
+    cache: Option<&Path>,
+) -> std::io::Result<Comparison> {
     let candidate_out = work.join("candidate");
-    let expected = compile(oracle, fixture, &oracle_out)?;
+    let (expected, oracle_time) = oracle_result(oracle_jdk, oracle, fixture, work, cache)?;
     let actual = compile(candidate, fixture, &candidate_out)?;
     let mut comparison = Comparison {
-        oracle_time: expected.elapsed,
+        oracle_time,
         candidate_time: actual.elapsed,
         ..Comparison::default()
     };
@@ -346,7 +442,7 @@ pub fn compare(
         }
         return Ok(comparison);
     }
-    let mut expected_shapes = class_shapes(oracle_jdk, &oracle_out)?;
+    let mut expected_shapes = expected.shapes.clone();
     let mut actual_shapes = class_shapes(oracle_jdk, &candidate_out)?;
     if oracle_jdk.feature < LAMBDA_NAMING_JDK {
         for shapes in [&mut expected_shapes, &mut actual_shapes] {
@@ -372,7 +468,7 @@ pub fn compare(
             }
         }
     }
-    let expected_annotations = class_annotations(oracle_jdk, &oracle_out)?;
+    let expected_annotations = expected.annotations.clone();
     let actual_annotations = class_annotations(oracle_jdk, &candidate_out)?;
     if expected_annotations != actual_annotations {
         for (file, expected) in &expected_annotations {
@@ -391,7 +487,7 @@ pub fn compare(
             }
         }
     }
-    let expected_run = run(oracle_jdk, &oracle_out, fixture)?;
+    let expected_run = expected.run.clone();
     let actual_run = run(oracle_jdk, &candidate_out, fixture)?;
     if expected_run != actual_run {
         comparison.mismatches.push(format!(
