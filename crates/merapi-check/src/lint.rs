@@ -185,6 +185,22 @@ pub fn suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
     out
 }
 
+pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRange, LintSet)> {
+    let root = merapi_syntax::SyntaxNode::new_root(green.clone());
+    let mut out = Vec::new();
+    for node in root.descendants() {
+        if node.kind() == merapi_syntax::SyntaxKind::MODIFIERS
+            && let Some(decl) = node.parent()
+        {
+            let set = suppressions(ast::Modifiers::cast(node).as_ref());
+            if set != 0 {
+                out.push((decl.text_range(), set));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

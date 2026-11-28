@@ -215,6 +215,7 @@ pub fn compile(
         let mut units = Vec::with_capacity(files.len());
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
+            reporter.add_tree(*file, &unit.green);
             syntax_errors |= !diagnostics.is_empty();
             reporter.emit(diagnostics);
             units.push(ParsedFile {

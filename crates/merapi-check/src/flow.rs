@@ -4,6 +4,7 @@ use merapi_span::{FileId, Span, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 
 use crate::ir::*;
+use crate::lint_messages as lm;
 use crate::messages;
 use crate::types::Types;
 
@@ -107,6 +108,14 @@ impl Alive {
     fn error(&mut self, key: merapi_diag::MessageKey, pos: TextSize) {
         self.diagnostics
             .push(Diagnostic::error(key).at(Span::new(self.file, TextRange::empty(pos))));
+    }
+
+    fn warning(&mut self, category: &'static str, key: merapi_diag::MessageKey, pos: TextSize) {
+        self.diagnostics.push(
+            Diagnostic::warning(key)
+                .lint(category)
+                .at(Span::new(self.file, TextRange::empty(pos))),
+        );
     }
 
     fn resolve(&mut self, jump: Jump, saved: Vec<Jump>) -> Liveness {
@@ -318,7 +327,7 @@ impl Alive {
             }
             StmtKind::Switch(sw) => {
                 let saved = std::mem::take(&mut self.pending);
-                for c in &sw.cases {
+                for (i, c) in sw.cases.iter().enumerate() {
                     self.alive = Liveness::Alive;
                     if let Some(g) = &c.guard {
                         let mut found = Vec::new();
@@ -329,6 +338,12 @@ impl Alive {
                     if self.alive != Liveness::Dead && c.rule {
                         self.pending.push(Jump::Break(sw.target));
                         self.alive = Liveness::Dead;
+                    }
+                    if self.alive == Liveness::Alive
+                        && !c.stmts.is_empty()
+                        && let Some(next) = sw.cases.get(i + 1)
+                    {
+                        self.warning("fallthrough", lm::POSSIBLE_FALL_THROUGH, next.pos);
                     }
                 }
                 if sw.info.needs_exhaustive && !sw.info.unconditional && !sw.info.exhaustive {
@@ -359,6 +374,7 @@ impl Alive {
                         self.alive = Liveness::Alive;
                         self.stats(&f.stmts);
                         if self.alive == Liveness::Dead {
+                            self.warning("finally", lm::FINALLY_CANNOT_COMPLETE, f.end);
                             self.facts.finally_cannot_complete.insert(t.id);
                         } else {
                             self.pending.extend(exits);

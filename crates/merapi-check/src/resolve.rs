@@ -500,6 +500,12 @@ impl Attr<'_, '_> {
                             return Resolved::Error;
                         };
                         if let Ok(FieldLookup::Found(f)) = model.find_field(class, &name) {
+                            if model
+                                .field(f)
+                                .is_some_and(|i| i.flags.contains(Flags::STATIC))
+                            {
+                                self.lint_static_select("variable", f.class, at);
+                            }
                             return Resolved::Value(self.field_expr(
                                 class,
                                 f,

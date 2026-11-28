@@ -479,6 +479,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let otherwise = i.else_branch().map(|e| {
                     Box::new(self.in_bindings(&cb.when_false, |a| a.sub_stmt(Some(e), node)))
                 });
+                if otherwise.is_none()
+                    && let Some(ast::Stmt::EmptyStmt(empty)) = i.then_branch()
+                {
+                    let at = self.span_of(empty.syntax());
+                    self.warn("empty", crate::lint_messages::EMPTY_IF, at, &[]);
+                }
                 if !cb.is_empty() {
                     let file = self.cx.file;
                     let alive_then = crate::flow::stmt_can_complete(file, &then);

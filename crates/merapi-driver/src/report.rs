@@ -186,6 +186,8 @@ pub struct Reporter<'e, 'o, 'w> {
     unchecked: Aggregator,
     compressed: bool,
     decls: Vec<(FileId, TextRange, bool)>,
+    trees: std::collections::HashMap<FileId, merapi_check::Green>,
+    suppressed: std::collections::HashMap<FileId, Vec<(TextRange, LintSet)>>,
     pending: Vec<Diagnostic>,
     pub preview: (Vec<FileId>, u32),
     pub buffer: Option<Vec<Diagnostic>>,
@@ -216,6 +218,8 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             unchecked: Aggregator::default(),
             compressed: false,
             decls: Vec::new(),
+            trees: std::collections::HashMap::new(),
+            suppressed: std::collections::HashMap::new(),
             pending: Vec::new(),
             preview: (Vec::new(), 0),
             buffer: None,
@@ -224,6 +228,32 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn set_decls(&mut self, decls: Vec<(FileId, TextRange)>) {
         self.decls = decls.into_iter().map(|(f, r)| (f, r, false)).collect();
+    }
+
+    pub fn add_tree(&mut self, file: FileId, green: &merapi_check::Green) {
+        self.trees.entry(file).or_insert_with(|| green.clone());
+    }
+
+    fn suppressed_at(&mut self, d: &Diagnostic) -> bool {
+        let (Some(category), Some(label)) = (d.lint, &d.primary) else {
+            return false;
+        };
+        let bit = lint::category_bit(category);
+        if bit == 0 || !lint::suppressible(category) {
+            return false;
+        }
+        let file = label.span.file;
+        let Some(tree) = self.trees.get(&file) else {
+            return false;
+        };
+        let ranges = self
+            .suppressed
+            .entry(file)
+            .or_insert_with(|| lint::suppression_ranges(tree));
+        let at = label.span.range.start();
+        ranges
+            .iter()
+            .any(|(range, set)| set & bit != 0 && (range.start() == at || range.contains(at)))
     }
 
     pub fn attributed(&mut self, file: FileId, range: TextRange) {
@@ -316,7 +346,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             self.pending.push(d.clone());
             return;
         }
-        if !self.passes_lint(d) {
+        if self.suppressed_at(d) || !self.passes_lint(d) {
             return;
         }
         let flags = lint::flags(d);

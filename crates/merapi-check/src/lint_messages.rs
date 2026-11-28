@@ -154,6 +154,13 @@ pub const POSSIBLE_LOSS_OF_PRECISION: MessageKey = MessageKey {
     ecj: "implicit cast from {0} to {1} in compound assignment is possibly lossy",
 };
 
+pub const BIT_SHIFT_OUT_OF_RANGE: MessageKey = MessageKey {
+    code: "W4024",
+    merapi: "shifting `{0}` by {1} bits is equivalent to shifting by {2} bit(s)",
+    javac: "shifting {0} by {1} bits is equivalent to shifting by {2} bit(s)",
+    ecj: "shifting {0} by {1} bits is equivalent to shifting by {2} bit(s)",
+};
+
 pub const SUN_PROPRIETARY: MessageKey = MessageKey {
     code: "W4023",
     merapi: "`{0}` is internal proprietary API and may be removed in a future release",

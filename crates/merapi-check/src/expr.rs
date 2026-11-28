@@ -636,6 +636,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             (cand, phase, args)
         };
         self.check_raw_call(&cand, node);
+        if cand.is_static() && matches!(site, Site::Value(_) | Site::Super) {
+            self.lint_static_select("method", cand.owner, at);
+        }
         self.check_deprecated_cand(&cand, at);
         let call_at = self.span_at(pos, node);
         self.check_call_args(&cand, phase, &args, mc.args(), call_at);
@@ -1300,6 +1303,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let args = [self.display(&v.ty), self.display(&target)];
             self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
         }
+        self.lint_redundant_cast(&v.ty, &target, &ty, node);
         match (&v.ty, &target) {
             (s, t) if s.is_reference() && t.is_reference() && components.len() > 1 => {
                 let source = s.clone();
@@ -1739,6 +1743,11 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> Expr {
         let syms = self.syms();
         let symbol = bop.symbol();
+        let rhs_constant = rhs.constant.clone();
+        let rhs_at = match ast::BinaryExpr::cast(node.clone()).and_then(|b| b.rhs()) {
+            Some(r) => self.span_of(r.syntax()),
+            None => self.span_at(rhs.pos, node),
+        };
         if bop == BinaryOp::Add && (syms.is_string(&lhs.ty) || syms.is_string(&rhs.ty)) {
             return self.concat(lhs, rhs, pos);
         }
@@ -1848,6 +1857,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         };
+        self.lint_binary(bop, operand, rhs_constant.as_ref(), rhs_at);
         let constant = match (&lhs.constant, &rhs.constant) {
             (Some(a), Some(b)) => constfold::binary(bop, operand, a, b),
             _ => None,
@@ -2194,6 +2204,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let symbol = bop.symbol();
         let ty = target.ty.clone();
         let syms = self.syms();
+        let value_ty = value.ty.clone();
+        let value_constant = value.constant.clone();
+        let value_at = self.span_of(r.syntax());
         let (operand, value) = if bop == BinaryOp::Add && syms.is_string(&ty) {
             (Operand::String, value)
         } else {
@@ -2235,6 +2248,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if self.reject_generic_lvalue(&target, node) {
             return Expr::error(pos);
+        }
+        if let Operand::Prim(p) = operand {
+            self.lint_compound(bop, p, &value_ty, value_constant.as_ref(), &ty, value_at);
         }
         Expr::new(
             ExprKind::CompoundAssign {

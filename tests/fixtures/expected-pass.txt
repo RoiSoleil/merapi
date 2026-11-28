@@ -246,6 +246,8 @@ lints/nowarn
 lints/suppress
 lints/werror-custom
 lints/werror-plain
+lints/xlint-basic
+lints/xlint-shifts
 modules/add-exports
 modules/add-exports-release
 modules/add-modules-missing

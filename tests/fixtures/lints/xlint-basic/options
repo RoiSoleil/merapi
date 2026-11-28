@@ -1,0 +1,1 @@
+-Xlint:cast,divzero,empty,static,fallthrough,finally,lossy-conversions
