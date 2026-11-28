@@ -297,6 +297,21 @@ pub fn is_generated(source: MethodSource) -> bool {
     )
 }
 
+pub fn compact_assignment_count(unit: &ClassUnit, m: &MethodUnit) -> usize {
+    let compact = unit.flags.contains(Flags::RECORD)
+        && matches!(
+            m.kind,
+            MethodKind::Constructor {
+                generated: false,
+                ..
+            }
+        )
+        && !m.params.is_empty()
+        && m.param_flags.len() == m.params.len()
+        && m.param_flags.iter().all(|&f| f == Flags::MANDATED.0 as u16);
+    if compact { m.params.len() } else { 0 }
+}
+
 pub fn param_flags_for(kind: CanonicalKind, locals: &[LocalVar], params: &[LocalId]) -> Vec<u16> {
     params
         .iter()

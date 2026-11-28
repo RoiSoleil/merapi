@@ -485,7 +485,12 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
             continue;
         };
         flow.alive = Liveness::Alive;
-        flow.stats(&body.stmts);
+        let mandated = crate::records::compact_assignment_count(unit, m).min(body.stmts.len());
+        let (user, assigns) = body.stmts.split_at(body.stmts.len() - mandated);
+        flow.stats(user);
+        if flow.alive != Liveness::Dead {
+            flow.stats(assigns);
+        }
         let returns_value =
             !matches!(m.ret, Type::Void | Type::Error) && matches!(m.kind, MethodKind::Method);
         if flow.alive == Liveness::Alive && returns_value {

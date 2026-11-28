@@ -89,6 +89,7 @@ basic/protected-constants-super-release8
 basic/raw-explicit-type-arg
 basic/record-accessor-override
 basic/record-basic
+basic/record-compact-abrupt
 basic/record-features
 basic/recursion
 basic/release17
@@ -203,6 +204,7 @@ errors/private-site-access
 errors/public-class-name
 errors/qualified-super
 errors/record-accessor-override
+errors/record-compact-abrupt
 errors/record-errors
 errors/release-invalid
 errors/release-option-conflict
