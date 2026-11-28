@@ -91,8 +91,10 @@ basic/record-features
 basic/recursion
 basic/release17
 basic/release8
+basic/release8-run
 basic/sealed-classes
 basic/sieve
+basic/source8-target8
 basic/sourcepath-from-classpath
 basic/sourcepath-implicit
 basic/sourcepath-implicit-none
@@ -201,6 +203,9 @@ errors/qualified-super
 errors/record-accessor-override
 errors/record-errors
 errors/release-invalid
+errors/release-option-conflict
+errors/release-target8-modules
+errors/release8-api
 errors/returns
 errors/sealed-errors
 errors/source-level-10
@@ -209,6 +214,8 @@ errors/source-level-20
 errors/source-level-20-attr
 errors/source-level-8
 errors/source-level-8-attr
+errors/source-removed
+errors/source-target-conflict
 errors/static-context-ctor
 errors/switch-expr-attr
 errors/switch-expr-flow

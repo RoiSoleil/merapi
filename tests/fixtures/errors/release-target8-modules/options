@@ -1,0 +1,1 @@
+--release 8 --add-modules java.sql --limit-modules java.base

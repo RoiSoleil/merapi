@@ -125,3 +125,143 @@ pub const CODEGEN_FAILED: MessageKey = MessageKey {
     javac: "error while generating class {0}: {1}",
     ecj: "Problem generating {0}: {1}",
 };
+
+pub const RELEASE_OPTION_CONFLICT: MessageKey = MessageKey {
+    code: "M0100",
+    merapi: "option `{0}` cannot be used together with `--release`",
+    javac: "option {0} cannot be used together with --release",
+    ecj: "option {0} is not supported when --release is used",
+};
+
+pub const INVALID_SOURCE: MessageKey = MessageKey {
+    code: "M0101",
+    merapi: "invalid source release `{0}`",
+    javac: "invalid source release: {0}",
+    ecj: "source level should be in '1.1'...'1.8','9'...: {0}",
+};
+
+pub const INVALID_TARGET: MessageKey = MessageKey {
+    code: "M0102",
+    merapi: "invalid target release `{0}`",
+    javac: "invalid target release: {0}",
+    ecj: "target level should be in '1.1'...'1.8','9'...: {0}",
+};
+
+pub const SOURCE_TARGET_CONFLICT: MessageKey = MessageKey {
+    code: "M0103",
+    merapi: "target release {1} is too old for source release {0} (use `--release {1}` to compile for JDK {1})",
+    javac: "specified target release {1} is too old for the specified source release {0}\n  --release {1} is recommended when compiling code to run on JDK {1}",
+    ecj: "Target level '{1}' is incompatible with source level '{0}'",
+};
+
+pub const TARGET_DEFAULT_SOURCE_CONFLICT: MessageKey = MessageKey {
+    code: "M0104",
+    merapi: "target release {1} is too old for the default source release {0} (use `--release {1}` to compile for JDK {1})",
+    javac: "specified target release {1} is too old for the default source release {0}\n  --release {1} is recommended when compiling code to run on JDK {1}",
+    ecj: "Target level '{1}' is incompatible with source level '{0}'",
+};
+
+pub const OPTION_REMOVED_SOURCE: MessageKey = MessageKey {
+    code: "M0105",
+    merapi: "source option {0} is no longer supported, use {1} or later",
+    javac: "Source option {0} is no longer supported. Use {1} or later.",
+    ecj: "Source option {0} is no longer supported. Use {1} or later.",
+};
+
+pub const OPTION_REMOVED_TARGET: MessageKey = MessageKey {
+    code: "M0106",
+    merapi: "target option {0} is no longer supported, use {1} or later",
+    javac: "Target option {0} is no longer supported. Use {1} or later.",
+    ecj: "Target option {0} is no longer supported. Use {1} or later.",
+};
+
+pub const OPTION_OBSOLETE_SOURCE: MessageKey = MessageKey {
+    code: "M0107",
+    merapi: "source value {0} is obsolete and will be removed in a future release",
+    javac: "source value {0} is obsolete and will be removed in a future release",
+    ecj: "source value {0} is obsolete and will be removed in a future release",
+};
+
+pub const OPTION_OBSOLETE_TARGET: MessageKey = MessageKey {
+    code: "M0108",
+    merapi: "target value {0} is obsolete and will be removed in a future release",
+    javac: "target value {0} is obsolete and will be removed in a future release",
+    ecj: "target value {0} is obsolete and will be removed in a future release",
+};
+
+pub const OPTION_OBSOLETE_SUPPRESSION: MessageKey = MessageKey {
+    code: "M0109",
+    merapi: "to suppress warnings about obsolete options, use `-Xlint:-options`",
+    javac: "To suppress warnings about obsolete options, use -Xlint:-options.",
+    ecj: "To suppress warnings about obsolete options, use -Xlint:-options.",
+};
+
+pub const SOURCE_NO_BOOTCLASSPATH: MessageKey = MessageKey {
+    code: "M0110",
+    merapi: "bootstrap class path is not set in conjunction with -source {0}: class files may not run on JDK {1}, use `--release {0}`",
+    javac: "bootstrap class path is not set in conjunction with -source {0}\n  not setting the bootstrap class path may lead to class files that cannot run on JDK {1}\n    --release {0} is recommended instead of -source {0}{2} because it sets the bootstrap class path automatically",
+    ecj: "bootstrap class path is not set in conjunction with -source {0}",
+};
+
+pub const SOURCE_NO_SYSTEM_MODULES_PATH: MessageKey = MessageKey {
+    code: "M0111",
+    merapi: "location of system modules is not set in conjunction with -source {0}: class files may not run on JDK {1}, use `--release {0}`",
+    javac: "location of system modules is not set in conjunction with -source {0}\n  not setting the location of system modules may lead to class files that cannot run on JDK {1}\n    --release {0} is recommended instead of -source {0}{2} because it sets the location of system modules automatically",
+    ecj: "location of system modules is not set in conjunction with -source {0}",
+};
+
+pub const OPTION_NOT_ALLOWED_WITH_TARGET: MessageKey = MessageKey {
+    code: "M0112",
+    merapi: "option `{0}` is not allowed with target {1}",
+    javac: "option {0} not allowed with target {1}",
+    ecj: "option {0} not allowed with target {1}",
+};
+
+pub const SOURCEPATH_MODULESOURCEPATH_CONFLICT: MessageKey = MessageKey {
+    code: "M0113",
+    merapi: "`--source-path` and `--module-source-path` cannot be used together",
+    javac: "cannot specify both --source-path and --module-source-path",
+    ecj: "cannot specify both --source-path and --module-source-path",
+};
+
+pub const NO_OUTPUT_DIR: MessageKey = MessageKey {
+    code: "M0114",
+    merapi: "an output directory (`-d`) is required with `--module-source-path`",
+    javac: "no class output directory specified",
+    ecj: "no class output directory specified",
+};
+
+pub const BAD_NAME_FOR_OPTION: MessageKey = MessageKey {
+    code: "M0115",
+    merapi: "bad name `{1}` in the value of option `{0}`",
+    javac: "bad name in value for {0} option: '{1}'",
+    ecj: "bad name in value for {0} option: '{1}'",
+};
+
+pub const ADD_EXPORTS_WITH_RELEASE: MessageKey = MessageKey {
+    code: "M0116",
+    merapi: "a package of system module `{0}` cannot be exported with `--release`",
+    javac: "exporting a package from system module {0} is not allowed with --release",
+    ecj: "exporting a package from system module {0} is not allowed with --release",
+};
+
+pub const ADD_READS_WITH_RELEASE: MessageKey = MessageKey {
+    code: "M0117",
+    merapi: "read edges cannot be added to system module `{0}` with `--release`",
+    javac: "adding read edges for system module {0} is not allowed with --release",
+    ecj: "adding read edges for system module {0} is not allowed with --release",
+};
+
+pub const MODULE_OPTION_NOT_FOUND: MessageKey = MessageKey {
+    code: "M0119",
+    merapi: "module `{0}` not found",
+    javac: "module not found: {0}",
+    ecj: "module not found: {0}",
+};
+
+pub const ADDOPENS_IGNORED: MessageKey = MessageKey {
+    code: "M0120",
+    merapi: "`--add-opens` has no effect at compile time",
+    javac: "--add-opens has no effect at compile time",
+    ecj: "--add-opens has no effect at compile time",
+};

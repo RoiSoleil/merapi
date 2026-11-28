@@ -2,6 +2,7 @@ pub mod argfile;
 pub mod encoding;
 pub mod options;
 mod pipeline;
+mod release;
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;

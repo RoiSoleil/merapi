@@ -110,6 +110,23 @@ pub struct Options {
     pub should_stop: ShouldStop,
     pub pkginfo: PkgInfo,
     pub implicit: Option<Implicit>,
+    pub modules: ModuleOptions,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ModuleOptions {
+    pub module_path: Option<Vec<PathBuf>>,
+    pub module_source_path: Vec<String>,
+    pub upgrade_module_path: Option<Vec<PathBuf>>,
+    pub system: Option<String>,
+    pub add_modules: Vec<String>,
+    pub limit_modules: Vec<String>,
+    pub add_exports: Vec<String>,
+    pub add_opens: Vec<String>,
+    pub add_reads: Vec<String>,
+    pub patch_module: Vec<String>,
+    pub module: Option<String>,
+    pub boot_class_path: Vec<&'static str>,
 }
 
 const JAVAC_VALUE_OPTIONS: &[&str] = &[
@@ -131,6 +148,7 @@ const JAVAC_VALUE_OPTIONS: &[&str] = &[
     "--add-exports",
     "--add-reads",
     "--patch-module",
+    "--add-opens",
     "-m",
     "--module",
     "--release",
@@ -187,6 +205,9 @@ const JAVAC_FLAG_PREFIXES: &[&str] = &[
     "-A",
     "-J",
     "-XD",
+    "-Xbootclasspath:",
+    "-Xbootclasspath/a:",
+    "-Xbootclasspath/p:",
 ];
 
 const ECJ_VALUE_OPTIONS: &[&str] = &["-properties", "-log", "-repeat", "-maxProblems"];
@@ -364,6 +385,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         should_stop: ShouldStop::default(),
         pkginfo: PkgInfo::Legacy,
         implicit: None,
+        modules: ModuleOptions::default(),
     };
     let mut stop = StopPolicy::default();
     let mut args = args.into_iter();
@@ -436,6 +458,27 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                     }
                     options.module_version = Some(value);
                 }
+                "-p" | "--module-path" => {
+                    options.modules.module_path = Some(std::env::split_paths(&value).collect());
+                }
+                "--upgrade-module-path" => {
+                    options.modules.upgrade_module_path =
+                        Some(std::env::split_paths(&value).collect());
+                }
+                "--module-source-path" => options.modules.module_source_path.push(value),
+                "--system" => options.modules.system = Some(value),
+                "--add-modules" => options.modules.add_modules.push(value),
+                "--limit-modules" => options.modules.limit_modules.push(value),
+                "--add-exports" => options.modules.add_exports.push(value),
+                "--add-opens" => options.modules.add_opens.push(value),
+                "--add-reads" => options.modules.add_reads.push(value),
+                "--patch-module" => options.modules.patch_module.push(value),
+                "-m" | "--module" => options.modules.module = Some(value),
+                "-bootclasspath" | "--boot-class-path" => {
+                    options.modules.boot_class_path.push("--boot-class-path");
+                }
+                "-extdirs" => options.modules.boot_class_path.push("-extdirs"),
+                "-endorseddirs" => options.modules.boot_class_path.push("-endorseddirs"),
                 "--should-stop" => {
                     for item in value.split(';') {
                         if !stop.record(item) {
@@ -476,6 +519,15 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 });
             } else if let Some(item) = arg.strip_prefix("-XDshould-stop.") {
                 stop.record(item);
+            } else if arg.starts_with("-Xbootclasspath") {
+                let name = if arg.starts_with("-Xbootclasspath/a:") {
+                    "-Xbootclasspath/a:"
+                } else if arg.starts_with("-Xbootclasspath/p:") {
+                    "-Xbootclasspath/p:"
+                } else {
+                    "-Xbootclasspath:"
+                };
+                options.modules.boot_class_path.push(name);
             }
             options.flags.push(arg);
             continue;
@@ -525,10 +577,8 @@ mod tests {
         .unwrap();
         assert_eq!(options.output_dir, Some(PathBuf::from("out")));
         assert_eq!(options.release.as_deref(), Some("21"));
-        assert_eq!(
-            options.flags,
-            args(&["-Xlint:all", "--add-modules", "ALL-SYSTEM"])
-        );
+        assert_eq!(options.flags, args(&["-Xlint:all"]));
+        assert_eq!(options.modules.add_modules, args(&["ALL-SYSTEM"]));
         assert_eq!(options.sources, vec![PathBuf::from("A.java")]);
     }
 

@@ -73,36 +73,6 @@ fn merge_by_position(syntax: Vec<Diagnostic>, features: Vec<Diagnostic>) -> Vec<
     out
 }
 
-fn source_level(options: &Options, java_home: Option<&Path>) -> u32 {
-    let jdk = java_home
-        .and_then(jdk_feature)
-        .unwrap_or(JAVA_FEATURE)
-        .min(JAVA_FEATURE);
-    options
-        .release
-        .as_deref()
-        .and_then(parse_release)
-        .or_else(|| options.source.as_deref().and_then(parse_release))
-        .unwrap_or(jdk)
-}
-
-fn parse_release(value: &str) -> Option<u32> {
-    let v = value.strip_prefix("1.").unwrap_or(value);
-    v.parse().ok()
-}
-
-fn release_supported(value: &str, home: &Path) -> bool {
-    let canonical = value.bytes().all(|b| b.is_ascii_digit()) && !value.starts_with('0');
-    let Some(release) = value.parse::<u32>().ok().filter(|_| canonical) else {
-        return false;
-    };
-    let jdk = jdk_feature(home).unwrap_or(JAVA_FEATURE).min(JAVA_FEATURE);
-    release == jdk
-        || Platform::supported_releases(home)
-            .map(|r| r.contains(&release))
-            .unwrap_or(false)
-}
-
 struct DebugInfo {
     lines: bool,
     vars: bool,
@@ -149,7 +119,7 @@ fn debug_info(options: &Options) -> DebugInfo {
 
 fn lint_options(options: &Options) -> u8 {
     use merapi_check::lint::category_bit;
-    let mut enabled = category_bit("removal");
+    let mut enabled = category_bit("removal") | category_bit("options");
     for flag in &options.flags {
         if flag == "-Xlint" {
             enabled = category_bit("all");
@@ -384,15 +354,21 @@ pub fn compile(
         preview: (Vec::new(), 0),
     };
     let java_home = find_java_home();
-    if let (Some(value), Some(home)) = (options.release.as_deref(), java_home.as_deref())
-        && !release_supported(value, home)
-    {
-        reporter.emit(&[Diagnostic::error(messages::RELEASE_NOT_SUPPORTED)
-            .arg(value)
-            .arg(home.display().to_string())]);
-        let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
-        return ExitCode::CommandLine;
-    }
+    let jdk = java_home
+        .as_deref()
+        .and_then(jdk_feature)
+        .unwrap_or(JAVA_FEATURE)
+        .min(JAVA_FEATURE);
+    let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref());
+    reporter.emit(&validation);
+    let levels = match outcome {
+        crate::release::Outcome::Ok(levels) => levels,
+        crate::release::Outcome::Usage => {
+            let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
+            return ExitCode::CommandLine;
+        }
+        crate::release::Outcome::Fail => return ExitCode::CommandLine,
+    };
     let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
     if let Some(jobs) = options.jobs {
         pool = pool.num_threads(jobs);
@@ -411,7 +387,7 @@ pub fn compile(
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
     let mut discovery: Option<std::collections::HashSet<FileId>> = None;
-    let source_level = source_level(options, java_home.as_deref());
+    let source_level = levels.source;
     loop {
         reporter.buffer = Some(Vec::new());
         reporter.emit(&implicit_diagnostics);
@@ -468,10 +444,7 @@ pub fn compile(
             reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
             return reporter.finish();
         };
-        let jdk = jdk_feature(&java_home)
-            .unwrap_or(JAVA_FEATURE)
-            .min(JAVA_FEATURE);
-        let release = options.release.as_deref().and_then(parse_release);
+        let release = levels.release;
         let platform = match release {
             Some(r) if r != jdk => Platform::release(&java_home, r),
             _ => Platform::current(&java_home),
@@ -486,28 +459,9 @@ pub fn compile(
                 return reporter.finish();
             }
         };
-        let target = release
-            .or_else(|| options.target.as_deref().and_then(parse_release))
-            .unwrap_or(jdk);
-        let major_version = (44 + target) as u16;
+        let major_version = (44 + levels.target) as u16;
         let preview = options.flags.iter().any(|f| f == "--enable-preview");
         let source = source_level;
-        if preview && options.release.is_none() && options.source.is_none() {
-            reporter.emit(&[Diagnostic::error(
-                merapi_check::messages::PREVIEW_WITHOUT_SOURCE,
-            )]);
-            reporter.flush();
-            return ExitCode::CommandLine;
-        }
-        if preview && source != jdk {
-            reporter.emit(&[
-                Diagnostic::error(merapi_check::messages::PREVIEW_INVALID_RELEASE)
-                    .arg(source.to_string())
-                    .arg(jdk.to_string()),
-            ]);
-            reporter.flush();
-            return ExitCode::CommandLine;
-        }
         let class_path = if options.class_path.is_empty() {
             match std::env::var_os("CLASSPATH") {
                 Some(cp) => std::env::split_paths(&cp).collect(),

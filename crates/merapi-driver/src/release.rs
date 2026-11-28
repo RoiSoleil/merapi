@@ -1,0 +1,394 @@
+use std::path::Path;
+
+use merapi_diag::{Diagnostic, messages};
+use merapi_jimage::Platform;
+
+use crate::options::Options;
+
+pub const MIN_LEVEL: u32 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Levels {
+    pub source: u32,
+    pub target: u32,
+    pub release: Option<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Ok(Levels),
+    Usage,
+    Fail,
+}
+
+pub fn lookup(value: &str, max: u32, legacy_floor: u32) -> Option<u32> {
+    let level = match value.strip_prefix("1.") {
+        Some(minor) => {
+            let n: u32 = minor.parse().ok()?;
+            if minor.starts_with('0') || !(legacy_floor..=10).contains(&n) {
+                return None;
+            }
+            n
+        }
+        None => {
+            if value.starts_with('0') || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let n: u32 = value.parse().ok()?;
+            if n < 5 {
+                return None;
+            }
+            n
+        }
+    };
+    (level <= max).then_some(level)
+}
+
+fn name(level: u32) -> String {
+    if level < 5 {
+        format!("1.{level}")
+    } else {
+        level.to_string()
+    }
+}
+
+fn required_target(source: u32) -> u32 {
+    match source {
+        0..=3 => 1,
+        n => n,
+    }
+}
+
+fn release_supported(release: u32, jdk: u32, home: Option<&Path>) -> bool {
+    release == jdk
+        || home.is_some_and(|home| {
+            Platform::supported_releases(home)
+                .map(|r| r.contains(&release))
+                .unwrap_or(false)
+        })
+}
+
+fn canonical_release(value: &str) -> Option<u32> {
+    let canonical = value.bytes().all(|b| b.is_ascii_digit()) && !value.starts_with('0');
+    value.parse::<u32>().ok().filter(|_| canonical)
+}
+
+pub fn validate(options: &Options, jdk: u32, home: Option<&Path>) -> (Vec<Diagnostic>, Outcome) {
+    let mut out = Vec::new();
+    let m = &options.modules;
+    let mut release = None;
+    if let Some(value) = options.release.as_deref() {
+        let mut conflicts: Vec<&str> = m.boot_class_path.clone();
+        if options.source.is_some() {
+            conflicts.push("--source");
+        }
+        if options.target.is_some() {
+            conflicts.push("--target");
+        }
+        if m.system.is_some() {
+            conflicts.push("--system");
+        }
+        if m.upgrade_module_path.is_some() {
+            conflicts.push("--upgrade-module-path");
+        }
+        for option in &conflicts {
+            out.push(Diagnostic::error(messages::RELEASE_OPTION_CONFLICT).arg(*option));
+        }
+        match canonical_release(value).filter(|&r| release_supported(r, jdk, home)) {
+            Some(r) => release = Some(r),
+            None => {
+                let shown = home.map(|h| h.display().to_string()).unwrap_or_default();
+                out.push(
+                    Diagnostic::error(messages::RELEASE_NOT_SUPPORTED)
+                        .arg(value)
+                        .arg(shown),
+                );
+                return (out, Outcome::Usage);
+            }
+        }
+        if !conflicts.is_empty() {
+            return (out, Outcome::Usage);
+        }
+    }
+    let source_string = match release {
+        Some(r) => Some(r.to_string()),
+        None => options.source.clone(),
+    };
+    let target_string = match release {
+        Some(r) => Some(r.to_string()),
+        None => options.target.clone(),
+    };
+    let source = match source_string.as_deref() {
+        Some(value) => match lookup(value, jdk, 2) {
+            Some(level) => level,
+            None => {
+                out.push(Diagnostic::error(messages::INVALID_SOURCE).arg(value));
+                return (out, Outcome::Usage);
+            }
+        },
+        None => jdk,
+    };
+    let mut target = match target_string.as_deref() {
+        Some(value) => match lookup(value, jdk, 1) {
+            Some(level) => level,
+            None => {
+                out.push(Diagnostic::error(messages::INVALID_TARGET).arg(value));
+                return (out, Outcome::Usage);
+            }
+        },
+        None => jdk,
+    };
+    if target < required_target(source) {
+        match (&source_string, &target_string) {
+            (_, None) => target = required_target(source),
+            (None, Some(t)) => {
+                out.push(
+                    Diagnostic::error(messages::TARGET_DEFAULT_SOURCE_CONFLICT)
+                        .arg(name(source))
+                        .arg(t.clone()),
+                );
+                return (out, Outcome::Fail);
+            }
+            (Some(s), Some(t)) => {
+                out.push(
+                    Diagnostic::error(messages::SOURCE_TARGET_CONFLICT)
+                        .arg(s.clone())
+                        .arg(t.clone()),
+                );
+                return (out, Outcome::Fail);
+            }
+        }
+    }
+    if options.flags.iter().any(|f| f == "--enable-preview") {
+        if source_string.is_none() {
+            out.push(Diagnostic::error(
+                merapi_check::messages::PREVIEW_WITHOUT_SOURCE,
+            ));
+            return (out, Outcome::Fail);
+        }
+        if source != jdk {
+            out.push(
+                Diagnostic::error(merapi_check::messages::PREVIEW_INVALID_RELEASE)
+                    .arg(source_string.clone().unwrap_or_default())
+                    .arg(jdk.to_string()),
+            );
+            return (out, Outcome::Fail);
+        }
+    }
+    let mut failed = false;
+    if options.source_path.is_some() && !m.module_source_path.is_empty() {
+        out.push(Diagnostic::error(
+            messages::SOURCEPATH_MODULESOURCEPATH_CONFLICT,
+        ));
+        failed = true;
+    }
+    if source < jdk && release.is_none() {
+        let with_target = target_string
+            .as_deref()
+            .map(|t| format!(" -target {t}"))
+            .unwrap_or_default();
+        if source <= 8 {
+            if m.boot_class_path.is_empty() {
+                let runs_on = if with_target.is_empty() {
+                    name(source)
+                } else {
+                    "8".to_string()
+                };
+                out.push(
+                    Diagnostic::warning(messages::SOURCE_NO_BOOTCLASSPATH)
+                        .arg(name(source))
+                        .arg(runs_on)
+                        .arg(with_target)
+                        .lint("options"),
+                );
+            }
+        } else if m.system.is_none() {
+            out.push(
+                Diagnostic::warning(messages::SOURCE_NO_SYSTEM_MODULES_PATH)
+                    .arg(name(source))
+                    .arg(name(source))
+                    .arg(with_target)
+                    .lint("options"),
+            );
+        }
+    }
+    let mut obsolete = false;
+    if source < MIN_LEVEL {
+        out.push(
+            Diagnostic::error(messages::OPTION_REMOVED_SOURCE)
+                .arg(name(source))
+                .arg(MIN_LEVEL.to_string()),
+        );
+        failed = true;
+    } else if source == MIN_LEVEL {
+        out.push(
+            Diagnostic::warning(messages::OPTION_OBSOLETE_SOURCE)
+                .arg(name(source))
+                .lint("options"),
+        );
+        obsolete = true;
+    }
+    if target < MIN_LEVEL {
+        out.push(
+            Diagnostic::error(messages::OPTION_REMOVED_TARGET)
+                .arg(name(target))
+                .arg(MIN_LEVEL.to_string()),
+        );
+        failed = true;
+    } else if target == MIN_LEVEL {
+        out.push(
+            Diagnostic::warning(messages::OPTION_OBSOLETE_TARGET)
+                .arg(name(target))
+                .lint("options"),
+        );
+        obsolete = true;
+    }
+    let mut not_allowed: Vec<&str> = Vec::new();
+    if target > 8 {
+        not_allowed.extend(m.boot_class_path.iter().copied());
+    } else {
+        let checks: [(&str, bool); 10] = [
+            ("--module-source-path", !m.module_source_path.is_empty()),
+            ("--upgrade-module-path", m.upgrade_module_path.is_some()),
+            ("--system", m.system.is_some()),
+            ("--module-path", m.module_path.is_some()),
+            ("--add-modules", !m.add_modules.is_empty()),
+            ("--add-exports", !m.add_exports.is_empty()),
+            ("--add-opens", !m.add_opens.is_empty()),
+            ("--add-reads", !m.add_reads.is_empty()),
+            ("--limit-modules", !m.limit_modules.is_empty()),
+            ("--patch-module", !m.patch_module.is_empty()),
+        ];
+        not_allowed.extend(checks.iter().filter(|(_, set)| *set).map(|(n, _)| *n));
+    }
+    for option in not_allowed {
+        out.push(
+            Diagnostic::error(messages::OPTION_NOT_ALLOWED_WITH_TARGET)
+                .arg(option)
+                .arg(name(target)),
+        );
+        failed = true;
+    }
+    if !m.module_source_path.is_empty()
+        && options.output_dir.is_none()
+        && !options.flags.iter().any(|f| f == "-proc:only")
+    {
+        out.push(Diagnostic::error(messages::NO_OUTPUT_DIR));
+        failed = true;
+    }
+    if obsolete {
+        out.push(Diagnostic::warning(messages::OPTION_OBSOLETE_SUPPRESSION).lint("options"));
+    }
+    if !m.add_opens.is_empty() {
+        out.push(Diagnostic::warning(messages::ADDOPENS_IGNORED).lint("options"));
+    }
+    if failed {
+        return (out, Outcome::Fail);
+    }
+    (
+        out,
+        Outcome::Ok(Levels {
+            source,
+            target,
+            release,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use merapi_diag::Mode;
+
+    fn run(list: &[&str]) -> (Vec<&'static str>, Outcome) {
+        let args = list.iter().map(|s| s.to_string()).collect();
+        let options = crate::options::parse(Mode::Javac, args).unwrap();
+        let (diags, outcome) = validate(&options, 27, None);
+        (diags.iter().map(|d| d.key.code).collect(), outcome)
+    }
+
+    #[test]
+    fn lookups() {
+        assert_eq!(lookup("1.8", 27, 2), Some(8));
+        assert_eq!(lookup("8", 27, 2), Some(8));
+        assert_eq!(lookup("1.10", 27, 2), Some(10));
+        assert_eq!(lookup("1.11", 27, 2), None);
+        assert_eq!(lookup("1.1", 27, 2), None);
+        assert_eq!(lookup("1.1", 27, 1), Some(1));
+        assert_eq!(lookup("4", 27, 2), None);
+        assert_eq!(lookup("28", 27, 2), None);
+        assert_eq!(lookup("08", 27, 2), None);
+    }
+
+    #[test]
+    fn source_target_rules() {
+        assert_eq!(
+            run(&["-source", "17", "-target", "11"]).0,
+            vec![messages::SOURCE_TARGET_CONFLICT.code]
+        );
+        assert_eq!(
+            run(&["-target", "11"]).0,
+            vec![messages::TARGET_DEFAULT_SOURCE_CONFLICT.code]
+        );
+        let (codes, outcome) = run(&["-source", "7"]);
+        assert_eq!(
+            codes,
+            vec![
+                messages::SOURCE_NO_BOOTCLASSPATH.code,
+                messages::OPTION_REMOVED_SOURCE.code
+            ]
+        );
+        assert_eq!(outcome, Outcome::Fail);
+        let (codes, outcome) = run(&["-source", "11"]);
+        assert_eq!(codes, vec![messages::SOURCE_NO_SYSTEM_MODULES_PATH.code]);
+        assert_eq!(
+            outcome,
+            Outcome::Ok(Levels {
+                source: 11,
+                target: 27,
+                release: None
+            })
+        );
+        assert_eq!(run(&["-source", "30"]).1, Outcome::Usage);
+        assert_eq!(
+            run(&["-source", "8", "-target", "8", "--add-modules", "java.sql"]).0,
+            vec![
+                messages::SOURCE_NO_BOOTCLASSPATH.code,
+                messages::OPTION_OBSOLETE_SOURCE.code,
+                messages::OPTION_OBSOLETE_TARGET.code,
+                messages::OPTION_NOT_ALLOWED_WITH_TARGET.code,
+                messages::OPTION_OBSOLETE_SUPPRESSION.code,
+            ]
+        );
+        assert_eq!(
+            run(&["-source", "8", "-bootclasspath", "x"]).0,
+            vec![
+                messages::OPTION_OBSOLETE_SOURCE.code,
+                messages::OPTION_NOT_ALLOWED_WITH_TARGET.code,
+                messages::OPTION_OBSOLETE_SUPPRESSION.code,
+            ]
+        );
+    }
+
+    #[test]
+    fn release_conflicts() {
+        let (codes, outcome) = run(&["--release", "27", "-source", "11", "-target", "11"]);
+        assert_eq!(
+            codes,
+            vec![
+                messages::RELEASE_OPTION_CONFLICT.code,
+                messages::RELEASE_OPTION_CONFLICT.code
+            ]
+        );
+        assert_eq!(outcome, Outcome::Usage);
+        assert_eq!(run(&["--release", "7"]).1, Outcome::Usage);
+        assert_eq!(
+            run(&["--release", "27"]).1,
+            Outcome::Ok(Levels {
+                source: 27,
+                target: 27,
+                release: Some(27)
+            })
+        );
+    }
+}
