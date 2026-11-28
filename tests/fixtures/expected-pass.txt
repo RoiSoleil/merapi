@@ -20,6 +20,7 @@ basic/generics-basic
 basic/generics-bridges
 basic/generics-hierarchy
 basic/generics-raw
+basic/generics-review
 basic/generics-wildcards
 basic/hello
 basic/inheritance
@@ -75,6 +76,7 @@ errors/flow-per-method
 errors/flow-try-switch
 errors/generics-attr
 errors/generics-decl
+errors/generics-supertype
 errors/header-errors
 errors/implicit-super
 errors/incompatible-types

@@ -22,6 +22,7 @@ const DEPRECATED: &[u8] = b"Ljava/lang/Deprecated;";
 const PREVIEW_FEATURE: &[u8] = b"Ljdk/internal/javac/PreviewFeature;";
 const VALUE_BASED: &[u8] = b"Ljdk/internal/ValueBased;";
 const RESTRICTED: &[u8] = b"Ljdk/internal/javac/Restricted;";
+const SAFE_VARARGS: &[u8] = b"Ljava/lang/SafeVarargs;";
 
 fn text<'a>(s: JavaStr<'a>) -> std::result::Result<Cow<'a, str>, String> {
     s.to_str()
@@ -285,6 +286,7 @@ fn scan_annotations(
             PREVIEW_FEATURE => out.0 |= Flags::PREVIEW_API,
             VALUE_BASED => out.0 |= Flags::VALUE_BASED,
             RESTRICTED => out.0 |= Flags::RESTRICTED,
+            SAFE_VARARGS => out.0 |= Flags::SAFE_VARARGS,
             _ => {}
         }
     }

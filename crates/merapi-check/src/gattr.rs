@@ -157,6 +157,7 @@ impl Attr<'_, '_> {
             }
         }
         if phase == 3
+            && !cand.flags.contains(merapi_model::Flags::SAFE_VARARGS)
             && let Some(last) = cand.params.last()
             && !self.types().is_reifiable(last)
         {

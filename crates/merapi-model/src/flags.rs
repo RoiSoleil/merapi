@@ -35,6 +35,7 @@ impl Flags {
     pub const SEALED: Flags = Flags(1 << 22);
     pub const RESTRICTED: Flags = Flags(1 << 23);
     pub const DEFAULT: Flags = Flags(1 << 24);
+    pub const SAFE_VARARGS: Flags = Flags(1 << 25);
 
     pub const ACCESS_MASK: u32 = 0xFFFF;
 

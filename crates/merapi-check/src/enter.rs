@@ -772,6 +772,9 @@ impl Sources {
                                d: &mut Vec<Diagnostic>|
              -> bool {
                 let Some(id) = ty.class_id() else {
+                    if let Type::TypeVar(_) = ty {
+                        d.push(scope.type_found_req(ty, "class", node));
+                    }
                     return false;
                 };
                 let (is_iface, is_final) = self.source_flags(model, id);
@@ -1016,6 +1019,7 @@ impl Sources {
                         let raw_mflags = modifier_flags(m.modifiers().as_ref());
                         let mut mscope = scope.clone();
                         mscope.static_ctx = raw_mflags.contains(Flags::STATIC);
+                        let tv_mark = type_vars.len();
                         let mtype_params = match m.type_parameters() {
                             Some(tps) => self.declare_type_params(
                                 &mut mscope,
@@ -1075,6 +1079,9 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
+                        if has_annotation(m.modifiers().as_ref(), "SafeVarargs") {
+                            mflags |= Flags::SAFE_VARARGS.0;
+                        }
                         let throws = self.throws(
                             scope,
                             &types,
@@ -1095,11 +1102,18 @@ impl Sources {
                         };
                         let descriptor =
                             merapi_model::types::method_descriptor(&params, &ret, &lcx);
-                        if self.duplicate_method(&lcx, &methods, name, &params) {
+                        if let Some(dup) = self.duplicate_method(&lcx, &methods, name, &params) {
                             diagnostics.push(
                                 Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
                                     .arg("method")
-                                    .arg(format!("{}({})", name, types.display_list(&params)))
+                                    .arg(local_sig(
+                                        &types,
+                                        &type_vars,
+                                        id,
+                                        &methods[dup].type_params,
+                                        name.as_str(),
+                                        &methods[dup].params,
+                                    ))
                                     .arg(if class.is_interface {
                                         "interface"
                                     } else {
@@ -1108,6 +1122,7 @@ impl Sources {
                                     .arg(class.simple_name.as_str())
                                     .at(token_span(file.file, &name_tok)),
                             );
+                            type_vars.truncate(tv_mark);
                             continue;
                         }
                         let signature_throws = throws.iter().any(has_type_var);
@@ -1139,6 +1154,7 @@ impl Sources {
                             continue;
                         }
                         let mut cscope = scope.clone();
+                        let tv_mark = type_vars.len();
                         let ctype_params = match c.type_parameters() {
                             Some(tps) => self.declare_type_params(
                                 &mut cscope,
@@ -1170,6 +1186,9 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
+                        if has_annotation(c.modifiers().as_ref(), "SafeVarargs") {
+                            mflags |= Flags::SAFE_VARARGS.0;
+                        }
                         let throws = self.throws(
                             scope,
                             &types,
@@ -1188,14 +1207,17 @@ impl Sources {
                             class: id,
                             vars: &type_vars,
                         };
-                        if self.duplicate_method(&lcx, &methods, name, &params) {
+                        if let Some(dup) = self.duplicate_method(&lcx, &methods, name, &params) {
                             diagnostics.push(
                                 Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
                                     .arg("constructor")
-                                    .arg(format!(
-                                        "{}({})",
-                                        class.simple_name,
-                                        types.display_list(&params)
+                                    .arg(local_sig(
+                                        &types,
+                                        &type_vars,
+                                        id,
+                                        &methods[dup].type_params,
+                                        class.simple_name.as_str(),
+                                        &methods[dup].params,
                                     ))
                                     .arg(if class.is_interface {
                                         "interface"
@@ -1205,6 +1227,7 @@ impl Sources {
                                     .arg(class.simple_name.as_str())
                                     .at(token_span(file.file, &name_tok)),
                             );
+                            type_vars.truncate(tv_mark);
                             continue;
                         }
                         let descriptor =
@@ -1295,8 +1318,8 @@ impl Sources {
         methods: &[MethodInfo],
         name: Symbol,
         params: &[Type],
-    ) -> bool {
-        methods.iter().any(|m| {
+    ) -> Option<usize> {
+        methods.iter().position(|m| {
             m.name == name
                 && m.params.len() == params.len()
                 && m.params
@@ -1600,6 +1623,52 @@ impl TypeContext for LocalCx<'_> {
     }
 }
 
+fn local_display(types: &Types<'_>, vars: &[TypeVarInfo], class: ClassId, t: &Type) -> String {
+    match t {
+        Type::TypeVar(v) if v.class == class => vars
+            .get(v.index as usize)
+            .map(|i| i.name.to_string())
+            .unwrap_or_default(),
+        Type::Array(c) => format!("{}[]", local_display(types, vars, class, c)),
+        other => types.display(other),
+    }
+}
+
+fn local_sig(
+    types: &Types<'_>,
+    vars: &[TypeVarInfo],
+    class: ClassId,
+    tparams: &[TypeVarId],
+    name: &str,
+    params: &[Type],
+) -> String {
+    let shown: Vec<String> = params
+        .iter()
+        .map(|p| local_display(types, vars, class, p))
+        .collect();
+    let prefix = if tparams.is_empty() {
+        String::new()
+    } else {
+        let names: Vec<String> = tparams
+            .iter()
+            .map(|v| local_display(types, vars, class, &Type::TypeVar(*v)))
+            .collect();
+        format!("<{}>", names.join(","))
+    };
+    format!("{prefix}{name}({})", shown.join(","))
+}
+
+pub fn has_annotation(mods: Option<&ast::Modifiers>, simple: &str) -> bool {
+    mods.is_some_and(|m| {
+        m.annotations().any(|a| {
+            a.name().is_some_and(|n| {
+                let t = n.text();
+                t == simple || t.strip_prefix("java.lang.") == Some(simple)
+            })
+        })
+    })
+}
+
 pub fn needs_signature(ty: &Type) -> bool {
     match ty {
         Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(needs_signature),
@@ -1746,8 +1815,15 @@ impl TypeScope<'_> {
 
     pub fn type_found_req(&self, found: &Type, required: &str, node: &SyntaxNode) -> Diagnostic {
         let types = Types::new(self.model, &self.sources.syms);
+        let shown = match found {
+            Type::TypeVar(v) => match self.vars.iter().find(|(_, id, _)| id == v) {
+                Some((name, _, _)) => format!("type parameter {name}"),
+                None => format!("type parameter {}", types.display(found)),
+            },
+            other => types.display(other),
+        };
         Diagnostic::error(messages::TYPE_FOUND_REQ)
-            .arg(types.display(found))
+            .arg(shown)
             .arg(required)
             .at(node_span(self.file_id(), crate::attr::start(node), node))
     }

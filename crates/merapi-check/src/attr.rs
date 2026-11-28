@@ -769,7 +769,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         body: Box<Stmt>,
         pos: TextSize,
     ) -> StmtKind {
-        let erased = self.types().erasure(&iterable.ty);
+        let iterable_class = self.model().find("java/lang/Iterable");
+        let mut iterable = iterable;
+        let mut erased = self.types().erasure(&iterable.ty);
+        if let Some(it) = iterable_class
+            && erased
+                .class_id()
+                .is_none_or(|c| !self.types().is_subclass(c, it))
+        {
+            erased = Type::class(it);
+            let ipos = iterable.pos;
+            iterable = Expr::new(
+                ExprKind::CheckCast(Box::new(iterable)),
+                erased.clone(),
+                ipos,
+            );
+        }
         let Some(site) = erased.class_id() else {
             return StmtKind::Empty;
         };
@@ -844,6 +859,13 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn local_var_decl(&mut self, decl: &ast::LocalVarDecl, out: &mut Vec<Stmt>) {
+        let saved = self.suppress;
+        self.suppress |= crate::lint::suppressions(decl.modifiers().as_ref());
+        self.local_var_decl_inner(decl, out);
+        self.suppress = saved;
+    }
+
+    fn local_var_decl_inner(&mut self, decl: &ast::LocalVarDecl, out: &mut Vec<Stmt>) {
         let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
         let ty_node = decl.ty();
         let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if is_var(c));
