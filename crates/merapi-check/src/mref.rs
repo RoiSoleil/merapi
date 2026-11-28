@@ -38,6 +38,7 @@ pub(crate) enum Kind {
     Super,
     Ctor,
     ArrayCtor,
+    ArrayClone,
 }
 
 #[derive(Clone)]
@@ -269,6 +270,26 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(name) = Self::mref_name(m) else {
             return self.ctor_lookup(&site, args, targs);
         };
+        if name == "clone"
+            && let Type::Array(_) = site
+        {
+            let ok = if static_sel {
+                let mut w = Warner::new();
+                args.len() == 1 && mt.is_subtype_unchecked(&args[0], &site, &mut w)
+            } else {
+                args.is_empty()
+            };
+            if ok {
+                return Ok(Lookup {
+                    method: None,
+                    kind: Kind::ArrayClone,
+                    phase: Phase::Basic,
+                    site,
+                    args: args.to_vec(),
+                    diamond: false,
+                });
+            }
+        }
         let superref = matches!(q, Qual::Super(_));
         let bound = self.search(&site, &name, args, targs, static_sel, false, superref);
         let mut unbound = None;
@@ -652,7 +673,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn mref_result_type(&self, l: &Lookup, inst: &MethodType) -> Type {
         match l.kind {
-            Kind::ArrayCtor => l.site.clone(),
+            Kind::ArrayCtor | Kind::ArrayClone => l.site.clone(),
             Kind::Ctor if !l.diamond => l.site.clone(),
             _ => inst.ret.clone(),
         }
@@ -734,6 +755,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 lookup.site.clone(),
                 Vec::new(),
             ),
+            Kind::ArrayClone => MethodType::new(Vec::new(), lookup.site.clone(), Vec::new()),
             _ => match self.mref_instantiate(&lookup, targs.as_deref(), target) {
                 Some(Instantiation::Done(i)) => i.method_type.clone(),
                 Some(Instantiation::Partial(p)) => {
@@ -846,7 +868,10 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn needs_conversion(&self, lookup: &Lookup, desc: &MethodType) -> bool {
-        if matches!(lookup.kind, Kind::Super | Kind::ArrayCtor) {
+        if matches!(
+            lookup.kind,
+            Kind::Super | Kind::ArrayCtor | Kind::ArrayClone
+        ) {
             return true;
         }
         let model = self.model();
@@ -971,7 +996,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> Expr {
         let desc = &info.desc;
         let mut prefix = None;
-        if let (Kind::Bound, Qual::Expr(e)) = (&lookup.kind, &q) {
+        if let (Kind::Bound | Kind::ArrayClone, Qual::Expr(e)) = (&lookup.kind, &q) {
             let rec = self.synthetic_local("rec$", e.ty.clone(), pos);
             let ty = e.ty.clone();
             let checked = if matches!(e.kind, ExprKind::This | ExprKind::New { .. }) {
@@ -991,7 +1016,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut params = Vec::new();
         let mut desc_params = desc.params.iter();
         let mut receiver = None;
-        if lookup.kind == Kind::Unbound
+        if (lookup.kind == Kind::Unbound
+            || (lookup.kind == Kind::ArrayClone && matches!(q, Qual::Type(_))))
             && let Some(p) = desc_params.next()
         {
             let id = self.declare_local(
@@ -1110,6 +1136,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 lookup.site.clone(),
                 pos,
             );
+        }
+        if lookup.kind == Kind::ArrayClone {
+            let Some(r) = receiver else {
+                return Expr::error(pos);
+            };
+            let site = lookup.site.clone();
+            let p = r.pos;
+            let r = if self.types().is_subtype(&r.ty, &site) {
+                r
+            } else {
+                Expr::new(ExprKind::CheckCast(Box::new(r)), site, p)
+            };
+            return self.array_clone(r, pos);
         }
         let model = self.model();
         let method = lookup.method.expect("method");
@@ -1246,6 +1285,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return single_exact(&cands, mt);
         }
         let name = Self::mref_name(m)?;
+        if name == "clone" && matches!(site, Type::Array(_)) {
+            return None;
+        }
         let class = self.site_class(&site)?;
         if matches!(q, Qual::Type(_)) && mt.is_raw(&site) && !matches!(site, Type::Array(_)) {
             return None;
@@ -1510,7 +1552,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             .map_err(|e| self.fail(e.fragment))?;
         let void = matches!(desc.ret, Type::Void);
         let inst = match lookup.kind {
-            Kind::ArrayCtor => None,
+            Kind::ArrayCtor | Kind::ArrayClone => None,
             _ => {
                 let target = if void { Target::None } else { Target::AnyPoly };
                 match env.mref_instantiate(&lookup, self.targs.as_deref(), target) {

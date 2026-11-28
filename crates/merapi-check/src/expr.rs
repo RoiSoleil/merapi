@@ -247,6 +247,33 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn array_clone(&mut self, array: Expr, pos: TextSize) -> Expr {
+        let ty = array.ty.clone();
+        let erased = self.types().erasure(&ty);
+        let desc = erased.descriptor(self.model());
+        let owner = self
+            .model()
+            .enter_class(merapi_model::ModuleId::UNNAMED, &desc);
+        let call = Expr::new(
+            ExprKind::Invoke {
+                kind: InvokeKind::Virtual,
+                receiver: Some(Box::new(array)),
+                method: MemberRef {
+                    owner,
+                    name: merapi_span::Symbol::intern("clone"),
+                    descriptor: merapi_span::Symbol::intern("()Ljava/lang/Object;"),
+                    owner_is_interface: false,
+                },
+                args: Vec::new(),
+                thrown: Box::new([]),
+                param_types: Box::new([]),
+            },
+            self.syms().object_type(),
+            pos,
+        );
+        Expr::new(ExprKind::CheckCast(Box::new(call)), ty, pos)
+    }
+
     pub fn call(&mut self, mc: &ast::MethodCall) -> Expr {
         let node = mc.syntax();
         let pos = pref(node);
@@ -410,9 +437,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     }
                     Type::Array(_) => {
-                        if name == "clone" {
-                            self.unsupported(node, "array clone");
-                            return Expr::error(pos);
+                        if name == "clone" && mc.args().is_none_or(|a| a.args().next().is_none()) {
+                            return self.array_clone(v, pos);
                         }
                         (self.syms().object, v.ty.clone(), Site::Value(v))
                     }

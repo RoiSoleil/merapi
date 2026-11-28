@@ -1,5 +1,6 @@
 basic/arith-int
 basic/arith-wide
+basic/array-clone
 basic/arrays
 basic/assert-classlit
 basic/boxing
