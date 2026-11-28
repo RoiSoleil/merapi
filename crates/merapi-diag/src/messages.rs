@@ -350,6 +350,20 @@ pub const PLUGIN_NOT_FOUND: MessageKey = MessageKey {
     ecj: "plug-in not found: {0}",
 };
 
+pub const ERROR_WRITING_FILE: MessageKey = MessageKey {
+    code: "M0404",
+    merapi: "cannot write `{0}`: {1}",
+    javac: "error writing {0}; {1}",
+    ecj: "error writing {0}; {1}",
+};
+
+pub const NATIVE_HEADER_COLLISION: MessageKey = MessageKey {
+    code: "M0405",
+    merapi: "cannot write the native header of `{0}`: header file collision between {1} and {2} (both generate {3})",
+    javac: "error while writing {0}: native header file collision between {1} and {2} (both generate {3})",
+    ecj: "error while writing {0}: native header file collision between {1} and {2} (both generate {3})",
+};
+
 pub const WARNINGS_AND_WERROR: MessageKey = MessageKey {
     code: "M0401",
     merapi: "warnings found and `-Werror` specified",

@@ -104,3 +104,53 @@ fn native_headers_match_javac() {
     assert_eq!(expected.len(), 3, "{:?}", expected.keys());
     assert_eq!(expected, headers(&actual));
 }
+
+#[test]
+fn native_header_collision_is_an_error() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = work.path().join("p/H.java");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(
+        &source,
+        "package p;\nclass A { static class B { native void y(); } }\nclass A_B { native void z(); }\n",
+    )
+    .unwrap();
+    let run = |command: &mut Command, out: &str| {
+        command
+            .current_dir(work.path())
+            .arg("-d")
+            .arg(work.path().join(out).join("classes"))
+            .arg("-h")
+            .arg(work.path().join(out).join("h"))
+            .arg("p/H.java")
+            .output()
+            .unwrap()
+    };
+    let expected = run(&mut Command::new(jdk.javac()), "javac");
+    let actual = run(
+        Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .arg("--mode=javac")
+            .env("JAVA_HOME", &jdk.home),
+        "merapi",
+    );
+    assert_eq!(expected.status.code(), actual.status.code());
+    assert_eq!(
+        String::from_utf8_lossy(&expected.stderr),
+        String::from_utf8_lossy(&actual.stderr)
+    );
+    let classes = |out: &str| {
+        let mut names: Vec<String> = std::fs::read_dir(work.path().join(out).join("classes/p"))
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    assert_eq!(classes("javac"), classes("merapi"));
+}

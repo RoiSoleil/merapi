@@ -567,10 +567,13 @@ pub fn compile(
         nests
             .par_iter_mut()
             .for_each(|units| merapi_check::private_access(&model, units, major_version < 55));
-        let todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
+        let mut todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
         if let Some(dir) = header_dir(options) {
             let native = model.find("java/lang/annotation/Native");
             let all: Vec<&merapi_check::ir::ClassUnit> = todo.iter().collect();
+            let mut written_names: std::collections::HashMap<PathBuf, String> =
+                std::collections::HashMap::new();
+            let mut collided = std::collections::HashSet::new();
             for unit in &todo {
                 if !crate::headers::needs_header(&model, unit, native) {
                     continue;
@@ -579,7 +582,28 @@ pub fn compile(
                     Some(module) => dir.join(module),
                     None => dir.clone(),
                 };
-                let path = dir.join(crate::headers::file_name(&model, unit));
+                let name = crate::headers::file_name(&model, unit);
+                let path = dir.join(&name);
+                let class_name = unit.name.as_str().replace('/', ".");
+                if let Some(previous) = written_names.insert(path.clone(), class_name.clone()) {
+                    let at = merapi_span::Span::new(
+                        unit.file,
+                        merapi_span::TextRange::empty(unit.decl_pos),
+                    );
+                    let simple = class_name
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string();
+                    reporter.emit(&[Diagnostic::error(messages::NATIVE_HEADER_COLLISION)
+                        .arg(simple)
+                        .arg(previous)
+                        .arg(class_name)
+                        .arg(name)
+                        .at(at)]);
+                    collided.insert(unit.class);
+                    continue;
+                }
                 let text = crate::headers::header(&model, unit, &all);
                 let written =
                     std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text));
@@ -589,6 +613,7 @@ pub fn compile(
                         .arg(e.to_string())]);
                 }
             }
+            todo.retain(|u| !collided.contains(&u.class));
         }
         let debug = debug_info(options);
         let opts = CodegenOptions {

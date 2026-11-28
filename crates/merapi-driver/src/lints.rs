@@ -105,7 +105,7 @@ impl LintConfig {
             disabled: if xlint.none {
                 lint::ALL
             } else {
-                xlint.disabled & !xlint.enabled
+                xlint.disabled
             },
             werror_nonlint: werror.plain || werror.all,
             werror: werror.categories(0, lint::ALL),
@@ -143,6 +143,7 @@ mod tests {
         assert!(config(&["-Xlint:none"]).is_disabled(lint::OPTIONS));
         assert!(config(&["-Xlint:-options"]).is_disabled(lint::OPTIONS));
         assert!(!config(&["-Xlint:options"]).is_disabled(lint::OPTIONS));
+        assert!(config(&["-Xlint:options,-options"]).is_disabled(lint::OPTIONS));
         assert!(!config(&["--enable-preview"]).is_enabled(lint::PREVIEW));
         assert!(!config(&["-Xlint", "--enable-preview"]).is_enabled(lint::PREVIEW));
         assert!(config(&["-Xlint:all", "--enable-preview"]).is_enabled(lint::PREVIEW));

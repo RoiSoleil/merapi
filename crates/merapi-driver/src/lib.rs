@@ -303,27 +303,44 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             ExitCode::Ok
         }
         Action::Compile => {
-            let redirect = options
+            let target = options
                 .flags
                 .windows(2)
                 .rev()
                 .find(|w| w[0] == "-Xstdout")
-                .and_then(|w| std::fs::File::create(&w[1]).ok());
-            match redirect {
-                Some(file) => {
-                    let mut file = std::io::BufWriter::new(file);
-                    let mut redirected = Output {
-                        stdout: &mut *early.out.stdout,
-                        stderr: &mut file,
-                        stderr_is_terminal: false,
-                    };
-                    compile(
-                        &options,
-                        charset,
-                        &early.sources,
-                        &mut emitter,
-                        &mut redirected,
-                    )
+                .map(|w| w[1].clone());
+            match target {
+                Some(path) => {
+                    let files =
+                        std::fs::File::create(&path).and_then(|f| f.try_clone().map(|g| (f, g)));
+                    match files {
+                        Ok((mut out_file, mut err_file)) => {
+                            let mut redirected = Output {
+                                stdout: &mut out_file,
+                                stderr: &mut err_file,
+                                stderr_is_terminal: false,
+                            };
+                            compile(
+                                &options,
+                                charset,
+                                &early.sources,
+                                &mut emitter,
+                                &mut redirected,
+                            )
+                        }
+                        Err(e) => {
+                            let diagnostic = Diagnostic::error(messages::ERROR_WRITING_FILE)
+                                .arg(path)
+                                .arg(e.to_string());
+                            let _ = write!(
+                                early.out.stderr,
+                                "{}",
+                                emitter.emit(&diagnostic, &early.sources)
+                            );
+                            let _ = write!(early.out.stderr, "{}", usage_text(mode));
+                            ExitCode::CommandLine
+                        }
+                    }
                 }
                 None => compile(&options, charset, &early.sources, &mut emitter, early.out),
             }
@@ -529,6 +546,26 @@ mod tests {
         let (code, _, stderr) = run_capture("javac", &["-encoding", "FOO", "A.java", "B.java"]);
         assert_eq!(code, ExitCode::Error);
         assert_eq!(stderr, "error: unsupported encoding: FOO\n1 error\n");
+    }
+
+    #[test]
+    fn xstdout_redirects_diagnostics() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("missing/out.txt");
+        let (code, _, stderr) =
+            run_capture("javac", &["-Xstdout", bad.to_str().unwrap(), "A.java"]);
+        assert_eq!(code, ExitCode::CommandLine);
+        assert!(stderr.starts_with("error: error writing "), "{stderr}");
+        assert!(stderr.contains("Usage: javac"), "{stderr}");
+        let good = dir.path().join("out.txt");
+        let (code, _, stderr) = run_capture(
+            "javac",
+            &["-Xstdout", good.to_str().unwrap(), "Missing-Nope.java"],
+        );
+        assert_eq!(code, ExitCode::CommandLine);
+        assert_eq!(stderr, "");
+        let text = std::fs::read_to_string(&good).unwrap();
+        assert!(text.starts_with("error: file not found"), "{text}");
     }
 
     #[test]

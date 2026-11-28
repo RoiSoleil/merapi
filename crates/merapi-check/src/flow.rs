@@ -136,6 +136,14 @@ impl Alive {
             .push(Diagnostic::error(key).at(Span::new(self.file, TextRange::empty(pos))));
     }
 
+    fn set_locals(&mut self, locals: &[LocalVar]) {
+        self.names = locals.iter().map(|l| l.name).collect();
+        self.unnamed = (0..locals.len())
+            .filter(|&i| locals[i].name.as_str() == "_")
+            .map(|i| LocalId(i as u32))
+            .collect();
+    }
+
     fn warning(&mut self, category: &'static str, key: merapi_diag::MessageKey, pos: TextSize) {
         self.diagnostics.push(
             Diagnostic::warning(key)
@@ -386,9 +394,12 @@ impl Alive {
                 self.alive = Liveness::Dead;
             }
             StmtKind::Try(t) => {
-                for r in t.resources.iter().filter(|r| r.declared) {
+                for (i, r) in t.resources.iter().enumerate().filter(|(_, r)| r.declared) {
                     if let Some(name) = self.names.get(r.var.index()).copied()
                         && !self.unnamed.contains(&r.var)
+                        && !t.resources[i + 1..]
+                            .iter()
+                            .any(|later| expr_refers(&later.init, r.var))
                         && !t.body.stmts.iter().any(|s| stmt_refers(s, r.var))
                     {
                         self.diagnostics.push(
@@ -517,7 +528,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
                 flow.error(messages::UNREACHABLE, entry.pos);
                 flow.alive = Liveness::Recovery;
             }
-            let Some(Initializer::Block { body, .. }) =
+            let Some(Initializer::Block { body, locals, .. }) =
                 entry.block.and_then(|i| unit.initializers.get(i))
             else {
                 if entry.block.is_none() {
@@ -526,11 +537,15 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
                             value,
                             pos,
                             is_static,
+                            locals,
                             ..
-                        } if *pos == entry.pos && *is_static == entry.is_static => Some(value),
+                        } if *pos == entry.pos && *is_static == entry.is_static => {
+                            Some((value, locals))
+                        }
                         _ => None,
                     });
-                    if let Some(value) = field {
+                    if let Some((value, locals)) = field {
+                        flow.set_locals(locals);
                         let mut found = Vec::new();
                         nested_in_expr(value, &mut found);
                         flow.nested(found);
@@ -538,6 +553,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
                 }
                 continue;
             };
+            flow.set_locals(locals);
             flow.stats(&body.stmts);
             if flow.alive == Liveness::Dead {
                 flow.error(messages::INITIALIZER_MUST_COMPLETE, entry.pos);
@@ -550,11 +566,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
             continue;
         };
         flow.alive = Liveness::Alive;
-        flow.names = m.locals.iter().map(|l| l.name).collect();
-        flow.unnamed = (0..m.locals.len())
-            .filter(|&i| m.locals[i].name.as_str() == "_")
-            .map(|i| LocalId(i as u32))
-            .collect();
+        flow.set_locals(&m.locals);
         let mandated = crate::records::compact_assignment_count(unit, m).min(body.stmts.len());
         let (user, assigns) = body.stmts.split_at(body.stmts.len() - mandated);
         flow.stats(user);

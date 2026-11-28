@@ -137,9 +137,12 @@ fn limit(flags: &[String], name: &str) -> usize {
     while let Some(flag) = iter.next() {
         if flag == name
             && let Some(v) = iter.next()
-            && let Ok(n) = v.parse::<i64>()
         {
-            value = if n <= 0 { usize::MAX } else { n as usize };
+            value = match v.parse::<i32>() {
+                Ok(n) if n <= 0 => usize::MAX,
+                Ok(n) => n as usize,
+                Err(_) => 100,
+            };
         }
     }
     value
@@ -329,7 +332,11 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             match d.severity {
                 Severity::Warning => self.warning(d),
                 Severity::Error => self.error(d),
-                Severity::Note | Severity::Info => self.write(d),
+                Severity::Note | Severity::Info => {
+                    if self.emit_warnings {
+                        self.write(d);
+                    }
+                }
             }
         }
     }
@@ -482,5 +489,32 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         } else {
             ExitCode::Ok
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_like_get_int_option() {
+        let flags = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(limit(&flags(&[]), "-Xmaxwarns"), 100);
+        assert_eq!(
+            limit(&flags(&["-Xmaxwarns", "0"]), "-Xmaxwarns"),
+            usize::MAX
+        );
+        assert_eq!(limit(&flags(&["-Xmaxwarns", "7"]), "-Xmaxwarns"), 7);
+        assert_eq!(
+            limit(&flags(&["-Xmaxwarns", "99999999999"]), "-Xmaxwarns"),
+            100
+        );
+        assert_eq!(
+            limit(
+                &flags(&["-Xmaxwarns", "5", "-Xmaxwarns", "x"]),
+                "-Xmaxwarns"
+            ),
+            100
+        );
     }
 }
