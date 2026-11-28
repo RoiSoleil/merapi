@@ -73,6 +73,8 @@ basic/private-access-subclass
 basic/private-access-subclass-release8
 basic/protected-access-inner
 basic/protected-access-inner-release8
+basic/protected-constants-super
+basic/protected-constants-super-release8
 basic/raw-explicit-type-arg
 basic/record-accessor-override
 basic/record-basic
@@ -173,6 +175,7 @@ errors/override-rules
 errors/package-missing
 errors/private-access
 errors/private-not-inherited
+errors/private-site-access
 errors/public-class-name
 errors/qualified-super
 errors/record-accessor-override

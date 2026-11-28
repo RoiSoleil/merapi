@@ -1553,7 +1553,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return;
         }
         match &e.kind {
-            ExprKind::Const | ExprKind::Error => {}
+            ExprKind::Const => {}
+            ExprKind::Error => {
+                self.internal_error = Some("an erroneous expression reached code generation");
+            }
             ExprKind::ClassLit(ty) => {
                 let class_vt = VT::Ref(Symbol::intern("java/lang/Class"));
                 match ty {

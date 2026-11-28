@@ -649,14 +649,14 @@ impl<'a> Attr<'a, '_> {
                     level.this_type.clone(),
                     pos,
                 );
-                return Some(Resolved::Value(self.field_expr(
-                    level.class,
-                    f,
-                    Some(receiver),
-                    pos,
-                    at,
-                    false,
-                )));
+                let mut e = self.field_expr(level.class, f, Some(receiver), pos, at, false);
+                if e.constant.is_none()
+                    && matches!(e.kind, ExprKind::Field { .. })
+                    && let Some(ty) = self.model().field(f).map(|i| i.ty.clone())
+                {
+                    e.constant = self.field_constant(f, &ty);
+                }
+                return Some(Resolved::Value(e));
             }
         }
         None

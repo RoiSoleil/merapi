@@ -109,19 +109,34 @@ impl Key {
             None => self,
         }
     }
+}
 
-    fn same_member(&self, other: &Key) -> bool {
-        self.member == other.member
-            && self.method == other.method
-            && self.site.is_some() == other.site.is_some()
+type Declared = Option<(ClassId, Flags)>;
+
+struct Env<'a> {
+    model: &'a Model,
+    nest: &'a [ClassId],
+    private: bool,
+    decls: std::cell::RefCell<FxHashMap<(MemberRef, bool), Declared>>,
+}
+
+impl Env<'_> {
+    fn declared(&self, m: &MemberRef, method: bool) -> Option<(ClassId, Flags)> {
+        if let Some(d) = self.decls.borrow().get(&(*m, method)) {
+            return *d;
+        }
+        let d = match member_flags(self.model, m, method) {
+            Some(flags) => Some((m.owner, flags)),
+            None => declared(self.model, m, method),
+        };
+        self.decls.borrow_mut().insert((*m, method), d);
+        d
     }
 }
 
 struct Scan<'a> {
-    model: &'a Model,
+    env: &'a Env<'a>,
     current: ClassId,
-    nest: &'a [ClassId],
-    private: bool,
     found: Vec<(TextSize, Key, u32, Extra)>,
 }
 
@@ -150,7 +165,7 @@ fn enclosing_class(model: &Model, c: ClassId) -> Option<ClassId> {
 }
 
 fn protected_key(
-    model: &Model,
+    env: &Env<'_>,
     current: ClassId,
     m: &MemberRef,
     method: bool,
@@ -159,7 +174,8 @@ fn protected_key(
     if m.name.as_str() == "<init>" {
         return None;
     }
-    let (decl, flags) = declared(model, m, method)?;
+    let model = env.model;
+    let (decl, flags) = env.declared(m, method)?;
     if !flags.contains(Flags::PROTECTED)
         || flags.contains(Flags::SYNTHETIC)
         || model.class_package(decl) == model.class_package(current)
@@ -168,10 +184,14 @@ fn protected_key(
     }
     let sub = |a: ClassId, b: ClassId| model.is_subclass(a, b).unwrap_or(false);
     let is_static = flags.contains(Flags::STATIC);
-    let qualifier = if is_static {
-        None
-    } else {
-        receiver.and_then(|r| r.ty.class_id())
+    let qualifier = match receiver {
+        _ if is_static => None,
+        Some(Expr {
+            kind: ExprKind::This,
+            ..
+        }) => Some(current),
+        Some(r) => r.ty.class_id(),
+        None => None,
     };
     if sub(current, decl) && !qualifier.is_some_and(|q| !sub(q, current)) {
         return None;
@@ -197,23 +217,23 @@ fn protected_key(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn access_key(
-    model: &Model,
+    env: &Env<'_>,
     current: ClassId,
-    nest: &[ClassId],
-    private: bool,
     m: &MemberRef,
     method: bool,
     receiver: Option<&Expr>,
     special: bool,
 ) -> Option<Key> {
-    if m.owner != current && nest.contains(&m.owner) && m.name.as_str() != "<init>" {
-        let flags = member_flags(model, m, method);
+    if m.owner != current && env.nest.contains(&m.owner) && m.name.as_str() != "<init>" {
+        let flags = env
+            .declared(m, method)
+            .filter(|(c, _)| *c == m.owner)
+            .map(|(_, f)| f);
         if let Some(flags) = flags
             && flags.contains(Flags::PRIVATE)
         {
-            if !private || flags.contains(Flags::SYNTHETIC) {
+            if !env.private || flags.contains(Flags::SYNTHETIC) {
                 return None;
             }
             return Some(Key {
@@ -227,7 +247,7 @@ fn access_key(
     if special {
         return None;
     }
-    protected_key(model, current, m, method, receiver)
+    protected_key(env, current, m, method, receiver)
 }
 
 fn member_flags(model: &Model, m: &MemberRef, method: bool) -> Option<Flags> {
@@ -253,23 +273,14 @@ impl Scan<'_> {
         receiver: Option<&Expr>,
         special: bool,
     ) -> Option<Key> {
-        access_key(
-            self.model,
-            self.current,
-            self.nest,
-            self.private,
-            m,
-            method,
-            receiver,
-            special,
-        )
+        access_key(self.env, self.current, m, method, receiver, special)
     }
 
     fn ctor(&mut self, m: &MemberRef, pos: TextSize) {
-        if !self.private || m.owner == self.current || !self.nest.contains(&m.owner) {
+        if !self.env.private || m.owner == self.current || !self.env.nest.contains(&m.owner) {
             return;
         }
-        if member_flags(self.model, m, true).is_some_and(|f| f.contains(Flags::PRIVATE)) {
+        if member_flags(self.env.model, m, true).is_some_and(|f| f.contains(Flags::PRIVATE)) {
             self.found.push((
                 pos,
                 Key {
@@ -299,14 +310,18 @@ impl Scan<'_> {
             ExprKind::Field {
                 receiver, field, ..
             } => {
-                if let Some(k) = self.needs(field, false, Some(receiver), false) {
+                if e.constant.is_none()
+                    && let Some(k) = self.needs(field, false, Some(receiver), false)
+                {
                     self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
                 }
                 self.expr(receiver);
                 return;
             }
             ExprKind::StaticField { field, .. } => {
-                if let Some(k) = self.needs(field, false, None, false) {
+                if e.constant.is_none()
+                    && let Some(k) = self.needs(field, false, None, false)
+                {
                     self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
                 }
                 return;
@@ -432,8 +447,8 @@ struct Accessor {
 
 struct Rewrite<'a> {
     model: &'a Model,
-    nest: &'a [ClassId],
-    private: bool,
+    env: &'a Env<'a>,
+    bases: &'a rustc_hash::FxHashSet<(MemberRef, bool, bool)>,
     temp_base: std::cell::Cell<u32>,
     temps: std::cell::RefCell<Vec<LocalVar>>,
     current: ClassId,
@@ -566,6 +581,7 @@ impl Rewrite<'_> {
 
     fn invoke(&self, key: Key, code: u32, args: Vec<Expr>, ty: Type, pos: TextSize) -> Expr {
         let Some(&(name, descriptor)) = self.names.get(&(key, code)) else {
+            debug_assert!(false, "no access method for {key:?} code {code}");
             return Expr::error(pos);
         };
         Expr::new(
@@ -594,19 +610,9 @@ impl Rewrite<'_> {
         receiver: Option<&Expr>,
         special: bool,
     ) -> Option<Key> {
-        let k = access_key(
-            self.model,
-            self.current,
-            self.nest,
-            self.private,
-            m,
-            method,
-            receiver,
-            special,
-        )?;
-        self.names
-            .keys()
-            .any(|(n, _)| n.same_member(&k))
+        let k = access_key(self.env, self.current, m, method, receiver, special)?;
+        self.bases
+            .contains(&(k.member, k.method, k.site.is_some()))
             .then_some(k)
     }
 
@@ -1144,13 +1150,17 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit], private: bool) {
         relax_constructors(units);
     }
     let nest: Vec<ClassId> = units.iter().map(|u| u.class).collect();
+    let env = Env {
+        model,
+        nest: &nest,
+        private,
+        decls: std::cell::RefCell::new(FxHashMap::default()),
+    };
     let mut found = Vec::new();
     for u in units.iter() {
         let mut scan = Scan {
-            model,
+            env: &env,
             current: u.class,
-            nest: &nest,
-            private,
             found: Vec::new(),
         };
         let cell = std::cell::RefCell::new(&mut scan);
@@ -1163,17 +1173,14 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit], private: bool) {
         return;
     }
     found.sort_by_key(|(pos, _, _, _)| *pos);
-    let mut nums: Vec<Key> = Vec::new();
+    let mut nums: FxHashMap<Key, usize> = FxHashMap::default();
     let mut accessors: Vec<Accessor> = Vec::new();
     let mut names: FxHashMap<(Key, u32), (Symbol, Symbol)> = FxHashMap::default();
+    let mut bases: rustc_hash::FxHashSet<(MemberRef, bool, bool)> = Default::default();
     for (_, key, code, extra) in found {
-        let anum = match nums.iter().position(|k| *k == key) {
-            Some(i) => i,
-            None => {
-                nums.push(key);
-                nums.len() - 1
-            }
-        };
+        let next = nums.len();
+        let anum = *nums.entry(key).or_insert(next);
+        bases.insert((key.member, key.method, key.site.is_some()));
         if code == CTOR || names.contains_key(&(key, code)) {
             continue;
         }
@@ -1215,8 +1222,8 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit], private: bool) {
     for u in units.iter_mut() {
         let rw = Rewrite {
             model,
-            nest: &nest,
-            private,
+            env: &env,
+            bases: &bases,
             temp_base: std::cell::Cell::new(0),
             temps: std::cell::RefCell::new(Vec::new()),
             current: u.class,

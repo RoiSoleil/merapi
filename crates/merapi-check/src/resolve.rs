@@ -157,11 +157,12 @@ impl Attr<'_, '_> {
     pub fn accessible(&self, owner: ClassId, flags: Flags, site: ClassId) -> bool {
         let model = self.model();
         let me = self.cx.class;
+        if flags.contains(Flags::PRIVATE) {
+            return owner == site
+                && (owner == me || outermost_class(model, owner) == outermost_class(model, me));
+        }
         if flags.contains(Flags::PUBLIC) || owner == me {
             return true;
-        }
-        if flags.contains(Flags::PRIVATE) {
-            return outermost_class(model, owner) == outermost_class(model, me) && owner == site;
         }
         let same_package = model.class_package(owner) == model.class_package(me);
         if same_package {
