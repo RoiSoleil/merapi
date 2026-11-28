@@ -55,6 +55,11 @@ fn strip(e: &ast::Expr) -> ast::Expr {
     e
 }
 
+pub(crate) type PolyArgCache<'c> = rustc_hash::FxHashMap<
+    (merapi_span::TextRange, merapi_syntax::SyntaxKind),
+    (Expr, std::rc::Rc<merapi_types::PartialCall<'c>>),
+>;
+
 pub fn is_poly_call(e: &ast::Expr) -> bool {
     match strip(e) {
         ast::Expr::MethodCall(mc) => !mc.is_constructor_invocation(),
@@ -263,6 +268,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         if speculate && is_poly_call(a) {
+            let key = (a.syntax().text_range(), a.syntax().kind());
+            if let Some((e, p)) = self.poly_args.get(&key) {
+                return (e.clone(), ArgType::Call(p.clone()), Some(a.clone()));
+            }
             let mark = self.diags.len();
             let nested_mark = self.cx.nested.borrow().len();
             self.poly_mode = true;
@@ -273,6 +282,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             if let Some(p) = partial.filter(|_| !matches!(e.ty, Type::Error)) {
                 self.diags.truncate(mark);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
+                self.poly_args.insert(key, (e.clone(), p.clone()));
                 return (e, ArgType::Call(p), Some(a.clone()));
             }
             let t = ArgType::Standalone(e.ty.clone());

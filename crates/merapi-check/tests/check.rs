@@ -49,6 +49,66 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
     Some((units, diagnostics))
 }
 
+fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
+    let model = model()?;
+    let mt = merapi_types::Types::new(&model);
+    let sources = SourceMap::new();
+    let file = sources.add("A.java", source);
+    let parse = merapi_syntax::parse(source);
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    let (green, _, _) = parse.into_parts();
+    let entered = merapi_check::enter(
+        &model,
+        vec![ParsedFile {
+            file,
+            path: "A.java".into(),
+            green,
+        }],
+        CheckOptions { major_version: 69 },
+    );
+    let mut diagnostics = entered.diagnostics.clone();
+    let db = entered.sources.clone();
+    diagnostics.extend(db.complete_all(&model));
+    for i in 0..db.classes().len() {
+        if let Some(a) = merapi_check::attribute(&model, Some(&mt), &db, i) {
+            diagnostics.extend(a.diagnostics);
+        }
+    }
+    Some(diagnostics)
+}
+
+#[test]
+fn nested_generic_overloaded_arguments_are_attributed_once() {
+    let depth = 40;
+    let mut call = String::from("l.g().addGap(1)");
+    for _ in 0..depth {
+        call = format!("l.g().addGroup({call}).addGap(1).addComponent(new Object())");
+    }
+    let source = format!(
+        "class A {{ void t(L l) {{ l.set({call}); }} \
+         static class L {{ <T extends P> T g() {{ return null; }} <T extends P> T g(int i) {{ return null; }} void set(P p) {{ }} }} \
+         static class P {{ <T extends P> T addGroup(P g) {{ return null; }} <T extends P> T addGroup(int i, P g) {{ return null; }} \
+         <T extends P> T addGap(int i) {{ return null; }} <T extends P> T addGap(int i, int j) {{ return null; }} \
+         <T extends P> T addComponent(Object c) {{ return null; }} <T extends P> T addComponent(int i, Object c) {{ return null; }} }} }}"
+    );
+    let started = std::time::Instant::now();
+    let diags = std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || check_inferred(&source).map(|d| d.len()))
+        .unwrap()
+        .join()
+        .unwrap();
+    let Some(diags) = diags else {
+        return;
+    };
+    assert_eq!(diags, 0);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(20),
+        "depth {depth} took {elapsed:?}"
+    );
+}
+
 fn codes(diagnostics: &[Diagnostic]) -> Vec<&'static str> {
     diagnostics.iter().map(|d| d.key.code).collect()
 }
