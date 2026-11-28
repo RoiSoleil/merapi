@@ -77,6 +77,7 @@ basic/null-pointer
 basic/objects
 basic/overloads
 basic/packages
+basic/parameters
 basic/patterns-basic
 basic/patterns-lambda
 basic/patterns-records

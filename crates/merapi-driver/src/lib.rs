@@ -1,5 +1,6 @@
 pub mod argfile;
 pub mod encoding;
+mod headers;
 mod lints;
 mod modules;
 pub mod options;

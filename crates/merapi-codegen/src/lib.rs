@@ -13,6 +13,7 @@ use crate::method::MethodGen;
 #[derive(Clone, Copy, Debug)]
 pub struct CodegenOptions {
     pub major_version: u16,
+    pub parameters: bool,
     pub lines: bool,
     pub vars: bool,
     pub source: bool,
@@ -87,6 +88,32 @@ fn generate_module(
         provides,
     })));
     cb.to_bytes()
+}
+
+fn descriptor_param_count(descriptor: &str) -> usize {
+    let Some(inner) = descriptor
+        .strip_prefix('(')
+        .and_then(|d| d.split_once(')'))
+        .map(|(params, _)| params)
+    else {
+        return 0;
+    };
+    let bytes = inner.as_bytes();
+    let mut count = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        while bytes[i] == b'[' {
+            i += 1;
+        }
+        if bytes[i] == b'L' {
+            while i < bytes.len() && bytes[i] != b';' {
+                i += 1;
+            }
+        }
+        i += 1;
+        count += 1;
+    }
+    count
 }
 
 fn access(flags: Flags, mask: u32) -> u16 {
@@ -216,7 +243,42 @@ pub fn generate(
             .map(|c| cb.pool.class(model.class_name(c).as_str()))
             .collect();
         let signature = m.signature.map(|s| cb.pool.utf8(s.as_str()));
-        let method_parameters =
+        let all_names = opts.parameters
+            && !m.params.is_empty()
+            && !m.name.as_str().starts_with("lambda$")
+            && m.params.len() == descriptor_param_count(m.descriptor.as_str());
+        let method_parameters = if all_names {
+            let synthetic = if m.flags.contains(Flags::SYNTHETIC) {
+                Flags::SYNTHETIC.0 as u16
+            } else {
+                0
+            };
+            Some(
+                m.params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| {
+                        let local = &m.locals[id.index()];
+                        let declared = if local.is_final {
+                            Flags::FINAL.0 as u16
+                        } else {
+                            0
+                        };
+                        merapi_classfile::MethodParameter {
+                            name: cb.pool.utf8(local.name.as_str()),
+                            access_flags: m.param_flags.get(i).copied().unwrap_or(
+                                if local.synthetic {
+                                    Flags::SYNTHETIC.0 as u16
+                                } else {
+                                    0
+                                },
+                            ) | declared
+                                | synthetic,
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        } else {
             (!m.param_flags.is_empty() || !m.param_names.is_empty()).then(|| {
                 let count = m.param_flags.len().max(m.param_names.len());
                 (0..count)
@@ -229,7 +291,8 @@ pub fn generate(
                         access_flags: m.param_flags.get(i).copied().unwrap_or(0),
                     })
                     .collect::<Vec<_>>()
-            });
+            })
+        };
         let method_annos = method_annotations(unit, m)
             .map(|a| annos.member(&mut cb.pool, a))
             .unwrap_or_default();

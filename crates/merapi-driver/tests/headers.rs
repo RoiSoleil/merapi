@@ -1,0 +1,106 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use merapi_testkit::jdk;
+
+const SOURCE: &str = r#"package p;
+
+import java.lang.annotation.Native;
+
+public class Nat extends Base {
+    public static final int I = 42;
+    static final long L = -7L;
+    static final char C = 0x41;
+    static final boolean B = true;
+    static final float F = 1.5f;
+    static final float FI = 1f / 0;
+    static final double D = 1e10;
+    static final double DN = -1.0 / 0;
+    static final byte BY = -3;
+    static final short SH = 300;
+    static final String S = "s";
+    static final int my_$x = 1;
+
+    public native int add(int a, int b);
+
+    public native int add(long a);
+
+    static native String[] names(Object o, Throwable t, Class<?> c, String s, int[][] m, Inner i, Exception e);
+
+    native void _under$score(boolean[] z, byte b, char c, short s, float f, double d);
+
+    public static class Inner {
+        native void x();
+
+        @Native
+        static final int K = 3;
+    }
+
+    public static class Plain {
+        void y() {
+        }
+    }
+
+    public static class OnlyNative {
+        @Native
+        static final long Q = 9;
+    }
+
+    void loc() {
+        class L {
+            native void z();
+        }
+    }
+}
+
+class Base {
+    static final int BASE = 1;
+}
+"#;
+
+fn headers(dir: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        out.insert(
+            entry.file_name().to_string_lossy().into_owned(),
+            std::fs::read_to_string(entry.path()).unwrap(),
+        );
+    }
+    out
+}
+
+#[test]
+fn native_headers_match_javac() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = work.path().join("src/p/Nat.java");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, SOURCE).unwrap();
+    let run = |command: &mut Command, out: &str| -> PathBuf {
+        let h = work.path().join(out).join("h");
+        let status = command
+            .arg("-d")
+            .arg(work.path().join(out).join("classes"))
+            .arg("-h")
+            .arg(&h)
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{command:?}");
+        h
+    };
+    let expected = run(&mut Command::new(jdk.javac()), "javac");
+    let actual = run(
+        Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .arg("--mode=javac")
+            .env("JAVA_HOME", &jdk.home),
+        "merapi",
+    );
+    let expected = headers(&expected);
+    assert_eq!(expected.len(), 3, "{:?}", expected.keys());
+    assert_eq!(expected, headers(&actual));
+}

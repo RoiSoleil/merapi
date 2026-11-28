@@ -36,6 +36,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
     assert!(db.complete_all(&model).is_empty());
     let opts = CodegenOptions {
         major_version,
+        parameters: false,
         lines: true,
         vars: true,
         source: true,

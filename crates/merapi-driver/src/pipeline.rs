@@ -533,9 +533,32 @@ pub fn compile(
             .par_iter_mut()
             .for_each(|units| merapi_check::private_access(&model, units, major_version < 55));
         let todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
+        if let Some(dir) = header_dir(options) {
+            let native = model.find("java/lang/annotation/Native");
+            let all: Vec<&merapi_check::ir::ClassUnit> = todo.iter().collect();
+            for unit in &todo {
+                if !crate::headers::needs_header(&model, unit, native) {
+                    continue;
+                }
+                let dir = match output_modules.get(&unit.file) {
+                    Some(module) => dir.join(module),
+                    None => dir.clone(),
+                };
+                let path = dir.join(crate::headers::file_name(&model, unit));
+                let text = crate::headers::header(&model, unit, &all);
+                let written =
+                    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text));
+                if let Err(e) = written {
+                    reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
+                        .arg(path.display().to_string())
+                        .arg(e.to_string())]);
+                }
+            }
+        }
         let debug = debug_info(options);
         let opts = CodegenOptions {
             major_version,
+            parameters: options.flags.iter().any(|f| f == "-parameters"),
             lines: debug.lines,
             vars: debug.vars,
             source: debug.source,
@@ -636,6 +659,15 @@ fn needs_package_info(
                 .is_ok_and(|i| i.annotation_meta.retention() != merapi_model::Retention::Source)
         }),
     }
+}
+
+fn header_dir(options: &Options) -> Option<PathBuf> {
+    options
+        .flags
+        .windows(2)
+        .rev()
+        .find(|w| w[0] == "-h")
+        .map(|w| PathBuf::from(&w[1]))
 }
 
 fn canonical(path: &Path) -> PathBuf {
