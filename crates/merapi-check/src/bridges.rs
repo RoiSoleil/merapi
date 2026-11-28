@@ -1,0 +1,408 @@
+use merapi_model::{ClassId, Flags, Model, Type};
+use merapi_span::{Symbol, TextSize};
+
+use crate::ir::*;
+use crate::types::Types;
+
+#[derive(Clone, Debug)]
+struct M {
+    owner: ClassId,
+    name: Symbol,
+    descriptor: Symbol,
+    params: Vec<Type>,
+    ret: Type,
+    flags: Flags,
+    throws: Vec<Type>,
+    param_names: Vec<Option<Symbol>>,
+}
+
+struct Bridges<'a> {
+    model: &'a Model,
+    types: &'a Types<'a>,
+    sources: &'a crate::enter::Sources,
+}
+
+const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
+
+impl Bridges<'_> {
+    fn declared(&self, c: ClassId) -> Vec<M> {
+        let Ok(info) = self.model.complete(c) else {
+            return Vec::new();
+        };
+        info.methods
+            .iter()
+            .map(|m| M {
+                owner: c,
+                name: m.name,
+                descriptor: m.descriptor,
+                params: m.params.iter().map(|p| p.erasure(self.model)).collect(),
+                ret: m.ret.erasure(self.model),
+                flags: m.flags,
+                throws: m.throws.iter().map(|t| t.erasure(self.model)).collect(),
+                param_names: m.parameters.iter().map(|p| p.name).collect(),
+            })
+            .collect()
+    }
+
+    fn members(&self, c: ClassId, depth: usize) -> Vec<M> {
+        let mut out = self.declared(c);
+        if depth < 32 && self.sources.class_index(c).is_some() {
+            out.extend(self.compute(c, depth + 1).into_iter().map(|(b, _)| b));
+        }
+        out
+    }
+
+    fn superclass(&self, c: ClassId) -> Option<ClassId> {
+        self.model.complete(c).ok().and_then(|i| i.superclass_id())
+    }
+
+    fn interfaces(&self, c: ClassId) -> Vec<ClassId> {
+        self.model
+            .complete(c)
+            .map(|i| i.interfaces.iter().filter_map(Type::class_id).collect())
+            .unwrap_or_default()
+    }
+
+    fn is_interface(&self, c: ClassId) -> bool {
+        self.types.is_interface(c)
+    }
+
+    fn same_package(&self, a: ClassId, b: ClassId) -> bool {
+        self.model.class_package(a) == self.model.class_package(b)
+    }
+
+    fn overridable_in(&self, other: &M, origin: ClassId) -> bool {
+        let f = other.flags;
+        if f.contains(Flags::PRIVATE) {
+            false
+        } else if f.contains(Flags::PUBLIC) {
+            !self.is_interface(other.owner) || !f.contains(Flags::STATIC)
+        } else if f.contains(Flags::PROTECTED) {
+            !self.is_interface(origin)
+        } else {
+            !self.is_interface(origin) && self.same_package(other.owner, origin)
+        }
+    }
+
+    fn inherited_in(&self, m: &M, c: ClassId) -> bool {
+        let f = m.flags;
+        if f.contains(Flags::PUBLIC) {
+            true
+        } else if f.contains(Flags::PRIVATE) {
+            m.owner == c
+        } else if f.contains(Flags::PROTECTED) {
+            !self.is_interface(c)
+        } else {
+            self.same_package(m.owner, c) && !self.is_interface(c)
+        }
+    }
+
+    fn is_member_of(&self, m: &M, c: ClassId) -> bool {
+        m.owner == c || (self.types.is_subclass(c, m.owner) && self.inherited_in(m, c))
+    }
+
+    fn overrides(&self, m: &M, other: &M, origin: ClassId) -> bool {
+        if m.name != other.name || m.name.as_str() == "<init>" {
+            return false;
+        }
+        if m.owner == other.owner && m.descriptor == other.descriptor {
+            return true;
+        }
+        if self.overridable_in(other, m.owner)
+            && self.types.is_subclass(m.owner, other.owner)
+            && m.params == other.params
+        {
+            return true;
+        }
+        !m.flags.contains(Flags::ABSTRACT)
+            && other
+                .flags
+                .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
+            && self.overridable_in(other, origin)
+            && self.is_member_of(m, origin)
+            && m.params == other.params
+    }
+
+    fn return_ok(&self, m: &M, other: &M) -> bool {
+        m.ret == other.ret
+            || (m.ret.is_reference()
+                && other.ret.is_reference()
+                && self.types.is_subtype(&m.ret, &other.ret))
+    }
+
+    fn implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)], depth: usize) -> Option<M> {
+        let mut c = Some(origin);
+        while let Some(id) = c {
+            let members = if id == origin {
+                let mut v = self.declared(id);
+                v.extend(own.iter().map(|(b, _)| b.clone()));
+                v
+            } else {
+                self.members(id, depth)
+            };
+            let mut best = None;
+            for cand in members
+                .iter()
+                .filter(|m| m.name == meth.name && !m.flags.intersects(Flags(Flags::SYNTHETIC.0)))
+            {
+                if self.overrides(cand, meth, origin) && self.return_ok(cand, meth) {
+                    best = Some(cand.clone());
+                    if !cand.flags.contains(Flags::ABSTRACT) {
+                        break;
+                    }
+                }
+            }
+            if best.is_some() {
+                return best;
+            }
+            c = self.superclass(id);
+        }
+        None
+    }
+
+    fn binary_implementation(
+        &self,
+        meth: &M,
+        origin: ClassId,
+        own: &[(M, M)],
+        depth: usize,
+    ) -> Option<M> {
+        let mut c = Some(origin);
+        while let Some(id) = c {
+            let mut members = if id == origin {
+                self.declared(id)
+            } else {
+                self.members(id, depth)
+            };
+            if id == origin {
+                members.extend(own.iter().map(|(b, _)| b.clone()));
+            }
+            for cand in members.iter().filter(|m| m.name == meth.name) {
+                if cand.owner == meth.owner && cand.descriptor == meth.descriptor {
+                    return Some(cand.clone());
+                }
+                let direct = self.overridable_in(meth, cand.owner)
+                    && self.types.is_subclass(cand.owner, meth.owner)
+                    && cand.descriptor == meth.descriptor;
+                let inherited = !cand.flags.contains(Flags::ABSTRACT)
+                    && self.overridable_in(meth, origin)
+                    && self.is_member_of(cand, origin)
+                    && cand.descriptor == meth.descriptor;
+                if direct || inherited {
+                    return Some(cand.clone());
+                }
+            }
+            c = self.superclass(id);
+        }
+        None
+    }
+
+    fn sites(&self, origin: ClassId) -> Vec<ClassId> {
+        let mut out = Vec::new();
+        let mut st = self.superclass(origin);
+        while let Some(s) = st {
+            self.push_with_interfaces(s, &mut out);
+            st = self.superclass(s);
+        }
+        for i in self.interfaces(origin) {
+            self.push_with_interfaces(i, &mut out);
+        }
+        out
+    }
+
+    fn push_with_interfaces(&self, c: ClassId, out: &mut Vec<ClassId>) {
+        out.push(c);
+        for i in self.interfaces(c) {
+            self.push_with_interfaces(i, out);
+        }
+    }
+
+    fn compute(&self, origin: ClassId, depth: usize) -> Vec<(M, M)> {
+        let mut own: Vec<(M, M)> = Vec::new();
+        let origin_public = self
+            .model
+            .complete(origin)
+            .is_ok_and(|i| i.flags.contains(Flags::PUBLIC));
+        let origin_interface = self.is_interface(origin);
+        for site in self.sites(origin) {
+            let mut members = self.members(site, depth);
+            members.reverse();
+            for meth in members {
+                if meth.name.as_str() == "<init>"
+                    || meth.name.as_str() == "<clinit>"
+                    || meth
+                        .flags
+                        .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
+                    || meth.flags.contains(Flags::SYNTHETIC)
+                    || !self.is_member_of(&meth, origin)
+                {
+                    continue;
+                }
+                let bridge = self.binary_implementation(&meth, origin, &own, depth);
+                let imp = self.implementation(&meth, origin, &own, depth);
+                let fresh = match (&bridge, &imp) {
+                    (None, _) => true,
+                    (Some(b), _) if b.owner == meth.owner && b.descriptor == meth.descriptor => {
+                        true
+                    }
+                    (Some(b), Some(i)) => !self.types.is_subclass(b.owner, i.owner),
+                    _ => false,
+                };
+                if !fresh {
+                    continue;
+                }
+                let same = |a: &M, b: &M| a.owner == b.owner && a.descriptor == b.descriptor;
+                match &imp {
+                    Some(i)
+                        if !bridge.as_ref().is_some_and(|b| same(b, i))
+                            && !same(i, &meth)
+                            && i.descriptor != meth.descriptor =>
+                    {
+                        own.push((
+                            self.make_bridge(&meth, i, origin_interface, origin),
+                            i.clone(),
+                        ));
+                    }
+                    Some(i)
+                        if same(i, &meth)
+                            && i.owner != origin
+                            && !i.flags.contains(Flags::FINAL)
+                            && meth.flags.contains(Flags::PUBLIC)
+                            && !meth.flags.contains(Flags::ABSTRACT)
+                            && origin_public
+                            && !self
+                                .model
+                                .complete(i.owner)
+                                .is_ok_and(|x| x.flags.contains(Flags::PUBLIC)) =>
+                    {
+                        own.push((
+                            self.make_bridge(&meth, i, origin_interface, origin),
+                            i.clone(),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        own
+    }
+
+    fn make_bridge(&self, meth: &M, imp: &M, origin_interface: bool, origin: ClassId) -> M {
+        let mut flags = (imp.flags.0 & ACCESS) | Flags::SYNTHETIC.0 | Flags::BRIDGE.0;
+        if origin_interface {
+            flags |= Flags::DEFAULT.0;
+        }
+        M {
+            owner: origin,
+            name: meth.name,
+            descriptor: meth.descriptor,
+            params: meth.params.clone(),
+            ret: meth.ret.clone(),
+            flags: Flags(flags),
+            throws: meth.throws.clone(),
+            param_names: imp.param_names.clone(),
+        }
+    }
+}
+
+pub fn bridges(
+    model: &Model,
+    types: &Types<'_>,
+    sources: &crate::enter::Sources,
+    class: ClassId,
+    pos: TextSize,
+) -> Vec<MethodUnit> {
+    let b = Bridges {
+        model,
+        types,
+        sources,
+    };
+    let own = b.compute(class, 0);
+    let superclass = b.superclass(class);
+    own.into_iter()
+        .map(|(m, imp)| {
+            let impl_desc = imp.descriptor;
+            let impl_owner = imp.owner;
+            let mut locals = Vec::new();
+            let mut params = Vec::new();
+            for (i, p) in m.params.iter().enumerate() {
+                params.push(LocalId(locals.len() as u32));
+                let name = m
+                    .param_names
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .unwrap_or_else(|| Symbol::intern(&format!("x{i}")));
+                locals.push(LocalVar {
+                    name,
+                    ty: p.clone(),
+                    pos,
+                    synthetic: false,
+                    is_final: false,
+                    kind: VarKind::Param,
+                });
+            }
+            let via_super = impl_owner != class;
+            let owner = if via_super {
+                superclass.unwrap_or(class)
+            } else {
+                class
+            };
+            let args = m
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, t)| Expr::new(ExprKind::Local(LocalId(i as u32)), t.clone(), pos))
+                .collect();
+            let call_ty = imp.ret.clone();
+            let call = Expr::new(
+                ExprKind::Invoke {
+                    kind: if via_super {
+                        InvokeKind::Special
+                    } else if types.is_interface(owner) {
+                        InvokeKind::Interface
+                    } else {
+                        InvokeKind::Virtual
+                    },
+                    receiver: Some(Box::new(Expr::new(ExprKind::This, Type::class(class), pos))),
+                    method: MemberRef {
+                        owner,
+                        name: m.name,
+                        descriptor: impl_desc,
+                        owner_is_interface: types.is_interface(owner),
+                    },
+                    args,
+                    thrown: Box::new([]),
+                },
+                call_ty,
+                pos,
+            );
+            let stmt = if matches!(m.ret, Type::Void) {
+                Stmt {
+                    kind: StmtKind::Expr(call),
+                    pos,
+                }
+            } else {
+                Stmt {
+                    kind: StmtKind::Return(Some(call)),
+                    pos,
+                }
+            };
+            MethodUnit {
+                name: m.name,
+                descriptor: m.descriptor,
+                flags: m.flags,
+                kind: MethodKind::Method,
+                ret: m.ret.clone(),
+                params,
+                locals,
+                body: Some(Block {
+                    stmts: vec![stmt],
+                    end: pos,
+                }),
+                pos,
+                throws: m.throws.clone(),
+            }
+        })
+        .collect()
+}

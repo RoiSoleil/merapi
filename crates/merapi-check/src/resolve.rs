@@ -1,3 +1,4 @@
+use merapi_diag::MessageKey;
 use merapi_model::{
     ClassId, ConstValue, FieldId, FieldLookup, Flags, ModuleId, PrimitiveType, Type,
 };
@@ -113,7 +114,7 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
 }
 
 impl Attr<'_, '_> {
-    pub fn accessible(&self, owner: ClassId, flags: Flags) -> bool {
+    pub fn accessible(&self, owner: ClassId, flags: Flags, site: ClassId) -> bool {
         let model = self.model();
         let me = self.cx.class;
         if flags.contains(Flags::PUBLIC) || owner == me {
@@ -126,7 +127,30 @@ impl Attr<'_, '_> {
         if same_package {
             return true;
         }
-        flags.contains(Flags::PROTECTED) && self.types().is_subclass(me, owner)
+        if !flags.contains(Flags::PROTECTED) {
+            return false;
+        }
+        if self.select_super && !flags.contains(Flags::STATIC) {
+            return true;
+        }
+        self.types().is_subclass(me, owner)
+            && !self.cx.info.is_interface()
+            && (flags.contains(Flags::STATIC) || self.types().is_subclass(site, me))
+    }
+
+    pub fn access_error_key(flags: Flags) -> MessageKey {
+        if flags.contains(Flags::PRIVATE) {
+            messages::PRIVATE_ACCESS
+        } else if flags.contains(Flags::PROTECTED) {
+            messages::PROTECTED_ACCESS
+        } else {
+            messages::NOT_PUBLIC_ACCESS
+        }
+    }
+
+    pub fn class_accessible(&self, class: ClassId) -> bool {
+        let package = self.cx.sources.files[self.cx.scope.file_index].package;
+        self.cx.sources.class_visible(self.model(), class, package)
     }
 
     pub fn field_constant(&self, field: FieldId, ty: &Type) -> Option<Const> {
@@ -164,12 +188,14 @@ impl Attr<'_, '_> {
         let is_static = info.flags.contains(Flags::STATIC);
         let flags = info.flags;
         let descriptor = Symbol::intern(&ty.descriptor(model));
-        if !self.accessible(field.class, flags) {
-            let key = if flags.contains(Flags::PRIVATE) {
-                messages::PRIVATE_ACCESS
-            } else {
-                messages::NOT_PUBLIC_ACCESS
-            };
+        let is_super = receiver.as_ref().is_some_and(|r| {
+            matches!(r.kind, ExprKind::This) && r.ty != Type::class(self.cx.class)
+        });
+        let prev = std::mem::replace(&mut self.select_super, is_super);
+        let ok = self.accessible(field.class, flags, site);
+        self.select_super = prev;
+        if !ok {
+            let key = Self::access_error_key(flags);
             let owner = self.types().simple_name(field.class);
             self.error(key, at, &[name.to_string(), owner]);
             return Expr::error(pos);
@@ -219,6 +245,13 @@ impl Attr<'_, '_> {
                     if self.is_static {
                         self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
                         return Expr::error(pos);
+                    }
+                    if self.in_prologue {
+                        self.error(
+                            messages::CANT_REF_BEFORE_CTOR_CALLED,
+                            at,
+                            &[name.to_string()],
+                        );
                     }
                     Expr::new(ExprKind::This, Type::class(self.cx.class), pos)
                 }
@@ -317,6 +350,10 @@ impl Attr<'_, '_> {
             Resolved::Package(p) => {
                 let internal = format!("{}/{}", p.replace('.', "/"), name);
                 if let Some(c) = model.find(&internal) {
+                    if !self.class_accessible(c) {
+                        self.error(messages::CLASS_NOT_PUBLIC, at, &[name, p]);
+                        return Resolved::Error;
+                    }
                     return Resolved::Type(c);
                 }
                 if allow_pkg {
@@ -407,10 +444,10 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub fn method_candidates(&self, site: ClassId, name: &str) -> (Vec<Cand>, bool) {
+    pub fn method_candidates(&self, site: ClassId, name: &str) -> (Vec<Cand>, Option<Flags>) {
         let model = self.model();
         let mut out: Vec<Cand> = Vec::new();
-        let mut hidden = false;
+        let mut hidden = None;
         let mut ids = model.methods_named(site, name).unwrap_or_default();
         if self.types().is_interface(site) {
             ids.extend(
@@ -442,8 +479,8 @@ impl Attr<'_, '_> {
             {
                 continue;
             }
-            if !self.accessible(id.class, info.flags) {
-                hidden = true;
+            if !self.accessible(id.class, info.flags, site) {
+                hidden = hidden.or(Some(info.flags));
                 continue;
             }
             out.push(Cand {
@@ -460,10 +497,10 @@ impl Attr<'_, '_> {
         (out, hidden)
     }
 
-    pub fn ctor_candidates(&self, class: ClassId) -> (Vec<Cand>, bool) {
+    pub fn ctor_candidates(&self, class: ClassId) -> (Vec<Cand>, Option<Flags>) {
         let model = self.model();
         let mut out = Vec::new();
-        let mut hidden = false;
+        let mut hidden = None;
         for id in model.declared_methods(class, "<init>").unwrap_or_default() {
             let Some(info) = model.method(id) else {
                 continue;
@@ -471,8 +508,8 @@ impl Attr<'_, '_> {
             if info.flags.contains(Flags::SYNTHETIC) {
                 continue;
             }
-            if !self.accessible(class, info.flags) {
-                hidden = true;
+            if !self.accessible(class, info.flags, class) {
+                hidden = hidden.or(Some(info.flags));
                 continue;
             }
             out.push(Cand {

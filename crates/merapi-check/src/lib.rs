@@ -2,6 +2,8 @@ mod assign;
 mod attr;
 mod bits;
 mod body;
+mod bridges;
+mod check;
 mod constfold;
 mod enter;
 mod exc;

@@ -81,6 +81,8 @@ pub struct Attr<'a, 'c> {
     pub(crate) targets: Vec<Target>,
     pub in_ctor: bool,
     pub constant_only: bool,
+    pub select_super: bool,
+    pub in_prologue: bool,
     labeled_loop: bool,
 }
 
@@ -154,6 +156,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             targets: Vec::new(),
             in_ctor: false,
             constant_only: false,
+            select_super: false,
+            in_prologue: false,
             labeled_loop: false,
         }
     }
@@ -1005,6 +1009,7 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
         ];
         diagnostics.push(d);
     }
+    diagnostics.extend(cx.check_implementations());
     let mut fields = Vec::new();
     let mut initializers = Vec::new();
     let mut init_order = Vec::new();
@@ -1099,6 +1104,7 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
             }
             ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) => {
                 if let Some(mi) = method_of_member(member_index) {
+                    diagnostics.extend(cx.check_method_override(mi, member));
                     let (unit, d) = crate::body::method(&cx, mi, member);
                     diagnostics.extend(d);
                     methods.push(unit);
@@ -1138,25 +1144,31 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
         }
     }
     let _ = (emitted_fields, emitted_methods);
+    methods.extend(crate::bridges::bridges(
+        model,
+        &cx.types,
+        sources,
+        cx.class,
+        crate::enter::decl_keyword_pos(&decl),
+    ));
     let interfaces = info.interfaces.iter().filter_map(Type::class_id).collect();
-    Some(Attributed {
-        unit: ClassUnit {
-            class: cx.class,
-            name: info.name,
-            flags: info.flags,
-            superclass: info.superclass_id(),
-            interfaces,
-            fields,
-            methods,
-            initializers,
-            init_order,
-            uses_assert: cx.uses_assert.get(),
-            decl_pos: crate::enter::decl_keyword_pos(&decl),
-            file: cx.file,
-            source_file: info
-                .source_file
-                .unwrap_or_else(|| Symbol::intern("Unknown.java")),
-        },
-        diagnostics,
-    })
+    let unit = ClassUnit {
+        class: cx.class,
+        name: info.name,
+        flags: info.flags,
+        superclass: info.superclass_id(),
+        interfaces,
+        fields,
+        methods,
+        initializers,
+        init_order,
+        uses_assert: cx.uses_assert.get(),
+        decl_pos: crate::enter::decl_keyword_pos(&decl),
+        file: cx.file,
+        source_file: info
+            .source_file
+            .unwrap_or_else(|| Symbol::intern("Unknown.java")),
+    };
+    diagnostics.extend(crate::check::cyclic_constructors(&unit));
+    Some(Attributed { unit, diagnostics })
 }

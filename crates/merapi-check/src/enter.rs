@@ -184,11 +184,140 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
                 TRANSIENT_KW => Flags::TRANSIENT.0,
                 VOLATILE_KW => Flags::VOLATILE.0,
                 DEFAULT_KW => Flags::DEFAULT.0,
+                STRICTFP_KW => Flags::STRICT.0,
                 _ => 0,
             };
         }
     }
     Flags(flags)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ModTarget {
+    TopClass,
+    Field { iface: bool },
+    Ctor,
+    Method { iface: bool },
+}
+
+const FLAG_NAMES: [(u32, &str); 13] = [
+    (Flags::PUBLIC.0, "public"),
+    (Flags::PRIVATE.0, "private"),
+    (Flags::PROTECTED.0, "protected"),
+    (Flags::STATIC.0, "static"),
+    (Flags::FINAL.0, "final"),
+    (Flags::SYNCHRONIZED.0, "synchronized"),
+    (Flags::VOLATILE.0, "volatile"),
+    (Flags::TRANSIENT.0, "transient"),
+    (Flags::NATIVE.0, "native"),
+    (Flags::INTERFACE.0, "interface"),
+    (Flags::ABSTRACT.0, "abstract"),
+    (Flags::STRICT.0, "strictfp"),
+    (Flags::DEFAULT.0, "default"),
+];
+
+fn flag_set(flags: u32) -> String {
+    FLAG_NAMES
+        .iter()
+        .filter(|(f, _)| flags & f != 0)
+        .map(|(_, n)| *n)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn first_flag(flags: u32) -> &'static str {
+    FLAG_NAMES
+        .iter()
+        .find(|(f, _)| flags & f != 0)
+        .map(|(_, n)| *n)
+        .unwrap_or("")
+}
+
+pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnostic> {
+    let access = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
+    let f = flags.0;
+    let mask = match target {
+        ModTarget::TopClass => {
+            Flags::PUBLIC.0
+                | Flags::FINAL.0
+                | Flags::ABSTRACT.0
+                | Flags::STRICT.0
+                | Flags::INTERFACE.0
+        }
+        ModTarget::Field { iface: false } => {
+            access | Flags::FINAL.0 | Flags::STATIC.0 | Flags::VOLATILE.0 | Flags::TRANSIENT.0
+        }
+        ModTarget::Field { iface: true } => Flags::FINAL.0 | Flags::STATIC.0 | Flags::PUBLIC.0,
+        ModTarget::Ctor => access,
+        ModTarget::Method { iface: false } => {
+            access
+                | Flags::ABSTRACT.0
+                | Flags::STATIC.0
+                | Flags::NATIVE.0
+                | Flags::SYNCHRONIZED.0
+                | Flags::FINAL.0
+                | Flags::STRICT.0
+        }
+        ModTarget::Method { iface: true } => {
+            if f & (Flags::DEFAULT.0 | Flags::STATIC.0 | Flags::PRIVATE.0) != 0 {
+                Flags::ABSTRACT.0
+                    | Flags::PRIVATE.0
+                    | Flags::STATIC.0
+                    | Flags::PUBLIC.0
+                    | Flags::STRICT.0
+                    | Flags::DEFAULT.0
+            } else {
+                Flags::ABSTRACT.0 | Flags::PUBLIC.0
+            }
+        }
+    };
+    let illegal = f & !mask;
+    if illegal != 0 {
+        return Some(
+            Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                .arg(flag_set(illegal))
+                .at(at),
+        );
+    }
+    let disjoint: [(u32, u32); 6] = [
+        (
+            Flags::ABSTRACT.0,
+            Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::DEFAULT.0,
+        ),
+        (Flags::STATIC.0 | Flags::PRIVATE.0, Flags::DEFAULT.0),
+        (
+            Flags::ABSTRACT.0 | Flags::INTERFACE.0,
+            Flags::FINAL.0 | Flags::NATIVE.0 | Flags::SYNCHRONIZED.0,
+        ),
+        (Flags::PUBLIC.0, Flags::PRIVATE.0 | Flags::PROTECTED.0),
+        (Flags::PRIVATE.0, Flags::PUBLIC.0 | Flags::PROTECTED.0),
+        (Flags::FINAL.0, Flags::VOLATILE.0),
+    ];
+    for (i, (a, b)) in disjoint.iter().enumerate() {
+        if i == 0 && target == ModTarget::TopClass {
+            continue;
+        }
+        if f & a != 0 && f & b != 0 {
+            return Some(
+                Diagnostic::error(messages::ILLEGAL_COMBINATION_OF_MODIFIERS)
+                    .arg(first_flag(f & a))
+                    .arg(first_flag(f & b))
+                    .at(at),
+            );
+        }
+    }
+    if target != ModTarget::TopClass
+        && f & (Flags::ABSTRACT.0 | Flags::NATIVE.0) != 0
+        && f & Flags::STRICT.0 != 0
+    {
+        return Some(
+            Diagnostic::error(messages::ILLEGAL_COMBINATION_OF_MODIFIERS)
+                .arg(first_flag(f & (Flags::ABSTRACT.0 | Flags::NATIVE.0)))
+                .arg("strictfp")
+                .at(at),
+        );
+    }
+    None
 }
 
 pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> Entered {
@@ -214,6 +343,18 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             let pos = decl_keyword_pos(&decl);
             let decl_span = node_span(unit.file, pos, decl.syntax());
             let flags = modifier_flags(decl_modifiers(&decl).as_ref());
+            let checked = if matches!(decl, ast::TypeDecl::InterfaceDecl(_)) {
+                Flags(flags.0 | Flags::INTERFACE.0)
+            } else {
+                flags
+            };
+            if matches!(
+                decl,
+                ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
+            ) && let Some(d) = check_flags(ModTarget::TopClass, checked, decl_span)
+            {
+                diagnostics.push(d);
+            }
             if flags.contains(Flags::PUBLIC) {
                 let stem = unit
                     .path
@@ -333,6 +474,24 @@ impl Sources {
         ast::CompilationUnit::cast_root(SyntaxNode::new_root(self.files[file].green.clone()))
     }
 
+    pub fn class_visible(&self, model: &Model, class: ClassId, from_package: Symbol) -> bool {
+        if model.class_package(class)
+            == model.lookup_package(ModuleId::UNNAMED, from_package.as_str())
+        {
+            return true;
+        }
+        if let Some(i) = self.class_index(class) {
+            return self
+                .decl(i)
+                .and_then(|d| d.syntax().children().find_map(ast::Modifiers::cast))
+                .is_some_and(|m| m.has(PUBLIC_KW));
+        }
+        model
+            .complete(class)
+            .map(|i| i.flags.contains(Flags::PUBLIC))
+            .unwrap_or(true)
+    }
+
     pub fn decl(&self, index: usize) -> Option<ast::TypeDecl> {
         let class = &self.classes()[index];
         self.root(class.file).type_decls().nth(class.decl)
@@ -425,6 +584,18 @@ impl Sources {
             let found = model
                 .find(&class_name)
                 .or_else(|| self.class_named(&class_name));
+            if let Some(class) = found
+                && class_segments >= 2
+                && !self.class_visible(model, class, self.files[file_index].package)
+            {
+                scope.diagnostics.push(
+                    Diagnostic::error(messages::CLASS_NOT_PUBLIC)
+                        .arg(texts[class_segments - 1].clone())
+                        .arg(texts[..class_segments - 1].join("."))
+                        .at(span(fid, dot_pos(class_segments - 2), import_end)),
+                );
+                continue;
+            }
             let Some(class) = found else {
                 let package = texts[..class_segments - 1].join("/");
                 let pid = model.lookup_package(ModuleId::UNNAMED, &package);
@@ -702,7 +873,8 @@ impl Sources {
             for (member_index, member) in body.members().enumerate() {
                 match member {
                     ast::Member::FieldDecl(f) => {
-                        let mut fflags = modifier_flags(f.modifiers().as_ref()).0;
+                        let raw_fflags = modifier_flags(f.modifiers().as_ref());
+                        let mut fflags = raw_fflags.0;
                         if class.is_interface {
                             fflags |= Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0;
                         }
@@ -718,6 +890,15 @@ impl Sources {
                             let mut ty = base.clone();
                             for _ in 0..d.dims() {
                                 ty = Type::array(ty);
+                            }
+                            if let Some(d) = check_flags(
+                                ModTarget::Field {
+                                    iface: class.is_interface,
+                                },
+                                raw_fflags,
+                                token_span(file.file, &name_tok),
+                            ) {
+                                diagnostics.push(d);
                             }
                             if fields.iter().any(|x| x.name == name) {
                                 diagnostics.push(
@@ -758,14 +939,23 @@ impl Sources {
                                 "generic method declarations",
                             ));
                         }
-                        let mut mflags = modifier_flags(m.modifiers().as_ref()).0;
+                        let raw_mflags = modifier_flags(m.modifiers().as_ref());
+                        if let Some(d) = check_flags(
+                            ModTarget::Method {
+                                iface: class.is_interface,
+                            },
+                            raw_mflags,
+                            token_span(file.file, &name_tok),
+                        ) {
+                            diagnostics.push(d);
+                        }
+                        let mut mflags = raw_mflags.0;
                         if class.is_interface {
                             let explicit_private = mflags & Flags::PRIVATE.0 != 0;
                             if !explicit_private {
                                 mflags |= Flags::PUBLIC.0;
                             }
-                            if m.body().is_none()
-                                && mflags & (Flags::STATIC.0 | Flags::DEFAULT.0) == 0
+                            if mflags & (Flags::STATIC.0 | Flags::DEFAULT.0) == 0
                                 && !explicit_private
                             {
                                 mflags |= Flags::ABSTRACT.0;
@@ -808,17 +998,6 @@ impl Sources {
                             );
                             continue;
                         }
-                        let body = m.body().is_some();
-                        let abstract_like = mflags & (Flags::ABSTRACT.0 | Flags::NATIVE.0) != 0;
-                        let at = token_span(file.file, &name_tok);
-                        if body && mflags & Flags::ABSTRACT.0 != 0 && !class.is_interface {
-                            diagnostics.push(
-                                Diagnostic::error(messages::ABSTRACT_METH_CANT_HAVE_BODY).at(at),
-                            );
-                        } else if !body && !abstract_like {
-                            diagnostics
-                                .push(Diagnostic::error(messages::MISSING_METHOD_BODY).at(at));
-                        }
                         methods.push(MethodInfo {
                             name,
                             descriptor: Symbol::intern(&descriptor),
@@ -843,6 +1022,13 @@ impl Sources {
                             continue;
                         }
                         has_ctor = true;
+                        if let Some(d) = check_flags(
+                            ModTarget::Ctor,
+                            modifier_flags(c.modifiers().as_ref()),
+                            token_span(file.file, &name_tok),
+                        ) {
+                            diagnostics.push(d);
+                        }
                         let mut mflags = modifier_flags(c.modifiers().as_ref()).0
                             & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
                         let (params, parameters, varargs) =
@@ -1260,6 +1446,19 @@ impl TypeScope<'_> {
                     TypeOrPackage::Package(p) => {
                         let internal = format!("{}/{}", p.replace('.', "/"), name);
                         if let Some(c) = self.model.find(&internal) {
+                            if !self.sources.class_visible(
+                                self.model,
+                                c,
+                                self.sources.files[self.file_index].package,
+                            ) {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::CLASS_NOT_PUBLIC)
+                                        .arg(name)
+                                        .arg(p)
+                                        .at(at),
+                                );
+                                return TypeOrPackage::Missing;
+                            }
                             return TypeOrPackage::Type(c);
                         }
                         if allow_package {

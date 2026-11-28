@@ -422,8 +422,8 @@ pub const CANT_INHERIT_FINAL: MessageKey = MessageKey {
 
 pub const MISSING_METHOD_BODY: MessageKey = MessageKey {
     code: "M2050",
-    merapi: "missing method body, or declare the method abstract",
-    javac: "missing method body, or declare abstract",
+    merapi: "method `{0}` in `{1}` is missing a body, or should be declared abstract",
+    javac: "method {0} in {1} is missing a method body, or should be declared abstract",
     ecj: "This method requires a body instead of a semicolon",
 };
 
@@ -558,6 +558,139 @@ pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
     merapi: "expected a reference type, found `{0}`",
     javac: "unexpected type\n  required: reference\n  found:    {0}",
     ecj: "{0} is not a valid type's argument for the synchronized statement",
+};
+
+pub const OVERRIDE_STATIC: MessageKey = MessageKey {
+    code: "M2130",
+    merapi: "{0}: the overriding method is static",
+    javac: "{0}\n  overriding method is static",
+    ecj: "This static method cannot hide the instance method from the supertype: {0}",
+};
+
+pub const OVERRIDE_METH: MessageKey = MessageKey {
+    code: "M2131",
+    merapi: "{0}: the overridden method is {1}",
+    javac: "{0}\n  overridden method is {1}",
+    ecj: "Cannot override the {1} method: {0}",
+};
+
+pub const OVERRIDE_WEAKER_ACCESS: MessageKey = MessageKey {
+    code: "M2132",
+    merapi: "{0}: attempting to assign weaker access privileges; was {1}",
+    javac: "{0}\n  attempting to assign weaker access privileges; was {1}",
+    ecj: "Cannot reduce the visibility of the inherited method: {0}",
+};
+
+pub const OVERRIDE_INCOMPATIBLE_RET: MessageKey = MessageKey {
+    code: "M2133",
+    merapi: "{0}: return type `{1}` is not compatible with `{2}`",
+    javac: "{0}\n  return type {1} is not compatible with {2}",
+    ecj: "The return type is incompatible with {2}: {0}",
+};
+
+pub const OVERRIDE_METH_DOESNT_THROW: MessageKey = MessageKey {
+    code: "M2134",
+    merapi: "{0}: the overridden method does not throw `{1}`",
+    javac: "{0}\n  overridden method does not throw {1}",
+    ecj: "Exception {1} is not compatible with throws clause in {0}",
+};
+
+pub const METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = MessageKey {
+    code: "M2135",
+    merapi: "method `{0}` is annotated with @Override but does not override or implement a supertype method",
+    javac: "{0} in {1} does not override or implement a method from a supertype",
+    ecj: "The method {0} must override or implement a supertype method",
+};
+
+pub const STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE: MessageKey = MessageKey {
+    code: "M2136",
+    merapi: "static method `{0}` in `{1}` cannot be annotated with @Override",
+    javac: "static method {0} in {1} cannot be annotated with @Override",
+    ecj: "The method must override or implement a supertype method",
+};
+
+pub const RECURSIVE_CTOR_INVOCATION: MessageKey = MessageKey {
+    code: "M2137",
+    merapi: "recursive constructor invocation",
+    javac: "recursive constructor invocation",
+    ecj: "Recursive constructor invocation",
+};
+
+pub const PROTECTED_ACCESS: MessageKey = MessageKey {
+    code: "M2138",
+    merapi: "`{0}` is protected in `{1}`",
+    javac: "{0} has protected access in {1}",
+    ecj: "The member {0} of the type {1} is not visible",
+};
+
+pub const CLASS_NOT_PUBLIC: MessageKey = MessageKey {
+    code: "M2139",
+    merapi: "`{0}` is not public in `{1}` and cannot be accessed from outside its package",
+    javac: "{0} is not public in {1}; cannot be accessed from outside package",
+    ecj: "The type {0} is not visible",
+};
+
+pub const ABSTRACT_CANT_BE_ACCESSED_DIRECTLY: MessageKey = MessageKey {
+    code: "M2140",
+    merapi: "abstract {0} `{1}` in `{2}` cannot be called directly",
+    javac: "abstract {0} {1} in {2} cannot be accessed directly",
+    ecj: "Cannot directly invoke the abstract method {1} for the type {2}",
+};
+
+pub const CANT_REF_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
+    code: "M2141",
+    merapi: "cannot reference `{0}` before the superclass constructor has been called",
+    javac: "reference to {0} may only appear after an explicit constructor invocation",
+    ecj: "Cannot refer to an instance field {0} while explicitly invoking a constructor",
+};
+
+pub const MOD_NOT_ALLOWED_HERE: MessageKey = MessageKey {
+    code: "M2145",
+    merapi: "modifier `{0}` is not allowed here",
+    javac: "modifier {0} not allowed here",
+    ecj: "Illegal modifier {0}; only public, abstract & final are permitted",
+};
+
+pub const ILLEGAL_COMBINATION_OF_MODIFIERS: MessageKey = MessageKey {
+    code: "M2146",
+    merapi: "illegal combination of modifiers `{0}` and `{1}`",
+    javac: "illegal combination of modifiers: {0} and {1}",
+    ecj: "Illegal combination of modifiers: {0} and {1}",
+};
+
+pub const INTF_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
+    code: "M2147",
+    merapi: "abstract interface methods cannot have a body",
+    javac: "interface abstract methods cannot have body",
+    ecj: "Abstract methods do not specify a body",
+};
+
+pub const NATIVE_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
+    code: "M2148",
+    merapi: "native methods cannot have a body",
+    javac: "native methods cannot have a body",
+    ecj: "Native methods do not specify a body",
+};
+
+pub const NOT_ENCL_CLASS: MessageKey = MessageKey {
+    code: "M2142",
+    merapi: "`{0}` is not an enclosing class",
+    javac: "not an enclosing class: {0}",
+    ecj: "No enclosing instance of the type {0} is accessible in scope",
+};
+
+pub const ILLEGAL_DEFAULT_SUPER_CALL_REDUNDANT: MessageKey = MessageKey {
+    code: "M2144",
+    merapi: "bad type qualifier `{0}` in a default super call: redundant interface `{0}` is extended by `{1}`",
+    javac: "bad type qualifier {0} in default super call\n  redundant interface {0} is extended by {1}",
+    ecj: "Illegal reference to super type {0}, cannot bypass the more specific direct super type {1}",
+};
+
+pub const ILLEGAL_STATIC_INTF_METH_CALL: MessageKey = MessageKey {
+    code: "M2143",
+    merapi: "static interface method called through an instance: use the type `{0}` instead",
+    javac: "illegal static interface method call\n  the receiver expression should be replaced with the type qualifier '{0}'",
+    ecj: "This static method of interface {0} can only be accessed as {0}.{1}",
 };
 
 pub const DIFFERENT_CASE_KINDS: MessageKey = MessageKey {

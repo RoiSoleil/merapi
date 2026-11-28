@@ -72,14 +72,30 @@ impl Attr<'_, '_> {
                 _ => Expr::error(pos),
             },
             ast::Expr::ThisExpr(t) => {
-                if t.qualifier().is_some() {
-                    self.unsupported(node, "qualified this");
-                    return Expr::error(pos);
+                if let Some(q) = t.qualifier() {
+                    match self.qualifier(&q, true, false) {
+                        Resolved::Type(c) if c == self.cx.class => {}
+                        Resolved::Type(c) => {
+                            let at = self.span_of(node);
+                            let shown = self.types().simple_name(c);
+                            self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
+                            return Expr::error(pos);
+                        }
+                        _ => return Expr::error(pos),
+                    }
                 }
                 if self.is_static {
                     let at = self.span_of(node);
                     self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
                     return Expr::error(pos);
+                }
+                if self.in_prologue {
+                    let at = self.span_of(node);
+                    self.error(
+                        messages::CANT_REF_BEFORE_CTOR_CALLED,
+                        at,
+                        &["this".to_string()],
+                    );
                 }
                 Expr::new(ExprKind::This, Type::class(self.cx.class), pos)
             }
@@ -194,6 +210,14 @@ impl Attr<'_, '_> {
                             self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
                             return Resolved::Error;
                         }
+                        if self.in_prologue {
+                            let at = self.span_of(recv.syntax());
+                            self.error(
+                                messages::CANT_REF_BEFORE_CTOR_CALLED,
+                                at,
+                                &["super".to_string()],
+                            );
+                        }
                         let sup = self.cx.info.superclass.clone().unwrap_or(Type::Error);
                         Resolved::Value(Expr::new(ExprKind::This, sup, pref(recv.syntax())))
                     }
@@ -242,11 +266,73 @@ impl Attr<'_, '_> {
         let (site_class, site) = match &receiver_node {
             None => (self.cx.class, Site::Implicit),
             Some(ast::Expr::SuperExpr(s)) => {
-                if s.qualifier().is_some() {
-                    self.unsupported(node, "qualified super");
+                let qualified = match s.qualifier() {
+                    Some(q) => match self.qualifier(&q, true, false) {
+                        Resolved::Type(c) if c == self.cx.class => None,
+                        Resolved::Type(c) => {
+                            let interfaces: Vec<ClassId> = self
+                                .cx
+                                .info
+                                .interfaces
+                                .iter()
+                                .filter_map(|t| t.class_id())
+                                .collect();
+                            let direct = interfaces.contains(&c);
+                            let dot = token_of(s.syntax(), |k| k == DOT)
+                                .map(|t| t.text_range().start())
+                                .unwrap_or_else(|| start(s.syntax()));
+                            let at = self.span_at(dot, s.syntax());
+                            let shown = self.types().simple_name(c);
+                            if !(direct && self.types().is_interface(c) && !self.is_static) {
+                                self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
+                                let _ = self.args(mc.args());
+                                return Expr::error(pos);
+                            }
+                            let supertypes: Vec<ClassId> = self
+                                .cx
+                                .info
+                                .superclass_id()
+                                .into_iter()
+                                .chain(interfaces.iter().copied())
+                                .collect();
+                            let redundant = supertypes
+                                .iter()
+                                .copied()
+                                .find(|&i| i != c && self.types().is_subclass(i, c));
+                            if let Some(i) = redundant {
+                                let other = self.types().simple_name(i);
+                                self.error(
+                                    messages::ILLEGAL_DEFAULT_SUPER_CALL_REDUNDANT,
+                                    at,
+                                    &[shown, other],
+                                );
+                                let _ = self.args(mc.args());
+                                return Expr::error(pos);
+                            }
+                            Some(c)
+                        }
+                        _ => {
+                            let _ = self.args(mc.args());
+                            return Expr::error(pos);
+                        }
+                    },
+                    None => None,
+                };
+                if self.is_static {
+                    let at = self.span_of(s.syntax());
+                    self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                    let _ = self.args(mc.args());
                     return Expr::error(pos);
                 }
-                match self.cx.info.superclass_id() {
+                if self.in_prologue {
+                    let at = self.span_of(s.syntax());
+                    self.error(
+                        messages::CANT_REF_BEFORE_CTOR_CALLED,
+                        at,
+                        &["super".to_string()],
+                    );
+                }
+                match qualified.or(self.cx.info.superclass_id()) {
                     Some(c) => (c, Site::Super),
                     None => return Expr::error(pos),
                 }
@@ -279,7 +365,9 @@ impl Attr<'_, '_> {
             },
         };
         let args = self.args(mc.args());
+        let prev_super = std::mem::replace(&mut self.select_super, matches!(site, Site::Super));
         let (mut cands, mut hidden) = self.method_candidates(site_class, &name);
+        self.select_super = prev_super;
         let mut site_class = site_class;
         let mut via_static_import = false;
         if cands.is_empty() && matches!(site, Site::Implicit) {
@@ -298,7 +386,7 @@ impl Attr<'_, '_> {
             for c in classes {
                 let (found, h) = self.method_candidates(c, &name);
                 let found: Vec<_> = found.into_iter().filter(|m| m.is_static()).collect();
-                hidden |= h;
+                hidden = hidden.or(h);
                 if !found.is_empty() {
                     cands = found;
                     site_class = c;
@@ -308,10 +396,10 @@ impl Attr<'_, '_> {
             }
         }
         if cands.is_empty() {
-            if hidden {
+            if let Some(flags) = hidden {
                 let owner = self.types().simple_name(site_class);
                 let desc = format!("{name}({})", self.arg_list(&args));
-                self.error(messages::PRIVATE_ACCESS, at, &[desc, owner]);
+                self.error(Self::access_error_key(flags), at, &[desc, owner]);
             } else {
                 let location = match &site {
                     Site::Value(v) => self.value_location(v, node),
@@ -347,9 +435,32 @@ impl Attr<'_, '_> {
         let cand = cands[index].clone();
         let args = self.convert_args(&cand, phase, args, pos);
         let super_call = matches!(site, Site::Super);
+        if super_call && cand.flags.contains(Flags::ABSTRACT) {
+            let desc = format!("{}({})", name, self.types().display_list(&cand.params));
+            let owner = self.types().simple_name(cand.owner);
+            self.error(
+                messages::ABSTRACT_CANT_BE_ACCESSED_DIRECTLY,
+                at,
+                &["method".to_string(), desc, owner],
+            );
+            return Expr::error(pos);
+        }
         let (kind, member) = self.invoke_kind(&cand, site_class, super_call);
         let ret = cand.ret.clone();
         let thrown = cand.thrown.clone();
+        if cand.is_static()
+            && matches!(site, Site::Value(_))
+            && self.types().is_interface(cand.owner)
+        {
+            let shown = self.types().simple_name(cand.owner);
+            let call_at = self.span_at(pos, node);
+            self.error(
+                messages::ILLEGAL_STATIC_INTF_METH_CALL,
+                call_at,
+                &[shown, name],
+            );
+            return Expr::error(pos);
+        }
         if cand.is_static() {
             let call = Expr::new(
                 ExprKind::Invoke {
@@ -384,6 +495,10 @@ impl Attr<'_, '_> {
                     self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
                     return Expr::error(pos);
                 }
+                if self.in_prologue && matches!(site, Site::Implicit) {
+                    let desc = format!("{}({})", name, self.types().display_list(&cand.params));
+                    self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[desc]);
+                }
                 Expr::new(ExprKind::This, Type::class(self.cx.class), pos)
             }
         };
@@ -405,7 +520,9 @@ impl Attr<'_, '_> {
         let pos = pref(node);
         let is_this = mc.name().is_some_and(|t| t.kind() == THIS_KW);
         let at = self.span_at(start(node), node);
+        let prologue = std::mem::replace(&mut self.in_prologue, true);
         let args = self.args(mc.args());
+        self.in_prologue = prologue;
         let site = if is_this {
             Some(self.cx.class)
         } else {
@@ -414,7 +531,10 @@ impl Attr<'_, '_> {
         let Some(site) = site else {
             return (Expr::error(pos), is_this);
         };
-        (self.resolve_ctor_call(site, args, pos, at), is_this)
+        let prev = std::mem::replace(&mut self.select_super, true);
+        let call = self.resolve_ctor_call(site, args, pos, at);
+        self.select_super = prev;
+        (call, is_this)
     }
 
     pub fn resolve_ctor_call(
@@ -427,9 +547,9 @@ impl Attr<'_, '_> {
         let (cands, hidden) = self.ctor_candidates(site);
         let name = self.types().simple_name(site);
         if cands.is_empty() {
-            if hidden {
+            if let Some(flags) = hidden {
                 let desc = format!("{name}({})", self.arg_list(&args));
-                self.error(messages::PRIVATE_ACCESS, at, &[desc, name]);
+                self.error(Self::access_error_key(flags), at, &[desc, name]);
             }
             return Expr::error(pos);
         }
@@ -459,6 +579,7 @@ impl Attr<'_, '_> {
                     pos,
                 )
             }
+            Selection::Ambiguous(_, _) if args.iter().any(Expr::is_error) => Expr::error(pos),
             Selection::Ambiguous(a, b) => {
                 let (a, b) = (cands[a].clone(), cands[b].clone());
                 self.report_ambiguous(&a, &b, &name, at);
