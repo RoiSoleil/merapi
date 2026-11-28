@@ -167,9 +167,6 @@ impl Attr<'_, '_> {
         let Some(Type::Array(elem)) = minfo.params.last() else {
             return;
         };
-        if self.types().is_reifiable(elem) {
-            return;
-        }
         let safe = mods.is_some_and(|m| {
             m.annotations().any(|a| {
                 a.name().is_some_and(|n| {
@@ -178,6 +175,27 @@ impl Attr<'_, '_> {
                 })
             })
         });
+        if self.types().is_reifiable(elem) {
+            use merapi_model::Flags;
+            let mut allowed = Flags::STATIC.0 | Flags::FINAL.0;
+            if self.cx.sources.options.source >= 9 {
+                allowed |= Flags::PRIVATE.0;
+            }
+            if safe
+                && (minfo.is_constructor() || minfo.flags.0 & allowed != 0)
+                && let Some(decl) = list.as_ref().and_then(|l| l.syntax().parent())
+            {
+                let at = self.span_at(crate::lints::name_pos(&decl), &decl);
+                let reason = format!("Varargs element type {} is reifiable.", self.display(elem));
+                self.warn(
+                    "varargs",
+                    crate::lint_messages::VARARGS_REDUNDANT_TRUSTME_ANNO,
+                    at,
+                    &["SafeVarargs".to_string(), reason],
+                );
+            }
+            return;
+        }
         if safe {
             return;
         }

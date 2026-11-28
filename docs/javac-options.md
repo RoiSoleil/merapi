@@ -1,0 +1,134 @@
+# javac option parity
+
+Every option of `com.sun.tools.javac.main.Option` (JDK 27) and its status in Merapi's `javac` mode.
+Status values: **done** (same behaviour as javac, covered by oracle fixtures or driver tests),
+**partial** (accepted and validated, some effects missing), **accepted** (parsed and validated
+like javac, no effect yet), **planned** (milestone in parentheses).
+
+## Standard options
+
+| Option | Status | Notes |
+|---|---|---|
+| `@<file>` | done | Argument files, `JDK_JAVAC_OPTIONS`. |
+| `-A<key>[=<value>]` | accepted | Annotation processing is M8. |
+| `--add-modules` | done | M6. |
+| `--boot-class-path`, `-bootclasspath` | partial | Validated against `--release`/`-source` like `Arguments`; not used for lookup. |
+| `--class-path`, `-classpath`, `-cp` | done | `CLASSPATH` fallback. |
+| `-d` | done | Module subdirectories in multi-module mode. |
+| `-deprecation` | done | Same as `-Xlint:deprecation`. |
+| `--enable-preview` | done | Disables the `preview` lint category like javac. |
+| `-encoding` | done | |
+| `-endorseddirs`, `-extdirs` | partial | Validated, not used for lookup. |
+| `-g`, `-g:none`, `-g:{lines,vars,source}` | done | Keys combine like `G_CUSTOM`; invalid keys are rejected. |
+| `-h <dir>` | done | JNI headers like `JNIWriter` (driver test against javac). |
+| `--help`, `-help`, `-?` | done | javac's text in `javac` mode. |
+| `--help-extra`, `-X` | done | |
+| `-implicit:{none,class}` | done | |
+| `-J<flag>` | accepted | No JVM is started before M8. |
+| `--limit-modules` | done | M6. |
+| `--module`, `-m` | done | M6. |
+| `--module-path`, `-p` | done | M6. |
+| `--module-source-path` | done | M6. |
+| `--module-version` | done | |
+| `-nowarn` | done | Keeps mandatory (aggregated) and strict warnings, like `Log.emitWarnings`. |
+| `-parameters` | done | `MethodParameters` with names (runtime fixture). |
+| `-proc:{none,only,full}`, `-processor`, `--processor-path`, `-processorpath`, `--processor-module-path` | accepted | M8. |
+| `-profile` | accepted | Value not validated yet. |
+| `--release` | done | M6, `ct.sym`. |
+| `-s` | accepted | No processors before M8. |
+| `--source`, `-source` | done | |
+| `--source-path`, `-sourcepath` | done | |
+| `--system` | partial | Validated, the running JDK image is used. |
+| `--target`, `-target` | done | |
+| `--upgrade-module-path` | partial | Parsed, not used for lookup. |
+| `-verbose` | accepted | No verbose output. |
+| `--version`, `-version`, `--full-version`, `-fullversion` | done | |
+| `-Werror` | done | `warnings found and -Werror specified` where `JavaCompiler.errorCount()` reports it. |
+| `-Werror:<key>(,<key>)*` | done | Only warnings of these categories count (`werrorLint`). |
+
+## Extra options
+
+| Option | Status | Notes |
+|---|---|---|
+| `--add-exports`, `--add-reads`, `--patch-module` | done | M6. |
+| `--add-opens` | done | Warning `addopens.ignored` like javac. |
+| `--default-module-for-created-files` | accepted | M8. |
+| `--disable-line-doc-comments` | accepted | |
+| `-Djava.endorsed.dirs=`, `-Djava.ext.dirs=` | accepted | |
+| `--help-lint` | done | |
+| `-Xbootclasspath:`, `-Xbootclasspath/a:`, `-Xbootclasspath/p:` | partial | Validated, not used for lookup. |
+| `-Xdiags:{compact,verbose}` | done | Compact rewriting of single-candidate argument mismatches (`MethodResolutionDiagHelper`). |
+| `-Xdoclint`, `-Xdoclint:`, `-Xdoclint/package:` | accepted | No doclint checks. |
+| `-Xlint` | done | Every category. |
+| `-Xlint:<key>(,<key>)*` | done | Set semantics of `Options.getLintCategoriesOf`, `all`, `none`, `-key`, aliases. |
+| `-Xmaxerrs`, `-Xmaxwarns` | done | Non-positive values mean unlimited, ill-formed numbers are ignored, `count.*.recompile` lines. |
+| `-Xpkginfo:{always,legacy,nonempty}` | done | |
+| `-Xplugin:` | accepted | M8 (`plug-in not found`). |
+| `-Xprefer:{source,newer}` | partial | `source` is honoured. |
+| `-Xprint`, `-XprintRounds`, `-XprintProcessorInfo` | accepted | M8. |
+| `-Xstdout <file>` | done | Diagnostics go to the file. |
+
+## Hidden options
+
+| Option | Status | Notes |
+|---|---|---|
+| `-XD<key>[=<value>]` | partial | `should-stop.*` honoured; `-XDrawDiagnostics` only disables compact diagnostics, the raw key format is not implemented. |
+| `--should-stop` | done | |
+| `--debug`, `--diags` | accepted | |
+| `--multi-release`, `--preview-mode`, `--inherit-runtime-environment` | accepted | |
+| `-warnunchecked` | done | Same as `-Xlint:unchecked`. |
+| `-moreinfo`, `-prompt`, `-doe`, `-printsource`, `-O`, `-Xjcov`, `-XXuserPathsFirst` | accepted | No effect. |
+
+## Lint categories
+
+Defaults, `@SuppressWarnings` support and the aggregated notes follow `Lint.LintCategory` and
+`compiler.properties` flags. "done" means the javac checks of the category are implemented and
+compared with javac 27 by fixtures under `tests/fixtures/lints`.
+
+| Category | Default | Status | Notes |
+|---|---|---|---|
+| `auxiliaryclass` | off | planned | |
+| `cast` | off | done | |
+| `classfile` | off | planned | Class file reading warnings. |
+| `dangling-doc-comments` | off | planned | |
+| `dep-ann` | on (source 9+) | done | Javadoc `@deprecated` is read. |
+| `deprecation` | off, aggregated | done | Members and types, signatures before bodies; `deprecated.annotation.has.no.effect` planned. |
+| `divzero` | off | done | |
+| `empty` | off | done | |
+| `exports` | off | planned | |
+| `fallthrough` | off | done | |
+| `finally` | off | done | |
+| `identity` (`synchronization`) | on | planned | |
+| `incubating` | on | done | M6. |
+| `lossy-conversions` | off | done | Compound assignments and shift counts. |
+| `missing-explicit-ctor` | off | done | |
+| `module` | on | partial | M6 warnings. |
+| `opens` | on | planned | |
+| `options` | on for javac's default-enabled warnings | done | |
+| `output-file-clash` | off | planned | |
+| `overloads` | off | planned | |
+| `overrides` | off | partial | `equals` without `hashCode`; varargs overriding planned. |
+| `path` | off | planned | |
+| `preview` | on | partial | Preview notes. |
+| `processing` | off | planned | M8. |
+| `rawtypes` | off | done | |
+| `removal` | on, aggregated | done | |
+| `requires-automatic`, `requires-transitive-automatic` | off / on | planned | |
+| `restricted` | off | planned | |
+| `serial` | off | partial | Classes: serialVersionUID, serialPersistentFields, instance fields, constructors; method shapes, enums, records and interfaces planned. |
+| `static` | off | done | |
+| `strictfp` | on (source 17+) | done | |
+| `text-blocks` | off | planned | |
+| `this-escape` | off | planned | |
+| `try` | off | done | |
+| `unchecked` | off, aggregated | done | |
+| `varargs` | off | partial | Redundant `@SafeVarargs`; unsafe use of the varargs parameter planned. |
+| `sun.proprietary` (not a category) | always | done | Strict: not affected by `-nowarn`, `-Xmaxwarns` or `@SuppressWarnings`. |
+
+## Reporting
+
+- Lint warnings inside a top-level declaration are reported after its attribution, like JDK 26+
+  `Log` with `LintMapper`: errors of a class come before its lint warnings. Fixtures depending on
+  this order need JDK 26 (`min-jdk`).
+- Deprecation, removal and unchecked notes follow `WarningAggregator`, including the
+  `.additional` notes once `-Xmaxwarns` is reached.

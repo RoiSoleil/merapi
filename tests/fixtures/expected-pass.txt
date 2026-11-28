@@ -252,6 +252,7 @@ lints/sun-proprietary
 lints/sun-proprietary-release
 lints/suppress
 lints/try
+lints/varargs
 lints/werror-custom
 lints/werror-plain
 lints/xlint-basic
