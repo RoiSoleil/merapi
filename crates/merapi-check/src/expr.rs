@@ -1313,7 +1313,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos)
             }
             (s, t) if s.is_reference() && t.is_reference() => {
-                if self.types().is_subtype(s, t) {
+                let creation = matches!(
+                    v.kind,
+                    ExprKind::NewArray { .. } | ExprKind::ArrayLiteral { .. }
+                );
+                if !creation && self.types().is_subtype(s, t) {
                     let mut v = v;
                     v.ty = target;
                     v
