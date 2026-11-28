@@ -372,6 +372,15 @@ pub fn compile(
         }
         crate::release::Outcome::Fail => return ExitCode::CommandLine,
     };
+    if !options.plugins.is_empty() {
+        let missing: Vec<Diagnostic> = options
+            .plugins
+            .iter()
+            .map(|p| Diagnostic::error(messages::PLUGIN_NOT_FOUND).arg(p[0].clone()))
+            .collect();
+        reporter.emit(&missing);
+        return reporter.finish();
+    }
     let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
     if let Some(jobs) = options.jobs {
         pool = pool.num_threads(jobs);
@@ -534,6 +543,8 @@ pub fn compile(
                 model.request_source(merapi_span::Symbol::intern("module-info"), path);
             }
         }
+        let file_modules: std::collections::HashMap<FileId, merapi_model::ModuleId> =
+            units.iter().map(|u| (u.file, u.module)).collect();
         let entered = merapi_check::enter(
             &model,
             units,
@@ -645,8 +656,12 @@ pub fn compile(
             if name.as_str() == "module-info" {
                 continue;
             }
+            let module = file_modules
+                .get(file)
+                .copied()
+                .unwrap_or(merapi_model::ModuleId::UNNAMED);
             let defined = model
-                .find(name.as_str())
+                .find_class(module, name.as_str())
                 .is_some_and(|c| matches!(model.source(c), merapi_model::ClassSource::Source(_)));
             if !defined {
                 reporter.emit(&[Diagnostic::error(messages::BAD_SOURCE_FILE)

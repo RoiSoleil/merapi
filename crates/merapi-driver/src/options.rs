@@ -111,6 +111,7 @@ pub struct Options {
     pub pkginfo: PkgInfo,
     pub implicit: Option<Implicit>,
     pub modules: ModuleOptions,
+    pub plugins: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -205,6 +206,7 @@ const JAVAC_FLAG_PREFIXES: &[&str] = &[
     "-A",
     "-J",
     "-XD",
+    "-Xplugin:",
     "-Xbootclasspath:",
     "-Xbootclasspath/a:",
     "-Xbootclasspath/p:",
@@ -323,6 +325,28 @@ fn valid_module_version(v: &str) -> bool {
         return plus + 1 < rest.len();
     }
     true
+}
+
+fn plugin_words(value: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_space = false;
+    for c in value.chars() {
+        if c.is_whitespace() {
+            if !in_space {
+                words.push(std::mem::take(&mut current));
+                in_space = true;
+            }
+        } else {
+            in_space = false;
+            current.push(c);
+        }
+    }
+    words.push(current);
+    while words.len() > 1 && words.last().is_some_and(String::is_empty) {
+        words.pop();
+    }
+    words
 }
 
 fn module_list(value: &str) -> bool {
@@ -465,6 +489,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         pkginfo: PkgInfo::Legacy,
         implicit: None,
         modules: ModuleOptions::default(),
+        plugins: Vec::new(),
     };
     let mut stop = StopPolicy::default();
     let mut args = args.into_iter();
@@ -625,6 +650,11 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 });
             } else if let Some(item) = arg.strip_prefix("-XDshould-stop.") {
                 stop.record(item);
+            } else if let Some(plugin) = arg.strip_prefix("-Xplugin:") {
+                let words = plugin_words(plugin);
+                if !options.plugins.contains(&words) {
+                    options.plugins.push(words);
+                }
             } else if arg.starts_with("-Xbootclasspath") {
                 let name = if arg.starts_with("-Xbootclasspath/a:") {
                     "-Xbootclasspath/a:"
@@ -807,6 +837,29 @@ mod tests {
             options.source_path,
             Some(vec![PathBuf::from("a"), PathBuf::from("b")])
         );
+    }
+
+    #[test]
+    fn plugin_options() {
+        let options = parse(
+            Mode::Javac,
+            args(&[
+                "-Xplugin:ErrorProne -Xep:X",
+                "-Xplugin:ErrorProne  -Xep:X ",
+                "-Xplugin:",
+                "-Xplugin: a",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            options.plugins,
+            vec![
+                args(&["ErrorProne", "-Xep:X"]),
+                args(&[""]),
+                args(&["", "a"]),
+            ]
+        );
+        assert!(parse(Mode::Javac, args(&["-Xplugin"])).is_err());
     }
 
     #[test]

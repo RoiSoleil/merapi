@@ -239,6 +239,7 @@ errors/twr-effectively-final
 errors/unreachable
 errors/var-decl-not-allowed
 errors/void-value
+errors/xplugin-not-found
 modules/add-exports
 modules/add-exports-release
 modules/add-modules-missing
@@ -252,6 +253,7 @@ modules/multi
 modules/multi-braces
 modules/multi-errors
 modules/patch-module
+modules/patch-sources-uses
 modules/single
 modules/structure-errors
 modules/switch-map-name

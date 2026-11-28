@@ -174,6 +174,7 @@ pub struct Sources {
     classes: OnceLock<Vec<SourceClass>>,
     by_node: OnceLock<FxHashMap<(usize, TextSize, merapi_syntax::SyntaxKind), usize>>,
     by_id: OnceLock<FxHashMap<ClassId, usize>>,
+    by_name: OnceLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub anon_next: FxHashMap<usize, u32>,
     pub syms: Symtab,
@@ -983,6 +984,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         classes: OnceLock::new(),
         by_node: OnceLock::new(),
         by_id: OnceLock::new(),
+        by_name: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
         syms: Symtab::new(model),
@@ -1032,6 +1034,17 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         .collect();
     let _ = sources.by_id.set(by_id);
     let _ = sources.classes.set(kept);
+    let mut by_name = FxHashMap::default();
+    for c in sources.classes() {
+        let file = &sources.files[c.file];
+        let full = if file.package.as_str().is_empty() {
+            c.simple_name
+        } else {
+            Symbol::intern(&format!("{}/{}", file.package, c.simple_name))
+        };
+        by_name.entry((file.module, full)).or_insert(c.id);
+    }
+    let _ = sources.by_name.set(by_name);
     Entered {
         sources,
         diagnostics,
@@ -1513,19 +1526,10 @@ impl Sources {
     }
 
     fn class_named(&self, module: ModuleId, internal: &str) -> Option<ClassId> {
-        let sym = Symbol::intern(internal);
-        self.classes().iter().find_map(|c| {
-            let file = &self.files[c.file];
-            if file.module != module {
-                return None;
-            }
-            let full = if file.package.as_str().is_empty() {
-                c.simple_name
-            } else {
-                Symbol::intern(&format!("{}/{}", file.package, c.simple_name))
-            };
-            (full == sym).then_some(c.id)
-        })
+        self.by_name
+            .get()?
+            .get(&(module, Symbol::intern(internal)))
+            .copied()
     }
 
     pub fn location(&self, model: &Model, class: ClassId) -> String {
