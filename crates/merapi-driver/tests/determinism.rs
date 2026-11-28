@@ -64,7 +64,7 @@ fn read_tree(dir: &Path, base: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
                 .strip_prefix(base)
                 .unwrap()
                 .to_string_lossy()
-                .into_owned();
+                .replace('\\', "/");
             out.insert(name, std::fs::read(&path).unwrap());
         }
     }
