@@ -710,6 +710,13 @@ pub struct ModuleDirectives {
     pub provides: Vec<(ClassId, Vec<ClassId>)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct AnonThrow {
+    pub pos: TextSize,
+    pub ty: Type,
+    pub closed: Option<Symbol>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Nest {
     pub outer: Option<ClassId>,
@@ -726,7 +733,7 @@ pub struct Nest {
     pub anon_ctor: bool,
     pub permitted: Vec<ClassId>,
     pub lambda_proxies: Vec<(usize, LocalId, Expr)>,
-    pub anon_init_thrown: Vec<(TextSize, Type)>,
+    pub anon_init_thrown: Vec<AnonThrow>,
 }
 
 #[derive(Clone, Debug)]

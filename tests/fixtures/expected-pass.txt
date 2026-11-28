@@ -135,6 +135,8 @@ errors/annotation-locals
 errors/annotation-targets
 errors/annotation-values
 errors/anon-init-exceptions
+errors/anon-init-lambda-inference
+errors/anon-init-twr-close
 errors/bad-operands
 errors/cant-resolve-method-args
 errors/cant-resolve-type

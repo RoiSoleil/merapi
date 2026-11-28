@@ -1,6 +1,6 @@
 use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, Type};
-use merapi_span::{FileId, Span, TextRange, TextSize};
+use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use rustc_hash::FxHashMap;
 
 use crate::flow::FlowFacts;
@@ -33,7 +33,7 @@ struct Exc<'u, 't> {
     tables: Vec<&'u [LocalVar]>,
     generated_ctor: bool,
     scanning_inits: bool,
-    anon_sites: &'u FxHashMap<ClassId, &'u [(TextSize, Type)]>,
+    anon_sites: &'u FxHashMap<ClassId, &'u [AnonThrow]>,
 }
 
 impl<'u, 't> Exc<'u, 't> {
@@ -266,8 +266,12 @@ impl<'u, 't> Exc<'u, 't> {
                     self.mark_thrown(e.pos, t, Kind::Normal);
                 }
                 if let Some(sites) = self.anon_sites.get(class) {
-                    for (pos, t) in sites.iter() {
-                        self.mark_thrown(*pos, t, Kind::Normal);
+                    for site in sites.iter() {
+                        let kind = match site.closed {
+                            Some(name) => Kind::ImplicitClose(name.as_str().to_string()),
+                            None => Kind::Normal,
+                        };
+                        self.mark_thrown(site.pos, &site.ty, kind);
                     }
                 }
             }
@@ -709,7 +713,7 @@ pub fn exceptions<'u>(
     unit: &'u ClassUnit,
     types: &Types<'_>,
     facts: &'u FlowFacts,
-    anon_sites: &'u FxHashMap<ClassId, &'u [(TextSize, Type)]>,
+    anon_sites: &'u FxHashMap<ClassId, &'u [AnonThrow]>,
 ) -> Vec<Diagnostic> {
     let mut x = Exc {
         unit: Some(unit),
@@ -742,7 +746,7 @@ pub(crate) fn anon_init_thrown(
     nested: &[ClassUnit],
     types: &Types<'_>,
     super_thrown: &[Type],
-) -> (Vec<(TextSize, Type)>, Vec<Type>) {
+) -> (Vec<AnonThrow>, Vec<Type>) {
     let anon_sites = anon_sites(nested);
     let anon_sites = &anon_sites;
     let inits: Vec<(&Initializer, FlowFacts)> = unit
@@ -781,8 +785,12 @@ pub(crate) fn anon_init_thrown(
         x.facts = facts;
         x.initializer(init);
         for e in std::mem::take(&mut x.pending) {
-            if let Exit::Thrown { pos, ty, .. } = e {
-                sites.push((pos, ty));
+            if let Exit::Thrown { pos, ty, kind } = e {
+                let closed = match kind {
+                    Kind::ImplicitClose(name) => Some(Symbol::intern(&name)),
+                    Kind::Normal | Kind::DefaultCtor => None,
+                };
+                sites.push(AnonThrow { pos, ty, closed });
             }
         }
     }
@@ -810,7 +818,7 @@ pub(crate) fn lambda_thrown(file: FileId, types: &Types<'_>, body: &Block) -> Ve
     x.thrown
 }
 
-pub fn anon_sites(units: &[ClassUnit]) -> FxHashMap<ClassId, &[(TextSize, Type)]> {
+pub fn anon_sites(units: &[ClassUnit]) -> FxHashMap<ClassId, &[AnonThrow]> {
     units
         .iter()
         .filter(|u| !u.nest.anon_init_thrown.is_empty())

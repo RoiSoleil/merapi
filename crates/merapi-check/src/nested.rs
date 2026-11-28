@@ -10,6 +10,7 @@ use crate::enter::{AnonInfo, NestKind, Sources};
 use crate::ir::*;
 use crate::messages;
 use crate::resolve::Resolved;
+use crate::types::Types;
 
 pub struct AnonCtor {
     pub descriptor: Symbol,
@@ -279,6 +280,28 @@ pub fn anon_constructor(
     (unit, attr.diags)
 }
 
+fn anon_init_thrown(
+    units: &mut [ClassUnit],
+    index: usize,
+    types: &Types<'_>,
+    super_thrown: &[Type],
+) {
+    let (sites, thrown) = crate::exc::anon_init_thrown(&units[index], units, types, super_thrown);
+    let unit = &mut units[index];
+    for m in &mut unit.methods {
+        if matches!(
+            m.kind,
+            MethodKind::Constructor {
+                generated: true,
+                ..
+            }
+        ) {
+            m.throws.clone_from(&thrown);
+        }
+    }
+    unit.nest.anon_init_thrown = sites;
+}
+
 pub fn walk_expr(e: &Expr, write: bool, f: &mut dyn FnMut(&Expr, bool)) {
     f(e, write);
     match &e.kind {
@@ -544,46 +567,34 @@ impl<'a> Attr<'a, '_> {
     }
 
     pub fn attribute_nested_class(&mut self, index: usize) -> Vec<CaptureRef> {
-        self.attribute_nested(index)
+        self.attribute_nested(index, None)
     }
 
-    fn attribute_nested(&mut self, index: usize) -> Vec<CaptureRef> {
+    fn attribute_nested(&mut self, index: usize, anon_super: Option<&[Type]>) -> Vec<CaptureRef> {
         let outers = self.nested_outers(index);
         let cx = self.cx;
-        let Some(a) = crate::attr::attribute_with(cx.model, cx.types.mt, cx.sources, index, outers)
+        let Some(mut a) =
+            crate::attr::attribute_with(cx.model, cx.types.mt, cx.sources, index, outers)
         else {
             return Vec::new();
         };
         if !self.constant_only {
             self.diags.extend(a.diagnostics);
         }
+        if let Some(super_thrown) = anon_super {
+            let id = cx.sources.classes()[index].id;
+            let unit = a
+                .units
+                .iter()
+                .position(|u| u.class == id)
+                .expect("an attributed anonymous class has its own unit");
+            anon_init_thrown(&mut a.units, unit, &cx.types, super_thrown);
+        }
         let refs = capture_refs(&a.units, self.frame);
         let mut nested = cx.nested.borrow_mut();
         nested.retain(|u| !a.units.iter().any(|n| n.class == u.class));
         nested.extend(a.units);
         refs
-    }
-
-    fn anon_init_thrown(&mut self, anon: ClassId, super_thrown: &[Type]) {
-        let mut nested = self.cx.nested.borrow_mut();
-        let Some(index) = nested.iter().position(|u| u.class == anon) else {
-            return;
-        };
-        let (sites, thrown) =
-            crate::exc::anon_init_thrown(&nested[index], &nested, self.types(), super_thrown);
-        let unit = &mut nested[index];
-        for m in &mut unit.methods {
-            if matches!(
-                m.kind,
-                MethodKind::Constructor {
-                    generated: true,
-                    ..
-                }
-            ) {
-                m.throws.clone_from(&thrown);
-            }
-        }
-        unit.nest.anon_init_thrown = sites;
     }
 
     pub fn local_class_stmt(&mut self, node: &SyntaxNode) -> StmtKind {
@@ -593,7 +604,7 @@ impl<'a> Attr<'a, '_> {
         if !self.cx.sources.classes()[index].supported {
             return StmtKind::Empty;
         }
-        let refs = self.attribute_nested(index);
+        let refs = self.attribute_nested(index, None);
         StmtKind::LocalClass { refs }
     }
 
@@ -959,8 +970,7 @@ impl<'a> Attr<'a, '_> {
         param_types.extend(ctor.params.iter().skip(args.len()).cloned());
         args.extend(user_args);
         let thrown: Box<[Type]> = ctor.throws.clone();
-        let refs = self.attribute_nested(index);
-        self.anon_init_thrown(anon_id, &thrown);
+        let refs = self.attribute_nested(index, Some(&thrown));
         let mut e = Expr::new(
             ExprKind::New {
                 class: anon_id,
