@@ -1,0 +1,25 @@
+[package]
+name = "merapi-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+merapi-model = { path = "../merapi-model" }
+merapi-span = { path = "../merapi-span" }
+parking_lot = "0.12.5"
+rustc-hash = "2.1.1"
+
+[dev-dependencies]
+merapi-jimage = { path = "../merapi-jimage" }
+merapi-testkit = { path = "../merapi-testkit" }
+tempfile = "3.27.0"
+
+[[bench]]
+name = "inference"
+harness = false
+
+[lints]
+workspace = true

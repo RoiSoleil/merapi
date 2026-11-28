@@ -1,0 +1,850 @@
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use merapi_model::{ClassId, Flags, PrimitiveType, Type, Wildcard};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::types::{Tsym, Types, contains_type_ref};
+use crate::warn::Warner;
+
+thread_local! {
+    static DISJOINT_CACHE: RefCell<Vec<(Type, Type)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn with_pair<R>(t: &Type, s: &Type, revisit: R, f: impl FnOnce() -> R) -> R {
+    let pair = (t.clone(), s.clone());
+    let fresh = DISJOINT_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.contains(&pair) {
+            false
+        } else {
+            c.push(pair.clone());
+            true
+        }
+    });
+    if !fresh {
+        return revisit;
+    }
+    let r = f();
+    DISJOINT_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(p) = c.iter().rposition(|x| *x == pair) {
+            c.remove(p);
+        }
+    });
+    r
+}
+
+fn is_numeric(p: PrimitiveType) -> bool {
+    p != PrimitiveType::Boolean
+}
+
+fn is_var(t: &Type) -> bool {
+    matches!(t, Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_))
+}
+
+fn is_super_bound(t: &Type) -> bool {
+    matches!(t, Type::Wildcard(w) if !matches!(**w, Wildcard::Extends(_)))
+}
+
+fn is_extends_bound(t: &Type) -> bool {
+    matches!(t, Type::Wildcard(w) if !matches!(**w, Wildcard::Super(_)))
+}
+
+fn unbounded() -> Type {
+    Type::Wildcard(Arc::new(Wildcard::Unbounded))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Extends,
+    Super,
+    Unbound,
+}
+
+fn wildcard_kind(w: &Wildcard) -> Kind {
+    match w {
+        Wildcard::Unbounded => Kind::Unbound,
+        Wildcard::Extends(_) => Kind::Extends,
+        Wildcard::Super(_) => Kind::Super,
+    }
+}
+
+struct Rewriter {
+    high: bool,
+    rewrite_type_vars: bool,
+    arg_map: FxHashMap<Type, Type>,
+    seen: FxHashSet<Type>,
+}
+
+impl Types<'_> {
+    pub fn is_castable(&self, t: &Type, s: &Type, warn: &mut Warner) -> bool {
+        if t == s {
+            return true;
+        }
+        if t.is_primitive() != s.is_primitive() {
+            let t = self.skip_type_vars(t);
+            return self.is_convertible(&t, s, warn)
+                || match s {
+                    Type::Primitive(p) => self.is_subtype(&self.boxed_type(*p), &t),
+                    _ => false,
+                };
+        }
+        let result = self.castable_visit(t, s, warn);
+        if result
+            && let (Type::Class(tc), Type::Class(sc)) = (t, s)
+            && (self.class_flags(tc.class).contains(Flags::SEALED)
+                || self.class_flags(sc.class).contains(Flags::SEALED))
+        {
+            let mut seen = FxHashSet::default();
+            return !self.are_disjoint(tc.class, sc.class, &mut seen);
+        }
+        result
+    }
+
+    pub fn skip_type_vars(&self, t: &Type) -> Type {
+        let mut cur = t.clone();
+        let mut guard = 0;
+        while is_var(&cur) && guard < 64 {
+            cur = self.upper_bound(&cur);
+            guard += 1;
+        }
+        cur
+    }
+
+    fn castable_visit(&self, t: &Type, s: &Type, warn: &mut Warner) -> bool {
+        match t {
+            Type::Error => true,
+            Type::Primitive(p) => match s {
+                Type::Error => true,
+                Type::Primitive(q) => {
+                    if is_numeric(*p) {
+                        is_numeric(*q)
+                    } else {
+                        *q == PrimitiveType::Boolean
+                    }
+                }
+                _ => false,
+            },
+            Type::Void => matches!(s, Type::Error),
+            Type::Null => matches!(s, Type::Error) || self.is_subtype(t, s),
+            Type::Wildcard(_) => {
+                let u = self.wild_upper_bound(t);
+                self.is_castable(&u, s, warn)
+            }
+            Type::Class(_) | Type::Intersection(_) => self.castable_class(t, s, warn),
+            Type::Array(te) => match s {
+                Type::Error | Type::Null => true,
+                Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                    let mut nw = Warner::new();
+                    if self.is_castable(s, t, &mut nw) {
+                        warn.warn_unchecked();
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Type::Class(_) | Type::Intersection(_) => self.is_subtype(t, s),
+                Type::Array(se) => {
+                    if te.is_primitive() || se.is_primitive() {
+                        te == se
+                    } else {
+                        self.is_castable(te, se, warn)
+                    }
+                }
+                _ => false,
+            },
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => match s {
+                Type::Error | Type::Null => true,
+                Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                    if self.is_subtype(t, s) {
+                        return true;
+                    }
+                    let mut nw = Warner::new();
+                    if self.is_castable(&self.upper_bound(t), s, &mut nw) {
+                        warn.warn_unchecked();
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => self.is_castable(&self.upper_bound(t), s, warn),
+            },
+        }
+    }
+
+    fn castable_class(&self, t: &Type, s: &Type, warn: &mut Warner) -> bool {
+        match s {
+            Type::Error | Type::Null => return true,
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                let mut nw = Warner::new();
+                return if self.is_castable(t, &self.upper_bound(s), &mut nw) {
+                    warn.warn_unchecked();
+                    true
+                } else {
+                    false
+                };
+            }
+            _ => {}
+        }
+        let t_compound = matches!(t, Type::Intersection(_));
+        let s_compound = matches!(s, Type::Intersection(_));
+        if t_compound || s_compound {
+            return if !t_compound {
+                self.castable_compound(s, t, true, warn)
+            } else {
+                self.castable_compound(t, s, false, warn)
+            };
+        }
+        if matches!(s, Type::Class(_) | Type::Array(_)) {
+            let et = self.erasure(t);
+            let es = self.erasure(s);
+            let upcast = self.is_subtype(&et, &es);
+            if upcast || self.is_subtype(&es, &et) {
+                if !upcast && matches!(s, Type::Array(_)) {
+                    if !self.is_reifiable(s) {
+                        warn.warn_unchecked();
+                    }
+                    return true;
+                } else if self.is_raw(s) {
+                    return true;
+                } else if self.is_raw(t) {
+                    if !self.is_unbounded(s) {
+                        warn.warn_unchecked();
+                    }
+                    return true;
+                }
+                let (a, b) = if upcast { (t, s) } else { (s, t) };
+                let mut found = self.cast_subs(a, b, false);
+                if found.is_none() {
+                    found = self.cast_subs(a, b, true);
+                }
+                if let Some((a_high, a_low, high_sub, low_sub)) = found {
+                    let ah = self.allparams(&a_high);
+                    let al = self.allparams(&a_low);
+                    let hs = self.allparams(&high_sub);
+                    let ls = self.allparams(&low_sub);
+                    if !self.disjoint_types(&ah, &hs)
+                        && !self.disjoint_types(&ah, &ls)
+                        && !self.disjoint_types(&al, &hs)
+                        && !self.disjoint_types(&al, &ls)
+                    {
+                        let give = if upcast {
+                            self.give_warning(a, b)
+                        } else {
+                            self.give_warning(b, a)
+                        };
+                        if give {
+                            warn.warn_unchecked();
+                        }
+                        return true;
+                    }
+                }
+                return if self.is_reifiable(s) {
+                    let mut nw = Warner::new();
+                    self.is_subtype_unchecked(a, b, &mut nw)
+                } else {
+                    self.is_subtype_unchecked(a, b, warn)
+                };
+            }
+            if let (Type::Class(tc), Type::Class(sc)) = (t, s) {
+                if self.is_interface(sc.class) {
+                    return if !self.is_final(tc.class) {
+                        self.side_cast(t, s, warn)
+                    } else {
+                        self.side_cast_final(t, s, warn)
+                    };
+                } else if self.is_interface(tc.class) {
+                    return if !self.is_final(sc.class) {
+                        self.side_cast(t, s, warn)
+                    } else {
+                        self.side_cast_final(t, s, warn)
+                    };
+                }
+                return false;
+            }
+        }
+        false
+    }
+
+    fn cast_subs(
+        &self,
+        a: &Type,
+        b: &Type,
+        rewrite_tvars: bool,
+    ) -> Option<(Type, Type, Type, Type)> {
+        let a_high = self.rewrite_quantifiers(a, true, rewrite_tvars);
+        let a_low = self.rewrite_quantifiers(a, false, rewrite_tvars);
+        let b_high = self.rewrite_quantifiers(b, true, rewrite_tvars);
+        let b_low = self.rewrite_quantifiers(b, false, rewrite_tvars);
+        let low_sym = a_low.class_id()?;
+        let high_sym = a_high.class_id()?;
+        let low_sub = self.as_sub(&b_low, low_sym)?;
+        let high_sub = self.as_sub(&b_high, high_sym)?;
+        Some((a_high, a_low, high_sub, low_sub))
+    }
+
+    fn castable_compound(&self, ct: &Type, s: &Type, reverse: bool, warn: &mut Warner) -> bool {
+        let mut w = Warner::new();
+        for c in self.direct_supertypes(ct) {
+            w.clear();
+            let ok = if reverse {
+                self.is_castable(s, &c, &mut w)
+            } else {
+                self.is_castable(&c, s, &mut w)
+            };
+            if !ok {
+                return false;
+            }
+        }
+        if w.has_unchecked() {
+            warn.warn_unchecked();
+        }
+        true
+    }
+
+    fn are_disjoint(
+        &self,
+        ts: ClassId,
+        ss: ClassId,
+        seen: &mut FxHashSet<(ClassId, ClassId)>,
+    ) -> bool {
+        if !seen.insert((ts, ss)) {
+            return false;
+        }
+        let ti = self.is_interface(ts);
+        let si = self.is_interface(ss);
+        let sub = |a: ClassId, b: ClassId| self.is_subclass(a, b);
+        if ti != si {
+            let (isym, csym) = if ti { (ts, ss) } else { (ss, ts) };
+            if !sub(csym, isym) {
+                let cflags = self.class_flags(csym);
+                if cflags.contains(Flags::FINAL) {
+                    return true;
+                } else if cflags.contains(Flags::SEALED) {
+                    return self
+                        .permitted(csym)
+                        .iter()
+                        .all(|&p| self.are_disjoint(isym, p, seen));
+                } else if self.class_flags(isym).contains(Flags::SEALED) {
+                    return self
+                        .permitted(isym)
+                        .iter()
+                        .all(|&p| self.are_disjoint(csym, p, seen));
+                }
+            }
+        } else if !ti {
+            return !sub(ss, ts) && !sub(ts, ss);
+        } else if !sub(ts, ss) && !sub(ss, ts) {
+            if self.class_flags(ts).contains(Flags::SEALED) {
+                return self
+                    .permitted(ts)
+                    .iter()
+                    .all(|&p| self.are_disjoint(ss, p, seen));
+            } else if self.class_flags(ss).contains(Flags::SEALED) {
+                return self
+                    .permitted(ss)
+                    .iter()
+                    .all(|&p| self.are_disjoint(ts, p, seen));
+            }
+        }
+        false
+    }
+
+    fn permitted(&self, class: ClassId) -> Vec<ClassId> {
+        self.info(class)
+            .map(|i| i.permitted_subclasses.to_vec())
+            .unwrap_or_default()
+    }
+
+    pub fn disjoint_types(&self, ts: &[Type], ss: &[Type]) -> bool {
+        ts.iter().zip(ss).any(|(t, s)| self.disjoint_type(t, s))
+    }
+
+    pub fn disjoint_type(&self, t: &Type, s: &Type) -> bool {
+        match t {
+            Type::Wildcard(tw) => {
+                let tk = wildcard_kind(tw);
+                if tk == Kind::Unbound {
+                    return false;
+                }
+                let tbound = match &**tw {
+                    Wildcard::Extends(b) | Wildcard::Super(b) => b.clone(),
+                    Wildcard::Unbounded => self.object_type(),
+                };
+                let Type::Wildcard(sw) = s else {
+                    return if tk == Kind::Extends {
+                        self.not_soft_subtype_recursive(s, &tbound)
+                    } else {
+                        self.not_soft_subtype_recursive(&tbound, s)
+                    };
+                };
+                let sk = wildcard_kind(sw);
+                if sk == Kind::Unbound {
+                    return false;
+                }
+                match (tk, sk) {
+                    (Kind::Extends, Kind::Extends) => {
+                        !self.is_castable_recursive(&tbound, &self.wild_upper_bound(s))
+                    }
+                    (Kind::Extends, Kind::Super) => {
+                        self.not_soft_subtype_recursive(&self.wild_lower_bound(s), &tbound)
+                    }
+                    (Kind::Super, Kind::Extends) => {
+                        self.not_soft_subtype_recursive(&tbound, &self.wild_upper_bound(s))
+                    }
+                    _ => false,
+                }
+            }
+            _ => {
+                if matches!(s, Type::Wildcard(_)) {
+                    self.disjoint_type(s, t)
+                } else {
+                    self.not_soft_subtype_recursive(t, s) || self.not_soft_subtype_recursive(s, t)
+                }
+            }
+        }
+    }
+
+    fn is_castable_recursive(&self, t: &Type, s: &Type) -> bool {
+        with_pair(t, s, true, || {
+            let mut w = Warner::new();
+            self.is_castable(t, s, &mut w)
+        })
+    }
+
+    fn not_soft_subtype_recursive(&self, t: &Type, s: &Type) -> bool {
+        with_pair(t, s, false, || self.not_soft_subtype(t, s))
+    }
+
+    pub fn not_soft_subtype(&self, t: &Type, s: &Type) -> bool {
+        if t == s {
+            return false;
+        }
+        if let Type::TypeVar(_) | Type::Captured(_) = t {
+            let mut w = Warner::new();
+            return !self.is_castable(&self.upper_bound(t), &self.relax_bound(s), &mut w);
+        }
+        let s = if matches!(s, Type::Wildcard(_)) {
+            s.clone()
+        } else {
+            self.cvar_upper_bound(s)
+        };
+        !self.is_subtype(t, &self.relax_bound(&s))
+    }
+
+    fn relax_bound(&self, t: &Type) -> Type {
+        if matches!(t, Type::TypeVar(_) | Type::Captured(_)) {
+            let skipped = self.skip_type_vars(t);
+            self.rewrite_quantifiers(&skipped, true, true)
+        } else {
+            t.clone()
+        }
+    }
+
+    pub(crate) fn rewrite_quantifiers(
+        &self,
+        t: &Type,
+        high: bool,
+        rewrite_type_vars: bool,
+    ) -> Type {
+        let mut r = Rewriter {
+            high,
+            rewrite_type_vars,
+            arg_map: FxHashMap::default(),
+            seen: FxHashSet::default(),
+        };
+        self.rewrite_visit(&mut r, t)
+    }
+
+    fn rewrite_visit(&self, r: &mut Rewriter, t: &Type) -> Type {
+        match t {
+            Type::Class(c) => {
+                let params = self.allparams(t);
+                if params.is_empty() {
+                    return t.clone();
+                }
+                let mut changed = false;
+                let mut rewritten = Vec::with_capacity(params.len());
+                for arg in &params {
+                    let bound = match r.arg_map.get(arg) {
+                        Some(b) => b.clone(),
+                        None => {
+                            let b = self.rewrite_visit(r, arg);
+                            r.arg_map.insert(arg.clone(), b.clone());
+                            b
+                        }
+                    };
+                    if &bound != arg {
+                        changed = true;
+                    }
+                    rewritten.push(bound);
+                }
+                if changed {
+                    let formals = self.formals(c.class);
+                    self.subst(&self.declared_type(c.class), &formals, &rewritten)
+                } else {
+                    t.clone()
+                }
+            }
+            Type::Captured(cap) => {
+                let w_bound = match &cap.wildcard {
+                    Wildcard::Unbounded => self.object_type(),
+                    Wildcard::Extends(b) | Wildcard::Super(b) => b.clone(),
+                };
+                let bound = if contains_type_ref(&w_bound, t) {
+                    self.erasure(&w_bound)
+                } else {
+                    self.rewrite_visit(r, &w_bound)
+                };
+                let visited = self.rewrite_visit(r, &bound);
+                self.rewrite_as_wildcard(r, visited, wildcard_kind(&cap.wildcard))
+            }
+            Type::TypeVar(_) => {
+                if r.seen.insert(t.clone()) {
+                    if r.rewrite_type_vars {
+                        let upper = self.upper_bound(t);
+                        let bound = if contains_type_ref(&upper, t) {
+                            self.erasure(&upper)
+                        } else {
+                            self.rewrite_visit(r, &upper)
+                        };
+                        self.rewrite_as_wildcard(r, bound, Kind::Extends)
+                    } else {
+                        t.clone()
+                    }
+                } else if r.rewrite_type_vars {
+                    self.make_extends_wildcard(self.object_type())
+                } else {
+                    t.clone()
+                }
+            }
+            Type::Wildcard(w) => {
+                let ty = match &**w {
+                    Wildcard::Unbounded => self.object_type(),
+                    Wildcard::Extends(b) | Wildcard::Super(b) => b.clone(),
+                };
+                let bound2 = self.rewrite_visit(r, &ty);
+                if bound2 == ty {
+                    t.clone()
+                } else {
+                    self.rewrite_as_wildcard(r, bound2, wildcard_kind(w))
+                }
+            }
+            _ => t.clone(),
+        }
+    }
+
+    fn rewrite_as_wildcard(&self, r: &Rewriter, bound: Type, kind: Kind) -> Type {
+        match kind {
+            Kind::Extends => {
+                if r.high {
+                    self.make_extends_wildcard(self.b_bound(r.high, bound))
+                } else {
+                    self.make_extends_wildcard(self.object_type())
+                }
+            }
+            Kind::Super => {
+                if r.high {
+                    self.make_super_wildcard(Type::Null)
+                } else {
+                    self.make_super_wildcard(self.b_bound(r.high, bound))
+                }
+            }
+            Kind::Unbound => self.make_extends_wildcard(self.object_type()),
+        }
+    }
+
+    fn b_bound(&self, high: bool, mut t: Type) -> Type {
+        while let Type::Wildcard(w) = &t {
+            t = match (&**w, high) {
+                (Wildcard::Extends(b), true) => b.clone(),
+                (Wildcard::Super(b), false) => b.clone(),
+                (_, true) => self.object_type(),
+                (_, false) => Type::Null,
+            };
+        }
+        t
+    }
+
+    fn make_extends_wildcard(&self, bound: Type) -> Type {
+        if self.is_object(&bound) {
+            unbounded()
+        } else {
+            Type::Wildcard(Arc::new(Wildcard::Extends(bound)))
+        }
+    }
+
+    fn make_super_wildcard(&self, bound: Type) -> Type {
+        if matches!(bound, Type::Null) {
+            unbounded()
+        } else {
+            Type::Wildcard(Arc::new(Wildcard::Super(bound)))
+        }
+    }
+
+    pub fn as_sub(&self, t: &Type, sym: ClassId) -> Option<Type> {
+        match t {
+            Type::Class(c) => {
+                if c.class == sym {
+                    return Some(t.clone());
+                }
+                let declared = self.declared_type(sym);
+                let base = self.as_super(&declared, c.class)?;
+                let (from, to) = self.adapt(&base, t)?;
+                let res = self.subst(&declared, &from, &to);
+                if !self.is_subtype(&res, t) {
+                    return None;
+                }
+                let open: Vec<Type> = self
+                    .formals(sym)
+                    .iter()
+                    .filter(|l| contains_type_ref(&res, l) && !contains_type_ref(t, l))
+                    .cloned()
+                    .collect();
+                if open.is_empty() {
+                    Some(res)
+                } else if self.is_raw(t) {
+                    Some(self.erasure(&res))
+                } else {
+                    let qs: Vec<Type> = open.iter().map(|_| unbounded()).collect();
+                    Some(self.subst(&res, &open, &qs))
+                }
+            }
+            Type::Error => Some(t.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn adapt(&self, source: &Type, target: &Type) -> Option<(Vec<Type>, Vec<Type>)> {
+        let mut from: Vec<Type> = Vec::new();
+        let mut mapping: FxHashMap<Tsym, Type> = FxHashMap::default();
+        let mut cache: Vec<(Type, Type)> = Vec::new();
+        self.adapt_visit(source, target, &mut from, &mut mapping, &mut cache)?;
+        let to = from
+            .iter()
+            .map(|f| mapping.get(&self.tsym(f)).cloned().unwrap_or(Type::Error))
+            .collect();
+        Some((from, to))
+    }
+
+    fn adapt_visit(
+        &self,
+        source: &Type,
+        target: &Type,
+        from: &mut Vec<Type>,
+        mapping: &mut FxHashMap<Tsym, Type>,
+        cache: &mut Vec<(Type, Type)>,
+    ) -> Option<()> {
+        match source {
+            Type::Class(_) => {
+                if matches!(target, Type::Class(_)) {
+                    let s = self.allparams(source);
+                    let t = self.allparams(target);
+                    if s.len() == t.len() {
+                        for (a, b) in s.iter().zip(&t) {
+                            self.adapt_recursive(a, b, from, mapping, cache)?;
+                        }
+                    }
+                }
+                Some(())
+            }
+            Type::Array(se) => {
+                if let Type::Array(te) = target {
+                    self.adapt_recursive(se, te, from, mapping, cache)?;
+                }
+                Some(())
+            }
+            Type::Wildcard(_) => {
+                if is_extends_bound(source) {
+                    let a = self.wild_upper_bound(source);
+                    let b = self.wild_upper_bound(target);
+                    self.adapt_recursive(&a, &b, from, mapping, cache)
+                } else {
+                    let a = self.wild_lower_bound(source);
+                    let b = self.wild_lower_bound(target);
+                    self.adapt_recursive(&a, &b, from, mapping, cache)
+                }
+            }
+            Type::TypeVar(_) | Type::Captured(_) => {
+                let key = self.tsym(source);
+                let val = match mapping.get(&key) {
+                    Some(val) => {
+                        if is_super_bound(val) && is_super_bound(target) {
+                            if self.is_subtype(
+                                &self.wild_lower_bound(val),
+                                &self.wild_lower_bound(target),
+                            ) {
+                                target.clone()
+                            } else {
+                                val.clone()
+                            }
+                        } else if is_extends_bound(val) && is_extends_bound(target) {
+                            if self.is_subtype(
+                                &self.wild_upper_bound(val),
+                                &self.wild_upper_bound(target),
+                            ) {
+                                val.clone()
+                            } else {
+                                target.clone()
+                            }
+                        } else if !self.is_same_type(val, target) {
+                            return None;
+                        } else {
+                            val.clone()
+                        }
+                    }
+                    None => {
+                        from.push(source.clone());
+                        target.clone()
+                    }
+                };
+                mapping.insert(key, val);
+                Some(())
+            }
+            _ => Some(()),
+        }
+    }
+
+    fn adapt_recursive(
+        &self,
+        source: &Type,
+        target: &Type,
+        from: &mut Vec<Type>,
+        mapping: &mut FxHashMap<Tsym, Type>,
+        cache: &mut Vec<(Type, Type)>,
+    ) -> Option<()> {
+        let pair = (source.clone(), target.clone());
+        if cache.contains(&pair) {
+            return Some(());
+        }
+        cache.push(pair);
+        let r = self.adapt_visit(source, target, from, mapping, cache);
+        cache.pop();
+        r
+    }
+
+    fn give_warning(&self, from: &Type, to: &Type) -> bool {
+        let bounds = if matches!(to, Type::Intersection(_)) {
+            self.direct_supertypes(to)
+        } else {
+            vec![to.clone()]
+        };
+        for b in &bounds {
+            let sub_from = b.class_id().and_then(|c| self.as_sub(from, c));
+            if self.is_parameterized(b)
+                && !(self.is_unbounded(b)
+                    || self.is_subtype(from, b)
+                    || sub_from.as_ref().is_some_and(|sf| {
+                        self.contains_types_in(&self.allparams(b), &self.allparams(sf), &[])
+                    }))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn is_unbounded(&self, t: &Type) -> bool {
+        let Type::Class(c) = t else {
+            return true;
+        };
+        let formals = self.formals(c.class);
+        let args = self.allparams(t);
+        for (f, a) in formals.iter().zip(&args) {
+            let ok = match a {
+                Type::Wildcard(w) => match &**w {
+                    Wildcard::Unbounded => true,
+                    Wildcard::Extends(b) => match f {
+                        Type::TypeVar(v) => self.is_subtype_no_capture(&self.type_var_upper(*v), b),
+                        _ => false,
+                    },
+                    Wildcard::Super(_) => false,
+                },
+                _ => false,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn side_cast(&self, from: &Type, to: &Type, warn: &mut Warner) -> bool {
+        let (from, to, reverse) = match to.class_id() {
+            Some(c) if !self.is_interface(c) => (to, from, true),
+            _ => (from, to, false),
+        };
+        let common = self.supertype_closure(to, &self.erasure(from));
+        let mut give = common.is_empty();
+        for cs in &common {
+            let Some(csym) = cs.class_id() else {
+                continue;
+            };
+            let Some(t1) = self.as_super(from, csym) else {
+                continue;
+            };
+            let t2 = cs;
+            if self.disjoint_types(self.type_args(&t1), self.type_args(t2)) {
+                return false;
+            }
+            give = give
+                || if reverse {
+                    self.give_warning(t2, &t1)
+                } else {
+                    self.give_warning(&t1, t2)
+                };
+        }
+        if give && !self.is_reifiable(if reverse { from } else { to }) {
+            warn.warn_unchecked();
+        }
+        true
+    }
+
+    fn side_cast_final(&self, from: &Type, to: &Type, warn: &mut Warner) -> bool {
+        let target = to;
+        let (from, to, reverse) = match to.class_id() {
+            Some(c) if !self.is_interface(c) => (to, from, true),
+            _ => (from, to, false),
+        };
+        let Some(tsym) = to.class_id() else {
+            return false;
+        };
+        let Some(t1) = self.as_super(from, tsym) else {
+            return false;
+        };
+        let t2 = to;
+        if self.disjoint_types(self.type_args(&t1), self.type_args(t2)) {
+            return false;
+        }
+        if !self.is_reifiable(target)
+            && (if reverse {
+                self.give_warning(t2, &t1)
+            } else {
+                self.give_warning(&t1, t2)
+            })
+        {
+            warn.warn_unchecked();
+        }
+        true
+    }
+
+    fn supertype_closure(&self, t: &Type, s: &Type) -> Vec<Type> {
+        let mut cl: Vec<Type> = Vec::new();
+        for l in self.interfaces(t) {
+            if self.is_subtype(s, &self.erasure(&l)) {
+                cl = self.insert(&cl, &l);
+            } else {
+                let sub = self.supertype_closure(&l, s);
+                cl = self.union(&cl, &sub);
+            }
+        }
+        cl
+    }
+
+    pub fn is_unchecked_cast(&self, t: &Type, s: &Type) -> Option<bool> {
+        let mut w = Warner::new();
+        self.is_castable(t, s, &mut w)
+            .then_some(w.has_non_silent_unchecked())
+    }
+}

@@ -1,0 +1,356 @@
+use merapi_model::{ClassId, Flags, MethodId, Type, TypeVarId};
+
+use crate::types::Types;
+use crate::warn::Warner;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MethodType {
+    pub tvars: Box<[TypeVarId]>,
+    pub bounds: Option<Box<[Type]>>,
+    pub params: Box<[Type]>,
+    pub ret: Type,
+    pub throws: Box<[Type]>,
+}
+
+impl MethodType {
+    pub fn new(params: Vec<Type>, ret: Type, throws: Vec<Type>) -> MethodType {
+        MethodType {
+            tvars: Box::new([]),
+            bounds: None,
+            params: params.into_boxed_slice(),
+            ret,
+            throws: throws.into_boxed_slice(),
+        }
+    }
+
+    pub fn is_generic(&self) -> bool {
+        !self.tvars.is_empty()
+    }
+
+    pub fn tvar_types(&self) -> Vec<Type> {
+        self.tvars.iter().map(|&v| Type::TypeVar(v)).collect()
+    }
+}
+
+impl Types<'_> {
+    pub fn declared_method_type(&self, m: MethodId) -> Option<MethodType> {
+        let info = self.model.method(m)?;
+        Some(MethodType {
+            tvars: info.type_params.clone(),
+            bounds: None,
+            params: info.params.clone(),
+            ret: info.ret.clone(),
+            throws: info.throws.clone(),
+        })
+    }
+
+    pub fn method_flags(&self, m: MethodId) -> Flags {
+        self.model.method(m).map(|i| i.flags).unwrap_or_default()
+    }
+
+    pub fn tvar_upper_in(&self, mt: &MethodType, i: usize) -> Type {
+        match &mt.bounds {
+            Some(b) => b[i].clone(),
+            None => self.type_var_upper(mt.tvars[i]),
+        }
+    }
+
+    pub fn tvar_bounds_in(&self, mt: &MethodType, i: usize) -> Vec<Type> {
+        match &mt.bounds {
+            Some(b) => match &b[i] {
+                Type::Intersection(it) => it.explicit_components().to_vec(),
+                other => vec![other.clone()],
+            },
+            None => self.type_var_bounds(mt.tvars[i]),
+        }
+    }
+
+    pub fn method_type(&self, site: &Type, m: MethodId) -> MethodType {
+        let Some(mt) = self.declared_method_type(m) else {
+            return MethodType::new(Vec::new(), Type::Error, Vec::new());
+        };
+        if self.method_flags(m).contains(Flags::STATIC) {
+            return mt;
+        }
+        match self.member_subst(site, m.class) {
+            MemberSubst::None => mt,
+            MemberSubst::Erase => self.erase_method_type(&mt),
+            MemberSubst::Subst(from, to) => self.subst_method_type(&mt, &from, &to),
+        }
+    }
+
+    pub(crate) fn member_subst(&self, site: &Type, owner: ClassId) -> MemberSubst {
+        match site {
+            Type::Wildcard(_) => self.member_subst(&self.wild_upper_bound(site), owner),
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                self.member_subst(&self.upper_bound(site), owner)
+            }
+            Type::Class(_) | Type::Intersection(_) => {
+                let formals = self.formals(owner);
+                if formals.is_empty() {
+                    return MemberSubst::None;
+                }
+                let Some(base) = self.as_outer_super(site, owner) else {
+                    return MemberSubst::None;
+                };
+                let base = if matches!(site, Type::Intersection(_)) {
+                    self.capture(&base)
+                } else {
+                    base
+                };
+                let params = self.allparams(&base);
+                if params.is_empty() {
+                    MemberSubst::Erase
+                } else {
+                    MemberSubst::Subst(formals.to_vec(), params)
+                }
+            }
+            _ => MemberSubst::None,
+        }
+    }
+
+    pub fn erase_method_type(&self, mt: &MethodType) -> MethodType {
+        MethodType {
+            tvars: Box::new([]),
+            bounds: None,
+            params: mt.params.iter().map(|p| self.erasure(p)).collect(),
+            ret: self.erasure(&mt.ret),
+            throws: mt.throws.iter().map(|t| self.erasure(t)).collect(),
+        }
+    }
+
+    pub fn subst_method_type(&self, mt: &MethodType, from: &[Type], to: &[Type]) -> MethodType {
+        let bounds = if mt.tvars.is_empty() {
+            None
+        } else {
+            let mut changed = false;
+            let new: Vec<Type> = (0..mt.tvars.len())
+                .map(|i| {
+                    let b = self.tvar_upper_in(mt, i);
+                    let nb = self.subst(&b, from, to);
+                    if nb != b {
+                        changed = true;
+                    }
+                    nb
+                })
+                .collect();
+            if changed {
+                Some(new.into_boxed_slice())
+            } else {
+                mt.bounds.clone()
+            }
+        };
+        MethodType {
+            tvars: mt.tvars.clone(),
+            bounds,
+            params: mt.params.iter().map(|p| self.subst(p, from, to)).collect(),
+            ret: self.subst(&mt.ret, from, to),
+            throws: mt.throws.iter().map(|t| self.subst(t, from, to)).collect(),
+        }
+    }
+
+    fn strip_forall(&self, mt: &MethodType) -> MethodType {
+        MethodType {
+            tvars: Box::new([]),
+            bounds: None,
+            params: mt.params.clone(),
+            ret: mt.ret.clone(),
+            throws: mt.throws.clone(),
+        }
+    }
+
+    pub fn has_same_bounds(&self, t: &MethodType, s: &MethodType) -> bool {
+        if t.tvars.len() != s.tvars.len() {
+            return false;
+        }
+        let from = s.tvar_types();
+        let to = t.tvar_types();
+        (0..t.tvars.len()).all(|i| {
+            self.is_same_type(
+                &self.tvar_upper_in(t, i),
+                &self.subst(&self.tvar_upper_in(s, i), &from, &to),
+            )
+        })
+    }
+
+    pub fn has_same_args(&self, t: &MethodType, s: &MethodType, strict: bool) -> bool {
+        match (t.is_generic(), s.is_generic()) {
+            (true, true) => {
+                if !self.has_same_bounds(t, s) {
+                    return false;
+                }
+                let from = s.tvar_types();
+                let to = t.tvar_types();
+                let s2 = self.subst_method_type(&self.strip_forall(s), &from, &to);
+                self.has_same_args(&self.strip_forall(t), &s2, strict)
+            }
+            (true, false) => {
+                if strict {
+                    false
+                } else {
+                    self.has_same_args(&self.strip_forall(t), s, strict)
+                }
+            }
+            (false, true) => false,
+            (false, false) => {
+                t.params.len() == s.params.len()
+                    && t.params
+                        .iter()
+                        .zip(s.params.iter())
+                        .all(|(a, b)| self.contains_type_equivalent(a, b, &[]))
+            }
+        }
+    }
+
+    pub fn is_sub_signature(&self, t: &MethodType, s: &MethodType) -> bool {
+        self.has_same_args(t, s, true) || self.has_same_args(t, &self.erase_method_type(s), true)
+    }
+
+    pub fn override_equivalent(&self, t: &MethodType, s: &MethodType) -> bool {
+        self.has_same_args(t, s, true)
+            || self.has_same_args(t, &self.erase_method_type(s), true)
+            || self.has_same_args(&self.erase_method_type(t), s, true)
+    }
+
+    pub fn is_same_method_type(&self, t: &MethodType, s: &MethodType) -> bool {
+        if t.is_generic() || s.is_generic() {
+            if !self.has_same_bounds(t, s) {
+                return false;
+            }
+            let from = s.tvar_types();
+            let to = t.tvar_types();
+            let s2 = self.subst_method_type(&self.strip_forall(s), &from, &to);
+            return self.is_same_method_type(&self.strip_forall(t), &s2);
+        }
+        self.has_same_args(t, s, true) && self.is_same_type(&t.ret, &s.ret)
+    }
+
+    pub fn result_subtype(&self, t: &MethodType, s: &MethodType, warn: &mut Warner) -> bool {
+        let sres = self.subst(&s.ret, &s.tvar_types(), &t.tvar_types());
+        self.covariant_return_type(&t.ret, &sres, warn)
+    }
+
+    pub fn return_type_substitutable(&self, r1: &MethodType, r2: &MethodType) -> bool {
+        let mut w = Warner::new();
+        if self.has_same_args(r1, r2, true) {
+            self.result_subtype(r1, r2, &mut w)
+        } else {
+            self.covariant_return_type(&r1.ret, &self.erasure(&r2.ret), &mut w)
+        }
+    }
+
+    pub fn return_type_substitutable_with(
+        &self,
+        r1: &MethodType,
+        r2: &MethodType,
+        r2res: &Type,
+        warn: &mut Warner,
+    ) -> bool {
+        if self.is_same_type(&r1.ret, r2res) {
+            return true;
+        }
+        if r1.ret.is_primitive() || r2res.is_primitive() {
+            return false;
+        }
+        if self.has_same_args(r1, r2, true) {
+            return self.covariant_return_type(&r1.ret, r2res, warn);
+        }
+        if self.is_subtype_unchecked(&r1.ret, r2res, warn) {
+            return true;
+        }
+        if !self.is_subtype(&r1.ret, &self.erasure(r2res)) {
+            return false;
+        }
+        warn.warn_unchecked();
+        true
+    }
+
+    pub fn covariant_return_type(&self, t: &Type, s: &Type, warn: &mut Warner) -> bool {
+        self.is_same_type(t, s)
+            || (!t.is_primitive() && !s.is_primitive() && self.is_subtype_unchecked(t, s, warn))
+    }
+
+    pub fn is_overridable_in(&self, m: MethodId, origin: ClassId) -> bool {
+        let flags = self.method_flags(m);
+        if flags.contains(Flags::PRIVATE) {
+            return false;
+        }
+        if flags.contains(Flags::PUBLIC) {
+            return !self.is_interface(m.class) || !flags.contains(Flags::STATIC);
+        }
+        if flags.contains(Flags::PROTECTED) {
+            return !self.is_interface(origin);
+        }
+        self.model.class_package(origin) == self.model.class_package(m.class)
+            && !self.is_interface(origin)
+    }
+
+    pub fn overrides(
+        &self,
+        m: MethodId,
+        other: MethodId,
+        origin: ClassId,
+        check_result: bool,
+    ) -> bool {
+        if m == other {
+            return true;
+        }
+        let Some(info) = self.model.method(m) else {
+            return false;
+        };
+        if info.is_constructor() {
+            return false;
+        }
+        let owner_type = self.declared_type(m.class);
+        if self.is_overridable_in(other, m.class)
+            && self.as_super(&owner_type, other.class).is_some()
+        {
+            let mt = self.method_type(&owner_type, m);
+            let ot = self.method_type(&owner_type, other);
+            if self.is_sub_signature(&mt, &ot)
+                && (!check_result || self.return_type_substitutable(&mt, &ot))
+            {
+                return true;
+            }
+        }
+        let flags = self.method_flags(m);
+        let other_flags = self.method_flags(other);
+        if flags.contains(Flags::ABSTRACT)
+            || (!other_flags.contains(Flags::ABSTRACT) && !other_flags.contains(Flags::DEFAULT))
+            || !self.is_overridable_in(other, origin)
+            || !self.is_member_of(m, origin)
+        {
+            return false;
+        }
+        let origin_type = self.declared_type(origin);
+        let mt = self.method_type(&origin_type, m);
+        let ot = self.method_type(&origin_type, other);
+        let mut w = Warner::new();
+        self.is_sub_signature(&mt, &ot) && (!check_result || self.result_subtype(&mt, &ot, &mut w))
+    }
+
+    pub fn is_member_of(&self, m: MethodId, class: ClassId) -> bool {
+        m.class == class
+            || (self.is_subclass(class, m.class) && !self.method_flags(m).contains(Flags::PRIVATE))
+    }
+
+    pub fn display_method_type(&self, mt: &MethodType) -> String {
+        let mut out = String::new();
+        if mt.is_generic() {
+            out.push('<');
+            out.push_str(&self.display_list(&mt.tvar_types()));
+            out.push('>');
+        }
+        out.push('(');
+        out.push_str(&self.display_list(&mt.params));
+        out.push(')');
+        out.push_str(&self.display(&mt.ret));
+        out
+    }
+}
+
+pub(crate) enum MemberSubst {
+    None,
+    Erase,
+    Subst(Vec<Type>, Vec<Type>),
+}

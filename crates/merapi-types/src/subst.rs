@@ -1,0 +1,93 @@
+use std::sync::Arc;
+
+use merapi_model::{ClassType, Type, Wildcard};
+
+use crate::types::Types;
+
+impl Types<'_> {
+    pub fn subst(&self, t: &Type, from: &[Type], to: &[Type]) -> Type {
+        let (from, to) = align(from, to);
+        if from.is_empty() {
+            return t.clone();
+        }
+        self.subst_opt(t, from, to).unwrap_or_else(|| t.clone())
+    }
+
+    pub fn subst_all(&self, ts: &[Type], from: &[Type], to: &[Type]) -> Vec<Type> {
+        ts.iter().map(|t| self.subst(t, from, to)).collect()
+    }
+
+    pub(crate) fn subst_opt(&self, t: &Type, from: &[Type], to: &[Type]) -> Option<Type> {
+        match t {
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                from.iter().position(|f| f == t).map(|i| to[i].clone())
+            }
+            Type::Class(c) => {
+                if c.args.is_empty() && c.outer.is_none() {
+                    return None;
+                }
+                let outer = c.outer.as_ref().and_then(|o| self.subst_opt(o, from, to));
+                let mut args: Option<Vec<Type>> = None;
+                for (i, a) in c.args.iter().enumerate() {
+                    if let Some(n) = self.subst_opt(a, from, to) {
+                        args.get_or_insert_with(|| c.args[..i].to_vec()).push(n);
+                    } else if let Some(v) = args.as_mut() {
+                        v.push(a.clone());
+                    }
+                }
+                if outer.is_none() && args.is_none() {
+                    return None;
+                }
+                Some(Type::Class(Arc::new(ClassType {
+                    class: c.class,
+                    args: args
+                        .map(Vec::into_boxed_slice)
+                        .unwrap_or_else(|| c.args.clone()),
+                    outer: outer.or_else(|| c.outer.clone()),
+                })))
+            }
+            Type::Array(e) => self.subst_opt(e, from, to).map(Type::array),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => None,
+                Wildcard::Extends(b) => {
+                    let nb = self.subst_opt(b, from, to)?;
+                    let nb = match &nb {
+                        Type::Wildcard(inner) if !matches!(**inner, Wildcard::Super(_)) => {
+                            self.wild_upper_bound(&nb)
+                        }
+                        _ => nb,
+                    };
+                    Some(Type::Wildcard(Arc::new(Wildcard::Extends(nb))))
+                }
+                Wildcard::Super(b) => {
+                    let nb = self.subst_opt(b, from, to)?;
+                    Some(Type::Wildcard(Arc::new(Wildcard::Super(nb))))
+                }
+            },
+            Type::Intersection(i) => {
+                let mut changed = false;
+                let comps: Vec<Type> = i
+                    .components
+                    .iter()
+                    .map(|c| match self.subst_opt(c, from, to) {
+                        Some(n) => {
+                            changed = true;
+                            n
+                        }
+                        None => c.clone(),
+                    })
+                    .collect();
+                changed.then(|| Type::intersection(comps, i.all_interfaces))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn align<'a>(from: &'a [Type], to: &'a [Type]) -> (&'a [Type], &'a [Type]) {
+    if from.len() > to.len() {
+        (&from[from.len() - to.len()..], to)
+    } else {
+        (from, &to[to.len() - from.len()..])
+    }
+}

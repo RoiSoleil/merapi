@@ -1,0 +1,366 @@
+use std::cell::RefCell;
+
+use merapi_model::{ClassId, FieldId, Flags, Nesting, PrimitiveType, Type};
+
+use crate::types::Types;
+
+thread_local! {
+    static AS_SUPER_SEEN: RefCell<Vec<ClassId>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Types<'_> {
+    fn declared_supertype(&self, class: ClassId) -> Option<Type> {
+        if class == self.syms.object {
+            return None;
+        }
+        let info = self.info(class)?;
+        if info.is_interface() {
+            return Some(self.object_type());
+        }
+        Some(
+            info.superclass
+                .clone()
+                .unwrap_or_else(|| self.object_type()),
+        )
+    }
+
+    fn declared_interfaces(&self, class: ClassId) -> &[Type] {
+        self.info(class).map(|i| &*i.interfaces).unwrap_or(&[])
+    }
+
+    fn instantiate_member(&self, t: &Type, class: ClassId, member: &Type) -> Type {
+        if self.is_raw(t) {
+            return self.erasure(member);
+        }
+        let formals = self.formals(class);
+        if formals.is_empty() {
+            return member.clone();
+        }
+        let actuals = self.allparams(&self.class_bound(t));
+        self.subst(member, &formals, &actuals)
+    }
+
+    pub fn class_bound(&self, t: &Type) -> Type {
+        match t {
+            Type::Class(c) => match &c.outer {
+                Some(o) => {
+                    let o1 = self.class_bound(o);
+                    if &o1 == o {
+                        t.clone()
+                    } else {
+                        Type::parameterized(c.class, c.args.to_vec(), Some(o1))
+                    }
+                }
+                None => t.clone(),
+            },
+            Type::TypeVar(_) | Type::Captured(_) => match self.supertype(t) {
+                Some(s) => self.class_bound(&s),
+                None => t.clone(),
+            },
+            _ => t.clone(),
+        }
+    }
+
+    pub fn supertype(&self, t: &Type) -> Option<Type> {
+        match t {
+            Type::Class(c) => {
+                let st = self.declared_supertype(c.class)?;
+                Some(self.instantiate_member(t, c.class, &st))
+            }
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                let upper = self.upper_bound(t);
+                if matches!(upper, Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_))
+                    || (!matches!(upper, Type::Intersection(_)) && !self.is_interface_type(&upper))
+                {
+                    Some(upper)
+                } else {
+                    self.supertype(&upper)
+                }
+            }
+            Type::Array(e) => {
+                if e.is_primitive() || self.is_object(e) {
+                    Some(self.array_super_type())
+                } else {
+                    self.supertype(e).map(Type::array)
+                }
+            }
+            Type::Intersection(i) => i.components.first().cloned(),
+            _ => None,
+        }
+    }
+
+    pub fn interfaces(&self, t: &Type) -> Vec<Type> {
+        match t {
+            Type::Class(c) => {
+                let ifaces = self.declared_interfaces(c.class);
+                if ifaces.is_empty() {
+                    return Vec::new();
+                }
+                ifaces
+                    .iter()
+                    .map(|i| self.instantiate_member(t, c.class, i))
+                    .collect()
+            }
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                let upper = self.upper_bound(t);
+                match &upper {
+                    Type::Intersection(_) => self.interfaces(&upper),
+                    _ if self.is_interface_type(&upper) => vec![upper],
+                    _ => Vec::new(),
+                }
+            }
+            Type::Intersection(i) => i.components.iter().skip(1).cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn direct_supertypes(&self, t: &Type) -> Vec<Type> {
+        match t {
+            Type::Intersection(i) => i.explicit_components().to_vec(),
+            _ => {
+                let mut out = Vec::new();
+                if let Some(s) = self.supertype(t)
+                    && &s != t
+                {
+                    out.push(s);
+                }
+                out.extend(self.interfaces(t));
+                out
+            }
+        }
+    }
+
+    pub fn as_super(&self, t: &Type, sym: ClassId) -> Option<Type> {
+        if sym == self.syms.object {
+            return Some(self.object_type());
+        }
+        match t {
+            Type::Class(c) => {
+                if c.class == sym {
+                    return Some(t.clone());
+                }
+                let generic = self.class_as_super(c.class, sym)?;
+                Some(self.instantiate_member(t, c.class, &generic))
+            }
+            Type::Array(_) => {
+                let target = self.declared_type(sym);
+                self.is_subtype(t, &target).then_some(target)
+            }
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                let upper = self.upper_bound(t);
+                if matches!(t, Type::Infer(_)) && matches!(upper, Type::Infer(_)) {
+                    return None;
+                }
+                self.as_super(&upper, sym)
+            }
+            Type::Intersection(i) => {
+                if let Some(first) = i.components.first()
+                    && let Some(x) = self.as_super(first, sym)
+                {
+                    return Some(x);
+                }
+                if self.is_interface(sym) {
+                    for c in i.components.iter().skip(1) {
+                        if let Some(x) = self.as_super(c, sym) {
+                            return Some(x);
+                        }
+                    }
+                }
+                None
+            }
+            Type::Error => Some(Type::Error),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_super_var(&self, t: &Type, var: &Type) -> Option<Type> {
+        if t == var {
+            return Some(t.clone());
+        }
+        match t {
+            Type::TypeVar(_) | Type::Captured(_) => {
+                let upper = self.upper_bound(t);
+                self.as_super_var(&upper, var)
+            }
+            Type::Intersection(i) => i.components.iter().find_map(|c| self.as_super_var(c, var)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn class_as_super(&self, class: ClassId, sym: ClassId) -> Option<Type> {
+        if class == sym {
+            return Some(self.declared_type(class));
+        }
+        if let Some(r) = self.as_super_cache.read().get(&(class, sym)) {
+            return r.clone();
+        }
+        let reentrant = AS_SUPER_SEEN.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.contains(&class) {
+                true
+            } else {
+                s.push(class);
+                false
+            }
+        });
+        if reentrant {
+            return None;
+        }
+        let result = self.compute_class_as_super(class, sym);
+        AS_SUPER_SEEN.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(p) = s.iter().rposition(|c| *c == class) {
+                s.remove(p);
+            }
+        });
+        self.as_super_cache
+            .write()
+            .insert((class, sym), result.clone());
+        result
+    }
+
+    fn compute_class_as_super(&self, class: ClassId, sym: ClassId) -> Option<Type> {
+        let me = self.declared_type(class);
+        if let Some(st) = self.supertype(&me)
+            && matches!(st, Type::Class(_) | Type::TypeVar(_))
+            && let Some(x) = self.as_super(&st, sym)
+        {
+            return Some(x);
+        }
+        if self.is_interface(sym) {
+            for i in self.interfaces(&me) {
+                if matches!(i, Type::Error) {
+                    continue;
+                }
+                if let Some(x) = self.as_super(&i, sym) {
+                    return Some(x);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn is_subclass(&self, class: ClassId, base: ClassId) -> bool {
+        class == base || base == self.syms.object || self.class_as_super(class, base).is_some()
+    }
+
+    pub fn as_outer_super(&self, t: &Type, sym: ClassId) -> Option<Type> {
+        let mut cur = Some(t.clone());
+        while let Some(t1) = cur {
+            if let Some(s) = self.as_super(&t1, sym) {
+                return Some(s);
+            }
+            cur = self.enclosing_type(&t1).cloned();
+        }
+        None
+    }
+
+    pub fn as_enclosing_super(&self, t: &Type, sym: ClassId) -> Option<Type> {
+        let mut cur = Some(t.clone());
+        while let Some(t1) = cur {
+            if let Some(s) = self.as_super(&t1, sym) {
+                return Some(s);
+            }
+            cur = match t1.class_id().and_then(|c| self.info(c)).map(|i| i.nesting) {
+                Some(Nesting::Member { outer })
+                | Some(Nesting::Local { enclosing: outer })
+                | Some(Nesting::Anonymous { enclosing: outer }) => Some(self.declared_type(outer)),
+                _ => None,
+            };
+        }
+        None
+    }
+
+    pub fn member_type_of(
+        &self,
+        site: &Type,
+        owner: ClassId,
+        member: &Type,
+        is_static: bool,
+    ) -> Type {
+        if is_static {
+            return member.clone();
+        }
+        match site {
+            Type::Wildcard(_) => {
+                let u = self.wild_upper_bound(site);
+                self.member_type_of(&u, owner, member, is_static)
+            }
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
+                let u = self.upper_bound(site);
+                self.member_type_of(&u, owner, member, is_static)
+            }
+            Type::Class(_) | Type::Intersection(_) => {
+                let formals = self.formals(owner);
+                if formals.is_empty() {
+                    return member.clone();
+                }
+                let Some(base) = self.as_outer_super(site, owner) else {
+                    return member.clone();
+                };
+                let base = if matches!(site, Type::Intersection(_)) {
+                    self.capture(&base)
+                } else {
+                    base
+                };
+                let base_params = self.allparams(&base);
+                if base_params.is_empty() {
+                    self.erasure(member)
+                } else {
+                    self.subst(member, &formals, &base_params)
+                }
+            }
+            _ => member.clone(),
+        }
+    }
+
+    pub fn field_type(&self, site: &Type, field: FieldId) -> Type {
+        let Some(info) = self.model.field(field) else {
+            return Type::Error;
+        };
+        self.member_type_of(
+            site,
+            field.class,
+            &info.ty,
+            info.flags.contains(Flags::STATIC),
+        )
+    }
+
+    pub fn member_class_type(&self, site: &Type, class: ClassId) -> Type {
+        let Some(info) = self.info(class) else {
+            return Type::class(class);
+        };
+        let declared = self.declared_type(class);
+        match info.nesting {
+            Nesting::Member { outer } if self.outer_instance_class(class).is_some() => {
+                self.member_type_of(site, outer, &declared, false)
+            }
+            _ => declared,
+        }
+    }
+
+    pub fn is_primitive_subrange(&self, from: PrimitiveType, to: PrimitiveType) -> bool {
+        use PrimitiveType::*;
+        let rank = |p: PrimitiveType| match p {
+            Byte => Some(0),
+            Short => Some(1),
+            Char => Some(1),
+            Int => Some(2),
+            Long => Some(3),
+            Float => Some(4),
+            Double => Some(5),
+            Boolean => None,
+        };
+        if from == to {
+            return true;
+        }
+        match (from, to) {
+            (Boolean, _) | (_, Boolean) => false,
+            (Char, Short) | (Short, Char) | (Byte, Char) => false,
+            _ => match (rank(from), rank(to)) {
+                (Some(a), Some(b)) => a < b,
+                _ => false,
+            },
+        }
+    }
+}
