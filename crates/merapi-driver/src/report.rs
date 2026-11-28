@@ -332,11 +332,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             match d.severity {
                 Severity::Warning => self.warning(d),
                 Severity::Error => self.error(d),
-                Severity::Note | Severity::Info => {
+                Severity::Note => {
                     if self.emit_warnings {
                         self.write(d);
                     }
                 }
+                Severity::Info => self.write(d),
             }
         }
     }
