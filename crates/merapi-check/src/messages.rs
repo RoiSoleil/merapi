@@ -930,3 +930,73 @@ pub const FOREACH_NOT_APPLICABLE: MessageKey = MessageKey {
     javac: "for-each not applicable to expression type\n  required: array or java.lang.Iterable\n  found:    {0}",
     ecj: "Can only iterate over an array or an instance of java.lang.Iterable",
 };
+
+pub const UNEXPECTED_LAMBDA: MessageKey = MessageKey {
+    code: "M2501",
+    merapi: "lambda expression not expected here: it needs a functional interface target",
+    javac: "lambda expression not expected here",
+    ecj: "The target type of this expression must be a functional interface",
+};
+
+pub const UNEXPECTED_MREF: MessageKey = MessageKey {
+    code: "M2502",
+    merapi: "method reference not expected here: it needs a functional interface target",
+    javac: "method reference not expected here",
+    ecj: "The target type of this expression must be a functional interface",
+};
+
+pub const FUNCTIONAL_PROB: MessageKey = MessageKey {
+    code: "M2503",
+    merapi: "mismatched types: {0}",
+    javac: "incompatible types: {0}",
+    ecj: "{1}",
+};
+
+pub const CANT_REF_NON_EFFECTIVELY_FINAL_VAR: MessageKey = MessageKey {
+    code: "M2504",
+    merapi: "local variable `{0}` is referenced from {1}, so it must be final or effectively final",
+    javac: "local variables referenced from {1} must be final or effectively final",
+    ecj: "Local variable {0} defined in an enclosing scope must be final or effectively final",
+};
+
+pub const BAD_FUNCTIONAL_INTF_ANNO: MessageKey = MessageKey {
+    code: "M2505",
+    merapi: "unexpected @FunctionalInterface annotation: {0}",
+    javac: "Unexpected @FunctionalInterface annotation\n  {0}",
+    ecj: "Invalid '@FunctionalInterface' annotation; {1} is not a functional interface",
+};
+
+pub const INVALID_MREF: MessageKey = MessageKey {
+    code: "M2506",
+    merapi: "invalid {0} reference: {1}",
+    javac: "invalid {0} reference\n  {1}",
+    ecj: "{2}",
+};
+
+pub const LAMBDA_BODY_NEITHER_VALUE_NOR_VOID: MessageKey = MessageKey {
+    code: "M2507",
+    merapi: "lambda body is neither value nor void compatible",
+    javac: "lambda body is neither value nor void compatible",
+    ecj: "Lambda expression's signature does not match the signature of the functional interface method",
+};
+
+pub const INCOMPATIBLE_THROWN_MREF: MessageKey = MessageKey {
+    code: "M2508",
+    merapi: "incompatible thrown types {0} in functional expression",
+    javac: "incompatible thrown types {0} in functional expression",
+    ecj: "Unhandled exception type {0}",
+};
+
+pub const COMPRESSED_PROB: MessageKey = MessageKey {
+    code: "M2509",
+    merapi: "mismatched types: {0}",
+    javac: "incompatible types: {0}",
+    ecj: "{1}",
+};
+
+pub const COMPRESSED_DIAGS: MessageKey = MessageKey {
+    code: "M2510",
+    merapi: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
+    javac: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
+    ecj: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
+};

@@ -15,12 +15,17 @@ pub mod generics;
 mod infer;
 pub mod ir;
 pub mod jstring;
+mod lambda;
+mod lambda_serial;
+pub mod lambda_to_method;
 pub mod lint;
 pub mod messages;
+mod mref;
 mod resolve;
 mod stmts;
 pub mod transtypes;
 pub mod types;
+mod walk;
 
 pub use attr::{Attributed, attribute};
 pub use enter::{CheckOptions, Entered, ParsedFile, SourceClass, Sources, enter, needs_signature};

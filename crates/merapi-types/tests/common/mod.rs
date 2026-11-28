@@ -329,7 +329,7 @@ impl Env {
             .collect()
     }
 
-    pub fn args(&self, ts: &[&str]) -> Vec<ArgType> {
+    pub fn args(&self, ts: &[&str]) -> Vec<ArgType<'static>> {
         ts.iter().map(|t| ArgType::Standalone(self.ty(t))).collect()
     }
 }

@@ -509,7 +509,41 @@ impl<'u> Assign<'u> {
                 self.scan_expr(target);
                 self.let_init(target);
             }
+            ExprKind::NullCheck(a) => self.scan_expr(a),
+            ExprKind::MethodRef(m) => {
+                if let Some(r) = &m.receiver {
+                    self.scan_expr(r);
+                }
+            }
+            ExprKind::Indy(i) => {
+                for a in &i.args {
+                    self.scan_expr(a);
+                }
+            }
+            ExprKind::Lambda(l) => self.lambda(l),
         }
+    }
+
+    fn lambda(&mut self, l: &Lambda) {
+        let prev_uninits = self.uninits.clone();
+        let prev_uninits_try = self.uninits_try.clone();
+        let prev_inits = self.inits.clone();
+        let returnadr = self.returnadr;
+        let nextadr = self.nextadr;
+        let prev_pending = std::mem::take(&mut self.pending);
+        self.uninits.exclude_from(self.firstadr);
+        self.returnadr = self.nextadr;
+        for &p in &l.params {
+            let adr = self.new_local(p);
+            self.init_param(adr);
+        }
+        self.stats(&l.body.stmts);
+        self.returnadr = returnadr;
+        self.uninits = prev_uninits;
+        self.uninits_try = prev_uninits_try;
+        self.inits = prev_inits;
+        self.pending = prev_pending;
+        self.nextadr = nextadr;
     }
 
     fn scan_lhs(&mut self, target: &Expr) {
@@ -539,7 +573,11 @@ impl<'u> Assign<'u> {
 
     fn initializer(&mut self, init: &'u Initializer) {
         match init {
-            Initializer::Field { value, .. } => self.scan_expr(value),
+            Initializer::Field { value, locals, .. } => {
+                self.tables.push((locals, vec![None; locals.len()]));
+                self.scan_expr(value);
+                self.tables.pop();
+            }
             Initializer::Block { locals, body, .. } => {
                 self.tables.push((locals, vec![None; locals.len()]));
                 self.block(body);

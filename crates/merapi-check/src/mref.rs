@@ -1,0 +1,1492 @@
+use std::rc::Rc;
+
+use merapi_model::{ClassId, Flags, MethodId, PrimitiveType, Type};
+use merapi_span::{Symbol, TextSize};
+use merapi_syntax::ast::{self, AstNode};
+use merapi_types::{
+    ArgCheck, ArgType, CandidateOutcome, DeferredArg, Instantiation, MethodCheckDetail, MethodType,
+    Phase, Resolution, Selection, Stuck, Target, Warner,
+};
+
+use crate::attr::{Attr, LocalInfo, start};
+use crate::generics::TypeOps;
+use crate::ir::*;
+use crate::messages;
+use crate::resolve::{Cand, Resolved};
+
+#[derive(Clone)]
+pub(crate) enum Qual {
+    Type(Type),
+    Expr(Expr),
+    Super(Type),
+}
+
+impl Qual {
+    fn ty(&self) -> &Type {
+        match self {
+            Qual::Type(t) | Qual::Super(t) => t,
+            Qual::Expr(e) => &e.ty,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    Static,
+    Bound,
+    Unbound,
+    Super,
+    Ctor,
+    ArrayCtor,
+}
+
+#[derive(Clone)]
+pub(crate) struct Lookup {
+    pub method: Option<MethodId>,
+    pub kind: Kind,
+    pub phase: Phase,
+    pub site: Type,
+    pub args: Vec<Type>,
+    pub diamond: bool,
+}
+
+pub(crate) struct LookupError {
+    pub fragment: String,
+    pub target: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StaticKind {
+    Static,
+    NonStatic,
+    Both,
+    Undefined,
+}
+
+fn reduce(a: StaticKind, b: StaticKind) -> StaticKind {
+    match (a, b) {
+        (StaticKind::Undefined, x) | (x, StaticKind::Undefined) => x,
+        (x, y) if x == y => x,
+        _ => StaticKind::Both,
+    }
+}
+
+struct Search {
+    res: Option<Resolution>,
+    kind: StaticKind,
+    site: Type,
+    args: Vec<Type>,
+    unbound: bool,
+}
+
+impl Search {
+    fn success(&self) -> bool {
+        self.kind != StaticKind::Undefined
+    }
+
+    fn found(&self) -> Option<MethodId> {
+        match &self.res.as_ref()?.selection {
+            Selection::Found(m) => Some(*m),
+            _ => None,
+        }
+    }
+
+    fn can_ignore(&self) -> bool {
+        match self.res.as_ref().map(|r| &r.selection) {
+            None | Some(Selection::NotFound) => true,
+            Some(Selection::Inapplicable(list)) => {
+                let res = self.res.as_ref();
+                list.iter().all(|m| {
+                    res.is_some_and(|r| {
+                        r.candidates.iter().any(|c| {
+                            c.method == *m
+                                && c.phase == r.phase
+                                && matches!(
+                                    &c.outcome,
+                                    CandidateOutcome::Inapplicable(
+                                        merapi_types::MethodCheckError::ArityMismatch { .. }
+                                    )
+                                )
+                        })
+                    })
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
+impl<'a, 'c> Attr<'a, 'c> {
+    pub(crate) fn mref_qualifier(&mut self, m: &ast::MethodRef) -> Option<Qual> {
+        let q = m.qualifier()?;
+        match &q {
+            ast::Expr::ClassType(_) | ast::Expr::ArrayType(_) | ast::Expr::PrimitiveType(_) => {
+                let t = ast::Type::cast(q.syntax().clone())?;
+                let ty = self.resolve_type_node(&t);
+                (!matches!(ty, Type::Error)).then_some(Qual::Type(ty))
+            }
+            ast::Expr::SuperExpr(s) => {
+                if s.qualifier().is_some() {
+                    self.unsupported(q.syntax(), "qualified super method references");
+                    return None;
+                }
+                if self.is_static {
+                    let at = self.span_of(q.syntax());
+                    self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                    return None;
+                }
+                self.cx.info.superclass.clone().map(Qual::Super)
+            }
+            ast::Expr::NameExpr(n)
+                if n.name().is_some_and(|t| {
+                    let name = ast::token_name(&t);
+                    self.lookup_local(Symbol::intern(&name)).is_none()
+                        && self.scope.find_type_var(&name).is_some()
+                }) =>
+            {
+                let name = n.name().map(|t| ast::token_name(&t).to_string())?;
+                let (v, _) = self.scope.find_type_var(&name)?;
+                Some(Qual::Type(Type::TypeVar(v)))
+            }
+            ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
+                match self.qualifier(&q, true, false) {
+                    Resolved::Type(c) => Some(Qual::Type(Type::class(c))),
+                    Resolved::Value(v) if !v.is_error() => Some(Qual::Expr(v)),
+                    _ => None,
+                }
+            }
+            other => {
+                let v = self.value(other);
+                (!v.is_error()).then_some(Qual::Expr(v))
+            }
+        }
+    }
+
+    fn mref_name(m: &ast::MethodRef) -> Option<String> {
+        if m.is_constructor_ref() {
+            return None;
+        }
+        m.name().map(|t| ast::token_name(&t).to_string())
+    }
+
+    fn mref_targs(&mut self, m: &ast::MethodRef) -> Option<Vec<Type>> {
+        let ta = m.type_arguments()?;
+        let mut diags = Vec::new();
+        let r = self.scope.type_args(&ta, &mut diags);
+        self.diags.extend(diags);
+        r
+    }
+
+    fn site_class(&self, t: &Type) -> Option<ClassId> {
+        match t {
+            Type::Class(c) => Some(c.class),
+            Type::Array(_) => Some(self.syms().object),
+            other => self.types().erasure(other).class_id(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search(
+        &mut self,
+        site: &Type,
+        name: &str,
+        args: &[Type],
+        targs: Option<&[Type]>,
+        static_sel: bool,
+        unbound: bool,
+        superref: bool,
+    ) -> Search {
+        let mt = self.types().mt.expect("merapi-types");
+        let class = self.site_class(site);
+        let mut out = Search {
+            res: None,
+            kind: StaticKind::Undefined,
+            site: site.clone(),
+            args: args.to_vec(),
+            unbound,
+        };
+        let Some(class) = class else {
+            return out;
+        };
+        let prev = std::mem::replace(&mut self.select_super, superref);
+        let (cands, _) = self.method_candidates(site, class, name, targs);
+        self.select_super = prev;
+        let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
+        let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
+        let cap = mt.capture(site);
+        let res = mt.resolve_method(&cap, &ids, &arg_types, targs);
+        out.kind = match &res.selection {
+            Selection::Found(m) if !static_sel => from_flags(mt.method_flags(*m)),
+            Selection::Found(_) | Selection::Ambiguous(_) => res
+                .candidates
+                .iter()
+                .filter(|c| {
+                    c.phase == res.phase && matches!(c.outcome, CandidateOutcome::Applicable(_))
+                })
+                .map(|c| from_flags(mt.method_flags(c.method)))
+                .fold(StaticKind::Undefined, reduce),
+            _ => StaticKind::Undefined,
+        };
+        out.res = Some(res);
+        out
+    }
+
+    pub(crate) fn mref_lookup(
+        &mut self,
+        q: &Qual,
+        m: &ast::MethodRef,
+        args: &[Type],
+        targs: Option<&[Type]>,
+    ) -> Result<Lookup, LookupError> {
+        let mt = self.types().mt.expect("merapi-types");
+        let site = q.ty().clone();
+        let static_sel = matches!(q, Qual::Type(_));
+        let Some(name) = Self::mref_name(m) else {
+            return self.ctor_lookup(&site, args, targs);
+        };
+        let superref = matches!(q, Qual::Super(_));
+        let bound = self.search(&site, &name, args, targs, static_sel, false, superref);
+        let mut unbound = None;
+        if static_sel {
+            let mut w = Warner::new();
+            if !args.is_empty() && mt.is_subtype_unchecked(&args[0], &site, &mut w) {
+                let class = self.site_class(&site);
+                let site2 = match class {
+                    Some(c) if mt.is_raw(&site) => mt
+                        .as_super(&mt.upper_bound(&args[0]), c)
+                        .unwrap_or_else(|| site.clone()),
+                    _ => site.clone(),
+                };
+                unbound =
+                    Some(self.search(&site2, &name, &args[1..], targs, static_sel, true, false));
+            } else {
+                unbound = Some(Search {
+                    res: None,
+                    kind: StaticKind::Undefined,
+                    site: site.clone(),
+                    args: Vec::new(),
+                    unbound: true,
+                });
+            }
+        }
+        let chosen = match unbound {
+            None => {
+                if !bound.success() || bound.kind == StaticKind::NonStatic {
+                    Ok(bound)
+                } else {
+                    Err((bound, BadRef::StaticInBound))
+                }
+            }
+            Some(unb) => {
+                let bsym_static = bound
+                    .found()
+                    .is_some_and(|m| mt.method_flags(m).contains(Flags::STATIC));
+                let usym_static = unb
+                    .found()
+                    .is_some_and(|m| mt.method_flags(m).contains(Flags::STATIC));
+                if bound.success()
+                    && bsym_static
+                    && (!unb.success() || unb.kind == StaticKind::Static)
+                {
+                    Ok(bound)
+                } else if unb.success()
+                    && unb.found().is_some()
+                    && !usym_static
+                    && (!bound.success() || bound.kind == StaticKind::NonStatic)
+                {
+                    Ok(unb)
+                } else if bound.success() && unb.success() {
+                    Err((bound, BadRef::Ambiguous(Box::new(unb))))
+                } else if bound.success() {
+                    Err((bound, BadRef::InstanceInStatic))
+                } else if unb.success() {
+                    Err((unb, BadRef::StaticInUnbound))
+                } else if bound.can_ignore() && !unb.can_ignore() {
+                    Ok(unb)
+                } else {
+                    Ok(bound)
+                }
+            }
+        };
+        match chosen {
+            Ok(s) => match s.found() {
+                Some(method) => {
+                    let kind = if mt.method_flags(method).contains(Flags::STATIC) {
+                        Kind::Static
+                    } else if s.unbound {
+                        Kind::Unbound
+                    } else if superref {
+                        Kind::Super
+                    } else {
+                        Kind::Bound
+                    };
+                    let phase = s.res.as_ref().map(|r| r.phase).unwrap_or(Phase::Basic);
+                    Ok(Lookup {
+                        method: Some(method),
+                        kind,
+                        phase,
+                        site: s.site,
+                        args: s.args,
+                        diamond: false,
+                    })
+                }
+                None => Err(self.lookup_error(&s, &name)),
+            },
+            Err((s, bad)) => Err(self.bad_ref(&s, bad, &name)),
+        }
+    }
+
+    fn ctor_lookup(
+        &mut self,
+        site: &Type,
+        args: &[Type],
+        targs: Option<&[Type]>,
+    ) -> Result<Lookup, LookupError> {
+        let mt = self.types().mt.expect("merapi-types");
+        if let Type::Array(_) = site {
+            let int = Type::Primitive(PrimitiveType::Int);
+            for phase in [Phase::Basic, Phase::Box] {
+                let ok = args.len() == 1
+                    && if phase == Phase::Basic {
+                        mt.is_subtype(&args[0], &int)
+                    } else {
+                        let mut w = Warner::new();
+                        mt.is_convertible(&args[0], &int, &mut w)
+                    };
+                if ok {
+                    return Ok(Lookup {
+                        method: None,
+                        kind: Kind::ArrayCtor,
+                        phase,
+                        site: site.clone(),
+                        args: args.to_vec(),
+                        diamond: false,
+                    });
+                }
+            }
+            let fragment = if args.len() == 1 {
+                format!(
+                    "incompatible types: {} cannot be converted to int",
+                    self.display(&args[0])
+                )
+            } else {
+                format!(
+                    "constructor Array in class Array cannot be applied to given types\n  required: int\n  found:    {}\n  reason: actual and formal argument lists differ in length",
+                    if args.is_empty() {
+                        "no arguments".to_string()
+                    } else {
+                        self.types().display_list(args)
+                    }
+                )
+            };
+            return Err(LookupError {
+                fragment,
+                target: true,
+            });
+        }
+        let Some(class) = site.class_id() else {
+            return Err(LookupError {
+                fragment: String::new(),
+                target: false,
+            });
+        };
+        let raw = mt.is_raw(site) && !mt.own_type_params(class).is_empty();
+        let (cands, _) = self.ctor_candidates(site, class);
+        let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
+        let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
+        let res = if raw {
+            mt.resolve_diamond(class, None, &ids, &arg_types)
+        } else {
+            mt.resolve_method(site, &ids, &arg_types, targs)
+        };
+        match &res.selection {
+            Selection::Found(m) => Ok(Lookup {
+                method: Some(*m),
+                kind: Kind::Ctor,
+                phase: res.phase,
+                site: site.clone(),
+                args: args.to_vec(),
+                diamond: raw,
+            }),
+            _ => {
+                let s = Search {
+                    kind: StaticKind::Undefined,
+                    site: site.clone(),
+                    args: args.to_vec(),
+                    unbound: false,
+                    res: Some(res),
+                };
+                Err(self.lookup_error(&s, "<init>"))
+            }
+        }
+    }
+
+    fn lookup_error(&self, s: &Search, name: &str) -> LookupError {
+        let args = self.types().display_list(&s.args);
+        let class = self.site_class(&s.site).unwrap_or(self.syms().object);
+        let ctor = name == "<init>";
+        let shown_name = if ctor {
+            self.types().simple_name(class)
+        } else {
+            name.to_string()
+        };
+        let kind = if ctor { "constructor" } else { "method" };
+        match s.res.as_ref().map(|r| &r.selection) {
+            Some(Selection::Inapplicable(list)) if list.len() == 1 => {
+                let r = s.res.as_ref().expect("resolution");
+                let err = r.candidates.iter().rev().find_map(|c| {
+                    if c.method == list[0] && c.phase == r.phase {
+                        match &c.outcome {
+                            CandidateOutcome::Inapplicable(e) => Some(e.clone()),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                });
+                let params = self
+                    .model()
+                    .method(list[0])
+                    .map(|i| i.params.to_vec())
+                    .unwrap_or_default();
+                let required = if params.is_empty() {
+                    "no arguments".to_string()
+                } else {
+                    self.types().display_list(&params)
+                };
+                let found = if s.args.is_empty() {
+                    "no arguments".to_string()
+                } else {
+                    args
+                };
+                if let Some(merapi_types::MethodCheckError::ArgMismatch {
+                    infer_vars: None,
+                    detail,
+                }) = &err
+                {
+                    return LookupError {
+                        fragment: format!(
+                            "incompatible types: {}",
+                            self.detail_message_at(detail, 2)
+                        ),
+                        target: true,
+                    };
+                }
+                let reason = err
+                    .map(|e| self.check_error_message(&e))
+                    .unwrap_or_default();
+                LookupError {
+                    fragment: format!(
+                        "{kind} {shown_name} in {} {} cannot be applied to given types\n  required: {required}\n  found:    {found}\n  reason: {}",
+                        self.types().kind_name(list[0].class),
+                        self.types().simple_name(list[0].class),
+                        crate::lambda::indent(&reason, 2)
+                    ),
+                    target: true,
+                }
+            }
+            Some(Selection::Inapplicable(list)) => {
+                let r = s.res.as_ref().expect("resolution");
+                let mut fragment = format!("no suitable {kind} found for {shown_name}({args})");
+                for &m in list {
+                    let err = r.candidates.iter().rev().find_map(|c| {
+                        if c.method == m && c.phase == r.phase {
+                            match &c.outcome {
+                                CandidateOutcome::Inapplicable(e) => Some(e.clone()),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    });
+                    let Some(info) = self.model().method(m) else {
+                        continue;
+                    };
+                    let sig = if ctor {
+                        format!(
+                            "{}({})",
+                            self.types().simple_name(m.class),
+                            self.types().display_list(&info.params)
+                        )
+                    } else {
+                        format!(
+                            "{}.{}({})",
+                            self.types().simple_name(m.class),
+                            info.name,
+                            self.types().display_list(&info.params)
+                        )
+                    };
+                    let reason = err
+                        .map(|e| self.check_error_message(&e))
+                        .unwrap_or_default();
+                    fragment.push_str(&format!(
+                        "\n    {kind} {sig} is not applicable\n      ({})",
+                        crate::lambda::indent(&reason, 4)
+                    ));
+                }
+                LookupError {
+                    fragment,
+                    target: true,
+                }
+            }
+            Some(Selection::Ambiguous(list)) if list.len() >= 2 => LookupError {
+                fragment: format!(
+                    "reference to {shown_name} is ambiguous\n  both {} and {} match",
+                    self.mref_method_sig(list[0]),
+                    self.mref_method_sig(list[1])
+                ),
+                target: true,
+            },
+            _ => LookupError {
+                fragment: format!(
+                    "cannot find symbol\n  symbol:   {kind} {shown_name}({args})\n  location: {}",
+                    self.types().location(class)
+                ),
+                target: false,
+            },
+        }
+    }
+
+    fn mref_method_sig(&self, m: MethodId) -> String {
+        let Some(info) = self.model().method(m) else {
+            return String::new();
+        };
+        let name = if info.is_constructor() {
+            format!("constructor {}", self.types().simple_name(m.class))
+        } else {
+            format!("method {}", info.name)
+        };
+        format!(
+            "{name}({}) in {}",
+            self.types().display_list(&info.params),
+            self.types().simple_name(m.class)
+        )
+    }
+
+    fn bad_ref(&self, s: &Search, bad: BadRef, name: &str) -> LookupError {
+        let sym = s
+            .found()
+            .or_else(|| {
+                s.res.as_ref().and_then(|r| {
+                    r.candidates
+                        .iter()
+                        .find(|c| matches!(c.outcome, CandidateOutcome::Applicable(_)))
+                        .map(|c| c.method)
+                })
+            })
+            .and_then(|m| self.model().method(m).map(|i| (m, i)));
+        let sig = sym
+            .map(|(_, i)| format!("{}({})", i.name, self.types().display_list(&i.params)))
+            .unwrap_or_else(|| name.to_string());
+        let fragment = match bad {
+            BadRef::StaticInBound => {
+                format!("unexpected static method {sig} found in bound lookup")
+            }
+            BadRef::StaticInUnbound => {
+                format!("unexpected static method {sig} found in unbound lookup")
+            }
+            BadRef::InstanceInStatic => {
+                format!("unexpected instance method {sig} found in unbound lookup")
+            }
+            BadRef::Ambiguous(other) => {
+                let a = s
+                    .found()
+                    .map(|m| self.mref_method_sig(m))
+                    .unwrap_or_default();
+                let b = other
+                    .found()
+                    .map(|m| self.mref_method_sig(m))
+                    .unwrap_or_default();
+                format!("reference to {name} is ambiguous\n  both {a} and {b} match")
+            }
+        };
+        LookupError {
+            fragment,
+            target: true,
+        }
+    }
+
+    pub(crate) fn mref_instantiate(
+        &self,
+        l: &Lookup,
+        targs: Option<&[Type]>,
+        target: Target<'_>,
+    ) -> Option<Instantiation<'static>> {
+        let mt = self.types().mt?;
+        let args: Vec<ArgType<'static>> = l.args.iter().cloned().map(ArgType::Standalone).collect();
+        let m = l.method?;
+        let r = if l.diamond {
+            let class = l.site.class_id()?;
+            mt.check_diamond(class, None, m, &args, l.phase, target)
+        } else {
+            let cap = mt.capture(&l.site);
+            mt.check_method(&cap, m, &args, targs, l.phase, target)
+        };
+        r.ok()
+    }
+
+    pub(crate) fn mref_result_type(&self, l: &Lookup, inst: &MethodType) -> Type {
+        match l.kind {
+            Kind::ArrayCtor => l.site.clone(),
+            Kind::Ctor if !l.diamond => l.site.clone(),
+            _ => inst.ret.clone(),
+        }
+    }
+
+    fn mref_error(&mut self, m: &ast::MethodRef, e: LookupError) {
+        let node = m.syntax();
+        let at = self.span_at(start(node), node);
+        let what = if m.is_constructor_ref() {
+            "constructor"
+        } else {
+            "method"
+        };
+        if e.target {
+            let frag = format!(
+                "invalid {what} reference\n  {}",
+                e.fragment.replace('\n', "\n  ")
+            );
+            self.functional_error(at, &frag, &e.fragment);
+        } else {
+            let detail = e.fragment.replace('\n', "\n  ");
+            self.error(
+                messages::INVALID_MREF,
+                at,
+                &[what.to_string(), detail, e.fragment.clone()],
+            );
+        }
+    }
+
+    pub fn method_ref_expr(&mut self, m: &ast::MethodRef, pt: Option<Type>) -> Expr {
+        let node = m.syntax();
+        let pos = start(node);
+        let at = self.span_at(pos, node);
+        let pt = match pt {
+            Some(Type::Error) => return Expr::error(pos),
+            Some(t) if self.speculative => return Expr::new(ExprKind::Error, t, pos),
+            Some(t) => t,
+            None => {
+                self.error(messages::UNEXPECTED_MREF, at, &[]);
+                return Expr::error(pos);
+            }
+        };
+        if self.types().mt.is_none() {
+            self.unsupported(node, "method references");
+            return Expr::error(pos);
+        }
+        let Some(q) = self.mref_qualifier(m) else {
+            return Expr::error(pos);
+        };
+        let targs = self.mref_targs(m);
+        let info = match self.target_info(&pt, None, false) {
+            Ok(i) => i,
+            Err(frag) => {
+                self.functional_error(
+                    at,
+                    &frag,
+                    "The target type of this expression must be a functional interface",
+                );
+                return Expr::error(pos);
+            }
+        };
+        let desc = info.desc.clone();
+        let lookup = match self.mref_lookup(&q, m, &desc.params, targs.as_deref()) {
+            Ok(l) => l,
+            Err(e) => {
+                self.mref_error(m, e);
+                return Expr::error(pos);
+            }
+        };
+        let void = matches!(desc.ret, Type::Void);
+        let target = if void {
+            Target::None
+        } else {
+            Target::Assign(&desc.ret)
+        };
+        let inst = match lookup.kind {
+            Kind::ArrayCtor => MethodType::new(
+                vec![Type::Primitive(PrimitiveType::Int)],
+                lookup.site.clone(),
+                Vec::new(),
+            ),
+            _ => match self.mref_instantiate(&lookup, targs.as_deref(), target) {
+                Some(Instantiation::Done(i)) => i.method_type.clone(),
+                Some(Instantiation::Partial(p)) => {
+                    let mt = self.types().mt.expect("merapi-types");
+                    MethodType::new(lookup.args.clone(), p.return_type(mt), Vec::new())
+                }
+                None => {
+                    let frag = "bad return type in method reference".to_string();
+                    self.functional_error(at, &frag, &frag);
+                    return Expr::error(pos);
+                }
+            },
+        };
+        let res_ty = self.mref_result_type(&lookup, &inst);
+        if !void {
+            let mt = self.types().mt.expect("merapi-types");
+            let captured = mt.capture(&res_ty);
+            let mut w = Warner::new();
+            let ok = !matches!(res_ty, Type::Void)
+                && (matches!(res_ty, Type::Error)
+                    || mt.is_assignable(&captured, &desc.ret, None, &mut w));
+            if !ok {
+                let frag = format!(
+                    "bad return type in method reference\n  {} cannot be converted to {}",
+                    self.display(&res_ty),
+                    self.display(&desc.ret)
+                );
+                let ecj = format!(
+                    "The type of {}() from the type {} is {}, this is incompatible with the descriptor's return type: {}",
+                    Self::mref_name(m).unwrap_or_default(),
+                    self.display(q.ty()),
+                    self.display(&res_ty),
+                    self.display(&desc.ret)
+                );
+                self.functional_error(at, &frag, &ecj);
+                return Expr::error(pos);
+            }
+        }
+        self.check_mref_thrown(&inst, &desc, at);
+        self.build_mref(q, lookup, inst, &info, pos)
+    }
+
+    fn check_mref_thrown(&mut self, inst: &MethodType, desc: &MethodType, at: merapi_span::Span) {
+        let types = self.types();
+        let syms = self.syms();
+        let runtime = Type::class(syms.runtime_exception);
+        let error = Type::class(syms.error);
+        let unhandled: Vec<Type> = inst
+            .throws
+            .iter()
+            .filter(|t| !types.is_subtype(t, &runtime) && !types.is_subtype(t, &error))
+            .filter(|t| !desc.throws.iter().any(|d| types.is_subtype(t, d)))
+            .cloned()
+            .collect();
+        if !unhandled.is_empty() {
+            let shown = self.types().display_list(&inst.throws);
+            self.error(messages::INCOMPATIBLE_THROWN_MREF, at, &[shown]);
+        }
+    }
+
+    fn needs_conversion(&self, lookup: &Lookup, desc: &MethodType) -> bool {
+        if matches!(lookup.kind, Kind::Super | Kind::ArrayCtor) {
+            return true;
+        }
+        let model = self.model();
+        let Some(m) = lookup.method else {
+            return true;
+        };
+        let Some(info) = model.method(m) else {
+            return true;
+        };
+        if lookup.phase == Phase::Varargs && info.flags.contains(Flags::VARARGS) {
+            return true;
+        }
+        if desc.params.iter().any(|p| match p {
+            Type::Intersection(_) => true,
+            Type::TypeVar(v) => matches!(
+                self.types().type_var_bounds(*v).len(),
+                n if n > 1
+            ),
+            _ => false,
+        }) {
+            return true;
+        }
+        if info.flags.contains(Flags::PROTECTED)
+            && model.class_package(m.class) != model.class_package(self.cx.class)
+        {
+            return true;
+        }
+        if !self.class_accessible(m.class) {
+            return true;
+        }
+        if lookup.kind == Kind::Ctor
+            && self
+                .types()
+                .mt
+                .is_some_and(|mt| mt.outer_instance_class(m.class).is_some())
+        {
+            return true;
+        }
+        if self.cx.sources.options.major_version < 59
+            && info.flags.contains(Flags::PRIVATE)
+            && m.class != self.cx.class
+        {
+            return true;
+        }
+        false
+    }
+
+    fn build_mref(
+        &mut self,
+        q: Qual,
+        lookup: Lookup,
+        inst: MethodType,
+        info: &crate::lambda::TargetInfo,
+        pos: TextSize,
+    ) -> Expr {
+        let func = self.functional_info(&info.target, &info.desc);
+        if self.needs_conversion(&lookup, &info.desc) {
+            return self.mref_to_lambda(q, lookup, inst, info, func, pos);
+        }
+        let model = self.model();
+        let method = lookup.method.expect("method");
+        let minfo = model.method(method).expect("method info");
+        let owner_is_interface = self.types().is_interface(method.class);
+        let handle = match lookup.kind {
+            Kind::Ctor => HandleKind::NewInvokeSpecial,
+            Kind::Static => HandleKind::InvokeStatic,
+            _ if minfo.flags.contains(Flags::PRIVATE)
+                && self.cx.sources.options.major_version < 55 =>
+            {
+                HandleKind::InvokeSpecial
+            }
+            _ if owner_is_interface => HandleKind::InvokeInterface,
+            _ => HandleKind::InvokeVirtual,
+        };
+        let receiver = match (&lookup.kind, q) {
+            (Kind::Bound, Qual::Expr(e)) => {
+                let skip = matches!(e.kind, ExprKind::This | ExprKind::New { .. });
+                let ty = e.ty.clone();
+                let p = e.pos;
+                Some(Box::new(if skip {
+                    e
+                } else {
+                    Expr::new(ExprKind::NullCheck(Box::new(e)), ty, p)
+                }))
+            }
+            _ => None,
+        };
+        let member = MemberRef {
+            owner: method.class,
+            name: minfo.name,
+            descriptor: minfo.descriptor,
+            owner_is_interface,
+        };
+        let kind = match lookup.kind {
+            Kind::Static => RefKind::Static,
+            Kind::Bound => RefKind::Bound,
+            Kind::Unbound => RefKind::Unbound,
+            _ => RefKind::TopLevel,
+        };
+        Expr::new(
+            ExprKind::MethodRef(Box::new(MethodRef {
+                func,
+                kind,
+                receiver,
+                method: member,
+                handle,
+            })),
+            info.target.clone(),
+            pos,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mref_to_lambda(
+        &mut self,
+        q: Qual,
+        lookup: Lookup,
+        inst: MethodType,
+        info: &crate::lambda::TargetInfo,
+        func: Functional,
+        pos: TextSize,
+    ) -> Expr {
+        let desc = &info.desc;
+        let mut prefix = None;
+        if let (Kind::Bound, Qual::Expr(e)) = (&lookup.kind, &q) {
+            let rec = self.synthetic_local("rec$", e.ty.clone(), pos);
+            let ty = e.ty.clone();
+            let checked = if matches!(e.kind, ExprKind::This | ExprKind::New { .. }) {
+                e.clone()
+            } else {
+                Expr::new(ExprKind::NullCheck(Box::new(e.clone())), ty.clone(), pos)
+            };
+            prefix = Some((rec, checked, ty));
+        }
+        let first = self.locals.len() as u32;
+        let info_param = LocalInfo {
+            is_final: false,
+            constant: None,
+            has_init: true,
+            kind: VarKind::Param,
+        };
+        let mut params = Vec::new();
+        let mut desc_params = desc.params.iter();
+        let mut receiver = None;
+        if lookup.kind == Kind::Unbound
+            && let Some(p) = desc_params.next()
+        {
+            let id = self.declare_local(
+                Symbol::intern("rec$"),
+                p.clone(),
+                pos,
+                None,
+                info_param.clone(),
+            );
+            if let Some(l) = self.locals.get_mut(id.index()) {
+                l.synthetic = true;
+            }
+            params.push(id);
+            receiver = Some(Expr::new(ExprKind::Local(id), p.clone(), pos));
+        }
+        let remaining: Vec<Type> = desc_params.cloned().collect();
+        let model = self.model();
+        let minfo = lookup.method.and_then(|id| model.method(id));
+        let varargs_conv = lookup.phase == Phase::Varargs
+            && minfo.is_some_and(|i| i.flags.contains(Flags::VARARGS));
+        let impl_size = inst.params.len();
+        let last = if varargs_conv {
+            impl_size.saturating_sub(1)
+        } else {
+            impl_size
+        };
+        let mut arg_exprs = Vec::new();
+        for (i, p) in remaining.iter().enumerate() {
+            let name = if i < last {
+                format!("x${i}")
+            } else {
+                format!("xva${i}")
+            };
+            let id = self.declare_local(
+                Symbol::intern(&name),
+                p.clone(),
+                pos,
+                None,
+                info_param.clone(),
+            );
+            if let Some(l) = self.locals.get_mut(id.index()) {
+                l.synthetic = true;
+            }
+            params.push(id);
+            arg_exprs.push(Expr::new(ExprKind::Local(id), p.clone(), pos));
+        }
+        let last_local = self.locals.len() as u32;
+        if let Some((rec, _, ty)) = &prefix {
+            receiver = Some(Expr::new(ExprKind::Local(*rec), ty.clone(), pos));
+        }
+        let call = self.mref_call(&q, &lookup, &inst, receiver, arg_exprs, pos);
+        let body_stmt = if matches!(desc.ret, Type::Void) {
+            StmtKind::Expr(call)
+        } else {
+            StmtKind::Return(Some(self.coerce(call, &desc.ret)))
+        };
+        let lambda = Expr::new(
+            ExprKind::Lambda(Box::new(Lambda {
+                func,
+                params,
+                body: Block {
+                    stmts: vec![Stmt {
+                        kind: body_stmt,
+                        pos,
+                    }],
+                    end: pos,
+                },
+                expression: true,
+                can_complete_normally: true,
+                from_method_ref: true,
+                locals: (first, last_local),
+            })),
+            info.target.clone(),
+            pos,
+        );
+        match prefix {
+            Some((rec, checked, ty)) => {
+                let assign = Expr::new(
+                    ExprKind::Assign {
+                        target: Box::new(Expr::new(ExprKind::Local(rec), ty.clone(), pos)),
+                        value: Box::new(checked),
+                    },
+                    ty,
+                    pos,
+                );
+                Expr::new(
+                    ExprKind::Seq {
+                        first: Box::new(assign),
+                        then: Box::new(lambda),
+                    },
+                    info.target.clone(),
+                    pos,
+                )
+            }
+            None => lambda,
+        }
+    }
+
+    fn mref_call(
+        &mut self,
+        q: &Qual,
+        lookup: &Lookup,
+        inst: &MethodType,
+        receiver: Option<Expr>,
+        args: Vec<Expr>,
+        pos: TextSize,
+    ) -> Expr {
+        if lookup.kind == Kind::ArrayCtor {
+            let dim = args
+                .into_iter()
+                .next()
+                .map(|a| self.coerce(a, &Type::Primitive(PrimitiveType::Int)))
+                .unwrap_or_else(|| Expr::error(pos));
+            return Expr::new(
+                ExprKind::NewArray { dims: vec![dim] },
+                lookup.site.clone(),
+                pos,
+            );
+        }
+        let model = self.model();
+        let method = lookup.method.expect("method");
+        let minfo = model.method(method).expect("method info");
+        let cand = Cand {
+            owner: method.class,
+            name: minfo.name,
+            params: inst.params.to_vec(),
+            varargs: minfo.flags.contains(Flags::VARARGS),
+            flags: minfo.flags,
+            ret: inst.ret.clone(),
+            descriptor: minfo.descriptor,
+            thrown: inst.throws.clone(),
+            infer: false,
+            raw_site: None,
+            erased_params_changed: false,
+            bad_type_args: None,
+            method: Some(method),
+            via: None,
+        };
+        let phase = match lookup.phase {
+            Phase::Basic => 1,
+            Phase::Box => 2,
+            Phase::Varargs => 3,
+        };
+        let param_types: Box<[Type]> = cand.params.clone().into();
+        let args = self.convert_args(&cand, phase, args, pos);
+        let site_class = self.site_class(q.ty()).unwrap_or(method.class);
+        if lookup.kind == Kind::Ctor {
+            let class = lookup.site.class_id().unwrap_or(method.class);
+            let created = self.mref_result_type(lookup, inst);
+            return Expr::new(
+                ExprKind::New {
+                    class,
+                    ctor: MemberRef {
+                        owner: class,
+                        name: minfo.name,
+                        descriptor: minfo.descriptor,
+                        owner_is_interface: false,
+                    },
+                    args,
+                    thrown: cand.thrown.clone(),
+                    param_types,
+                },
+                created,
+                pos,
+            );
+        }
+        let superref = lookup.kind == Kind::Super;
+        let (kind, member) = self.invoke_kind(&cand, site_class, superref);
+        let receiver = if cand.is_static() {
+            None
+        } else if superref {
+            Some(Box::new(Expr::new(ExprKind::This, q.ty().clone(), pos)))
+        } else {
+            receiver.map(Box::new)
+        };
+        let ret = self.types().upper_bound(&cand.ret);
+        Expr::new(
+            ExprKind::Invoke {
+                kind,
+                receiver,
+                method: member,
+                args,
+                thrown: cand.thrown.clone(),
+                param_types,
+            },
+            ret,
+            pos,
+        )
+    }
+
+    pub(crate) fn method_ref_arg(&mut self, m: &ast::MethodRef) -> Option<ArgType<'c>> {
+        let mark = self.diags.len();
+        let q = self.mref_qualifier(m)?;
+        self.diags.truncate(mark);
+        let targs = self.mref_targs(m);
+        let exact = self.mref_exact(&q, m, targs.as_deref());
+        Some(ArgType::Deferred(Rc::new(MethodRefArg {
+            env: self.fork(),
+            node: m.clone(),
+            qual: q,
+            targs,
+            exact,
+            display: m
+                .syntax()
+                .text()
+                .to_string()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(""),
+        })))
+    }
+
+    fn mref_exact(
+        &mut self,
+        q: &Qual,
+        m: &ast::MethodRef,
+        targs: Option<&[Type]>,
+    ) -> Option<MethodId> {
+        let mt = self.types().mt?;
+        let site = q.ty().clone();
+        if m.is_constructor_ref() {
+            if matches!(site, Type::Array(_)) {
+                return None;
+            }
+            let class = site.class_id()?;
+            if mt.is_raw(&site) && !mt.own_type_params(class).is_empty() {
+                return None;
+            }
+            let (cands, _) = self.ctor_candidates(&site, class);
+            return single_exact(&cands, mt);
+        }
+        let name = Self::mref_name(m)?;
+        let class = self.site_class(&site)?;
+        if matches!(q, Qual::Type(_)) && mt.is_raw(&site) && !matches!(site, Type::Array(_)) {
+            return None;
+        }
+        let prev = std::mem::replace(&mut self.select_super, matches!(q, Qual::Super(_)));
+        let (cands, _) = self.method_candidates(&site, class, &name, targs);
+        self.select_super = prev;
+        single_exact(&cands, mt)
+    }
+}
+
+fn single_exact(cands: &[Cand], mt: &merapi_types::Types) -> Option<MethodId> {
+    let [c] = cands else {
+        return None;
+    };
+    let m = c.method?;
+    let flags = mt.method_flags(m);
+    if flags.contains(Flags::VARARGS) {
+        return None;
+    }
+    if mt.declared_method_type(m).is_some_and(|t| t.is_generic()) {
+        return None;
+    }
+    Some(m)
+}
+
+fn from_flags(f: Flags) -> StaticKind {
+    if f.contains(Flags::STATIC) {
+        StaticKind::Static
+    } else {
+        StaticKind::NonStatic
+    }
+}
+
+enum BadRef {
+    StaticInBound,
+    StaticInUnbound,
+    InstanceInStatic,
+    Ambiguous(Box<Search>),
+}
+
+pub(crate) struct MethodRefArg<'a, 'c> {
+    env: Attr<'a, 'c>,
+    node: ast::MethodRef,
+    qual: Qual,
+    targs: Option<Vec<Type>>,
+    exact: Option<MethodId>,
+    display: String,
+}
+
+impl MethodRefArg<'_, '_> {
+    fn pos(&self) -> u32 {
+        u32::from(start(self.node.syntax()))
+    }
+
+    fn fail(&self, f: impl Into<String>) -> MethodCheckDetail {
+        let what = if self.node.is_constructor_ref() {
+            "constructor"
+        } else {
+            "method"
+        };
+        let f = f.into();
+        MethodCheckDetail::functional(
+            self.pos(),
+            format!("invalid {what} reference\n  {}", f.replace('\n', "\n  ")),
+        )
+    }
+
+    fn bad_return(&self, cx: &ArgCheck<'_, '_>, found: &Type, req: &Type) -> MethodCheckDetail {
+        MethodCheckDetail::functional_with(
+            self.pos(),
+            "bad return type in method reference",
+            MethodCheckDetail::Other(format!(
+                "{} cannot be converted to {}",
+                cx.types.display(&cx.origin(found)),
+                cx.types.display(&cx.origin(req))
+            )),
+        )
+    }
+
+    fn exact_check(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        m: MethodId,
+        desc: &MethodType,
+    ) -> Result<(), MethodCheckDetail> {
+        let types = cx.types;
+        let site = self.qual.ty().clone();
+        let info = types.model().method(m).ok_or_else(|| self.fail(""))?;
+        let ctor = info.is_constructor();
+        let mtype = types.method_type(&types.capture(&site), m);
+        let n = desc.params.len();
+        let k = mtype.params.len();
+        let static_sel = matches!(self.qual, Qual::Type(_));
+        let unbound = static_sel && !ctor && n == k + 1 && !info.flags.contains(Flags::STATIC);
+        if unbound {
+            if !cx.is_subtype(&desc.params[0], &site) {
+                return Err(self.fail("incompatible parameter types in method reference"));
+            }
+            for (p, f) in desc.params[1..].iter().zip(mtype.params.iter()) {
+                if !cx.compatible(p, f) {
+                    return Err(self.fail("incompatible parameter types in method reference"));
+                }
+            }
+        } else {
+            if n != k {
+                return Err(self.fail("incompatible parameter types in method reference"));
+            }
+            for (p, f) in desc.params.iter().zip(mtype.params.iter()) {
+                if !cx.compatible(p, f) {
+                    return Err(self.fail("incompatible parameter types in method reference"));
+                }
+            }
+        }
+        if matches!(desc.ret, Type::Void) {
+            return Ok(());
+        }
+        let ret = if ctor {
+            site.clone()
+        } else {
+            mtype.ret.clone()
+        };
+        if matches!(ret, Type::Void) {
+            return Err(self.bad_return(cx, &ret, &desc.ret));
+        }
+        let captured = types.capture(&ret);
+        if !cx.assignable(&captured, &desc.ret, None) {
+            return Err(self.bad_return(cx, &ret, &desc.ret));
+        }
+        Ok(())
+    }
+}
+
+impl DeferredArg for MethodRefArg<'_, '_> {
+    fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
+        let mut vars = Vec::new();
+        if cx.is_inference_var(formal) {
+            vars.extend(cx.free_vars(formal));
+        } else if self.exact.is_none()
+            && let Ok(desc) = cx.types.find_descriptor_type(formal)
+        {
+            for p in desc.params.iter() {
+                for v in cx.free_vars(p) {
+                    if !vars.contains(&v) {
+                        vars.push(v);
+                    }
+                }
+            }
+        }
+        Stuck {
+            vars,
+            overload: self.exact.is_none(),
+        }
+    }
+
+    fn check_structural(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+    ) -> Result<(), MethodCheckDetail> {
+        if cx.is_inference_var(formal) {
+            return Ok(());
+        }
+        let desc = cx.types.find_descriptor_type(formal).map_err(|e| {
+            MethodCheckDetail::functional(self.pos(), self.env.not_functional(formal, &e))
+        })?;
+        let n = desc.params.len();
+        let model = cx.types.model();
+        let site = self.qual.ty();
+        if self.node.is_constructor_ref() {
+            if matches!(site, Type::Array(_)) {
+                return if n == 1 {
+                    Ok(())
+                } else {
+                    Err(self.fail("incompatible parameter types in method reference"))
+                };
+            }
+            let Some(class) = site.class_id() else {
+                return Ok(());
+            };
+            let ok = model
+                .declared_methods(class, "<init>")
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|&m| model.method(m))
+                .any(|i| arity_ok(i.params.len(), i.flags.contains(Flags::VARARGS), n));
+            return if ok {
+                Ok(())
+            } else {
+                Err(self.fail("incompatible parameter types in method reference"))
+            };
+        }
+        let Some(name) = Attr::mref_name(&self.node) else {
+            return Ok(());
+        };
+        let Some(class) = self.env.site_class(site) else {
+            return Ok(());
+        };
+        let mut ids = model.methods_named(class, &name).unwrap_or_default();
+        if cx.types.is_interface(class) {
+            ids.extend(
+                model
+                    .declared_methods(self.env.syms().object, &name)
+                    .unwrap_or_default(),
+            );
+        }
+        let static_sel = matches!(self.qual, Qual::Type(_));
+        let mut bound = StaticKind::Undefined;
+        let mut unbound = StaticKind::Undefined;
+        for m in ids {
+            let Some(i) = model.method(m) else {
+                continue;
+            };
+            let va = i.flags.contains(Flags::VARARGS);
+            let kind = from_flags(i.flags);
+            if arity_ok(i.params.len(), va, n) {
+                bound = reduce(bound, kind);
+            }
+            if static_sel && n > 0 && arity_ok(i.params.len(), va, n - 1) {
+                unbound = reduce(unbound, kind);
+            }
+        }
+        let ok = if !static_sel {
+            bound != StaticKind::Undefined && bound != StaticKind::Static
+        } else {
+            (bound != StaticKind::Undefined && bound != StaticKind::NonStatic)
+                || (unbound != StaticKind::Undefined && unbound != StaticKind::Static)
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(self.fail("incompatible parameter types in method reference"))
+        }
+    }
+
+    fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
+        if cx.is_inference_var(formal) {
+            return Ok(());
+        }
+        let info = self
+            .env
+            .target_info(formal, None, false)
+            .map_err(|f| MethodCheckDetail::functional(self.pos(), f))?;
+        let desc = info.desc;
+        if let Some(m) = self.exact {
+            return self.exact_check(cx, m, &desc);
+        }
+        let params: Vec<Type> = desc.params.iter().map(|p| cx.as_inst_type(p)).collect();
+        let mut env = self.env.fork();
+        let lookup = env
+            .mref_lookup(&self.qual, &self.node, &params, self.targs.as_deref())
+            .map_err(|e| self.fail(e.fragment))?;
+        if matches!(desc.ret, Type::Void) {
+            return Ok(());
+        }
+        let ret = match lookup.kind {
+            Kind::ArrayCtor => lookup.site.clone(),
+            _ => match env.mref_instantiate(&lookup, self.targs.as_deref(), Target::AnyPoly) {
+                Some(Instantiation::Partial(p)) => {
+                    if lookup.kind == Kind::Ctor && !lookup.diamond {
+                        lookup.site.clone()
+                    } else {
+                        return cx.check_nested(&ArgType::Call(p), &desc.ret).map_err(|d| {
+                            MethodCheckDetail::functional_with(
+                                self.pos(),
+                                "bad return type in method reference",
+                                d,
+                            )
+                        });
+                    }
+                }
+                Some(Instantiation::Done(i)) => env.mref_result_type(&lookup, &i.method_type),
+                None => return Err(self.fail("")),
+            },
+        };
+        if matches!(ret, Type::Void) {
+            return Err(self.bad_return(cx, &ret, &desc.ret));
+        }
+        let captured = cx.types.capture(&ret);
+        if !cx.assignable(&captured, &desc.ret, None) {
+            return Err(self.bad_return(cx, &ret, &desc.ret));
+        }
+        Ok(())
+    }
+
+    fn more_specific(&self, types: &merapi_types::Types, s: &Type, t: &Type) -> Option<bool> {
+        let m = self.exact?;
+        let (sc, tc) = (s.class_id()?, t.class_id()?);
+        if !types.is_functional_interface(sc) || !types.is_functional_interface(tc) {
+            return None;
+        }
+        if types.as_super(s, tc).is_some() || types.as_super(t, sc).is_some() {
+            return None;
+        }
+        let ds = types.find_descriptor_type(&types.capture(s)).ok()?;
+        let dt = types.find_descriptor_type(t).ok()?;
+        if ds.params.len() != dt.params.len()
+            || !ds
+                .params
+                .iter()
+                .zip(dt.params.iter())
+                .all(|(a, b)| types.is_same_type(a, b))
+        {
+            return Some(false);
+        }
+        let (rs, rt) = (&ds.ret, &dt.ret);
+        if matches!(rt, Type::Void) {
+            return Some(true);
+        }
+        if matches!(rs, Type::Void) {
+            return Some(false);
+        }
+        if types.is_subtype(rs, rt) {
+            return Some(true);
+        }
+        let info = types.model().method(m)?;
+        let ret = if info.is_constructor() {
+            Type::class(m.class)
+        } else {
+            info.ret.clone()
+        };
+        if rs.is_primitive() && rt.is_reference() {
+            return Some(ret.is_primitive());
+        }
+        if rs.is_reference() && rt.is_primitive() {
+            return Some(ret.is_reference());
+        }
+        Some(false)
+    }
+
+    fn display(&self) -> String {
+        self.display.clone()
+    }
+}
+
+fn arity_ok(params: usize, varargs: bool, n: usize) -> bool {
+    if varargs {
+        n + 1 >= params
+    } else {
+        params == n
+    }
+}

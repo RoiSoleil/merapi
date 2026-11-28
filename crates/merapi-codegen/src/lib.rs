@@ -196,7 +196,12 @@ fn gen_initializers<'u>(g: &mut MethodGen<'_, 'u>, unit: &'u ClassUnit, statics:
                 field,
                 value,
                 pos,
-            } => g.gen_field_init(field, value, *is_static, *pos),
+                locals,
+            } => {
+                g.enter_table(locals);
+                g.gen_field_init(field, value, *is_static, *pos);
+                g.leave_table();
+            }
             Initializer::Block { locals, body, .. } => {
                 g.enter_table(locals);
                 g.gen_block(body);

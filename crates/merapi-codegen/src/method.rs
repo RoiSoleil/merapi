@@ -409,6 +409,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .unwrap_or(0)
     }
 
+    fn slot_or_declare(&mut self, id: LocalId) -> u16 {
+        match self.tables.last().and_then(|t| t.slots[id.index()]) {
+            Some(slot) => slot,
+            None => self.declare(id, false),
+        }
+    }
+
     fn local_ty(&self, id: LocalId) -> Type {
         self.tables
             .last()
@@ -1813,14 +1820,117 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::StringConcat(parts) => self.concat(parts, None),
             ExprKind::Seq { first, then } => {
-                self.gen_expr(first);
-                self.pop_value(&first.ty);
-                self.gen_expr(then);
+                let let_var = match &first.kind {
+                    ExprKind::Assign { target, .. } => match target.kind {
+                        ExprKind::Local(id) => self
+                            .tables
+                            .last()
+                            .is_some_and(|t| t.slots[id.index()].is_none()),
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if let_var {
+                    let saved = self.open_scope();
+                    self.gen_discard(first);
+                    self.gen_expr(then);
+                    self.close_scope(saved);
+                } else {
+                    self.gen_expr(first);
+                    self.pop_value(&first.ty);
+                    self.gen_expr(then);
+                }
             }
             ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
                 self.gen_assign(e, true)
             }
+            ExprKind::NullCheck(inner) => {
+                self.gen_expr(inner);
+                self.null_check();
+            }
+            ExprKind::Indy(indy) => self.gen_indy(indy),
+            ExprKind::Lambda(_) | ExprKind::MethodRef(_) => {}
         }
+    }
+
+    fn null_check(&mut self) {
+        let top = self.state.top().cloned().unwrap_or(VT::Null);
+        self.op(Opcode::Dup, 0, Some(top));
+        let i = self.pool.method_ref(
+            "java/util/Objects",
+            "requireNonNull",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+        );
+        self.op_const(
+            Opcode::Invokestatic,
+            i,
+            1,
+            Some(VT::Ref(Symbol::intern("java/lang/Object"))),
+        );
+        self.op(Opcode::Pop, 1, None);
+    }
+
+    fn gen_indy(&mut self, indy: &Indy) {
+        for a in &indy.args {
+            self.gen_expr(a);
+        }
+        let f = &indy.func;
+        let alt = f.alt;
+        let bsm_desc = if alt {
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;"
+        } else {
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;"
+        };
+        let factory = self.pool.method_ref(
+            "java/lang/invoke/LambdaMetafactory",
+            if alt { "altMetafactory" } else { "metafactory" },
+            bsm_desc,
+        );
+        let bsm_handle = self
+            .pool
+            .method_handle(method_handle_kind::INVOKE_STATIC, factory);
+        let sam = self.pool.method_type(f.sam_desc.as_str());
+        let target = self.member_ref(&indy.implementation, false);
+        let implementation = self.pool.method_handle(indy.handle.code(), target);
+        let instantiated = self.pool.method_type(f.inst_desc.as_str());
+        let mut args = vec![sam, implementation, instantiated];
+        if alt {
+            let mut flags = 0;
+            if f.serializable {
+                flags |= 1;
+            }
+            if !f.markers.is_empty() {
+                flags |= 2;
+            }
+            if f.has_bridges {
+                flags |= 4;
+            }
+            args.push(self.pool.integer(flags));
+            if !f.markers.is_empty() {
+                args.push(self.pool.integer(f.markers.len() as i32));
+                for &m in &f.markers {
+                    let name = self.model.class_name(m);
+                    args.push(self.pool.class(name.as_str()));
+                }
+            }
+            if flags & 4 != 0 {
+                args.push(self.pool.integer(f.bridges.len() as i32));
+                for b in &f.bridges {
+                    args.push(self.pool.method_type(b.as_str()));
+                }
+            }
+        }
+        let bsm = self.pool.bootstrap_method(bsm_handle, &args);
+        let call = self
+            .pool
+            .invoke_dynamic(bsm, f.sam_name.as_str(), indy.descriptor.as_str());
+        self.uses_indy = true;
+        let iface = self.model.class_name(f.iface);
+        self.emit(
+            Insn::InvokeDynamic(call),
+            self.arg_entries(&indy.args),
+            Some(VT::Ref(iface)),
+        );
     }
 
     fn new_array(&mut self, component: &Type, vt: VT) {
@@ -1847,7 +1957,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn lv_prepare(&mut self, target: &Expr) -> Lv {
         match &target.kind {
-            ExprKind::Local(id) => Lv::Local(self.slot(*id), self.local_ty(*id)),
+            ExprKind::Local(id) => Lv::Local(self.slot_or_declare(*id), self.local_ty(*id)),
             ExprKind::StaticField { field: f, .. } => Lv::Static(*f, target.ty.clone()),
             ExprKind::Field {
                 receiver, field, ..

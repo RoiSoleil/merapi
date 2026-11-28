@@ -245,6 +245,35 @@ impl<'u, 't> Exc<'u, 't> {
                     self.expr(a);
                 }
             }
+            ExprKind::NullCheck(a) => self.expr(a),
+            ExprKind::MethodRef(m) => {
+                if let Some(r) = &m.receiver {
+                    self.expr(r);
+                }
+            }
+            ExprKind::Indy(i) => {
+                for a in &i.args {
+                    self.expr(a);
+                }
+            }
+            ExprKind::Lambda(l) => {
+                let caught = std::mem::replace(&mut self.caught, l.func.desc_thrown.clone());
+                let thrown = std::mem::take(&mut self.thrown);
+                let pending = std::mem::take(&mut self.pending);
+                let generated = std::mem::replace(&mut self.generated_ctor, false);
+                self.stats(&l.body.stmts);
+                let exits = std::mem::take(&mut self.pending);
+                for e in exits {
+                    if matches!(e, Exit::Thrown { .. }) {
+                        self.pending.push(e);
+                    }
+                }
+                self.error_uncaught();
+                self.caught = caught;
+                self.thrown = thrown;
+                self.pending = pending;
+                self.generated_ctor = generated;
+            }
         }
     }
 
@@ -265,7 +294,11 @@ impl<'u, 't> Exc<'u, 't> {
 
     fn initializer(&mut self, init: &'u Initializer) {
         match init {
-            Initializer::Field { value, .. } => self.expr(value),
+            Initializer::Field { value, locals, .. } => {
+                self.tables.push(locals);
+                self.expr(value);
+                self.tables.pop();
+            }
             Initializer::Block { locals, body, .. } => {
                 self.tables.push(locals);
                 self.stats(&body.stmts);

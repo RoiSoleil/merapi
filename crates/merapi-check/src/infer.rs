@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use merapi_model::{ClassId, Type};
 use merapi_span::Span;
-use merapi_syntax::ast;
+use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgType, CandidateOutcome, Instantiation, MethodCheckError, Phase, Selection, Target,
 };
@@ -13,15 +13,22 @@ use crate::ir::*;
 use crate::messages;
 use crate::resolve::Cand;
 
-pub struct CallArgs {
+pub struct CallArgs<'c> {
     pub exprs: Vec<Expr>,
-    pub types: Vec<ArgType>,
+    pub types: Vec<ArgType<'c>>,
     pub poly: Vec<Option<ast::Expr>>,
 }
 
-impl CallArgs {
+impl CallArgs<'_> {
     pub fn has_poly(&self) -> bool {
         self.poly.iter().any(Option::is_some)
+    }
+
+    pub fn has_error(&self) -> bool {
+        self.exprs
+            .iter()
+            .zip(&self.types)
+            .any(|(e, t)| e.is_error() && !matches!(t, ArgType::Deferred(_)))
     }
 }
 
@@ -64,10 +71,19 @@ fn phase_number(p: Phase) -> u8 {
     }
 }
 
-impl Attr<'_, '_> {
+impl<'a, 'c> Attr<'a, 'c> {
     fn detail_message(&self, d: &merapi_types::MethodCheckDetail) -> String {
+        self.detail_message_at(d, 4)
+    }
+
+    pub(crate) fn detail_message_at(
+        &self,
+        d: &merapi_types::MethodCheckDetail,
+        base: usize,
+    ) -> String {
         use merapi_types::MethodCheckDetail as D;
         match d {
+            D::Functional { .. } => crate::lambda::render_detail(self, d, base),
             D::InconvertibleTypes { found, req } => format!(
                 "{} cannot be converted to {}",
                 self.display(found),
@@ -198,7 +214,7 @@ impl Attr<'_, '_> {
             .unwrap_or_default()
     }
 
-    pub fn call_args(&mut self, list: Option<ast::ArgList>) -> CallArgs {
+    pub fn call_args(&mut self, list: Option<ast::ArgList>) -> CallArgs<'c> {
         let mut out = CallArgs {
             exprs: Vec::new(),
             types: Vec::new(),
@@ -207,33 +223,79 @@ impl Attr<'_, '_> {
         let Some(list) = list else {
             return out;
         };
-        let speculate = self.types().mt.is_some();
         for a in list.args() {
-            if speculate && is_poly_call(&a) {
-                let mark = self.diags.len();
-                self.poly_mode = true;
-                self.last_partial = None;
-                let e = self.value(&a);
-                self.poly_mode = false;
-                let partial = self.last_partial.take();
-                if let Some(p) = partial.filter(|_| !matches!(e.ty, Type::Error)) {
-                    self.diags.truncate(mark);
-                    out.types.push(ArgType::Call(p));
-                    out.poly.push(Some(a));
-                    out.exprs.push(e);
-                    continue;
-                }
-                out.types.push(ArgType::Standalone(e.ty.clone()));
-                out.poly.push(None);
-                out.exprs.push(e);
-                continue;
-            }
-            let e = self.value(&a);
-            out.types.push(ArgType::Standalone(e.ty.clone()));
-            out.poly.push(None);
+            let (e, t, poly) = self.arg_of(&a);
             out.exprs.push(e);
+            out.types.push(t);
+            out.poly.push(poly);
         }
         out
+    }
+
+    pub(crate) fn arg_of(&mut self, a: &ast::Expr) -> (Expr, ArgType<'c>, Option<ast::Expr>) {
+        let speculate = self.types().mt.is_some();
+        if speculate {
+            match strip(a) {
+                ast::Expr::LambdaExpr(l) => {
+                    let pos = crate::attr::start(a.syntax());
+                    let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
+                    return (placeholder, self.lambda_arg(&l), Some(a.clone()));
+                }
+                ast::Expr::ConditionalExpr(c) => {
+                    if let Some(t) = self.conditional_arg(&c) {
+                        let pos = crate::attr::start(a.syntax());
+                        let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
+                        return (placeholder, t, Some(a.clone()));
+                    }
+                }
+                ast::Expr::MethodRef(m) => {
+                    let pos = crate::attr::start(a.syntax());
+                    let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
+                    return match self.method_ref_arg(&m) {
+                        Some(t) => (placeholder, t, Some(a.clone())),
+                        None => (placeholder, ArgType::Standalone(Type::Error), None),
+                    };
+                }
+                _ => {}
+            }
+        }
+        if speculate && is_poly_call(a) {
+            let mark = self.diags.len();
+            self.poly_mode = true;
+            self.last_partial = None;
+            let e = self.value(a);
+            self.poly_mode = false;
+            let partial = self.last_partial.take();
+            if let Some(p) = partial.filter(|_| !matches!(e.ty, Type::Error)) {
+                self.diags.truncate(mark);
+                return (e, ArgType::Call(p), Some(a.clone()));
+            }
+            let t = ArgType::Standalone(e.ty.clone());
+            return (e, t, None);
+        }
+        let e = self.value(a);
+        let t = ArgType::Standalone(e.ty.clone());
+        (e, t, None)
+    }
+
+    fn compressed_functional(&mut self, e: &MethodCheckError) -> bool {
+        let MethodCheckError::ArgMismatch {
+            infer_vars: None,
+            detail,
+        } = e
+        else {
+            return false;
+        };
+        let Some(pos) = detail.position() else {
+            return false;
+        };
+        let frag = crate::lambda::render_detail(self, detail, 2);
+        let at = Span::new(
+            self.cx.file,
+            merapi_span::TextRange::empty(merapi_span::TextSize::from(pos)),
+        );
+        self.error(messages::COMPRESSED_PROB, at, &[frag.clone(), frag]);
+        true
     }
 
     pub fn take_call_context(&mut self) -> CallContext {
@@ -258,7 +320,7 @@ impl Attr<'_, '_> {
         &mut self,
         site_ty: &Type,
         cands: &[Cand],
-        cargs: &mut CallArgs,
+        cargs: &mut CallArgs<'c>,
         targs: Option<&[Type]>,
         ctx: CallContext,
         diamond: Option<ClassId>,
@@ -288,7 +350,7 @@ impl Attr<'_, '_> {
             self.reattribute_poly(&cand, phase, cargs, &i.poly_args);
             return Outcome::Selected(Box::new(cand), phase);
         }
-        if cargs.exprs.iter().any(Expr::is_error) {
+        if cargs.has_error() {
             return Outcome::Failed;
         }
         let site = mt.capture(site_ty);
@@ -332,6 +394,9 @@ impl Attr<'_, '_> {
                         Outcome::Partial(ret)
                     }
                     Err(e) => {
+                        if self.compressed_functional(&e) {
+                            return Outcome::Failed;
+                        }
                         let msg = format!(
                             "{}{}",
                             self.check_error_message(&e),
@@ -343,7 +408,7 @@ impl Attr<'_, '_> {
                 }
             }
             Selection::Inapplicable(list) => {
-                if cargs.exprs.iter().any(Expr::is_error) {
+                if cargs.has_error() {
                     return Outcome::Failed;
                 }
                 let failing: Vec<(Cand, MethodCheckError)> = list
@@ -372,7 +437,7 @@ impl Attr<'_, '_> {
                 );
                 Outcome::Failed
             }
-            Selection::Ambiguous(_) if cargs.exprs.iter().any(Expr::is_error) => Outcome::Failed,
+            Selection::Ambiguous(_) if cargs.has_error() => Outcome::Failed,
             Selection::Ambiguous(v) => {
                 if let (Some(a), Some(b)) = (
                     v.first().copied().and_then(cand_of),
@@ -415,9 +480,19 @@ impl Attr<'_, '_> {
             } else {
                 cand.params.get(i).cloned().unwrap_or(Type::Error)
             };
-            self.expected = Some(formal);
-            let e = self.value(&node);
-            self.expected = None;
+            if self.speculative && matches!(cargs.types[i], ArgType::Deferred(_)) {
+                cargs.exprs[i] = Expr::new(ExprKind::Error, formal.clone(), cargs.exprs[i].pos);
+                cargs.types[i] = ArgType::Standalone(formal);
+                continue;
+            }
+            let e = if matches!(strip(&node), ast::Expr::ConditionalExpr(_)) {
+                self.expr_targeted(&node, &formal)
+            } else {
+                self.expected = Some(formal);
+                let e = self.value(&node);
+                self.expected = None;
+                e
+            };
             cargs.types[i] = ArgType::Standalone(e.ty.clone());
             cargs.exprs[i] = e;
         }
@@ -468,6 +543,11 @@ impl Attr<'_, '_> {
             .map(|a| self.arg_type_display(a))
             .collect();
         let found = found.join(",");
+        if let [(_, e)] = failing
+            && self.compressed_functional(e)
+        {
+            return;
+        }
         if let [(c, e)] = failing {
             let (desc, params) = self.method_desc(c);
             let _ = desc;

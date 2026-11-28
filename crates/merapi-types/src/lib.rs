@@ -14,15 +14,15 @@ mod types;
 mod warn;
 mod wellformed;
 
-pub use functional::FunctionalError;
+pub use functional::{FunctionalError, FunctionalInstError};
 pub use infer::{
     BoundKind, InferenceContext, InferenceError, VarKind, display_bound_list, display_var_list,
 };
 pub use methods::MethodType;
 pub use resolve::{
-    ArgCheck, ArgType, Candidate, CandidateOutcome, DeferredArg, Instantiated, Instantiation,
-    MethodCheckDetail, MethodCheckError, PartialCall, Phase, PolyInstantiation, Resolution,
-    Selection, Target,
+    ArgCheck, ArgType, Candidate, CandidateOutcome, DeferredArg, DeferredMode, Instantiated,
+    Instantiation, MethodCheckDetail, MethodCheckError, PartialCall, Phase, PolyInstantiation,
+    Resolution, Selection, Stuck, Target,
 };
 pub use syms::Syms;
 pub use types::Types;

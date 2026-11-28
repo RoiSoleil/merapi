@@ -1,0 +1,1130 @@
+use std::cell::OnceCell;
+use std::rc::Rc;
+
+use merapi_model::{ClassId, InferVar, Type};
+use merapi_span::Symbol;
+use merapi_syntax::SyntaxKind::*;
+use merapi_syntax::ast::{self, AstNode};
+use merapi_types::{
+    ArgCheck, ArgType, DeferredArg, FunctionalError, FunctionalInstError, MethodCheckDetail,
+    MethodType, Stuck,
+};
+
+use crate::attr::{Attr, LocalInfo, start};
+use crate::generics::TypeOps;
+use crate::ir::*;
+use crate::messages;
+
+pub(crate) struct LambdaCx<'c> {
+    pub ret: Type,
+    pub speculative: bool,
+    pub returns: Vec<SpecReturn<'c>>,
+}
+
+pub(crate) struct SpecReturn<'c> {
+    pub arg: Option<ArgType<'c>>,
+    pub ty: Type,
+    pub pos: u32,
+    pub standalone: bool,
+}
+
+pub(crate) struct LambdaBody<'c> {
+    pub params: Vec<LocalId>,
+    pub body: Block,
+    pub expression: bool,
+    pub can_complete: bool,
+    pub returns: Vec<SpecReturn<'c>>,
+    pub expr_stmt: bool,
+}
+
+pub(crate) struct TargetInfo {
+    pub target: Type,
+    pub desc: MethodType,
+}
+
+pub(crate) fn strip_parens(e: &ast::Expr) -> ast::Expr {
+    let mut e = e.clone();
+    while let ast::Expr::ParenExpr(p) = &e {
+        match p.expr() {
+            Some(x) => e = x,
+            None => break,
+        }
+    }
+    e
+}
+
+pub(crate) fn is_functional_expr(e: &ast::Expr) -> bool {
+    matches!(
+        strip_parens(e),
+        ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_)
+    )
+}
+
+pub(crate) fn is_expression_statement(e: &ast::Expr) -> bool {
+    match e {
+        ast::Expr::MethodCall(_) | ast::Expr::NewExpr(_) | ast::Expr::AssignExpr(_) => true,
+        ast::Expr::PrefixExpr(p) => matches!(p.op(), Some(PLUS2 | MINUS2)),
+        ast::Expr::PostfixExpr(_) => true,
+        _ => false,
+    }
+}
+
+pub(crate) fn indent(fragment: &str, base: usize) -> String {
+    fragment.replace('\n', &format!("\n{}", " ".repeat(base)))
+}
+
+pub(crate) fn render_detail(attr: &Attr<'_, '_>, d: &MethodCheckDetail, base: usize) -> String {
+    match d {
+        MethodCheckDetail::Functional {
+            message, nested, ..
+        } => {
+            let head = indent(message, base);
+            match nested {
+                Some(n) => format!(
+                    "{head}\n{}{}",
+                    " ".repeat(base + 2),
+                    render_detail(attr, n, base + 2)
+                ),
+                None => head,
+            }
+        }
+        other => attr.detail_message_at(other, base),
+    }
+}
+
+fn pretty(node: &ast::Expr) -> String {
+    let raw = match node {
+        ast::Expr::LambdaExpr(l) => {
+            let params: Vec<String> = l
+                .parameters()
+                .iter()
+                .map(|p| {
+                    if l.has_explicit_types() {
+                        p.syntax()
+                            .text()
+                            .to_string()
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    } else {
+                        p.name().map(|t| t.text().to_string()).unwrap_or_default()
+                    }
+                })
+                .collect();
+            let sep = if l.has_explicit_types() { ", " } else { "," };
+            let body = l
+                .body_block()
+                .map(|b| b.syntax().text().to_string())
+                .or_else(|| l.body_expr().map(|e| e.syntax().text().to_string()))
+                .unwrap_or_default();
+            format!("({})->{}", params.join(sep), body)
+        }
+        other => other.syntax().text().to_string(),
+    };
+    let res = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = res.chars().collect();
+    if chars.len() < 20 {
+        res
+    } else {
+        let head: String = chars[..10].iter().collect();
+        let tail: String = chars[chars.len() - 5..].iter().collect();
+        format!("{head}[...]{tail}")
+    }
+}
+
+impl<'a, 'c> Attr<'a, 'c> {
+    pub(crate) fn fork(&self) -> Attr<'a, 'c> {
+        let mut a = Attr::new(self.cx, self.is_static);
+        a.locals = self.locals.clone();
+        a.info = self.info.clone();
+        a.scopes = self.scopes.clone();
+        a.ret = self.ret.clone();
+        a.owner_desc = self.owner_desc.clone();
+        a.targets = self.targets.clone();
+        a.in_ctor = self.in_ctor;
+        a.in_prologue = self.in_prologue;
+        a.suppress = self.suppress;
+        a.scope = self.scope.clone();
+        a.constant_only = self.constant_only;
+        a.speculative = self.speculative;
+        a
+    }
+
+    pub(crate) fn not_functional(&self, pt: &Type, e: &FunctionalError) -> String {
+        let shown = self.display(pt);
+        match e {
+            FunctionalError::NoAbstracts(c) => format!(
+                "{shown} is not a functional interface\n  no abstract method found in interface {}",
+                self.types().simple_name(*c)
+            ),
+            FunctionalError::IncompatibleAbstracts(c) => format!(
+                "{shown} is not a functional interface\n  multiple non-overriding abstract methods found in interface {}",
+                self.types().simple_name(*c)
+            ),
+            FunctionalError::IncompatibleDescriptors(c, _) => format!(
+                "{shown} is not a functional interface\n  incompatible function descriptors found in interface {}",
+                self.types().simple_name(*c)
+            ),
+            FunctionalError::NotAnInterface(_) => format!("{shown} is not a functional interface"),
+        }
+    }
+
+    pub(crate) fn target_info(
+        &self,
+        pt: &Type,
+        explicit: Option<&[Type]>,
+        lambda: bool,
+    ) -> Result<TargetInfo, String> {
+        let Some(mt) = self.types().mt else {
+            return Err(format!(
+                "{} is not a functional interface",
+                self.display(pt)
+            ));
+        };
+        let target = match pt {
+            Type::Intersection(i) => {
+                let mut comps = Vec::new();
+                for c in i.explicit_components() {
+                    let mut b = c.clone();
+                    if let Some(ex) = explicit
+                        && let Ok(t) = mt.instantiate_functional_interface(&b, ex)
+                    {
+                        b = t;
+                    }
+                    comps.push(mt.remove_wildcards(&b));
+                }
+                mt.make_intersection(comps)
+            }
+            _ => {
+                let mut t = pt.clone();
+                if let Some(ex) = explicit {
+                    match mt.instantiate_functional_interface(pt, ex) {
+                        Ok(i) => t = i,
+                        Err(FunctionalInstError::WrongNumberArgs) => {
+                            return Err(self.wrong_arity(pt));
+                        }
+                        Err(FunctionalInstError::NoSuitableInstance) => {
+                            return Err(format!(
+                                "cannot infer functional interface descriptor for {}",
+                                self.display(pt)
+                            ));
+                        }
+                    }
+                }
+                mt.remove_wildcards(&t)
+            }
+        };
+        let desc = mt
+            .find_descriptor_type(&target)
+            .map_err(|e| self.not_functional(pt, &e))?;
+        if lambda && desc.is_generic() {
+            let class = self.functional_class(&target).unwrap_or(self.syms().object);
+            let name = mt
+                .find_descriptor_symbol(class)
+                .ok()
+                .and_then(|m| self.model().method(m))
+                .map(|i| i.name.to_string())
+                .unwrap_or_default();
+            return Err(format!(
+                "invalid functional descriptor for lambda expression\n  method {}{name}({}) in interface {} is generic",
+                self.display_tvars(&desc),
+                self.types().display_list(&desc.params),
+                self.types().simple_name(class)
+            ));
+        }
+        Ok(TargetInfo { target, desc })
+    }
+
+    fn display_tvars(&self, desc: &MethodType) -> String {
+        if desc.tvars.is_empty() {
+            return String::new();
+        }
+        format!("<{}>", self.types().display_list(&desc.tvar_types()))
+    }
+
+    pub(crate) fn wrong_arity(&self, pt: &Type) -> String {
+        let shown = self
+            .functional_class(pt)
+            .map(|c| self.types().simple_name(c))
+            .unwrap_or_else(|| self.display(pt));
+        format!("wrong number of parameters in lambda expression for functional interface {shown}")
+    }
+
+    pub(crate) fn functional_class(&self, t: &Type) -> Option<ClassId> {
+        let mt = self.types().mt?;
+        match t {
+            Type::Intersection(i) => i
+                .explicit_components()
+                .iter()
+                .filter_map(|c| c.class_id())
+                .find(|&c| mt.is_functional_interface(c)),
+            other => other.class_id(),
+        }
+    }
+
+    pub(crate) fn method_descriptor(&self, params: &[Type], ret: &Type) -> Symbol {
+        let model = self.model();
+        let mut d = String::from("(");
+        for p in params {
+            d.push_str(&p.erasure(model).descriptor(model));
+        }
+        d.push(')');
+        d.push_str(&ret.erasure(model).descriptor(model));
+        Symbol::intern(&d)
+    }
+
+    pub(crate) fn functional_info(&self, target: &Type, desc: &MethodType) -> Functional {
+        let model = self.model();
+        let mt = self.types().mt;
+        let comps: Vec<Type> = match target {
+            Type::Intersection(i) => i.explicit_components().to_vec(),
+            other => vec![other.clone()],
+        };
+        let sam = mt.and_then(|mt| {
+            comps
+                .iter()
+                .filter_map(|c| c.class_id())
+                .find_map(|c| mt.find_descriptor_symbol(c).ok())
+        });
+        let sam_info = sam.and_then(|m| model.method(m));
+        let intersection = matches!(target, Type::Intersection(_));
+        let iface = if intersection {
+            sam.map(|m| m.class).unwrap_or(self.syms().object)
+        } else {
+            target
+                .erasure(model)
+                .class_id()
+                .unwrap_or(self.syms().object)
+        };
+        let serializable_class = self.syms().serializable;
+        let serializable = comps
+            .iter()
+            .any(|c| self.types().as_super(c, serializable_class).is_some());
+        let mut markers = Vec::new();
+        if intersection {
+            for c in &comps {
+                if let Some(id) = c.erasure(model).class_id()
+                    && id != serializable_class
+                    && id != iface
+                    && id != self.syms().object
+                {
+                    markers.push(id);
+                }
+            }
+        }
+        let sam_desc = sam_info
+            .map(|i| i.descriptor)
+            .unwrap_or_else(|| Symbol::intern("()V"));
+        let all_bridges = mt
+            .map(|mt| mt.functional_bridges(target, desc))
+            .unwrap_or_default();
+        let bridges: Vec<Symbol> = all_bridges
+            .iter()
+            .filter_map(|&m| model.method(m).map(|i| i.descriptor))
+            .filter(|d| *d != sam_desc)
+            .collect();
+        let alt = intersection || serializable || all_bridges.len() > 1;
+        Functional {
+            target: target.clone(),
+            iface,
+            sam_name: sam_info
+                .map(|i| i.name)
+                .unwrap_or_else(|| Symbol::intern("run")),
+            sam_desc,
+            inst_desc: self.method_descriptor(&desc.params, &desc.ret),
+            desc_params: desc.params.to_vec(),
+            desc_ret: desc.ret.clone(),
+            desc_thrown: desc.throws.to_vec(),
+            serializable,
+            markers,
+            bridges,
+            has_bridges: !all_bridges.is_empty(),
+            alt,
+        }
+    }
+
+    pub(crate) fn functional_error(&mut self, at: merapi_span::Span, fragment: &str, ecj: &str) {
+        let msg = indent(fragment, 2);
+        self.error(messages::FUNCTIONAL_PROB, at, &[msg, ecj.to_string()]);
+    }
+
+    pub(crate) fn explicit_lambda_params(&mut self, l: &ast::LambdaExpr) -> Option<Vec<Type>> {
+        let params = l.parameters();
+        if params.is_empty() {
+            return Some(Vec::new());
+        }
+        if !l.has_explicit_types() {
+            return None;
+        }
+        let all_var = params
+            .iter()
+            .all(|p| matches!(p.ty(), Some(ast::Type::ClassType(c)) if crate::attr::is_var(&c)));
+        if all_var {
+            return None;
+        }
+        let mut out = Vec::new();
+        for p in &params {
+            let mut ty = match p.ty() {
+                Some(t) => self.resolve_type_node(&t),
+                None => Type::Error,
+            };
+            for _ in 0..p.dims() {
+                ty = Type::array(ty);
+            }
+            if p.is_varargs() {
+                ty = Type::array(ty);
+            }
+            out.push(ty);
+        }
+        Some(out)
+    }
+
+    pub(crate) fn lambda_body(
+        &mut self,
+        l: &ast::LambdaExpr,
+        param_types: &[Type],
+        ret: &Type,
+        speculative: bool,
+    ) -> LambdaBody<'c> {
+        let node = l.syntax();
+        let lambda_pos = start(node);
+        self.scopes.push(Vec::new());
+        let mut params = Vec::new();
+        for (i, p) in l.parameters().iter().enumerate() {
+            let Some(tok) = p.name() else {
+                continue;
+            };
+            let name = Symbol::intern(&ast::token_name(&tok));
+            let pos = tok.text_range().start();
+            let at = crate::enter::node_span(self.cx.file, pos, p.syntax());
+            let is_final = p.modifiers().is_some_and(|m| m.has(FINAL_KW));
+            let ty = param_types.get(i).cloned().unwrap_or(Type::Error);
+            let id = self.declare_local(
+                name,
+                ty,
+                pos,
+                (!speculative).then_some(at),
+                LocalInfo {
+                    is_final,
+                    constant: None,
+                    has_init: true,
+                    kind: VarKind::Param,
+                },
+            );
+            params.push(id);
+        }
+        let saved_targets = std::mem::take(&mut self.targets);
+        let saved_ret = self.ret.replace(ret.clone());
+        let saved_lambda = self.lambda.replace(LambdaCx {
+            ret: ret.clone(),
+            speculative,
+            returns: Vec::new(),
+        });
+        let saved_ctor = std::mem::replace(&mut self.in_ctor, false);
+        let saved_speculative = std::mem::replace(&mut self.speculative, speculative);
+        let mut expression = false;
+        let mut expr_stmt = false;
+        let mut can_complete = false;
+        let body = if let Some(b) = l.body_block() {
+            let block = self.block(&b);
+            can_complete = crate::flow::can_complete_normally(self.cx.file, &block);
+            if !speculative && can_complete && !matches!(ret, Type::Void | Type::Error) {
+                let at = self.span_at(lambda_pos, node);
+                self.functional_error(
+                    at,
+                    "bad return type in lambda expression\n  missing return value",
+                    &format!(
+                        "This lambda expression must return a result of type {}",
+                        self.display(ret)
+                    ),
+                );
+            }
+            block
+        } else if let Some(e) = l.body_expr() {
+            expression = true;
+            expr_stmt = is_expression_statement(&e);
+            let pos = start(e.syntax());
+            let end = e.syntax().text_range().end();
+            let stmt = if speculative {
+                let (v, arg) = self.spec_arg(&e);
+                let r = SpecReturn {
+                    standalone: matches!(arg, ArgType::Standalone(_)),
+                    arg: Some(arg),
+                    ty: v.ty.clone(),
+                    pos: u32::from(pos),
+                };
+                if let Some(cx) = self.lambda.as_mut() {
+                    cx.returns.push(r);
+                }
+                if matches!(ret, Type::Void) {
+                    StmtKind::Expr(v)
+                } else {
+                    StmtKind::Return(Some(v))
+                }
+            } else if matches!(ret, Type::Void) {
+                let v = self.expr(&e);
+                if !expr_stmt {
+                    let at = self.span_of(e.syntax());
+                    self.functional_error(
+                        at,
+                        "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)",
+                        "Void methods cannot return a value",
+                    );
+                }
+                StmtKind::Expr(v)
+            } else {
+                StmtKind::Return(Some(self.lambda_return_value(&e, ret)))
+            };
+            Block {
+                stmts: vec![Stmt { kind: stmt, pos }],
+                end,
+            }
+        } else {
+            Block::default()
+        };
+        self.in_ctor = saved_ctor;
+        self.speculative = saved_speculative;
+        let cx = std::mem::replace(&mut self.lambda, saved_lambda);
+        self.ret = saved_ret;
+        self.targets = saved_targets;
+        self.scopes.pop();
+        LambdaBody {
+            params,
+            body,
+            expression,
+            can_complete,
+            returns: cx.map(|c| c.returns).unwrap_or_default(),
+            expr_stmt,
+        }
+    }
+
+    pub(crate) fn spec_arg(&mut self, e: &ast::Expr) -> (Expr, ArgType<'c>) {
+        let inner = strip_parens(e);
+        if is_functional_expr(&inner) {
+            let (v, arg, _) = self.arg_of(e);
+            return (v, arg);
+        }
+        if crate::infer::is_poly_call(&inner) && self.types().mt.is_some() {
+            let mark = self.diags.len();
+            self.poly_mode = true;
+            self.last_partial = None;
+            let v = self.expr(e);
+            self.poly_mode = false;
+            if let Some(p) = self.last_partial.take().filter(|_| !v.is_error()) {
+                self.diags.truncate(mark);
+                return (v, ArgType::Call(p));
+            }
+            let t = ArgType::Standalone(v.ty.clone());
+            return (v, t);
+        }
+        let v = self.expr(e);
+        let t = ArgType::Standalone(v.ty.clone());
+        (v, t)
+    }
+
+    pub(crate) fn lambda_return_value(&mut self, e: &ast::Expr, ret: &Type) -> Expr {
+        let v = self.expr_targeted(e, ret);
+        if matches!(v.ty, Type::Error) || matches!(ret, Type::Error) {
+            return v;
+        }
+        let key = if matches!(v.ty, Type::Void) {
+            Some(messages::INCOMPATIBLE_TYPES)
+        } else {
+            self.conversion_error(&v, ret)
+        };
+        if let Some(key) = key {
+            let found = self.display(&v.ty);
+            let req = self.display(ret);
+            let detail = if key.code == messages::POSSIBLE_LOSS.code {
+                format!("possible lossy conversion from {found} to {req}")
+            } else {
+                format!("{found} cannot be converted to {req}")
+            };
+            let at = self.span_of(e.syntax());
+            self.functional_error(
+                at,
+                &format!("bad return type in lambda expression\n  {detail}"),
+                &format!("Type mismatch: cannot convert from {found} to {req}"),
+            );
+            return Expr::new(v.kind, Type::Error, v.pos);
+        }
+        if self.is_unchecked_conversion(&v.ty, ret) {
+            let at = self.span_of(e.syntax());
+            let args = [self.display(&v.ty), self.display(ret)];
+            self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
+        }
+        self.coerce(v, ret)
+    }
+
+    pub(crate) fn lambda_return_stmt(
+        &mut self,
+        r: &ast::ReturnStmt,
+        node: &merapi_syntax::SyntaxNode,
+    ) -> StmtKind {
+        let (speculative, ret) = match &self.lambda {
+            Some(cx) => (cx.speculative, cx.ret.clone()),
+            None => return StmtKind::Return(None),
+        };
+        let at = self.span_at(start(node), node);
+        if speculative {
+            return match r.expr() {
+                Some(e) => {
+                    let (v, arg) = self.spec_arg(&e);
+                    let pos = u32::from(start(e.syntax()));
+                    let ret_spec = SpecReturn {
+                        standalone: matches!(arg, ArgType::Standalone(_)),
+                        arg: Some(arg),
+                        ty: v.ty.clone(),
+                        pos,
+                    };
+                    if let Some(cx) = self.lambda.as_mut() {
+                        cx.returns.push(ret_spec);
+                    }
+                    StmtKind::Return(Some(v))
+                }
+                None => {
+                    let ret_spec = SpecReturn {
+                        arg: None,
+                        ty: Type::Void,
+                        pos: u32::from(start(node)),
+                        standalone: true,
+                    };
+                    if let Some(cx) = self.lambda.as_mut() {
+                        cx.returns.push(ret_spec);
+                    }
+                    StmtKind::Return(None)
+                }
+            };
+        }
+        match (r.expr(), &ret) {
+            (Some(e), Type::Void) => {
+                let _ = self.expr(&e);
+                let at = self.span_of(e.syntax());
+                self.functional_error(
+                    at,
+                    "bad return type in lambda expression\n  unexpected return value",
+                    "Void methods cannot return a value",
+                );
+                StmtKind::Return(None)
+            }
+            (Some(e), ty) => {
+                let ty = ty.clone();
+                StmtKind::Return(Some(self.lambda_return_value(&e, &ty)))
+            }
+            (None, Type::Void | Type::Error) => StmtKind::Return(None),
+            (None, ty) => {
+                let shown = self.display(ty);
+                self.functional_error(
+                    at,
+                    "bad return type in lambda expression\n  missing return value",
+                    &format!("This lambda expression must return a result of type {shown}"),
+                );
+                StmtKind::Return(None)
+            }
+        }
+    }
+
+    pub fn lambda_expr(&mut self, l: &ast::LambdaExpr, pt: Option<Type>) -> Expr {
+        let node = l.syntax();
+        let pos = start(node);
+        let at = self.span_at(pos, node);
+        let pt = match pt {
+            Some(Type::Error) => return self.recover_lambda(l),
+            Some(t) if self.speculative => return Expr::new(ExprKind::Error, t, pos),
+            Some(t) => t,
+            None => {
+                self.error(messages::UNEXPECTED_LAMBDA, at, &[]);
+                return self.recover_lambda(l);
+            }
+        };
+        let explicit = self.explicit_lambda_params(l);
+        let info = match self.target_info(&pt, explicit.as_deref(), true) {
+            Ok(i) => i,
+            Err(frag) => {
+                self.functional_error(
+                    at,
+                    &frag,
+                    "The target type of this expression must be a functional interface",
+                );
+                return self.recover_lambda(l);
+            }
+        };
+        let nparams = l.parameters().len();
+        if nparams != info.desc.params.len() {
+            let frag = self.wrong_arity(&info.target);
+            self.functional_error(at, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
+            return self.recover_lambda(l);
+        }
+        let param_types = match &explicit {
+            Some(ex) => {
+                let same = ex
+                    .iter()
+                    .zip(info.desc.params.iter())
+                    .all(|(a, b)| matches!(a, Type::Error) || self.types().is_same_type(a, b));
+                if !same {
+                    let frag = format!(
+                        "incompatible parameter types in lambda expression\n  required: {}\n  found:    {}",
+                        self.types().display_list(&info.desc.params),
+                        self.types().display_list(ex)
+                    );
+                    self.functional_error(at, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
+                    return self.recover_lambda(l);
+                }
+                ex.clone()
+            }
+            None => info.desc.params.to_vec(),
+        };
+        let ret = info.desc.ret.clone();
+        let first_local = self.locals.len() as u32;
+        let body = self.lambda_body(l, &param_types, &ret, false);
+        let last_local = self.locals.len() as u32;
+        let func = self.functional_info(&info.target, &info.desc);
+        Expr::new(
+            ExprKind::Lambda(Box::new(Lambda {
+                func,
+                params: body.params,
+                body: body.body,
+                expression: body.expression,
+                can_complete_normally: body.can_complete,
+                from_method_ref: false,
+                locals: (first_local, last_local),
+            })),
+            info.target,
+            pos,
+        )
+    }
+
+    fn recover_lambda(&mut self, l: &ast::LambdaExpr) -> Expr {
+        let pos = start(l.syntax());
+        let mut fork = self.fork();
+        let n = l.parameters().len();
+        let _ = fork.lambda_body(l, &vec![Type::Error; n], &Type::Error, false);
+        Expr::error(pos)
+    }
+
+    pub(crate) fn lambda_arg(&self, l: &ast::LambdaExpr) -> ArgType<'c> {
+        let mut env = self.fork();
+        let explicit = env.explicit_lambda_params(l);
+        ArgType::Deferred(Rc::new(LambdaArg {
+            env,
+            node: l.clone(),
+            explicit,
+            display: pretty(&ast::Expr::LambdaExpr(l.clone())),
+            completes: OnceCell::new(),
+            explicit_body: OnceCell::new(),
+        }))
+    }
+}
+
+pub(crate) struct ConditionalArg<'c> {
+    pub branches: Vec<ArgType<'c>>,
+    pub display: String,
+}
+
+impl<'a, 'c> Attr<'a, 'c> {
+    pub(crate) fn conditional_arg(&mut self, c: &ast::ConditionalExpr) -> Option<ArgType<'c>> {
+        let (Some(t), Some(e)) = (c.then_expr(), c.else_expr()) else {
+            return None;
+        };
+        if !is_functional_expr(&t) && !is_functional_expr(&e) {
+            return None;
+        }
+        let mark = self.diags.len();
+        let (_, a, _) = self.arg_of(&t);
+        let (_, b, _) = self.arg_of(&e);
+        self.diags.truncate(mark);
+        Some(ArgType::Deferred(Rc::new(ConditionalArg {
+            branches: vec![a, b],
+            display: pretty(&ast::Expr::ConditionalExpr(c.clone())),
+        })))
+    }
+}
+
+impl DeferredArg for ConditionalArg<'_> {
+    fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
+        let mut out = Stuck::default();
+        for b in &self.branches {
+            if let ArgType::Deferred(d) = b {
+                let s = d.stuck(cx, formal);
+                for v in s.vars {
+                    if !out.vars.contains(&v) {
+                        out.vars.push(v);
+                    }
+                }
+                out.overload |= s.overload;
+            }
+        }
+        out
+    }
+
+    fn check_structural(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+    ) -> Result<(), MethodCheckDetail> {
+        for b in &self.branches {
+            if let ArgType::Deferred(d) = b {
+                if d.stuck(cx, formal).overload {
+                    d.check_structural(cx, formal)?;
+                } else {
+                    d.check(cx, formal)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
+        for b in &self.branches {
+            cx.check_nested(b, formal)?;
+        }
+        Ok(())
+    }
+
+    fn display(&self) -> String {
+        self.display.clone()
+    }
+}
+
+pub(crate) struct LambdaArg<'a, 'c> {
+    env: Attr<'a, 'c>,
+    node: ast::LambdaExpr,
+    explicit: Option<Vec<Type>>,
+    display: String,
+    completes: OnceCell<bool>,
+    explicit_body: OnceCell<LambdaBody<'c>>,
+}
+
+fn lambda_returns(body: &ast::LambdaExpr, out: &mut Vec<ast::Expr>, has_void_return: &mut bool) {
+    fn scan(node: &merapi_syntax::SyntaxNode, out: &mut Vec<ast::Expr>, void: &mut bool) {
+        for child in node.children() {
+            match child.kind() {
+                LAMBDA_EXPR | CLASS_BODY => {}
+                RETURN_STMT => {
+                    if let Some(r) = ast::ReturnStmt::cast(child.clone()) {
+                        match r.expr() {
+                            Some(e) => out.push(e),
+                            None => *void = true,
+                        }
+                    }
+                }
+                _ => scan(&child, out, void),
+            }
+        }
+    }
+    if let Some(b) = body.body_block() {
+        scan(b.syntax(), out, has_void_return);
+    }
+}
+
+impl<'a, 'c> LambdaArg<'a, 'c> {
+    fn pos(&self) -> u32 {
+        u32::from(start(self.node.syntax()))
+    }
+
+    fn implicit(&self) -> bool {
+        self.explicit.is_none()
+    }
+
+    fn explicit_body(&self, explicit: &[Type]) -> &LambdaBody<'c> {
+        self.explicit_body.get_or_init(|| {
+            let mut a = self.env.fork();
+            a.lambda_body(&self.node, explicit, &Type::Error, true)
+        })
+    }
+
+    fn can_complete_normally(&self) -> bool {
+        *self.completes.get_or_init(|| {
+            let mut a = self.env.fork();
+            let n = self.node.parameters().len();
+            let b = a.lambda_body(&self.node, &vec![Type::Error; n], &Type::Error, true);
+            b.can_complete
+        })
+    }
+
+    fn wrap_return(&self, pos: u32, d: MethodCheckDetail) -> MethodCheckDetail {
+        MethodCheckDetail::functional_with(pos, "bad return type in lambda expression", d)
+    }
+}
+
+pub(crate) fn stuck_vars_of(
+    cx: &ArgCheck<'_, '_>,
+    e: &ast::Expr,
+    pt: &Type,
+    out: &mut Vec<InferVar>,
+) {
+    let push_free = |t: &Type, out: &mut Vec<InferVar>| {
+        for v in cx.free_vars(t) {
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        }
+    };
+    match strip_parens(e) {
+        ast::Expr::ConditionalExpr(c) => {
+            if let Some(t) = c.then_expr() {
+                stuck_vars_of(cx, &t, pt, out);
+            }
+            if let Some(t) = c.else_expr() {
+                stuck_vars_of(cx, &t, pt, out);
+            }
+        }
+        ast::Expr::LambdaExpr(l) => {
+            if cx.is_inference_var(pt) {
+                push_free(pt, out);
+                return;
+            }
+            let Ok(desc) = cx.types.find_descriptor_type(pt) else {
+                return;
+            };
+            if is_implicit(&l) {
+                for p in desc.params.iter() {
+                    push_free(p, out);
+                }
+            }
+            if let Some(b) = l.body_expr() {
+                stuck_vars_of(cx, &b, &desc.ret, out);
+            } else {
+                let mut rets = Vec::new();
+                let mut void = false;
+                lambda_returns(&l, &mut rets, &mut void);
+                for r in rets {
+                    stuck_vars_of(cx, &r, &desc.ret, out);
+                }
+            }
+        }
+        ast::Expr::MethodRef(_) => {
+            if cx.is_inference_var(pt) {
+                push_free(pt, out);
+                return;
+            }
+            let Ok(desc) = cx.types.find_descriptor_type(pt) else {
+                return;
+            };
+            for p in desc.params.iter() {
+                push_free(p, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn is_implicit(l: &ast::LambdaExpr) -> bool {
+    let params = l.parameters();
+    !params.is_empty()
+        && (!l.has_explicit_types()
+            || params.iter().all(
+                |p| matches!(p.ty(), Some(ast::Type::ClassType(c)) if crate::attr::is_var(&c)),
+            ))
+}
+
+impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
+    fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
+        let mut vars = Vec::new();
+        stuck_vars_of(
+            cx,
+            &ast::Expr::LambdaExpr(self.node.clone()),
+            formal,
+            &mut vars,
+        );
+        Stuck {
+            vars,
+            overload: self.implicit(),
+        }
+    }
+
+    fn check_structural(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+    ) -> Result<(), MethodCheckDetail> {
+        if cx.is_inference_var(formal) {
+            return Ok(());
+        }
+        let pos = self.pos();
+        let desc = cx
+            .types
+            .find_descriptor_type(formal)
+            .map_err(|e| MethodCheckDetail::functional(pos, self.env.not_functional(formal, &e)))?;
+        if desc.params.len() != self.node.parameters().len() {
+            return Err(MethodCheckDetail::functional(
+                pos,
+                "incompatible parameter types in lambda expression",
+            ));
+        }
+        let void = matches!(desc.ret, Type::Void);
+        if let Some(e) = self.node.body_expr() {
+            if void && !is_expression_statement(&e) {
+                return Err(self.wrap_return(
+                    pos,
+                    MethodCheckDetail::functional(pos, "missing return value"),
+                ));
+            }
+            return Ok(());
+        }
+        let mut rets = Vec::new();
+        let mut has_void_return = false;
+        lambda_returns(&self.node, &mut rets, &mut has_void_return);
+        if void {
+            if !rets.is_empty() {
+                return Err(MethodCheckDetail::functional(
+                    pos,
+                    "bad return type in lambda expression\n  unexpected return value",
+                ));
+            }
+        } else if has_void_return || self.can_complete_normally() {
+            return Err(self.wrap_return(
+                pos,
+                MethodCheckDetail::functional(pos, "missing return value"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
+        let pos = self.pos();
+        if cx.is_inference_var(formal) {
+            return Ok(());
+        }
+        let info = self
+            .env
+            .target_info(formal, self.explicit.as_deref(), true)
+            .map_err(|f| MethodCheckDetail::functional(pos, f))?;
+        if self.explicit.is_some() && &info.target != formal {
+            let _ = cx.compatible(&info.target, formal);
+        }
+        let desc = info.desc;
+        let n = self.node.parameters().len();
+        if n != desc.params.len() {
+            return Err(MethodCheckDetail::functional(
+                pos,
+                self.env.wrong_arity(&info.target),
+            ));
+        }
+        let param_types = match &self.explicit {
+            Some(ex) => {
+                for (a, b) in desc.params.iter().zip(ex.iter()) {
+                    if !matches!(b, Type::Error) && !cx.is_same_type(a, b) {
+                        return Err(MethodCheckDetail::functional(
+                            pos,
+                            format!(
+                                "incompatible parameter types in lambda expression\n  required: {}\n  found:    {}",
+                                cx.display_list(&desc.params),
+                                cx.display_list(ex)
+                            ),
+                        ));
+                    }
+                }
+                ex.clone()
+            }
+            None => desc.params.iter().map(|p| cx.as_inst_type(p)).collect(),
+        };
+        let ret = desc.ret.clone();
+        let fresh;
+        let body = match &self.explicit {
+            Some(ex) => self.explicit_body(ex),
+            None => {
+                let mut a = self.env.fork();
+                fresh = a.lambda_body(&self.node, &param_types, &ret, true);
+                &fresh
+            }
+        };
+        let void = matches!(ret, Type::Void);
+        if body.expression {
+            let r = body.returns.first();
+            if void {
+                if !body.expr_stmt {
+                    let p = r.map(|r| r.pos).unwrap_or(pos);
+                    return Err(MethodCheckDetail::functional(
+                        p,
+                        "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)",
+                    ));
+                }
+                return Ok(());
+            }
+            if let Some(r) = r
+                && let Some(arg) = &r.arg
+            {
+                cx.check_nested(arg, &ret)
+                    .map_err(|d| self.wrap_return(r.pos, d))?;
+            }
+            return Ok(());
+        }
+        for r in &body.returns {
+            match (&r.arg, void) {
+                (Some(_), true) => {
+                    return Err(self.wrap_return(
+                        pos,
+                        MethodCheckDetail::functional(pos, "unexpected return value"),
+                    ));
+                }
+                (None, false) => {
+                    return Err(self.wrap_return(
+                        pos,
+                        MethodCheckDetail::functional(pos, "missing return value"),
+                    ));
+                }
+                (Some(arg), false) => {
+                    cx.check_nested(arg, &ret)
+                        .map_err(|d| self.wrap_return(r.pos, d))?;
+                }
+                (None, true) => {}
+            }
+        }
+        if body.can_complete && !void && !matches!(ret, Type::Error) {
+            return Err(self.wrap_return(
+                pos,
+                MethodCheckDetail::functional(pos, "missing return value"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn more_specific(&self, types: &merapi_types::Types, s: &Type, t: &Type) -> Option<bool> {
+        let explicit = self.explicit.as_ref()?;
+        let (sc, tc) = (s.class_id()?, t.class_id()?);
+        if !types.is_functional_interface(sc) || !types.is_functional_interface(tc) {
+            return None;
+        }
+        if types.as_super(s, tc).is_some() || types.as_super(t, sc).is_some() {
+            return None;
+        }
+        let ds = types.find_descriptor_type(&types.capture(s)).ok()?;
+        let dt = types.find_descriptor_type(t).ok()?;
+        if ds.params.len() != dt.params.len()
+            || !ds
+                .params
+                .iter()
+                .zip(dt.params.iter())
+                .all(|(a, b)| types.is_same_type(a, b))
+        {
+            return Some(false);
+        }
+        let (rs, rt) = (&ds.ret, &dt.ret);
+        if matches!(rt, Type::Void) {
+            return Some(true);
+        }
+        if matches!(rs, Type::Void) {
+            return Some(false);
+        }
+        if types.is_subtype(rs, rt) {
+            return Some(true);
+        }
+        let body = self.explicit_body(explicit);
+        if body.returns.is_empty() {
+            return Some(false);
+        }
+        let all = |p: &dyn Fn(&SpecReturn<'_>) -> bool| body.returns.iter().all(p);
+        if rs.is_primitive() && rt.is_reference() {
+            return Some(all(&|r| r.standalone && r.ty.is_primitive()));
+        }
+        if rs.is_reference() && rt.is_primitive() {
+            return Some(all(&|r| !r.standalone || r.ty.is_reference()));
+        }
+        Some(false)
+    }
+
+    fn display(&self) -> String {
+        self.display.clone()
+    }
+}

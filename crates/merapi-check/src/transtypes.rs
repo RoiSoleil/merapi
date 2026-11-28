@@ -331,6 +331,35 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 **target = self.lvalue(t);
                 e.ty = target.ty.clone();
             }
+            ExprKind::NullCheck(a) => {
+                self.sub(a, None);
+                e.ty = a.ty.clone();
+            }
+            ExprKind::Lambda(l) => {
+                let ret = self.erase(&l.func.desc_ret);
+                let saved = std::mem::replace(&mut self.ret, ret);
+                self.block(&mut l.body);
+                self.ret = saved;
+                e.ty = Type::class(l.func.iface);
+            }
+            ExprKind::MethodRef(m) => {
+                if let Some(r) = &mut m.receiver {
+                    let target = match &r.ty {
+                        Type::Intersection(_) => Type::class(m.method.owner),
+                        other => self.erase(other),
+                    };
+                    self.sub(r, Some(&target));
+                }
+                e.ty = Type::class(m.func.iface);
+            }
+            ExprKind::Indy(i) => {
+                for a in i.args.iter_mut() {
+                    let pt = self.erase(&a.ty);
+                    let v = take(a);
+                    *a = self.expr(v, Some(&pt));
+                }
+                e.ty = Type::class(i.func.iface);
+            }
         }
         e
     }
@@ -453,8 +482,13 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) {
     }
     for init in unit.initializers.iter_mut() {
         match init {
-            Initializer::Field { field, value, .. } => {
-                let mut tt = TransTypes::new(types, &[], &Type::Void);
+            Initializer::Field {
+                field,
+                value,
+                locals,
+                ..
+            } => {
+                let mut tt = TransTypes::new(types, locals, &Type::Void);
                 let pt = tt.field_type(field.descriptor);
                 let v = take(value);
                 *value = tt.expr(v, Some(&pt));

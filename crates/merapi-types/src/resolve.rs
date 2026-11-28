@@ -26,10 +26,44 @@ impl Phase {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeferredMode {
+    Speculative,
+    Check,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Stuck {
+    pub vars: Vec<InferVar>,
+    pub overload: bool,
+}
+
 pub trait DeferredArg {
+    fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck;
+
+    fn check_structural(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+    ) -> Result<(), MethodCheckDetail>;
+
     fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail>;
 
+    fn more_specific(&self, _types: &Types, _s: &Type, _t: &Type) -> Option<bool> {
+        None
+    }
+
     fn display(&self) -> String;
+}
+
+#[derive(Clone)]
+struct DeferredNode<'d> {
+    arg: Rc<dyn DeferredArg + 'd>,
+    formal: Type,
+    varargs: bool,
+    strict: bool,
+    phase: Phase,
+    stuck: Vec<InferVar>,
 }
 
 pub struct ArgCheck<'a, 'm> {
@@ -38,9 +72,71 @@ pub struct ArgCheck<'a, 'm> {
     pub strict: bool,
     pub phase: Phase,
     pub warn: &'a mut Warner,
+    pub mode: DeferredMode,
 }
 
 impl ArgCheck<'_, '_> {
+    pub fn is_inference_var(&self, t: &Type) -> bool {
+        matches!(t, Type::Infer(v) if self.ics.iter().any(|ic| ic.owns(*v) && ic.instantiation(*v).is_none()))
+    }
+
+    pub fn assignable(&mut self, found: &Type, req: &Type, constant: Option<i64>) -> bool {
+        self.types
+            .is_assignable_in(found, req, constant, self.warn, self.ics)
+    }
+
+    pub fn check_nested(&mut self, arg: &ArgType<'_>, req: &Type) -> Result<(), MethodCheckDetail> {
+        match arg {
+            ArgType::Standalone(found) => {
+                if self.assignable(found, req, None) {
+                    Ok(())
+                } else {
+                    Err(MethodCheckDetail::InconvertibleTypes {
+                        found: self.origin(found),
+                        req: self.origin(req),
+                    })
+                }
+            }
+            ArgType::Call(partial) => self
+                .types
+                .check_poly_call(partial, req, false, self.ics, None, self.warn)
+                .map(|_| ()),
+            ArgType::Deferred(d) => {
+                let formal = self.as_inst_type(req);
+                let mut cx = ArgCheck {
+                    types: self.types,
+                    ics: self.ics,
+                    strict: false,
+                    phase: self.phase,
+                    warn: self.warn,
+                    mode: self.mode,
+                };
+                if self.mode == DeferredMode::Speculative && d.stuck(&cx, &formal).overload {
+                    d.check_structural(&mut cx, &formal)
+                } else {
+                    d.check(&mut cx, &formal)
+                }
+            }
+        }
+    }
+
+    pub fn origin(&self, t: &Type) -> Type {
+        let mut t = t.clone();
+        for ic in self.ics {
+            t = ic.as_origin_type(self.types, &t);
+        }
+        t
+    }
+
+    pub fn display_list(&self, ts: &[Type]) -> String {
+        let shown: Vec<Type> = ts.iter().map(|t| self.origin(t)).collect();
+        self.types.display_list(&shown)
+    }
+
+    pub fn free_in(&self, t: &Type) -> bool {
+        self.ics.iter().any(|ic| ic.free(t))
+    }
+
     pub fn compatible(&mut self, found: &Type, req: &Type) -> bool {
         if self.strict {
             self.types
@@ -111,14 +207,14 @@ impl ArgCheck<'_, '_> {
 }
 
 #[derive(Clone)]
-pub enum ArgType {
+pub enum ArgType<'d> {
     Standalone(Type),
-    Call(Rc<PartialCall>),
-    Deferred(Rc<dyn DeferredArg>),
+    Call(Rc<PartialCall<'d>>),
+    Deferred(Rc<dyn DeferredArg + 'd>),
 }
 
-impl ArgType {
-    pub fn standalone(t: Type) -> ArgType {
+impl<'d> ArgType<'d> {
+    pub fn standalone(t: Type) -> ArgType<'d> {
         ArgType::Standalone(t)
     }
 
@@ -133,15 +229,59 @@ impl ArgType {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MethodCheckDetail {
-    InconvertibleTypes { found: Type, req: Type },
-    PossibleLossOfPrecision { found: Type, req: Type },
+    InconvertibleTypes {
+        found: Type,
+        req: Type,
+    },
+    PossibleLossOfPrecision {
+        found: Type,
+        req: Type,
+    },
     Inference(InferenceError),
     Other(String),
+    Functional {
+        pos: u32,
+        message: String,
+        nested: Option<Box<MethodCheckDetail>>,
+    },
 }
 
 impl MethodCheckDetail {
+    pub fn functional(pos: u32, message: impl Into<String>) -> MethodCheckDetail {
+        MethodCheckDetail::Functional {
+            pos,
+            message: message.into(),
+            nested: None,
+        }
+    }
+
+    pub fn functional_with(
+        pos: u32,
+        message: impl Into<String>,
+        nested: MethodCheckDetail,
+    ) -> MethodCheckDetail {
+        MethodCheckDetail::Functional {
+            pos,
+            message: message.into(),
+            nested: Some(Box::new(nested)),
+        }
+    }
+
+    pub fn position(&self) -> Option<u32> {
+        match self {
+            MethodCheckDetail::Functional { pos, .. } => Some(*pos),
+            _ => None,
+        }
+    }
+
     pub fn message(&self, types: &Types) -> String {
         match self {
+            MethodCheckDetail::Functional {
+                message, nested, ..
+            } => match nested {
+                Some(n) => format!("{message}\n      {}", n.message(types)),
+                None => message.clone(),
+            },
             MethodCheckDetail::InconvertibleTypes { found, req } => format!(
                 "{} cannot be converted to {}",
                 types.display(found),
@@ -273,31 +413,32 @@ pub struct PolyInstantiation {
     pub instantiated: Box<Instantiated>,
 }
 
-pub enum Instantiation {
+pub enum Instantiation<'d> {
     Done(Box<Instantiated>),
-    Partial(Rc<PartialCall>),
+    Partial(Rc<PartialCall<'d>>),
 }
 
 #[derive(Clone)]
-enum PolyRecord {
+enum PolyRecord<'d> {
     Propagated {
-        partial: Rc<PartialCall>,
+        partial: Rc<PartialCall<'d>>,
         mt: MethodType,
     },
     Solved(Instantiated),
 }
 
-pub struct PartialCall {
+pub struct PartialCall<'d> {
     pub method: Option<MethodId>,
     mt: MethodType,
     ivars: Vec<InferVar>,
     ic: InferenceContext,
     unchecked: bool,
     varargs: bool,
-    poly: Vec<Option<PolyRecord>>,
+    poly: Vec<Option<PolyRecord<'d>>>,
+    nodes: Vec<DeferredNode<'d>>,
 }
 
-impl PartialCall {
+impl PartialCall<'_> {
     pub fn return_type(&self, types: &Types) -> Type {
         self.ic.as_origin_type(types, &self.mt.ret)
     }
@@ -347,15 +488,22 @@ impl<'a> Ri<'a> {
         }
     }
 
+    fn deferred_mode(&self) -> DeferredMode {
+        match self {
+            Ri::Applicability => DeferredMode::Speculative,
+            _ => DeferredMode::Check,
+        }
+    }
+
     fn outer_nonempty(&self) -> bool {
         self.outer().iter().any(|ic| !ic.is_empty())
     }
 }
 
 #[derive(Clone, Copy)]
-enum Args<'a> {
-    Actual(&'a [ArgType]),
-    MostSpecific(&'a [Type]),
+enum Args<'a, 'd> {
+    Actual(&'a [ArgType<'d>]),
+    MostSpecific(&'a [Type], &'a [ArgType<'d>]),
 }
 
 #[derive(Clone)]
@@ -370,19 +518,20 @@ struct CallSig {
     varargs: bool,
 }
 
-enum Raw {
+enum Raw<'d> {
     Done {
         mt: MethodType,
         type_args: Vec<Type>,
-        poly: Vec<Option<PolyRecord>>,
+        poly: Vec<Option<PolyRecord<'d>>>,
         unchecked: bool,
     },
-    Partial(Rc<PartialCall>),
+    Partial(Rc<PartialCall<'d>>),
     Propagated {
         mt: MethodType,
         ivars: Vec<InferVar>,
         ic: InferenceContext,
-        poly: Vec<Option<PolyRecord>>,
+        poly: Vec<Option<PolyRecord<'d>>>,
+        nodes: Vec<DeferredNode<'d>>,
     },
 }
 
@@ -508,15 +657,15 @@ impl Types<'_> {
         Some(sig)
     }
 
-    fn raw_instantiate(
+    fn raw_instantiate<'d>(
         &self,
         sig: &CallSig,
-        args: Args,
+        args: Args<'_, 'd>,
         type_args: Option<&[Type]>,
         phase: Phase,
         ri: Ri,
         warn: &mut Warner,
-    ) -> Result<Raw, MethodCheckError> {
+    ) -> Result<Raw<'d>, MethodCheckError> {
         let decl = MethodType {
             tvars: Box::new([]),
             bounds: None,
@@ -549,8 +698,19 @@ impl Types<'_> {
             }
             let mt = self.subst_method_type(&decl, &from, &to);
             let ic = InferenceContext::new(self);
-            let poly =
-                self.arguments_acceptable(&ic, args, &mt.params, sig.varargs, phase, warn)?;
+            let mode = ri.deferred_mode();
+            let mut nodes = Vec::new();
+            let poly = self.arguments_acceptable(
+                &ic,
+                args,
+                &mt.params,
+                sig.varargs,
+                phase,
+                mode,
+                &mut nodes,
+                warn,
+            )?;
+            self.complete_deferred(&ic, nodes, mode, warn)?;
             return Ok(Raw::Done {
                 mt,
                 type_args: targs.to_vec(),
@@ -561,8 +721,19 @@ impl Types<'_> {
         if sig.tvars.is_empty() {
             let mt = self.subst_method_type(&decl, &sig.from, &sig.to);
             let ic = InferenceContext::new(self);
-            let poly =
-                self.arguments_acceptable(&ic, args, &mt.params, sig.varargs, phase, warn)?;
+            let mode = ri.deferred_mode();
+            let mut nodes = Vec::new();
+            let poly = self.arguments_acceptable(
+                &ic,
+                args,
+                &mt.params,
+                sig.varargs,
+                phase,
+                mode,
+                &mut nodes,
+                warn,
+            )?;
+            self.complete_deferred(&ic, nodes, mode, warn)?;
             return Ok(Raw::Done {
                 mt,
                 type_args: Vec::new(),
@@ -591,18 +762,32 @@ impl Types<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn instantiate_method(
+    fn instantiate_method<'d>(
         &self,
         sig: &CallSig,
         mut mt: MethodType,
         ivars: Vec<InferVar>,
         ic: InferenceContext,
-        args: Args,
+        args: Args<'_, 'd>,
         phase: Phase,
         ri: Ri,
         warn: &mut Warner,
-    ) -> Result<Raw, MethodCheckError> {
-        let poly = self.arguments_acceptable(&ic, args, &mt.params, sig.varargs, phase, warn)?;
+    ) -> Result<Raw<'d>, MethodCheckError> {
+        let mode = ri.deferred_mode();
+        let mut nodes = Vec::new();
+        let poly = self.arguments_acceptable(
+            &ic,
+            args,
+            &mt.params,
+            sig.varargs,
+            phase,
+            mode,
+            &mut nodes,
+            warn,
+        )?;
+        if mode == DeferredMode::Speculative {
+            self.complete_deferred(&ic, std::mem::take(&mut nodes), mode, warn)?;
+        }
         match ri {
             Ri::AnyPoly => {
                 ic.do_incorporation(self, warn)
@@ -615,6 +800,7 @@ impl Types<'_> {
                     unchecked: warn.has_non_silent_unchecked(),
                     varargs: phase.varargs() && sig.varargs,
                     poly,
+                    nodes: std::mem::take(&mut nodes),
                 })));
             }
             Ri::Applicability => {}
@@ -628,14 +814,17 @@ impl Types<'_> {
                         .map_err(MethodCheckError::Inference)?;
                     mt.ret = new_ret;
                     if should_propagate {
+                        self.complete_deferred(&ic, std::mem::take(&mut nodes), mode, warn)?;
                         return Ok(Raw::Propagated {
                             mt,
                             ivars,
                             ic,
                             poly,
+                            nodes: Vec::new(),
                         });
                     }
                 }
+                self.complete_deferred(&ic, std::mem::take(&mut nodes), mode, warn)?;
             }
         }
         ic.solve(self, warn).map_err(MethodCheckError::Inference)?;
@@ -889,28 +1078,38 @@ impl Types<'_> {
             .any(|(a, b)| !self.is_same_type(a, b))
     }
 
-    fn arguments_acceptable(
+    #[allow(clippy::too_many_arguments)]
+    fn arguments_acceptable<'d>(
         &self,
         ic: &InferenceContext,
-        args: Args,
+        args: Args<'_, 'd>,
         formals: &[Type],
         method_varargs: bool,
         phase: Phase,
+        mode: DeferredMode,
+        nodes: &mut Vec<DeferredNode<'d>>,
         warn: &mut Warner,
-    ) -> Result<Vec<Option<PolyRecord>>, MethodCheckError> {
+    ) -> Result<Vec<Option<PolyRecord<'d>>>, MethodCheckError> {
         match args {
             Args::Actual(actuals) => {
-                self.actual_arguments_acceptable(ic, actuals, formals, phase, warn)
+                self.actual_arguments_acceptable(ic, actuals, formals, phase, mode, nodes, warn)
             }
-            Args::MostSpecific(formals1) => {
+            Args::MostSpecific(formals1, actuals) => {
                 let formals2 =
                     self.adjust_args(formals, method_varargs, formals1.len(), phase.varargs());
                 let ics = [ic];
-                for (f1, f2) in formals1.iter().zip(formals2.iter()) {
+                for (k, (f1, f2)) in formals1.iter().zip(formals2.iter()).enumerate() {
                     if matches!(f2, Type::Error) {
                         continue;
                     }
-                    let ok = self.is_subtype_in(f1, f2, false, &ics);
+                    let functional = match actuals.get(k) {
+                        Some(ArgType::Deferred(d)) => d.more_specific(self, f1, f2),
+                        _ => None,
+                    };
+                    let ok = match functional {
+                        Some(b) => b,
+                        None => self.is_subtype_in(f1, f2, false, &ics),
+                    };
                     if !ok {
                         return Err(MethodCheckError::ArgMismatch {
                             infer_vars: None,
@@ -942,14 +1141,17 @@ impl Types<'_> {
         }
     }
 
-    fn actual_arguments_acceptable(
+    #[allow(clippy::too_many_arguments)]
+    fn actual_arguments_acceptable<'d>(
         &self,
         ic: &InferenceContext,
-        actuals: &[ArgType],
+        actuals: &[ArgType<'d>],
         formals: &[Type],
         phase: Phase,
+        mode: DeferredMode,
+        nodes: &mut Vec<DeferredNode<'d>>,
         warn: &mut Warner,
-    ) -> Result<Vec<Option<PolyRecord>>, MethodCheckError> {
+    ) -> Result<Vec<Option<PolyRecord<'d>>>, MethodCheckError> {
         let use_varargs = phase.varargs();
         let mut records = Vec::with_capacity(actuals.len());
         if !use_varargs && actuals.len() != formals.len() {
@@ -965,7 +1167,16 @@ impl Types<'_> {
         let mut i = 0;
         while i < actuals.len() && i < fixed {
             let r = self
-                .check_arg(ic, &actuals[i], &formals[i], phase, warn)
+                .check_arg(
+                    ic,
+                    &actuals[i],
+                    &formals[i],
+                    phase,
+                    mode,
+                    false,
+                    nodes,
+                    warn,
+                )
                 .map_err(|detail| MethodCheckError::ArgMismatch {
                     infer_vars: self.infer_vars_for_diag(ic),
                     detail,
@@ -987,7 +1198,7 @@ impl Types<'_> {
             let elt = self.elemtype(last).unwrap_or(Type::Error);
             while i < actuals.len() {
                 let r = self
-                    .check_arg(ic, &actuals[i], &elt, phase, warn)
+                    .check_arg(ic, &actuals[i], &elt, phase, mode, true, nodes, warn)
                     .map_err(|detail| MethodCheckError::VarargsMismatch {
                         infer_vars: self.infer_vars_for_diag(ic),
                         detail,
@@ -999,14 +1210,18 @@ impl Types<'_> {
         Ok(records)
     }
 
-    fn check_arg(
+    #[allow(clippy::too_many_arguments)]
+    fn check_arg<'d>(
         &self,
         ic: &InferenceContext,
-        arg: &ArgType,
+        arg: &ArgType<'d>,
         formal: &Type,
         phase: Phase,
+        mode: DeferredMode,
+        varargs: bool,
+        nodes: &mut Vec<DeferredNode<'d>>,
         warn: &mut Warner,
-    ) -> Result<Option<PolyRecord>, MethodCheckDetail> {
+    ) -> Result<Option<PolyRecord<'d>>, MethodCheckDetail> {
         let strict = !phase.boxing();
         let ics = [ic];
         match arg {
@@ -1021,7 +1236,7 @@ impl Types<'_> {
                 Ok(None)
             }
             ArgType::Call(partial) => self
-                .check_poly_call(partial, formal, strict, &ics, warn)
+                .check_poly_call(partial, formal, strict, &ics, Some(nodes), warn)
                 .map(Some),
             ArgType::Deferred(d) => {
                 let mut cx = ArgCheck {
@@ -1030,11 +1245,101 @@ impl Types<'_> {
                     strict,
                     phase,
                     warn,
+                    mode,
                 };
-                d.check(&mut cx, formal)?;
+                let stuck = d.stuck(&cx, formal);
+                if !stuck.vars.is_empty() || (mode == DeferredMode::Speculative && stuck.overload) {
+                    nodes.push(DeferredNode {
+                        arg: Rc::clone(d),
+                        formal: formal.clone(),
+                        varargs,
+                        strict,
+                        phase,
+                        stuck: stuck.vars,
+                    });
+                } else {
+                    d.check(&mut cx, formal)?;
+                }
                 Ok(None)
             }
         }
+    }
+
+    fn complete_deferred(
+        &self,
+        ic: &InferenceContext,
+        mut nodes: Vec<DeferredNode<'_>>,
+        mode: DeferredMode,
+        warn: &mut Warner,
+    ) -> Result<(), MethodCheckError> {
+        let fail = |node: &DeferredNode<'_>, detail| {
+            let infer_vars = self.infer_vars_for_diag(ic);
+            if node.varargs {
+                MethodCheckError::VarargsMismatch { infer_vars, detail }
+            } else {
+                MethodCheckError::ArgMismatch { infer_vars, detail }
+            }
+        };
+        let ics = [ic];
+        if mode == DeferredMode::Speculative {
+            for node in &nodes {
+                let mut cx = ArgCheck {
+                    types: self,
+                    ics: &ics,
+                    strict: node.strict,
+                    phase: node.phase,
+                    warn,
+                    mode,
+                };
+                node.arg
+                    .check_structural(&mut cx, &node.formal)
+                    .map_err(|d| fail(node, d))?;
+            }
+            return Ok(());
+        }
+        while !nodes.is_empty() {
+            let mut progress = false;
+            let mut i = 0;
+            while i < nodes.len() {
+                let ready = nodes[i]
+                    .stuck
+                    .iter()
+                    .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some());
+                if !ready {
+                    i += 1;
+                    continue;
+                }
+                let node = nodes.remove(i);
+                let formal = ic.as_inst_type(self, &node.formal);
+                let mut cx = ArgCheck {
+                    types: self,
+                    ics: &ics,
+                    strict: node.strict,
+                    phase: node.phase,
+                    warn,
+                    mode,
+                };
+                node.arg
+                    .check(&mut cx, &formal)
+                    .map_err(|d| fail(&node, d))?;
+                progress = true;
+            }
+            if !progress {
+                let node = &nodes[0];
+                let vars: Vec<InferVar> = node
+                    .stuck
+                    .iter()
+                    .copied()
+                    .filter(|v| ic.owns(*v) && ic.instantiation(*v).is_none())
+                    .collect();
+                ic.solve_vars(self, &vars, warn)
+                    .map_err(MethodCheckError::Inference)?;
+                if vars.iter().any(|v| ic.instantiation(*v).is_none()) {
+                    return Err(MethodCheckError::Inference(InferenceError::NoProgress));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn check_type(
@@ -1076,14 +1381,16 @@ impl Types<'_> {
         }
     }
 
-    fn check_poly_call(
+    #[allow(clippy::too_many_arguments)]
+    fn check_poly_call<'d>(
         &self,
-        partial: &Rc<PartialCall>,
+        partial: &Rc<PartialCall<'d>>,
         formal: &Type,
         strict: bool,
         outer: &[&InferenceContext],
+        nodes: Option<&mut Vec<DeferredNode<'d>>>,
         warn: &mut Warner,
-    ) -> Result<PolyRecord, MethodCheckDetail> {
+    ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
         let nested = partial.ic.duplicate();
         let ri = Ri::Arg {
             ics: outer,
@@ -1100,6 +1407,17 @@ impl Types<'_> {
             if should_propagate {
                 if let Some(o) = outer.first() {
                     nested.dup_to(o);
+                    match nodes {
+                        Some(n) => n.extend(partial.nodes.iter().cloned()),
+                        None => self
+                            .complete_deferred(o, partial.nodes.clone(), DeferredMode::Check, warn)
+                            .map_err(|e| match e {
+                                MethodCheckError::ArgMismatch { detail, .. }
+                                | MethodCheckError::VarargsMismatch { detail, .. } => detail,
+                                MethodCheckError::Inference(i) => MethodCheckDetail::Inference(i),
+                                other => MethodCheckDetail::Other(other.message(self)),
+                            })?,
+                    }
                 }
                 return Ok(PolyRecord::Propagated {
                     partial: partial.clone(),
@@ -1107,6 +1425,13 @@ impl Types<'_> {
                 });
             }
         }
+        self.complete_deferred(&nested, partial.nodes.clone(), DeferredMode::Check, warn)
+            .map_err(|e| match e {
+                MethodCheckError::ArgMismatch { detail, .. }
+                | MethodCheckError::VarargsMismatch { detail, .. } => detail,
+                MethodCheckError::Inference(i) => MethodCheckDetail::Inference(i),
+                other => MethodCheckDetail::Other(other.message(self)),
+            })?;
         let mut nw = Warner::new();
         nested
             .solve(self, &mut nw)
@@ -1175,7 +1500,13 @@ impl Types<'_> {
         }
     }
 
-    fn finish(&self, raw: Raw, sig: &CallSig, phase: Phase, target: Target) -> Instantiation {
+    fn finish<'d>(
+        &self,
+        raw: Raw<'d>,
+        sig: &CallSig,
+        phase: Phase,
+        target: Target,
+    ) -> Instantiation<'d> {
         match raw {
             Raw::Partial(p) => Instantiation::Partial(p),
             Raw::Done {
@@ -1212,6 +1543,7 @@ impl Types<'_> {
                 ivars,
                 ic,
                 poly,
+                nodes,
             } => Instantiation::Partial(Rc::new(PartialCall {
                 method: sig.method,
                 mt,
@@ -1220,19 +1552,20 @@ impl Types<'_> {
                 unchecked: false,
                 varargs: phase.varargs() && sig.varargs,
                 poly,
+                nodes,
             })),
         }
     }
 
-    pub fn check_method(
+    pub fn check_method<'d>(
         &self,
         site: &Type,
         method: MethodId,
-        args: &[ArgType],
+        args: &[ArgType<'d>],
         type_args: Option<&[Type]>,
         phase: Phase,
         target: Target,
-    ) -> Result<Instantiation, MethodCheckError> {
+    ) -> Result<Instantiation<'d>, MethodCheckError> {
         let sig = self
             .call_sig(site, method)
             .ok_or(MethodCheckError::ArityMismatch { infer_vars: None })?;
@@ -1248,15 +1581,15 @@ impl Types<'_> {
         Ok(self.finish(raw, &sig, phase, target))
     }
 
-    pub fn check_diamond(
+    pub fn check_diamond<'d>(
         &self,
         class: ClassId,
         outer: Option<&Type>,
         ctor: MethodId,
-        args: &[ArgType],
+        args: &[ArgType<'d>],
         phase: Phase,
         target: Target,
-    ) -> Result<Instantiation, MethodCheckError> {
+    ) -> Result<Instantiation<'d>, MethodCheckError> {
         let sig = self
             .diamond_sig(class, ctor, outer)
             .ok_or(MethodCheckError::ArityMismatch { infer_vars: None })?;
@@ -1593,7 +1926,7 @@ impl Types<'_> {
         let mut note = Warner::new();
         let r = self.raw_instantiate(
             s2,
-            Args::MostSpecific(&args),
+            Args::MostSpecific(&args, actuals),
             None,
             phase,
             Ri::Applicability,

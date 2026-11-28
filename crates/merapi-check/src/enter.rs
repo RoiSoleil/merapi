@@ -1568,6 +1568,48 @@ impl Sources {
                 out.extend(header.diagnostics.iter().cloned());
             }
         }
+        for index in 0..self.classes().len() {
+            let class = &self.classes()[index];
+            if !class.supported {
+                continue;
+            }
+            let Some(decl) = self.decl(index) else {
+                continue;
+            };
+            let Some(anno) = decl_modifiers(&decl).and_then(|m| {
+                m.annotations().find(|a| {
+                    a.name().is_some_and(|n| {
+                        let t = n.text();
+                        t == "FunctionalInterface" || t == "java.lang.FunctionalInterface"
+                    })
+                })
+            }) else {
+                continue;
+            };
+            let flags = model
+                .complete(class.id)
+                .map(|i| i.flags)
+                .unwrap_or_default();
+            if flags.contains(Flags::INTERFACE) && !flags.contains(Flags::ANNOTATION) {
+                continue;
+            }
+            let pos = crate::attr::start(anno.syntax());
+            let file = self.files[class.file].file;
+            let name = model.class_name(class.id);
+            let simple = name
+                .as_str()
+                .rsplit(['/', '$'])
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            let mut d = Diagnostic::error(crate::messages::BAD_FUNCTIONAL_INTF_ANNO).at(node_span(
+                file,
+                pos,
+                anno.syntax(),
+            ));
+            d.args = vec![format!("{simple} is not a functional interface"), simple];
+            out.push(d);
+        }
         out
     }
 

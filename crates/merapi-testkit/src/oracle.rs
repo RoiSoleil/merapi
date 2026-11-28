@@ -137,6 +137,30 @@ pub fn class_shapes(jdk: &Jdk, classes: &Path) -> std::io::Result<BTreeMap<Strin
     Ok(shapes)
 }
 
+pub const LAMBDA_NAMING_JDK: u32 = 27;
+
+pub fn normalize_lambda_members(shape: &str) -> String {
+    let mut out = String::new();
+    let mut skip_descriptor = false;
+    for line in shape.lines() {
+        if skip_descriptor && line.trim_start().starts_with("descriptor:") {
+            skip_descriptor = false;
+            continue;
+        }
+        skip_descriptor = false;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if line.contains("lambda$") || line.contains("$deserializeLambda$") {
+            skip_descriptor = true;
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
 pub fn javac_problems(stderr: &str) -> Vec<(String, u32, String)> {
     let mut problems = Vec::new();
     for line in stderr.lines() {
@@ -222,8 +246,15 @@ pub fn compare(
         }
         return Ok(comparison);
     }
-    let expected_shapes = class_shapes(oracle_jdk, &oracle_out)?;
-    let actual_shapes = class_shapes(oracle_jdk, &candidate_out)?;
+    let mut expected_shapes = class_shapes(oracle_jdk, &oracle_out)?;
+    let mut actual_shapes = class_shapes(oracle_jdk, &candidate_out)?;
+    if oracle_jdk.feature < LAMBDA_NAMING_JDK {
+        for shapes in [&mut expected_shapes, &mut actual_shapes] {
+            for shape in shapes.values_mut() {
+                *shape = normalize_lambda_members(shape);
+            }
+        }
+    }
     let names = |shapes: &BTreeMap<String, String>| shapes.keys().cloned().collect::<Vec<_>>();
     if names(&expected_shapes) != names(&actual_shapes) {
         comparison.mismatches.push(format!(

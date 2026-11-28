@@ -66,6 +66,7 @@ pub(crate) struct Target {
     pub loop_target: Option<TargetId>,
 }
 
+#[derive(Clone)]
 pub(crate) struct LocalInfo {
     pub is_final: bool,
     pub constant: Option<Const>,
@@ -89,8 +90,10 @@ pub struct Attr<'a, 'c> {
     pub in_prologue: bool,
     pub expected: Option<Type>,
     pub poly_mode: bool,
-    pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall>>,
+    pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall<'c>>>,
     pub forced: Option<Box<merapi_types::Instantiated>>,
+    pub(crate) lambda: Option<crate::lambda::LambdaCx<'c>>,
+    pub(crate) speculative: bool,
     labeled_loop: bool,
     pub suppress: u8,
     pub scope: TypeScope<'a>,
@@ -173,6 +176,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly_mode: false,
             last_partial: None,
             forced: None,
+            lambda: None,
+            speculative: false,
             labeled_loop: false,
             suppress: cx.class_suppress,
             scope: {
@@ -622,6 +627,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn return_stmt(&mut self, r: &ast::ReturnStmt, node: &SyntaxNode) -> StmtKind {
+        if self.lambda.is_some() {
+            return self.lambda_return_stmt(r, node);
+        }
         let ret = self.ret.clone();
         let at = self.span_at(start(node), node);
         match (r.expr(), ret) {
@@ -1223,6 +1231,30 @@ pub fn attribute<'a>(
         diagnostics.push(d);
     }
     diagnostics.extend(cx.check_implementations());
+    if let Some(mt) = mt
+        && let Some(mods) = crate::enter::decl_modifiers(&decl)
+        && let Some(anno) = mods.annotations().find(|a| {
+            a.name().is_some_and(|n| {
+                let t = n.text();
+                t == "FunctionalInterface" || t == "java.lang.FunctionalInterface"
+            })
+        })
+        && info.is_interface()
+        && !info.flags.contains(Flags::ANNOTATION)
+        && let Err(e) = mt.find_descriptor_symbol(cx.class)
+    {
+        let attr = Attr::new(&cx, false);
+        let shown = cx.types.simple_name(cx.class);
+        let detail = attr.not_functional(&Type::class(cx.class), &e);
+        let pos = start(anno.syntax());
+        let mut d = Diagnostic::error(messages::BAD_FUNCTIONAL_INTF_ANNO).at(node_span(
+            cx.file,
+            pos,
+            anno.syntax(),
+        ));
+        d.args = vec![crate::lambda::indent(&detail, 2), shown];
+        diagnostics.push(d);
+    }
     {
         let mut attr = Attr::new(&cx, false);
         attr.validate_type_params(sources.decl_type_params(index));
@@ -1324,6 +1356,7 @@ pub fn attribute<'a>(
                                 .and_then(|d| d.name())
                                 .map(|t| t.text_range().start())
                                 .unwrap_or_else(|| start(f.syntax())),
+                            locals: attr.locals,
                         });
                     }
                     fields.push(FieldUnit {

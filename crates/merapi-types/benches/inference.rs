@@ -44,7 +44,13 @@ impl Bench<'_> {
         out
     }
 
-    fn call(&self, site: &Type, name: &str, args: &[ArgType], target: Target) -> Instantiation {
+    fn call<'d>(
+        &self,
+        site: &Type,
+        name: &str,
+        args: &[ArgType<'d>],
+        target: Target,
+    ) -> Instantiation<'d> {
         let class = site.class_id().unwrap();
         let cands = self.candidates(class, name);
         let res = self.types.resolve_method(site, &cands, args, None);
@@ -56,7 +62,7 @@ impl Bench<'_> {
             .unwrap_or_else(|e| panic!("{name}: {}", e.message(self.types)))
     }
 
-    fn poly(&self, site: &Type, name: &str, args: &[ArgType]) -> ArgType {
+    fn poly<'d>(&self, site: &Type, name: &str, args: &[ArgType<'d>]) -> ArgType<'d> {
         match self.call(site, name, args, Target::AnyPoly) {
             Instantiation::Partial(p) => ArgType::Call(p),
             Instantiation::Done(i) => ArgType::Standalone(i.method_type.ret),

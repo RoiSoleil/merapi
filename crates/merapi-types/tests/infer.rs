@@ -767,7 +767,7 @@ fn site_type(e: &Env, site: &Site) -> Type {
     }
 }
 
-fn arg_types(e: &Env, args: &[A]) -> Vec<ArgType> {
+fn arg_types(e: &Env, args: &[A]) -> Vec<ArgType<'static>> {
     args.iter()
         .map(|a| match a {
             A::T(t) => ArgType::Standalone(e.ty(t)),
@@ -960,6 +960,7 @@ fn raw_error(e: &Env, err: &MethodCheckError) -> String {
         ),
         D::Inference(ie) => infer(ie),
         D::Other(s) => s.clone(),
+        D::Functional { message, .. } => message.clone(),
     };
     match err {
         MethodCheckError::ArityMismatch { infer_vars: None } => format!("({})", err.key()),

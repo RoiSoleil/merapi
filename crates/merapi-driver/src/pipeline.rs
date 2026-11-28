@@ -159,6 +159,7 @@ struct Reporter<'e, 'o, 'w> {
     lint: u8,
     deprecation: Aggregator,
     unchecked: Aggregator,
+    compressed: bool,
 }
 
 impl Reporter<'_, '_, '_> {
@@ -204,6 +205,9 @@ impl Reporter<'_, '_, '_> {
             {
                 continue;
             }
+            if d.key.code == merapi_check::messages::COMPRESSED_PROB.code {
+                self.compressed = true;
+            }
             let text = self.emitter.emit(d, self.sources);
             let _ = write!(self.out.stderr, "{text}");
         }
@@ -246,6 +250,14 @@ impl Reporter<'_, '_, '_> {
 
     fn finish(&mut self) -> ExitCode {
         self.notes();
+        if std::mem::take(&mut self.compressed) {
+            let d = Diagnostic::new(
+                merapi_diag::Severity::Note,
+                merapi_check::messages::COMPRESSED_DIAGS,
+            );
+            let text = self.emitter.emit(&d, self.sources);
+            let _ = write!(self.out.stderr, "{text}");
+        }
         let _ = write!(self.out.stderr, "{}", self.emitter.summary());
         if self.emitter.error_count() > 0 {
             ExitCode::Error
@@ -271,6 +283,7 @@ pub fn compile(
         lint: lint_options(options),
         deprecation: Aggregator::default(),
         unchecked: Aggregator::default(),
+        compressed: false,
     };
     let java_home = find_java_home();
     if let (Some(value), Some(home)) = (options.release.as_deref(), java_home.as_deref())
@@ -386,6 +399,7 @@ pub fn compile(
         if reporter.emitter.error_count() == 0 {
             let mut unit = a.unit;
             merapi_check::translate_class(&types, &mut unit);
+            merapi_check::lambda_to_method::lambda_to_method(&types, &mut unit, major_version);
             todo.push(unit);
         }
     }

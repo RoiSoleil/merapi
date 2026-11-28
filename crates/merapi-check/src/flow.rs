@@ -146,7 +146,29 @@ impl Alive {
         self.stats(&b.stmts);
     }
 
+    fn lambdas(&mut self, s: &Stmt) {
+        let mut found = Vec::new();
+        s.for_each_part(
+            &mut |e| crate::walk::lambdas_in_expr(e, &mut found),
+            &mut |_| {},
+        );
+        for l in found {
+            self.lambda(l);
+        }
+    }
+
+    fn lambda(&mut self, l: &Lambda) {
+        let saved_alive = std::mem::replace(&mut self.alive, Liveness::Alive);
+        let saved_pending = std::mem::take(&mut self.pending);
+        for s in &l.body.stmts {
+            self.scan_stat(s);
+        }
+        self.alive = saved_alive;
+        self.pending = saved_pending;
+    }
+
     fn stmt(&mut self, s: &Stmt) {
+        self.lambdas(s);
         match &s.kind {
             StmtKind::Expr(_)
             | StmtKind::Local { .. }
@@ -282,6 +304,18 @@ impl Alive {
             StmtKind::Throw(_) => self.alive = Liveness::Dead,
         }
     }
+}
+
+pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
+    let mut flow = Alive {
+        file,
+        diagnostics: Vec::new(),
+        alive: Liveness::Alive,
+        pending: Vec::new(),
+        facts: FlowFacts::default(),
+    };
+    flow.stats(&block.stmts);
+    flow.alive != Liveness::Dead
 }
 
 pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts) {

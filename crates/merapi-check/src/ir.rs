@@ -257,7 +257,86 @@ pub enum ExprKind {
         prefix: bool,
         operand: PrimitiveType,
     },
+    Lambda(Box<Lambda>),
+    MethodRef(Box<MethodRef>),
+    Indy(Box<Indy>),
+    NullCheck(Box<Expr>),
     Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct Functional {
+    pub target: Type,
+    pub iface: ClassId,
+    pub sam_name: Symbol,
+    pub sam_desc: Symbol,
+    pub inst_desc: Symbol,
+    pub desc_params: Vec<Type>,
+    pub desc_ret: Type,
+    pub desc_thrown: Vec<Type>,
+    pub serializable: bool,
+    pub markers: Vec<ClassId>,
+    pub bridges: Vec<Symbol>,
+    pub has_bridges: bool,
+    pub alt: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Lambda {
+    pub func: Functional,
+    pub params: Vec<LocalId>,
+    pub body: Block,
+    pub expression: bool,
+    pub can_complete_normally: bool,
+    pub from_method_ref: bool,
+    pub locals: (u32, u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RefKind {
+    Static,
+    Bound,
+    Unbound,
+    TopLevel,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HandleKind {
+    InvokeStatic,
+    InvokeVirtual,
+    InvokeInterface,
+    InvokeSpecial,
+    NewInvokeSpecial,
+}
+
+impl HandleKind {
+    pub fn code(self) -> u8 {
+        match self {
+            HandleKind::InvokeVirtual => 5,
+            HandleKind::InvokeStatic => 6,
+            HandleKind::InvokeSpecial => 7,
+            HandleKind::NewInvokeSpecial => 8,
+            HandleKind::InvokeInterface => 9,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MethodRef {
+    pub func: Functional,
+    pub kind: RefKind,
+    pub receiver: Option<Box<Expr>>,
+    pub method: MemberRef,
+    pub handle: HandleKind,
+}
+
+#[derive(Clone, Debug)]
+pub struct Indy {
+    pub func: Functional,
+    pub handle: HandleKind,
+    pub implementation: MemberRef,
+    pub args: Vec<Expr>,
+    pub descriptor: Symbol,
 }
 
 impl Expr {
@@ -457,6 +536,7 @@ pub enum Initializer {
         field: MemberRef,
         value: Expr,
         pos: TextSize,
+        locals: Vec<LocalVar>,
     },
     Block {
         is_static: bool,

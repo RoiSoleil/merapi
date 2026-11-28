@@ -45,7 +45,7 @@ fn binary_op(kind: SyntaxKind) -> Option<BinaryOp> {
     })
 }
 
-impl Attr<'_, '_> {
+impl<'a, 'c> Attr<'a, 'c> {
     pub fn value(&mut self, e: &ast::Expr) -> Expr {
         let v = self.expr(e);
         if matches!(v.ty, Type::Void) {
@@ -139,13 +139,13 @@ impl Attr<'_, '_> {
                 self.unsupported(node, "super as a value");
                 Expr::error(pos)
             }
-            ast::Expr::LambdaExpr(_) => {
-                self.unsupported(node, "lambda expressions");
-                Expr::error(pos)
+            ast::Expr::LambdaExpr(l) => {
+                let target = self.expected.take();
+                self.lambda_expr(l, target)
             }
-            ast::Expr::MethodRef(_) => {
-                self.unsupported(node, "method references");
-                Expr::error(pos)
+            ast::Expr::MethodRef(m) => {
+                let target = self.expected.take();
+                self.method_ref_expr(m, target)
             }
             ast::Expr::ClassLiteral(c) => self.class_literal(c, node),
             ast::Expr::SwitchExpr(_) => {
@@ -729,7 +729,7 @@ impl Attr<'_, '_> {
         &mut self,
         site: ClassId,
         site_ty: &Type,
-        mut cargs: crate::infer::CallArgs,
+        mut cargs: crate::infer::CallArgs<'c>,
         ctx: crate::infer::CallContext,
         diamond: bool,
         pos: TextSize,
@@ -779,14 +779,14 @@ impl Attr<'_, '_> {
             }
             match self.select(&cands, &cargs.exprs) {
                 Selection::Found(i, phase) => Some((cands[i].clone(), phase)),
-                Selection::Ambiguous(_, _) if cargs.exprs.iter().any(Expr::is_error) => None,
+                Selection::Ambiguous(_, _) if cargs.has_error() => None,
                 Selection::Ambiguous(a, b) => {
                     let (a, b) = (cands[a].clone(), cands[b].clone());
                     self.report_ambiguous(&a, &b, &name, at);
                     None
                 }
                 Selection::None => {
-                    if !cargs.exprs.iter().any(Expr::is_error) {
+                    if !cargs.has_error() {
                         self.report_inapplicable(&cands, &cargs.exprs, &name, site, at, true);
                     }
                     None
@@ -1025,8 +1025,49 @@ impl Attr<'_, '_> {
         let (Some(ty), Some(inner)) = (c.ty(), c.expr()) else {
             return Expr::error(pos);
         };
-        let target = self.resolve_type_node(&ty);
-        self.validate_type(&ty, &target, false);
+        let (target, components) = match &ty {
+            ast::Type::IntersectionType(it) => {
+                let mut comps = Vec::new();
+                for t in it.types() {
+                    let c = self.resolve_type_node(&t);
+                    self.validate_type(&t, &c, false);
+                    comps.push(c);
+                }
+                if comps.iter().any(|c| matches!(c, Type::Error)) {
+                    (Type::Error, Vec::new())
+                } else {
+                    let t = match self.types().mt {
+                        Some(mt) => mt.make_intersection(comps.clone()),
+                        None => Type::intersection(comps.clone(), false),
+                    };
+                    (t, comps)
+                }
+            }
+            _ => {
+                let t = self.resolve_type_node(&ty);
+                self.validate_type(&ty, &t, false);
+                (t, Vec::new())
+            }
+        };
+        if crate::lambda::is_functional_expr(&inner) {
+            if matches!(target, Type::Error) {
+                return Expr::error(pos);
+            }
+            self.expected = Some(target.clone());
+            let mut v = self.expr(&inner);
+            self.expected = None;
+            if v.is_error() {
+                return v;
+            }
+            for c in components.iter().skip(1) {
+                let erased = self.types().erasure(c);
+                v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
+            }
+            if components.is_empty() {
+                return v;
+            }
+            return Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);
+        }
         let v = self.value(&inner);
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::error(pos);
@@ -1059,6 +1100,17 @@ impl Attr<'_, '_> {
             self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
         }
         match (&v.ty, &target) {
+            (s, t) if s.is_reference() && t.is_reference() && components.len() > 1 => {
+                let source = s.clone();
+                let mut v = v;
+                for c in components.iter().skip(1) {
+                    let erased = self.types().erasure(c);
+                    if !self.types().is_subtype(&source, &erased) {
+                        v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
+                    }
+                }
+                Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos)
+            }
             (s, t) if s.is_reference() && t.is_reference() => {
                 if self.types().is_subtype(s, t) {
                     let mut v = v;
@@ -1559,25 +1611,35 @@ impl Attr<'_, '_> {
     }
 
     pub fn expr_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
-        let mut inner = e.clone();
-        while let ast::Expr::ParenExpr(p) = &inner {
-            match p.expr() {
-                Some(x) => inner = x,
-                None => break,
-            }
-        }
+        let inner = crate::lambda::strip_parens(e);
         if let ast::Expr::ConditionalExpr(c) = &inner
             && target.is_reference()
             && let Some(v) = self.conditional_to(c, target)
         {
             return v;
         }
-        if crate::infer::is_poly_call(&inner) {
+        let functional = crate::lambda::is_functional_expr(&inner);
+        let v = self.expr_targeted(e, target);
+        if functional {
+            return v;
+        }
+        self.assign_convert(v, target, e.syntax())
+    }
+
+    pub fn expr_targeted(&mut self, e: &ast::Expr, target: &Type) -> Expr {
+        let inner = crate::lambda::strip_parens(e);
+        if let ast::Expr::ConditionalExpr(c) = &inner
+            && target.is_reference()
+            && let Some(v) = self.conditional_to(c, target)
+        {
+            return v;
+        }
+        if crate::infer::is_poly_call(&inner) || crate::lambda::is_functional_expr(&inner) {
             self.expected = Some(target.clone());
         }
         let v = self.expr(e);
         self.expected = None;
-        self.assign_convert(v, target, e.syntax())
+        v
     }
 
     fn conditional_to(&mut self, c: &ast::ConditionalExpr, target: &Type) -> Option<Expr> {
@@ -1590,12 +1652,13 @@ impl Attr<'_, '_> {
             let v = self.value(&ce);
             self.boolean_value(v, &ce)
         };
-        let then = if crate::infer::is_poly_call(&te) {
+        let then = if crate::infer::is_poly_call(&te) || crate::lambda::is_functional_expr(&te) {
             self.expr_to(&te, target)
         } else {
             self.value(&te)
         };
-        let otherwise = if crate::infer::is_poly_call(&ee) {
+        let otherwise = if crate::infer::is_poly_call(&ee) || crate::lambda::is_functional_expr(&ee)
+        {
             self.expr_to(&ee, target)
         } else {
             self.value(&ee)

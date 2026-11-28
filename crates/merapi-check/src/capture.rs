@@ -13,6 +13,7 @@ struct Capture<'u, 't> {
     file: FileId,
     table: &'u [LocalVar],
     diagnostics: Vec<Diagnostic>,
+    reported: Vec<merapi_span::TextSize>,
 }
 
 impl Capture<'_, '_> {
@@ -57,7 +58,58 @@ impl Capture<'_, '_> {
         }
     }
 
+    fn lambdas(&mut self, s: &Stmt) {
+        let mut found = Vec::new();
+        s.for_each_part(
+            &mut |e| crate::walk::lambdas_in_expr(e, &mut found),
+            &mut |_| {},
+        );
+        for l in found {
+            self.lambda(l);
+        }
+    }
+
+    fn lambda(&mut self, l: &Lambda) {
+        for s in &l.body.stmts {
+            self.lambda_stmt(s, l.locals);
+        }
+    }
+
+    fn lambda_stmt(&mut self, s: &Stmt, range: (u32, u32)) {
+        for part in s.parts() {
+            match part {
+                crate::walk::Part::Expr(e) => self.lambda_expr(e, range),
+                crate::walk::Part::Stmt(st) => self.lambda_stmt(st, range),
+            }
+        }
+    }
+
+    fn lambda_expr(&mut self, e: &Expr, range: (u32, u32)) {
+        match &e.kind {
+            ExprKind::Local(id) => {
+                let outside = id.0 < range.0 || id.0 >= range.1;
+                if outside
+                    && e.constant.is_none()
+                    && !self.facts.is_effectively_final(self.table, *id)
+                    && !self.reported.contains(&e.pos)
+                {
+                    self.reported.push(e.pos);
+                    let name = self.table[id.index()].name;
+                    self.diagnostics.push(
+                        Diagnostic::error(messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR)
+                            .arg(name.to_string())
+                            .arg("a lambda expression".to_string())
+                            .at(Span::new(self.file, TextRange::empty(e.pos))),
+                    );
+                }
+            }
+            ExprKind::Lambda(inner) => self.lambda(inner),
+            _ => e.for_each_child(&mut |c| self.lambda_expr(c, range)),
+        }
+    }
+
     fn stmt(&mut self, s: &Stmt) {
+        self.lambdas(s);
         match &s.kind {
             StmtKind::Block(b) => self.stmts(&b.stmts),
             StmtKind::If {
@@ -109,11 +161,22 @@ pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Di
         file: unit.file,
         table: &[],
         diagnostics: Vec::new(),
+        reported: Vec::new(),
     };
     for init in &unit.initializers {
-        if let Initializer::Block { locals, body, .. } = init {
-            c.table = locals;
-            c.stmts(&body.stmts);
+        match init {
+            Initializer::Block { locals, body, .. } => {
+                c.table = locals;
+                c.stmts(&body.stmts);
+            }
+            Initializer::Field { locals, value, .. } => {
+                c.table = locals;
+                let mut found = Vec::new();
+                crate::walk::lambdas_in_expr(value, &mut found);
+                for l in found {
+                    c.lambda(l);
+                }
+            }
         }
     }
     for m in &unit.methods {

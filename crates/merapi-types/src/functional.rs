@@ -2,6 +2,7 @@ use merapi_model::{ClassId, Flags, MethodId, Type, Wildcard};
 use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
 
+use crate::infer::{BoundKind, InferenceContext, VarKind};
 use crate::methods::MethodType;
 use crate::types::{Types, contains_any};
 use crate::warn::Warner;
@@ -25,7 +26,153 @@ pub(crate) struct DescriptorCache {
     map: RwLock<FxHashMap<ClassId, Result<Descriptor, FunctionalError>>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FunctionalInstError {
+    WrongNumberArgs,
+    NoSuitableInstance,
+}
+
 impl Types<'_> {
+    pub fn instantiate_functional_interface(
+        &self,
+        target: &Type,
+        params: &[Type],
+    ) -> Result<Type, FunctionalInstError> {
+        if &self.capture(target) == target {
+            return Ok(target.clone());
+        }
+        let Type::Class(ct) = target else {
+            return Ok(target.clone());
+        };
+        let class = ct.class;
+        let tvars = self.own_type_params(class).to_vec();
+        let formal = self.declared_type(class);
+        let ic = InferenceContext::new(self);
+        let ivars: Vec<_> = tvars.iter().map(|_| ic.fresh_var(self)).collect();
+        let from: Vec<Type> = tvars.iter().map(|&v| Type::TypeVar(v)).collect();
+        let to: Vec<Type> = ivars.iter().map(|&v| Type::Infer(v)).collect();
+        for (i, &tv) in tvars.iter().enumerate() {
+            let bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
+            ic.add_var(
+                self,
+                ivars[i],
+                Type::TypeVar(tv),
+                bounds,
+                None,
+                VarKind::Normal,
+                false,
+            );
+        }
+        let desc = self
+            .find_descriptor_type(&formal)
+            .map_err(|_| FunctionalInstError::NoSuitableInstance)?;
+        if desc.params.len() != params.len() {
+            return Err(FunctionalInstError::WrongNumberArgs);
+        }
+        let ics = [&ic];
+        for (p, actual) in desc.params.iter().zip(params) {
+            let p = self.subst(p, &from, &to);
+            if !self.is_same_type_in(&p, actual, &ics) {
+                return Err(FunctionalInstError::NoSuitableInstance);
+            }
+        }
+        let mut args = Vec::with_capacity(ivars.len());
+        for (i, &v) in ivars.iter().enumerate() {
+            let inst = ic
+                .bounds_of(v, BoundKind::Eq)
+                .into_iter()
+                .find(|b| !contains_any(b, &from))
+                .unwrap_or_else(|| ct.args.get(i).cloned().unwrap_or(Type::Error));
+            args.push(inst);
+        }
+        let owntype = Type::parameterized(class, args, ct.outer.clone());
+        if !self.is_well_formed_class(&owntype) {
+            return Err(FunctionalInstError::NoSuitableInstance);
+        }
+        Ok(owntype)
+    }
+
+    fn is_well_formed_class(&self, t: &Type) -> bool {
+        let Type::Class(ct) = t else {
+            return true;
+        };
+        let tvars = self.own_type_params(ct.class);
+        if tvars.len() != ct.args.len() {
+            return true;
+        }
+        let from: Vec<Type> = tvars.iter().map(|&v| Type::TypeVar(v)).collect();
+        for (i, a) in ct.args.iter().enumerate() {
+            if matches!(a, Type::Wildcard(_)) {
+                continue;
+            }
+            for b in self.type_var_bounds(tvars[i]) {
+                let b = self.subst(&b, &from, &ct.args);
+                let mut w = Warner::new();
+                if !self.is_subtype_unchecked(a, &b, &mut w) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    pub fn functional_bridges(&self, target: &Type, desc: &MethodType) -> Vec<MethodId> {
+        let components: Vec<Type> = match target {
+            Type::Intersection(i) => i.explicit_components().to_vec(),
+            other => vec![other.clone()],
+        };
+        let Some(sam) = components
+            .iter()
+            .filter_map(|c| c.class_id())
+            .find_map(|c| self.find_descriptor_symbol(c).ok())
+        else {
+            return Vec::new();
+        };
+        let Some(name) = self.model.method(sam).map(|i| i.name) else {
+            return Vec::new();
+        };
+        let mut seen: Vec<MethodId> = Vec::new();
+        let mut out: Vec<MethodId> = Vec::new();
+        for c in components.iter().filter_map(|c| c.class_id()) {
+            for m in self.closure_methods(c) {
+                let Some(info) = self.model.method(m) else {
+                    continue;
+                };
+                if info.name != name
+                    || info.flags.contains(Flags::SYNTHETIC)
+                    || info.is_constructor()
+                    || info.is_static_init()
+                    || seen.contains(&m)
+                {
+                    continue;
+                }
+                seen.push(m);
+                let site = components
+                    .iter()
+                    .find(|t| t.class_id().is_some_and(|tc| self.is_subclass(tc, m.class)))
+                    .cloned()
+                    .unwrap_or_else(|| self.declared_type(m.class));
+                let mt = self.method_type(&site, m);
+                if info.flags.contains(Flags::STATIC) || !self.is_sub_signature(desc, &mt) {
+                    continue;
+                }
+                let erased = self.erase_method_type(&self.declared_method_type(m).unwrap_or(mt));
+                let dup = out.iter().any(|&o| {
+                    let oe = self.erase_method_type(
+                        &self
+                            .declared_method_type(o)
+                            .unwrap_or_else(|| self.method_type(&site, o)),
+                    );
+                    self.is_same_method_type(&oe, &erased)
+                });
+                if !dup {
+                    out.push(m);
+                }
+            }
+        }
+        out
+    }
+
     pub fn find_descriptor_symbol(&self, class: ClassId) -> Result<MethodId, FunctionalError> {
         self.descriptor(class).map(|d| d.method)
     }
