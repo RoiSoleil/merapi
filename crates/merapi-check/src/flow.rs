@@ -588,6 +588,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
 }
 
 pub fn flow_nest(units: &[ClassUnit], types: &Types<'_>) -> Vec<Diagnostic> {
+    crate::types::clear_captures();
     let mut diagnostics = Vec::new();
     let mut facts = Vec::with_capacity(units.len());
     for unit in units {

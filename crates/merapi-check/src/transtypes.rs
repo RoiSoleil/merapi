@@ -533,6 +533,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
 }
 
 pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) {
+    crate::types::clear_captures();
     for m in unit.methods.iter_mut() {
         let Some(body) = &mut m.body else {
             continue;

@@ -509,6 +509,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
 }
 
 pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: u16) {
+    crate::types::clear_captures();
     if !unit_has_functional(unit) {
         return;
     }

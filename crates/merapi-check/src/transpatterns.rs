@@ -1390,6 +1390,7 @@ fn needs_pass(unit: &ClassUnit) -> bool {
 }
 
 pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16) {
+    crate::types::clear_captures();
     if !needs_pass(unit) {
         return;
     }

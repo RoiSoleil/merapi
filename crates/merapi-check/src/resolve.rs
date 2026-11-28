@@ -27,6 +27,25 @@ pub(crate) type CandidateCache = rustc_hash::FxHashMap<
     (Vec<Cand>, Option<Flags>),
 >;
 
+fn mentions_inference_state(t: &Type) -> bool {
+    match t {
+        Type::Infer(_) | Type::Captured(_) => true,
+        Type::Class(c) => {
+            c.args.iter().any(mentions_inference_state)
+                || c.outer.as_ref().is_some_and(mentions_inference_state)
+        }
+        Type::Array(e) => mentions_inference_state(e),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Unbounded => false,
+            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                mentions_inference_state(b)
+            }
+        },
+        Type::Intersection(i) => i.components.iter().any(mentions_inference_state),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Cand {
     pub owner: ClassId,
@@ -665,6 +684,9 @@ impl Attr<'_, '_> {
         name: &str,
         targs: Option<&[Type]>,
     ) -> (Vec<Cand>, Option<Flags>) {
+        if mentions_inference_state(site_ty) {
+            return self.method_candidates_uncached(site_ty, site, name, targs);
+        }
         let key = (
             site_ty.clone(),
             site,

@@ -494,12 +494,21 @@ pub fn compile(
             reporter.emit(&a.validate_diagnostics);
         }
         let stop = |state, errors: usize| options.should_stop.should_stop(state, errors > 0);
+        let mut clean = reporter.error_count() == 0;
+        let wanted: Vec<bool> = attributed
+            .iter()
+            .map(|(_, a)| {
+                clean &= !a
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.severity == merapi_diag::Severity::Error);
+                !stop(CompileState::Flow, 1) || (clean && !stop(CompileState::Flow, 0))
+            })
+            .collect();
         let flows: Vec<Option<Vec<Diagnostic>>> = attributed
             .par_iter()
-            .map(|(_, a)| {
-                (!stop(CompileState::Flow, 0) || !stop(CompileState::Flow, 1))
-                    .then(|| merapi_check::flow_nest(&a.units, &types))
-            })
+            .zip(&wanted)
+            .map(|((_, a), &wanted)| wanted.then(|| merapi_check::flow_nest(&a.units, &types)))
             .collect();
         for ((i, a), flow) in attributed.into_iter().zip(flows) {
             reporter.emit(&a.diagnostics);
@@ -664,7 +673,7 @@ pub fn compile(
             }
         }
         let code = reporter.finish();
-        if SKIP_TEARDOWN.load(std::sync::atomic::Ordering::Relaxed) {
+        if SkipTeardown::get() {
             std::mem::forget(todo);
             std::mem::forget(mtypes);
             std::mem::forget(entered);
@@ -676,8 +685,28 @@ pub fn compile(
     }
 }
 
-pub(crate) static SKIP_TEARDOWN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    pub(crate) static SKIP_TEARDOWN_CELL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) struct SkipTeardown;
+
+impl SkipTeardown {
+    pub(crate) fn enable() -> SkipTeardown {
+        SKIP_TEARDOWN_CELL.with(|c| c.set(true));
+        SkipTeardown
+    }
+
+    fn get() -> bool {
+        SKIP_TEARDOWN_CELL.with(std::cell::Cell::get)
+    }
+}
+
+impl Drop for SkipTeardown {
+    fn drop(&mut self) {
+        SKIP_TEARDOWN_CELL.with(|c| c.set(false));
+    }
+}
 
 fn skipped_implicit(
     model: &Model,
