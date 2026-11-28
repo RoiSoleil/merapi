@@ -18,6 +18,10 @@ use crate::types::{TypeContext, TypeVarInfo};
 
 pub trait SourceCompleter: Send + Sync {
     fn complete(&self, model: &Model, class: ClassId) -> Result<ClassInfo>;
+
+    fn simple_name(&self) -> Option<Symbol> {
+        None
+    }
 }
 
 #[derive(Clone)]

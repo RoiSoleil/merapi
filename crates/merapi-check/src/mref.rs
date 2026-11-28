@@ -1563,8 +1563,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         };
         let thrown = match &inst {
             Some(Instantiation::Done(i)) => i.method_type.throws.to_vec(),
-            Some(Instantiation::Partial(p)) => p.thrown_types(cx.types),
-            None => Vec::new(),
+            _ => Vec::new(),
         };
         if void {
             self.ex_constraints(cx, &thrown, &desc);
@@ -1576,6 +1575,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
                 if lookup.kind == Kind::Ctor && !lookup.diamond {
                     lookup.site.clone()
                 } else {
+                    let thrown = p.thrown_types(cx.types);
                     cx.check_nested(&ArgType::Call(p), &desc.ret).map_err(|d| {
                         MethodCheckDetail::functional_with(
                             self.pos(),

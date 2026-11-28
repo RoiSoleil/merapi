@@ -299,15 +299,14 @@ impl<'a> Types<'a> {
     }
 
     pub fn simple_name(&self, class: ClassId) -> String {
+        if let merapi_model::ClassSource::Source(c) = self.model.source(class)
+            && let Some(name) = c.simple_name()
+        {
+            return name.to_string();
+        }
         let name = self.model.class_name(class).as_str();
         let simple = name.rsplit('/').next().unwrap_or(name);
-        let last = simple.rsplit('$').next().unwrap_or(simple);
-        let local = last.trim_start_matches(|c: char| c.is_ascii_digit());
-        if local.is_empty() || local.len() == last.len() {
-            last.to_string()
-        } else {
-            local.to_string()
-        }
+        simple.rsplit('$').next().unwrap_or(simple).to_string()
     }
 
     pub fn display(&self, ty: &Type) -> String {

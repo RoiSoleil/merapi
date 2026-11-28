@@ -158,6 +158,7 @@ errors/missing-return
 errors/missing-symbol
 errors/modifiers
 errors/multi-class-order
+errors/names-and-throws
 errors/nested-attr
 errors/nested-capture-lambda
 errors/nested-flow

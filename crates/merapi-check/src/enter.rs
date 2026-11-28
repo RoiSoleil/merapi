@@ -189,6 +189,11 @@ impl SourceCompleter for Completer {
     fn complete(&self, model: &Model, class: ClassId) -> Result<ClassInfo> {
         self.sources.complete_class(model, self.index, class)
     }
+
+    fn simple_name(&self) -> Option<Symbol> {
+        let class = self.sources.classes.get()?.get(self.index)?;
+        (!class.simple_name.as_str().is_empty()).then_some(class.simple_name)
+    }
 }
 
 pub fn span(file: FileId, start: TextSize, end: TextSize) -> Span {

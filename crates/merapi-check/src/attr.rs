@@ -1610,6 +1610,12 @@ pub fn attribute_with<'a>(
                     let (unit, d) = crate::body::method(&cx, mi, member);
                     diagnostics.extend(d);
                     methods.push(unit);
+                } else {
+                    diagnostics.extend(sources.throws_diagnostics_in(
+                        model,
+                        header,
+                        Some(member.syntax().text_range()),
+                    ));
                 }
             }
             ast::Member::Initializer(init) => {

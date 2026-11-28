@@ -422,7 +422,7 @@ impl ClassCx<'_> {
             out.push(
                 Diagnostic::error(messages::METHOD_DOES_NOT_OVERRIDE_SUPERCLASS)
                     .arg(self.method_desc(&m))
-                    .arg(self.types.simple_name(self.class))
+                    .arg(self.types.class_display(self.class))
                     .at(node_span(self.file, at, member.syntax())),
             );
         } else if self.override_annotation(member).is_none()
@@ -445,7 +445,7 @@ impl ClassCx<'_> {
             out.push(
                 Diagnostic::error(messages::STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE)
                     .arg(self.method_desc(&m))
-                    .arg(self.types.simple_name(self.class))
+                    .arg(self.types.class_display(self.class))
                     .at(node_span(self.file, at, member.syntax())),
             );
         }

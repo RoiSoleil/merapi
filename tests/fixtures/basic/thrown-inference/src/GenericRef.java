@@ -5,6 +5,10 @@ public class GenericRef {
     static <R, E extends Throwable> R call(FailableSupplier<R, E> s) throws E { return s.get(); }
     static <T> T read() throws IOException { throw new IOException("r"); }
     static <T> T none() { return null; }
+    static class GCtor {
+        final String tag;
+        <X extends Exception> GCtor() throws X { tag = "ctor"; }
+    }
 
     static void run() {
         try {
@@ -15,5 +19,7 @@ public class GenericRef {
         }
         String n = call(GenericRef::none);
         System.out.println(n);
+        GCtor g = call(GCtor::new);
+        System.out.println(g.tag);
     }
 }
