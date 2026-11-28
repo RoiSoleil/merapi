@@ -59,7 +59,60 @@ public class Main {
         return out;
     }
 
+    enum Kind { START, END, OTHER }
+
+    static String process(Kind k, String name, String state) {
+        StringBuilder log = new StringBuilder();
+        switch (k) {
+            case START:
+                log.append("start ");
+                if (state != null) {
+                    if (name.equals("script"))
+                        log.append("script");
+                    else
+                        log.append(state);
+                }
+                break;
+            case END:
+                log.append("end ");
+                if (name.equals("br"))
+                    return log.append("br").toString();
+                break;
+            default:
+                log.append("other");
+        }
+        return log.toString();
+    }
+
+    static boolean same(java.util.Map<?, ?> map, java.util.Iterator<?> it) {
+        try {
+            while (it.hasNext()) {
+                Object key = it.next();
+                Object value = map.get(key);
+                if (value == null) {
+                    if (map.get(key) != null || !map.containsKey(key)) {
+                        return false;
+                    }
+                } else if (!value.equals(key)) {
+                    return false;
+                }
+            }
+        } catch (final ClassCastException | NullPointerException ignored) {
+            return false;
+        }
+        return true;
+    }
+
     public static void main(String[] args) {
+        System.out.println(process(Kind.START, "svg", "data"));
+        System.out.println(process(Kind.START, "script", "data"));
+        System.out.println(process(Kind.START, "x", null));
+        System.out.println(process(Kind.END, "br", null));
+        System.out.println(process(Kind.END, "p", null));
+        System.out.println(process(Kind.OTHER, "p", null));
+        System.out.println(same(java.util.Map.of("a", "a"), List.of("a").iterator()));
+        System.out.println(same(java.util.Map.of("a", "b"), List.of("a").iterator()));
+        System.out.println(same(java.util.Map.of("a", "a"), List.of("z").iterator()));
         System.out.println(loop(true, true, "2"));
         System.out.println(loop(true, true, "x"));
         System.out.println(loop(true, false, "x"));

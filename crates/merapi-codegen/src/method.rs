@@ -722,7 +722,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         if op == Opcode::Goto {
             let fresh = std::mem::take(&mut self.fresh);
-            if !fresh.is_empty() {
+            if !fresh.is_empty() && (threaded_only || !self.fresh_dead) {
                 for f in &fresh {
                     self.code.retarget(*f, label);
                 }
@@ -807,7 +807,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return;
         };
         let mut count = count;
-        if self.pending_goto == Some(label) {
+        let elided = self.pending_goto == Some(label);
+        if elided {
             self.pending_goto = None;
             count -= 1;
         } else {
@@ -818,7 +819,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if count > 0 {
             if self.fresh.is_empty() || self.fresh_at != self.insns {
                 self.fresh.clear();
-                self.fresh_dead = !self.alive;
+                self.fresh_dead = !self.alive && !elided;
                 self.fresh_at = self.insns;
             }
             self.fresh.push(label);
