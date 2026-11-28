@@ -220,23 +220,27 @@ fn jlink(jdk: &Jdk, options: &[&str]) -> Option<PathBuf> {
             jdk.feature,
             std::hash::Hasher::finish(&hasher)
         ));
-    let done = out.join("merapi-complete");
-    if done.is_file() {
+    if out.join("merapi-complete").is_file() {
         return Some(out);
     }
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::create_dir_all(out.parent()?).ok()?;
+    let parent = out.parent()?;
+    std::fs::create_dir_all(parent).ok()?;
+    let staging = tempfile::tempdir_in(parent).ok()?;
+    let image = staging.path().join("image");
     let mut command = Command::new(jdk.tool("jlink"));
     command
         .args(["--add-modules", "java.base,java.sql"])
         .args(options)
         .arg("--output")
-        .arg(&out);
+        .arg(&image);
     if !command.output().is_ok_and(|o| o.status.success()) {
-        let _ = std::fs::remove_dir_all(&out);
         return None;
     }
-    std::fs::write(&done, b"").ok()?;
+    std::fs::write(image.join("merapi-complete"), b"").ok()?;
+    if std::fs::rename(&image, &out).is_err() && !out.join("merapi-complete").is_file() {
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::rename(&image, &out).ok()?;
+    }
     Some(out)
 }
 

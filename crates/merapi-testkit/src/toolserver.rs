@@ -63,6 +63,12 @@ impl Server {
     }
 
     fn run(&mut self, tool: &str, args: &[String]) -> std::io::Result<ToolOutput> {
+        if tool.contains('\n') || args.iter().any(|a| a.contains('\n')) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "tool server arguments cannot contain newlines",
+            ));
+        }
         let mut request = format!("{tool} {}\n", args.len());
         for arg in args {
             request.push_str(arg);
