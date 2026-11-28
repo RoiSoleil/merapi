@@ -1338,7 +1338,6 @@ pub fn attribute_with<'a>(
         diagnostics.extend(sources.supers(model, index).diagnostics.iter().cloned());
         diagnostics.extend(header.diagnostics.iter().cloned());
     }
-    diagnostics.extend(sources.throws_diagnostics(model, header));
     let decl = sources.decl(index);
     let is_enum = sources.is_enum(index);
     let decl_pos = sources.class_pos(index);

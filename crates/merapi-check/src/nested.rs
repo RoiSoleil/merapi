@@ -806,8 +806,20 @@ impl<'a> Attr<'a, '_> {
                 info.superclass = Some(inferred.clone());
                 info.ctor_params = param_types.to_vec();
                 info.ctor_throws = thrown.to_vec();
+                info.varargs = sup_info.methods.iter().any(|m| {
+                    m.name == method.name
+                        && m.descriptor == method.descriptor
+                        && m.flags.contains(Flags::VARARGS)
+                });
                 info.super_ctor = Some(method);
                 info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
+                if info.super_has_outer
+                    && qualifier.is_none()
+                    && let Some(o) = self.cx.sources.outer_class(model, sup)
+                    && self.implicit_this(o, Some(at), pos).is_none()
+                {
+                    return Expr::error(pos);
+                }
                 if let Some(q) = &qualifier {
                     info.super_outer = Some(self.types().erasure(&q.ty));
                 }

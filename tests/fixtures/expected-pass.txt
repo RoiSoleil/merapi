@@ -173,6 +173,7 @@ errors/private-access
 errors/private-not-inherited
 errors/public-class-name
 errors/qualified-super
+errors/record-accessor-override
 errors/record-errors
 errors/release-invalid
 errors/returns

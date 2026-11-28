@@ -299,15 +299,15 @@ impl<'a> Types<'a> {
     }
 
     pub fn simple_name(&self, class: ClassId) -> String {
-        if self.model.is_completed(class)
-            && let Ok(info) = self.model.complete(class)
-            && matches!(info.nesting, merapi_model::Nesting::Local { .. })
-        {
-            return info.simple_name.to_string();
-        }
         let name = self.model.class_name(class).as_str();
         let simple = name.rsplit('/').next().unwrap_or(name);
-        simple.rsplit('$').next().unwrap_or(simple).to_string()
+        let last = simple.rsplit('$').next().unwrap_or(simple);
+        let local = last.trim_start_matches(|c: char| c.is_ascii_digit());
+        if local.is_empty() || local.len() == last.len() {
+            last.to_string()
+        } else {
+            local.to_string()
+        }
     }
 
     pub fn display(&self, ty: &Type) -> String {

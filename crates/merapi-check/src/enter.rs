@@ -2751,11 +2751,21 @@ impl Sources {
     }
 
     pub fn throws_diagnostics(&self, model: &Model, header: &Header) -> Vec<Diagnostic> {
+        self.throws_diagnostics_in(model, header, None)
+    }
+
+    pub fn throws_diagnostics_in(
+        &self,
+        model: &Model,
+        header: &Header,
+        range: Option<merapi_span::TextRange>,
+    ) -> Vec<Diagnostic> {
         let types = Types::new(model, &self.syms);
         let throwable = self.syms.throwable_type();
         header
             .throws_pending
             .iter()
+            .filter(|(_, _, at)| range.is_none_or(|r| r.contains_range(at.range)))
             .filter(|(_, erased, _)| !types.is_subtype(erased, &throwable))
             .map(|(ty, _, at)| {
                 Diagnostic::error(messages::INCOMPATIBLE_TYPES)
@@ -2780,6 +2790,18 @@ impl Sources {
             out.extend(self.supers(model, index).diagnostics.iter().cloned());
             if let Some(header) = self.header(model, index) {
                 out.extend(header.diagnostics.iter().cloned());
+            }
+        }
+        for index in 0..self.classes().len() {
+            let class = &self.classes()[index];
+            if class.supported
+                || !matches!(class.kind, NestKind::Top | NestKind::Member)
+                || self.inside_local(index)
+            {
+                continue;
+            }
+            if let Some(header) = self.header(model, index) {
+                out.extend(self.throws_diagnostics(model, header));
             }
         }
         out

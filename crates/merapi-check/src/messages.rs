@@ -942,7 +942,7 @@ pub const ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = Me
     code: "M2511",
     merapi: "method does not override or implement a method from a supertype: {0}",
     javac: "method does not override or implement a method from a supertype\n  {0}",
-    ecj: "The method {0} of type {1} must override or implement a supertype method",
+    ecj: "The method {1} of type {2} must override or implement a supertype method",
 };
 
 pub const ANON_CLASS_IMPL_INTF_NO_ARGS: MessageKey = MessageKey {

@@ -112,7 +112,7 @@ impl<'u, 't> Exc<'u, 't> {
     }
 
     fn mark_thrown(&mut self, pos: TextSize, ty: &Type, kind: Kind) {
-        if self.is_unchecked(ty) {
+        if self.is_unchecked(ty) || !self.sub(ty, &Type::class(self.types.syms.throwable)) {
             return;
         }
         if !self.subset(ty, &self.caught) {

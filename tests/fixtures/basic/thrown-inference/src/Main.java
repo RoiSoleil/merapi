@@ -31,6 +31,7 @@ public class Main {
         System.out.println(r);
         noThrows();
         Rethrow.run();
+        GenericRef.run();
     }
     static void noThrows() {
         run(() -> System.out.println("rt"));

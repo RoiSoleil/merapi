@@ -379,6 +379,11 @@ impl ClassCx<'_> {
             return out;
         };
         if minfo.is_constructor() {
+            out.extend(self.sources.throws_diagnostics_in(
+                self.model,
+                self.header,
+                Some(member.syntax().text_range()),
+            ));
             return out;
         }
         let m = Meth {
@@ -386,17 +391,13 @@ impl ClassCx<'_> {
             info: minfo,
         };
         let pos = self.method_pos(index).unwrap_or_else(|| self.class_pos());
-        if self.info.flags.contains(Flags::RECORD)
+        let accessor = self.info.flags.contains(Flags::RECORD)
             && minfo.params.is_empty()
             && self
                 .info
                 .record_components
                 .iter()
-                .any(|rc| rc.name == minfo.name)
-        {
-            self.body_checks(minfo, member, pos, &mut out);
-            return out;
-        }
+                .any(|rc| rc.name == minfo.name);
         for site in self.sites_for_override() {
             let Ok(sinfo) = self.model.complete(site) else {
                 continue;
@@ -413,9 +414,9 @@ impl ClassCx<'_> {
                 }
             }
         }
-        self.body_checks(minfo, member, pos, &mut out);
         if let Some(at) = self.override_annotation(member)
             && !minfo.flags.contains(Flags::STATIC)
+            && !accessor
             && !self.is_overrider(&m)
         {
             out.push(
@@ -435,6 +436,7 @@ impl ClassCx<'_> {
                 Diagnostic::error(messages::ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS)
                     .arg("(due to <>, every non-private method declared in this anonymous class must override or implement a method from a supertype)")
                     .arg(self.method_desc(&m))
+                    .arg(self.types.type_class_display(self.class))
                     .at(Span::new(self.file, TextRange::empty(pos))),
             );
         } else if let Some(at) = self.override_annotation(member)
@@ -447,6 +449,12 @@ impl ClassCx<'_> {
                     .at(node_span(self.file, at, member.syntax())),
             );
         }
+        out.extend(self.sources.throws_diagnostics_in(
+            self.model,
+            self.header,
+            Some(member.syntax().text_range()),
+        ));
+        self.body_checks(minfo, member, pos, &mut out);
         out
     }
 
