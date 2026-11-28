@@ -195,30 +195,31 @@ impl Types<'_> {
         }
         let origin_type = self.declared_type(origin);
         let mt = self.method_type(&origin_type, m);
-        let candidates: Vec<MethodId> = members
-            .iter()
-            .copied()
-            .filter(|&s| {
-                let Some(si) = self.model.method(s) else {
-                    return false;
-                };
-                si.name == info.name
-                    && !si.flags.contains(Flags::SYNTHETIC)
-                    && self.override_equivalent(&self.method_type(&origin_type, s), &mt)
-            })
-            .collect();
-        let pruned: Vec<MethodId> = candidates
-            .iter()
-            .copied()
-            .filter(|&m1| {
-                !candidates.iter().any(|&m2| {
-                    m1 != m2 && m2.class != m1.class && self.is_subclass(m2.class, m1.class)
-                })
-            })
-            .collect();
-        !pruned
-            .iter()
-            .any(|&p| self.method_flags(p).contains(Flags::DEFAULT))
+        let mut candidates: Vec<MethodId> = Vec::new();
+        for &s in members {
+            let Some(si) = self.model.method(s) else {
+                continue;
+            };
+            let inherited = s.class == origin
+                || !(si.flags.contains(Flags::STATIC) || si.flags.contains(Flags::PRIVATE));
+            if si.name == info.name
+                && !si.flags.contains(Flags::SYNTHETIC)
+                && inherited
+                && self.override_equivalent(&self.method_type(&origin_type, s), &mt)
+                && !candidates.contains(&s)
+            {
+                candidates.insert(0, s);
+            }
+        }
+        let head = candidates.iter().copied().find(|&m1| {
+            !candidates
+                .iter()
+                .any(|&m2| m1 != m2 && m2.class != m1.class && self.is_subclass(m2.class, m1.class))
+        });
+        match head {
+            Some(h) => !self.method_flags(h).contains(Flags::DEFAULT),
+            None => false,
+        }
     }
 
     pub fn overrides_object_method(&self, origin: ClassId, m: MethodId) -> bool {

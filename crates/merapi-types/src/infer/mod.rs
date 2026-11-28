@@ -201,9 +201,27 @@ enum Action {
     PropagateBounds { t: Type, kind: BoundKind },
 }
 
+pub(crate) struct VarToken {
+    registry: Arc<IvarRegistry>,
+    var: InferVar,
+}
+
+impl Drop for VarToken {
+    fn drop(&mut self) {
+        self.registry.remove(self.var);
+    }
+}
+
+impl std::fmt::Debug for VarToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "VarToken({:?})", self.var)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct VarData {
     pub(crate) var: InferVar,
+    _token: Option<Arc<VarToken>>,
     pub(crate) origin: Type,
     pub(crate) kind: VarKind,
     bounds: [Vec<Type>; 3],
@@ -220,16 +238,8 @@ impl VarData {
 pub struct InferenceContext {
     registry: Arc<IvarRegistry>,
     vars: RefCell<Vec<VarData>>,
-    created: RefCell<Vec<InferVar>>,
+    created: RefCell<Vec<Arc<VarToken>>>,
     cache: RefCell<FxHashMap<(bool, Type, Type), bool>>,
-}
-
-impl Drop for InferenceContext {
-    fn drop(&mut self) {
-        for v in self.created.get_mut().drain(..) {
-            self.registry.remove(v);
-        }
-    }
 }
 
 type IResult<T> = Result<T, InferenceError>;
@@ -248,7 +258,7 @@ impl InferenceContext {
         InferenceContext {
             registry: self.registry.clone(),
             vars: RefCell::new(self.vars.borrow().clone()),
-            created: RefCell::new(Vec::new()),
+            created: RefCell::new(self.created.borrow().clone()),
             cache: RefCell::new(FxHashMap::default()),
         }
     }
@@ -308,7 +318,10 @@ impl InferenceContext {
 
     pub(crate) fn fresh_var(&self, types: &Types) -> InferVar {
         let v = types.ivars.fresh();
-        self.created.borrow_mut().push(v);
+        self.created.borrow_mut().push(Arc::new(VarToken {
+            registry: self.registry.clone(),
+            var: v,
+        }));
         v
     }
 
@@ -326,8 +339,10 @@ impl InferenceContext {
         types
             .ivars
             .set_upper(var, types.bounds_to_upper(declared.clone()));
+        let token = self.created.borrow().iter().find(|t| t.var == var).cloned();
         let data = VarData {
             var,
+            _token: token,
             origin,
             kind,
             bounds: [Vec::new(), Vec::new(), Vec::new()],
@@ -1049,5 +1064,52 @@ fn as_super_of(types: &Types, t: &Type, sup: &Type) -> Option<Type> {
             as_super_of(types, &te, se).map(Type::array)
         }
         _ => types.as_super(t, sup.class_id()?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use merapi_model::Type;
+
+    use super::{InferenceContext, VarKind};
+    use crate::types::Types;
+
+    #[test]
+    fn propagated_vars_keep_their_bounds() {
+        let Some(jdk) = merapi_testkit::jdk::latest() else {
+            return;
+        };
+        let Ok(platform) = merapi_jimage::Platform::current(&jdk.home) else {
+            return;
+        };
+        let model = merapi_model::Model::new(merapi_model::ModelOptions {
+            platform: Some(platform),
+            class_path: Vec::new(),
+        })
+        .unwrap();
+        let types = Types::new(&model);
+        let string = Type::class(types.syms.string);
+        let outer = InferenceContext::new(&types);
+        let v = {
+            let nested = InferenceContext::new(&types);
+            let v = nested.fresh_var(&types);
+            nested.add_var(
+                &types,
+                v,
+                string.clone(),
+                vec![string.clone()],
+                None,
+                VarKind::Normal,
+                false,
+            );
+            let dup = nested.duplicate();
+            drop(nested);
+            dup.dup_to(&outer);
+            v
+        };
+        assert!(outer.owns(v));
+        assert_eq!(types.upper_bound(&Type::Infer(v)), string);
+        drop(outer);
+        assert_eq!(types.upper_bound(&Type::Infer(v)), types.object_type());
     }
 }

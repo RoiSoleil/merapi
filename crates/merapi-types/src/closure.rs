@@ -3,7 +3,7 @@ use std::sync::Arc;
 use merapi_model::Type;
 use rustc_hash::FxHashMap;
 
-use crate::types::{Tsym, Types, contains_infer};
+use crate::types::{Tsym, Types, contains_synthetic_var};
 
 pub(crate) type MergeCache = FxHashMap<(Type, Type), Option<Type>>;
 
@@ -65,7 +65,7 @@ impl Types<'_> {
     }
 
     pub fn closure(&self, t: &Type) -> Arc<[Type]> {
-        let cacheable = !contains_infer(t);
+        let cacheable = !contains_synthetic_var(t);
         if cacheable && let Some(cl) = self.closure_cache.read().get(t) {
             return cl.clone();
         }

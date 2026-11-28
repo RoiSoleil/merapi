@@ -424,6 +424,9 @@ fn unchecked_conversion() {
     assert!(e.types.is_reifiable(&e.ty("List<?>")));
     assert!(!e.types.is_reifiable(&e.ty("List<String>")));
     assert!(e.types.is_reifiable(&e.ty("List[]")));
+    assert!(e.types.is_reifiable(&e.ty("List<? extends Object>")));
+    assert!(!e.types.is_reifiable(&e.ty("List<? extends Number>")));
+    assert!(!e.types.is_reifiable(&e.ty("List<? super Object>")));
 }
 
 #[test]

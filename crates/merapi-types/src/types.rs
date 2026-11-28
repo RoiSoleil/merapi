@@ -423,6 +423,17 @@ impl<'m> Types<'m> {
         ts.iter().map(|t| self.erasure(t)).collect()
     }
 
+    pub fn is_unbound(&self, t: &Type) -> bool {
+        match t {
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => true,
+                Wildcard::Extends(b) => self.is_object(b),
+                Wildcard::Super(_) => false,
+            },
+            _ => false,
+        }
+    }
+
     pub fn is_reifiable(&self, t: &Type) -> bool {
         match t {
             Type::Intersection(_) => false,
@@ -430,9 +441,7 @@ impl<'m> Types<'m> {
                 if !self.is_parameterized(t) {
                     return true;
                 }
-                self.allparams(t)
-                    .iter()
-                    .all(|p| matches!(p, Type::Wildcard(w) if **w == Wildcard::Unbounded))
+                self.allparams(t).iter().all(|p| self.is_unbound(p))
             }
             Type::Array(e) => self.is_reifiable(e),
             Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => false,
@@ -533,6 +542,6 @@ pub(crate) fn contains_any(t: &Type, targets: &[Type]) -> bool {
     !targets.is_empty() && mentions(t, &mut |x| targets.contains(x))
 }
 
-pub(crate) fn contains_infer(t: &Type) -> bool {
-    mentions(t, &mut |x| matches!(x, Type::Infer(_)))
+pub(crate) fn contains_synthetic_var(t: &Type) -> bool {
+    mentions(t, &mut |x| matches!(x, Type::Infer(_) | Type::Captured(_)))
 }
