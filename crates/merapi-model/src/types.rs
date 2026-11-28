@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use merapi_span::Symbol;
 
@@ -68,7 +71,116 @@ pub enum Type {
     Null,
     Void,
     Error,
+    Intersection(Arc<IntersectionType>),
+    Captured(Arc<CapturedType>),
+    Infer(InferVar),
 }
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct IntersectionType {
+    pub components: Box<[Type]>,
+    pub all_interfaces: bool,
+}
+
+impl IntersectionType {
+    pub fn explicit_components(&self) -> &[Type] {
+        if self.all_interfaces && self.components.len() > 1 {
+            &self.components[1..]
+        } else {
+            &self.components
+        }
+    }
+}
+
+static NEXT_CAPTURE_ID: AtomicU64 = AtomicU64::new(1);
+
+pub struct CapturedType {
+    id: u64,
+    name: Option<Symbol>,
+    pub wildcard: Wildcard,
+    pub formal: Option<TypeVarId>,
+    initial_upper: Type,
+    upper: OnceLock<Type>,
+    pub lower: Type,
+}
+
+impl CapturedType {
+    pub fn new(
+        wildcard: Wildcard,
+        formal: Option<TypeVarId>,
+        initial_upper: Type,
+        lower: Type,
+    ) -> Arc<CapturedType> {
+        Arc::new(CapturedType {
+            id: NEXT_CAPTURE_ID.fetch_add(1, Ordering::Relaxed),
+            name: None,
+            wildcard,
+            formal,
+            initial_upper,
+            upper: OnceLock::new(),
+            lower,
+        })
+    }
+
+    pub fn fresh(
+        name: Symbol,
+        formal: Option<TypeVarId>,
+        initial_upper: Type,
+    ) -> Arc<CapturedType> {
+        Arc::new(CapturedType {
+            id: NEXT_CAPTURE_ID.fetch_add(1, Ordering::Relaxed),
+            name: Some(name),
+            wildcard: Wildcard::Unbounded,
+            formal,
+            initial_upper,
+            upper: OnceLock::new(),
+            lower: Type::Null,
+        })
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn name(&self) -> Option<Symbol> {
+        self.name
+    }
+
+    pub fn is_fresh(&self) -> bool {
+        self.name.is_some()
+    }
+
+    pub fn upper(&self) -> &Type {
+        self.upper.get().unwrap_or(&self.initial_upper)
+    }
+
+    pub fn set_upper(&self, upper: Type) -> bool {
+        self.upper.set(upper).is_ok()
+    }
+}
+
+impl PartialEq for CapturedType {
+    fn eq(&self, other: &CapturedType) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for CapturedType {}
+
+impl Hash for CapturedType {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
+impl fmt::Debug for CapturedType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "capture#{} of {:?}", self.id, self.wildcard)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct InferVar(pub u32);
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct ClassType {
@@ -152,8 +264,21 @@ impl Type {
     pub fn is_reference(&self) -> bool {
         matches!(
             self,
-            Type::Class(_) | Type::Array(_) | Type::TypeVar(_) | Type::Null
+            Type::Class(_)
+                | Type::Array(_)
+                | Type::TypeVar(_)
+                | Type::Null
+                | Type::Intersection(_)
+                | Type::Captured(_)
+                | Type::Infer(_)
         )
+    }
+
+    pub fn intersection(components: Vec<Type>, all_interfaces: bool) -> Type {
+        Type::Intersection(Arc::new(IntersectionType {
+            components: components.into_boxed_slice(),
+            all_interfaces,
+        }))
     }
 
     pub fn is_parameterized(&self) -> bool {
@@ -200,6 +325,12 @@ impl Type {
                 Wildcard::Extends(bound) => bound.erasure_with(cx, visiting),
                 Wildcard::Unbounded | Wildcard::Super(_) => Type::class(cx.object_class()),
             },
+            Type::Intersection(i) => match i.explicit_components().first() {
+                Some(first) => first.erasure_with(cx, visiting),
+                None => Type::class(cx.object_class()),
+            },
+            Type::Captured(c) => c.upper().erasure_with(cx, visiting),
+            Type::Infer(_) => Type::class(cx.object_class()),
             Type::Primitive(_) | Type::Null | Type::Void | Type::Error => self.clone(),
         }
     }
@@ -223,7 +354,11 @@ impl Type {
                 out.push('[');
                 component.write_descriptor(cx, out);
             }
-            Type::TypeVar(_) | Type::Wildcard(_) => self.erasure(cx).write_descriptor(cx, out),
+            Type::TypeVar(_)
+            | Type::Wildcard(_)
+            | Type::Intersection(_)
+            | Type::Captured(_)
+            | Type::Infer(_) => self.erasure(cx).write_descriptor(cx, out),
             Type::Null | Type::Error => {
                 out.push('L');
                 out.push_str(cx.class_name(cx.object_class()).as_str());
@@ -317,17 +452,44 @@ impl Type {
                 Some(v) => out.push_str(v.name.as_str()),
                 None => out.push('?'),
             },
-            Type::Wildcard(w) => match &**w {
-                Wildcard::Unbounded => out.push('?'),
-                Wildcard::Extends(bound) => {
-                    out.push_str("? extends ");
-                    bound.write_display(cx, out);
+            Type::Wildcard(w) => w.write_display(cx, out),
+            Type::Intersection(i) => {
+                for (n, c) in i.components.iter().enumerate() {
+                    if n > 0 {
+                        out.push('&');
+                    }
+                    c.write_display(cx, out);
                 }
-                Wildcard::Super(bound) => {
-                    out.push_str("? super ");
-                    bound.write_display(cx, out);
-                }
-            },
+            }
+            Type::Captured(c) if c.name.is_some() => {
+                out.push_str(c.name.map(|n| n.as_str()).unwrap_or("?"));
+            }
+            Type::Captured(c) => {
+                out.push_str("capture#");
+                out.push_str(&c.id.to_string());
+                out.push_str(" of ");
+                c.wildcard.write_display(cx, out);
+            }
+            Type::Infer(v) => {
+                out.push_str("ivar#");
+                out.push_str(&v.0.to_string());
+            }
+        }
+    }
+}
+
+impl Wildcard {
+    fn write_display(&self, cx: &dyn TypeContext, out: &mut String) {
+        match self {
+            Wildcard::Unbounded => out.push('?'),
+            Wildcard::Extends(bound) => {
+                out.push_str("? extends ");
+                bound.write_display(cx, out);
+            }
+            Wildcard::Super(bound) => {
+                out.push_str("? super ");
+                bound.write_display(cx, out);
+            }
         }
     }
 }

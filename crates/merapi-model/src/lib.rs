@@ -18,4 +18,7 @@ pub use symbols::{
     ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo, FieldInfo, MethodInfo, ModuleInfo,
     Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo, RequiresInfo,
 };
-pub use types::{ClassType, PrimitiveType, Type, TypeContext, TypeVarInfo, TypeVarOwner, Wildcard};
+pub use types::{
+    CapturedType, ClassType, InferVar, IntersectionType, PrimitiveType, Type, TypeContext,
+    TypeVarInfo, TypeVarOwner, Wildcard,
+};

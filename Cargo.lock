@@ -409,6 +409,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "merapi-types"
+version = "0.1.0"
+dependencies = [
+ "merapi-jimage",
+ "merapi-model",
+ "merapi-span",
+ "merapi-testkit",
+ "parking_lot",
+ "rustc-hash 2.1.3",
+ "tempfile",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
