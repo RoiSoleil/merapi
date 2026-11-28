@@ -745,6 +745,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let ret = self.ret.clone();
         let at = self.span_at(start(node), node);
+        if self.in_prologue {
+            self.error(messages::RETURN_BEFORE_SUPERCLASS_INITIALIZED, at, &[]);
+        }
         match (r.expr(), ret) {
             (Some(e), Some(Type::Void)) => {
                 let _ = self.expr(&e);

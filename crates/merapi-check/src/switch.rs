@@ -433,6 +433,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 continue;
                             };
                             if is_null_literal(&e) {
+                                let feature = crate::features::Feature::CaseNull;
+                                let level = self.cx.sources.options.source;
+                                if !feature.allowed_in(level) {
+                                    let at = self.span_of(e.syntax());
+                                    self.diags.push(feature.diagnostic(level, at));
+                                }
                                 if has_null {
                                     self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
                                 }

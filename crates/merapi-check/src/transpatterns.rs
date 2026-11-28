@@ -429,10 +429,14 @@ impl<'a, 't> Tp<'a, 't> {
         let principal = self.erase(&pattern.ty);
         let mut result = self.binding(&pattern, current, &current_ty);
         if !allow_null || !self.subtype(&current_ty, &principal) {
+            let tested = match &principal {
+                Type::Primitive(p) if !current_ty.is_primitive() => self.types.syms.boxed(*p),
+                t => t.clone(),
+            };
             let test = Expr::new(
                 ExprKind::InstanceOf {
                     expr: Box::new(local(current, current_ty.clone(), pos)),
-                    test: principal,
+                    test: tested,
                 },
                 bool_ty(),
                 pos,
@@ -905,7 +909,12 @@ impl<'a, 't> Tp<'a, 't> {
                         let inst = Expr::new(
                             ExprKind::InstanceOf {
                                 expr: Box::new(local(temp, seltype.clone(), pos)),
-                                test: classes[j].clone(),
+                                test: match &classes[j] {
+                                    Type::Primitive(p) if !seltype.is_primitive() => {
+                                        self.types.syms.boxed(*p)
+                                    }
+                                    t => t.clone(),
+                                },
                             },
                             bool_ty(),
                             pos,

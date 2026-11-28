@@ -39,6 +39,7 @@ fn first_stat_pos(b: &Block) -> TextSize {
 impl<'a, 'u> MethodGen<'a, 'u> {
     fn pos_here(&mut self) -> Pos {
         let l = self.here();
+        self.entry_labels.insert(l);
         (l, self.insns)
     }
 
@@ -146,7 +147,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             end,
             handler,
             catch_type,
-            short_single: false,
         });
     }
 
@@ -155,6 +155,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.flush_goto();
         let label = self.code.here();
         self.bound.insert(label);
+        self.entry_labels.insert(label);
         self.state = state.clone();
         self.state.push(pushed);
         self.alive = true;
@@ -283,7 +284,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     end: gap,
                     handler: catchall,
                     catch_type: 0,
-                    short_single: exc <= 3,
                 });
             }
             self.op(Opcode::Athrow, 1, None);
@@ -544,6 +544,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn bind_entry(&mut self, label: Label, state: &State) {
         self.fresh.clear();
         self.flush_goto();
+        self.entry_labels.insert(label);
         self.code.bind(label);
         self.bound.insert(label);
         self.state = state.clone();
@@ -554,6 +555,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn emit_switch(&mut self, keys: &[(i32, usize)], ncases: usize) -> (Vec<Label>, Label, State) {
         let labels: Vec<Label> = (0..ncases).map(|_| self.code.new_label()).collect();
         let default = self.code.new_label();
+        self.entry_labels.extend(labels.iter().copied());
+        self.entry_labels.insert(default);
         let nlabels = keys.len() as i64;
         let (lo, hi) = keys.iter().fold((i32::MAX, i32::MIN), |(lo, hi), (k, _)| {
             (lo.min(*k), hi.max(*k))
@@ -667,7 +670,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         self.close_scope(limit);
         let breaks = std::mem::replace(&mut self.deferred_breaks, outer_deferred);
-        let bound = limit.0 as usize;
+        let bound = self
+            .switch_exprs
+            .last()
+            .filter(|c| c.target == sw.target)
+            .map_or(limit.0, |c| c.base.min(limit.0)) as usize;
         for l in &breaks {
             if let Some((st, _)) = self.pending.get_mut(l) {
                 for slot in bound..st.defined.len() {
@@ -709,12 +716,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn begin_switch_expr(&mut self, sw: &'u SwitchStmt, ty: &Type, cond: bool) {
         let mut stash = Vec::new();
+        let base = self.next_reg;
         let mut result = None;
         if cases_have_try(&sw.cases) {
             let stack = self.state.stack.clone();
             for vt in stack.iter().rev() {
                 let t = vt_type(vt, self.model);
                 let slot = self.alloc_temp(&t);
+                self.lvar[slot as usize] = Some(vt.clone());
                 self.store_local(slot, &t);
                 stash.push((slot, t));
             }
@@ -728,6 +737,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.switch_exprs.push(SwitchExprCx {
             target: sw.target,
             stash,
+            base,
             result,
             exit_vt,
             cond: cond.then(|| (Vec::new(), Vec::new())),

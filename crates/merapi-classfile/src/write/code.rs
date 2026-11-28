@@ -292,6 +292,17 @@ impl CodeBuilder {
         self.emit(Insn::Branch { opcode, target });
     }
 
+    pub fn tail_labels(&self) -> Vec<Label> {
+        self.items
+            .iter()
+            .rev()
+            .map_while(|i| match i {
+                Item::Label(l) => Some(*l),
+                Item::Insn(_) => None,
+            })
+            .collect()
+    }
+
     pub fn retarget(&mut self, from: Label, to: Label) {
         let Some(indices) = self.branches_to.remove(&from.0) else {
             return;
@@ -815,12 +826,23 @@ impl CodeBuilder {
         out.u2(max_locals);
         out.u4(code.len() as u32);
         out.extend_from_slice(&code);
-        out.len_u2(self.handlers.len(), "exception handlers")?;
+        let mut table = Vec::with_capacity(self.handlers.len());
         for h in &self.handlers {
-            out.u2(to_u16(lay.pos(h.start)?)?);
-            out.u2(to_u16(lay.pos(h.end)?)?);
-            out.u2(to_u16(lay.pos(h.handler)?)?);
-            out.u2(h.catch_type);
+            let start = to_u16(lay.pos(h.start)?)?;
+            let end = to_u16(lay.pos(h.end)?)?;
+            let handler = to_u16(lay.pos(h.handler)?)?;
+            table.push((start, end, handler, h.catch_type));
+        }
+        let handler_pcs: Vec<u16> = table.iter().map(|t| t.2).collect();
+        table.retain(|&(s, e, _, _)| {
+            s != e && !(u32::from(s) + 1 == u32::from(e) && handler_pcs.contains(&s))
+        });
+        out.len_u2(table.len(), "exception handlers")?;
+        for (start, end, handler, catch_type) in table {
+            out.u2(start);
+            out.u2(end);
+            out.u2(handler);
+            out.u2(catch_type);
         }
         let widened: Vec<usize> = self
             .items

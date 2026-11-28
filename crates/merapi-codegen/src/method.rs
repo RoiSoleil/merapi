@@ -114,7 +114,6 @@ struct HandlerEntry {
     end: (Label, usize),
     handler: (Label, usize),
     catch_type: u16,
-    short_single: bool,
 }
 
 struct Table<'u> {
@@ -165,6 +164,7 @@ pub struct MethodGen<'a, 'u> {
     guarded: bool,
     fresh: Vec<Label>,
     fresh_dead: bool,
+    entry_labels: rustc_hash::FxHashSet<Label>,
     fresh_at: usize,
     restart_used: rustc_hash::FxHashSet<TargetId>,
     deferred_breaks: Vec<Label>,
@@ -176,6 +176,7 @@ type CatchRange = ((Label, usize), (Label, usize));
 struct SwitchExprCx {
     target: TargetId,
     stash: Vec<(u16, Type)>,
+    base: u16,
     result: Option<(u16, Type)>,
     exit_vt: VT,
     cond: Option<(Vec<Label>, Vec<Label>)>,
@@ -329,6 +330,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             guarded: false,
             fresh: Vec::new(),
             fresh_dead: false,
+            entry_labels: rustc_hash::FxHashSet::default(),
             fresh_at: 0,
             restart_used: rustc_hash::FxHashSet::default(),
             deferred_breaks: Vec::new(),
@@ -558,10 +560,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
         }
-        let handler_starts: Vec<usize> = self.handlers.iter().map(|h| h.handler.1).collect();
         for h in std::mem::take(&mut self.handlers) {
-            let (s, e) = (h.start.1, h.end.1);
-            if s >= e || (s + 1 == e && h.short_single && handler_starts.contains(&s)) {
+            if h.start.1 >= h.end.1 {
                 continue;
             }
             self.code
@@ -694,7 +694,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if self.fresh_at != self.insns {
             self.fresh.clear();
         }
-        let threaded_only = op == Opcode::Goto && !self.fresh.is_empty() && self.fresh_dead;
+        let threaded_only = op == Opcode::Goto
+            && !self.fresh.is_empty()
+            && self.fresh_dead
+            && self
+                .code
+                .tail_labels()
+                .iter()
+                .all(|l| !self.entry_labels.contains(l));
         if !threaded_only {
             self.mark_line();
         }
@@ -742,6 +749,31 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return;
         }
         self.flush_goto();
+        if op == Opcode::Goto
+            && !self.fresh.is_empty()
+            && self.fresh_at == self.insns
+            && self
+                .code
+                .tail_labels()
+                .iter()
+                .all(|l| !self.entry_labels.contains(l))
+        {
+            let fresh = std::mem::take(&mut self.fresh);
+            for f in &fresh {
+                self.code.retarget(*f, target);
+            }
+            if self
+                .frames
+                .last()
+                .is_some_and(|f| f.1 == self.insns && fresh.contains(&f.0))
+            {
+                self.frames.pop();
+            }
+            if self.fresh_dead {
+                self.alive = false;
+                return;
+            }
+        }
         self.mark_line();
         self.state.pop(branch_pops(op));
         self.code.branch(op, target);
@@ -798,6 +830,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn entry_point(&mut self) -> Label {
         let label = self.here();
+        self.entry_labels.insert(label);
         self.frame_here(label);
         label
     }
@@ -1973,7 +2006,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let c = self.gen_cond(e);
                 self.load_cond(c);
             }
-            ExprKind::InstanceOf { test, .. } if test.is_primitive() => {
+            ExprKind::InstanceOf { expr, test } if test.is_primitive() && expr.ty == *test => {
+                if !matches!(expr.kind, ExprKind::Local(_)) {
+                    self.gen_discard(expr);
+                }
                 self.op(Opcode::Iconst1, 0, Some(VT::Int));
             }
             ExprKind::InstanceOf { expr, test } => {

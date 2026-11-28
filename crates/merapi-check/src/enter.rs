@@ -32,6 +32,7 @@ pub struct ParsedFile {
 pub struct CheckOptions {
     pub major_version: u16,
     pub preview: bool,
+    pub source: u32,
 }
 
 pub struct FileData {

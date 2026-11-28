@@ -42,6 +42,7 @@ basic/inference-nested
 basic/inference-streams
 basic/inheritance
 basic/interfaces
+basic/jump-threading
 basic/lambda-basic
 basic/lambda-conditional
 basic/lambda-control
@@ -103,6 +104,7 @@ basic/string-compound-release8
 basic/strings
 basic/super-call-concrete
 basic/switch-expr-basic
+basic/switch-expr-stack
 basic/switch-int
 basic/switch-string
 basic/synchronized
@@ -153,6 +155,7 @@ errors/generics-attr
 errors/generics-captures
 errors/generics-decl
 errors/generics-supertype
+errors/guard-effectively-final
 errors/header-errors
 errors/implicit-class-errors
 errors/implicit-super
@@ -189,6 +192,7 @@ errors/patterns-attr
 errors/patterns-flow
 errors/preview-disabled
 errors/preview-release
+errors/primitive-patterns
 errors/private-access
 errors/private-not-inherited
 errors/private-site-access
@@ -199,6 +203,9 @@ errors/record-errors
 errors/release-invalid
 errors/returns
 errors/sealed-errors
+errors/source-level-13
+errors/source-level-20
+errors/source-level-20-attr
 errors/static-context-ctor
 errors/switch-expr-attr
 errors/switch-expr-flow

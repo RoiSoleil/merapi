@@ -33,6 +33,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
         CheckOptions {
             major_version: 69,
             preview: false,
+            source: 27,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -70,6 +71,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
         CheckOptions {
             major_version: 69,
             preview: false,
+            source: 27,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();

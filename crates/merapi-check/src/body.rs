@@ -293,6 +293,18 @@ pub fn method(
         match explicit {
             Some((mc, es)) => {
                 let early = explicit_at.unwrap_or(0);
+                let feature = crate::features::Feature::FlexibleConstructors;
+                let level = cx.sources.options.source;
+                let returns = stmts_iter
+                    .as_slice()
+                    .iter()
+                    .take(early)
+                    .any(|s| matches!(s, ast::Stmt::ReturnStmt(_)));
+                if early > 0 && !returns && !feature.allowed_in(level) {
+                    let pos = crate::attr::pref(mc.syntax());
+                    attr.diags
+                        .push(feature.diagnostic(level, node_span(cx.file, pos, mc.syntax())));
+                }
                 let saved = std::mem::replace(&mut attr.in_prologue, true);
                 for s in stmts_iter.by_ref().take(early) {
                     attr.stmt_into(&s, &mut prologue);

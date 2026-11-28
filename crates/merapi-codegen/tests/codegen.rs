@@ -26,6 +26,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
         CheckOptions {
             major_version,
             preview: false,
+            source: 27,
         },
     );
     assert!(entered.diagnostics.is_empty());

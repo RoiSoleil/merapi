@@ -1355,6 +1355,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
+        if v.ty.is_primitive() || target.is_primitive() {
+            let at = if v.ty.is_primitive() {
+                e.syntax()
+            } else {
+                ty.syntax()
+            };
+            self.check_preview_primitive(at);
+            return Expr::new(ExprKind::Error, bool_ty(), pos);
+        }
         if v.ty.is_reference()
             && !self.types().is_reifiable(&target)
             && self.types().is_castable_conv(&v.ty, &target)

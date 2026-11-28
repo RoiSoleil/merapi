@@ -236,6 +236,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let pattern = self.pattern(pat, &expr_ty);
         let bindings = std::mem::take(&mut self.pattern_bindings);
+        if pattern.ty.is_primitive() && !expr_ty.is_primitive() {
+            self.check_preview_primitive(pat.syntax());
+        }
         let mut target = pattern.ty.clone();
         let is_record = matches!(pattern.kind, PatternKind::Record { .. });
         let mut failed = v.is_error() || matches!(target, Type::Error);

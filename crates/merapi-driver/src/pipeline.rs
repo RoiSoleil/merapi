@@ -143,6 +143,16 @@ fn lint_options(options: &Options) -> u8 {
     enabled
 }
 
+fn is_source_level(d: &Diagnostic) -> bool {
+    use merapi_check::messages as m;
+    [
+        m::FEATURE_NOT_SUPPORTED_IN_SOURCE.code,
+        m::FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL.code,
+        m::PREVIEW_FEATURE_DISABLED_PLURAL.code,
+    ]
+    .contains(&d.key.code)
+}
+
 #[derive(Default)]
 struct Aggregator {
     files: Vec<merapi_span::FileId>,
@@ -156,6 +166,7 @@ struct Reporter<'e, 'o, 'w> {
     sources: &'e SourceMap,
     nowarn: bool,
     reported: std::collections::HashSet<(merapi_span::FileId, u32)>,
+    source_level: std::collections::HashSet<(merapi_span::FileId, &'static str, String)>,
     lint: u8,
     deprecation: Aggregator,
     unchecked: Aggregator,
@@ -214,6 +225,16 @@ impl Reporter<'_, '_, '_> {
                 && !self
                     .reported
                     .insert((label.span.file, u32::from(label.span.range.start())))
+            {
+                continue;
+            }
+            if is_source_level(d)
+                && let Some(label) = &d.primary
+                && !self.source_level.insert((
+                    label.span.file,
+                    d.key.code,
+                    d.args.first().cloned().unwrap_or_default(),
+                ))
             {
                 continue;
             }
@@ -326,6 +347,7 @@ pub fn compile(
         sources,
         nowarn: options.flags.iter().any(|f| f == "-nowarn"),
         reported: std::collections::HashSet::new(),
+        source_level: std::collections::HashSet::new(),
         lint: lint_options(options),
         deprecation: Aggregator::default(),
         unchecked: Aggregator::default(),
@@ -370,14 +392,30 @@ pub fn compile(
             .copied()
             .filter(|f| !parsed_cache.contains_key(f))
             .collect();
+        let source_level = options
+            .release
+            .as_deref()
+            .or(options.source.as_deref())
+            .and_then(parse_release)
+            .or_else(|| java_home.as_deref().and_then(jdk_feature))
+            .unwrap_or(JAVA_FEATURE)
+            .min(JAVA_FEATURE);
         let fresh: Vec<_> = missing
             .par_iter()
             .map(|&file| {
                 let source = sources.get(file);
                 let parse =
                     merapi_syntax::parse_with(source.text(), ParseOptions::for_path(source.path()));
-                let diagnostics = parse.diagnostics(file);
+                let mut diagnostics = parse.diagnostics(file);
                 let (green, _, _) = parse.into_parts();
+                if diagnostics.is_empty() {
+                    let root = merapi_syntax::SyntaxNode::new_root(green.clone());
+                    diagnostics.extend(merapi_check::features::source_diagnostics(
+                        file,
+                        &root,
+                        source_level,
+                    ));
+                }
                 (
                     file,
                     ParsedFile {
@@ -484,6 +522,7 @@ pub fn compile(
             CheckOptions {
                 major_version,
                 preview,
+                source,
             },
         );
         reporter.emit(&entered.diagnostics);

@@ -142,14 +142,36 @@ impl Capture<'_, '_> {
     }
 
     fn guards(&mut self, s: &Stmt) {
+        fn deep<'e>(s: &'e Stmt, out: &mut Vec<&'e Expr>) {
+            if let StmtKind::Switch(sw) = &s.kind {
+                for c in &sw.cases {
+                    if let Some(g) = &c.guard {
+                        out.push(g);
+                    }
+                }
+            }
+            for part in s.parts() {
+                match part {
+                    crate::walk::Part::Expr(e) => in_expr(e, out),
+                    crate::walk::Part::Stmt(st) => deep(st, out),
+                }
+            }
+        }
         fn in_expr<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
             match &e.kind {
-                ExprKind::Lambda(_) => {}
+                ExprKind::Lambda(l) => {
+                    for st in &l.body.stmts {
+                        deep(st, out);
+                    }
+                }
                 ExprKind::Switch(sw) => {
                     in_expr(&sw.selector, out);
                     for c in &sw.cases {
                         if let Some(g) = &c.guard {
                             out.push(g);
+                        }
+                        for st in &c.stmts {
+                            deep(st, out);
                         }
                     }
                 }

@@ -13,6 +13,7 @@ mod enums;
 mod exc;
 mod exhaust;
 mod expr;
+pub mod features;
 mod flow;
 mod gattr;
 pub mod generics;

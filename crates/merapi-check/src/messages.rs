@@ -1700,3 +1700,24 @@ pub const POSSIBLE_LOSS_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
     javac: "incompatible types: bad type in switch expression\n    possible lossy conversion from {0} to {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
 };
+
+pub const RETURN_BEFORE_SUPERCLASS_INITIALIZED: MessageKey = MessageKey {
+    code: "M2339",
+    merapi: "`return` not allowed before an explicit constructor invocation",
+    javac: "'return' not allowed before explicit constructor invocation",
+    ecj: "return statement not allowed in an early construction context",
+};
+
+pub const FEATURE_NOT_SUPPORTED_IN_SOURCE: MessageKey = MessageKey {
+    code: "M2340",
+    merapi: "{0} is not supported in -source {1} (use -source {2} or higher to enable {0})",
+    javac: "{0} is not supported in -source {1}\n  (use -source {2} or higher to enable {0})",
+    ecj: "{0} is only available with source level {2} and above",
+};
+
+pub const FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL: MessageKey = MessageKey {
+    code: "M2341",
+    merapi: "{0} are not supported in -source {1} (use -source {2} or higher to enable {0})",
+    javac: "{0} are not supported in -source {1}\n  (use -source {2} or higher to enable {0})",
+    ecj: "{0} are only available with source level {2} and above",
+};
