@@ -11,3 +11,4 @@ pub use ctsym::{CtSym, Layout};
 pub use error::{Error, Result};
 pub use jimage::{ByteOrder, Header, JImage, Location, LocationKind, PackageLink};
 pub use platform::{ClassData, Platform};
+pub use zip::Zip;

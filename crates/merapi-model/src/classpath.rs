@@ -1,10 +1,7 @@
-use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use parking_lot::Mutex;
+use merapi_jimage::Zip;
 use rustc_hash::{FxHashMap, FxHashSet};
-use zip::ZipArchive;
 
 use crate::error::{Error, Result};
 
@@ -15,7 +12,8 @@ pub(crate) enum Entry {
 
 pub(crate) struct Jar {
     path: PathBuf,
-    archive: Mutex<ZipArchive<File>>,
+    zip: Zip,
+    offsets: FxHashMap<Box<str>, u32>,
     packages: FxHashMap<Box<str>, Vec<Box<str>>>,
     entries: FxHashSet<Box<str>>,
     versioned: FxHashMap<Box<str>, Box<str>>,
@@ -23,18 +21,17 @@ pub(crate) struct Jar {
 
 const VERSIONS: &str = "META-INF/versions/";
 
-fn multi_release(archive: &mut ZipArchive<File>) -> bool {
-    let Ok(mut file) = archive.by_name("META-INF/MANIFEST.MF") else {
-        return false;
-    };
-    let mut text = String::new();
-    if file.read_to_string(&mut text).is_err() {
-        return false;
-    }
-    main_attribute(&text, "Multi-Release").is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+fn manifest(zip: &Zip, offsets: &FxHashMap<Box<str>, u32>) -> Option<String> {
+    let bytes = zip.read(*offsets.get("META-INF/MANIFEST.MF")?).ok()?;
+    String::from_utf8(bytes.into_owned()).ok()
 }
 
-const MAX_PREALLOCATION: u64 = 1 << 20;
+fn multi_release(zip: &Zip, offsets: &FxHashMap<Box<str>, u32>) -> bool {
+    manifest(zip, offsets).is_some_and(|text| {
+        main_attribute(&text, "Multi-Release")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+    })
+}
 
 fn split(internal: &str) -> (&str, &str) {
     match internal.rfind('/') {
@@ -49,10 +46,7 @@ fn is_listed_class(base: &str) -> bool {
 
 impl Jar {
     pub(crate) fn automatic_module_name(&self) -> Option<String> {
-        let mut archive = self.archive.lock();
-        let mut file = archive.by_name("META-INF/MANIFEST.MF").ok()?;
-        let mut text = String::new();
-        file.read_to_string(&mut text).ok()?;
+        let text = manifest(&self.zip, &self.offsets)?;
         main_attribute(&text, "Automatic-Module-Name")
     }
 }
@@ -96,19 +90,25 @@ impl Entry {
         if !path.is_file() {
             return Ok(None);
         }
-        let file = File::open(path).map_err(|e| Error::io(format!("{}: {e}", path.display())))?;
-        let mut archive =
-            ZipArchive::new(file).map_err(|e| Error::io(format!("{}: {e}", path.display())))?;
+        let zip = Zip::open(path).map_err(|e| Error::io(e.to_string()))?;
+        let mut names: Vec<(String, u32)> = Vec::new();
+        zip.scan_names(|offset, name| {
+            names.push((String::from_utf8_lossy(name).into_owned(), offset));
+        })
+        .map_err(|e| Error::io(e.to_string()))?;
+        let offsets: FxHashMap<Box<str>, u32> = names
+            .iter()
+            .map(|(name, offset)| (name.as_str().into(), *offset))
+            .collect();
         let mut packages: FxHashMap<Box<str>, Vec<Box<str>>> = FxHashMap::default();
         let mut entries: FxHashSet<Box<str>> = FxHashSet::default();
         let mut versioned: FxHashMap<Box<str>, (u32, Box<str>)> = FxHashMap::default();
         let versions = release.filter(|&r| {
             r >= 9
-                && archive.file_names().any(|n| n.starts_with(VERSIONS))
-                && multi_release(&mut archive)
+                && names.iter().any(|(n, _)| n.starts_with(VERSIONS))
+                && multi_release(&zip, &offsets)
         });
-        let names: Vec<String> = archive.file_names().map(str::to_string).collect();
-        for name in &names {
+        for (name, _) in &names {
             let Some(mut internal) = name.strip_suffix(".class") else {
                 continue;
             };
@@ -149,7 +149,8 @@ impl Entry {
         }
         Ok(Some(Entry::Jar(Jar {
             path: path.to_path_buf(),
-            archive: Mutex::new(archive),
+            zip,
+            offsets,
             packages,
             entries,
             versioned: versioned.into_iter().map(|(k, (_, v))| (k, v)).collect(),
@@ -246,24 +247,14 @@ impl Entry {
                     Some(entry) => entry.to_string(),
                     None => format!("{internal}.class"),
                 };
-                let mut archive = jar.archive.lock();
-                let mut file = match archive.by_name(&name) {
-                    Ok(file) => file,
-                    Err(zip::result::ZipError::FileNotFound) => return Ok(None),
-                    Err(e) => return Err(Error::io(format!("{}: {e}", jar.path.display()))),
+                let Some(&offset) = jar.offsets.get(name.as_str()) else {
+                    return Ok(None);
                 };
-                let expected = file.size();
-                let mut bytes = Vec::with_capacity(expected.min(MAX_PREALLOCATION) as usize);
-                file.read_to_end(&mut bytes)
+                let bytes = jar
+                    .zip
+                    .read(offset)
                     .map_err(|e| Error::io(format!("{}({name}): {e}", jar.path.display())))?;
-                if bytes.len() as u64 != expected {
-                    return Err(Error::io(format!(
-                        "{}({name}): size mismatch, expected {expected} bytes, read {}",
-                        jar.path.display(),
-                        bytes.len()
-                    )));
-                }
-                Ok(Some(bytes))
+                Ok(Some(bytes.into_owned()))
             }
         }
     }

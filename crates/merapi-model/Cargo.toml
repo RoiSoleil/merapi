@@ -13,9 +13,9 @@ merapi-span = { path = "../merapi-span" }
 parking_lot = "0.12.5"
 rayon = "1.10"
 rustc-hash = "2.1.1"
-zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
 merapi-testkit = { path = "../merapi-testkit" }
 tempfile = "3.27.0"
 

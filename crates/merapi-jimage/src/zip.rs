@@ -16,7 +16,7 @@ const CENTRAL_HEADER_SIZE: usize = 46;
 const LOCAL_HEADER_SIZE: usize = 30;
 const MAX_ENTRY_SIZE: u64 = i32::MAX as u64;
 
-pub(crate) struct Zip {
+pub struct Zip {
     path: PathBuf,
     map: Mmap,
     central_start: usize,
@@ -47,7 +47,7 @@ fn le64(data: &[u8], at: usize) -> Option<u64> {
 }
 
 impl Zip {
-    pub(crate) fn open(path: &Path) -> Result<Zip> {
+    pub fn open(path: &Path) -> Result<Zip> {
         let file = File::open(path).map_err(|e| Error::io(path, e))?;
         let map = unsafe { Mmap::map(&file) }.map_err(|e| Error::io(path, e))?;
         let corrupt = |m: &str| Error::format(path, m.to_string());
@@ -90,7 +90,7 @@ impl Zip {
         })
     }
 
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
@@ -112,7 +112,7 @@ impl Zip {
         Ok(Entry { name })
     }
 
-    pub(crate) fn scan_names<'a>(&'a self, mut visit: impl FnMut(u32, &'a [u8])) -> Result<()> {
+    pub fn scan_names<'a>(&'a self, mut visit: impl FnMut(u32, &'a [u8])) -> Result<()> {
         let central = &self.map[self.central_start..self.central_end];
         let mut at = 0;
         while at < central.len() {
@@ -132,7 +132,7 @@ impl Zip {
         Ok(())
     }
 
-    pub(crate) fn read(&self, central_offset: u32) -> Result<Cow<'_, [u8]>> {
+    pub fn read(&self, central_offset: u32) -> Result<Cow<'_, [u8]>> {
         let at = central_offset as usize;
         let entry = self.entry_at(at)?;
         let map = &self.map[..];
@@ -177,6 +177,7 @@ impl Zip {
             .and_then(|end| map.get(data_start..end))
             .ok_or_else(|| self.corrupt("zip entry out of range"))?;
         match method {
+            0 if uncompressed != data.len() as u64 => Err(self.corrupt("zip entry size mismatch")),
             0 => Ok(Cow::Borrowed(data)),
             8 => {
                 if uncompressed > MAX_ENTRY_SIZE {
