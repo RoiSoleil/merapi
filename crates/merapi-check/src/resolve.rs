@@ -662,8 +662,6 @@ impl Attr<'_, '_> {
     ) -> (Vec<Cand>, Option<Flags>) {
         let model = self.model();
         let mut out: Vec<Cand> = Vec::new();
-        let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), usize> =
-            rustc_hash::FxHashMap::default();
         let mut hidden = None;
         let mut ids = model.methods_named(site, name).unwrap_or_default();
         if self.types().is_interface(site) {
@@ -675,6 +673,8 @@ impl Attr<'_, '_> {
         } else {
             ids.sort_by_key(|m| self.types().is_interface(m.class));
         }
+        let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), usize> =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
         for id in ids {
             let Some(info) = model.method(id) else {
                 continue;

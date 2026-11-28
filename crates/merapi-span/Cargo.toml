@@ -7,8 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-lasso = { version = "0.7.3", features = ["multi-threaded"] }
 parking_lot = "0.12.5"
+rustc-hash = "2.1.1"
 text-size = "1.1.1"
 
 [lints]
