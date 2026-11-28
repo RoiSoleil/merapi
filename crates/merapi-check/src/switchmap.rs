@@ -81,7 +81,7 @@ impl Sources {
                 let id = loop {
                     let name = format!("{base}${i}");
                     i += 1;
-                    if model.find(&name).is_some() {
+                    if model.is_defined(ModuleId::UNNAMED, &name) {
                         continue;
                     }
                     let completer = MapCompleter {

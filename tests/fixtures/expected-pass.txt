@@ -112,6 +112,7 @@ basic/super-call-concrete
 basic/switch-expr-basic
 basic/switch-expr-stack
 basic/switch-int
+basic/switch-map-name
 basic/switch-string
 basic/synchronized
 basic/thrown-inference

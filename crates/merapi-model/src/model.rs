@@ -1121,6 +1121,12 @@ impl Model {
         self.exists(id).then_some(id)
     }
 
+    pub fn is_defined(&self, module: ModuleId, internal_name: &str) -> bool {
+        let name = Symbol::intern(internal_name);
+        let id = self.class_ids.read().get(&(module, name)).copied();
+        id.is_some_and(|id| self.class_entry(id).defined.get().is_some())
+    }
+
     pub fn find(&self, internal_name: &str) -> Option<ClassId> {
         self.find_class(ModuleId::UNNAMED, internal_name)
     }
