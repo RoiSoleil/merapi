@@ -493,7 +493,7 @@ fn method_annotations<'u>(
             .iter()
             .find(|(n, d, _)| *n == m.name && *d == m.descriptor)?;
         if target.owner != unit.class {
-            return None;
+            return unit.annotations.inherited(m.name, m.descriptor);
         }
         return unit
             .annotations

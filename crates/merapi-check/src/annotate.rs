@@ -93,6 +93,7 @@ impl Default for MemberAnnotations {
 #[derive(Clone, Debug, Default)]
 pub struct ClassAnnotations {
     pub bridges: Vec<(Symbol, Symbol, crate::ir::MemberRef)>,
+    pub inherited: Vec<(Symbol, Symbol, MemberAnnotations)>,
     pub package_annotated: bool,
     pub class: Vec<Compound>,
     pub class_types: Vec<TypeCompound>,
@@ -121,6 +122,13 @@ impl ClassAnnotations {
                     !m.field && m.name == name && m.pos == pos && name.as_str() == "<init>"
                 })
             })
+    }
+
+    pub fn inherited(&self, name: Symbol, descriptor: Symbol) -> Option<&MemberAnnotations> {
+        self.inherited
+            .iter()
+            .find(|(n, d, _)| *n == name && *d == descriptor)
+            .map(|(_, _, m)| m)
     }
 
     pub fn component(&self, name: Symbol) -> Option<&MemberAnnotations> {

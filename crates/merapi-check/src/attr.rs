@@ -1409,6 +1409,24 @@ pub fn member_outers<'a>(
     out
 }
 
+fn source_annotations<'a>(
+    model: &'a Model,
+    mt: Option<&'a merapi_types::Types<'a>>,
+    sources: &'a Sources,
+    class: ClassId,
+) -> Option<crate::annotate::ClassAnnotations> {
+    let index = sources.class_index(class)?;
+    if !matches!(
+        sources.classes()[index].kind,
+        crate::enter::NestKind::Top | crate::enter::NestKind::Member
+    ) {
+        return None;
+    }
+    let outers = member_outers(model, sources, index);
+    let cx = ClassCx::build(model, mt, sources, index, outers)?;
+    Some(crate::annotate::class_annotations(&cx).0)
+}
+
 pub fn attribute<'a>(
     model: &'a Model,
     mt: Option<&'a merapi_types::Types<'a>>,
@@ -1793,7 +1811,29 @@ pub fn attribute_with<'a>(
         }
     }
     let mut annotations = annotations;
+    let mut owners: Vec<(ClassId, Option<crate::annotate::ClassAnnotations>)> = Vec::new();
     for (unit, target) in crate::bridges::bridges(model, &cx.types, sources, cx.class, decl_pos) {
+        if target.owner != cx.class {
+            let at = match owners.iter().position(|(c, _)| *c == target.owner) {
+                Some(i) => i,
+                None => {
+                    owners.push((
+                        target.owner,
+                        source_annotations(model, mt, sources, target.owner),
+                    ));
+                    owners.len() - 1
+                }
+            };
+            if let Some(m) = owners[at]
+                .1
+                .as_ref()
+                .and_then(|a| a.method(target.name, target.descriptor, decl_pos))
+            {
+                annotations
+                    .inherited
+                    .push((unit.name, unit.descriptor, m.clone()));
+            }
+        }
         annotations
             .bridges
             .push((unit.name, unit.descriptor, target));

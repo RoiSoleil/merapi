@@ -6,6 +6,7 @@ basic/array-clone
 basic/arrays
 basic/assert-classlit
 basic/boxing
+basic/bridge-inherited-annotations
 basic/bridges
 basic/cast-array-creation
 basic/chars
