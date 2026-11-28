@@ -25,7 +25,7 @@ fn out(c: &mut CodeBuilder, b: &mut ClassBuilder) {
 
 fn hello_class() -> Vec<u8> {
     let mut b = ClassBuilder::new(
-        version::JAVA_25,
+        version::JAVA_21,
         access::PUBLIC | access::SUPER,
         "gen/Hello",
         Some("java/lang/Object"),
@@ -330,7 +330,7 @@ fn attribute_classes() -> Vec<(String, Vec<u8>)> {
     let mut classes = Vec::new();
 
     let mut b = ClassBuilder::new(
-        version::JAVA_25,
+        version::JAVA_21,
         access::PUBLIC | access::FINAL | access::SUPER,
         "gen/Point",
         Some("java/lang/Record"),
@@ -401,7 +401,7 @@ fn attribute_classes() -> Vec<(String, Vec<u8>)> {
     classes.push(("gen/Point".to_string(), b.to_bytes().unwrap()));
 
     let mut b = ClassBuilder::new(
-        version::JAVA_25,
+        version::JAVA_21,
         access::PUBLIC | access::INTERFACE | access::ABSTRACT | access::ANNOTATION,
         "gen/Shape",
         Some("java/lang/Object"),
@@ -432,7 +432,7 @@ fn attribute_classes() -> Vec<(String, Vec<u8>)> {
     let _ = shape;
     classes.push(("gen/Shape".to_string(), b.to_bytes().unwrap()));
 
-    let mut b = ClassBuilder::new(version::JAVA_25, access::MODULE, "module-info", None);
+    let mut b = ClassBuilder::new(version::JAVA_21, access::MODULE, "module-info", None);
     let name = b.pool.module("gen.module");
     let base = b.pool.module("java.base");
     let logging = b.pool.module("java.logging");
@@ -548,7 +548,7 @@ fn every_attribute_is_written_and_read_back() {
 
 fn frame_kinds(frames: Vec<(Vec<VType>, Vec<VType>, usize)>) -> Vec<u8> {
     let mut b = ClassBuilder::new(
-        version::JAVA_25,
+        version::JAVA_21,
         access::SUPER,
         "gen/F",
         Some("java/lang/Object"),
@@ -617,7 +617,7 @@ fn frames_use_the_most_compact_encoding() {
 #[test]
 fn too_long_constant_fails_to_write() {
     let mut b = ClassBuilder::new(
-        version::JAVA_25,
+        version::JAVA_21,
         access::SUPER,
         "gen/L",
         Some("java/lang/Object"),
