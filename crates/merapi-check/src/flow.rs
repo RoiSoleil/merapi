@@ -518,8 +518,9 @@ pub fn flow_nest(units: &[ClassUnit], types: &Types<'_>) -> Vec<Diagnostic> {
         diagnostics.extend(assign);
         f.not_effectively_final = not_effectively_final;
     }
+    let anon_sites = crate::exc::anon_sites(units);
     for (unit, f) in units.iter().zip(&facts) {
-        diagnostics.extend(crate::exc::exceptions(unit, types, f));
+        diagnostics.extend(crate::exc::exceptions(unit, types, f, &anon_sites));
     }
     for (unit, f) in units.iter().zip(&facts) {
         diagnostics.extend(crate::capture::capture(unit, types, f));
@@ -532,7 +533,8 @@ pub fn flow(unit: &ClassUnit, types: &Types<'_>) -> Vec<Diagnostic> {
     let (assign, not_effectively_final) = crate::assign::assign(unit, &facts);
     diagnostics.extend(assign);
     facts.not_effectively_final = not_effectively_final;
-    diagnostics.extend(crate::exc::exceptions(unit, types, &facts));
+    let anon_sites = Default::default();
+    diagnostics.extend(crate::exc::exceptions(unit, types, &facts, &anon_sites));
     diagnostics.extend(crate::capture::capture(unit, types, &facts));
     diagnostics
 }

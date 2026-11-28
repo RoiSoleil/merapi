@@ -109,6 +109,7 @@ impl Sources {
             captured: Vec::new(),
             permitted: self.permitted(model, index),
             lambda_proxies: Vec::new(),
+            anon_init_thrown: Vec::new(),
             anon_ctor: class.kind == NestKind::Anonymous
                 && class.anon_info().is_some_and(|a| a.interfaces.is_empty()),
         }
@@ -563,6 +564,28 @@ impl<'a> Attr<'a, '_> {
         refs
     }
 
+    fn anon_init_thrown(&mut self, anon: ClassId, super_thrown: &[Type]) {
+        let mut nested = self.cx.nested.borrow_mut();
+        let Some(index) = nested.iter().position(|u| u.class == anon) else {
+            return;
+        };
+        let (sites, thrown) =
+            crate::exc::anon_init_thrown(&nested[index], &nested, self.types(), super_thrown);
+        let unit = &mut nested[index];
+        for m in &mut unit.methods {
+            if matches!(
+                m.kind,
+                MethodKind::Constructor {
+                    generated: true,
+                    ..
+                }
+            ) {
+                m.throws.clone_from(&thrown);
+            }
+        }
+        unit.nest.anon_init_thrown = sites;
+    }
+
     pub fn local_class_stmt(&mut self, node: &SyntaxNode) -> StmtKind {
         let Some(index) = self.cx.sources.class_at(self.cx.scope.file_index, node) else {
             return StmtKind::Empty;
@@ -937,6 +960,7 @@ impl<'a> Attr<'a, '_> {
         args.extend(user_args);
         let thrown: Box<[Type]> = ctor.throws.clone();
         let refs = self.attribute_nested(index);
+        self.anon_init_thrown(anon_id, &thrown);
         let mut e = Expr::new(
             ExprKind::New {
                 class: anon_id,

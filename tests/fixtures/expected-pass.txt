@@ -1,4 +1,5 @@
 basic/annotations
+basic/anon-init-exceptions
 basic/arith-int
 basic/arith-wide
 basic/array-clone
@@ -132,6 +133,7 @@ errors/annotation-decls
 errors/annotation-locals
 errors/annotation-targets
 errors/annotation-values
+errors/anon-init-exceptions
 errors/bad-operands
 errors/cant-resolve-method-args
 errors/cant-resolve-type

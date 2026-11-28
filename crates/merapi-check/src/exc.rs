@@ -1,5 +1,5 @@
 use merapi_diag::{Diagnostic, MessageKey};
-use merapi_model::Type;
+use merapi_model::{ClassId, Type};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use rustc_hash::FxHashMap;
 
@@ -33,6 +33,7 @@ struct Exc<'u, 't> {
     tables: Vec<&'u [LocalVar]>,
     generated_ctor: bool,
     scanning_inits: bool,
+    anon_sites: &'u FxHashMap<ClassId, &'u [(TextSize, Type)]>,
 }
 
 impl<'u, 't> Exc<'u, 't> {
@@ -252,12 +253,22 @@ impl<'u, 't> Exc<'u, 't> {
                     self.instance_initializers();
                 }
             }
-            ExprKind::New { args, thrown, .. } => {
+            ExprKind::New {
+                class,
+                args,
+                thrown,
+                ..
+            } => {
                 for a in args {
                     self.expr(a);
                 }
                 for t in thrown.iter() {
                     self.mark_thrown(e.pos, t, Kind::Normal);
+                }
+                if let Some(sites) = self.anon_sites.get(class) {
+                    for (pos, t) in sites.iter() {
+                        self.mark_thrown(*pos, t, Kind::Normal);
+                    }
                 }
             }
             ExprKind::NewArray { dims: list }
@@ -694,7 +705,12 @@ fn expr_assigns(x: &Expr, l: LocalId) -> bool {
     }
 }
 
-pub fn exceptions(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Diagnostic> {
+pub fn exceptions<'u>(
+    unit: &'u ClassUnit,
+    types: &Types<'_>,
+    facts: &'u FlowFacts,
+    anon_sites: &'u FxHashMap<ClassId, &'u [(TextSize, Type)]>,
+) -> Vec<Diagnostic> {
     let mut x = Exc {
         unit: Some(unit),
         types,
@@ -708,6 +724,7 @@ pub fn exceptions(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec
         tables: Vec::new(),
         generated_ctor: false,
         scanning_inits: false,
+        anon_sites,
     };
     for init in unit.initializers.iter().filter(|i| i.is_static()) {
         x.initializer(init);
@@ -718,6 +735,58 @@ pub fn exceptions(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec
         x.error_uncaught();
     }
     x.diagnostics
+}
+
+pub(crate) fn anon_init_thrown(
+    unit: &ClassUnit,
+    nested: &[ClassUnit],
+    types: &Types<'_>,
+    super_thrown: &[Type],
+) -> (Vec<(TextSize, Type)>, Vec<Type>) {
+    let anon_sites = anon_sites(nested);
+    let anon_sites = &anon_sites;
+    let inits: Vec<(&Initializer, FlowFacts)> = unit
+        .initializers
+        .iter()
+        .filter(|i| !i.is_static())
+        .map(|i| {
+            let facts = match i {
+                Initializer::Block { body, .. } => crate::flow::block_facts(unit.file, body),
+                Initializer::Field { .. } => FlowFacts::default(),
+            };
+            (i, facts)
+        })
+        .collect();
+    let none = FlowFacts::default();
+    let mut x = Exc {
+        unit: Some(unit),
+        types,
+        facts: &none,
+        file: unit.file,
+        diagnostics: Vec::new(),
+        thrown: Vec::new(),
+        caught: super_thrown.to_vec(),
+        pending: Vec::new(),
+        precise: Vec::new(),
+        tables: Vec::new(),
+        generated_ctor: false,
+        scanning_inits: true,
+        anon_sites,
+    };
+    for t in super_thrown {
+        x.mark_thrown(unit.decl_pos, t, Kind::Normal);
+    }
+    let mut sites = Vec::new();
+    for (init, facts) in &inits {
+        x.facts = facts;
+        x.initializer(init);
+        for e in std::mem::take(&mut x.pending) {
+            if let Exit::Thrown { pos, ty, .. } = e {
+                sites.push((pos, ty));
+            }
+        }
+    }
+    (sites, x.thrown)
 }
 
 pub(crate) fn lambda_thrown(file: FileId, types: &Types<'_>, body: &Block) -> Vec<Type> {
@@ -735,7 +804,16 @@ pub(crate) fn lambda_thrown(file: FileId, types: &Types<'_>, body: &Block) -> Ve
         tables: Vec::new(),
         generated_ctor: false,
         scanning_inits: false,
+        anon_sites: &FxHashMap::default(),
     };
     x.stats(&body.stmts);
     x.thrown
+}
+
+pub fn anon_sites(units: &[ClassUnit]) -> FxHashMap<ClassId, &[(TextSize, Type)]> {
+    units
+        .iter()
+        .filter(|u| !u.nest.anon_init_thrown.is_empty())
+        .map(|u| (u.class, u.nest.anon_init_thrown.as_slice()))
+        .collect()
 }
