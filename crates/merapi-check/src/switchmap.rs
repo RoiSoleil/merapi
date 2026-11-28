@@ -330,6 +330,7 @@ impl Sources {
             signature: None,
             nest,
             annotations: Default::default(),
+            module: None,
         })
     }
 }

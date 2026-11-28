@@ -6,6 +6,8 @@ pub const RAWTYPES: u8 = 2;
 pub const DEPRECATION: u8 = 4;
 pub const REMOVAL: u8 = 8;
 pub const OPTIONS: u8 = 16;
+pub const MODULE: u8 = 32;
+pub const INCUBATING: u8 = 64;
 
 pub fn category_bit(category: &str) -> u8 {
     match category {
@@ -14,7 +16,9 @@ pub fn category_bit(category: &str) -> u8 {
         "deprecation" => DEPRECATION,
         "removal" => REMOVAL,
         "options" => OPTIONS,
-        "all" => UNCHECKED | RAWTYPES | DEPRECATION | REMOVAL | OPTIONS,
+        "module" => MODULE,
+        "incubating" => INCUBATING,
+        "all" => UNCHECKED | RAWTYPES | DEPRECATION | REMOVAL | OPTIONS | MODULE | INCUBATING,
         _ => 0,
     }
 }

@@ -6,6 +6,7 @@ use merapi_jimage::Platform;
 use crate::options::Options;
 
 pub const MIN_LEVEL: u32 = 8;
+const LEGACY_CONFLICT_BEFORE: u32 = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Levels {
@@ -141,6 +142,22 @@ pub fn validate(options: &Options, jdk: u32, home: Option<&Path>) -> (Vec<Diagno
     if target < required_target(source) {
         match (&source_string, &target_string) {
             (_, None) => target = required_target(source),
+            (None, Some(t)) if jdk < LEGACY_CONFLICT_BEFORE => {
+                out.push(
+                    Diagnostic::warning(messages::TARGET_DEFAULT_SOURCE_CONFLICT_LEGACY)
+                        .arg(t.clone())
+                        .arg(name(source)),
+                );
+                return (out, Outcome::Fail);
+            }
+            (Some(s), Some(_)) if jdk < LEGACY_CONFLICT_BEFORE => {
+                out.push(
+                    Diagnostic::warning(messages::SOURCE_TARGET_CONFLICT_LEGACY)
+                        .arg(s.clone())
+                        .arg(name(required_target(source))),
+                );
+                return (out, Outcome::Fail);
+            }
             (None, Some(t)) => {
                 out.push(
                     Diagnostic::error(messages::TARGET_DEFAULT_SOURCE_CONFLICT)

@@ -1091,6 +1091,7 @@ mod tests {
         let model = merapi_model::Model::new(merapi_model::ModelOptions {
             platform: Some(platform),
             class_path: Vec::new(),
+            ..Default::default()
         })
         .unwrap();
         let types = Types::new(&model);

@@ -1735,3 +1735,220 @@ pub const CANT_APPLY_DIAMOND_SOURCE: MessageKey = MessageKey {
     javac: "cannot infer type arguments for {0}\n  reason: {1}",
     ecj: "'<>' cannot be used with anonymous classes",
 };
+
+pub const PACKAGE_NOT_VISIBLE_DOES_NOT_READ: MessageKey = MessageKey {
+    code: "M3001",
+    merapi: "package `{0}` is not visible: it is declared in module `{1}`, but module `{2}` does not read it",
+    javac: "package {0} is not visible\n  (package {0} is declared in module {1}, but module {2} does not read it)",
+    ecj: "The package {0} is not accessible",
+};
+
+pub const PACKAGE_NOT_VISIBLE_NOT_IN_GRAPH: MessageKey = MessageKey {
+    code: "M3002",
+    merapi: "package `{0}` is not visible: it is declared in module `{1}`, which is not in the module graph",
+    javac: "package {0} is not visible\n  (package {0} is declared in module {1}, which is not in the module graph)",
+    ecj: "The package {0} is not accessible",
+};
+
+pub const PACKAGE_NOT_VISIBLE_UNNAMED: MessageKey = MessageKey {
+    code: "M3003",
+    merapi: "package `{0}` is not visible: it is declared in the unnamed module, but module `{1}` does not read it",
+    javac: "package {0} is not visible\n  (package {0} is declared in the unnamed module, but module {1} does not read it)",
+    ecj: "The package {0} is not accessible",
+};
+
+pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED: MessageKey = MessageKey {
+    code: "M3004",
+    merapi: "package `{0}` is not visible: it is declared in module `{1}`, which does not export it",
+    javac: "package {0} is not visible\n  (package {0} is declared in module {1}, which does not export it)",
+    ecj: "The package {0} is not accessible",
+};
+
+pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO: MessageKey = MessageKey {
+    code: "M3005",
+    merapi: "package `{0}` is not visible: it is declared in module `{1}`, which does not export it to module `{2}`",
+    javac: "package {0} is not visible\n  (package {0} is declared in module {1}, which does not export it to module {2})",
+    ecj: "The package {0} is not accessible",
+};
+
+pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO_UNNAMED: MessageKey = MessageKey {
+    code: "M3006",
+    merapi: "package `{0}` is not visible: it is declared in module `{1}`, which does not export it to the unnamed module",
+    javac: "package {0} is not visible\n  (package {0} is declared in module {1}, which does not export it to the unnamed module)",
+    ecj: "The package {0} is not accessible",
+};
+
+pub const REQUIRED_MODULE_NOT_FOUND: MessageKey = MessageKey {
+    code: "M3007",
+    merapi: "module `{0}` not found",
+    javac: "module not found: {0}",
+    ecj: "{0} cannot be resolved to a module",
+};
+
+pub const TARGET_MODULE_NOT_FOUND: MessageKey = MessageKey {
+    code: "M3008",
+    merapi: "module `{0}` not found",
+    javac: "module not found: {0}",
+    ecj: "{0} cannot be resolved to a module",
+};
+
+pub const DUPLICATE_REQUIRES: MessageKey = MessageKey {
+    code: "M3009",
+    merapi: "duplicate `requires {0}`",
+    javac: "duplicate requires: {0}",
+    ecj: "Duplicate requires entry: {0}",
+};
+
+pub const CONFLICTING_EXPORTS: MessageKey = MessageKey {
+    code: "M3010",
+    merapi: "duplicate or conflicting `exports {0}`",
+    javac: "duplicate or conflicting exports: {0}",
+    ecj: "Duplicate exports entry: {0}",
+};
+
+pub const CONFLICTING_OPENS: MessageKey = MessageKey {
+    code: "M3011",
+    merapi: "duplicate or conflicting `opens {0}`",
+    javac: "duplicate or conflicting opens: {0}",
+    ecj: "Duplicate opens entry: {0}",
+};
+
+pub const CONFLICTING_EXPORTS_TO_MODULE: MessageKey = MessageKey {
+    code: "M3012",
+    merapi: "duplicate or conflicting exports to module `{0}`",
+    javac: "duplicate or conflicting exports to module: {0}",
+    ecj: "Duplicate module {0}",
+};
+
+pub const CONFLICTING_OPENS_TO_MODULE: MessageKey = MessageKey {
+    code: "M3013",
+    merapi: "duplicate or conflicting opens to module `{0}`",
+    javac: "duplicate or conflicting opens to module: {0}",
+    ecj: "Duplicate module {0}",
+};
+
+pub const NO_OPENS_UNLESS_STRONG: MessageKey = MessageKey {
+    code: "M3014",
+    merapi: "`opens` is only allowed in modules that are not `open`",
+    javac: "'opens' only allowed in strong modules",
+    ecj: "opens statement is not allowed, as module {0} is declared open",
+};
+
+pub const DUPLICATE_USES: MessageKey = MessageKey {
+    code: "M3015",
+    merapi: "duplicate `uses {0}`",
+    javac: "duplicate uses: {0}",
+    ecj: "Duplicate uses entry: {0}",
+};
+
+pub const DUPLICATE_PROVIDES: MessageKey = MessageKey {
+    code: "M3016",
+    merapi: "duplicate `provides {0} with {1}`",
+    javac: "duplicate provides: service {0}, implementation {1}",
+    ecj: "Duplicate service entry: {1}",
+};
+
+pub const SERVICE_IMPLEMENTATION_IS_ABSTRACT: MessageKey = MessageKey {
+    code: "M3017",
+    merapi: "the service implementation `{0}` is abstract",
+    javac: "the service implementation is an abstract class: {0}",
+    ecj: "Invalid service implementation {0}, the type must be a public, top-level, non-abstract class",
+};
+
+pub const SERVICE_IMPLEMENTATION_NOT_SUBTYPE: MessageKey = MessageKey {
+    code: "M3018",
+    merapi: "the service implementation must be a subtype of the service, or have a public static no-args `provider` method returning it",
+    javac: "the service implementation type must be a subtype of the service interface type, or have a public static no-args method named \"provider\" returning the service implementation",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+};
+
+pub const SERVICE_IMPLEMENTATION_IS_INNER: MessageKey = MessageKey {
+    code: "M3019",
+    merapi: "the service implementation `{0}` is an inner class",
+    javac: "the service implementation is an inner class: {0}",
+    ecj: "Invalid service implementation {0}, the type must be a public, top-level, non-abstract class",
+};
+
+pub const SERVICE_IMPLEMENTATION_NO_DEFAULT_CTOR: MessageKey = MessageKey {
+    code: "M3020",
+    merapi: "the service implementation `{0}` does not have a default constructor",
+    javac: "the service implementation does not have a default constructor: {0}",
+    ecj: "The service implementation {0} must define a public static provider method or a no-arg constructor",
+};
+
+pub const SERVICE_IMPLEMENTATION_CTOR_NOT_PUBLIC: MessageKey = MessageKey {
+    code: "M3021",
+    merapi: "the no-args constructor of the service implementation `{0}` is not public",
+    javac: "the no arguments constructor of the service implementation is not public: {0}",
+    ecj: "The service implementation {0} must define a public static provider method or a no-arg constructor",
+};
+
+pub const SERVICE_IMPLEMENTATION_NOT_IN_MODULE: MessageKey = MessageKey {
+    code: "M3022",
+    merapi: "the service implementation must be defined in the same module as the `provides` directive",
+    javac: "service implementation must be defined in the same module as the provides directive",
+    ecj: "Service implementation {0} is not defined in the module with the provides directive",
+};
+
+pub const PACKAGE_EMPTY_OR_NOT_FOUND: MessageKey = MessageKey {
+    code: "M3023",
+    merapi: "package `{0}` is empty or does not exist",
+    javac: "package is empty or does not exist: {0}",
+    ecj: "The package {0} does not exist or is empty",
+};
+
+pub const CYCLIC_REQUIRES: MessageKey = MessageKey {
+    code: "M3024",
+    merapi: "cyclic dependence involving `{0}`",
+    javac: "cyclic dependence involving {0}",
+    ecj: "Cycle exists in module dependencies, Module {0} requires itself via {0}",
+};
+
+pub const MODULE_DECL_SB_IN_MODULE_INFO: MessageKey = MessageKey {
+    code: "M3025",
+    merapi: "module declarations must be in a file named `module-info.java`",
+    javac: "module declarations should be in a file named module-info.java",
+    ecj: "Module declarations must be in a file named module-info.java",
+};
+
+pub const NOT_IN_MODULE_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
+    code: "M3026",
+    merapi: "this file is not in a module on the module source path",
+    javac: "not in a module on the module source path",
+    ecj: "not in a module on the module source path",
+};
+
+pub const MODIFIER_NOT_ALLOWED_HERE_REQUIRES: MessageKey = MessageKey {
+    code: "M3027",
+    merapi: "modifier `{0}` is not allowed here",
+    javac: "modifier {0} not allowed here",
+    ecj: "Illegal modifier for the requires statement; only transitive and static are permitted",
+};
+
+pub const TOO_MANY_MODULES: MessageKey = MessageKey {
+    code: "M3028",
+    merapi: "too many module declarations found",
+    javac: "too many module declarations found",
+    ecj: "too many module declarations found",
+};
+
+pub const MODULE_NOT_FOUND_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
+    code: "M3029",
+    merapi: "module not found on the module source path",
+    javac: "module not found on module source path",
+    ecj: "module not found on module source path",
+};
+
+pub const MODULE_NAME_MISMATCH: MessageKey = MessageKey {
+    code: "M3030",
+    merapi: "module name `{0}` does not match the expected name `{1}`",
+    javac: "module name {0} does not match expected name {1}",
+    ecj: "module name {0} does not match expected name {1}",
+};
+
+pub const INCUBATING_MODULES: MessageKey = MessageKey {
+    code: "M3031",
+    merapi: "using incubating module(s): {0}",
+    javac: "using incubating module(s): {0}",
+    ecj: "using incubating module(s): {0}",
+};

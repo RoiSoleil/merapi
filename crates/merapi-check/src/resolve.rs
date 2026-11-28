@@ -1,7 +1,6 @@
 use merapi_diag::MessageKey;
 use merapi_model::{
-    ClassId, ConstValue, FieldId, FieldLookup, Flags, MethodId, MethodInfo, ModuleId,
-    PrimitiveType, Type,
+    ClassId, ConstValue, FieldId, FieldLookup, Flags, MethodId, MethodInfo, PrimitiveType, Type,
 };
 
 use crate::generics::{Conversion, TypeOps};
@@ -195,8 +194,10 @@ impl Attr<'_, '_> {
     }
 
     pub fn class_accessible(&self, class: ClassId) -> bool {
-        let package = self.cx.sources.files[self.cx.scope.file_index].package;
-        self.cx.sources.class_visible(self.model(), class, package)
+        let file = &self.cx.sources.files[self.cx.scope.file_index];
+        self.cx
+            .sources
+            .class_visible(self.model(), class, file.module, file.package)
     }
 
     pub fn field_constant(&self, field: FieldId, ty: &Type) -> Option<Const> {
@@ -430,7 +431,9 @@ impl Attr<'_, '_> {
             Resolved::Error => Resolved::Error,
             Resolved::Package(p) => {
                 let internal = format!("{}/{}", p.replace('.', "/"), name);
-                if let Some(c) = model.find(&internal) {
+                let file_index = self.cx.scope.file_index;
+                let module = self.cx.sources.files[file_index].module;
+                if let Some(c) = self.cx.sources.find(model, file_index, &internal) {
                     if !self.class_accessible(c) {
                         self.error(messages::CLASS_NOT_PUBLIC, at, &[name, p]);
                         return Resolved::Error;
@@ -440,14 +443,24 @@ impl Attr<'_, '_> {
                 if allow_pkg {
                     return Resolved::Package(format!("{p}.{name}"));
                 }
-                let pid = model.lookup_package(ModuleId::UNNAMED, &p.replace('.', "/"));
+                let package = p.replace('.', "/");
+                let pid = model.lookup_package(module, &package);
                 let has_sources = self
                     .cx
                     .sources
                     .files
                     .iter()
-                    .any(|f| f.package.as_str() == p.replace('.', "/"));
-                if !model.package_exists(pid) && !has_sources {
+                    .any(|f| f.package.as_str() == package && f.module == module);
+                if let Some(d) = crate::modules::invisible_package(
+                    model,
+                    module,
+                    &package,
+                    self.span_at(crate::attr::pref(site_node), site_node),
+                ) {
+                    if !self.constant_only {
+                        self.diags.push(d);
+                    }
+                } else if !model.package_exists(pid) && !has_sources {
                     self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[p]);
                 } else {
                     self.error(

@@ -119,7 +119,10 @@ fn debug_info(options: &Options) -> DebugInfo {
 
 fn lint_options(options: &Options) -> u8 {
     use merapi_check::lint::category_bit;
-    let mut enabled = category_bit("removal") | category_bit("options");
+    let mut enabled = category_bit("removal")
+        | category_bit("options")
+        | category_bit("module")
+        | category_bit("incubating");
     for flag in &options.flags {
         if flag == "-Xlint" {
             enabled = category_bit("all");
@@ -417,6 +420,7 @@ pub fn compile(
                         file,
                         path: source.path().to_path_buf(),
                         green,
+                        module: merapi_model::ModuleId::UNNAMED,
                     },
                     diagnostics,
                 )
@@ -435,6 +439,7 @@ pub fn compile(
                 file: unit.file,
                 path: unit.path.clone(),
                 green: unit.green.clone(),
+                module: merapi_model::ModuleId::UNNAMED,
             });
         }
         if syntax_errors && options.should_stop.should_stop(CompileState::Enter, true) {
@@ -470,9 +475,11 @@ pub fn compile(
         } else {
             options.class_path.clone()
         };
+        let setup = crate::modules::setup(options, &units, explicit);
         let mut model = match Model::new(ModelOptions {
             platform: Some(platform),
             class_path,
+            modules: setup.options.clone(),
         }) {
             Ok(m) => m,
             Err(e) => {
@@ -487,6 +494,45 @@ pub fn compile(
             options.flags.iter().any(|f| f == "-Xprefer:source"),
         );
         let model = model;
+        let mut output_modules: std::collections::HashMap<FileId, String> =
+            std::collections::HashMap::new();
+        for (unit, name) in units.iter_mut().zip(&setup.file_modules) {
+            if let Some(name) = name {
+                if let Some(id) = model.module(name) {
+                    unit.module = id;
+                }
+                if setup.multi {
+                    output_modules.insert(unit.file, name.clone());
+                }
+            }
+        }
+        reporter.emit(&setup.diagnostics);
+        let mut structure = crate::modules::graph_diagnostics(options, &model, &units);
+        structure.extend(crate::modules::structure_diagnostics(&model, &units));
+        reporter.emit(&structure);
+        if structure
+            .iter()
+            .any(|d| d.severity == merapi_diag::Severity::Error)
+            && options.should_stop.should_stop(CompileState::Attr, true)
+        {
+            reporter.flush();
+            return reporter.finish();
+        }
+        for module in &setup.options.source_modules {
+            if let Some(id) = model.module(&module.name)
+                && model.in_graph(id)
+                && !units.iter().any(|u| {
+                    u.module == id && u.path.file_name().is_some_and(|n| n == "module-info.java")
+                })
+                && let Some(path) = module
+                    .source_dirs
+                    .iter()
+                    .map(|d| d.join("module-info.java"))
+                    .find(|p| p.is_file())
+            {
+                model.request_source(merapi_span::Symbol::intern("module-info"), path);
+            }
+        }
         let entered = merapi_check::enter(
             &model,
             units,
@@ -595,6 +641,9 @@ pub fn compile(
         reporter.emit(&implicit_diagnostics[emitted_implicit..]);
         reporter.flush();
         for (name, file) in &requested_classes {
+            if name.as_str() == "module-info" {
+                continue;
+            }
             let defined = model
                 .find(name.as_str())
                 .is_some_and(|c| matches!(model.source(c), merapi_model::ClassSource::Source(_)));
@@ -689,7 +738,10 @@ pub fn compile(
                 let source = sources.get(unit.file);
                 let bytes = merapi_codegen::generate(&model, unit, &source, &opts);
                 let path = match &output_dir {
-                    Some(dir) => dir.join(format!("{}.class", unit.name)),
+                    Some(dir) => match output_modules.get(&unit.file) {
+                        Some(module) => dir.join(module).join(format!("{}.class", unit.name)),
+                        None => dir.join(format!("{}.class", unit.name)),
+                    },
                     None => source
                         .path()
                         .parent()

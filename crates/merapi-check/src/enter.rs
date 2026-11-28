@@ -26,6 +26,7 @@ pub struct ParsedFile {
     pub file: FileId,
     pub path: PathBuf,
     pub green: rowan::GreenNode,
+    pub module: ModuleId,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +40,7 @@ pub struct FileData {
     pub file: FileId,
     pub path: PathBuf,
     pub green: rowan::GreenNode,
+    pub module: ModuleId,
     pub package: Symbol,
     pub classes: Vec<usize>,
     scope: OnceLock<FileScope>,
@@ -477,7 +479,8 @@ struct Discover<'a> {
     classes: Vec<SourceClass>,
     pending: Vec<Pending>,
     base: usize,
-    seen: &'a mut FxHashMap<Symbol, ()>,
+    seen: &'a mut FxHashMap<(ModuleId, Symbol), ()>,
+    module: ModuleId,
     counters: FxHashMap<(Symbol, Symbol), u32>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
@@ -525,7 +528,7 @@ impl Discover<'_> {
         let decl_span = node_span(self.file, pos, node);
         let is_interface = matches!(
             node.kind(),
-            INTERFACE_DECL | ANNOTATION_TYPE_DECL | PACKAGE_DECL
+            INTERFACE_DECL | ANNOTATION_TYPE_DECL | PACKAGE_DECL | MODULE_DECL
         );
         if kind == NestKind::Member && decl.is_some() {
             let mut checked = flags.0;
@@ -568,11 +571,12 @@ impl Discover<'_> {
                     | RECORD_DECL
                     | ANNOTATION_TYPE_DECL
                     | PACKAGE_DECL
+                    | MODULE_DECL
                     | COMPILATION_UNIT
             );
         let index = self.base + self.classes.len();
         let key = Symbol::intern(&internal);
-        let duplicate = self.seen.insert(key, ()).is_some();
+        let duplicate = self.seen.insert((self.module, key), ()).is_some();
         self.classes.push(SourceClass {
             id: self.object,
             file: self.file_index,
@@ -691,7 +695,10 @@ impl Discover<'_> {
         let mut i = self.counters.get(&key).copied().unwrap_or(1);
         loop {
             let candidate = format!("{encl}${i}{name}");
-            if !self.seen.contains_key(&Symbol::intern(&candidate)) {
+            if !self
+                .seen
+                .contains_key(&(self.module, Symbol::intern(&candidate)))
+            {
                 self.counters.insert(key, i + 1);
                 return candidate;
             }
@@ -771,7 +778,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     let mut diagnostics = Vec::new();
     let mut files = Vec::new();
     let mut classes: Vec<SourceClass> = Vec::new();
-    let mut seen: FxHashMap<Symbol, ()> = FxHashMap::default();
+    let mut seen: FxHashMap<(ModuleId, Symbol), ()> = FxHashMap::default();
     let mut pending: Vec<Pending> = Vec::new();
     let mut anon_next: FxHashMap<usize, u32> = FxHashMap::default();
     for (file_index, unit) in units.into_iter().enumerate() {
@@ -786,6 +793,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             pending: Vec::new(),
             base: classes.len(),
             seen: &mut seen,
+            module: unit.module,
             counters: FxHashMap::default(),
             diagnostics: &mut diagnostics,
         };
@@ -814,6 +822,24 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                     ),
                 );
             }
+        }
+        if let Some(md) = root.module()
+            && unit
+                .path
+                .file_name()
+                .is_some_and(|n| n == "module-info.java")
+        {
+            let index = discover.class(
+                md.syntax(),
+                NestKind::Top,
+                None,
+                "module-info".to_string(),
+                "module-info".to_string(),
+                true,
+                None,
+                false,
+            );
+            file_classes.push(index);
         }
         if root.is_implicitly_declared_class() {
             let stem = unit
@@ -946,6 +972,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             file: unit.file,
             path: unit.path,
             green: unit.green,
+            module: unit.module,
             package: Symbol::intern(&package),
             classes: file_classes,
             scope: OnceLock::new(),
@@ -963,6 +990,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     });
     let mut kept = Vec::with_capacity(classes.len());
     for (index, (p, mut class)) in pending.into_iter().zip(classes).enumerate() {
+        let module = sources.files[class.file].module;
         class.id = model.object_class();
         if p.duplicate {
             kept.push(class);
@@ -973,7 +1001,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             index,
         };
         match model.define_class(
-            ModuleId::UNNAMED,
+            module,
             &p.internal,
             ClassSource::Source(Arc::new(completer)),
         ) {
@@ -1035,10 +1063,18 @@ impl Sources {
         ast::CompilationUnit::cast_root(SyntaxNode::new_root(self.files[file].green.clone()))
     }
 
-    pub fn class_visible(&self, model: &Model, class: ClassId, from_package: Symbol) -> bool {
-        if model.class_package(class)
-            == model.lookup_package(ModuleId::UNNAMED, from_package.as_str())
-        {
+    pub fn find(&self, model: &Model, file: usize, internal: &str) -> Option<ClassId> {
+        model.find_class(self.files[file].module, internal)
+    }
+
+    pub fn class_visible(
+        &self,
+        model: &Model,
+        class: ClassId,
+        from_module: ModuleId,
+        from_package: Symbol,
+    ) -> bool {
+        if model.class_package(class) == model.lookup_package(from_module, from_package.as_str()) {
             return true;
         }
         if let Some(i) = self.class_index(class) {
@@ -1107,7 +1143,7 @@ impl Sources {
             a.name().is_some_and(|n| {
                 let text = n.text().to_string();
                 let found = if text.contains('.') {
-                    model.find_class(ModuleId::UNNAMED, &text.replace('.', "/"))
+                    self.find(model, scope.file_index, &text.replace('.', "/"))
                 } else {
                     match scope.find_type(&text) {
                         Lookup::Found(c) => Some(c),
@@ -1318,12 +1354,20 @@ impl Sources {
                     .unwrap_or_else(|| import.syntax().text_range().start())
             };
             let import_end = import.syntax().text_range().end();
+            let package_at = |segments: usize| -> Span {
+                let start = if segments >= 2 {
+                    dot_pos(segments - 2)
+                } else {
+                    name.syntax().text_range().start()
+                };
+                span(fid, start, import_end)
+            };
             let dotted = |n: usize| -> std::result::Result<ClassId, Option<(ClassId, usize)>> {
                 for i in 0..n {
                     let internal = texts[..=i].join("/");
-                    if let Some(c) = model
-                        .find(&internal)
-                        .or_else(|| self.class_named(&internal))
+                    if let Some(c) = self
+                        .find(model, file_index, &internal)
+                        .or_else(|| self.class_named(file.module, &internal))
                     {
                         let mut cur = c;
                         for (j, t) in texts.iter().enumerate().take(n).skip(i + 1) {
@@ -1346,13 +1390,25 @@ impl Sources {
                     }
                     continue;
                 }
-                let pid = model.lookup_package(ModuleId::UNNAMED, &package);
-                let has_sources = self.files.iter().any(|f| f.package.as_str() == package);
+                let pid = model.lookup_package(file.module, &package);
+                let has_sources = self
+                    .files
+                    .iter()
+                    .any(|f| f.package.as_str() == package && f.module == file.module);
                 if !model.package_exists(pid) && !has_sources {
+                    let at = span(fid, dot_pos(texts.len() - 1), import_end);
                     scope.diagnostics.push(
-                        Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
-                            .arg(texts.join("."))
-                            .at(span(fid, dot_pos(texts.len() - 1), import_end)),
+                        crate::modules::invisible_package(
+                            model,
+                            file.module,
+                            &package,
+                            package_at(texts.len()),
+                        )
+                        .unwrap_or_else(|| {
+                            Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
+                                .arg(texts.join("."))
+                                .at(at)
+                        }),
                     );
                     continue;
                 }
@@ -1386,7 +1442,7 @@ impl Sources {
             };
             if let Some(class) = found
                 && class_segments >= 2
-                && !self.class_visible(model, class, self.files[file_index].package)
+                && !self.class_visible(model, class, file.module, file.package)
             {
                 scope.diagnostics.push(
                     Diagnostic::error(messages::CLASS_NOT_PUBLIC)
@@ -1398,10 +1454,31 @@ impl Sources {
             }
             let Some(class) = found else {
                 let package = texts[..class_segments - 1].join("/");
-                let pid = model.lookup_package(ModuleId::UNNAMED, &package);
-                let has_sources = self.files.iter().any(|f| f.package.as_str() == package);
+                let pid = model.lookup_package(file.module, &package);
+                let has_sources = self
+                    .files
+                    .iter()
+                    .any(|f| f.package.as_str() == package && f.module == file.module);
                 let at = span(fid, dot_pos(class_segments - 2), import_end);
-                if class_segments >= 2 && !model.package_exists(pid) && !has_sources {
+                if class_segments >= 2
+                    && let Some(d) = crate::modules::invisible_package(
+                        model,
+                        file.module,
+                        &package,
+                        package_at(class_segments - 1),
+                    )
+                {
+                    scope.diagnostics.push(d);
+                    if !import.is_static()
+                        && let Some(hidden) =
+                            model.find_in_any_module(&texts[..class_segments].join("/"))
+                    {
+                        scope
+                            .single
+                            .entry(Symbol::intern(&texts[class_segments - 1]))
+                            .or_insert(hidden);
+                    }
+                } else if class_segments >= 2 && !model.package_exists(pid) && !has_sources {
                     scope.diagnostics.push(
                         Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                             .arg(texts[..class_segments - 1].join("."))
@@ -1435,10 +1512,13 @@ impl Sources {
         scope
     }
 
-    fn class_named(&self, internal: &str) -> Option<ClassId> {
+    fn class_named(&self, module: ModuleId, internal: &str) -> Option<ClassId> {
         let sym = Symbol::intern(internal);
         self.classes().iter().find_map(|c| {
             let file = &self.files[c.file];
+            if file.module != module {
+                return None;
+            }
             let full = if file.package.as_str().is_empty() {
                 c.simple_name
             } else {
@@ -1614,7 +1694,7 @@ impl Sources {
         {
             superclass = Some(Type::parameterized(e, vec![Type::class(class.id)], None));
         }
-        if superclass.is_none() && class.id != self.syms.object {
+        if superclass.is_none() && class.id != self.syms.object && class.node.kind != MODULE_DECL {
             superclass = Some(self.syms.object_type());
         }
         if class.node.kind == ANNOTATION_TYPE_DECL {
@@ -1738,6 +1818,9 @@ impl Sources {
             }
             if class.node.kind == PACKAGE_DECL {
                 class_flags |= Flags::SYNTHETIC.0;
+            }
+            if class.node.kind == MODULE_DECL {
+                class_flags = 0x8000;
             }
         } else {
             class_flags |= Flags::SUPER.0;
@@ -3377,9 +3460,12 @@ impl TypeScope<'_> {
             Lookup::Found(c) => (c, 1),
             _ => (1..segments.len()).find_map(|i| {
                 let internal = segments[..=i].join("/");
-                self.model
-                    .find(&internal)
-                    .or_else(|| self.sources.class_named(&internal))
+                self.sources
+                    .find(self.model, self.file_index, &internal)
+                    .or_else(|| {
+                        self.sources
+                            .class_named(self.sources.files[self.file_index].module, &internal)
+                    })
                     .map(|c| (c, i + 1))
             })?,
         };
@@ -3529,14 +3615,15 @@ impl TypeScope<'_> {
         } else {
             format!("{package}/{name}")
         };
-        if let Some(c) = self.model.find(&internal) {
+        let find = |internal: &str| self.sources.find(self.model, self.file_index, internal);
+        if let Some(c) = find(&internal) {
             return Lookup::Found(c);
         }
         let mut found: Option<ClassId> = None;
         for p in &scope.on_demand {
-            let candidate = match self.model.find(p.as_str()) {
+            let candidate = match find(p.as_str()) {
                 Some(owner) => self.sources.find_member_type(self.model, owner, name),
-                None => self.model.find(&format!("{p}/{name}")),
+                None => find(&format!("{p}/{name}")),
             };
             if let Some(c) = candidate {
                 match found {
@@ -3555,7 +3642,7 @@ impl TypeScope<'_> {
         }
         if found.is_none() {
             for p in &scope.module_packages {
-                if let Some(c) = self.model.find(&format!("{p}/{name}")) {
+                if let Some(c) = find(&format!("{p}/{name}")) {
                     match found {
                         Some(prev) if prev != c => return Lookup::Ambiguous,
                         _ => found = Some(c),
@@ -3963,11 +4050,13 @@ impl TypeScope<'_> {
                     },
                     TypeOrPackage::Package(p) => {
                         let internal = format!("{}/{}", p.replace('.', "/"), name);
-                        if let Some(c) = self.model.find(&internal) {
+                        let file_data = &self.sources.files[self.file_index];
+                        if let Some(c) = self.sources.find(self.model, self.file_index, &internal) {
                             if !self.sources.class_visible(
                                 self.model,
                                 c,
-                                self.sources.files[self.file_index].package,
+                                file_data.module,
+                                file_data.package,
                             ) {
                                 diagnostics.push(
                                     Diagnostic::error(messages::CLASS_NOT_PUBLIC)
@@ -3982,15 +4071,30 @@ impl TypeScope<'_> {
                         if allow_package {
                             return TypeOrPackage::Package(format!("{p}.{name}"));
                         }
-                        let pid = self
-                            .model
-                            .lookup_package(ModuleId::UNNAMED, &p.replace('.', "/"));
-                        let has_sources = self
-                            .sources
-                            .files
-                            .iter()
-                            .any(|f| f.package.as_str() == p.replace('.', "/"));
-                        if !self.model.package_exists(pid) && !has_sources {
+                        let package = p.replace('.', "/");
+                        let pid = self.model.lookup_package(file_data.module, &package);
+                        let has_sources =
+                            self.sources.files.iter().any(|f| {
+                                f.package.as_str() == package && f.module == file_data.module
+                            });
+                        let package_at = match first_token(q.syntax(), DOT) {
+                            Some(d) => {
+                                span(file, d.text_range().start(), q.syntax().text_range().end())
+                            }
+                            None => span(
+                                file,
+                                q.syntax().text_range().start(),
+                                q.syntax().text_range().end(),
+                            ),
+                        };
+                        if let Some(d) = crate::modules::invisible_package(
+                            self.model,
+                            file_data.module,
+                            &package,
+                            package_at,
+                        ) {
+                            diagnostics.push(d);
+                        } else if !self.model.package_exists(pid) && !has_sources {
                             diagnostics.push(
                                 Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                                     .arg(p)

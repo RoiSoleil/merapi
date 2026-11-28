@@ -1809,6 +1809,11 @@ pub fn attribute_with<'a>(
         fields.push(field);
     }
     let interfaces = info.interfaces.iter().filter_map(Type::class_id).collect();
+    let module = if class_node.kind() == merapi_syntax::SyntaxKind::MODULE_DECL {
+        crate::modules::directives(&cx, &class_node, &mut diagnostics).map(Box::new)
+    } else {
+        None
+    };
     let unit = ClassUnit {
         class: cx.class,
         name: info.name,
@@ -1831,6 +1836,7 @@ pub fn attribute_with<'a>(
             .then(|| Symbol::intern(&model.class_signature(info))),
         nest: crate::nested::nest_info(&cx),
         annotations,
+        module,
     };
     diagnostics.extend(crate::check::cyclic_constructors(&unit));
     let mut units = vec![unit];

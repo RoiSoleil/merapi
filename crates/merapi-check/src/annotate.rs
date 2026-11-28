@@ -143,6 +143,7 @@ pub(crate) enum DeclKind {
     VarParameter,
     Local { var: bool },
     Package,
+    Module,
     RecordComponent,
 }
 
@@ -185,6 +186,7 @@ fn decl_applicable(target: &str, kind: DeclKind) -> bool {
         "CONSTRUCTOR" => matches!(kind, DeclKind::Constructor),
         "ANNOTATION_TYPE" => matches!(kind, DeclKind::Type { annotation: true }),
         "PACKAGE" => matches!(kind, DeclKind::Package),
+        "MODULE" => matches!(kind, DeclKind::Module),
         "LOCAL_VARIABLE" => matches!(kind, DeclKind::Local { .. }),
         _ => false,
     }
@@ -201,7 +203,7 @@ fn type_use_applicable(kind: DeclKind) -> bool {
         DeclKind::Method { void } => !void,
         DeclKind::Local { var } => !var,
         DeclKind::VarParameter => false,
-        DeclKind::Package => false,
+        DeclKind::Package | DeclKind::Module => false,
     }
 }
 
@@ -1390,6 +1392,15 @@ fn collect_annotations(
                 .modifiers()
                 .is_some_and(|m| m.annotations().next().is_some());
             let a = attr.annotate(pd.modifiers().as_ref(), DeclKind::Package, "");
+            out.class = a.decl;
+        }
+        return out;
+    }
+    if let Some(node) = &class_node
+        && node.kind() == MODULE_DECL
+    {
+        if let Some(md) = ast::ModuleDecl::cast(node.clone()) {
+            let a = attr.annotate(md.modifiers().as_ref(), DeclKind::Module, "");
             out.class = a.decl;
         }
         return out;

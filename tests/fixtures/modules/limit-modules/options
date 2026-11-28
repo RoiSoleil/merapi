@@ -1,0 +1,1 @@
+--limit-modules java.base,java.logging

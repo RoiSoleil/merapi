@@ -1,0 +1,1 @@
+--module-source-path src --add-reads b=a

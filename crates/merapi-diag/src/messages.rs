@@ -265,3 +265,45 @@ pub const ADDOPENS_IGNORED: MessageKey = MessageKey {
     javac: "--add-opens has no effect at compile time",
     ecj: "--add-opens has no effect at compile time",
 };
+
+pub const MODULE_FOR_OPTION_NOT_FOUND: MessageKey = MessageKey {
+    code: "M0121",
+    merapi: "module `{1}` given to option `{0}` not found",
+    javac: "module name in {0} option not found: {1}",
+    ecj: "module name in {0} option not found: {1}",
+};
+
+pub const OUTPUT_DIR_REQUIRED_WITH_MODULE: MessageKey = MessageKey {
+    code: "M0122",
+    merapi: "an output directory (`-d`) is required with `-m`",
+    javac: "class output directory must be specified if -m option is used",
+    ecj: "class output directory must be specified if -m option is used",
+};
+
+pub const MODULE_SOURCE_PATH_REQUIRED_WITH_MODULE: MessageKey = MessageKey {
+    code: "M0123",
+    merapi: "`--module-source-path` is required with `-m`",
+    javac: "module source path must be specified if -m option is used",
+    ecj: "module source path must be specified if -m option is used",
+};
+
+pub const MODULE_NOT_FOUND_IN_MODULE_SOURCE_PATH: MessageKey = MessageKey {
+    code: "M0124",
+    merapi: "module `{0}` not found in the module source path",
+    javac: "module {0} not found in module source path",
+    ecj: "module {0} not found in module source path",
+};
+
+pub const SOURCE_TARGET_CONFLICT_LEGACY: MessageKey = MessageKey {
+    code: "M0125",
+    merapi: "source release {0} requires target release {1}",
+    javac: "source release {0} requires target release {1}",
+    ecj: "Target level '{1}' is incompatible with source level '{0}'",
+};
+
+pub const TARGET_DEFAULT_SOURCE_CONFLICT_LEGACY: MessageKey = MessageKey {
+    code: "M0126",
+    merapi: "target release {0} conflicts with default source release {1}",
+    javac: "target release {0} conflicts with default source release {1}",
+    ecj: "Target level '{0}' is incompatible with source level '{1}'",
+};

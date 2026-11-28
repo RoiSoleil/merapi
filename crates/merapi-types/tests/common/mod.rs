@@ -31,6 +31,7 @@ pub fn env() -> Option<&'static Env> {
         let model = Model::new(ModelOptions {
             platform: Some(Platform::current(&jdk.home).unwrap()),
             class_path: Vec::new(),
+            ..Default::default()
         })
         .unwrap();
         let model: &'static Model = Box::leak(Box::new(model));

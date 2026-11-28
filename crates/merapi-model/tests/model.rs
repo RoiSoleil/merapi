@@ -24,6 +24,7 @@ fn model(jdk: &Jdk, class_path: Vec<PathBuf>) -> Model {
     Model::new(ModelOptions {
         platform: Some(Platform::current(&jdk.home).unwrap()),
         class_path,
+        ..Default::default()
     })
     .unwrap()
 }
@@ -34,6 +35,7 @@ fn release_model(jdk: &Jdk, release: u32, class_path: Vec<PathBuf>) -> Option<Mo
         Model::new(ModelOptions {
             platform: Some(platform),
             class_path,
+            ..Default::default()
         })
         .unwrap(),
     )

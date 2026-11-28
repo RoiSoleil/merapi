@@ -12,6 +12,7 @@ fn model() -> Option<Model> {
     Model::new(ModelOptions {
         platform: Some(platform),
         class_path: Vec::new(),
+        ..Default::default()
     })
     .ok()
 }
@@ -29,6 +30,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             file,
             path: "A.java".into(),
             green,
+            module: merapi_model::ModuleId::UNNAMED,
         }],
         CheckOptions {
             major_version: 69,
@@ -67,6 +69,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             file,
             path: "A.java".into(),
             green,
+            module: merapi_model::ModuleId::UNNAMED,
         }],
         CheckOptions {
             major_version: 69,

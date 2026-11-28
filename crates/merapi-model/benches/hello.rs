@@ -20,6 +20,7 @@ fn hello(java_home: &std::path::Path) -> [Duration; 5] {
     let model = Model::new(ModelOptions {
         platform: Some(platform),
         class_path: Vec::new(),
+        ..Default::default()
     })
     .unwrap();
     let t1 = Instant::now();
@@ -66,6 +67,7 @@ fn main() {
             let model = Model::new(ModelOptions {
                 platform: Some(Platform::current(&jdk.home).unwrap()),
                 class_path: Vec::new(),
+                ..Default::default()
             })
             .unwrap();
             let start = Instant::now();
@@ -83,6 +85,7 @@ fn main() {
             let model = Model::new(ModelOptions {
                 platform: Some(Platform::current(&jdk.home).unwrap()),
                 class_path: Vec::new(),
+                ..Default::default()
             })
             .unwrap();
             model.complete(model.object_class()).unwrap();
@@ -101,6 +104,7 @@ fn main() {
             let model = Model::new(ModelOptions {
                 platform: Some(Platform::current(&jdk.home).unwrap()),
                 class_path: Vec::new(),
+                ..Default::default()
             })
             .unwrap();
             let start = Instant::now();

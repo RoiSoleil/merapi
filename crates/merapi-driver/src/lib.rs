@@ -1,5 +1,6 @@
 pub mod argfile;
 pub mod encoding;
+mod modules;
 pub mod options;
 mod pipeline;
 mod release;
@@ -279,7 +280,23 @@ fn compile(
     emitter: &mut Emitter,
     out: &mut Output<'_>,
 ) -> ExitCode {
-    if options.sources.is_empty() {
+    let mut module_sources = Vec::new();
+    if let Some(list) = &options.modules.module {
+        match modules::module_sources(options, list) {
+            Ok(found) => module_sources = found,
+            Err(diagnostic) => {
+                let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
+                return ExitCode::CommandLine;
+            }
+        }
+    }
+    let paths: Vec<std::path::PathBuf> = options
+        .sources
+        .iter()
+        .cloned()
+        .chain(module_sources)
+        .collect();
+    if paths.is_empty() {
         let diagnostic = Diagnostic::error(messages::NO_SOURCE_FILES);
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
         let _ = write!(out.stderr, "{}", usage_text(options.mode));
@@ -287,7 +304,7 @@ fn compile(
     }
     let mut status = ExitCode::Ok;
     let mut files = Vec::new();
-    for path in &options.sources {
+    for path in &paths {
         let shown = path.display().to_string();
         let diagnostic = match std::fs::read(path) {
             Ok(bytes) => match charset.decode(&bytes) {

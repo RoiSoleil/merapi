@@ -205,6 +205,7 @@ errors/record-errors
 errors/release-invalid
 errors/release-option-conflict
 errors/release-target8-modules
+errors/release10-api
 errors/release8-api
 errors/returns
 errors/sealed-errors
@@ -228,3 +229,16 @@ errors/twr-effectively-final
 errors/unreachable
 errors/var-decl-not-allowed
 errors/void-value
+modules/add-exports
+modules/add-exports-release
+modules/add-modules-missing
+modules/add-reads
+modules/add-reads-missing
+modules/directive-errors
+modules/limit-modules
+modules/multi
+modules/multi-errors
+modules/patch-module
+modules/single
+modules/structure-errors
+modules/unnamed-not-visible

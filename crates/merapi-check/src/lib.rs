@@ -26,6 +26,7 @@ pub mod lambda_to_method;
 pub mod lint;
 mod lower;
 pub mod messages;
+pub mod modules;
 mod mref;
 mod nested;
 mod patterns;

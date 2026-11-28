@@ -2,9 +2,9 @@ mod annotations;
 mod method;
 mod state;
 
-use merapi_check::ir::{ClassUnit, Const, Initializer, MethodKind, StmtKind};
-use merapi_classfile::InnerClass;
-use merapi_classfile::write::{Attr, ClassBuilder, WriteError};
+use merapi_check::ir::{ClassUnit, Const, Initializer, MethodKind, ModuleDirectives, StmtKind};
+use merapi_classfile::write::{Attr, ClassBuilder, ModuleAttr, ModuleExport, WriteError};
+use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
 use merapi_span::SourceFile;
 
@@ -18,6 +18,77 @@ pub struct CodegenOptions {
     pub source: bool,
 }
 
+fn generate_module(
+    model: &Model,
+    unit: &ClassUnit,
+    module: &ModuleDirectives,
+    opts: &CodegenOptions,
+) -> Result<Vec<u8>, WriteError> {
+    let mut cb = ClassBuilder::new(opts.major_version, 0x8000, "module-info", None);
+    if opts.source {
+        let i = cb.pool.utf8(unit.source_file.as_str());
+        cb.attributes.push(Attr::SourceFile(i));
+    }
+    let mut annos = annotations::Emitter {
+        model,
+        descriptors: Vec::new(),
+    };
+    let class_annos = annos.declaration(&mut cb.pool, &unit.annotations.class);
+    cb.attributes.extend(class_annos);
+    let pool = &mut cb.pool;
+    let name = pool.module(module.name.as_str());
+    let version = module.version.map_or(0, |v| pool.utf8(v.as_str()));
+    let requires = module
+        .requires
+        .iter()
+        .map(|(m, flags, v)| ModuleRequire {
+            module: pool.module(m.as_str()),
+            flags: *flags,
+            version: v.map_or(0, |v| pool.utf8(v.as_str())),
+        })
+        .collect();
+    let mut packages = |list: &[(merapi_span::Symbol, u16, Vec<merapi_span::Symbol>)]| {
+        list.iter()
+            .map(|(p, flags, to)| ModuleExport {
+                package: pool.package(p.as_str()),
+                flags: *flags,
+                to: to.iter().map(|t| pool.module(t.as_str())).collect(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let exports = packages(&module.exports);
+    let opens = packages(&module.opens);
+    let uses = module
+        .uses
+        .iter()
+        .map(|c| pool.class(model.class_name(*c).as_str()))
+        .collect();
+    let provides = module
+        .provides
+        .iter()
+        .map(|(s, impls)| {
+            (
+                pool.class(model.class_name(*s).as_str()),
+                impls
+                    .iter()
+                    .map(|c| pool.class(model.class_name(*c).as_str()))
+                    .collect(),
+            )
+        })
+        .collect();
+    cb.attributes.push(Attr::Module(Box::new(ModuleAttr {
+        name,
+        flags: module.flags,
+        version,
+        requires,
+        exports,
+        opens,
+        uses,
+        provides,
+    })));
+    cb.to_bytes()
+}
+
 fn access(flags: Flags, mask: u32) -> u16 {
     (flags.0 & mask & 0xFFFF) as u16
 }
@@ -28,6 +99,9 @@ pub fn generate(
     source: &SourceFile,
     opts: &CodegenOptions,
 ) -> Result<Vec<u8>, WriteError> {
+    if let Some(module) = &unit.module {
+        return generate_module(model, unit, module, opts);
+    }
     let super_name = unit.superclass.map(|s| model.class_name(s));
     let mut class_flags = unit.flags;
     if class_flags.contains(Flags::PROTECTED) {

@@ -11,6 +11,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
     let model = Model::new(ModelOptions {
         platform: Some(Platform::current(&jdk.home).ok()?),
         class_path: Vec::new(),
+        ..Default::default()
     })
     .ok()?;
     let sources = SourceMap::new();
@@ -22,6 +23,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             file,
             path: "A.java".into(),
             green,
+            module: merapi_model::ModuleId::UNNAMED,
         }],
         CheckOptions {
             major_version,

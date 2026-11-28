@@ -695,6 +695,19 @@ pub struct ClassUnit {
     pub signature: Option<Symbol>,
     pub nest: Nest,
     pub annotations: crate::annotate::ClassAnnotations,
+    pub module: Option<Box<ModuleDirectives>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModuleDirectives {
+    pub name: Symbol,
+    pub flags: u16,
+    pub version: Option<Symbol>,
+    pub requires: Vec<(Symbol, u16, Option<Symbol>)>,
+    pub exports: Vec<(Symbol, u16, Vec<Symbol>)>,
+    pub opens: Vec<(Symbol, u16, Vec<Symbol>)>,
+    pub uses: Vec<ClassId>,
+    pub provides: Vec<(ClassId, Vec<ClassId>)>,
 }
 
 #[derive(Clone, Debug, Default)]

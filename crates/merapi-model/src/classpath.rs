@@ -33,6 +33,19 @@ fn is_listed_class(base: &str) -> bool {
     base != "module-info" && base != "package-info" && !base.is_empty()
 }
 
+impl Jar {
+    pub(crate) fn automatic_module_name(&self) -> Option<String> {
+        let mut archive = self.archive.lock();
+        let mut file = archive.by_name("META-INF/MANIFEST.MF").ok()?;
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
+        text.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            (key.trim() == "Automatic-Module-Name").then(|| value.trim().to_string())
+        })
+    }
+}
+
 impl Entry {
     pub(crate) fn open(path: &Path) -> Result<Option<Entry>> {
         if path.is_dir() {
@@ -72,6 +85,29 @@ impl Entry {
             packages,
             entries,
         })))
+    }
+
+    pub(crate) fn packages(&self) -> Vec<String> {
+        match self {
+            Entry::Directory(root) => {
+                let mut out = Vec::new();
+                collect_packages(root, root, "class", &mut out);
+                out
+            }
+            Entry::Jar(jar) => {
+                let mut out: Vec<String> = jar
+                    .entries
+                    .iter()
+                    .filter(|e| !e.starts_with("META-INF/"))
+                    .filter(|e| split(e).1 != "module-info")
+                    .map(|e| split(e).0.to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                out.sort();
+                out.dedup();
+                out
+            }
+        }
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -160,6 +196,42 @@ impl Entry {
                 Ok(Some(bytes))
             }
         }
+    }
+}
+
+pub(crate) fn collect_packages(root: &Path, dir: &Path, extension: &str, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut has_file = false;
+    let mut children = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => children.push(path),
+            Ok(t)
+                if t.is_file()
+                    && path.extension().is_some_and(|e| e == extension)
+                    && path.file_stem().is_some_and(|s| s != "module-info") =>
+            {
+                has_file = true;
+            }
+            _ => {}
+        }
+    }
+    if has_file
+        && dir != root
+        && let Ok(relative) = dir.strip_prefix(root)
+    {
+        let parts: Vec<String> = relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        out.push(parts.join("/"));
+    }
+    children.sort();
+    for child in children {
+        collect_packages(root, &child, extension, out);
     }
 }
 

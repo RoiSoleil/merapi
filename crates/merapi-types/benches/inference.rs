@@ -91,6 +91,7 @@ fn main() {
     let model = Model::new(ModelOptions {
         platform: Some(Platform::current(&jdk.home).unwrap()),
         class_path: Vec::new(),
+        ..Default::default()
     })
     .unwrap();
     let types = Types::new(&model);

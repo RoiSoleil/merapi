@@ -871,8 +871,15 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
     let mut module = None;
     let mut packages = Vec::new();
     let mut main_class = None;
+    let mut resolution = 0;
     for raw in cf.attributes.iter() {
         match raw.decode(cp).map_err(fmt_err)? {
+            Attribute::Unknown { name_index, data }
+                if cp.utf8(name_index).is_ok_and(|n| n == "ModuleResolution")
+                    && data.len() == 2 =>
+            {
+                resolution = u16::from_be_bytes([data[0], data[1]]);
+            }
             Attribute::Module(m) => module = Some(m),
             Attribute::ModulePackages(table) => {
                 for i in table.iter() {
@@ -946,6 +953,7 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
         provides,
         packages: packages.into_boxed_slice(),
         main_class,
+        resolution,
     })
 }
 

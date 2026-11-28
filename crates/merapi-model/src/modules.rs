@@ -1,0 +1,210 @@
+use std::path::{Path, PathBuf};
+
+use crate::classpath::Entry;
+use crate::symbols::ModuleInfo;
+
+#[derive(Clone, Debug, Default)]
+pub struct ModuleOptions {
+    pub module_path: Vec<PathBuf>,
+    pub source_modules: Vec<SourceModule>,
+    pub add_modules: Vec<String>,
+    pub limit_modules: Vec<String>,
+    pub add_exports: Vec<AddExports>,
+    pub add_reads: Vec<AddReads>,
+    pub patch: Vec<(String, Vec<PathBuf>)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SourceModule {
+    pub name: String,
+    pub info: ModuleInfo,
+    pub source_dirs: Vec<PathBuf>,
+    pub packages: Vec<String>,
+    pub root: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddExports {
+    pub module: String,
+    pub package: String,
+    pub targets: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddReads {
+    pub module: String,
+    pub targets: Vec<String>,
+}
+
+pub const ALL_UNNAMED: &str = "ALL-UNNAMED";
+pub const ALL_SYSTEM: &str = "ALL-SYSTEM";
+pub const ALL_MODULE_PATH: &str = "ALL-MODULE-PATH";
+pub const ALL_DEFAULT: &str = "ALL-DEFAULT";
+
+pub(crate) enum Found {
+    Explicit { info: ModuleInfo, entry: Entry },
+    Automatic { name: String, entry: Entry },
+}
+
+impl Found {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Found::Explicit { info, .. } => info.name.as_str(),
+            Found::Automatic { name, .. } => name,
+        }
+    }
+}
+
+fn module_info_of(entry: &Entry) -> Option<ModuleInfo> {
+    let bytes = entry.read("module-info").ok()??;
+    crate::reader::read_module_info(&bytes).ok()
+}
+
+fn open_module(path: &Path) -> Option<Found> {
+    let entry = Entry::open(path).ok()??;
+    if let Some(info) = module_info_of(&entry) {
+        return Some(Found::Explicit { info, entry });
+    }
+    match &entry {
+        Entry::Jar(jar) => {
+            let name = jar
+                .automatic_module_name()
+                .or_else(|| automatic_name(path))?;
+            Some(Found::Automatic { name, entry })
+        }
+        Entry::Directory(_) => None,
+    }
+}
+
+pub(crate) fn scan_module_path(paths: &[PathBuf]) -> Vec<Found> {
+    let mut out: Vec<Found> = Vec::new();
+    let push = |found: Found, out: &mut Vec<Found>| {
+        if !out.iter().any(|f| f.name() == found.name()) {
+            out.push(found);
+        }
+    };
+    for path in paths {
+        if path.is_dir() && !path.join("module-info.class").is_file() {
+            let Ok(children) = std::fs::read_dir(path) else {
+                continue;
+            };
+            let mut children: Vec<PathBuf> = children.flatten().map(|e| e.path()).collect();
+            children.sort();
+            for child in children {
+                let is_jar = child.extension().is_some_and(|e| e == "jar");
+                if (is_jar && child.is_file()) || child.join("module-info.class").is_file() {
+                    if let Some(found) = open_module(&child) {
+                        push(found, &mut out);
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(found) = open_module(path) {
+            push(found, &mut out);
+        }
+    }
+    out
+}
+
+pub fn automatic_name(path: &Path) -> Option<String> {
+    let file = path.file_name()?.to_str()?;
+    let mut name = file.strip_suffix(".jar").unwrap_or(file).to_string();
+    let bytes = name.as_bytes();
+    let mut cut = None;
+    for i in 0..bytes.len() {
+        if bytes[i] != b'-' {
+            continue;
+        }
+        let digits = bytes[i + 1..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let after = bytes.get(i + 1 + digits);
+        if digits > 0 && after.is_none_or(|&b| b == b'.') {
+            cut = Some(i);
+            break;
+        }
+    }
+    if let Some(i) = cut {
+        name.truncate(i);
+    }
+    let mut cleaned = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            cleaned.push(c);
+        } else if !cleaned.ends_with('.') {
+            cleaned.push('.');
+        }
+    }
+    let cleaned = cleaned.trim_matches('.').to_string();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+pub fn parse_add_exports(value: &str) -> Option<AddExports> {
+    let (source, targets) = value.split_once('=')?;
+    let (module, package) = source.split_once('/')?;
+    let targets: Vec<String> = targets
+        .split(',')
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    if module.is_empty() || package.is_empty() || targets.is_empty() {
+        return None;
+    }
+    Some(AddExports {
+        module: module.to_string(),
+        package: package.replace('.', "/"),
+        targets,
+    })
+}
+
+pub fn parse_add_reads(value: &str) -> Option<AddReads> {
+    let (module, targets) = value.split_once('=')?;
+    let targets: Vec<String> = targets
+        .split(',')
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    if module.is_empty() || targets.is_empty() {
+        return None;
+    }
+    Some(AddReads {
+        module: module.to_string(),
+        targets,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_names() {
+        let name = |s: &str| automatic_name(Path::new(s));
+        assert_eq!(name("foo-bar-1.2.3.jar").as_deref(), Some("foo.bar"));
+        assert_eq!(name("commons_lang3.jar").as_deref(), Some("commons.lang3"));
+        assert_eq!(name("a..b--c.jar").as_deref(), Some("a.b.c"));
+        assert_eq!(name("guava-33.0-jre.jar").as_deref(), Some("guava"));
+    }
+
+    #[test]
+    fn option_values() {
+        assert_eq!(
+            parse_add_exports("java.base/jdk.internal.misc=ALL-UNNAMED,m"),
+            Some(AddExports {
+                module: "java.base".into(),
+                package: "jdk/internal/misc".into(),
+                targets: vec!["ALL-UNNAMED".into(), "m".into()],
+            })
+        );
+        assert_eq!(parse_add_exports("java.base=x"), None);
+        assert_eq!(
+            parse_add_reads("m=n,,o"),
+            Some(AddReads {
+                module: "m".into(),
+                targets: vec!["n".into(), "o".into()],
+            })
+        );
+    }
+}
