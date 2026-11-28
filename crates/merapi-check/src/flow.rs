@@ -335,6 +335,24 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
             let Some(Initializer::Block { body, .. }) =
                 entry.block.and_then(|i| unit.initializers.get(i))
             else {
+                if entry.block.is_none() {
+                    let field = unit.initializers.iter().find_map(|i| match i {
+                        Initializer::Field {
+                            value,
+                            pos,
+                            is_static,
+                            ..
+                        } if *pos == entry.pos && *is_static == entry.is_static => Some(value),
+                        _ => None,
+                    });
+                    if let Some(value) = field {
+                        let mut found = Vec::new();
+                        crate::walk::lambdas_in_expr(value, &mut found);
+                        for l in found {
+                            flow.lambda(l);
+                        }
+                    }
+                }
                 continue;
             };
             flow.stats(&body.stmts);

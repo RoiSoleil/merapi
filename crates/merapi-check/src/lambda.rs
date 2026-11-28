@@ -151,19 +151,23 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn not_functional(&self, pt: &Type, e: &FunctionalError) -> String {
-        let shown = self.display(pt);
+        let shown = match pt {
+            Type::Class(c) => self.display(&Type::class(c.class)),
+            other => self.display(other),
+        };
+        let symbol = |c: ClassId| self.display(&Type::class(c));
         match e {
             FunctionalError::NoAbstracts(c) => format!(
                 "{shown} is not a functional interface\n  no abstract method found in interface {}",
-                self.types().simple_name(*c)
+                symbol(*c)
             ),
             FunctionalError::IncompatibleAbstracts(c) => format!(
                 "{shown} is not a functional interface\n  multiple non-overriding abstract methods found in interface {}",
-                self.types().simple_name(*c)
+                symbol(*c)
             ),
             FunctionalError::IncompatibleDescriptors(c, _) => format!(
                 "{shown} is not a functional interface\n  incompatible function descriptors found in interface {}",
-                self.types().simple_name(*c)
+                symbol(*c)
             ),
             FunctionalError::NotAnInterface(_) => format!("{shown} is not a functional interface"),
         }

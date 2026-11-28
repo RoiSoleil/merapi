@@ -209,7 +209,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             return out;
         };
         let prev = std::mem::replace(&mut self.select_super, superref);
-        let (cands, _) = self.method_candidates(site, class, name, targs);
+        let (mut cands, _) = self.method_candidates(site, class, name, targs);
+        if cands.is_empty()
+            && let Type::TypeVar(v) = site
+        {
+            for b in self.flat_bounds(*v, 0).iter() {
+                let Some(c) = self.types().erasure(b).class_id() else {
+                    continue;
+                };
+                let (found, _) = self.method_candidates(b, c, name, targs);
+                if !found.is_empty() {
+                    cands = found;
+                    break;
+                }
+            }
+        }
         self.select_super = prev;
         let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
         let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
@@ -769,6 +783,34 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn flat_bounds(&self, v: merapi_model::TypeVarId, depth: usize) -> Vec<Type> {
+        let mut out = Vec::new();
+        for b in self.types().type_var_bounds(v) {
+            match b {
+                Type::TypeVar(inner) if depth < 32 => {
+                    out.extend(self.flat_bounds(inner, depth + 1))
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    }
+
+    fn is_intersection_or_union(&self, t: &Type, depth: usize) -> bool {
+        match t {
+            Type::Intersection(_) => true,
+            Type::TypeVar(v) if depth < 32 => {
+                let bounds = self.types().type_var_bounds(*v);
+                match bounds.as_slice() {
+                    [single] => self.is_intersection_or_union(single, depth + 1),
+                    [] => false,
+                    _ => true,
+                }
+            }
+            _ => false,
+        }
+    }
+
     fn needs_conversion(&self, lookup: &Lookup, desc: &MethodType) -> bool {
         if matches!(lookup.kind, Kind::Super | Kind::ArrayCtor) {
             return true;
@@ -783,14 +825,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if lookup.phase == Phase::Varargs && info.flags.contains(Flags::VARARGS) {
             return true;
         }
-        if desc.params.iter().any(|p| match p {
-            Type::Intersection(_) => true,
-            Type::TypeVar(v) => matches!(
-                self.types().type_var_bounds(*v).len(),
-                n if n > 1
-            ),
-            _ => false,
-        }) {
+        if desc
+            .params
+            .iter()
+            .any(|p| self.is_intersection_or_union(p, 0))
+        {
             return true;
         }
         if info.flags.contains(Flags::PROTECTED)
@@ -1061,7 +1100,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let param_types: Box<[Type]> = cand.params.clone().into();
         let args = self.convert_args(&cand, phase, args, pos);
-        let site_class = self.site_class(q.ty()).unwrap_or(method.class);
+        let mut site_class = self.site_class(q.ty()).unwrap_or(method.class);
+        let mut receiver = receiver;
+        if !self.types().is_subclass(site_class, method.class) {
+            site_class = method.class;
+            receiver = receiver.map(|r| {
+                let p = r.pos;
+                Expr::new(
+                    ExprKind::CheckCast(Box::new(r)),
+                    Type::class(method.class),
+                    p,
+                )
+            });
+        }
         if lookup.kind == Kind::Ctor {
             let class = lookup.site.class_id().unwrap_or(method.class);
             let created = self.mref_result_type(lookup, inst);

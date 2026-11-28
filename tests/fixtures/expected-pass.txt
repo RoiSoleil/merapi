@@ -36,6 +36,7 @@ basic/lambda-control
 basic/lambda-debug
 basic/lambda-inference
 basic/lambda-misc
+basic/lambda-review
 basic/lambda-streams
 basic/logic
 basic/m2-regressions
@@ -102,6 +103,8 @@ errors/jumps
 errors/lambda-errors
 errors/lambda-flow
 errors/lambda-functional-anno
+errors/lambda-review-flow
+errors/lambda-review-functional
 errors/lossy
 errors/methodref-errors
 errors/missing-return

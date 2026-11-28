@@ -81,7 +81,7 @@ impl Types<'_> {
             let inst = ic
                 .bounds_of(v, BoundKind::Eq)
                 .into_iter()
-                .find(|b| !contains_any(b, &from))
+                .find(|b| !contains_any(b, &to))
                 .unwrap_or_else(|| ct.args.get(i).cloned().unwrap_or(Type::Error));
             args.push(inst);
         }

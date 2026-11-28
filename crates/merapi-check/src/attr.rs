@@ -1232,13 +1232,7 @@ pub fn attribute<'a>(
     }
     diagnostics.extend(cx.check_implementations());
     if let Some(mt) = mt
-        && let Some(mods) = crate::enter::decl_modifiers(&decl)
-        && let Some(anno) = mods.annotations().find(|a| {
-            a.name().is_some_and(|n| {
-                let t = n.text();
-                t == "FunctionalInterface" || t == "java.lang.FunctionalInterface"
-            })
-        })
+        && let Some(anno) = sources.functional_interface_annotation(model, index)
         && info.is_interface()
         && !info.flags.contains(Flags::ANNOTATION)
         && let Err(e) = mt.find_descriptor_symbol(cx.class)

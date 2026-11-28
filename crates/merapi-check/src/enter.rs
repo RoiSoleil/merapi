@@ -541,6 +541,31 @@ impl Sources {
         })
     }
 
+    pub fn functional_interface_annotation(
+        &self,
+        model: &Model,
+        index: usize,
+    ) -> Option<ast::Annotation> {
+        let decl = self.decl(index)?;
+        let scope = self.type_scope(model, index);
+        decl_modifiers(&decl)?.annotations().find(|a| {
+            a.name().is_some_and(|n| {
+                let text = n.text().to_string();
+                let found = if text.contains('.') {
+                    model.find_class(ModuleId::UNNAMED, &text.replace('.', "/"))
+                } else {
+                    match scope.find_type(&text) {
+                        Lookup::Found(c) => Some(c),
+                        _ => None,
+                    }
+                };
+                found.is_some_and(|c| {
+                    model.class_name(c).as_str() == "java/lang/FunctionalInterface"
+                })
+            })
+        })
+    }
+
     pub fn type_scope<'a>(&'a self, model: &'a Model, index: usize) -> TypeScope<'a> {
         let class = &self.classes()[index];
         TypeScope {
@@ -1573,17 +1598,7 @@ impl Sources {
             if !class.supported {
                 continue;
             }
-            let Some(decl) = self.decl(index) else {
-                continue;
-            };
-            let Some(anno) = decl_modifiers(&decl).and_then(|m| {
-                m.annotations().find(|a| {
-                    a.name().is_some_and(|n| {
-                        let t = n.text();
-                        t == "FunctionalInterface" || t == "java.lang.FunctionalInterface"
-                    })
-                })
-            }) else {
+            let Some(anno) = self.functional_interface_annotation(model, index) else {
                 continue;
             };
             let flags = model
@@ -1595,13 +1610,8 @@ impl Sources {
             }
             let pos = crate::attr::start(anno.syntax());
             let file = self.files[class.file].file;
-            let name = model.class_name(class.id);
-            let simple = name
-                .as_str()
-                .rsplit(['/', '$'])
-                .next()
-                .unwrap_or_default()
-                .to_string();
+            let simple =
+                crate::types::Types::new(model, &self.syms).display(&Type::class(class.id));
             let mut d = Diagnostic::error(crate::messages::BAD_FUNCTIONAL_INTF_ANNO).at(node_span(
                 file,
                 pos,

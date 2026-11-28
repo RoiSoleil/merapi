@@ -344,11 +344,20 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             }
             ExprKind::MethodRef(m) => {
                 if let Some(r) = &mut m.receiver {
-                    let target = match &r.ty {
-                        Type::Intersection(_) => Type::class(m.method.owner),
-                        other => self.erase(other),
+                    let erased = self.erase(&r.ty);
+                    let owner = Type::class(m.method.owner);
+                    let target = if self.types.is_subtype(&erased, &owner) {
+                        erased
+                    } else {
+                        owner
                     };
-                    self.sub(r, Some(&target));
+                    match &mut r.kind {
+                        ExprKind::NullCheck(inner) => {
+                            self.sub(inner, Some(&target));
+                            r.ty = target;
+                        }
+                        _ => self.sub(r, Some(&target)),
+                    }
                 }
                 e.ty = Type::class(m.func.iface);
             }

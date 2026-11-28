@@ -76,6 +76,11 @@ impl Capture<'_, '_> {
     }
 
     fn lambda_stmt(&mut self, s: &Stmt, range: (u32, u32)) {
+        if let StmtKind::Try(t) = &s.kind {
+            for r in &t.resources {
+                self.resource(r);
+            }
+        }
         for part in s.parts() {
             match part {
                 crate::walk::Part::Expr(e) => self.lambda_expr(e, range),
