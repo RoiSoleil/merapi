@@ -3,9 +3,9 @@ use std::sync::{Arc, OnceLock};
 
 use merapi_diag::{Diagnostic, messages as diag_messages};
 use merapi_model::{
-    ClassId, ClassInfo, ClassSource, Error, ErrorKind, FieldInfo, Flags, MethodId, MethodInfo,
-    Model, ModuleId, Nesting, ParameterInfo, PrimitiveType, Result, SourceCompleter, Type,
-    TypeContext, TypeVarId, TypeVarInfo, TypeVarOwner, Wildcard,
+    ClassId, ClassInfo, ClassSource, EnclosingMethodInfo, Error, ErrorKind, FieldInfo, Flags,
+    MethodId, MethodInfo, Model, ModuleId, Nesting, ParameterInfo, PrimitiveType, Result,
+    SourceCompleter, Type, TypeContext, TypeVarId, TypeVarInfo, TypeVarOwner, Wildcard,
 };
 use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
@@ -54,6 +54,8 @@ pub struct FileScope {
 pub enum MethodSource {
     Declared { member: usize },
     DefaultConstructor,
+    EnumValues,
+    EnumValueOf,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,13 +76,65 @@ pub struct Supers {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NestKind {
+    Top,
+    Member,
+    Local,
+    Anonymous,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NodeRef {
+    pub range: TextRange,
+    pub kind: merapi_syntax::SyntaxKind,
+}
+
+impl NodeRef {
+    pub fn of(node: &SyntaxNode) -> NodeRef {
+        NodeRef {
+            range: node.text_range(),
+            kind: node.kind(),
+        }
+    }
+
+    pub fn find(&self, root: &SyntaxNode) -> Option<SyntaxNode> {
+        let start = match root.covering_element(self.range) {
+            rowan::NodeOrToken::Node(n) => n,
+            rowan::NodeOrToken::Token(t) => t.parent()?,
+        };
+        start
+            .ancestors()
+            .find(|n| n.kind() == self.kind && n.text_range() == self.range)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AnonInfo {
+    pub superclass: Option<Type>,
+    pub interfaces: Vec<Type>,
+    pub ctor_params: Vec<Type>,
+    pub ctor_throws: Vec<Type>,
+    pub varargs: bool,
+    pub super_outer: Option<Type>,
+    pub super_ctor: Option<crate::ir::MemberRef>,
+    pub super_has_outer: bool,
+}
+
 pub struct SourceClass {
     pub id: ClassId,
     pub file: usize,
-    pub decl: usize,
+    pub node: NodeRef,
     pub simple_name: Symbol,
     pub is_interface: bool,
     pub supported: bool,
+    pub kind: NestKind,
+    pub outer: Option<usize>,
+    pub members: Vec<usize>,
+    pub enclosing_member: Option<usize>,
+    pub static_ctx: bool,
+    pub has_outer_this: bool,
+    pub anon: OnceLock<AnonInfo>,
     supers: OnceLock<Supers>,
     header: OnceLock<Header>,
     constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
@@ -90,6 +144,10 @@ pub struct SourceClass {
 pub struct Sources {
     pub files: Vec<FileData>,
     classes: OnceLock<Vec<SourceClass>>,
+    by_node: OnceLock<FxHashMap<(usize, TextSize, merapi_syntax::SyntaxKind), usize>>,
+    by_id: OnceLock<FxHashMap<ClassId, usize>>,
+    pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
+    pub anon_next: FxHashMap<usize, u32>,
     pub syms: Symtab,
     pub options: CheckOptions,
 }
@@ -330,17 +388,288 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
     None
 }
 
+struct Pending {
+    internal: String,
+    span: Span,
+    node: SyntaxNode,
+    duplicate: bool,
+}
+
+struct Discover<'a> {
+    object: ClassId,
+    file_index: usize,
+    file: FileId,
+    classes: Vec<SourceClass>,
+    pending: Vec<Pending>,
+    base: usize,
+    seen: &'a mut FxHashMap<Symbol, ()>,
+    counters: FxHashMap<(Symbol, Symbol), u32>,
+    diagnostics: &'a mut Vec<Diagnostic>,
+}
+
+pub fn class_decl_kind(kind: merapi_syntax::SyntaxKind) -> bool {
+    matches!(
+        kind,
+        CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL
+    )
+}
+
+fn decl_name_of(node: &SyntaxNode) -> Option<SyntaxToken> {
+    ast::TypeDecl::cast(node.clone()).and_then(|d| decl_name(&d))
+}
+
+pub fn implicitly_static(kind: merapi_syntax::SyntaxKind) -> bool {
+    matches!(
+        kind,
+        INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL
+    )
+}
+
+impl Discover<'_> {
+    #[allow(clippy::too_many_arguments)]
+    fn class(
+        &mut self,
+        node: &SyntaxNode,
+        kind: NestKind,
+        outer: Option<usize>,
+        internal: String,
+        simple: String,
+        static_ctx: bool,
+        enclosing_member: Option<usize>,
+        outer_is_interface: bool,
+    ) -> usize {
+        let decl = ast::TypeDecl::cast(node.clone());
+        let flags = decl
+            .as_ref()
+            .map(|d| modifier_flags(decl_modifiers(d).as_ref()))
+            .unwrap_or_default();
+        let pos = match &decl {
+            Some(d) => decl_keyword_pos(d),
+            None => node.text_range().start(),
+        };
+        let decl_span = node_span(self.file, pos, node);
+        let is_interface = matches!(node.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL);
+        let has_outer_this = match kind {
+            NestKind::Top => false,
+            NestKind::Member => {
+                !flags.contains(Flags::STATIC)
+                    && !implicitly_static(node.kind())
+                    && !outer_is_interface
+            }
+            NestKind::Local => !static_ctx && !implicitly_static(node.kind()),
+            NestKind::Anonymous => !static_ctx,
+        };
+        let supported = matches!(
+            node.kind(),
+            CLASS_DECL | INTERFACE_DECL | CLASS_BODY | ENUM_DECL
+        );
+        let index = self.base + self.classes.len();
+        let key = Symbol::intern(&internal);
+        let duplicate = self.seen.insert(key, ()).is_some();
+        self.classes.push(SourceClass {
+            id: self.object,
+            file: self.file_index,
+            node: NodeRef::of(node),
+            simple_name: Symbol::intern(&simple),
+            is_interface,
+            supported: supported && !duplicate,
+            kind,
+            outer,
+            members: Vec::new(),
+            enclosing_member,
+            static_ctx: !has_outer_this,
+            has_outer_this,
+            anon: OnceLock::new(),
+            supers: OnceLock::new(),
+            header: OnceLock::new(),
+            constants: OnceLock::new(),
+            class_vars: OnceLock::new(),
+        });
+        self.pending.push(Pending {
+            internal: internal.clone(),
+            span: decl_span,
+            node: node.clone(),
+            duplicate,
+        });
+        if duplicate {
+            self.diagnostics.push(
+                Diagnostic::error(messages::DUPLICATE_CLASS)
+                    .arg(internal.replace(['/', '$'], "."))
+                    .at(decl_span),
+            );
+        }
+        let body = if node.kind() == CLASS_BODY {
+            Some(node.clone())
+        } else {
+            node.children()
+                .find(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
+        };
+        let Some(body) = body else {
+            return index;
+        };
+        let mut member_index = 0usize;
+        for child in body.children() {
+            if child.kind() == ENUM_CONSTANT {
+                for c in child.children() {
+                    if c.kind() == CLASS_BODY {
+                        let name = self.local_name(&internal, "");
+                        self.class(
+                            &c,
+                            NestKind::Anonymous,
+                            Some(index),
+                            name,
+                            String::new(),
+                            true,
+                            None,
+                            false,
+                        );
+                    } else {
+                        self.code(&c, index, &internal, None, true);
+                    }
+                }
+                continue;
+            }
+            let Some(member) = ast::Member::cast(child.clone()) else {
+                continue;
+            };
+            let this_member = member_index;
+            member_index += 1;
+            if class_decl_kind(child.kind()) {
+                let Some(name) = decl_name_of(&child) else {
+                    continue;
+                };
+                let simple = ast::token_name(&name).to_string();
+                let member_internal = format!("{internal}${simple}");
+                let child_index = self.class(
+                    &child,
+                    NestKind::Member,
+                    Some(index),
+                    member_internal,
+                    simple,
+                    false,
+                    None,
+                    is_interface,
+                );
+                self.classes[index - self.base].members.push(child_index);
+                continue;
+            }
+            let member_static = match member {
+                ast::Member::FieldDecl(f) => {
+                    is_interface || f.modifiers().is_some_and(|m| m.has(STATIC_KW))
+                }
+                ast::Member::MethodDecl(m) => m.modifiers().is_some_and(|m| m.has(STATIC_KW)),
+                ast::Member::Initializer(i) => i.is_static(),
+                _ => false,
+            };
+            self.code(&child, index, &internal, Some(this_member), member_static);
+        }
+        index
+    }
+
+    fn local_name(&mut self, encl: &str, name: &str) -> String {
+        let key = (Symbol::intern(encl), Symbol::intern(name));
+        let mut i = self.counters.get(&key).copied().unwrap_or(1);
+        loop {
+            let candidate = format!("{encl}${i}{name}");
+            if !self.seen.contains_key(&Symbol::intern(&candidate)) {
+                self.counters.insert(key, i + 1);
+                return candidate;
+            }
+            i += 1;
+        }
+    }
+
+    fn code(
+        &mut self,
+        node: &SyntaxNode,
+        encl: usize,
+        encl_name: &str,
+        member: Option<usize>,
+        static_ctx: bool,
+    ) {
+        for child in node.children() {
+            self.code_node(&child, encl, encl_name, member, static_ctx);
+        }
+    }
+
+    fn code_node(
+        &mut self,
+        child: &SyntaxNode,
+        encl: usize,
+        encl_name: &str,
+        member: Option<usize>,
+        static_ctx: bool,
+    ) {
+        {
+            let child = child.clone();
+            let kind = child.kind();
+            if class_decl_kind(kind) {
+                let Some(name) = decl_name_of(&child) else {
+                    return;
+                };
+                let simple = ast::token_name(&name).to_string();
+                let internal = self.local_name(encl_name, &simple);
+                self.class(
+                    &child,
+                    NestKind::Local,
+                    Some(encl),
+                    internal,
+                    simple,
+                    static_ctx,
+                    member,
+                    false,
+                );
+                return;
+            }
+            if kind == NEW_EXPR
+                && let Some(body) = child.children().find(|c| c.kind() == CLASS_BODY)
+            {
+                for c in child.children() {
+                    if c.kind() != CLASS_BODY {
+                        self.code_node(&c, encl, encl_name, member, static_ctx);
+                    }
+                }
+                let internal = self.local_name(encl_name, "");
+                self.class(
+                    &body,
+                    NestKind::Anonymous,
+                    Some(encl),
+                    internal,
+                    String::new(),
+                    static_ctx,
+                    member,
+                    false,
+                );
+                return;
+            }
+            self.code(&child, encl, encl_name, member, static_ctx);
+        }
+    }
+}
+
 pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> Entered {
     let mut diagnostics = Vec::new();
     let mut files = Vec::new();
-    let mut classes = Vec::new();
+    let mut classes: Vec<SourceClass> = Vec::new();
     let mut seen: FxHashMap<Symbol, ()> = FxHashMap::default();
-    let mut pending = Vec::new();
+    let mut pending: Vec<Pending> = Vec::new();
+    let mut anon_next: FxHashMap<usize, u32> = FxHashMap::default();
     for (file_index, unit) in units.into_iter().enumerate() {
         let root = ast::CompilationUnit::cast_root(SyntaxNode::new_root(unit.green.clone()));
         let package = package_of(&root);
         let mut file_classes = Vec::new();
-        for (decl_index, decl) in root.type_decls().enumerate() {
+        let mut discover = Discover {
+            object: model.object_class(),
+            file_index,
+            file: unit.file,
+            classes: Vec::new(),
+            pending: Vec::new(),
+            base: classes.len(),
+            seen: &mut seen,
+            counters: FxHashMap::default(),
+            diagnostics: &mut diagnostics,
+        };
+        for decl in root.type_decls() {
             let Some(name) = decl_name(&decl) else {
                 continue;
             };
@@ -362,8 +691,14 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 decl,
                 ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
             ) {
-                diagnostics.extend(strictfp_warning(flags, decl_span, options.major_version));
-                diagnostics.extend(check_flags(ModTarget::TopClass, checked, decl_span));
+                discover.diagnostics.extend(strictfp_warning(
+                    flags,
+                    decl_span,
+                    options.major_version,
+                ));
+                discover
+                    .diagnostics
+                    .extend(check_flags(ModTarget::TopClass, checked, decl_span));
             }
             if flags.contains(Flags::PUBLIC) {
                 let stem = unit
@@ -378,7 +713,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                         ast::TypeDecl::RecordDecl(_) => "record",
                         _ => "class",
                     };
-                    diagnostics.push(
+                    discover.diagnostics.push(
                         Diagnostic::error(messages::CLASS_PUBLIC_IN_FILE)
                             .arg(kind)
                             .arg(simple.clone())
@@ -386,35 +721,29 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                     );
                 }
             }
-            let key = Symbol::intern(&internal);
-            if seen.insert(key, ()).is_some() {
-                diagnostics.push(
-                    Diagnostic::error(messages::DUPLICATE_CLASS)
-                        .arg(internal.replace('/', "."))
-                        .at(decl_span),
-                );
-                continue;
-            }
-            let supported = matches!(
-                decl,
-                ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
+            let index = discover.class(
+                decl.syntax(),
+                NestKind::Top,
+                None,
+                internal,
+                simple,
+                true,
+                None,
+                false,
             );
-            let index = classes.len();
             file_classes.push(index);
-            pending.push((index, internal, decl_span, supported, decl.syntax().clone()));
-            classes.push(SourceClass {
-                id: model.object_class(),
-                file: file_index,
-                decl: decl_index,
-                simple_name: Symbol::intern(&simple),
-                is_interface: matches!(decl, ast::TypeDecl::InterfaceDecl(_)),
-                supported,
-                supers: OnceLock::new(),
-                header: OnceLock::new(),
-                constants: OnceLock::new(),
-                class_vars: OnceLock::new(),
-            });
         }
+        for &top in &file_classes {
+            let name = Symbol::intern(&discover.pending[top - discover.base].internal);
+            let next = discover
+                .counters
+                .get(&(name, Symbol::intern("")))
+                .copied()
+                .unwrap_or(1);
+            anon_next.insert(top, next);
+        }
+        classes.append(&mut discover.classes);
+        pending.append(&mut discover.pending);
         files.push(FileData {
             file: unit.file,
             path: unit.path,
@@ -427,44 +756,66 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     let sources = Arc::new(Sources {
         files,
         classes: OnceLock::new(),
+        by_node: OnceLock::new(),
+        by_id: OnceLock::new(),
+        switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
+        anon_next,
         syms: Symtab::new(model),
         options,
     });
     let mut kept = Vec::with_capacity(classes.len());
-    for ((index, internal, decl_span, supported, node), mut class) in
-        pending.into_iter().zip(classes)
-    {
+    for (index, (p, mut class)) in pending.into_iter().zip(classes).enumerate() {
+        class.id = model.object_class();
+        if p.duplicate {
+            kept.push(class);
+            continue;
+        }
         let completer = Completer {
             sources: sources.clone(),
             index,
         };
         match model.define_class(
             ModuleId::UNNAMED,
-            &internal,
+            &p.internal,
             ClassSource::Source(Arc::new(completer)),
         ) {
             Ok(id) => {
                 class.id = id;
-                if !supported {
-                    let what = match node.kind() {
-                        ENUM_DECL => "enum declarations",
+                if !class.supported {
+                    let what = match p.node.kind() {
                         RECORD_DECL => "record declarations",
                         _ => "annotation type declarations",
                     };
-                    diagnostics.push(not_implemented(sources.files[class.file].file, &node, what));
+                    diagnostics.push(not_implemented(
+                        sources.files[class.file].file,
+                        &p.node,
+                        what,
+                    ));
                 }
             }
             Err(_) => {
                 diagnostics.push(
                     Diagnostic::error(messages::DUPLICATE_CLASS)
-                        .arg(internal.replace('/', "."))
-                        .at(decl_span),
+                        .arg(p.internal.replace(['/', '$'], "."))
+                        .at(p.span),
                 );
                 class.supported = false;
             }
         }
         kept.push(class);
     }
+    let mut by_node = FxHashMap::default();
+    for (i, c) in kept.iter().enumerate() {
+        by_node.insert((c.file, c.node.range.start(), c.node.kind), i);
+    }
+    let _ = sources.by_node.set(by_node);
+    let by_id = kept
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.supported || c.id != model.object_class())
+        .map(|(i, c)| (c.id, i))
+        .collect();
+    let _ = sources.by_id.set(by_id);
     let _ = sources.classes.set(kept);
     Entered {
         sources,
@@ -478,7 +829,19 @@ impl Sources {
     }
 
     pub fn class_index(&self, id: ClassId) -> Option<usize> {
-        self.classes().iter().position(|c| c.id == id)
+        self.by_id.get()?.get(&id).copied()
+    }
+
+    pub fn class_at(&self, file: usize, node: &SyntaxNode) -> Option<usize> {
+        self.by_node
+            .get()?
+            .get(&(file, node.text_range().start(), node.kind()))
+            .copied()
+    }
+
+    pub fn class_node(&self, index: usize) -> Option<SyntaxNode> {
+        let class = &self.classes()[index];
+        class.node.find(self.root(class.file).syntax())
     }
 
     pub fn root(&self, file: usize) -> ast::CompilationUnit {
@@ -504,8 +867,7 @@ impl Sources {
     }
 
     pub fn decl(&self, index: usize) -> Option<ast::TypeDecl> {
-        let class = &self.classes()[index];
-        self.root(class.file).type_decls().nth(class.decl)
+        ast::TypeDecl::cast(self.class_node(index)?)
     }
 
     pub fn decl_type_params(&self, index: usize) -> Option<ast::TypeParameters> {
@@ -583,11 +945,59 @@ impl Sources {
     }
 
     pub fn body(&self, index: usize) -> Option<ast::ClassBody> {
-        match self.decl(index)? {
+        let node = self.class_node(index)?;
+        if let Some(b) = ast::ClassBody::cast(node.clone()) {
+            return Some(b);
+        }
+        match ast::TypeDecl::cast(node)? {
             ast::TypeDecl::ClassDecl(d) => d.body(),
             ast::TypeDecl::InterfaceDecl(d) => d.body(),
-            _ => None,
+            ast::TypeDecl::RecordDecl(d) => d.body(),
+            ast::TypeDecl::AnnotationTypeDecl(d) => d.body(),
+            ast::TypeDecl::EnumDecl(_) => None,
         }
+    }
+
+    pub fn members(&self, index: usize) -> Vec<ast::Member> {
+        if let Some(ast::TypeDecl::EnumDecl(e)) = self.decl(index) {
+            return e.body().map(|b| b.members().collect()).unwrap_or_default();
+        }
+        self.body(index)
+            .map(|b| b.members().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn enum_constants(&self, index: usize) -> Vec<ast::EnumConstant> {
+        match self.decl(index) {
+            Some(ast::TypeDecl::EnumDecl(e)) => e
+                .body()
+                .map(|b| b.constants().collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn permitted(&self, index: usize) -> Vec<ClassId> {
+        if self.is_enum(index) && self.options.major_version >= 61 {
+            return self
+                .enum_constants(index)
+                .iter()
+                .filter_map(|c| c.body())
+                .filter_map(|b| self.class_at(self.classes()[index].file, b.syntax()))
+                .map(|i| self.classes()[i].id)
+                .collect();
+        }
+        Vec::new()
+    }
+
+    pub fn is_enum(&self, index: usize) -> bool {
+        self.classes()[index].node.kind == ENUM_DECL
+    }
+
+    pub fn specialized_enum(&self, index: usize) -> bool {
+        self.enum_constants(index)
+            .iter()
+            .any(|c| c.body().is_some())
     }
 
     pub fn scope(&self, model: &Model, file: usize) -> &FileScope {
@@ -636,9 +1046,32 @@ impl Sources {
                     .unwrap_or_else(|| import.syntax().text_range().start())
             };
             let import_end = import.syntax().text_range().end();
+            let dotted = |n: usize| -> std::result::Result<ClassId, Option<(ClassId, usize)>> {
+                for i in 0..n {
+                    let internal = texts[..=i].join("/");
+                    if let Some(c) = model
+                        .find(&internal)
+                        .or_else(|| self.class_named(&internal))
+                    {
+                        let mut cur = c;
+                        for (j, t) in texts.iter().enumerate().take(n).skip(i + 1) {
+                            match self.find_member_type(model, cur, t) {
+                                Some(m) => cur = m,
+                                None => return Err(Some((cur, j))),
+                            }
+                        }
+                        return Ok(cur);
+                    }
+                }
+                Err(None)
+            };
             if import.is_on_demand() && !import.is_static() {
                 let package = texts.join("/");
-                if model.find(&package).is_some() || self.class_named(&package).is_some() {
+                if let Ok(c) = dotted(texts.len()) {
+                    let sym = model.class_name(c);
+                    if !scope.on_demand.contains(&sym) {
+                        scope.on_demand.push(sym);
+                    }
                     continue;
                 }
                 let pid = model.lookup_package(ModuleId::UNNAMED, &package);
@@ -665,10 +1098,20 @@ impl Sources {
             if class_segments == 0 {
                 continue;
             }
-            let class_name = texts[..class_segments].join("/");
-            let found = model
-                .find(&class_name)
-                .or_else(|| self.class_named(&class_name));
+            let found = match dotted(class_segments) {
+                Ok(c) => Some(c),
+                Err(Some((owner, j))) => {
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
+                            .arg(texts[j].clone())
+                            .arg(types.location(owner))
+                            .arg(texts.join("."))
+                            .at(span(fid, dot_pos(j - 1), import_end)),
+                    );
+                    continue;
+                }
+                Err(None) => None,
+            };
             if let Some(class) = found
                 && class_segments >= 2
                 && !self.class_visible(model, class, self.files[file_index].package)
@@ -768,7 +1211,8 @@ impl Sources {
             Some(i) => {
                 let c = &self.classes()[i];
                 let flags = modifier_flags(self.decl(i).as_ref().and_then(decl_modifiers).as_ref());
-                (c.is_interface, flags.contains(Flags::FINAL))
+                let enum_final = c.node.kind == ENUM_DECL && !self.specialized_enum(i);
+                (c.is_interface, flags.contains(Flags::FINAL) || enum_final)
             }
             None => {
                 let types = Types::new(model, &self.syms);
@@ -779,6 +1223,16 @@ impl Sources {
 
     fn compute_supers(&self, model: &Model, index: usize) -> Supers {
         let class = &self.classes()[index];
+        if class.kind == NestKind::Anonymous {
+            let anon = class.anon.get();
+            return Supers {
+                superclass: anon
+                    .and_then(|a| a.superclass.clone())
+                    .or_else(|| Some(self.syms.object_type())),
+                interfaces: anon.map(|a| a.interfaces.clone()).unwrap_or_default(),
+                diagnostics: Vec::new(),
+            };
+        }
         let file = &self.files[class.file];
         let mut diagnostics = Vec::new();
         let scope = self.type_scope(model, index);
@@ -789,6 +1243,7 @@ impl Sources {
             let (extends, implements) = match &decl {
                 ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
                 ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
+                ast::TypeDecl::EnumDecl(d) => (None, d.implements_clause()),
                 _ => (None, None),
             };
             let check_super = |ty: &Type,
@@ -873,6 +1328,12 @@ impl Sources {
                 }
             }
         }
+        if superclass.is_none()
+            && class.node.kind == ENUM_DECL
+            && let Some(e) = model.find("java/lang/Enum")
+        {
+            superclass = Some(Type::parameterized(e, vec![Type::class(class.id)], None));
+        }
         if superclass.is_none() && class.id != self.syms.object {
             superclass = Some(self.syms.object_type());
         }
@@ -904,6 +1365,40 @@ impl Sources {
             };
         }
         false
+    }
+
+    fn nesting(&self, index: usize) -> Nesting {
+        let class = &self.classes()[index];
+        let outer = class.outer.map(|o| self.classes()[o].id);
+        match (class.kind, outer) {
+            (NestKind::Member, Some(outer)) => Nesting::Member { outer },
+            (NestKind::Local, Some(enclosing)) => Nesting::Local { enclosing },
+            (NestKind::Anonymous, Some(enclosing)) => Nesting::Anonymous { enclosing },
+            _ => Nesting::TopLevel,
+        }
+    }
+
+    pub fn enclosing_method(&self, model: &Model, index: usize) -> Option<EnclosingMethodInfo> {
+        let class = &self.classes()[index];
+        if !matches!(class.kind, NestKind::Local | NestKind::Anonymous) {
+            return None;
+        }
+        let outer = class.outer?;
+        let outer_id = self.classes()[outer].id;
+        let method = class.enclosing_member.and_then(|member| {
+            let header = self.header(model, outer)?;
+            let mi = header
+                .methods
+                .iter()
+                .position(|m| *m == MethodSource::Declared { member })?;
+            let info = model.complete(outer_id).ok()?;
+            let m = &info.methods[mi];
+            Some((m.name, m.descriptor))
+        });
+        Some(EnclosingMethodInfo {
+            class: outer_id,
+            method,
+        })
     }
 
     fn complete_class(&self, model: &Model, index: usize, id: ClassId) -> Result<ClassInfo> {
@@ -939,27 +1434,196 @@ impl Sources {
         let mods = decl.as_ref().and_then(decl_modifiers);
         let mut flags = modifier_flags(mods.as_ref());
         let class_strict = flags.0 & Flags::STRICT.0;
-        let mut class_flags = flags.0 & (Flags::PUBLIC.0 | Flags::FINAL.0 | Flags::ABSTRACT.0);
+        let nested_mask = if class.kind == NestKind::Member {
+            Flags::PRIVATE.0 | Flags::PROTECTED.0 | Flags::STATIC.0
+        } else {
+            0
+        };
+        let mut class_flags =
+            flags.0 & (Flags::PUBLIC.0 | Flags::FINAL.0 | Flags::ABSTRACT.0 | nested_mask);
         if class.is_interface {
             class_flags |= Flags::INTERFACE.0 | Flags::ABSTRACT.0;
         } else {
             class_flags |= Flags::SUPER.0;
         }
+        if (class.kind == NestKind::Member && !class.has_outer_this)
+            || (class.kind == NestKind::Local && implicitly_static(class.node.kind))
+        {
+            class_flags |= Flags::STATIC.0;
+        }
+        if class.kind == NestKind::Member
+            && class.outer.is_some_and(|o| self.classes()[o].is_interface)
+        {
+            class_flags |= Flags::PUBLIC.0 | Flags::STATIC.0;
+        }
         flags = Flags(class_flags);
+        let outer_desc = if class.has_outer_this {
+            class
+                .outer
+                .map(|o| format!("L{};", model.class_name(self.classes()[o].id)))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let with_outer = |d: String| -> String {
+            if outer_desc.is_empty() {
+                d
+            } else {
+                format!("({}{}", outer_desc, &d[1..])
+            }
+        };
         let mut fields: Vec<FieldInfo> = Vec::new();
         let mut field_sources = Vec::new();
         let mut methods: Vec<MethodInfo> = Vec::new();
         let mut method_sources = Vec::new();
-        let has_ctor = self.body(index).is_some_and(|b| {
-            b.members()
-                .any(|m| matches!(m, ast::Member::ConstructorDecl(c) if c.name().is_some()))
-        });
-        if !has_ctor && !class.is_interface {
-            let access = (class_flags & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0))
-                | class_strict;
+        let is_enum = class.node.kind == ENUM_DECL;
+        if is_enum {
+            class_flags |= Flags::ENUM.0;
+            if self.specialized_enum(index) {
+                if self.options.major_version >= 61 {
+                    class_flags |= Flags::SEALED.0;
+                }
+            } else {
+                class_flags |= Flags::FINAL.0;
+            }
+            if class.kind == NestKind::Member {
+                class_flags |= Flags::STATIC.0;
+            }
+            let declares_abstract = self.members(index).iter().any(|m| {
+                matches!(m, ast::Member::MethodDecl(d)
+                    if d.modifiers().is_some_and(|mods| mods.has(ABSTRACT_KW)))
+            });
+            if declares_abstract && self.specialized_enum(index) {
+                class_flags |= Flags::ABSTRACT.0;
+            }
+            flags = Flags(class_flags);
+        }
+        if class.kind == NestKind::Anonymous
+            && class
+                .outer
+                .is_some_and(|o| self.classes()[o].node.kind == ENUM_DECL)
+            && matches!(class_node_parent_kind(self, index), Some(ENUM_CONSTANT))
+        {
+            class_flags |= Flags::ENUM.0 | Flags::FINAL.0;
+            flags = Flags(class_flags);
+        }
+        let enum_anon = class_flags & Flags::ENUM.0 != 0 && class.kind == NestKind::Anonymous;
+        let enum_prefix = |d: String| -> String {
+            if is_enum {
+                format!("(Ljava/lang/String;I{}", &d[1..])
+            } else {
+                d
+            }
+        };
+        let members = self.members(index);
+        let has_ctor = members
+            .iter()
+            .any(|m| matches!(m, ast::Member::ConstructorDecl(c) if c.name().is_some()));
+        if is_enum {
+            let this_ty = Type::class(id);
+            let array = Type::array(this_ty.clone());
+            let lcx = LocalCx {
+                model,
+                class: id,
+                vars: &type_vars,
+            };
+            for constant in self.enum_constants(index) {
+                let Some(tok) = constant.name() else {
+                    continue;
+                };
+                let name = Symbol::intern(&ast::token_name(&tok));
+                fields.push(FieldInfo {
+                    name,
+                    descriptor: Symbol::intern(&this_ty.descriptor(&lcx)),
+                    flags: Flags(
+                        Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0 | Flags::ENUM.0,
+                    ),
+                    generic_signature: false,
+                    ty: this_ty.clone(),
+                    constant: None,
+                });
+                field_sources.push(FieldSource {
+                    member: usize::MAX,
+                    declarator: field_sources.len(),
+                });
+            }
+            methods.push(MethodInfo {
+                name: Symbol::intern("values"),
+                descriptor: Symbol::intern(&format!("(){}", array.descriptor(&lcx))),
+                flags: Flags(Flags::PUBLIC.0 | Flags::STATIC.0),
+                type_params: Box::new([]),
+                params: Box::new([]),
+                ret: array,
+                throws: Box::new([]),
+                parameters: Box::new([]),
+                generic_signature: false,
+                signature_throws: false,
+            });
+            method_sources.push(MethodSource::EnumValues);
+            let string = self.syms.string_type();
+            methods.push(MethodInfo {
+                name: Symbol::intern("valueOf"),
+                descriptor: Symbol::intern(&format!(
+                    "(Ljava/lang/String;){}",
+                    this_ty.descriptor(&lcx)
+                )),
+                flags: Flags(Flags::PUBLIC.0 | Flags::STATIC.0),
+                type_params: Box::new([]),
+                params: Box::new([string]),
+                ret: this_ty,
+                throws: Box::new([]),
+                parameters: Box::new([ParameterInfo {
+                    name: Some(Symbol::intern("name")),
+                    flags: Flags::MANDATED,
+                }]),
+                generic_signature: false,
+                signature_throws: false,
+            });
+            method_sources.push(MethodSource::EnumValueOf);
+        }
+        if class.kind == NestKind::Anonymous {
+            let anon = class.anon.get();
+            let mut params: Vec<Type> = Vec::new();
+            if let Some(o) = anon.and_then(|a| a.super_outer.clone()) {
+                params.push(o);
+            }
+            params.extend(anon.map(|a| a.ctor_params.clone()).unwrap_or_default());
+            let lcx = LocalCx {
+                model,
+                class: id,
+                vars: &type_vars,
+            };
+            let descriptor = merapi_model::types::method_descriptor(&params, &Type::Void, &lcx);
+            let throws: Box<[Type]> = anon
+                .map(|a| a.ctor_throws.clone().into_boxed_slice())
+                .unwrap_or_default();
+            let mut aflags = if enum_anon { Flags::PRIVATE.0 } else { 0 };
+            if anon.is_some_and(|a| a.varargs) {
+                aflags |= Flags::VARARGS.0;
+            }
             methods.push(MethodInfo {
                 name: Symbol::intern("<init>"),
-                descriptor: Symbol::intern("()V"),
+                descriptor: Symbol::intern(&with_outer(descriptor)),
+                flags: Flags(aflags),
+                type_params: Box::new([]),
+                params: params.into_boxed_slice(),
+                ret: Type::Void,
+                throws,
+                parameters: Box::new([]),
+                generic_signature: false,
+                signature_throws: false,
+            });
+            method_sources.push(MethodSource::DefaultConstructor);
+        } else if !has_ctor && !class.is_interface {
+            let access = if is_enum {
+                Flags::PRIVATE.0 | class_strict
+            } else {
+                (class_flags & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0))
+                    | class_strict
+            };
+            methods.push(MethodInfo {
+                name: Symbol::intern("<init>"),
+                descriptor: Symbol::intern(&enum_prefix(with_outer("()V".to_string()))),
                 flags: Flags(access),
                 type_params: Box::new([]),
                 params: Box::new([]),
@@ -971,8 +1635,8 @@ impl Sources {
             });
             method_sources.push(MethodSource::DefaultConstructor);
         }
-        if let Some(body) = self.body(index) {
-            for (member_index, member) in body.members().enumerate() {
+        {
+            for (member_index, member) in members.into_iter().enumerate() {
                 match member {
                     ast::Member::FieldDecl(f) => {
                         let raw_fflags = modifier_flags(f.modifiers().as_ref());
@@ -1206,6 +1870,17 @@ impl Sources {
                         }
                         let mut mflags = modifier_flags(c.modifiers().as_ref()).0
                             & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+                        if is_enum {
+                            let illegal = mflags & (Flags::PUBLIC.0 | Flags::PROTECTED.0);
+                            if illegal != 0 {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                                        .arg(flag_set(illegal))
+                                        .at(token_span(file.file, &name_tok)),
+                                );
+                            }
+                            mflags = Flags::PRIVATE.0;
+                        }
                         mflags |= class_strict;
                         let (params, parameters, varargs) =
                             self.parameters(scope, c.parameters(), &mut diagnostics);
@@ -1257,8 +1932,9 @@ impl Sources {
                             type_vars.truncate(tv_mark);
                             continue;
                         }
-                        let descriptor =
-                            merapi_model::types::method_descriptor(&params, &Type::Void, &lcx);
+                        let descriptor = enum_prefix(with_outer(
+                            merapi_model::types::method_descriptor(&params, &Type::Void, &lcx),
+                        ));
                         let signature_throws = throws.iter().any(has_type_var);
                         let generic_signature = !ctype_params.is_empty()
                             || signature_throws
@@ -1290,21 +1966,32 @@ impl Sources {
                     | ast::Member::InterfaceDecl(_)
                     | ast::Member::EnumDecl(_)
                     | ast::Member::RecordDecl(_)
-                    | ast::Member::AnnotationTypeDecl(_) => {
-                        diagnostics.push(not_implemented(
-                            file.file,
-                            member.syntax(),
-                            "member classes",
-                        ));
-                    }
+                    | ast::Member::AnnotationTypeDecl(_) => {}
                     ast::Member::Initializer(_) | ast::Member::EmptyDecl(_) => {}
                 }
             }
         }
         self.check_cyclic_type_vars(&mut type_vars, id, &mut diagnostics);
+        let local_generic = |t: &Type| {
+            t.class_id()
+                .and_then(|c| self.class_index(c))
+                .is_some_and(|i| {
+                    let c = &self.classes()[i];
+                    matches!(c.kind, NestKind::Local | NestKind::Anonymous)
+                        && c.has_outer_this
+                        && c.outer
+                            .is_some_and(|o| needs_signature(&self.source_this_type(o)))
+                })
+        };
         let class_generic = !class_params.is_empty()
-            || supers.superclass.as_ref().is_some_and(needs_signature)
-            || supers.interfaces.iter().any(needs_signature);
+            || supers
+                .superclass
+                .as_ref()
+                .is_some_and(|t| needs_signature(t) || local_generic(t))
+            || supers
+                .interfaces
+                .iter()
+                .any(|t| needs_signature(t) || local_generic(t));
         let _ = class.header.set(Header {
             methods: method_sources,
             fields: field_sources,
@@ -1318,7 +2005,7 @@ impl Sources {
             minor_version: 0,
             flags,
             simple_name: class.simple_name,
-            nesting: Nesting::TopLevel,
+            nesting: self.nesting(index),
             superclass: supers.superclass.clone(),
             interfaces: supers.interfaces.clone().into_boxed_slice(),
             type_params: class_params.into_boxed_slice(),
@@ -1326,11 +2013,15 @@ impl Sources {
             generic_signature: class_generic,
             fields: fields.into_boxed_slice(),
             methods: methods.into_boxed_slice(),
-            member_classes: Box::new([]),
-            enclosing_method: None,
+            member_classes: class
+                .members
+                .iter()
+                .map(|&m| self.classes()[m].id)
+                .collect(),
+            enclosing_method: self.enclosing_method(model, index),
             nest_host: None,
             nest_members: Box::new([]),
-            permitted_subclasses: Box::new([]),
+            permitted_subclasses: self.permitted(index).into_boxed_slice(),
             record_components: Box::new([]),
             source_file: file
                 .path
@@ -1580,15 +2271,13 @@ impl Sources {
         for file in 0..self.files.len() {
             out.extend(self.scope(model, file).diagnostics.iter().cloned());
         }
+        let eager =
+            |c: &SourceClass| c.supported && matches!(c.kind, NestKind::Top | NestKind::Member);
         for index in 0..self.classes().len() {
-            if self.classes()[index].supported {
-                out.extend(self.supers(model, index).diagnostics.iter().cloned());
-            }
-        }
-        for index in 0..self.classes().len() {
-            if !self.classes()[index].supported {
+            if !eager(&self.classes()[index]) || self.inside_local(index) {
                 continue;
             }
+            out.extend(self.supers(model, index).diagnostics.iter().cloned());
             if let Some(header) = self.header(model, index) {
                 out.extend(header.diagnostics.iter().cloned());
             }
@@ -1675,6 +2364,13 @@ impl TypeContext for LocalCx<'_> {
     fn object_class(&self) -> ClassId {
         self.model.object_class()
     }
+}
+
+fn class_node_parent_kind(sources: &Sources, index: usize) -> Option<merapi_syntax::SyntaxKind> {
+    sources
+        .class_node(index)
+        .and_then(|n| n.parent())
+        .map(|p| p.kind())
 }
 
 fn local_display(types: &Types<'_>, vars: &[TypeVarInfo], class: ClassId, t: &Type) -> String {
@@ -1778,10 +2474,166 @@ fn has_type_var(ty: &Type) -> bool {
     }
 }
 
+impl Sources {
+    pub fn has_outer_instance(&self, model: &Model, class: ClassId) -> bool {
+        match self.class_index(class) {
+            Some(i) => self.classes()[i].has_outer_this,
+            None => model.complete(class).is_ok_and(|info| {
+                matches!(info.nesting, Nesting::Member { .. })
+                    && !info.flags.intersects(Flags::STATIC | Flags::INTERFACE)
+            }),
+        }
+    }
+
+    pub fn outer_class(&self, model: &Model, class: ClassId) -> Option<ClassId> {
+        match self.class_index(class) {
+            Some(i) => self.classes()[i].outer.map(|o| self.classes()[o].id),
+            None => match model.complete(class).ok()?.nesting {
+                Nesting::TopLevel => None,
+                Nesting::Member { outer } => Some(outer),
+                Nesting::Local { enclosing } | Nesting::Anonymous { enclosing } => Some(enclosing),
+            },
+        }
+    }
+
+    pub fn source_this_type(&self, index: usize) -> Type {
+        let class = &self.classes()[index];
+        let args: Vec<Type> = self
+            .class_vars(index)
+            .iter()
+            .map(|(_, v)| Type::TypeVar(*v))
+            .collect();
+        let outer = if class.has_outer_this {
+            class
+                .outer
+                .map(|o| self.source_this_type(o))
+                .filter(needs_signature)
+        } else {
+            None
+        };
+        if args.is_empty() && outer.is_none() {
+            Type::class(class.id)
+        } else {
+            Type::parameterized(class.id, args, outer)
+        }
+    }
+}
+
 pub enum Lookup {
     Found(ClassId),
+    TypeVar(TypeVarId, bool),
     Ambiguous,
     NotFound,
+}
+
+fn is_class_level(node: &SyntaxNode) -> bool {
+    class_decl_kind(node.kind())
+        || (node.kind() == CLASS_BODY
+            && node
+                .parent()
+                .is_some_and(|p| matches!(p.kind(), NEW_EXPR | ENUM_CONSTANT)))
+}
+
+fn type_param_named(tps: Option<ast::TypeParameters>, name: &str) -> bool {
+    tps.is_some_and(|tps| {
+        tps.params()
+            .any(|p| p.name().is_some_and(|t| ast::token_name(&t) == name))
+    })
+}
+
+impl Sources {
+    pub fn member_classes_named(&self, index: usize, name: Symbol) -> Option<ClassId> {
+        self.classes()[index]
+            .members
+            .iter()
+            .map(|&m| &self.classes()[m])
+            .find(|m| m.simple_name == name && m.supported_or_defined())
+            .map(|m| m.id)
+    }
+
+    pub fn find_member_type(&self, model: &Model, owner: ClassId, name: &str) -> Option<ClassId> {
+        let mut visited = Vec::new();
+        self.member_type_in(model, owner, Symbol::intern(name), &mut visited, true)
+    }
+
+    fn member_type_in(
+        &self,
+        model: &Model,
+        owner: ClassId,
+        name: Symbol,
+        visited: &mut Vec<ClassId>,
+        immediate: bool,
+    ) -> Option<ClassId> {
+        if visited.contains(&owner) || visited.len() > 64 {
+            return None;
+        }
+        visited.push(owner);
+        let supers: Vec<ClassId> = match self.class_index(owner) {
+            Some(i) => {
+                if immediate && let Some(c) = self.member_classes_named(i, name) {
+                    return Some(c);
+                }
+                if SUPERS.with(|s| s.borrow().contains(&i)) {
+                    return None;
+                }
+                let s = self.supers(model, i);
+                s.superclass
+                    .iter()
+                    .chain(s.interfaces.iter())
+                    .filter_map(Type::class_id)
+                    .collect()
+            }
+            None => {
+                if immediate {
+                    let candidate = format!("{}${name}", model.class_name(owner));
+                    if let Some(c) = model.find(&candidate)
+                        && model.complete(c).is_ok_and(
+                            |i| matches!(i.nesting, Nesting::Member { outer } if outer == owner),
+                        )
+                    {
+                        return Some(c);
+                    }
+                }
+                match model.complete(owner) {
+                    Ok(info) => info.supertype_ids().collect(),
+                    Err(_) => Vec::new(),
+                }
+            }
+        };
+        supers
+            .into_iter()
+            .find_map(|s| self.member_type_in(model, s, name, visited, true))
+    }
+
+    fn method_type_var(
+        &self,
+        model: &Model,
+        owner: usize,
+        method: &SyntaxNode,
+        name: &str,
+    ) -> Option<TypeVarId> {
+        let member = self
+            .members(owner)
+            .iter()
+            .position(|m| m.syntax().text_range() == method.text_range())?;
+        let info = model.complete(self.classes()[owner].id).ok()?;
+        let header = self.header(model, owner)?;
+        let mi = header
+            .methods
+            .iter()
+            .position(|m| *m == MethodSource::Declared { member })?;
+        info.methods[mi].type_params.iter().copied().find(|v| {
+            model
+                .type_var_info(*v)
+                .is_some_and(|i| i.name.as_str() == name)
+        })
+    }
+}
+
+impl SourceClass {
+    fn supported_or_defined(&self) -> bool {
+        self.supported || self.kind != NestKind::Top
+    }
 }
 
 impl TypeScope<'_> {
@@ -1790,10 +2642,130 @@ impl TypeScope<'_> {
     }
 
     pub fn find_type(&self, name: &str) -> Lookup {
+        self.global_type(name)
+    }
+
+    pub fn lookup_type(&self, name: &str, node: &SyntaxNode) -> Lookup {
+        let sources = self.sources;
+        let sym = Symbol::intern(name);
+        let mut static_only = false;
+        let mut crossed = false;
+        let mut prev = node.clone();
+        for anc in node.ancestors().skip(1) {
+            match anc.kind() {
+                BLOCK | SWITCH_GROUP | SWITCH_RULE => {
+                    for stmt in anc.children() {
+                        if class_decl_kind(stmt.kind())
+                            && decl_name_of(&stmt).is_some_and(|t| ast::token_name(&t) == name)
+                            && let Some(i) = sources.class_at(self.file_index, &stmt)
+                        {
+                            return Lookup::Found(sources.classes()[i].id);
+                        }
+                        if stmt.text_range().contains_range(prev.text_range()) {
+                            break;
+                        }
+                    }
+                }
+                METHOD_DECL | CONSTRUCTOR_DECL => {
+                    let tps = anc.children().find_map(ast::TypeParameters::cast);
+                    if type_param_named(tps, name) {
+                        if !crossed {
+                            if let Some((_, v, _)) =
+                                self.vars.iter().rev().find(|(n, _, c)| !*c && *n == sym)
+                            {
+                                return Lookup::TypeVar(*v, false);
+                            }
+                        } else if let Some(owner) = anc
+                            .ancestors()
+                            .skip(1)
+                            .find(is_class_level)
+                            .and_then(|c| sources.class_at(self.file_index, &c))
+                            && let Some(v) = sources.method_type_var(self.model, owner, &anc, name)
+                        {
+                            return Lookup::TypeVar(v, false);
+                        }
+                    }
+                    let is_static = anc
+                        .children()
+                        .find_map(ast::Modifiers::cast)
+                        .is_some_and(|m| m.has(STATIC_KW));
+                    if is_static {
+                        static_only = true;
+                    }
+                }
+                FIELD_DECL => {
+                    let is_static = anc
+                        .children()
+                        .find_map(ast::Modifiers::cast)
+                        .is_some_and(|m| m.has(STATIC_KW));
+                    if is_static {
+                        static_only = true;
+                    }
+                }
+                INITIALIZER => {
+                    if ast::Initializer::cast(anc.clone()).is_some_and(|i| i.is_static()) {
+                        static_only = true;
+                    }
+                }
+                _ if is_class_level(&anc) => {
+                    let Some(idx) = sources.class_at(self.file_index, &anc) else {
+                        prev = anc;
+                        continue;
+                    };
+                    let class = &sources.classes()[idx];
+                    let in_base =
+                        !matches!(prev.kind(), CLASS_BODY | ENUM_BODY) && anc.kind() != CLASS_BODY;
+                    let tyvar = sources
+                        .class_vars(idx)
+                        .iter()
+                        .find(|(n, _)| *n == sym)
+                        .map(|(_, v)| *v);
+                    let member = sources.member_classes_named(idx, sym);
+                    if let Some(v) = tyvar
+                        && (in_base || member.is_none())
+                    {
+                        return Lookup::TypeVar(v, static_only);
+                    }
+                    let found = member.or_else(|| {
+                        if in_base {
+                            None
+                        } else {
+                            sources.member_type_in(
+                                self.model,
+                                class.id,
+                                sym,
+                                &mut Vec::new(),
+                                false,
+                            )
+                        }
+                    });
+                    if let Some(c) = found {
+                        return Lookup::Found(c);
+                    }
+                    crossed = true;
+                    if !class.has_outer_this {
+                        static_only = true;
+                    }
+                }
+                _ => {}
+            }
+            prev = anc;
+        }
+        self.global_type(name)
+    }
+
+    fn global_type(&self, name: &str) -> Lookup {
         let sym = Symbol::intern(name);
         let scope = self.sources.scope(self.model, self.file_index);
         if let Some(&c) = scope.single.get(&sym) {
             return Lookup::Found(c);
+        }
+        for (owner, n) in &scope.static_single {
+            if *n == sym
+                && let Some(c) = self.sources.find_member_type(self.model, *owner, name)
+            {
+                return Lookup::Found(c);
+            }
         }
         let package = self.sources.files[self.file_index].package;
         let internal = if package.as_str().is_empty() {
@@ -1806,11 +2778,22 @@ impl TypeScope<'_> {
         }
         let mut found: Option<ClassId> = None;
         for p in &scope.on_demand {
-            let candidate = format!("{p}/{name}");
-            if let Some(c) = self.model.find(&candidate) {
+            let candidate = match self.model.find(p.as_str()) {
+                Some(owner) => self.sources.find_member_type(self.model, owner, name),
+                None => self.model.find(&format!("{p}/{name}")),
+            };
+            if let Some(c) = candidate {
                 match found {
                     Some(prev) if prev != c => return Lookup::Ambiguous,
                     _ => found = Some(c),
+                }
+            }
+        }
+        if found.is_none() {
+            for owner in &scope.static_on_demand {
+                if let Some(c) = self.sources.find_member_type(self.model, *owner, name) {
+                    found = Some(c);
+                    break;
                 }
             }
         }
@@ -1821,8 +2804,7 @@ impl TypeScope<'_> {
     }
 
     pub fn member_type(&self, owner: ClassId, name: &str) -> Option<ClassId> {
-        let candidate = format!("{}${name}", self.model.class_name(owner));
-        self.model.find(&candidate)
+        self.sources.find_member_type(self.model, owner, name)
     }
 
     fn location(&self) -> String {
@@ -1948,53 +2930,137 @@ impl TypeScope<'_> {
         ct: &ast::ClassType,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> (Type, bool) {
-        if ct.qualifier().is_none()
-            && let Some(tok) = ct.name().or_else(|| {
-                ct.syntax()
-                    .children()
-                    .find_map(ast::NameExpr::cast)
-                    .and_then(|n| n.name())
-            })
-            && let Some((var, is_class)) = self.find_type_var(&ast::token_name(&tok))
-        {
-            if is_class && self.static_ctx {
-                diagnostics.push(
-                    Diagnostic::error(messages::NON_STATIC_TYPE_VAR)
-                        .arg(ast::token_name(&tok).to_string())
-                        .at(token_span(self.file_id(), &tok)),
-                );
-                return (Type::Error, false);
+        let name_tok = ct.name().or_else(|| {
+            ct.syntax()
+                .children()
+                .find_map(ast::NameExpr::cast)
+                .and_then(|n| n.name())
+        });
+        let mut explicit_outer = None;
+        let class = match ct.qualifier() {
+            None => {
+                let Some(tok) = name_tok.clone() else {
+                    return (Type::Error, false);
+                };
+                let name = ast::token_name(&tok).to_string();
+                match self.lookup_type(&name, ct.syntax()) {
+                    Lookup::TypeVar(var, static_error) => {
+                        if static_error {
+                            diagnostics.push(
+                                Diagnostic::error(messages::NON_STATIC_TYPE_VAR)
+                                    .arg(name)
+                                    .at(token_span(self.file_id(), &tok)),
+                            );
+                            return (Type::Error, false);
+                        }
+                        if let Some(args) = ct.type_arguments() {
+                            diagnostics.push(
+                                Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
+                                    .arg(name)
+                                    .at(node_span(
+                                        self.file_id(),
+                                        args.syntax().text_range().start(),
+                                        ct.syntax(),
+                                    )),
+                            );
+                            return (Type::Error, false);
+                        }
+                        return (Type::TypeVar(var), false);
+                    }
+                    Lookup::Found(c) => c,
+                    _ => match self.type_or_package(ct, diagnostics, false) {
+                        TypeOrPackage::Type(c) => c,
+                        _ => return (Type::Error, false),
+                    },
+                }
             }
-            if let Some(args) = ct.type_arguments() {
-                diagnostics.push(
-                    Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
-                        .arg(ast::token_name(&tok).to_string())
-                        .at(node_span(
-                            self.file_id(),
-                            args.syntax().text_range().start(),
-                            ct.syntax(),
-                        )),
-                );
-                return (Type::Error, false);
+            Some(q)
+                if q.type_arguments().is_some()
+                    || (q.qualifier().is_none()
+                        && q.name().is_some_and(|t| {
+                            matches!(
+                                self.lookup_type(&ast::token_name(&t), q.syntax()),
+                                Lookup::TypeVar(..)
+                            )
+                        })) =>
+            {
+                let (qt, _) = self.resolve_generic_class(&q, diagnostics);
+                let qt = match &qt {
+                    Type::TypeVar(v) => self
+                        .model
+                        .type_var_info(*v)
+                        .and_then(|i| {
+                            i.class_bound
+                                .clone()
+                                .or_else(|| i.interface_bounds.first().cloned())
+                        })
+                        .unwrap_or(Type::Error),
+                    _ => qt,
+                };
+                let Some(owner) = qt.class_id() else {
+                    return (Type::Error, false);
+                };
+                let Some(tok) = name_tok.clone() else {
+                    return (Type::Error, false);
+                };
+                let name = ast::token_name(&tok).to_string();
+                match self.member_type(owner, &name) {
+                    Some(c) => {
+                        if self.sources.has_outer_instance(self.model, c) {
+                            explicit_outer = Some(qt);
+                        } else {
+                            diagnostics.push(
+                                Diagnostic::error(
+                                    messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE,
+                                )
+                                .at(node_span(
+                                    self.file_id(),
+                                    crate::attr::start(ct.syntax()),
+                                    ct.syntax(),
+                                )),
+                            );
+                            return (Type::Error, false);
+                        }
+                        c
+                    }
+                    None => {
+                        let at = match first_token(ct.syntax(), DOT) {
+                            Some(d) => span(
+                                self.file_id(),
+                                d.text_range().start(),
+                                ct.syntax().text_range().end(),
+                            ),
+                            None => token_span(self.file_id(), &tok),
+                        };
+                        diagnostics.push(
+                            Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                .arg(name)
+                                .arg(self.sources.location(self.model, owner))
+                                .at(at),
+                        );
+                        return (Type::Error, false);
+                    }
+                }
             }
-            return (Type::TypeVar(var), false);
-        }
-        if let Some(q) = ct.qualifier()
-            && q.type_arguments().is_some()
-        {
-            diagnostics.push(not_implemented(
-                self.file_id(),
-                ct.syntax(),
-                "member types of parameterized types",
-            ));
-            return (Type::Error, false);
-        }
-        let class = match self.type_or_package(ct, diagnostics, false) {
-            TypeOrPackage::Type(c) => c,
-            _ => return (Type::Error, false),
+            Some(_) => match self.type_or_package(ct, diagnostics, false) {
+                TypeOrPackage::Type(c) => c,
+                _ => return (Type::Error, false),
+            },
         };
+        let outer = explicit_outer.or_else(|| {
+            if ct.qualifier().is_none() {
+                self.implicit_outer(class, ct.syntax())
+            } else {
+                None
+            }
+        });
         let Some(args) = ct.type_arguments() else {
-            return (Type::class(class), false);
+            return match outer {
+                Some(o) if self.param_count(class) == 0 => {
+                    (Type::parameterized(class, Vec::new(), Some(o)), false)
+                }
+                _ => (Type::class(class), false),
+            };
         };
         if args.is_diamond() {
             return (Type::class(class), true);
@@ -2018,9 +3084,58 @@ impl TypeScope<'_> {
             diagnostics.push(d.at(at));
             return (Type::Error, false);
         }
-        (Type::parameterized(class, actuals, None), false)
+        (Type::parameterized(class, actuals, outer), false)
     }
 
+    pub fn implicit_outer(&self, class: ClassId, node: &SyntaxNode) -> Option<Type> {
+        let sources = self.sources;
+        if !sources.has_outer_instance(self.model, class)
+            || sources
+                .class_index(class)
+                .is_some_and(|i| sources.classes()[i].kind != NestKind::Member)
+        {
+            return None;
+        }
+        let outer = sources.outer_class(self.model, class)?;
+        let mut static_only = false;
+        for anc in node.ancestors().skip(1) {
+            if !is_class_level(&anc) {
+                if matches!(anc.kind(), METHOD_DECL | FIELD_DECL)
+                    && anc
+                        .children()
+                        .find_map(ast::Modifiers::cast)
+                        .is_some_and(|m| m.has(STATIC_KW))
+                {
+                    static_only = true;
+                }
+                continue;
+            }
+            let idx = sources.class_at(self.file_index, &anc)?;
+            let c = &sources.classes()[idx];
+            if c.id == outer {
+                if static_only {
+                    return None;
+                }
+                let t = sources.source_this_type(idx);
+                return needs_signature(&t).then_some(t);
+            }
+            if !SUPERS.with(|s| s.borrow().contains(&idx))
+                && self.model.is_subclass(c.id, outer).unwrap_or(false)
+            {
+                let types = Types::new(self.model, &sources.syms);
+                let this = sources.source_this_type(idx);
+                let t = crate::generics::TypeOps::as_super(&types, &this, outer)?;
+                if static_only && needs_signature(&this) {
+                    return None;
+                }
+                return needs_signature(&t).then_some(t);
+            }
+            if !c.has_outer_this {
+                static_only = true;
+            }
+        }
+        None
+    }
     pub fn resolve_class_type(
         &self,
         ct: &ast::ClassType,
@@ -2047,7 +3162,7 @@ impl TypeScope<'_> {
         let name = ast::token_name(&name_tok).to_string();
         let dot = first_token(ct.syntax(), DOT);
         match ct.qualifier() {
-            None => match self.find_type(&name) {
+            None => match self.lookup_type(&name, ct.syntax()) {
                 Lookup::Found(c) => TypeOrPackage::Type(c),
                 Lookup::Ambiguous | Lookup::NotFound if allow_package => {
                     TypeOrPackage::Package(name)

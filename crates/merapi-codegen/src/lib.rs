@@ -28,9 +28,13 @@ pub fn generate(
     opts: &CodegenOptions,
 ) -> Result<Vec<u8>, WriteError> {
     let super_name = unit.superclass.map(|s| model.class_name(s));
+    let mut class_flags = unit.flags;
+    if class_flags.contains(Flags::PROTECTED) {
+        class_flags = Flags(class_flags.0 | Flags::PUBLIC.0);
+    }
     let mut cb = ClassBuilder::new(
         opts.major_version,
-        access(unit.flags, 0x7631),
+        access(class_flags, 0x7631),
         unit.name.as_str(),
         super_name.map(|s| s.as_str()),
     );
@@ -127,6 +131,17 @@ pub fn generate(
         if !thrown.is_empty() {
             mb.attributes.push(Attr::Exceptions(thrown));
         }
+        if !m.param_flags.is_empty() {
+            mb.attributes.push(Attr::MethodParameters(
+                m.param_flags
+                    .iter()
+                    .map(|&f| merapi_classfile::MethodParameter {
+                        name: 0,
+                        access_flags: f,
+                    })
+                    .collect(),
+            ));
+        }
         if let Some(i) = signature {
             mb.attributes.push(Attr::Signature(i));
         }
@@ -170,18 +185,208 @@ pub fn generate(
         let i = cb.pool.utf8(unit.source_file.as_str());
         cb.attributes.push(Attr::SourceFile(i));
     }
-    if uses_indy {
-        let inner = cb.pool.class("java/lang/invoke/MethodHandles$Lookup");
-        let outer = cb.pool.class("java/lang/invoke/MethodHandles");
-        let name = cb.pool.utf8("Lookup");
-        cb.attributes.push(Attr::InnerClasses(vec![InnerClass {
-            inner_class: inner,
-            outer_class: outer,
-            inner_name: name,
-            access_flags: 0x0019,
-        }]));
+    let _ = uses_indy;
+    if let Some((class, method)) = unit.nest.enclosing_method {
+        let c = cb.pool.class(model.class_name(class).as_str());
+        let m = method
+            .map(|(n, d)| cb.pool.name_and_type(n.as_str(), d.as_str()))
+            .unwrap_or(0);
+        cb.attributes.push(Attr::EnclosingMethod {
+            class: c,
+            method: m,
+        });
+    }
+    if opts.major_version >= 55 {
+        if !unit.nest.nest_members.is_empty() {
+            let members = unit
+                .nest
+                .nest_members
+                .iter()
+                .map(|&c| cb.pool.class(model.class_name(c).as_str()))
+                .collect();
+            cb.attributes.push(Attr::NestMembers(members));
+        }
+        if let Some(host) = unit.nest.host {
+            let h = cb.pool.class(model.class_name(host).as_str());
+            cb.attributes.push(Attr::NestHost(h));
+        }
+    }
+    if opts.major_version >= 61 && !unit.nest.permitted.is_empty() {
+        let permitted = unit
+            .nest
+            .permitted
+            .iter()
+            .map(|&c| cb.pool.class(model.class_name(c).as_str()))
+            .collect();
+        cb.attributes.push(Attr::PermittedSubclasses(permitted));
+    }
+    let inner = inner_classes(model, unit, &mut cb);
+    if !inner.is_empty() {
+        cb.attributes.push(Attr::InnerClasses(inner));
     }
     cb.to_bytes()
+}
+
+fn descriptor_classes(d: &[u8], out: &mut Vec<Vec<u8>>) {
+    let mut i = 0;
+    while i < d.len() {
+        if d[i] == b'L' {
+            let start = i + 1;
+            let mut j = start;
+            let mut depth = 0;
+            while j < d.len() {
+                match d[j] {
+                    b'<' => depth += 1,
+                    b'>' => depth -= 1,
+                    b';' if depth == 0 => break,
+                    _ => {}
+                }
+                j += 1;
+            }
+            let full = &d[start..j.min(d.len())];
+            let mut name = Vec::new();
+            let mut k = 0;
+            let mut level = 0;
+            while k < full.len() {
+                match full[k] {
+                    b'<' => {
+                        if level == 0 {
+                            out.push(name.clone());
+                        }
+                        level += 1;
+                    }
+                    b'>' => level -= 1,
+                    b'.' if level == 0 => {
+                        name.push(b'$');
+                    }
+                    c if level == 0 => name.push(c),
+                    _ => {}
+                }
+                k += 1;
+            }
+            out.push(name);
+            let inner_args = &d[start..j.min(d.len())];
+            if inner_args.contains(&b'<') {
+                let open = inner_args.iter().position(|&c| c == b'<').unwrap_or(0);
+                descriptor_classes(&inner_args[open..], out);
+            }
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn inner_classes(model: &Model, unit: &ClassUnit, cb: &mut ClassBuilder) -> Vec<InnerClass> {
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    let count = cb.pool.len() as u16;
+    for i in 1..count {
+        match cb.pool.get(i) {
+            Some(merapi_classfile::write::PoolEntry::Class(_)) => {
+                if let Some(n) = cb.pool.class_name_at(i) {
+                    if n.first() == Some(&b'[') {
+                        descriptor_classes(n, &mut names);
+                    } else {
+                        names.push(n.to_vec());
+                    }
+                }
+            }
+            Some(merapi_classfile::write::PoolEntry::NameAndType(_, d))
+            | Some(merapi_classfile::write::PoolEntry::MethodType(d)) => {
+                let d = *d;
+                if let Some(bytes) = cb.pool.utf8_at(d) {
+                    let bytes = bytes.to_vec();
+                    descriptor_classes(&bytes, &mut names);
+                }
+            }
+            _ => {}
+        }
+    }
+    for &c in unit
+        .nest
+        .members
+        .iter()
+        .rev()
+        .chain(unit.nest.local_classes.iter())
+    {
+        names.push(model.class_name(c).as_str().as_bytes().to_vec());
+    }
+    for f in &unit.fields {
+        descriptor_classes(f.descriptor.as_str().as_bytes(), &mut names);
+        if let Some(s) = f.signature {
+            descriptor_classes(s.as_str().as_bytes(), &mut names);
+        }
+    }
+    for m in &unit.methods {
+        descriptor_classes(m.descriptor.as_str().as_bytes(), &mut names);
+        if let Some(s) = m.signature {
+            descriptor_classes(s.as_str().as_bytes(), &mut names);
+        }
+    }
+    if let Some(s) = unit.signature {
+        descriptor_classes(s.as_str().as_bytes(), &mut names);
+    }
+    let mut entered: Vec<merapi_model::ClassId> = Vec::new();
+    for n in names {
+        if !n.contains(&b'$') {
+            continue;
+        }
+        let Ok(name) = std::str::from_utf8(&n) else {
+            continue;
+        };
+        if let Some(c) = model.find(name) {
+            enter_inner(model, c, &mut entered);
+        }
+    }
+    let mut out = Vec::new();
+    for c in entered {
+        let Ok(info) = model.complete(c) else {
+            continue;
+        };
+        let inner_class = cb.pool.class(model.class_name(c).as_str());
+        let (outer_class, anonymous) = match info.nesting {
+            merapi_model::Nesting::Member { outer } => {
+                (cb.pool.class(model.class_name(outer).as_str()), false)
+            }
+            merapi_model::Nesting::Anonymous { .. } => (0, true),
+            _ => (0, false),
+        };
+        let inner_name = if anonymous || info.simple_name.as_str().is_empty() {
+            0
+        } else {
+            cb.pool.utf8(info.simple_name.as_str())
+        };
+        let mut flags = info.flags.0 & 0x761F;
+        if flags & Flags::INTERFACE.0 != 0 {
+            flags |= Flags::ABSTRACT.0;
+        }
+        out.push(InnerClass {
+            inner_class,
+            outer_class,
+            inner_name,
+            access_flags: flags as u16,
+        });
+    }
+    out
+}
+
+fn enter_inner(model: &Model, c: merapi_model::ClassId, entered: &mut Vec<merapi_model::ClassId>) {
+    if entered.contains(&c) {
+        return;
+    }
+    let Ok(info) = model.complete(c) else {
+        return;
+    };
+    let outer = match info.nesting {
+        merapi_model::Nesting::TopLevel => return,
+        merapi_model::Nesting::Member { outer } => outer,
+        merapi_model::Nesting::Local { enclosing }
+        | merapi_model::Nesting::Anonymous { enclosing } => enclosing,
+    };
+    enter_inner(model, outer, entered);
+    if !entered.contains(&c) {
+        entered.push(c);
+    }
 }
 
 fn gen_initializers<'u>(g: &mut MethodGen<'_, 'u>, unit: &'u ClassUnit, statics: bool) {

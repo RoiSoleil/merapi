@@ -10,6 +10,8 @@ impl Expr {
             | ExprKind::StaticField { .. }
             | ExprKind::ClassLit(_)
             | ExprKind::AssertionsDisabled
+            | ExprKind::OuterThis { .. }
+            | ExprKind::Captured { .. }
             | ExprKind::Lambda(_)
             | ExprKind::Error => {}
             ExprKind::Field { receiver: a, .. }
@@ -78,6 +80,8 @@ impl Expr {
             | ExprKind::StaticField { .. }
             | ExprKind::ClassLit(_)
             | ExprKind::AssertionsDisabled
+            | ExprKind::OuterThis { .. }
+            | ExprKind::Captured { .. }
             | ExprKind::Lambda(_)
             | ExprKind::Error => {}
             ExprKind::Field { receiver: a, .. }
@@ -146,6 +150,7 @@ impl Stmt {
     ) {
         match &self.kind {
             StmtKind::Expr(e) | StmtKind::Throw(e) => on_expr(e),
+            StmtKind::LocalClass { .. } => {}
             StmtKind::Local { init, .. } => {
                 if let Some(e) = init {
                     on_expr(e);
@@ -230,6 +235,7 @@ impl Stmt {
     ) {
         match &mut self.kind {
             StmtKind::Expr(e) | StmtKind::Throw(e) => on_expr(e),
+            StmtKind::LocalClass { .. } => {}
             StmtKind::Local { init, .. } => {
                 if let Some(e) = init {
                     on_expr(e);

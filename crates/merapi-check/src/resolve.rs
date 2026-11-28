@@ -87,6 +87,20 @@ pub fn const_of_value(value: &ConstValue, ty: &Type) -> Option<Const> {
     })
 }
 
+pub fn outermost_class(model: &merapi_model::Model, class: ClassId) -> ClassId {
+    let mut current = class;
+    for _ in 0..64 {
+        let next = match model.complete(current).map(|i| i.nesting) {
+            Ok(merapi_model::Nesting::Member { outer }) => outer,
+            Ok(merapi_model::Nesting::Local { enclosing })
+            | Ok(merapi_model::Nesting::Anonymous { enclosing }) => enclosing,
+            _ => return current,
+        };
+        current = next;
+    }
+    current
+}
+
 pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
     let model = cx.model;
     let supers = model.self_and_supertypes(cx.class).ok()?;
@@ -146,7 +160,7 @@ impl Attr<'_, '_> {
             return true;
         }
         if flags.contains(Flags::PRIVATE) {
-            return false;
+            return outermost_class(model, owner) == outermost_class(model, me);
         }
         let same_package = model.class_package(owner) == model.class_package(me);
         if same_package {
@@ -158,9 +172,14 @@ impl Attr<'_, '_> {
         if self.select_super && !flags.contains(Flags::STATIC) {
             return true;
         }
-        self.types().is_subclass(me, owner)
-            && !self.cx.info.is_interface()
-            && (flags.contains(Flags::STATIC) || self.types().is_subclass(site, me))
+        let interface = |c: ClassId| model.complete(c).is_ok_and(|i| i.is_interface());
+        std::iter::once(me)
+            .chain(self.cx.outers.iter().map(|l| l.class))
+            .any(|c| {
+                self.types().is_subclass(c, owner)
+                    && !interface(c)
+                    && (flags.contains(Flags::STATIC) || self.types().is_subclass(site, c))
+            })
     }
 
     pub fn access_error_key(flags: Flags) -> MessageKey {
@@ -334,15 +353,32 @@ impl Attr<'_, '_> {
         }
         let model = self.model();
         let mut inaccessible = None;
+        let mut inherited_private = false;
         if let Ok(FieldLookup::Found(f)) = model.find_field(self.cx.class, &name) {
+            inherited_private = f.class != self.cx.class
+                && model
+                    .field(f)
+                    .is_some_and(|i| i.flags.contains(Flags::PRIVATE));
             let visible = model
                 .field(f)
                 .is_some_and(|i| self.accessible(f.class, i.flags, self.cx.class));
-            if visible || !(allow_type || allow_pkg) {
+            if !inherited_private && (visible || !(allow_type || allow_pkg)) {
                 let e = self.field_expr(self.cx.class, f, None, pos, at, false);
                 return Resolved::Value(e);
             }
             inaccessible = Some(f);
+        }
+        if (inaccessible.is_none() || inherited_private)
+            && let Some(r) = self.outer_var(&name, pos, at)
+        {
+            return r;
+        }
+        if inherited_private
+            && !(allow_type || allow_pkg)
+            && let Some(f) = inaccessible
+        {
+            let e = self.field_expr(self.cx.class, f, None, pos, at, false);
+            return Resolved::Value(e);
         }
         let scope = self.cx.sources.scope(model, self.cx.scope.file_index);
         let statics: Vec<ClassId> = scope
@@ -363,9 +399,8 @@ impl Attr<'_, '_> {
             }
         }
         if allow_type {
-            match self.cx.scope.find_type(&name) {
-                Lookup::Found(c) => return Resolved::Type(c),
-                Lookup::Ambiguous | Lookup::NotFound => {}
+            if let Lookup::Found(c) = self.scope.lookup_type(&name, node) {
+                return Resolved::Type(c);
             }
         }
         if allow_pkg {

@@ -173,6 +173,7 @@ impl Alive {
             StmtKind::Expr(_)
             | StmtKind::Local { .. }
             | StmtKind::Empty
+            | StmtKind::LocalClass { .. }
             | StmtKind::Assert { .. } => {}
             StmtKind::Block(b) => self.stats(&b.stmts),
             StmtKind::If {
@@ -380,6 +381,28 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
         flow.pending.clear();
     }
     (flow.diagnostics, flow.facts)
+}
+
+pub fn flow_nest(units: &[ClassUnit], types: &Types<'_>) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    let mut facts = Vec::with_capacity(units.len());
+    for unit in units {
+        let (d, f) = alive(unit, types);
+        diagnostics.extend(d);
+        facts.push(f);
+    }
+    for (unit, f) in units.iter().zip(facts.iter_mut()) {
+        let (assign, not_effectively_final) = crate::assign::assign(unit, f);
+        diagnostics.extend(assign);
+        f.not_effectively_final = not_effectively_final;
+    }
+    for (unit, f) in units.iter().zip(&facts) {
+        diagnostics.extend(crate::exc::exceptions(unit, types, f));
+    }
+    for (unit, f) in units.iter().zip(&facts) {
+        diagnostics.extend(crate::capture::capture(unit, types, f));
+    }
+    diagnostics
 }
 
 pub fn flow(unit: &ClassUnit, types: &Types<'_>) -> Vec<Diagnostic> {

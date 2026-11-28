@@ -1,0 +1,805 @@
+use merapi_diag::Diagnostic;
+use merapi_model::{ClassId, Flags, Type};
+use merapi_span::{Span, Symbol, TextSize};
+use merapi_syntax::SyntaxKind::*;
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+
+use crate::attr::{Attr, ClassCx, LocalInfo, OuterLevel, OuterLocal, start};
+use crate::enter::{AnonInfo, NestKind, Sources};
+use crate::ir::*;
+use crate::messages;
+use crate::resolve::Resolved;
+
+impl Sources {
+    pub fn inside_local(&self, index: usize) -> bool {
+        let mut current = self.classes()[index].outer;
+        while let Some(o) = current {
+            let c = &self.classes()[o];
+            if matches!(c.kind, NestKind::Local | NestKind::Anonymous) {
+                return true;
+            }
+            current = c.outer;
+        }
+        false
+    }
+
+    pub fn outermost(&self, index: usize) -> usize {
+        let mut current = index;
+        while let Some(o) = self.classes()[current].outer {
+            current = o;
+        }
+        current
+    }
+
+    pub fn class_pos(&self, index: usize) -> TextSize {
+        if let Some(decl) = self.decl(index) {
+            return crate::enter::decl_keyword_pos(&decl);
+        }
+        match self.class_node(index) {
+            Some(node) => start(&node),
+            None => TextSize::from(0),
+        }
+    }
+
+    pub fn nest_info(&self, model: &merapi_model::Model, index: usize) -> Nest {
+        let class = &self.classes()[index];
+        let outer = class.outer.map(|o| self.classes()[o].id);
+        let host = (class.kind != NestKind::Top).then(|| self.classes()[self.outermost(index)].id);
+        let local_classes: Vec<ClassId> = self
+            .local_children(index)
+            .into_iter()
+            .rev()
+            .map(|i| self.classes()[i].id)
+            .collect();
+        let mut nest_members = Vec::new();
+        if class.kind == NestKind::Top {
+            self.list_nested(index, &mut nest_members);
+            nest_members.retain(|c| *c != class.id);
+        }
+        Nest {
+            outer,
+            has_outer_this: class.has_outer_this,
+            outer_this: None,
+            outer_this_used: false,
+            local: matches!(class.kind, NestKind::Local | NestKind::Anonymous)
+                || self.inside_local(index),
+            host,
+            members: class
+                .members
+                .iter()
+                .map(|&m| self.classes()[m].id)
+                .collect(),
+            nest_members,
+            local_classes,
+            enclosing_method: self
+                .enclosing_method(model, index)
+                .map(|e| (e.class, e.method)),
+            captured: Vec::new(),
+            permitted: self.permitted(index),
+            anon_ctor: class.kind == NestKind::Anonymous
+                && class.anon.get().is_some_and(|a| a.interfaces.is_empty()),
+        }
+    }
+
+    fn local_children(&self, index: usize) -> Vec<usize> {
+        (0..self.classes().len())
+            .filter(|&i| {
+                let c = &self.classes()[i];
+                c.outer == Some(index)
+                    && matches!(c.kind, NestKind::Local | NestKind::Anonymous)
+                    && c.supported
+            })
+            .collect()
+    }
+
+    fn list_nested(&self, index: usize, out: &mut Vec<ClassId>) {
+        let class = &self.classes()[index];
+        if !class.supported {
+            return;
+        }
+        if !out.contains(&class.id) {
+            out.push(class.id);
+        }
+        for &m in class.members.iter().rev() {
+            self.list_nested(m, out);
+        }
+        for l in self.local_children(index).into_iter().rev() {
+            self.list_nested(l, out);
+        }
+    }
+}
+
+pub fn nest_info(cx: &ClassCx<'_>) -> Nest {
+    cx.sources.nest_info(cx.model, cx.index)
+}
+
+pub fn recompute_instances(sources: &Sources, inner: usize, outers: &mut [OuterLevel<'_>]) {
+    let mut instance = sources.classes()[inner].has_outer_this;
+    for level in outers.iter_mut() {
+        level.instance = instance;
+        instance = instance && sources.classes()[level.index].has_outer_this;
+    }
+}
+
+pub fn anon_constructor(
+    cx: &ClassCx<'_>,
+    index: usize,
+    pos: TextSize,
+) -> (MethodUnit, Vec<Diagnostic>) {
+    let minfo = &cx.info.methods[index];
+    let anon = cx.sources.classes()[cx.index].anon.get().cloned();
+    let mut attr = Attr::new(cx, false);
+    attr.in_ctor = true;
+    attr.ret = Some(Type::Void);
+    let mut params = Vec::new();
+    for (i, ty) in minfo.params.iter().enumerate() {
+        params.push(attr.declare_local(
+            Symbol::intern(&format!("x{i}")),
+            ty.clone(),
+            pos,
+            None,
+            LocalInfo {
+                is_final: false,
+                constant: None,
+                has_init: true,
+                kind: VarKind::Param,
+            },
+        ));
+    }
+    let mut stmts = Vec::new();
+    if let (Some(anon), Some(sup)) = (&anon, cx.info.superclass_id())
+        && let Some(ctor) = anon.super_ctor
+    {
+        let skip = usize::from(anon.super_outer.is_some());
+        let mut args: Vec<Expr> = params
+            .iter()
+            .skip(skip)
+            .map(|&p| attr.local_expr(p, pos))
+            .collect();
+        let mut param_types: Vec<Type> = minfo.params.iter().skip(skip).cloned().collect();
+        if anon.super_has_outer {
+            let outer = if skip == 1 {
+                Some(Expr::new(
+                    ExprKind::NullCheck(Box::new(attr.local_expr(params[0], pos))),
+                    minfo.params[0].clone(),
+                    pos,
+                ))
+            } else {
+                cx.sources
+                    .outer_class(cx.model, sup)
+                    .and_then(|o| attr.implicit_this(o, None, pos))
+            };
+            if let Some(o) = outer {
+                param_types.insert(0, o.ty.clone());
+                args.insert(0, o);
+            }
+        }
+        stmts.push(Stmt {
+            kind: StmtKind::Expr(Expr::new(
+                ExprKind::Invoke {
+                    kind: InvokeKind::Special,
+                    receiver: Some(Box::new(Expr::new(
+                        ExprKind::This,
+                        cx.this_type.clone(),
+                        pos,
+                    ))),
+                    method: ctor,
+                    args,
+                    thrown: minfo.throws.clone(),
+                    param_types: param_types.into_boxed_slice(),
+                },
+                Type::Void,
+                pos,
+            )),
+            pos,
+        });
+    }
+    let enum_anon = minfo.flags.contains(Flags::PRIVATE);
+    let param_flags = if enum_anon {
+        let mut f = vec![Flags::SYNTHETIC.0 as u16, Flags::SYNTHETIC.0 as u16];
+        f.extend(std::iter::repeat_n(0u16, params.len().saturating_sub(2)));
+        f
+    } else {
+        Vec::new()
+    };
+    let unit = MethodUnit {
+        name: minfo.name,
+        descriptor: minfo.descriptor,
+        flags: minfo.flags,
+        kind: MethodKind::Constructor {
+            calls_this: false,
+            generated: true,
+        },
+        ret: Type::Void,
+        params,
+        locals: attr.locals,
+        body: Some(Block { stmts, end: pos }),
+        pos,
+        throws: minfo.throws.to_vec(),
+        signature: None,
+        frame: attr.frame,
+        param_flags,
+    };
+    (unit, attr.diags)
+}
+
+pub fn walk_expr(e: &Expr, write: bool, f: &mut dyn FnMut(&Expr, bool)) {
+    f(e, write);
+    match &e.kind {
+        ExprKind::Const
+        | ExprKind::Null
+        | ExprKind::Local(_)
+        | ExprKind::This
+        | ExprKind::StaticField { .. }
+        | ExprKind::ClassLit(_)
+        | ExprKind::AssertionsDisabled
+        | ExprKind::OuterThis { .. }
+        | ExprKind::Captured { .. }
+        | ExprKind::Error => {}
+        ExprKind::Field { receiver: a, .. }
+        | ExprKind::ArrayLength(a)
+        | ExprKind::Unary { operand: a, .. }
+        | ExprKind::Not(a)
+        | ExprKind::CheckCast(a)
+        | ExprKind::Convert { expr: a, .. }
+        | ExprKind::Box { expr: a, .. }
+        | ExprKind::Unbox { expr: a, .. }
+        | ExprKind::InstanceOf { expr: a, .. }
+        | ExprKind::NullCheck(a) => walk_expr(a, false, f),
+        ExprKind::ArrayElement { array: a, index: b }
+        | ExprKind::Binary { lhs: a, rhs: b, .. }
+        | ExprKind::RefCompare { lhs: a, rhs: b, .. }
+        | ExprKind::CondAnd(a, b)
+        | ExprKind::CondOr(a, b)
+        | ExprKind::Seq { first: a, then: b } => {
+            walk_expr(a, false, f);
+            walk_expr(b, false, f);
+        }
+        ExprKind::Invoke { receiver, args, .. } => {
+            if let Some(r) = receiver {
+                walk_expr(r, false, f);
+            }
+            for a in args {
+                walk_expr(a, false, f);
+            }
+        }
+        ExprKind::New { args, .. } => {
+            for a in args {
+                walk_expr(a, false, f);
+            }
+        }
+        ExprKind::NewArray { dims: list }
+        | ExprKind::ArrayLiteral { elements: list }
+        | ExprKind::StringConcat(list) => {
+            for a in list {
+                walk_expr(a, false, f);
+            }
+        }
+        ExprKind::Conditional {
+            cond,
+            then,
+            otherwise,
+        } => {
+            walk_expr(cond, false, f);
+            walk_expr(then, false, f);
+            walk_expr(otherwise, false, f);
+        }
+        ExprKind::Assign { target, value } | ExprKind::CompoundAssign { target, value, .. } => {
+            walk_expr(target, true, f);
+            walk_expr(value, false, f);
+        }
+        ExprKind::IncDec { target, .. } => walk_expr(target, true, f),
+        ExprKind::Lambda(l) => walk_stmts(&l.body.stmts, f),
+        ExprKind::MethodRef(m) => {
+            if let Some(r) = &m.receiver {
+                walk_expr(r, false, f);
+            }
+        }
+        ExprKind::Indy(i) => {
+            for a in &i.args {
+                walk_expr(a, false, f);
+            }
+        }
+    }
+}
+
+pub fn walk_stmts(stmts: &[Stmt], f: &mut dyn FnMut(&Expr, bool)) {
+    for s in stmts {
+        walk_stmt(s, f);
+    }
+}
+
+pub fn walk_stmt(s: &Stmt, f: &mut dyn FnMut(&Expr, bool)) {
+    match &s.kind {
+        StmtKind::Expr(e) | StmtKind::Throw(e) => walk_expr(e, false, f),
+        StmtKind::Local { init, .. } => {
+            if let Some(e) = init {
+                walk_expr(e, false, f);
+            }
+        }
+        StmtKind::Block(b) => walk_stmts(&b.stmts, f),
+        StmtKind::If {
+            cond,
+            then,
+            otherwise,
+        } => {
+            walk_expr(cond, false, f);
+            walk_stmt(then, f);
+            if let Some(o) = otherwise {
+                walk_stmt(o, f);
+            }
+        }
+        StmtKind::While { cond, body, .. } | StmtKind::DoWhile { cond, body, .. } => {
+            walk_expr(cond, false, f);
+            walk_stmt(body, f);
+        }
+        StmtKind::For {
+            init,
+            cond,
+            update,
+            body,
+            ..
+        } => {
+            walk_stmts(init, f);
+            if let Some(c) = cond {
+                walk_expr(c, false, f);
+            }
+            walk_stmt(body, f);
+            walk_stmts(update, f);
+        }
+        StmtKind::ForEachArray { array, body, .. } => {
+            walk_expr(array, false, f);
+            walk_stmt(body, f);
+        }
+        StmtKind::Labeled { body, .. } => walk_stmt(body, f),
+        StmtKind::Return(e) => {
+            if let Some(e) = e {
+                walk_expr(e, false, f);
+            }
+        }
+        StmtKind::Try(t) => {
+            for r in &t.resources {
+                walk_expr(&r.init, false, f);
+            }
+            walk_stmts(&t.body.stmts, f);
+            for c in &t.catches {
+                walk_stmts(&c.body.stmts, f);
+            }
+            if let Some(fin) = &t.finalizer {
+                walk_stmts(&fin.stmts, f);
+            }
+        }
+        StmtKind::Switch(sw) => {
+            walk_expr(&sw.selector, false, f);
+            for c in &sw.cases {
+                walk_stmts(&c.stmts, f);
+            }
+        }
+        StmtKind::Synchronized { lock, body, .. } => {
+            walk_expr(lock, false, f);
+            walk_stmts(&body.stmts, f);
+        }
+        StmtKind::Assert { cond, detail, .. } => {
+            walk_expr(cond, false, f);
+            if let Some(d) = detail {
+                walk_expr(d, false, f);
+            }
+        }
+        StmtKind::LocalClass { .. }
+        | StmtKind::Break(_)
+        | StmtKind::Continue(_)
+        | StmtKind::Empty => {}
+    }
+}
+
+pub fn walk_unit(unit: &ClassUnit, f: &mut dyn FnMut(&Expr, bool)) {
+    for init in &unit.initializers {
+        match init {
+            Initializer::Field { value, .. } => walk_expr(value, false, f),
+            Initializer::Block { body, .. } => walk_stmts(&body.stmts, f),
+        }
+    }
+    for m in &unit.methods {
+        if let Some(b) = &m.body {
+            walk_stmts(&b.stmts, f);
+        }
+    }
+}
+
+pub fn capture_refs(units: &[ClassUnit], frame: u32) -> Vec<CaptureRef> {
+    let mut refs: Vec<CaptureRef> = Vec::new();
+    for u in units {
+        walk_unit(u, &mut |e, write| {
+            if let ExprKind::Captured {
+                frame: f, local, ..
+            } = &e.kind
+                && *f == frame
+                && e.constant.is_none()
+            {
+                refs.push(CaptureRef {
+                    local: *local,
+                    pos: e.pos,
+                    write,
+                });
+            }
+        });
+    }
+    refs.sort_by_key(|r| r.pos);
+    refs
+}
+
+impl<'a> Attr<'a, '_> {
+    pub fn visible_locals(&self) -> Vec<OuterLocal> {
+        let mut out = Vec::new();
+        for scope in &self.scopes {
+            for &id in scope {
+                let var = &self.locals[id.index()];
+                let info = &self.info[id.index()];
+                out.push(OuterLocal {
+                    name: var.name,
+                    frame: self.frame,
+                    local: id,
+                    ty: var.ty.clone(),
+                    constant: info.constant.clone(),
+                    is_final: info.is_final,
+                });
+            }
+        }
+        out
+    }
+
+    fn nested_outers(&self, inner: usize) -> Vec<OuterLevel<'a>> {
+        let mut outers = vec![self.cx.level(self.visible_locals())];
+        outers.extend(self.cx.outers.iter().cloned());
+        recompute_instances(self.cx.sources, inner, &mut outers);
+        outers
+    }
+
+    pub fn attribute_nested_class(&mut self, index: usize) -> Vec<CaptureRef> {
+        self.attribute_nested(index)
+    }
+
+    fn attribute_nested(&mut self, index: usize) -> Vec<CaptureRef> {
+        let outers = self.nested_outers(index);
+        let cx = self.cx;
+        let Some(a) = crate::attr::attribute_with(cx.model, cx.types.mt, cx.sources, index, outers)
+        else {
+            return Vec::new();
+        };
+        if !self.constant_only {
+            self.diags.extend(a.diagnostics);
+        }
+        let refs = capture_refs(&a.units, self.frame);
+        cx.nested.borrow_mut().extend(a.units);
+        refs
+    }
+
+    pub fn local_class_stmt(&mut self, node: &SyntaxNode) -> StmtKind {
+        let Some(index) = self.cx.sources.class_at(self.cx.scope.file_index, node) else {
+            return StmtKind::Empty;
+        };
+        if !self.cx.sources.classes()[index].supported {
+            return StmtKind::Empty;
+        }
+        let refs = self.attribute_nested(index);
+        StmtKind::LocalClass { refs }
+    }
+
+    pub fn outer_level_this(&self, class: ClassId) -> Option<(Type, bool)> {
+        self.cx
+            .outers
+            .iter()
+            .find(|l| l.class == class)
+            .map(|l| (l.this_type.clone(), l.instance && !self.is_static))
+    }
+
+    pub fn implicit_this(
+        &mut self,
+        target: ClassId,
+        at: Option<Span>,
+        pos: TextSize,
+    ) -> Option<Expr> {
+        let types = self.types();
+        if types.is_subclass(self.cx.class, target) {
+            if self.is_static {
+                if let Some(at) = at {
+                    self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+                }
+                return None;
+            }
+            return Some(Expr::new(ExprKind::This, self.cx.this_type.clone(), pos));
+        }
+        let mut blocked = false;
+        for level in &self.cx.outers {
+            if types.is_subclass(level.class, target) {
+                if level.instance && !self.is_static {
+                    return Some(Expr::new(
+                        ExprKind::OuterThis { class: level.class },
+                        level.this_type.clone(),
+                        pos,
+                    ));
+                }
+                blocked = true;
+                break;
+            }
+        }
+        if let Some(at) = at {
+            if blocked {
+                self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+            } else {
+                let shown = self.types().class_display(target);
+                self.error(messages::ENCL_CLASS_REQUIRED, at, &[shown]);
+            }
+        }
+        None
+    }
+
+    pub fn outer_var(&mut self, name: &str, pos: TextSize, at: Span) -> Option<Resolved> {
+        let sym = Symbol::intern(name);
+        let model = self.model();
+        let levels = self.cx.outers.clone();
+        for level in &levels {
+            if let Some(l) = level.locals.iter().rev().find(|l| l.name == sym) {
+                let mut e = Expr::new(
+                    ExprKind::Captured {
+                        frame: l.frame,
+                        local: l.local,
+                        name: l.name,
+                    },
+                    l.ty.clone(),
+                    pos,
+                );
+                e.constant = l.constant.clone();
+                return Some(Resolved::Value(e));
+            }
+            if let Ok(merapi_model::FieldLookup::Found(f)) = model.find_field(level.class, name)
+                && (f.class == level.class
+                    || !model
+                        .field(f)
+                        .is_some_and(|i| i.flags.contains(Flags::PRIVATE)))
+            {
+                let is_static = model
+                    .field(f)
+                    .is_some_and(|i| i.flags.contains(Flags::STATIC));
+                if is_static {
+                    return Some(Resolved::Value(self.field_expr(
+                        level.class,
+                        f,
+                        None,
+                        pos,
+                        at,
+                        true,
+                    )));
+                }
+                if !level.instance || self.is_static {
+                    self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
+                    return Some(Resolved::Error);
+                }
+                let receiver = Expr::new(
+                    ExprKind::OuterThis { class: level.class },
+                    level.this_type.clone(),
+                    pos,
+                );
+                return Some(Resolved::Value(self.field_expr(
+                    level.class,
+                    f,
+                    Some(receiver),
+                    pos,
+                    at,
+                    false,
+                )));
+            }
+        }
+        None
+    }
+
+    pub fn insert_outer_arg(e: &mut Expr, outer: Expr) {
+        match &mut e.kind {
+            ExprKind::Invoke {
+                args, param_types, ..
+            }
+            | ExprKind::New {
+                args, param_types, ..
+            } => {
+                let mut pts = param_types.to_vec();
+                pts.insert(0, outer.ty.clone());
+                *param_types = pts.into_boxed_slice();
+                args.insert(0, outer);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn anonymous_new(
+        &mut self,
+        n: &ast::NewExpr,
+        body: &ast::ClassBody,
+        qualifier: Option<Expr>,
+    ) -> Expr {
+        let node = n.syntax();
+        let pos = start(node);
+        let Some(index) = self
+            .cx
+            .sources
+            .class_at(self.cx.scope.file_index, body.syntax())
+        else {
+            return Expr::error(pos);
+        };
+        let Some(ct) = n.ty() else {
+            return Expr::error(pos);
+        };
+        let at = self.span_at(pos, node);
+        let mut diags = Vec::new();
+        let (created, diamond) = match &qualifier {
+            Some(q) => self.qualified_member_type(q, &ct, &mut diags),
+            None => self.scope.resolve_generic_class(&ct, &mut diags),
+        };
+        self.diags.extend(diags);
+        if diamond {
+            self.unsupported(node, "diamond with anonymous classes");
+            let _ = self.call_args(n.args());
+            return Expr::error(pos);
+        }
+        let Some(sup) = created.class_id() else {
+            let _ = self.call_args(n.args());
+            return Expr::error(pos);
+        };
+        let cargs = self.call_args(n.args());
+        let model = self.model();
+        let sup_info = match model.complete(sup) {
+            Ok(i) => i,
+            Err(_) => return Expr::error(pos),
+        };
+        let mut info = AnonInfo {
+            superclass: None,
+            interfaces: Vec::new(),
+            ctor_params: Vec::new(),
+            ctor_throws: Vec::new(),
+            varargs: false,
+            super_outer: None,
+            super_ctor: None,
+            super_has_outer: false,
+        };
+        let mut user_args = Vec::new();
+        if sup_info.is_interface() {
+            if let Some(first) = n.args().and_then(|l| l.args().next()) {
+                let at = self.span_of(first.syntax());
+                self.error(messages::ANON_CLASS_IMPL_INTF_NO_ARGS, at, &[]);
+                return Expr::error(pos);
+            }
+            info.superclass = Some(self.syms().object_type());
+            info.interfaces = vec![created.clone()];
+            info.super_ctor = Some(MemberRef {
+                owner: self.syms().object,
+                name: Symbol::intern("<init>"),
+                descriptor: Symbol::intern("()V"),
+                owner_is_interface: false,
+            });
+        } else {
+            if sup_info.flags.contains(Flags::FINAL) {
+                let shown = self.display(&created);
+                self.error(
+                    messages::CANT_INHERIT_FINAL,
+                    self.span_of(ct.syntax()),
+                    &[shown, String::new()],
+                );
+                return Expr::error(pos);
+            }
+            let ctx = crate::infer::CallContext {
+                expected: None,
+                poly: false,
+                forced: None,
+            };
+            let prev = std::mem::replace(&mut self.select_super, true);
+            let (call, _) = self.resolve_ctor_call_typed(sup, &created, cargs, ctx, false, pos, at);
+            self.select_super = prev;
+            let ExprKind::Invoke {
+                method,
+                args,
+                thrown,
+                param_types,
+                ..
+            } = call.kind
+            else {
+                return Expr::error(pos);
+            };
+            info.superclass = Some(created.clone());
+            info.ctor_params = param_types.to_vec();
+            info.ctor_throws = thrown.to_vec();
+            info.super_ctor = Some(method);
+            info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
+            if let Some(q) = &qualifier {
+                info.super_outer = Some(self.types().erasure(&q.ty));
+            }
+            user_args = args;
+        }
+        let _ = self.cx.sources.classes()[index].anon.set(info);
+        let Ok(anon_info) = model.complete(self.cx.sources.classes()[index].id) else {
+            return Expr::error(pos);
+        };
+        let Some(ctor) = anon_info.methods.iter().find(|m| m.is_constructor()) else {
+            return Expr::error(pos);
+        };
+        let anon_id = self.cx.sources.classes()[index].id;
+        let member = MemberRef {
+            owner: anon_id,
+            name: ctor.name,
+            descriptor: ctor.descriptor,
+            owner_is_interface: false,
+        };
+        let mut args = Vec::new();
+        let mut param_types: Vec<Type> = Vec::new();
+        if let Some(q) = qualifier {
+            let qty = q.ty.clone();
+            param_types.push(qty.clone());
+            args.push(Expr::new(ExprKind::NullCheck(Box::new(q)), qty, pos));
+        }
+        param_types.extend(ctor.params.iter().skip(args.len()).cloned());
+        args.extend(user_args);
+        let thrown: Box<[Type]> = ctor.throws.clone();
+        let refs = self.attribute_nested(index);
+        let mut e = Expr::new(
+            ExprKind::New {
+                class: anon_id,
+                ctor: member,
+                args,
+                thrown,
+                param_types: param_types.into_boxed_slice(),
+                refs,
+            },
+            Type::class(anon_id),
+            pos,
+        );
+        if self.cx.sources.classes()[index].has_outer_this {
+            let this = Expr::new(ExprKind::This, self.cx.this_type.clone(), pos);
+            Self::insert_outer_arg(&mut e, this);
+        }
+        e
+    }
+
+    pub fn qualified_member_type(
+        &mut self,
+        q: &Expr,
+        ct: &ast::ClassType,
+        diags: &mut Vec<Diagnostic>,
+    ) -> (Type, bool) {
+        let Some(owner) = self.types().erasure(&q.ty).class_id() else {
+            return (Type::Error, false);
+        };
+        let Some(tok) = ct.name() else {
+            return (Type::Error, false);
+        };
+        let name = ast::token_name(&tok).to_string();
+        let Some(class) = self.scope.member_type(owner, &name) else {
+            let location = self.types().location(owner);
+            self.error(
+                messages::CANT_RESOLVE_TYPE,
+                self.span_of(ct.syntax()),
+                &[name, location],
+            );
+            return (Type::Error, false);
+        };
+        let outer = Some(q.ty.clone()).filter(crate::enter::needs_signature);
+        match ct.type_arguments() {
+            Some(a) if a.is_diamond() => (Type::class(class), true),
+            Some(a) => match self.scope.type_args(&a, diags) {
+                Some(args) => (Type::parameterized(class, args, outer), false),
+                None => (Type::Error, false),
+            },
+            None => match outer {
+                Some(o) => (Type::parameterized(class, Vec::new(), Some(o)), false),
+                None => (Type::class(class), false),
+            },
+        }
+    }
+}
+
+impl Attr<'_, '_> {
+    pub fn this_at(&self, node: &SyntaxNode) -> Span {
+        match crate::attr::token_of(node, |k| k == DOT) {
+            Some(dot) => self.span_at(dot.text_range().start(), node),
+            None => self.span_of(node),
+        }
+    }
+}

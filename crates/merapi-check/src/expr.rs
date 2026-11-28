@@ -76,8 +76,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some(q) = t.qualifier() {
                     match self.qualifier(&q, true, false) {
                         Resolved::Type(c) if c == self.cx.class => {}
+                        Resolved::Type(c) if self.outer_level_this(c).is_some() => {
+                            let (ty, available) =
+                                self.outer_level_this(c).unwrap_or((Type::Error, false));
+                            if !available {
+                                let at = self.this_at(node);
+                                self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+                                return Expr::error(pos);
+                            }
+                            return Expr::new(ExprKind::OuterThis { class: c }, ty, pos);
+                        }
                         Resolved::Type(c) => {
-                            let at = self.span_of(node);
+                            let at = self.this_at(node);
                             let shown = self.types().simple_name(c);
                             self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
                             return Expr::error(pos);
@@ -276,12 +286,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type,
             Value(Expr),
         }
-        let (site_class, site_ty, site) = match &receiver_node {
+        let mut outer_super: Option<(ClassId, Type)> = None;
+        let (site_class, mut site_ty, site) = match &receiver_node {
             None => (self.cx.class, self.cx.this_type.clone(), Site::Implicit),
             Some(ast::Expr::SuperExpr(s)) => {
                 let qualified = match s.qualifier() {
                     Some(q) => match self.qualifier(&q, true, false) {
                         Resolved::Type(c) if c == self.cx.class => None,
+                        Resolved::Type(c) if self.outer_level_this(c).is_some() => {
+                            let (ty, available) =
+                                self.outer_level_this(c).unwrap_or((Type::Error, false));
+                            if !available {
+                                let at = self.this_at(s.syntax());
+                                self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                                let _ = self.args(mc.args());
+                                return Expr::error(pos);
+                            }
+                            outer_super = Some((c, ty));
+                            None
+                        }
                         Resolved::Type(c) => {
                             let interfaces: Vec<ClassId> = self
                                 .cx
@@ -331,13 +354,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     },
                     None => None,
                 };
-                if self.is_static {
+                if self.is_static && outer_super.is_none() {
                     let at = self.span_of(s.syntax());
                     self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
                     let _ = self.args(mc.args());
                     return Expr::error(pos);
                 }
-                if self.in_prologue {
+                if self.in_prologue && outer_super.is_none() {
                     let at = self.span_of(s.syntax());
                     self.error(
                         messages::CANT_REF_BEFORE_CTOR_CALLED,
@@ -357,13 +380,23 @@ impl<'a, 'c> Attr<'a, 'c> {
                             .unwrap_or_else(|| Type::class(c));
                         (c, ty, Site::Super)
                     }
-                    None => match self.cx.info.superclass.clone() {
-                        Some(ty) => match ty.class_id() {
-                            Some(c) => (c, ty, Site::Super),
+                    None => {
+                        let sup = match &outer_super {
+                            Some((c, _)) => self
+                                .model()
+                                .complete(*c)
+                                .ok()
+                                .and_then(|i| i.superclass.clone()),
+                            None => self.cx.info.superclass.clone(),
+                        };
+                        match sup {
+                            Some(ty) => match ty.class_id() {
+                                Some(c) => (c, ty, Site::Super),
+                                None => return Expr::error(pos),
+                            },
                             None => return Expr::error(pos),
-                        },
-                        None => return Expr::error(pos),
-                    },
+                        }
+                    }
                 }
             }
             Some(r) => match self.qualifier(r, true, false) {
@@ -406,6 +439,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.select_super = prev_super;
         let mut site_class = site_class;
         let mut site = site;
+        let mut outer_level = None;
+        if cands.is_empty() && matches!(site, Site::Implicit) {
+            for level in self.cx.outers.clone() {
+                let (found, h) =
+                    self.method_candidates(&level.this_type, level.class, &name, targs.as_deref());
+                if !found.is_empty() || h.is_some() {
+                    cands = found;
+                    hidden = h;
+                    site_class = level.class;
+                    site_ty = level.this_type.clone();
+                    outer_level = Some(level);
+                    break;
+                }
+            }
+        }
         if let Site::Value(v) = &site {
             let comps = self.receiver_components(&v.ty);
             for b in comps.iter() {
@@ -637,11 +685,27 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
                     return Expr::error(pos);
                 }
-                if self.in_prologue && matches!(site, Site::Implicit) {
-                    let desc = format!("{}({})", name, self.types().display_list(&cand.params));
-                    self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[desc]);
+                if let Some((c, ty)) = &outer_super {
+                    Expr::new(ExprKind::OuterThis { class: *c }, ty.clone(), pos)
+                } else if let Some(level) = &outer_level {
+                    if !level.instance {
+                        let params = self.types().display_list(&cand.params);
+                        let owner = self.types().simple_name(site_class);
+                        self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
+                        return Expr::error(pos);
+                    }
+                    Expr::new(
+                        ExprKind::OuterThis { class: level.class },
+                        level.this_type.clone(),
+                        pos,
+                    )
+                } else {
+                    if self.in_prologue && matches!(site, Site::Implicit) {
+                        let desc = format!("{}({})", name, self.types().display_list(&cand.params));
+                        self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[desc]);
+                    }
+                    Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
                 }
-                Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
             }
         };
         Expr::new(
@@ -684,12 +748,60 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly: false,
             forced: None,
         };
-        let call = self
+        if self.enum_params.is_some() && !is_this {
+            self.select_super = prev;
+            self.in_prologue = prologue;
+            self.error(messages::CALL_TO_SUPER_NOT_ALLOWED_IN_ENUM_CTOR, at, &[]);
+            return (Expr::error(pos), is_this);
+        }
+        let mut call = self
             .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, pos, at)
             .0;
+        if is_this && !call.is_error() {
+            self.prepend_enum_args(&mut call, pos);
+        }
         self.select_super = prev;
+        let qualifier = match mc.receiver() {
+            Some(r) if !is_this => {
+                let v = self.value(&r);
+                let ty = v.ty.clone();
+                Some(Expr::new(ExprKind::NullCheck(Box::new(v)), ty, pos))
+            }
+            _ => None,
+        };
+        if !call.is_error() {
+            self.add_ctor_outer(&mut call, site, qualifier, at, pos);
+        }
         self.in_prologue = prologue;
         (call, is_this)
+    }
+
+    pub fn add_ctor_outer(
+        &mut self,
+        call: &mut Expr,
+        site: ClassId,
+        qualifier: Option<Expr>,
+        at: Span,
+        pos: TextSize,
+    ) {
+        let sources = self.cx.sources;
+        if !sources.has_outer_instance(self.model(), site) {
+            if qualifier.is_some() {
+                self.error(messages::QUALIFIED_NEW_OF_STATIC_CLASS, at, &[]);
+            }
+            return;
+        }
+        let outer = match qualifier {
+            Some(q) => Some(q),
+            None => match sources.outer_class(self.model(), site) {
+                Some(o) => self.implicit_this(o, Some(at), pos),
+                None => None,
+            },
+        };
+        match outer {
+            Some(o) => Self::insert_outer_arg(call, o),
+            None => *call = Expr::error(pos),
+        }
     }
 
     pub fn resolve_ctor_call(
@@ -720,8 +832,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly: false,
             forced: None,
         };
-        self.resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, pos, at)
-            .0
+        let mut call = self
+            .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, pos, at)
+            .0;
+        if !call.is_error() {
+            self.add_ctor_outer(&mut call, site, None, at, pos);
+        }
+        call
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -843,20 +960,30 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn new_expr(&mut self, n: &ast::NewExpr) -> Expr {
         let node = n.syntax();
         let pos = start(node);
-        if n.outer().is_some() {
-            self.unsupported(node, "qualified class instance creation");
-            return Expr::error(pos);
-        }
-        if n.body().is_some() {
-            self.unsupported(node, "anonymous classes");
-            return Expr::error(pos);
+        let qualifier = match n.outer() {
+            Some(o) => {
+                let v = self.value(&o);
+                if v.is_error() {
+                    let _ = self.call_args(n.args());
+                    return Expr::error(pos);
+                }
+                Some(v)
+            }
+            None => None,
+        };
+        if let Some(body) = n.body() {
+            let _ = self.take_call_context();
+            return self.anonymous_new(n, &body, qualifier);
         }
         let Some(ct) = n.ty() else {
             return Expr::error(pos);
         };
         let mut diags = Vec::new();
         let ctx = self.take_call_context();
-        let (created, diamond) = self.scope.resolve_generic_class(&ct, &mut diags);
+        let (created, diamond) = match &qualifier {
+            Some(q) => self.qualified_member_type(q, &ct, &mut diags),
+            None => self.scope.resolve_generic_class(&ct, &mut diags),
+        };
         self.diags.extend(diags);
         let cargs = self.call_args(n.args());
         let at = self.span_at(pos, node);
@@ -883,6 +1010,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             .complete(class)
             .map(|i| i.flags)
             .unwrap_or(Flags(0));
+        if self.enum_instantiation_error(class, at) {
+            return Expr::error(pos);
+        }
         if flags.intersects(Flags(Flags::ABSTRACT.0 | Flags::INTERFACE.0)) {
             let name = self.types().simple_name(class);
             self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
@@ -898,7 +1028,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if matches!(call.kind, ExprKind::Error) && !call.is_error() {
             return call;
         }
-        match call.kind {
+        let mut e = match call.kind {
             ExprKind::Invoke {
                 method,
                 args,
@@ -912,12 +1042,34 @@ impl<'a, 'c> Attr<'a, 'c> {
                     args,
                     thrown,
                     param_types,
+                    refs: Vec::new(),
                 },
                 created,
                 pos,
             ),
-            _ => Expr::error(pos),
+            _ => return Expr::error(pos),
+        };
+        let sources = self.cx.sources;
+        if sources.has_outer_instance(self.model(), class) {
+            let outer = match qualifier {
+                Some(q) => {
+                    let ty = q.ty.clone();
+                    Some(Expr::new(ExprKind::NullCheck(Box::new(q)), ty, pos))
+                }
+                None => match sources.outer_class(self.model(), class) {
+                    Some(o) => self.implicit_this(o, Some(at), pos),
+                    None => None,
+                },
+            };
+            match outer {
+                Some(o) => Self::insert_outer_arg(&mut e, o),
+                None => return Expr::error(pos),
+            }
+        } else if qualifier.is_some() {
+            self.error(messages::QUALIFIED_NEW_OF_STATIC_CLASS, at, &[]);
+            return Expr::error(pos);
         }
+        e
     }
 
     fn index_value(&mut self, e: &ast::Expr) -> Expr {
@@ -1317,6 +1469,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
             ExprKind::ArrayElement { .. } => {}
+            ExprKind::Captured { frame, local, name } => {
+                let (frame, local, name) = (*frame, *local, *name);
+                let is_final = self.cx.outers.iter().any(|l| {
+                    l.locals
+                        .iter()
+                        .any(|v| v.frame == frame && v.local == local && v.is_final)
+                });
+                if is_final {
+                    self.error(
+                        messages::CANT_ASSIGN_FINAL,
+                        at,
+                        &["final".to_string(), name.to_string()],
+                    );
+                    return None;
+                }
+            }
             ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }) => {
                 if let ExprKind::StaticField { field, .. } = &then.kind
                     && let Some((id, flags)) = self.field_flags(field)

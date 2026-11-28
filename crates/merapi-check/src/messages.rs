@@ -931,6 +931,34 @@ pub const FOREACH_NOT_APPLICABLE: MessageKey = MessageKey {
     ecj: "Can only iterate over an array or an instance of java.lang.Iterable",
 };
 
+pub const CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE: MessageKey = MessageKey {
+    code: "M2266",
+    merapi: "cannot select a static class from a parameterized type",
+    javac: "cannot select a static class from a parameterized type",
+    ecj: "The member type {0} cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type {1}",
+};
+
+pub const ANON_CLASS_IMPL_INTF_NO_ARGS: MessageKey = MessageKey {
+    code: "M2267",
+    merapi: "an anonymous class implementing an interface cannot have constructor arguments",
+    javac: "anonymous class implements interface; cannot have arguments",
+    ecj: "Anonymous class implements an interface; it cannot have arguments",
+};
+
+pub const ENCL_CLASS_REQUIRED: MessageKey = MessageKey {
+    code: "M2268",
+    merapi: "an enclosing instance that contains `{0}` is required",
+    javac: "an enclosing instance that contains {0} is required",
+    ecj: "No enclosing instance of type {0} is accessible. Must qualify the allocation with an enclosing instance of type {0} (e.g. x.new A() where x is an instance of {0}).",
+};
+
+pub const QUALIFIED_NEW_OF_STATIC_CLASS: MessageKey = MessageKey {
+    code: "M2269",
+    merapi: "qualified `new` of a static class",
+    javac: "qualified new of static class",
+    ecj: "Illegal enclosing instance specification for type {0}",
+};
+
 pub const UNEXPECTED_LAMBDA: MessageKey = MessageKey {
     code: "M2501",
     merapi: "lambda expression not expected here: it needs a functional interface target",
@@ -999,4 +1027,39 @@ pub const COMPRESSED_DIAGS: MessageKey = MessageKey {
     merapi: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
     javac: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
     ecj: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
+};
+
+pub const ENUM_CANT_BE_INSTANTIATED: MessageKey = MessageKey {
+    code: "M2271",
+    merapi: "enum classes may not be instantiated",
+    javac: "enum classes may not be instantiated",
+    ecj: "Cannot instantiate the type {0}",
+};
+
+pub const CALL_TO_SUPER_NOT_ALLOWED_IN_ENUM_CTOR: MessageKey = MessageKey {
+    code: "M2272",
+    merapi: "call to `super` not allowed in an enum constructor",
+    javac: "call to super not allowed in enum constructor",
+    ecj: "Cannot invoke super constructor from enum constructor {0}",
+};
+
+pub const ENUM_NO_SUBCLASSING: MessageKey = MessageKey {
+    code: "M2273",
+    merapi: "classes cannot directly extend `java.lang.Enum`",
+    javac: "classes cannot directly extend java.lang.Enum",
+    ecj: "The type {0} may not subclass Enum explicitly",
+};
+
+pub const ENUM_TYPES_NOT_EXTENSIBLE: MessageKey = MessageKey {
+    code: "M2274",
+    merapi: "enum classes are not extensible",
+    javac: "enum classes are not extensible",
+    ecj: "The type {1} cannot subclass the final class {0}",
+};
+
+pub const ENUM_LABEL_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
+    code: "M2275",
+    merapi: "an enum switch constant case label must be an enumeration constant",
+    javac: "an enum switch constant case label must be an enumeration constant",
+    ecj: "The qualified case label {0} must be replaced with the unqualified enum constant {1}",
 };

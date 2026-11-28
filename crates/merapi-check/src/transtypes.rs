@@ -174,7 +174,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             | ExprKind::Null
             | ExprKind::This
             | ExprKind::AssertionsDisabled
+            | ExprKind::OuterThis { .. }
+            | ExprKind::Captured { .. }
             | ExprKind::Error => {
+                e.ty = self.erase(&e.ty);
+            }
+            ExprKind::NullCheck(a) => {
+                self.sub_erased(a);
                 e.ty = self.erase(&e.ty);
             }
             ExprKind::ClassLit(t) => {
@@ -331,10 +337,6 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 **target = self.lvalue(t);
                 e.ty = target.ty.clone();
             }
-            ExprKind::NullCheck(a) => {
-                self.sub(a, None);
-                e.ty = a.ty.clone();
-            }
             ExprKind::Lambda(l) => {
                 let ret = self.erase(&l.func.desc_ret);
                 let saved = std::mem::replace(&mut self.ret, ret);
@@ -476,7 +478,10 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                     self.at_erased(d);
                 }
             }
-            StmtKind::Break(_) | StmtKind::Continue(_) | StmtKind::Empty => {}
+            StmtKind::Break(_)
+            | StmtKind::Continue(_)
+            | StmtKind::Empty
+            | StmtKind::LocalClass { .. } => {}
         }
     }
 }

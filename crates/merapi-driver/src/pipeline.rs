@@ -393,18 +393,36 @@ pub fn compile(
     for a in attributed.into_iter().flatten() {
         reporter.emit(&a.diagnostics);
         if reporter.emitter.error_count() == 0 {
-            let flow = merapi_check::flow(&a.unit, &types);
+            let flow = merapi_check::flow_nest(&a.units, &types);
             reporter.emit(&flow);
         }
         if reporter.emitter.error_count() == 0 {
-            let mut unit = a.unit;
-            merapi_check::translate_class(&types, &mut unit);
-            merapi_check::lambda_to_method::lambda_to_method(&types, &mut unit, major_version);
-            todo.push(unit);
+            for mut unit in a.units {
+                merapi_check::translate_class(&types, &mut unit);
+                todo.push(unit);
+            }
         }
     }
     if reporter.emitter.error_count() > 0 {
         return reporter.finish();
+    }
+    let mut nests: Vec<Vec<merapi_check::ir::ClassUnit>> = Vec::new();
+    let mut nest_of: std::collections::HashMap<merapi_model::ClassId, usize> =
+        std::collections::HashMap::new();
+    for unit in todo {
+        let key = unit.nest.host.unwrap_or(unit.class);
+        let slot = *nest_of.entry(key).or_insert_with(|| {
+            nests.push(Vec::new());
+            nests.len() - 1
+        });
+        nests[slot].push(unit);
+    }
+    nests
+        .par_iter_mut()
+        .for_each(|units| merapi_check::lower_nest(&model, units, major_version));
+    let mut todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
+    for unit in todo.iter_mut() {
+        merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version);
     }
     let debug = debug_info(options);
     let opts = CodegenOptions {

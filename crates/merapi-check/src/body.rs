@@ -9,7 +9,6 @@ use merapi_syntax::ast::{self, AstNode};
 use crate::attr::{Attr, ClassCx, LocalInfo, start};
 use crate::enter::{Sources, node_span};
 use crate::ir::*;
-use crate::types::Types;
 
 thread_local! {
     static EVALUATING: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
@@ -21,31 +20,12 @@ pub fn source_field_constant(
     index: usize,
     field: usize,
 ) -> Option<Const> {
-    let class = &sources.classes()[index];
-    let info = model.complete(class.id).ok()?;
-    let header = sources.header(model, index)?;
-    let cx = ClassCx {
-        model,
-        sources,
-        syms: &sources.syms,
-        types: Types::new(model, &sources.syms),
-        index,
-        class: class.id,
-        info,
-        header,
-        file: sources.files[class.file].file,
-        scope: sources.type_scope(model, index),
-        ids: std::cell::Cell::new(0),
-        uses_assert: std::cell::Cell::new(false),
-        this_type: crate::generics::TypeOps::this_type(&Types::new(model, &sources.syms), class.id),
-        class_suppress: crate::lint::suppressions(
-            sources
-                .decl(index)
-                .as_ref()
-                .and_then(crate::enter::decl_modifiers)
-                .as_ref(),
-        ),
+    let outers = if sources.inside_local(index) {
+        Vec::new()
+    } else {
+        crate::attr::member_outers(model, sources, index)
     };
+    let cx = ClassCx::build(model, None, sources, index, outers)?;
     field_constant(&cx, field)
 }
 
@@ -68,8 +48,9 @@ pub fn field_constant(cx: &ClassCx<'_>, field: usize) -> Option<Const> {
     let source = cx.header.fields[field];
     let init = cx
         .sources
-        .body(cx.index)
-        .and_then(|b| b.members().nth(source.member))
+        .members(cx.index)
+        .into_iter()
+        .nth(source.member)
         .and_then(|m| match m {
             ast::Member::FieldDecl(f) => f.declarators().nth(source.declarator),
             _ => None,
@@ -120,16 +101,41 @@ pub fn default_constructor(
     attr.in_ctor = true;
     attr.ret = Some(Type::Void);
     let mut stmts = Vec::new();
+    let is_enum = cx.sources.is_enum(cx.index);
+    let mut params = Vec::new();
+    if is_enum {
+        let (a, b) = attr.declare_enum_params(pos);
+        params.push(a);
+        params.push(b);
+    }
     if let Some(sup) = cx.info.superclass_id() {
         let at = node_span(cx.file, pos, decl);
-        attr.select_super = true;
-        let call = attr.resolve_ctor_call(sup, Vec::new(), pos, at);
-        attr.select_super = false;
+        let call = if is_enum {
+            attr.enum_super_call(pos, at)
+        } else {
+            attr.select_super = true;
+            let call = attr.resolve_ctor_call(sup, Vec::new(), pos, at);
+            attr.select_super = false;
+            call
+        };
         stmts.push(Stmt {
             kind: StmtKind::Expr(call),
             pos,
         });
     }
+    let (signature, param_flags) = if is_enum {
+        (
+            Some(crate::enums::declared_signature(minfo.descriptor)),
+            crate::enums::enum_param_flags(&attr.locals, &params),
+        )
+    } else {
+        (
+            minfo
+                .generic_signature
+                .then(|| Symbol::intern(&cx.model.method_signature(minfo))),
+            Vec::new(),
+        )
+    };
     let unit = MethodUnit {
         name: minfo.name,
         descriptor: minfo.descriptor,
@@ -139,14 +145,14 @@ pub fn default_constructor(
             generated: true,
         },
         ret: Type::Void,
-        params: Vec::new(),
+        params,
         locals: attr.locals,
         body: Some(Block { stmts, end: pos }),
         pos,
         throws: minfo.throws.to_vec(),
-        signature: minfo
-            .generic_signature
-            .then(|| Symbol::intern(&cx.model.method_signature(minfo))),
+        signature,
+        frame: attr.frame,
+        param_flags,
     };
     (unit, attr.diags)
 }
@@ -222,6 +228,12 @@ pub fn method(
     };
     let pos = name_pos.unwrap_or_else(|| start(member.syntax()));
     let mut params = Vec::new();
+    let enum_ctor = is_ctor && cx.sources.is_enum(cx.index);
+    if enum_ctor {
+        let (a, b) = attr.declare_enum_params(start(member.syntax()));
+        params.push(a);
+        params.push(b);
+    }
     if let Some(list) = params_node {
         for (i, p) in list.params().enumerate() {
             let ty = minfo.params.get(i).cloned().unwrap_or(Type::Error);
@@ -279,9 +291,14 @@ pub fn method(
                 if let Some(sup) = cx.info.superclass_id() {
                     let body_pos = start(b.syntax());
                     let at = node_span(cx.file, body_pos, member.syntax());
-                    attr.select_super = true;
-                    let call = attr.resolve_ctor_call(sup, Vec::new(), body_pos, at);
-                    attr.select_super = false;
+                    let call = if enum_ctor {
+                        attr.enum_super_call(body_pos, at)
+                    } else {
+                        attr.select_super = true;
+                        let call = attr.resolve_ctor_call(sup, Vec::new(), body_pos, at);
+                        attr.select_super = false;
+                        call
+                    };
                     prologue.push(Stmt {
                         kind: StmtKind::Expr(call),
                         pos: body_pos,
@@ -317,6 +334,11 @@ pub fn method(
             generated: false,
         };
     }
+    let enum_flags = if enum_ctor {
+        crate::enums::enum_param_flags(&attr.locals, &params)
+    } else {
+        Vec::new()
+    };
     let unit = MethodUnit {
         name: minfo.name,
         descriptor: minfo.descriptor,
@@ -328,9 +350,15 @@ pub fn method(
         body,
         pos,
         throws: minfo.throws.to_vec(),
-        signature: minfo
-            .generic_signature
-            .then(|| Symbol::intern(&cx.model.method_signature(minfo))),
+        signature: if enum_ctor && !minfo.generic_signature {
+            Some(crate::enums::declared_signature(minfo.descriptor))
+        } else {
+            minfo
+                .generic_signature
+                .then(|| Symbol::intern(&cx.model.method_signature(minfo)))
+        },
+        frame: attr.frame,
+        param_flags: enum_flags,
     };
     (unit, attr.diags)
 }

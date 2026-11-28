@@ -906,7 +906,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.op(Opcode::Athrow, 1, None);
                 self.alive = false;
             }
-            StmtKind::Empty => {}
+            StmtKind::Empty | StmtKind::LocalClass { .. } => {}
             StmtKind::Try(t) => self.gen_try_stmt(t, s.pos),
             StmtKind::Switch(sw) => self.gen_switch(sw),
             StmtKind::Synchronized { lock, temp, body } => self.gen_synchronized(lock, *temp, body),
@@ -1586,6 +1586,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.op_const(Opcode::Getstatic, i, 0, Some(VT::Int));
             }
             ExprKind::Null => self.op(Opcode::AconstNull, 0, Some(VT::Null)),
+            ExprKind::OuterThis { .. } | ExprKind::Captured { .. } => {
+                self.emit(Insn::Op(Opcode::Aload0), 0, Some(VT::Ref(self.class_name)));
+            }
+            ExprKind::NullCheck(inner) => {
+                self.gen_expr(inner);
+                self.null_check();
+            }
             ExprKind::Local(id) => {
                 let slot = self.slot(*id);
                 let ty = self.local_ty(*id);
@@ -1843,10 +1850,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
                 self.gen_assign(e, true)
-            }
-            ExprKind::NullCheck(inner) => {
-                self.gen_expr(inner);
-                self.null_check();
             }
             ExprKind::Indy(indy) => self.gen_indy(indy),
             ExprKind::Lambda(_) | ExprKind::MethodRef(_) => {}

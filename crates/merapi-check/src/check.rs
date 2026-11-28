@@ -255,7 +255,7 @@ impl ClassCx<'_> {
         let MethodSource::Declared { member } = *self.header.methods.get(index)? else {
             return None;
         };
-        let m = self.sources.body(self.index)?.members().nth(member)?;
+        let m = self.sources.members(self.index).into_iter().nth(member)?;
         match m {
             ast::Member::MethodDecl(d) => d.name().map(|t| t.text_range().start()),
             ast::Member::ConstructorDecl(d) => d.name().map(|t| t.text_range().start()),

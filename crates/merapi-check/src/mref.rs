@@ -1128,6 +1128,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     args,
                     thrown: cand.thrown.clone(),
                     param_types,
+                    refs: Vec::new(),
                 },
                 created,
                 pos,

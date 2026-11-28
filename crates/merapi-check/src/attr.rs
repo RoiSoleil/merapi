@@ -29,6 +29,8 @@ pub struct ClassCx<'a> {
     pub uses_assert: std::cell::Cell<bool>,
     pub this_type: Type,
     pub class_suppress: u8,
+    pub outers: Vec<OuterLevel<'a>>,
+    pub nested: std::cell::RefCell<Vec<ClassUnit>>,
 }
 
 impl ClassCx<'_> {
@@ -45,9 +47,13 @@ impl ClassCx<'_> {
         let Some(source) = self.header.fields.get(field) else {
             return false;
         };
+        if source.member == usize::MAX {
+            return true;
+        }
         self.sources
-            .body(self.index)
-            .and_then(|b| b.members().nth(source.member))
+            .members(self.index)
+            .into_iter()
+            .nth(source.member)
             .and_then(|m| match m {
                 ast::Member::FieldDecl(f) => f.declarators().nth(source.declarator),
                 _ => None,
@@ -97,6 +103,8 @@ pub struct Attr<'a, 'c> {
     labeled_loop: bool,
     pub suppress: u8,
     pub scope: TypeScope<'a>,
+    pub frame: u32,
+    pub enum_params: Option<(LocalId, LocalId)>,
 }
 
 fn labels_loop(l: &ast::LabeledStmt) -> bool {
@@ -180,6 +188,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             speculative: false,
             labeled_loop: false,
             suppress: cx.class_suppress,
+            frame: next_frame(),
+            enum_params: None,
             scope: {
                 let mut s = cx.scope.clone();
                 s.static_ctx = is_static;
@@ -544,10 +554,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             | ast::Stmt::InterfaceDecl(_)
             | ast::Stmt::EnumDecl(_)
             | ast::Stmt::RecordDecl(_)
-            | ast::Stmt::AnnotationTypeDecl(_) => {
-                self.unsupported(node, "local classes");
-                StmtKind::Empty
-            }
+            | ast::Stmt::AnnotationTypeDecl(_) => self.local_class_stmt(node),
             ast::Stmt::TryStmt(t) => self.try_stmt(t, node),
             ast::Stmt::SwitchStmt(sw) => self.switch_stmt(sw, node),
             ast::Stmt::SynchronizedStmt(sy) => self.synchronized_stmt(sy, node),
@@ -1168,8 +1175,111 @@ pub fn convert_prim(e: Expr, from: PrimitiveType, to: PrimitiveType) -> Expr {
 }
 
 pub struct Attributed {
-    pub unit: ClassUnit,
+    pub units: Vec<ClassUnit>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Debug)]
+pub struct OuterLocal {
+    pub name: Symbol,
+    pub frame: u32,
+    pub local: LocalId,
+    pub ty: Type,
+    pub constant: Option<Const>,
+    pub is_final: bool,
+}
+
+#[derive(Clone)]
+pub struct OuterLevel<'a> {
+    pub class: ClassId,
+    pub index: usize,
+    pub marker: std::marker::PhantomData<&'a ()>,
+    pub this_type: Type,
+    pub locals: Vec<OuterLocal>,
+    pub instance: bool,
+}
+
+static NEXT_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+pub fn next_frame() -> u32 {
+    NEXT_FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl<'a> ClassCx<'a> {
+    pub fn build(
+        model: &'a Model,
+        mt: Option<&'a merapi_types::Types<'a>>,
+        sources: &'a Sources,
+        index: usize,
+        outers: Vec<OuterLevel<'a>>,
+    ) -> Option<ClassCx<'a>> {
+        let class = &sources.classes()[index];
+        let info = model.complete(class.id).ok()?;
+        let header = sources.header(model, index)?;
+        let file = &sources.files[class.file];
+        Some(ClassCx {
+            model,
+            sources,
+            syms: &sources.syms,
+            types: Types::with(model, &sources.syms, mt),
+            index,
+            class: class.id,
+            info,
+            header,
+            file: file.file,
+            scope: sources.type_scope(model, index),
+            ids: std::cell::Cell::new(0),
+            uses_assert: std::cell::Cell::new(false),
+            this_type: sources.source_this_type(index),
+            class_suppress: crate::lint::suppressions(
+                sources
+                    .decl(index)
+                    .as_ref()
+                    .and_then(crate::enter::decl_modifiers)
+                    .as_ref(),
+            ),
+            outers,
+            nested: std::cell::RefCell::new(Vec::new()),
+        })
+    }
+
+    pub fn level(&self, locals: Vec<OuterLocal>) -> OuterLevel<'a> {
+        OuterLevel {
+            class: self.class,
+            index: self.index,
+            marker: std::marker::PhantomData,
+            this_type: self.this_type.clone(),
+            locals,
+            instance: true,
+        }
+    }
+}
+
+pub fn member_outers<'a>(
+    model: &'a Model,
+    sources: &'a Sources,
+    index: usize,
+) -> Vec<OuterLevel<'a>> {
+    let mut out = Vec::new();
+    let mut instance = sources.classes()[index].has_outer_this;
+    let mut current = sources.classes()[index].outer;
+    while let Some(o) = current {
+        let c = &sources.classes()[o];
+        if model.complete(c.id).is_err() {
+            break;
+        }
+        out.push(OuterLevel {
+            class: c.id,
+            index: o,
+            marker: std::marker::PhantomData,
+            this_type: sources.source_this_type(o),
+            locals: Vec::new(),
+            instance,
+        });
+        instance = instance && c.has_outer_this;
+        current = c.outer;
+    }
+    out
 }
 
 pub fn attribute<'a>(
@@ -1179,56 +1289,101 @@ pub fn attribute<'a>(
     index: usize,
 ) -> Option<Attributed> {
     let class = &sources.classes()[index];
-    if !class.supported {
+    if !class.supported || class.kind != crate::enter::NestKind::Top {
         return None;
     }
-    let info = model.complete(class.id).ok()?;
-    let header = sources.header(model, index)?;
-    let file = &sources.files[class.file];
-    let cx = ClassCx {
-        model,
-        sources,
-        syms: &sources.syms,
-        types: Types::with(model, &sources.syms, mt),
-        index,
-        class: class.id,
-        info,
-        header,
-        file: file.file,
-        scope: sources.type_scope(model, index),
-        ids: std::cell::Cell::new(0),
-        uses_assert: std::cell::Cell::new(false),
-        this_type: crate::generics::TypeOps::this_type(&Types::new(model, &sources.syms), class.id),
-        class_suppress: crate::lint::suppressions(
-            sources
-                .decl(index)
-                .as_ref()
-                .and_then(crate::enter::decl_modifiers)
-                .as_ref(),
-        ),
-    };
+    let outers = member_outers(model, sources, index);
+    let mut a = attribute_with(model, mt, sources, index, outers)?;
+    if let Some(map) = sources.switch_map_unit(model, index) {
+        if let Some(top) = a.units.first_mut() {
+            top.nest.nest_members.insert(0, map.class);
+            top.nest.members.push(map.class);
+        }
+        a.units.push(map);
+    }
+    Some(a)
+}
+
+pub fn attribute_with<'a>(
+    model: &'a Model,
+    mt: Option<&'a merapi_types::Types<'a>>,
+    sources: &'a Sources,
+    index: usize,
+    outers: Vec<OuterLevel<'a>>,
+) -> Option<Attributed> {
+    let cx = ClassCx::build(model, mt, sources, index, outers)?;
+    let info = cx.info;
+    let header = cx.header;
     let mut diagnostics = Vec::new();
-    let decl = sources.decl(index)?;
-    let body = sources.body(index);
-    let members: Vec<ast::Member> = body
-        .as_ref()
-        .map(|b| b.members().collect())
-        .unwrap_or_default();
-    if !info.flags.contains(Flags::ABSTRACT)
-        && let Some((method, owner)) = crate::resolve::first_unimplemented(&cx)
+    if matches!(
+        sources.classes()[index].kind,
+        crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
+    ) {
+        diagnostics.extend(sources.supers(model, index).diagnostics.iter().cloned());
+        diagnostics.extend(header.diagnostics.iter().cloned());
+    }
+    let decl = sources.decl(index);
+    let is_enum = sources.is_enum(index);
+    let decl_pos = sources.class_pos(index);
+    let class_node = sources.class_node(index)?;
+    let members: Vec<ast::Member> = sources.members(index);
+    let mut unit_flags = info.flags;
+    let own_abstract = if is_enum && !sources.specialized_enum(index) {
+        info.methods
+            .iter()
+            .find(|m| m.flags.contains(Flags::ABSTRACT))
+            .map(|m| {
+                (
+                    format!("{}({})", m.name, cx.types.display_list(&m.params)),
+                    cx.class,
+                )
+            })
+    } else {
+        None
+    };
+    let unimplemented = if info.flags.contains(Flags::ABSTRACT) {
+        None
+    } else {
+        own_abstract.or_else(|| crate::resolve::first_unimplemented(&cx))
+    };
+    if unimplemented.is_some()
+        && info.flags.contains(Flags::ENUM)
+        && sources.specialized_enum(index)
     {
-        let pos = crate::enter::decl_keyword_pos(&decl);
+        unit_flags = Flags(unit_flags.0 | Flags::ABSTRACT.0);
+    } else if let Some((method, owner)) = unimplemented {
         let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(node_span(
             cx.file,
-            pos,
-            decl.syntax(),
+            decl_pos,
+            &class_node,
         ));
         d.args = vec![
-            cx.types.simple_name(cx.class),
+            cx.types.class_display(cx.class),
             method,
             cx.types.simple_name(owner),
         ];
         diagnostics.push(d);
+    }
+    let extends_enum = match &decl {
+        Some(ast::TypeDecl::ClassDecl(d)) => d
+            .extends_clause()
+            .and_then(|e| e.types().next())
+            .and_then(|t| cx.scope.resolve_type(&t, &mut Vec::new()).class_id())
+            .is_some_and(|c| {
+                model
+                    .complete(c)
+                    .is_ok_and(|i| i.flags.contains(Flags::ENUM))
+            }),
+        _ => false,
+    };
+    if extends_enum {
+        diagnostics.push(
+            Diagnostic::error(messages::ENUM_TYPES_NOT_EXTENSIBLE).at(node_span(
+                cx.file,
+                decl_pos,
+                &class_node,
+            )),
+        );
     }
     diagnostics.extend(cx.check_implementations());
     if let Some(mt) = mt
@@ -1249,10 +1404,10 @@ pub fn attribute<'a>(
         d.args = vec![crate::lambda::indent(&detail, 2), shown];
         diagnostics.push(d);
     }
-    {
+    if let Some(decl) = &decl {
         let mut attr = Attr::new(&cx, false);
         attr.validate_type_params(sources.decl_type_params(index));
-        let (extends, implements) = match &decl {
+        let (extends, implements) = match decl {
             ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
             ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
             _ => (None, None),
@@ -1265,12 +1420,11 @@ pub fn attribute<'a>(
         }
         diagnostics.extend(attr.diags);
     }
+    let mut member_units = Vec::new();
     let mut fields = Vec::new();
     let mut initializers = Vec::new();
     let mut init_order = Vec::new();
     let mut methods = Vec::new();
-    let mut emitted_fields = vec![false; info.fields.len()];
-    let mut emitted_methods = vec![false; info.methods.len()];
     let field_of_member = |member: usize| -> Vec<usize> {
         header
             .fields
@@ -1286,20 +1440,67 @@ pub fn attribute<'a>(
             .iter()
             .position(|m| *m == MethodSource::Declared { member })
     };
+    let mut enum_constants = Vec::new();
+    if is_enum {
+        methods.push(crate::enums::values_method(&cx, decl_pos));
+        methods.push(crate::enums::value_of_method(&cx, decl_pos));
+        for (ordinal, constant) in sources.enum_constants(index).iter().enumerate() {
+            let Some(finfo) = info.fields.get(ordinal) else {
+                continue;
+            };
+            let pos = constant
+                .name()
+                .map(|t| t.text_range().start())
+                .unwrap_or_else(|| start(constant.syntax()));
+            let mut attr = Attr::new(&cx, true);
+            attr.in_ctor = true;
+            let value = attr.enum_constant(constant, ordinal);
+            diagnostics.extend(attr.diags);
+            let field = MemberRef {
+                owner: cx.class,
+                name: finfo.name,
+                descriptor: finfo.descriptor,
+                owner_is_interface: false,
+            };
+            enum_constants.push(field);
+            init_order.push(InitEntry {
+                is_static: true,
+                pos,
+                block: None,
+            });
+            initializers.push(Initializer::Field {
+                is_static: true,
+                field,
+                value,
+                pos,
+                locals: attr.locals,
+            });
+            fields.push(FieldUnit {
+                name: finfo.name,
+                descriptor: finfo.descriptor,
+                flags: finfo.flags,
+                constant: None,
+                ty: finfo.ty.clone(),
+                has_init: true,
+                pos,
+                signature: None,
+            });
+        }
+        let (init, _) = crate::enums::values_init(&cx, decl_pos);
+        initializers.push(init);
+    }
     if let Some(i) = header
         .methods
         .iter()
         .position(|m| *m == MethodSource::DefaultConstructor)
     {
-        let (unit, d) = crate::body::default_constructor(
-            &cx,
-            i,
-            crate::enter::decl_keyword_pos(&decl),
-            decl.syntax(),
-        );
+        let (unit, d) = if sources.classes()[index].kind == crate::enter::NestKind::Anonymous {
+            crate::nested::anon_constructor(&cx, i, decl_pos)
+        } else {
+            crate::body::default_constructor(&cx, i, decl_pos, &class_node)
+        };
         diagnostics.extend(d);
         methods.push(unit);
-        emitted_methods[i] = true;
     }
     for (member_index, member) in members.iter().enumerate() {
         match member {
@@ -1345,11 +1546,7 @@ pub fn attribute<'a>(
                                 owner_is_interface: info.is_interface(),
                             },
                             value,
-                            pos: d
-                                .as_ref()
-                                .and_then(|d| d.name())
-                                .map(|t| t.text_range().start())
-                                .unwrap_or_else(|| start(f.syntax())),
+                            pos: field_pos,
                             locals: attr.locals,
                         });
                     }
@@ -1365,7 +1562,6 @@ pub fn attribute<'a>(
                             .generic_signature
                             .then(|| Symbol::intern(&finfo.ty.signature(model))),
                     });
-                    emitted_fields[fi] = true;
                 }
             }
             ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) => {
@@ -1374,7 +1570,6 @@ pub fn attribute<'a>(
                     let (unit, d) = crate::body::method(&cx, mi, member);
                     diagnostics.extend(d);
                     methods.push(unit);
-                    emitted_methods[mi] = true;
                 }
             }
             ast::Member::Initializer(init) => {
@@ -1404,24 +1599,49 @@ pub fn attribute<'a>(
                     locals: attr.locals,
                     body,
                     pos: start(init.syntax()),
+                    frame: attr.frame,
                 });
+            }
+            ast::Member::ClassDecl(_)
+            | ast::Member::InterfaceDecl(_)
+            | ast::Member::EnumDecl(_)
+            | ast::Member::RecordDecl(_)
+            | ast::Member::AnnotationTypeDecl(_) => {
+                let Some(m) = sources.class_at(sources.classes()[index].file, member.syntax())
+                else {
+                    continue;
+                };
+                if !sources.classes()[m].supported {
+                    continue;
+                }
+                let mut outers = vec![cx.level(Vec::new())];
+                outers.extend(cx.outers.iter().cloned());
+                crate::nested::recompute_instances(sources, m, &mut outers);
+                if let Some(a) = attribute_with(model, mt, sources, m, outers) {
+                    diagnostics.extend(a.diagnostics);
+                    member_units.extend(a.units);
+                }
             }
             _ => {}
         }
     }
-    let _ = (emitted_fields, emitted_methods);
     methods.extend(crate::bridges::bridges(
-        model,
-        &cx.types,
-        sources,
-        cx.class,
-        crate::enter::decl_keyword_pos(&decl),
+        model, &cx.types, sources, cx.class, decl_pos,
     ));
+    if is_enum {
+        methods.push(crate::enums::private_values_method(
+            &cx,
+            &enum_constants,
+            decl_pos,
+        ));
+        let (_, field) = crate::enums::values_init(&cx, decl_pos);
+        fields.push(field);
+    }
     let interfaces = info.interfaces.iter().filter_map(Type::class_id).collect();
     let unit = ClassUnit {
         class: cx.class,
         name: info.name,
-        flags: info.flags,
+        flags: unit_flags,
         superclass: info.superclass_id(),
         interfaces,
         fields,
@@ -1429,7 +1649,7 @@ pub fn attribute<'a>(
         initializers,
         init_order,
         uses_assert: cx.uses_assert.get(),
-        decl_pos: crate::enter::decl_keyword_pos(&decl),
+        decl_pos,
         file: cx.file,
         source_file: info
             .source_file
@@ -1437,7 +1657,11 @@ pub fn attribute<'a>(
         signature: info
             .generic_signature
             .then(|| Symbol::intern(&model.class_signature(info))),
+        nest: crate::nested::nest_info(&cx),
     };
     diagnostics.extend(crate::check::cyclic_constructors(&unit));
-    Some(Attributed { unit, diagnostics })
+    let mut units = vec![unit];
+    units.extend(cx.nested.take());
+    units.extend(member_units);
+    Some(Attributed { units, diagnostics })
 }

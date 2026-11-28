@@ -13,6 +13,9 @@ basic/debug-vars
 basic/deep-expressions
 basic/definite-assignment
 basic/deprecation-note
+basic/enum-basic
+basic/enum-features
+basic/enum-switch
 basic/fields-compound
 basic/flow-targets
 basic/frames
@@ -42,6 +45,9 @@ basic/logic
 basic/m2-regressions
 basic/methodref-forms
 basic/multi-class-file
+basic/nested-generic
+basic/nested-local-anon
+basic/nested-member
 basic/no-debug
 basic/null-pointer
 basic/objects
@@ -81,6 +87,7 @@ errors/da-locals
 errors/deprecation-for-removal
 errors/deref-array
 errors/duplicate-class
+errors/enum-errors
 errors/exceptions
 errors/exceptions-ctors
 errors/exceptions-init
@@ -111,6 +118,8 @@ errors/missing-return
 errors/missing-symbol
 errors/modifiers
 errors/multi-class-order
+errors/nested-attr
+errors/nested-flow
 errors/non-static
 errors/not-applicable
 errors/not-loop-label

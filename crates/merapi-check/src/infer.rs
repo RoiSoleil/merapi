@@ -261,6 +261,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if speculate && is_poly_call(a) {
             let mark = self.diags.len();
+            let nested_mark = self.cx.nested.borrow().len();
             self.poly_mode = true;
             self.last_partial = None;
             let e = self.value(a);
@@ -268,6 +269,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let partial = self.last_partial.take();
             if let Some(p) = partial.filter(|_| !matches!(e.ty, Type::Error)) {
                 self.diags.truncate(mark);
+                self.cx.nested.borrow_mut().truncate(nested_mark);
                 return (e, ArgType::Call(p), Some(a.clone()));
             }
             let t = ArgType::Standalone(e.ty.clone());

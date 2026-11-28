@@ -337,6 +337,8 @@ impl<'t, 'a> Lowering<'t, 'a> {
             pos,
             throws: thrown,
             signature: None,
+            frame: 0,
+            param_flags: Vec::new(),
         };
         self.added.push(method);
         let handle = if this {

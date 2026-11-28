@@ -468,8 +468,23 @@ impl Attr<'_, '_> {
                     let params = self.types().type_params(c.class).to_vec();
                     if nodes.len() == c.args.len() && params.len() == c.args.len() {
                         let mut reported = false;
+                        let mut all_params = Vec::new();
+                        let mut all_args = Vec::new();
+                        let mut outer = c.outer.clone();
+                        while let Some(Type::Class(o)) = outer {
+                            let ps = self.types().type_params(o.class).to_vec();
+                            if ps.len() == o.args.len() {
+                                all_params.extend(ps);
+                                all_args.extend(o.args.iter().cloned());
+                            }
+                            outer = o.outer.clone();
+                        }
+                        all_params.extend(params.iter().copied());
+                        all_args.extend(c.args.iter().cloned());
                         for (i, (n, a)) in nodes.iter().zip(c.args.iter()).enumerate() {
-                            if !reported && !self.within_bounds(a, params[i], &params, &c.args) {
+                            if !reported
+                                && !self.within_bounds(a, params[i], &all_params, &all_args)
+                            {
                                 reported = true;
                                 let at = self.span_at(start(n.syntax()), n.syntax());
                                 let shown = self.display(a);

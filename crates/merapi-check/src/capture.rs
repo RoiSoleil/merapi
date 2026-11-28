@@ -52,6 +52,35 @@ impl Capture<'_, '_> {
         }
     }
 
+    fn refs(&mut self, refs: &[CaptureRef]) {
+        for r in refs {
+            if r.write || !self.facts.is_effectively_final(self.table, r.local) {
+                let name = self.table[r.local.index()].name;
+                self.diagnostics.push(
+                    Diagnostic::error(messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR)
+                        .arg(name.to_string())
+                        .arg("an inner class")
+                        .at(Span::new(self.file, TextRange::empty(r.pos))),
+                );
+            }
+        }
+    }
+
+    fn body(&mut self, stmts: &[Stmt]) {
+        let mut found: Vec<CaptureRef> = Vec::new();
+        crate::nested::walk_stmts(stmts, &mut |e, _| {
+            if let ExprKind::New { refs, .. } = &e.kind {
+                found.extend(refs.iter().copied());
+            }
+        });
+        let mut markers = Vec::new();
+        local_class_refs(stmts, &mut markers);
+        found.extend(markers);
+        self.stmts(stmts);
+        found.sort_by_key(|r| r.pos);
+        self.refs(&found);
+    }
+
     fn stmts(&mut self, stmts: &[Stmt]) {
         for s in stmts {
             self.stmt(s);
@@ -159,6 +188,47 @@ impl Capture<'_, '_> {
     }
 }
 
+fn local_class_refs(stmts: &[Stmt], out: &mut Vec<CaptureRef>) {
+    for s in stmts {
+        match &s.kind {
+            StmtKind::LocalClass { refs } => out.extend(refs.iter().copied()),
+            StmtKind::Block(b) => local_class_refs(&b.stmts, out),
+            StmtKind::If {
+                then, otherwise, ..
+            } => {
+                local_class_refs(std::slice::from_ref(then), out);
+                if let Some(o) = otherwise {
+                    local_class_refs(std::slice::from_ref(o), out);
+                }
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::ForEachArray { body, .. }
+            | StmtKind::Labeled { body, .. } => local_class_refs(std::slice::from_ref(body), out),
+            StmtKind::For { init, body, .. } => {
+                local_class_refs(init, out);
+                local_class_refs(std::slice::from_ref(body), out);
+            }
+            StmtKind::Switch(sw) => {
+                for c in &sw.cases {
+                    local_class_refs(&c.stmts, out);
+                }
+            }
+            StmtKind::Try(t) => {
+                local_class_refs(&t.body.stmts, out);
+                for c in &t.catches {
+                    local_class_refs(&c.body.stmts, out);
+                }
+                if let Some(f) = &t.finalizer {
+                    local_class_refs(&f.stmts, out);
+                }
+            }
+            StmtKind::Synchronized { body, .. } => local_class_refs(&body.stmts, out),
+            _ => {}
+        }
+    }
+}
+
 pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Diagnostic> {
     let mut c = Capture {
         types,
@@ -172,7 +242,7 @@ pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Di
         match init {
             Initializer::Block { locals, body, .. } => {
                 c.table = locals;
-                c.stmts(&body.stmts);
+                c.body(&body.stmts);
             }
             Initializer::Field { locals, value, .. } => {
                 c.table = locals;
@@ -187,7 +257,7 @@ pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Di
     for m in &unit.methods {
         if let Some(body) = &m.body {
             c.table = &m.locals;
-            c.stmts(&body.stmts);
+            c.body(&body.stmts);
         }
     }
     c.diagnostics

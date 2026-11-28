@@ -465,6 +465,8 @@ pub fn bridges(
                 pos,
                 throws: m.throws.clone(),
                 signature: None,
+                frame: 0,
+                param_flags: Vec::new(),
             }
         })
         .collect()

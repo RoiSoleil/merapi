@@ -186,9 +186,18 @@ pub enum ExprKind {
         args: Vec<Expr>,
         thrown: Box<[Type]>,
         param_types: Box<[Type]>,
+        refs: Vec<CaptureRef>,
     },
     ClassLit(Type),
     AssertionsDisabled,
+    OuterThis {
+        class: ClassId,
+    },
+    Captured {
+        frame: u32,
+        local: LocalId,
+        name: Symbol,
+    },
     NewArray {
         dims: Vec<Expr>,
     },
@@ -430,7 +439,17 @@ pub enum StmtKind {
         detail: Option<Expr>,
         error_ctor: MemberRef,
     },
+    LocalClass {
+        refs: Vec<CaptureRef>,
+    },
     Empty,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CaptureRef {
+    pub local: LocalId,
+    pub pos: TextSize,
+    pub write: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -515,6 +534,8 @@ pub struct MethodUnit {
     pub pos: TextSize,
     pub throws: Vec<Type>,
     pub signature: Option<Symbol>,
+    pub frame: u32,
+    pub param_flags: Vec<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -543,6 +564,7 @@ pub enum Initializer {
         locals: Vec<LocalVar>,
         body: Block,
         pos: TextSize,
+        frame: u32,
     },
 }
 
@@ -572,6 +594,33 @@ pub struct ClassUnit {
     pub file: FileId,
     pub source_file: Symbol,
     pub signature: Option<Symbol>,
+    pub nest: Nest,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Nest {
+    pub outer: Option<ClassId>,
+    pub has_outer_this: bool,
+    pub outer_this: Option<MemberRef>,
+    pub outer_this_used: bool,
+    pub local: bool,
+    pub host: Option<ClassId>,
+    pub members: Vec<ClassId>,
+    pub nest_members: Vec<ClassId>,
+    pub local_classes: Vec<ClassId>,
+    pub enclosing_method: Option<(ClassId, Option<(Symbol, Symbol)>)>,
+    pub captured: Vec<CapturedVar>,
+    pub anon_ctor: bool,
+    pub permitted: Vec<ClassId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CapturedVar {
+    pub frame: u32,
+    pub local: LocalId,
+    pub name: Symbol,
+    pub ty: Type,
+    pub field: MemberRef,
 }
 
 #[derive(Clone, Copy, Debug)]

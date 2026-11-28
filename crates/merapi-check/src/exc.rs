@@ -162,7 +162,10 @@ impl<'u, 't> Exc<'u, 't> {
             | ExprKind::Local(_)
             | ExprKind::StaticField { .. }
             | ExprKind::ClassLit(_)
-            | ExprKind::AssertionsDisabled => {}
+            | ExprKind::AssertionsDisabled
+            | ExprKind::OuterThis { .. }
+            | ExprKind::Captured { .. } => {}
+            ExprKind::NullCheck(a) => self.expr(a),
             ExprKind::Field { receiver: a, .. }
             | ExprKind::ArrayLength(a)
             | ExprKind::Unary { operand: a, .. }
@@ -245,7 +248,6 @@ impl<'u, 't> Exc<'u, 't> {
                     self.expr(a);
                 }
             }
-            ExprKind::NullCheck(a) => self.expr(a),
             ExprKind::MethodRef(m) => {
                 if let Some(r) = &m.receiver {
                     self.expr(r);
@@ -329,6 +331,7 @@ impl<'u, 't> Exc<'u, 't> {
                 }
             }
             StmtKind::Block(b) => self.stats(&b.stmts),
+            StmtKind::LocalClass { .. } => {}
             StmtKind::If {
                 cond,
                 then,
@@ -608,7 +611,10 @@ fn stmt_assigns(s: &Stmt, l: LocalId) -> bool {
         StmtKind::Synchronized { lock, body, .. } => e(lock) || assigned_in(&body.stmts, l),
         StmtKind::Assert { cond, detail, .. } => e(cond) || detail.as_ref().is_some_and(e),
         StmtKind::Return(v) => v.as_ref().is_some_and(e),
-        StmtKind::Break(_) | StmtKind::Continue(_) | StmtKind::Empty => false,
+        StmtKind::Break(_)
+        | StmtKind::Continue(_)
+        | StmtKind::Empty
+        | StmtKind::LocalClass { .. } => false,
     }
 }
 

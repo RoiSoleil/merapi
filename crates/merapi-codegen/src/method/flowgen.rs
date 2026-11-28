@@ -498,6 +498,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     args: detail.cloned().into_iter().collect(),
                     thrown: Box::new([]),
                     param_types: Box::new([]),
+                    refs: Vec::new(),
                 },
                 Type::class(ctor.owner),
                 cond.pos,

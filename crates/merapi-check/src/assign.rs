@@ -387,7 +387,10 @@ impl<'u> Assign<'u> {
             | ExprKind::This
             | ExprKind::Error
             | ExprKind::ClassLit(_)
-            | ExprKind::AssertionsDisabled => {}
+            | ExprKind::AssertionsDisabled
+            | ExprKind::OuterThis { .. }
+            | ExprKind::Captured { .. } => {}
+            ExprKind::NullCheck(inner) => self.scan_expr(inner),
             ExprKind::Local(id) => self.check_init(e.pos, VarRef::Local(*id)),
             ExprKind::StaticField { named, field } => {
                 if *named && let Some(i) = self.field_index(field) {
@@ -447,10 +450,11 @@ impl<'u> Assign<'u> {
                     }
                 }
             }
-            ExprKind::New { args, .. } => {
+            ExprKind::New { args, refs, .. } => {
                 for a in args {
                     self.scan_expr(a);
                 }
+                self.capture_refs(refs);
             }
             ExprKind::NewArray { dims } => {
                 for d in dims {
@@ -509,7 +513,6 @@ impl<'u> Assign<'u> {
                 self.scan_expr(target);
                 self.let_init(target);
             }
-            ExprKind::NullCheck(a) => self.scan_expr(a),
             ExprKind::MethodRef(m) => {
                 if let Some(r) = &m.receiver {
                     self.scan_expr(r);
@@ -598,6 +601,14 @@ impl<'u> Assign<'u> {
         }
     }
 
+    fn capture_refs(&mut self, refs: &[CaptureRef]) {
+        for r in refs {
+            if !r.write {
+                self.check_init(r.pos, VarRef::Local(r.local));
+            }
+        }
+    }
+
     fn errors(&self) -> usize {
         self.diagnostics.len()
     }
@@ -614,6 +625,7 @@ impl<'u> Assign<'u> {
             }
             StmtKind::Block(b) => self.block(b),
             StmtKind::Empty => {}
+            StmtKind::LocalClass { refs } => self.capture_refs(refs),
             StmtKind::If {
                 cond,
                 then,

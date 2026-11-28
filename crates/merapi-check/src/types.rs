@@ -317,7 +317,14 @@ impl<'a> Types<'a> {
             Type::Null => out.push_str("<null>"),
             Type::Error => out.push_str("<any>"),
             Type::Class(c) => {
-                out.push_str(&self.simple_name(c.class));
+                match &c.outer {
+                    Some(o) => {
+                        self.write_display(o, out);
+                        out.push('.');
+                        out.push_str(&self.simple_name(c.class));
+                    }
+                    None => out.push_str(&self.type_class_display(c.class)),
+                }
                 if !c.args.is_empty() {
                     out.push('<');
                     for (i, a) in c.args.iter().enumerate() {
@@ -387,6 +394,36 @@ impl<'a> Types<'a> {
     }
 
     pub fn location(&self, class: ClassId) -> String {
-        format!("{} {}", self.kind_name(class), self.simple_name(class))
+        format!("{} {}", self.kind_name(class), self.class_display(class))
+    }
+
+    pub fn type_class_display(&self, class: ClassId) -> String {
+        match self.model.complete(class) {
+            Ok(info) if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) => {
+                let sup = info.interfaces.first().or(info.superclass.as_ref());
+                format!(
+                    "<anonymous {}>",
+                    sup.map(|t| self.display(t)).unwrap_or_default()
+                )
+            }
+            _ => self.class_display(class),
+        }
+    }
+
+    pub fn class_display(&self, class: ClassId) -> String {
+        let Ok(info) = self.model.complete(class) else {
+            return self.simple_name(class);
+        };
+        match info.nesting {
+            merapi_model::Nesting::Anonymous { .. } => {
+                format!("<anonymous {}>", info.name.as_str().replace('/', "."))
+            }
+            merapi_model::Nesting::Member { outer }
+                if !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
+            {
+                format!("{}.{}", self.class_display(outer), info.simple_name)
+            }
+            _ => info.simple_name.to_string(),
+        }
     }
 }

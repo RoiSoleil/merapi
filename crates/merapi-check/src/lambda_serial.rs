@@ -129,6 +129,7 @@ impl Builder<'_, '_> {
                 )],
                 thrown: Box::new([]),
                 param_types: Box::new([self.string()]),
+                refs: Vec::new(),
             },
             Type::class(iae),
             pos,
@@ -272,6 +273,8 @@ impl Builder<'_, '_> {
             pos: self.pos,
             throws: Vec::new(),
             signature: None,
+            frame: 0,
+            param_flags: Vec::new(),
         }
     }
 }

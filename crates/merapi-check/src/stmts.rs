@@ -399,28 +399,27 @@ impl Attr<'_, '_> {
             _ if is_string => SwitchKind::String,
             _ if selector.is_error() => SwitchKind::Int,
             _ => {
-                let is_enum = selector
-                    .ty
-                    .class_id()
-                    .and_then(|c| self.model().complete(c).ok())
-                    .is_some_and(|i| i.flags.contains(merapi_model::Flags::ENUM));
-                self.unsupported(
-                    node,
-                    if is_enum {
-                        "switch on enums"
-                    } else {
-                        "switch on this selector type (pattern matching)"
-                    },
-                );
-                return StmtKind::Empty;
+                let is_enum = self.enum_class_of(&selector.ty).is_some();
+                if !is_enum {
+                    self.unsupported(node, "switch on this selector type (pattern matching)");
+                    return StmtKind::Empty;
+                }
+                SwitchKind::Int
             }
         };
+        let enum_class = if sel_prim.is_none() && !is_string {
+            self.enum_class_of(&selector.ty)
+        } else {
+            None
+        };
+        let mut enum_map: Option<MemberRef> = None;
         let label_ty = match (kind, sel_prim) {
             (SwitchKind::Int, Some(p)) => Type::Primitive(p),
             (SwitchKind::Int, None) => Type::Error,
             _ => syms.string_type(),
         };
         let selector = match kind {
+            _ if enum_class.is_some() => selector,
             SwitchKind::Int if !selector.is_error() => {
                 let sel = self.coerce(selector, &label_ty);
                 self.coerce(sel, &Type::Primitive(PrimitiveType::Int))
@@ -468,6 +467,19 @@ impl Attr<'_, '_> {
                                     && matches!(l.value(), ast::LiteralValue::Null)
                                 {
                                     self.unsupported(cc.syntax(), "case null");
+                                    continue;
+                                }
+                                if let Some(ec) = enum_class {
+                                    if let Some(c) = self.enum_case_label(
+                                        &e,
+                                        ec,
+                                        &mut enum_map,
+                                        &mut seen,
+                                        cpos,
+                                        &cnode,
+                                    ) {
+                                        labels.push((c, pref(e.syntax())));
+                                    }
                                     continue;
                                 }
                                 if let Some(c) =
@@ -534,6 +546,17 @@ impl Attr<'_, '_> {
             .last_token()
             .map(|t| t.text_range().start())
             .unwrap_or(end);
+        let selector = match enum_class {
+            Some(ec) if !selector.is_error() => {
+                let map = match enum_map {
+                    Some(m) => Some(m),
+                    None if !self.local_enum(ec) => self.enum_map_field(ec),
+                    None => None,
+                };
+                self.enum_selector(selector, ec, map)
+            }
+            _ => selector,
+        };
         StmtKind::Switch(Box::new(SwitchStmt {
             target,
             selector,

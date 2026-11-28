@@ -1,0 +1,1027 @@
+use merapi_model::{ClassId, Flags, Model, Type};
+use merapi_span::{Symbol, TextSize};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::ir::*;
+use crate::nested::walk_unit;
+
+#[derive(Clone)]
+struct Free {
+    frame: u32,
+    local: LocalId,
+    name: Symbol,
+    ty: Type,
+}
+
+struct Nest {
+    index: FxHashMap<ClassId, usize>,
+    outer: Vec<Option<usize>>,
+    frame_owner: FxHashMap<u32, usize>,
+    free: Vec<Option<Vec<Free>>>,
+    visiting: FxHashSet<usize>,
+}
+
+impl Nest {
+    fn within(&self, mut a: usize, c: usize) -> bool {
+        loop {
+            if a == c {
+                return true;
+            }
+            match self.outer[a] {
+                Some(o) => a = o,
+                None => return false,
+            }
+        }
+    }
+
+    fn free_vars(&mut self, units: &[ClassUnit], c: usize) -> Vec<Free> {
+        if let Some(f) = &self.free[c] {
+            return f.clone();
+        }
+        if !self.visiting.insert(c) {
+            return Vec::new();
+        }
+        let mut found: Vec<(TextSize, usize, Free)> = Vec::new();
+        let mut news: Vec<(TextSize, usize)> = Vec::new();
+        let mut seq = 0usize;
+        for (u, unit) in units.iter().enumerate() {
+            if !self.within(u, c) {
+                continue;
+            }
+            walk_unit(unit, &mut |e, _| match &e.kind {
+                ExprKind::Captured { frame, local, name } if e.constant.is_none() => {
+                    let inside = self
+                        .frame_owner
+                        .get(frame)
+                        .is_some_and(|&o| self.within(o, c));
+                    if !inside {
+                        seq += 1;
+                        found.push((
+                            e.pos,
+                            seq,
+                            Free {
+                                frame: *frame,
+                                local: *local,
+                                name: *name,
+                                ty: e.ty.clone(),
+                            },
+                        ));
+                    }
+                }
+                ExprKind::New { class, .. } => {
+                    if let Some(&d) = self.index.get(class) {
+                        seq += 1;
+                        news.push((e.pos, d));
+                    }
+                }
+                ExprKind::Invoke { method, .. } if method.name.as_str() == "<init>" => {
+                    if let Some(&d) = self.index.get(&method.owner) {
+                        seq += 1;
+                        news.push((e.pos, d));
+                    }
+                }
+                _ => {}
+            });
+        }
+        for (pos, d) in news {
+            if d == c || self.within(d, c) {
+                continue;
+            }
+            for f in self.free_vars(units, d).into_iter().rev() {
+                seq += 1;
+                found.push((pos, seq, f));
+            }
+        }
+        found.sort_by_key(|(pos, seq, _)| (*pos, *seq));
+        let mut out: Vec<Free> = Vec::new();
+        for (_, _, f) in found {
+            if !out.iter().any(|o| o.frame == f.frame && o.local == f.local) {
+                out.push(f);
+            }
+        }
+        self.visiting.remove(&c);
+        self.free[c] = Some(out.clone());
+        out
+    }
+}
+
+struct Ctx<'c> {
+    class: usize,
+    frame: u32,
+    outer_param: Option<LocalId>,
+    captured_params: &'c [(u32, LocalId, LocalId)],
+}
+
+struct Access {
+    owner: usize,
+    name: Symbol,
+    descriptor: Symbol,
+    target: MemberRef,
+    params: Vec<Type>,
+    ret: Type,
+}
+
+pub fn descriptor_types(model: &Model, desc: &str) -> (Vec<Type>, Type) {
+    fn one(model: &Model, s: &str) -> (Type, usize) {
+        let bytes = s.as_bytes();
+        let mut dims = 0;
+        while bytes.get(dims) == Some(&b'[') {
+            dims += 1;
+        }
+        let (mut ty, len) = match bytes.get(dims) {
+            Some(b'L') => {
+                let end = s[dims..].find(';').map_or(s.len(), |e| e + dims);
+                let name = &s[dims + 1..end];
+                let class = model.enter_class(merapi_model::ModuleId::UNNAMED, name);
+                (Type::class(class), end + 1)
+            }
+            Some(b'V') => (Type::Void, dims + 1),
+            Some(&c) => (
+                merapi_model::PrimitiveType::from_descriptor(c)
+                    .map_or(Type::Error, Type::Primitive),
+                dims + 1,
+            ),
+            None => (Type::Error, dims),
+        };
+        for _ in 0..dims {
+            ty = Type::array(ty);
+        }
+        (ty, len)
+    }
+    let mut params = Vec::new();
+    let mut i = 1;
+    while i < desc.len() && desc.as_bytes()[i] != b')' {
+        let (t, len) = one(model, &desc[i..]);
+        if len == 0 {
+            break;
+        }
+        params.push(t);
+        i += len;
+    }
+    let ret = one(model, desc.get(i + 1..).unwrap_or("V")).0;
+    (params, ret)
+}
+
+struct Rewriter<'a> {
+    accesses: Vec<Access>,
+    access_count: Vec<u32>,
+    model: &'a Model,
+    index: FxHashMap<ClassId, usize>,
+    outer: Vec<Option<usize>>,
+    classes: Vec<ClassId>,
+    outer_this: Vec<Option<MemberRef>>,
+    used: Vec<bool>,
+    captured: Vec<Vec<CapturedVar>>,
+    ctor_extra: Vec<Vec<Type>>,
+}
+
+fn erase(model: &Model, t: &Type) -> Type {
+    t.erasure(model)
+}
+
+fn patch_descriptor(desc: Symbol, extra: &[Type], model: &Model) -> Symbol {
+    if extra.is_empty() {
+        return desc;
+    }
+    let d = desc.as_str();
+    let close = d.rfind(')').unwrap_or(d.len());
+    let mut out = String::from(&d[..close]);
+    for t in extra {
+        out.push_str(&t.erasure(model).descriptor(model));
+    }
+    out.push_str(&d[close..]);
+    Symbol::intern(&out)
+}
+
+impl Rewriter<'_> {
+    fn is_subclass(&self, a: ClassId, b: ClassId) -> bool {
+        a == b
+    }
+
+    fn class_type(&self, c: usize) -> Type {
+        Type::class(self.classes[c])
+    }
+
+    fn outer_this(&mut self, ctx: &Ctx<'_>, target: ClassId, pos: TextSize) -> Expr {
+        let mut cur = ctx.class;
+        if self.is_subclass(self.classes[cur], target) {
+            return Expr::new(ExprKind::This, self.class_type(cur), pos);
+        }
+        let Some(first_outer) = self.outer[cur] else {
+            return Expr::new(ExprKind::This, self.class_type(cur), pos);
+        };
+        let mut base = match (ctx.outer_param, &self.outer_this[cur]) {
+            (Some(p), _) => Expr::new(ExprKind::Local(p), self.class_type(first_outer), pos),
+            (None, Some(field)) => {
+                self.used[cur] = true;
+                Expr::new(
+                    ExprKind::Field {
+                        receiver: Box::new(Expr::new(ExprKind::This, self.class_type(cur), pos)),
+                        field: *field,
+                        named: false,
+                    },
+                    self.class_type(first_outer),
+                    pos,
+                )
+            }
+            (None, None) => return Expr::new(ExprKind::This, self.class_type(cur), pos),
+        };
+        cur = first_outer;
+        while !self.is_subclass(self.classes[cur], target) {
+            let (Some(next), Some(field)) = (self.outer[cur], self.outer_this[cur]) else {
+                break;
+            };
+            self.used[cur] = true;
+            base = Expr::new(
+                ExprKind::Field {
+                    receiver: Box::new(base),
+                    field,
+                    named: false,
+                },
+                self.class_type(next),
+                pos,
+            );
+            cur = next;
+        }
+        base
+    }
+
+    fn captured(
+        &mut self,
+        ctx: &Ctx<'_>,
+        frame: u32,
+        local: LocalId,
+        ty: &Type,
+        pos: TextSize,
+    ) -> Expr {
+        if frame == ctx.frame {
+            return Expr::new(ExprKind::Local(local), ty.clone(), pos);
+        }
+        if let Some((_, _, p)) = ctx
+            .captured_params
+            .iter()
+            .find(|(f, l, _)| *f == frame && *l == local)
+        {
+            return Expr::new(ExprKind::Local(*p), ty.clone(), pos);
+        }
+        match self.captured[ctx.class]
+            .iter()
+            .find(|c| c.frame == frame && c.local == local)
+        {
+            Some(c) => Expr::new(
+                ExprKind::Field {
+                    receiver: Box::new(Expr::new(ExprKind::This, self.class_type(ctx.class), pos)),
+                    field: c.field,
+                    named: false,
+                },
+                ty.clone(),
+                pos,
+            ),
+            None => Expr::new(ExprKind::Local(local), ty.clone(), pos),
+        }
+    }
+
+    fn captured_args(&mut self, ctx: &Ctx<'_>, class: ClassId, pos: TextSize) -> Vec<Expr> {
+        let Some(&d) = self.index.get(&class) else {
+            return Vec::new();
+        };
+        let vars = self.captured[d].clone();
+        vars.iter()
+            .map(|v| self.captured(ctx, v.frame, v.local, &v.ty, pos))
+            .collect()
+    }
+
+    fn expr(&mut self, ctx: &Ctx<'_>, e: &mut Expr) {
+        if let ExprKind::Invoke {
+            kind: InvokeKind::Special,
+            receiver: Some(r),
+            method,
+            ..
+        } = &e.kind
+            && method.name.as_str() != "<init>"
+            && let ExprKind::OuterThis { class } = r.kind
+            && let Some(&owner) = self.index.get(&class)
+        {
+            let target = *method;
+            let name = match self
+                .accesses
+                .iter()
+                .find(|a| a.owner == owner && a.target == target)
+            {
+                Some(a) => a.name,
+                None => {
+                    let n = self.access_count[owner];
+                    self.access_count[owner] += 1;
+                    let name = Symbol::intern(&format!("access${n}01"));
+                    let (params, ret) = descriptor_types(self.model, target.descriptor.as_str());
+                    let d = target.descriptor.as_str();
+                    let descriptor =
+                        Symbol::intern(&format!("(L{};{}", self.model.class_name(class), &d[1..]));
+                    self.accesses.push(Access {
+                        owner,
+                        name,
+                        descriptor,
+                        target,
+                        params,
+                        ret,
+                    });
+                    name
+                }
+            };
+            let descriptor = self
+                .accesses
+                .iter()
+                .find(|a| a.name == name && a.owner == owner)
+                .map(|a| a.descriptor)
+                .unwrap_or(target.descriptor);
+            if let ExprKind::Invoke {
+                kind,
+                receiver,
+                method,
+                args,
+                param_types,
+                ..
+            } = &mut e.kind
+            {
+                let recv = receiver.take().map(|b| *b);
+                if let Some(mut r) = recv {
+                    self.expr(ctx, &mut r);
+                    let mut pts = vec![r.ty.clone()];
+                    pts.extend(param_types.iter().cloned());
+                    *param_types = pts.into_boxed_slice();
+                    args.insert(0, r);
+                }
+                for a in args.iter_mut().skip(1) {
+                    self.expr(ctx, a);
+                }
+                *kind = InvokeKind::Static;
+                *method = MemberRef {
+                    owner: class,
+                    name,
+                    descriptor,
+                    owner_is_interface: false,
+                };
+            }
+            return;
+        }
+        match &mut e.kind {
+            ExprKind::OuterThis { class } => {
+                let class = *class;
+                let mut r = self.outer_this(ctx, class, e.pos);
+                r.ty = e.ty.clone();
+                *e = r;
+                return;
+            }
+            ExprKind::Captured { frame, local, .. } => {
+                if e.constant.is_some() {
+                    return;
+                }
+                let (frame, local) = (*frame, *local);
+                let constant = e.constant.take();
+                let mut r = self.captured(ctx, frame, local, &e.ty, e.pos);
+                r.constant = constant;
+                *e = r;
+                return;
+            }
+            _ => {}
+        }
+        match &mut e.kind {
+            ExprKind::Field { receiver: a, .. }
+            | ExprKind::ArrayLength(a)
+            | ExprKind::Unary { operand: a, .. }
+            | ExprKind::Not(a)
+            | ExprKind::CheckCast(a)
+            | ExprKind::Convert { expr: a, .. }
+            | ExprKind::Box { expr: a, .. }
+            | ExprKind::Unbox { expr: a, .. }
+            | ExprKind::InstanceOf { expr: a, .. }
+            | ExprKind::NullCheck(a) => self.expr(ctx, a),
+            ExprKind::ArrayElement { array: a, index: b }
+            | ExprKind::Binary { lhs: a, rhs: b, .. }
+            | ExprKind::RefCompare { lhs: a, rhs: b, .. }
+            | ExprKind::CondAnd(a, b)
+            | ExprKind::CondOr(a, b)
+            | ExprKind::Seq { first: a, then: b }
+            | ExprKind::Assign {
+                target: a,
+                value: b,
+            }
+            | ExprKind::CompoundAssign {
+                target: a,
+                value: b,
+                ..
+            } => {
+                self.expr(ctx, a);
+                self.expr(ctx, b);
+            }
+            ExprKind::IncDec { target, .. } => self.expr(ctx, target),
+            ExprKind::Invoke {
+                receiver,
+                args,
+                method,
+                param_types,
+                ..
+            } => {
+                if let Some(r) = receiver {
+                    self.expr(ctx, r);
+                }
+                for a in args.iter_mut() {
+                    self.expr(ctx, a);
+                }
+                if method.name.as_str() == "<init>" {
+                    let extra = self.captured_args(ctx, method.owner, e.pos);
+                    if !extra.is_empty() {
+                        let types: Vec<Type> = extra.iter().map(|x| x.ty.clone()).collect();
+                        method.descriptor = patch_descriptor(method.descriptor, &types, self.model);
+                        let mut pts = param_types.to_vec();
+                        pts.extend(types);
+                        *param_types = pts.into_boxed_slice();
+                        args.extend(extra);
+                    }
+                }
+            }
+            ExprKind::New {
+                class,
+                ctor,
+                args,
+                param_types,
+                ..
+            } => {
+                for a in args.iter_mut() {
+                    self.expr(ctx, a);
+                }
+                let extra = self.captured_args(ctx, *class, e.pos);
+                if !extra.is_empty() {
+                    let types: Vec<Type> = extra.iter().map(|x| x.ty.clone()).collect();
+                    ctor.descriptor = patch_descriptor(ctor.descriptor, &types, self.model);
+                    let mut pts = param_types.to_vec();
+                    pts.extend(types);
+                    *param_types = pts.into_boxed_slice();
+                    args.extend(extra);
+                }
+            }
+            ExprKind::NewArray { dims: list }
+            | ExprKind::ArrayLiteral { elements: list }
+            | ExprKind::StringConcat(list) => {
+                for a in list.iter_mut() {
+                    self.expr(ctx, a);
+                }
+            }
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr(ctx, cond);
+                self.expr(ctx, then);
+                self.expr(ctx, otherwise);
+            }
+            ExprKind::Lambda(l) => self.stmts(ctx, &mut l.body.stmts),
+            ExprKind::MethodRef(m) => {
+                if let Some(r) = &mut m.receiver {
+                    self.expr(ctx, r);
+                }
+            }
+            ExprKind::Indy(i) => {
+                for a in i.args.iter_mut() {
+                    self.expr(ctx, a);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn stmts(&mut self, ctx: &Ctx<'_>, stmts: &mut [Stmt]) {
+        for s in stmts {
+            self.stmt(ctx, s);
+        }
+    }
+
+    fn stmt(&mut self, ctx: &Ctx<'_>, s: &mut Stmt) {
+        match &mut s.kind {
+            StmtKind::Expr(e) | StmtKind::Throw(e) => self.expr(ctx, e),
+            StmtKind::Local { init, .. } => {
+                if let Some(e) = init {
+                    self.expr(ctx, e);
+                }
+            }
+            StmtKind::Block(b) => self.stmts(ctx, &mut b.stmts),
+            StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr(ctx, cond);
+                self.stmt(ctx, then);
+                if let Some(o) = otherwise {
+                    self.stmt(ctx, o);
+                }
+            }
+            StmtKind::While { cond, body, .. } | StmtKind::DoWhile { cond, body, .. } => {
+                self.expr(ctx, cond);
+                self.stmt(ctx, body);
+            }
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+                ..
+            } => {
+                self.stmts(ctx, init);
+                if let Some(c) = cond {
+                    self.expr(ctx, c);
+                }
+                self.stmt(ctx, body);
+                self.stmts(ctx, update);
+            }
+            StmtKind::ForEachArray { array, body, .. } => {
+                self.expr(ctx, array);
+                self.stmt(ctx, body);
+            }
+            StmtKind::Labeled { body, .. } => self.stmt(ctx, body),
+            StmtKind::Return(e) => {
+                if let Some(e) = e {
+                    self.expr(ctx, e);
+                }
+            }
+            StmtKind::Try(t) => {
+                for r in t.resources.iter_mut() {
+                    self.expr(ctx, &mut r.init);
+                }
+                self.stmts(ctx, &mut t.body.stmts);
+                for c in t.catches.iter_mut() {
+                    self.stmts(ctx, &mut c.body.stmts);
+                }
+                if let Some(f) = &mut t.finalizer {
+                    self.stmts(ctx, &mut f.stmts);
+                }
+            }
+            StmtKind::Switch(sw) => {
+                self.expr(ctx, &mut sw.selector);
+                for c in sw.cases.iter_mut() {
+                    self.stmts(ctx, &mut c.stmts);
+                }
+            }
+            StmtKind::Synchronized { lock, body, .. } => {
+                self.expr(ctx, lock);
+                self.stmts(ctx, &mut body.stmts);
+            }
+            StmtKind::Assert { cond, detail, .. } => {
+                self.expr(ctx, cond);
+                if let Some(d) = detail {
+                    self.expr(ctx, d);
+                }
+            }
+            StmtKind::LocalClass { .. }
+            | StmtKind::Break(_)
+            | StmtKind::Continue(_)
+            | StmtKind::Empty => {}
+        }
+    }
+}
+
+type CtorParams = Vec<(usize, Option<LocalId>, Vec<(u32, LocalId, LocalId)>)>;
+
+fn outer_this_name(units: &[ClassUnit], nest: &Nest, c: usize) -> Symbol {
+    let mut level = 0;
+    let mut cur = nest.outer[c];
+    while let Some(o) = cur {
+        if !units[o].nest.has_outer_this {
+            break;
+        }
+        level += 1;
+        cur = nest.outer[o];
+    }
+    let mut name = format!("this${level}");
+    while units[c].fields.iter().any(|f| f.name.as_str() == name) {
+        name.push('$');
+    }
+    Symbol::intern(&name)
+}
+
+fn serializable(model: &Model, class: ClassId) -> bool {
+    model
+        .find("java/io/Serializable")
+        .is_some_and(|s| model.is_subclass(class, s).unwrap_or(false))
+}
+
+pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
+    let index: FxHashMap<ClassId, usize> = units
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.class, i))
+        .collect();
+    let outer: Vec<Option<usize>> = units
+        .iter()
+        .map(|u| u.nest.outer.and_then(|o| index.get(&o).copied()))
+        .collect();
+    let mut frame_owner = FxHashMap::default();
+    for (i, u) in units.iter().enumerate() {
+        for m in &u.methods {
+            frame_owner.insert(m.frame, i);
+        }
+        for init in &u.initializers {
+            if let Initializer::Block { frame, .. } = init {
+                frame_owner.insert(*frame, i);
+            }
+        }
+    }
+    let mut nest = Nest {
+        index: index.clone(),
+        outer: outer.clone(),
+        frame_owner,
+        free: vec![None; units.len()],
+        visiting: FxHashSet::default(),
+    };
+    let mut captured: Vec<Vec<CapturedVar>> = Vec::with_capacity(units.len());
+    for c in 0..units.len() {
+        let frees = if units[c].nest.local {
+            nest.free_vars(units, c)
+        } else {
+            Vec::new()
+        };
+        let mut names: FxHashSet<Symbol> = FxHashSet::default();
+        let mut vars = Vec::new();
+        for f in frees {
+            let mut i = 0;
+            let name = loop {
+                let n = if i == 0 {
+                    format!("val${}", f.name)
+                } else {
+                    format!("val${}${i}", f.name)
+                };
+                i += 1;
+                if names.insert(Symbol::intern(&n)) {
+                    break Symbol::intern(&n);
+                }
+            };
+            let ty = erase(model, &f.ty);
+            vars.push(CapturedVar {
+                frame: f.frame,
+                local: f.local,
+                name,
+                field: MemberRef {
+                    owner: units[c].class,
+                    name,
+                    descriptor: Symbol::intern(&ty.descriptor(model)),
+                    owner_is_interface: false,
+                },
+                ty,
+            });
+        }
+        captured.push(vars);
+    }
+    let outer_this: Vec<Option<MemberRef>> = (0..units.len())
+        .map(|c| {
+            let o = outer[c]?;
+            if !units[c].nest.has_outer_this {
+                return None;
+            }
+            let name = outer_this_name(units, &nest, c);
+            Some(MemberRef {
+                owner: units[c].class,
+                name,
+                descriptor: Symbol::intern(&format!("L{};", units[o].name)),
+                owner_is_interface: false,
+            })
+        })
+        .collect();
+    let mut rw = Rewriter {
+        accesses: Vec::new(),
+        access_count: vec![0; units.len()],
+        model,
+        index,
+        outer: outer.clone(),
+        classes: units.iter().map(|u| u.class).collect(),
+        outer_this,
+        used: vec![false; units.len()],
+        captured,
+        ctor_extra: vec![Vec::new(); units.len()],
+    };
+    let mut ctor_params: Vec<CtorParams> = vec![Vec::new(); units.len()];
+    for c in 0..units.len() {
+        let has_outer = rw.outer_this[c].is_some();
+        let caps = rw.captured[c].clone();
+        for (mi, m) in units[c].methods.iter_mut().enumerate() {
+            if !matches!(m.kind, MethodKind::Constructor { .. }) || (!has_outer && caps.is_empty())
+            {
+                continue;
+            }
+            let outer_param = if has_outer {
+                let o = outer[c]
+                    .map(|o| Type::class(rw.classes[o]))
+                    .unwrap_or(Type::Error);
+                let id = LocalId(m.locals.len() as u32);
+                m.locals.push(LocalVar {
+                    name: rw.outer_this[c]
+                        .map(|f| f.name)
+                        .unwrap_or_else(|| Symbol::intern("this$0")),
+                    ty: o,
+                    pos: m.pos,
+                    synthetic: true,
+                    is_final: true,
+                    kind: VarKind::Param,
+                });
+                m.params.insert(0, id);
+                Some(id)
+            } else {
+                None
+            };
+            let mut cps = Vec::new();
+            for v in &caps {
+                let id = LocalId(m.locals.len() as u32);
+                m.locals.push(LocalVar {
+                    name: v.name,
+                    ty: v.ty.clone(),
+                    pos: m.pos,
+                    synthetic: true,
+                    is_final: true,
+                    kind: VarKind::Param,
+                });
+                m.params.push(id);
+                cps.push((v.frame, v.local, id));
+            }
+            ctor_params[c].push((mi, outer_param, cps));
+        }
+        rw.ctor_extra[c] = caps.iter().map(|v| v.ty.clone()).collect();
+    }
+    for c in 0..units.len() {
+        let unit = &mut units[c];
+        for init in unit.initializers.iter_mut() {
+            match init {
+                Initializer::Field { value, .. } => {
+                    let ctx = Ctx {
+                        class: c,
+                        frame: u32::MAX,
+                        outer_param: None,
+                        captured_params: &[],
+                    };
+                    rw.expr(&ctx, value);
+                }
+                Initializer::Block { body, frame, .. } => {
+                    let ctx = Ctx {
+                        class: c,
+                        frame: *frame,
+                        outer_param: None,
+                        captured_params: &[],
+                    };
+                    rw.stmts(&ctx, &mut body.stmts);
+                }
+            }
+        }
+        for (mi, m) in unit.methods.iter_mut().enumerate() {
+            let found = ctor_params[c].iter().find(|(i, _, _)| *i == mi);
+            let (outer_param, cps): (Option<LocalId>, &[(u32, LocalId, LocalId)]) = match found {
+                Some((_, o, cps)) => (*o, cps.as_slice()),
+                None => (None, &[]),
+            };
+            let ctx = Ctx {
+                class: c,
+                frame: m.frame,
+                outer_param,
+                captured_params: cps,
+            };
+            if let Some(body) = &mut m.body {
+                rw.stmts(&ctx, &mut body.stmts);
+            }
+        }
+    }
+    let optimize = major_version >= 62;
+    let null_check = major_version >= 69;
+    for c in 0..units.len() {
+        let caps = rw.captured[c].clone();
+        let outer_field = rw.outer_this[c];
+        let stores_outer = outer_field.is_some()
+            && (!optimize || rw.used[c] || serializable(model, units[c].class));
+        let unit = &mut units[c];
+        for v in &caps {
+            unit.fields.push(FieldUnit {
+                name: v.name,
+                descriptor: v.field.descriptor,
+                flags: Flags(Flags::FINAL.0 | Flags::SYNTHETIC.0),
+                constant: None,
+                ty: v.ty.clone(),
+                has_init: false,
+                pos: unit.decl_pos,
+                signature: None,
+            });
+        }
+        if let (true, Some(f)) = (stores_outer, outer_field) {
+            unit.fields.push(FieldUnit {
+                name: f.name,
+                descriptor: f.descriptor,
+                flags: Flags(Flags::FINAL.0 | Flags::SYNTHETIC.0),
+                constant: None,
+                ty: Type::class(rw.classes[outer[c].unwrap_or(c)]),
+                has_init: false,
+                pos: unit.decl_pos,
+                signature: None,
+            });
+        }
+        unit.nest.outer_this = outer_field.filter(|_| stores_outer);
+        unit.nest.outer_this_used = rw.used[c];
+        unit.nest.captured = caps.clone();
+        let this_ty = Type::class(unit.class);
+        for (mi, outer_param, cps) in ctor_params[c].clone() {
+            let m = &mut unit.methods[mi];
+            let declared = m.descriptor;
+            let extra: Vec<Type> = caps.iter().map(|v| v.ty.clone()).collect();
+            m.descriptor = patch_descriptor(m.descriptor, &extra, model);
+            if !extra.is_empty() && m.signature.is_none() && !unit.nest.anon_ctor {
+                let d = declared.as_str();
+                let sig = match (outer_param, d.find(';')) {
+                    (Some(_), Some(semi)) if d.starts_with("(L") => format!("({}", &d[semi + 1..]),
+                    _ => d.to_string(),
+                };
+                m.signature = Some(Symbol::intern(&sig));
+            }
+            if outer_param.is_some() {
+                let mut flags = vec![(Flags::FINAL.0 | Flags::MANDATED.0) as u16];
+                let declared_count = m.params.len() - 1 - cps.len();
+                for &p in &m.params[1..1 + declared_count] {
+                    let f = if m.locals[p.index()].is_final {
+                        Flags::FINAL.0
+                    } else {
+                        0
+                    };
+                    flags.push(f as u16);
+                }
+                for _ in &cps {
+                    flags.push((Flags::FINAL.0 | Flags::SYNTHETIC.0) as u16);
+                }
+                m.param_flags = flags;
+            }
+            let calls_this = matches!(
+                m.kind,
+                MethodKind::Constructor {
+                    calls_this: true,
+                    ..
+                }
+            );
+            if calls_this {
+                continue;
+            }
+            let Some(body) = &mut m.body else {
+                continue;
+            };
+            if body.stmts.is_empty() {
+                continue;
+            }
+            let pos = body.stmts[0].pos;
+            let this = || Expr::new(ExprKind::This, this_ty.clone(), pos);
+            let mut pre = Vec::new();
+            for ((_, _, p), v) in cps.iter().zip(&caps) {
+                pre.push(Stmt {
+                    kind: StmtKind::Expr(Expr::new(
+                        ExprKind::Assign {
+                            target: Box::new(Expr::new(
+                                ExprKind::Field {
+                                    receiver: Box::new(this()),
+                                    field: v.field,
+                                    named: false,
+                                },
+                                v.ty.clone(),
+                                pos,
+                            )),
+                            value: Box::new(Expr::new(ExprKind::Local(*p), v.ty.clone(), pos)),
+                        },
+                        v.ty.clone(),
+                        pos,
+                    )),
+                    pos,
+                });
+            }
+            if let (Some(p), Some(f)) = (outer_param, outer_field) {
+                let oty = Type::class(rw.classes[outer[c].unwrap_or(c)]);
+                let mut value = Expr::new(ExprKind::Local(p), oty.clone(), pos);
+                if null_check {
+                    value = Expr::new(ExprKind::NullCheck(Box::new(value)), oty.clone(), pos);
+                }
+                if stores_outer {
+                    pre.push(Stmt {
+                        kind: StmtKind::Expr(Expr::new(
+                            ExprKind::Assign {
+                                target: Box::new(Expr::new(
+                                    ExprKind::Field {
+                                        receiver: Box::new(this()),
+                                        field: f,
+                                        named: false,
+                                    },
+                                    oty.clone(),
+                                    pos,
+                                )),
+                                value: Box::new(value),
+                            },
+                            oty,
+                            pos,
+                        )),
+                        pos,
+                    });
+                } else if null_check {
+                    pre.push(Stmt {
+                        kind: StmtKind::Expr(value),
+                        pos,
+                    });
+                }
+            }
+            if pre.is_empty() {
+                continue;
+            }
+            let first = body.stmts.remove(0);
+            pre.push(first);
+            body.stmts.insert(
+                0,
+                Stmt {
+                    kind: StmtKind::Block(Block {
+                        stmts: pre,
+                        end: pos,
+                    }),
+                    pos,
+                },
+            );
+        }
+    }
+    let _ = rw.ctor_extra;
+    for a in std::mem::take(&mut rw.accesses) {
+        let unit = &mut units[a.owner];
+        let pos = unit.decl_pos;
+        let owner_ty = Type::class(unit.class);
+        let mut locals = vec![LocalVar {
+            name: Symbol::intern("x0"),
+            ty: owner_ty.clone(),
+            pos,
+            synthetic: true,
+            is_final: false,
+            kind: VarKind::Param,
+        }];
+        for (i, p) in a.params.iter().enumerate() {
+            locals.push(LocalVar {
+                name: Symbol::intern(&format!("x{}", i + 1)),
+                ty: p.clone(),
+                pos,
+                synthetic: true,
+                is_final: false,
+                kind: VarKind::Param,
+            });
+        }
+        let params: Vec<LocalId> = (0..locals.len()).map(|i| LocalId(i as u32)).collect();
+        let args: Vec<Expr> = a
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Expr::new(ExprKind::Local(LocalId(i as u32 + 1)), p.clone(), pos))
+            .collect();
+        let call = Expr::new(
+            ExprKind::Invoke {
+                kind: InvokeKind::Special,
+                receiver: Some(Box::new(Expr::new(
+                    ExprKind::Local(LocalId(0)),
+                    owner_ty.clone(),
+                    pos,
+                ))),
+                method: a.target,
+                args,
+                thrown: Box::new([]),
+                param_types: a.params.clone().into_boxed_slice(),
+            },
+            a.ret.clone(),
+            pos,
+        );
+        let stmt = if matches!(a.ret, Type::Void) {
+            vec![
+                Stmt {
+                    kind: StmtKind::Expr(call),
+                    pos,
+                },
+                Stmt {
+                    kind: StmtKind::Return(None),
+                    pos,
+                },
+            ]
+        } else {
+            vec![Stmt {
+                kind: StmtKind::Return(Some(call)),
+                pos,
+            }]
+        };
+        unit.methods.push(MethodUnit {
+            name: a.name,
+            descriptor: a.descriptor,
+            flags: Flags(Flags::STATIC.0 | Flags::SYNTHETIC.0),
+            kind: MethodKind::Method,
+            ret: a.ret,
+            params,
+            locals,
+            body: Some(Block {
+                stmts: stmt,
+                end: pos,
+            }),
+            pos,
+            throws: Vec::new(),
+            signature: None,
+            frame: 0,
+            param_flags: Vec::new(),
+        });
+    }
+}
