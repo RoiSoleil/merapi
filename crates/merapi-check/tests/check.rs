@@ -67,7 +67,10 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             path: "A.java".into(),
             green,
         }],
-        CheckOptions { major_version: 69 },
+        CheckOptions {
+            major_version: 69,
+            preview: false,
+        },
     );
     let mut diagnostics = entered.diagnostics.clone();
     let db = entered.sources.clone();

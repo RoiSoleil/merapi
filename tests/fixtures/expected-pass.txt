@@ -34,6 +34,7 @@ basic/generics-review2
 basic/generics-wildcards
 basic/hello
 basic/iface-member-types
+basic/iface-object-methods
 basic/implicit-class
 basic/inference-calls
 basic/inference-diamond

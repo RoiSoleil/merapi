@@ -1083,7 +1083,9 @@ impl Attr<'_, '_> {
         super_call: bool,
     ) -> (InvokeKind, MemberRef) {
         let types = self.types();
-        let owner = if c.owner == self.syms().object && !c.is_static() {
+        let object_member = c.owner == self.syms().object && !c.is_static();
+        let via_interface = types.is_interface(site) && c.flags.contains(Flags::PUBLIC);
+        let owner = if object_member && !via_interface {
             c.owner
         } else {
             site

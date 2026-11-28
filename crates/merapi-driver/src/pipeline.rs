@@ -441,6 +441,7 @@ pub fn compile(
             reporter.emit(&[Diagnostic::error(
                 merapi_check::messages::PREVIEW_WITHOUT_SOURCE,
             )]);
+            reporter.flush();
             return ExitCode::CommandLine;
         }
         if preview && source != jdk {
@@ -449,6 +450,7 @@ pub fn compile(
                     .arg(source.to_string())
                     .arg(jdk.to_string()),
             ]);
+            reporter.flush();
             return ExitCode::CommandLine;
         }
         let class_path = if options.class_path.is_empty() {
