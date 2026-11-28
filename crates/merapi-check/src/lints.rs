@@ -23,6 +23,12 @@ pub(crate) fn signature_deprecations(
     members: &[ast::Member],
 ) -> Vec<merapi_diag::Diagnostic> {
     let mut out = Vec::new();
+    if let Some(node) = cx.sources.class_node(cx.index) {
+        let mut attr = Attr::new(cx, false);
+        let at = attr.span_at(cx.sources.class_pos(cx.index), &node);
+        attr.lint_default_ctor(at);
+        out.extend(attr.diags);
+    }
     for member in members {
         let mut attr = Attr::new(cx, false);
         let mut types: Vec<ast::Type> = Vec::new();
@@ -66,12 +72,432 @@ pub(crate) fn signature_deprecations(
     out
 }
 
+fn field_positions(members: &[ast::Member]) -> Vec<(String, merapi_span::TextSize)> {
+    let mut out = Vec::new();
+    for member in members {
+        if let ast::Member::FieldDecl(f) = member {
+            for d in f.declarators() {
+                if let Some(t) = d.name() {
+                    out.push((t.text().to_string(), t.text_range().start()));
+                }
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn autocloseable_class(
+    cx: &crate::attr::ClassCx<'_>,
+    members: &[ast::Member],
+    decl_pos: merapi_span::TextSize,
+    class_node: &SyntaxNode,
+) -> Vec<merapi_diag::Diagnostic> {
+    let mut attr = Attr::new(cx, false);
+    let this = cx.this_type.clone();
+    let Some((owner, thrown)) = attr.close_of(&this) else {
+        return Vec::new();
+    };
+    let auto = attr.syms().auto_closeable;
+    if owner == auto || !attr.throws_interrupted(&thrown) {
+        return Vec::new();
+    }
+    let shown = attr.display(&this);
+    if owner == cx.class {
+        let pos = members
+            .iter()
+            .find_map(|m| match m {
+                ast::Member::MethodDecl(md)
+                    if md.name().is_some_and(|n| n.text() == "close")
+                        && md.parameters().is_none_or(|p| p.params().next().is_none()) =>
+                {
+                    Some(name_pos(md.syntax()))
+                }
+                _ => None,
+            })
+            .unwrap_or(decl_pos);
+        let at = attr.span_at(pos, class_node);
+        attr.warn(
+            "try",
+            lm::TRY_RESOURCE_CAN_THROW_INTERRUPTED_EXC,
+            at,
+            &[shown],
+        );
+    } else {
+        let at = attr.span_at(decl_pos, class_node);
+        attr.warn("try", lm::TRY_RESOURCE_THROWS_INTERRUPTED_EXC, at, &[shown]);
+    }
+    attr.diags
+}
+
+pub(crate) fn class_lints(
+    cx: &crate::attr::ClassCx<'_>,
+    members: &[ast::Member],
+    decl_pos: merapi_span::TextSize,
+    class_node: &SyntaxNode,
+) -> Vec<merapi_diag::Diagnostic> {
+    let mut attr = Attr::new(cx, false);
+    let at = attr.span_at(decl_pos, class_node);
+    attr.lint_serial(members, at, class_node);
+    attr.diags
+}
+
+impl Attr<'_, '_> {
+    fn lint_default_ctor(&mut self, at: Span) {
+        use merapi_model::Flags;
+        let cx = self.cx;
+        let info = cx.info;
+        let model = self.model();
+        if cx.sources.options.source < 9
+            || info.flags.contains(Flags::ENUM)
+            || info
+                .superclass_id()
+                .is_some_and(|c| model.class_name(c).as_str() == "java/lang/Record")
+            || !info
+                .flags
+                .intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+            || !cx
+                .header
+                .methods
+                .contains(&crate::enter::MethodSource::DefaultConstructor)
+        {
+            return;
+        }
+        let mut current = info.nesting;
+        for _ in 0..64 {
+            match current {
+                merapi_model::Nesting::TopLevel => break,
+                merapi_model::Nesting::Member { outer } => {
+                    let Ok(o) = model.complete(outer) else {
+                        return;
+                    };
+                    if !o
+                        .flags
+                        .intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+                    {
+                        return;
+                    }
+                    current = o.nesting;
+                }
+                _ => return,
+            }
+        }
+        let name = model.class_name(cx.class);
+        let Some((package, _)) = name.as_str().rsplit_once('/') else {
+            return;
+        };
+        let module = model.class_module(cx.class);
+        let Ok(Some(minfo)) = model.module_info(module) else {
+            return;
+        };
+        let exported = minfo
+            .exports
+            .iter()
+            .any(|e| e.package.as_str() == package && e.to.is_empty());
+        if exported {
+            let args = [
+                self.types().simple_name(cx.class),
+                package.replace('/', "."),
+                model.module_name(module).to_string(),
+            ];
+            self.warn(
+                "missing-explicit-ctor",
+                lm::MISSING_EXPLICIT_CTOR,
+                at,
+                &args,
+            );
+        }
+    }
+
+    fn close_of(&mut self, ty: &Type) -> Option<(ClassId, Vec<Type>)> {
+        let auto = Type::class(self.syms().auto_closeable);
+        if matches!(ty, Type::Error)
+            || !self.types().is_subtype(ty, &auto)
+            || self.types().is_same_type(ty, &auto)
+        {
+            return None;
+        }
+        let class = self.types().erasure(ty).class_id()?;
+        let (cands, _) = self.method_candidates(ty, class, "close", None);
+        match self.select(&cands, &[]) {
+            crate::resolve::Selection::Found(i, _) => {
+                Some((cands[i].owner, cands[i].thrown.to_vec()))
+            }
+            _ => None,
+        }
+    }
+
+    fn throws_interrupted(&self, thrown: &[Type]) -> bool {
+        let Some(ie) = self.model().find("java/lang/InterruptedException") else {
+            return false;
+        };
+        let ie = Type::class(ie);
+        thrown.iter().any(|t| self.types().is_subtype(&ie, t))
+    }
+
+    pub(crate) fn lint_resource_close(&mut self, ty: &Type, at: Span) {
+        if let Some((_, thrown)) = self.close_of(ty)
+            && self.throws_interrupted(&thrown)
+        {
+            let shown = self.display(ty);
+            self.warn("try", lm::TRY_RESOURCE_THROWS_INTERRUPTED_EXC, at, &[shown]);
+        }
+    }
+
+    fn serializable(&self, ty: &Type, name: &str) -> bool {
+        match self.model().find(name) {
+            Some(s) => self.types().is_subtype(ty, &Type::class(s)),
+            None => false,
+        }
+    }
+
+    fn lint_serial(&mut self, members: &[ast::Member], at: Span, node: &SyntaxNode) {
+        use merapi_model::Flags;
+        let info = self.cx.info;
+        let anonymous =
+            self.cx.sources.classes()[self.cx.index].kind == crate::enter::NestKind::Anonymous;
+        if anonymous
+            || info.is_interface()
+            || info.flags.contains(Flags::ENUM)
+            || info.flags.contains(Flags::ANNOTATION)
+            || info
+                .superclass_id()
+                .is_some_and(|c| self.model().class_name(c).as_str() == "java/lang/Record")
+            || !self.serializable(&self.cx.this_type, "java/io/Serializable")
+        {
+            return;
+        }
+        let name = self.display(&Type::class(self.cx.class));
+        self.serial_ctor_access(at);
+        if !info
+            .fields
+            .iter()
+            .any(|f| f.name.as_str() == "serialVersionUID")
+        {
+            self.warn("serial", lm::MISSING_SVUID, at, std::slice::from_ref(&name));
+        }
+        let spf = info
+            .fields
+            .iter()
+            .any(|f| f.name.as_str() == "serialPersistentFields");
+        let positions = field_positions(members);
+        for (fi, f) in info.fields.iter().enumerate() {
+            if f.flags.contains(Flags::SYNTHETIC) {
+                continue;
+            }
+            let pos = positions
+                .iter()
+                .find(|(n, _)| n == f.name.as_str())
+                .map(|(_, p)| *p)
+                .unwrap_or(at.range.start());
+            let fat = self.span_at(pos, node);
+            if !spf && !f.flags.contains(Flags::TRANSIENT) && !f.flags.contains(Flags::STATIC) {
+                let ty = f.ty.clone();
+                if !ty.is_primitive() && !self.serializable(&ty, "java/io/Serializable") {
+                    self.warn("serial", lm::NON_SERIALIZABLE_INSTANCE_FIELD, fat, &[]);
+                } else if let Type::Array(_) = ty {
+                    let mut element = ty.clone();
+                    while let Type::Array(e) = element {
+                        element = (*e).clone();
+                    }
+                    if !element.is_primitive()
+                        && !self.serializable(&element, "java/io/Serializable")
+                    {
+                        let shown = self.display(&element);
+                        self.warn(
+                            "serial",
+                            lm::NON_SERIALIZABLE_INSTANCE_FIELD_ARRAY,
+                            fat,
+                            &[shown],
+                        );
+                    }
+                }
+            }
+            match f.name.as_str() {
+                "serialVersionUID" => {
+                    let args = std::slice::from_ref(&name);
+                    if !(f.flags.contains(Flags::STATIC) && f.flags.contains(Flags::FINAL)) {
+                        self.warn("serial", lm::IMPROPER_SVUID, fat, args);
+                    }
+                    if f.ty != Type::Primitive(PrimitiveType::Long) {
+                        self.warn("serial", lm::LONG_SVUID, fat, args);
+                    }
+                    if crate::body::field_constant(self.cx, fi).is_none() {
+                        self.warn("serial", lm::CONSTANT_SVUID, fat, args);
+                    }
+                }
+                "serialPersistentFields" => {
+                    let wanted = Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::FINAL.0;
+                    if f.flags.0 & wanted != wanted {
+                        self.warn("serial", lm::IMPROPER_SPF, fat, &[]);
+                    }
+                    let osf = self
+                        .model()
+                        .find("java/io/ObjectStreamField")
+                        .map(|c| Type::Array(std::sync::Arc::new(Type::class(c))));
+                    if osf.is_none_or(|t| !self.types().is_same_type(&f.ty, &t)) {
+                        self.warn("serial", lm::OSF_ARRAY_SPF, fat, &[]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn serial_ctor_access(&mut self, at: Span) {
+        use merapi_model::Flags;
+        let info = self.cx.info;
+        if self.serializable(&self.cx.this_type, "java/io/Externalizable") {
+            let public_no_arg = info.methods.iter().any(|m| {
+                m.is_constructor() && m.flags.contains(Flags::PUBLIC) && m.params.is_empty()
+            });
+            if !public_no_arg {
+                self.warn(
+                    "serial",
+                    lm::EXTERNALIZABLE_MISSING_PUBLIC_NO_ARG_CTOR,
+                    at,
+                    &[],
+                );
+            }
+            return;
+        }
+        let model = self.model();
+        let mut current = info.superclass_id();
+        for _ in 0..256 {
+            let Some(c) = current else {
+                return;
+            };
+            if !self.serializable(&Type::class(c), "java/io/Serializable") {
+                break;
+            }
+            current = model.complete(c).ok().and_then(|i| i.superclass_id());
+        }
+        let Some(sup) = current else {
+            return;
+        };
+        let Ok(sinfo) = model.complete(sup) else {
+            return;
+        };
+        let inner = matches!(sinfo.nesting, merapi_model::Nesting::Member { .. })
+            && !sinfo.flags.contains(Flags::STATIC)
+            && !sinfo.is_interface();
+        let bad = sinfo.methods.iter().any(|m| {
+            m.is_constructor() && m.params.is_empty() && (m.flags.contains(Flags::PRIVATE) || inner)
+        });
+        if bad {
+            let shown = crate::lints::qualified_name(model, sup);
+            self.warn(
+                "serial",
+                lm::SERIALIZABLE_MISSING_ACCESS_NO_ARG_CTOR,
+                at,
+                &[shown],
+            );
+        }
+    }
+
+    pub(crate) fn lint_equals_hashcode(&mut self, at: Span) {
+        use merapi_model::Flags;
+        let info = self.cx.info;
+        let anonymous =
+            self.cx.sources.classes()[self.cx.index].kind == crate::enter::NestKind::Anonymous;
+        if info.is_interface()
+            || info.flags.contains(Flags::ENUM)
+            || info.flags.contains(Flags::ANNOTATION)
+            || info.flags.contains(Flags::ABSTRACT)
+        {
+            return;
+        }
+        let model = self.model();
+        if anonymous
+            && info
+                .interfaces
+                .first()
+                .and_then(Type::class_id)
+                .is_some_and(|i| model.class_name(i).as_str() == "java/util/Comparator")
+        {
+            return;
+        }
+        let declares = |methods: &[merapi_model::MethodInfo], name: &str, descriptor: &str| {
+            methods.iter().any(|m| {
+                m.name.as_str() == name
+                    && m.descriptor.as_str() == descriptor
+                    && !m.flags.contains(Flags::SYNTHETIC)
+                    && !m.flags.contains(Flags::ABSTRACT)
+            })
+        };
+        if !declares(&info.methods, "equals", "(Ljava/lang/Object;)Z") {
+            return;
+        }
+        let mut current = Some(self.cx.class);
+        let mut hash = false;
+        for _ in 0..256 {
+            let Some(c) = current else {
+                break;
+            };
+            if model.class_name(c).as_str() == "java/lang/Object" {
+                break;
+            }
+            let Ok(ci) = model.complete(c) else {
+                break;
+            };
+            if declares(&ci.methods, "hashCode", "()I") {
+                hash = true;
+                break;
+            }
+            current = ci.superclass_id();
+        }
+        if !hash {
+            let shown = if anonymous {
+                format!(
+                    "<anonymous {}>",
+                    model.class_name(self.cx.class).as_str().replace('/', ".")
+                )
+            } else {
+                self.types().simple_name(self.cx.class)
+            };
+            self.warn(
+                "overrides",
+                lm::OVERRIDE_EQUALS_BUT_NOT_HASHCODE,
+                at,
+                &[shown],
+            );
+        }
+    }
+}
+
+pub(crate) fn type_name_pos(node: &SyntaxNode) -> merapi_span::TextSize {
+    if node.kind() != SyntaxKind::CLASS_TYPE {
+        return start(node);
+    }
+    let tokens: Vec<_> = node
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| !t.kind().is_trivia())
+        .collect();
+    match tokens.iter().rposition(|t| t.kind() == SyntaxKind::IDENT) {
+        Some(i) if i > 0 && tokens[i - 1].kind() == SyntaxKind::DOT => {
+            tokens[i - 1].text_range().start()
+        }
+        _ => start(node),
+    }
+}
+
 pub(crate) fn name_pos(decl: &SyntaxNode) -> merapi_span::TextSize {
     decl.children_with_tokens()
         .filter_map(|e| e.into_token())
         .find(|t| t.kind() == SyntaxKind::IDENT)
         .map(|t| t.text_range().start())
         .unwrap_or_else(|| start(decl))
+}
+
+pub(crate) fn qualified_name(model: &merapi_model::Model, class: ClassId) -> String {
+    let flat = model.class_name(class).as_str().replace('/', ".");
+    if let Ok(merapi_model::Nesting::Member { outer }) = model.complete(class).map(|i| i.nesting) {
+        let outer_flat = model.class_name(outer).as_str().replace('/', ".");
+        if let Some(simple) = flat.strip_prefix(&format!("{outer_flat}$")) {
+            return format!("{}.{simple}", qualified_name(model, outer));
+        }
+    }
+    flat
 }
 
 impl Attr<'_, '_> {

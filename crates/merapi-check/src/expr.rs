@@ -645,6 +645,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             (cand, phase, args)
         };
         self.check_raw_call(&cand, node);
+        if let Site::Value(v) = &site
+            && let ExprKind::Local(id) = v.kind
+            && self.info[id.index()].kind == VarKind::Resource
+            && name == "close"
+            && cand.params.is_empty()
+        {
+            self.warn(
+                "try",
+                crate::lint_messages::TRY_EXPLICIT_CLOSE_CALL,
+                at,
+                &[],
+            );
+        }
         if cand.is_static() && matches!(site, Site::Value(_) | Site::Super) {
             self.lint_static_select("method", cand.owner, at);
         }

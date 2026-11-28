@@ -36,6 +36,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             major_version: 69,
             preview: false,
             source: 27,
+            compact_diags: true,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -75,6 +76,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             major_version: 69,
             preview: false,
             source: 27,
+            compact_diags: true,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -242,13 +244,10 @@ fn not_applicable_and_ambiguous() {
     };
     assert_eq!(
         codes(&diags),
-        [
-            messages::REF_AMBIGUOUS.code,
-            messages::CANT_APPLY_METHOD.code
-        ]
+        [messages::REF_AMBIGUOUS.code, messages::COMPRESSED_PROB.code]
     );
     assert!(
-        diags[1].args[6].starts_with("argument mismatch; String cannot be converted to int"),
+        diags[1].args[0] == "String cannot be converted to int",
         "{:?}",
         diags[1].args
     );

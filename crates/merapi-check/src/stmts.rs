@@ -158,6 +158,10 @@ impl Attr<'_, '_> {
                         (var, v, false, pos, ty, false)
                     }
                 };
+                if declared {
+                    let at = node_span(self.cx.file, pos, &rnode);
+                    self.lint_resource_close(&ty, at);
+                }
                 let (close_kind, close, close_thrown) = match self.close_method(&ty) {
                     Some(c) => c,
                     None => (

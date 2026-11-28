@@ -147,6 +147,20 @@ pub const TRY_RESOURCE_THROWS_INTERRUPTED_EXC: MessageKey = MessageKey {
     ecj: "auto-closeable resource {0} has a member method close() that could throw InterruptedException",
 };
 
+pub const TRY_RESOURCE_CAN_THROW_INTERRUPTED_EXC: MessageKey = MessageKey {
+    code: "W4031",
+    merapi: "`close()` method can throw `InterruptedException` in auto-closeable class `{0}`",
+    javac: "close() method can throw InterruptedException in auto-closeable class {0}",
+    ecj: "close() method can throw InterruptedException in auto-closeable class {0}",
+};
+
+pub const MISSING_EXPLICIT_CTOR: MessageKey = MessageKey {
+    code: "W4032",
+    merapi: "class `{0}` in exported package `{1}` declares no explicit constructors, thereby exposing a default constructor to clients of module `{2}`",
+    javac: "class {0} in exported package {1} declares no explicit constructors, thereby exposing a default constructor to clients of module {2}",
+    ecj: "class {0} in exported package {1} declares no explicit constructors, thereby exposing a default constructor to clients of module {2}",
+};
+
 pub const POSSIBLE_LOSS_OF_PRECISION: MessageKey = MessageKey {
     code: "W4022",
     merapi: "implicit cast from `{0}` to `{1}` in compound assignment is possibly lossy",
@@ -159,6 +173,48 @@ pub const BIT_SHIFT_OUT_OF_RANGE: MessageKey = MessageKey {
     merapi: "shifting `{0}` by {1} bits is equivalent to shifting by {2} bit(s)",
     javac: "shifting {0} by {1} bits is equivalent to shifting by {2} bit(s)",
     ecj: "shifting {0} by {1} bits is equivalent to shifting by {2} bit(s)",
+};
+
+pub const EXTERNALIZABLE_MISSING_PUBLIC_NO_ARG_CTOR: MessageKey = MessageKey {
+    code: "W4025",
+    merapi: "an `Externalizable` class needs a public no-arg constructor",
+    javac: "an Externalizable class needs a public no-arg constructor",
+    ecj: "an Externalizable class needs a public no-arg constructor",
+};
+
+pub const SERIALIZABLE_MISSING_ACCESS_NO_ARG_CTOR: MessageKey = MessageKey {
+    code: "W4026",
+    merapi: "cannot access a no-arg constructor in the first non-serializable superclass `{0}`",
+    javac: "cannot access a no-arg constructor in first non-serializable superclass {0}",
+    ecj: "cannot access a no-arg constructor in first non-serializable superclass {0}",
+};
+
+pub const NON_SERIALIZABLE_INSTANCE_FIELD: MessageKey = MessageKey {
+    code: "W4027",
+    merapi: "non-transient instance field of a serializable class declared with a non-serializable type",
+    javac: "non-transient instance field of a serializable class declared with a non-serializable type",
+    ecj: "non-transient instance field of a serializable class declared with a non-serializable type",
+};
+
+pub const NON_SERIALIZABLE_INSTANCE_FIELD_ARRAY: MessageKey = MessageKey {
+    code: "W4028",
+    merapi: "non-transient instance field of a serializable class declared with an array having a non-serializable base component type `{0}`",
+    javac: "non-transient instance field of a serializable class declared with an array having a non-serializable base component type {0}",
+    ecj: "non-transient instance field of a serializable class declared with an array having a non-serializable base component type {0}",
+};
+
+pub const IMPROPER_SPF: MessageKey = MessageKey {
+    code: "W4029",
+    merapi: "`serialPersistentFields` must be declared `private static final` to be effective",
+    javac: "serialPersistentFields must be declared private static final to be effective",
+    ecj: "serialPersistentFields must be declared private static final to be effective",
+};
+
+pub const OSF_ARRAY_SPF: MessageKey = MessageKey {
+    code: "W4030",
+    merapi: "`serialPersistentFields` must be of type `java.io.ObjectStreamField[]` to be effective",
+    javac: "serialPersistentFields must be of type java.io.ObjectStreamField[] to be effective",
+    ecj: "serialPersistentFields must be of type java.io.ObjectStreamField[] to be effective",
 };
 
 pub const SUN_PROPRIETARY: MessageKey = MessageKey {

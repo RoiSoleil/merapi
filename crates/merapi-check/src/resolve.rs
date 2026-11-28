@@ -938,6 +938,32 @@ impl Attr<'_, '_> {
         "argument mismatch".to_string()
     }
 
+    fn arity_mismatch(&self, c: &Cand, args: &[Expr]) -> bool {
+        c.bad_type_args.is_none()
+            && !(c.varargs && args.len() + 1 >= c.params.len())
+            && args.len() != c.params.len()
+    }
+
+    fn compress_mismatch(&mut self, c: &Cand, args: &[Expr]) -> bool {
+        if c.bad_type_args.is_some()
+            || (c.varargs && args.len() + 1 >= c.params.len())
+            || args.len() != c.params.len()
+        {
+            return false;
+        }
+        let Some((a, p)) = args
+            .iter()
+            .zip(&c.params)
+            .find(|(a, p)| !self.compatible(a, p, true))
+        else {
+            return false;
+        };
+        let text = self.conversion_text(a, p);
+        let at = Span::new(self.cx.file, merapi_span::TextRange::empty(a.pos));
+        self.error(messages::COMPRESSED_PROB, at, &[text.clone(), text]);
+        true
+    }
+
     pub fn arg_list(&self, args: &[Expr]) -> String {
         let types: Vec<Type> = args.iter().map(|a| a.ty.clone()).collect();
         self.types().display_list(&types)
@@ -963,6 +989,24 @@ impl Attr<'_, '_> {
         } else {
             self.arg_list(args)
         };
+        let compact = self.cx.sources.options.compact_diags;
+        let filtered: Vec<Cand> = if compact {
+            cands
+                .iter()
+                .filter(|c| !self.arity_mismatch(c, args))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let cands = if filtered.is_empty() {
+            cands
+        } else {
+            &filtered[..]
+        };
+        if cands.len() == 1 && compact && self.compress_mismatch(&cands[0], args) {
+            return;
+        }
         if cands.len() == 1 {
             let c = &cands[0];
             let required = if c.params.is_empty() {

@@ -83,7 +83,33 @@ impl FlowFacts {
     }
 }
 
+fn expr_refers(e: &Expr, var: LocalId) -> bool {
+    match &e.kind {
+        ExprKind::Local(id) => *id == var,
+        ExprKind::Lambda(l) => l.body.stmts.iter().any(|s| stmt_refers(s, var)),
+        _ => {
+            let mut found = false;
+            e.for_each_child(&mut |c| found = found || expr_refers(c, var));
+            found
+        }
+    }
+}
+
+fn stmt_refers(s: &Stmt, var: LocalId) -> bool {
+    let mut found = false;
+    for part in s.parts() {
+        found = found
+            || match part {
+                crate::walk::Part::Expr(e) => expr_refers(e, var),
+                crate::walk::Part::Stmt(st) => stmt_refers(st, var),
+            };
+    }
+    found
+}
+
 struct Alive {
+    names: Vec<merapi_span::Symbol>,
+    unnamed: Vec<LocalId>,
     file: FileId,
     diagnostics: Vec<Diagnostic>,
     alive: Liveness,
@@ -360,6 +386,19 @@ impl Alive {
                 self.alive = Liveness::Dead;
             }
             StmtKind::Try(t) => {
+                for r in t.resources.iter().filter(|r| r.declared) {
+                    if let Some(name) = self.names.get(r.var.index()).copied()
+                        && !self.unnamed.contains(&r.var)
+                        && !t.body.stmts.iter().any(|s| stmt_refers(s, r.var))
+                    {
+                        self.diagnostics.push(
+                            Diagnostic::warning(lm::TRY_RESOURCE_NOT_REFERENCED)
+                                .arg(name.to_string())
+                                .lint("try")
+                                .at(Span::new(self.file, TextRange::empty(r.pos))),
+                        );
+                    }
+                }
                 let saved = std::mem::take(&mut self.pending);
                 self.scan_block(&t.body, s.pos);
                 let mut alive_end = self.alive;
@@ -408,6 +447,8 @@ impl Alive {
 
 pub(crate) fn stmt_can_complete(file: FileId, s: &Stmt) -> bool {
     let mut flow = Alive {
+        names: Vec::new(),
+        unnamed: Vec::new(),
         file,
         diagnostics: Vec::new(),
         alive: Liveness::Alive,
@@ -420,6 +461,8 @@ pub(crate) fn stmt_can_complete(file: FileId, s: &Stmt) -> bool {
 
 pub(crate) fn breaks_to(file: FileId, s: &Stmt, target: TargetId) -> bool {
     let mut flow = Alive {
+        names: Vec::new(),
+        unnamed: Vec::new(),
         file,
         diagnostics: Vec::new(),
         alive: Liveness::Alive,
@@ -432,6 +475,8 @@ pub(crate) fn breaks_to(file: FileId, s: &Stmt, target: TargetId) -> bool {
 
 pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
     let mut flow = Alive {
+        names: Vec::new(),
+        unnamed: Vec::new(),
         file,
         diagnostics: Vec::new(),
         alive: Liveness::Alive,
@@ -444,6 +489,8 @@ pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
 
 pub(crate) fn block_facts(file: FileId, block: &Block) -> FlowFacts {
     let mut flow = Alive {
+        names: Vec::new(),
+        unnamed: Vec::new(),
         file,
         diagnostics: Vec::new(),
         alive: Liveness::Alive,
@@ -456,6 +503,8 @@ pub(crate) fn block_facts(file: FileId, block: &Block) -> FlowFacts {
 
 pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts) {
     let mut flow = Alive {
+        names: Vec::new(),
+        unnamed: Vec::new(),
         file: unit.file,
         diagnostics: Vec::new(),
         alive: Liveness::Alive,
@@ -501,6 +550,11 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
             continue;
         };
         flow.alive = Liveness::Alive;
+        flow.names = m.locals.iter().map(|l| l.name).collect();
+        flow.unnamed = (0..m.locals.len())
+            .filter(|&i| m.locals[i].name.as_str() == "_")
+            .map(|i| LocalId(i as u32))
+            .collect();
         let mandated = crate::records::compact_assignment_count(unit, m).min(body.stmts.len());
         let (user, assigns) = body.stmts.split_at(body.stmts.len() - mandated);
         flow.stats(user);

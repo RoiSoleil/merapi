@@ -80,41 +80,39 @@ struct DebugInfo {
 }
 
 fn debug_info(options: &Options) -> DebugInfo {
-    let mut info = DebugInfo {
-        lines: true,
+    let mut plain = false;
+    let mut custom = false;
+    let mut keys = DebugInfo {
+        lines: false,
         vars: false,
-        source: true,
+        source: false,
     };
     for flag in &options.flags {
         if flag == "-g" {
-            info = DebugInfo {
-                lines: true,
-                vars: true,
-                source: true,
-            };
+            plain = true;
         } else if flag == "-g:none" {
-            info = DebugInfo {
-                lines: false,
-                vars: false,
-                source: false,
-            };
+            custom = true;
         } else if let Some(list) = flag.strip_prefix("-g:") {
-            info = DebugInfo {
-                lines: false,
-                vars: false,
-                source: false,
-            };
+            custom = true;
             for item in list.split(',') {
                 match item {
-                    "lines" => info.lines = true,
-                    "vars" => info.vars = true,
-                    "source" => info.source = true,
+                    "lines" => keys.lines = true,
+                    "vars" => keys.vars = true,
+                    "source" => keys.source = true,
                     _ => {}
                 }
             }
         }
     }
-    info
+    if custom {
+        keys
+    } else {
+        DebugInfo {
+            lines: true,
+            vars: plain,
+            source: true,
+        }
+    }
 }
 
 pub fn compile(
@@ -326,6 +324,7 @@ pub fn compile(
                 major_version,
                 preview,
                 source,
+                compact_diags: compact_diags(options),
             },
         );
         let sources_db = entered.sources.clone();
@@ -659,6 +658,18 @@ fn needs_package_info(
                 .is_ok_and(|i| i.annotation_meta.retention() != merapi_model::Retention::Source)
         }),
     }
+}
+
+fn compact_diags(options: &Options) -> bool {
+    let mut compact = None;
+    for flag in &options.flags {
+        match flag.as_str() {
+            "-Xdiags:compact" => compact = Some(true),
+            "-Xdiags:verbose" => compact = Some(false),
+            _ => {}
+        }
+    }
+    compact.unwrap_or_else(|| !options.flags.iter().any(|f| f == "-XDrawDiagnostics"))
 }
 
 fn header_dir(options: &Options) -> Option<PathBuf> {

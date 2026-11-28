@@ -302,7 +302,32 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             );
             ExitCode::Ok
         }
-        Action::Compile => compile(&options, charset, &early.sources, &mut emitter, early.out),
+        Action::Compile => {
+            let redirect = options
+                .flags
+                .windows(2)
+                .rev()
+                .find(|w| w[0] == "-Xstdout")
+                .and_then(|w| std::fs::File::create(&w[1]).ok());
+            match redirect {
+                Some(file) => {
+                    let mut file = std::io::BufWriter::new(file);
+                    let mut redirected = Output {
+                        stdout: &mut *early.out.stdout,
+                        stderr: &mut file,
+                        stderr_is_terminal: false,
+                    };
+                    compile(
+                        &options,
+                        charset,
+                        &early.sources,
+                        &mut emitter,
+                        &mut redirected,
+                    )
+                }
+                None => compile(&options, charset, &early.sources, &mut emitter, early.out),
+            }
+        }
     };
     (code, mode)
 }

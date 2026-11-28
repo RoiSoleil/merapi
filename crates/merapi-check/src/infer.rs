@@ -294,6 +294,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn compressed_functional(&mut self, e: &MethodCheckError) -> bool {
+        if !self.cx.sources.options.compact_diags {
+            return false;
+        }
         let MethodCheckError::ArgMismatch {
             infer_vars: None,
             detail,
@@ -410,6 +413,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Err(e) => {
                         if self.compressed_functional(&e) {
+                            return Outcome::Failed;
+                        }
+                        if !self.cx.sources.options.compact_diags
+                            && matches!(e, MethodCheckError::ArgMismatch { .. })
+                        {
+                            self.report_inferred_inapplicable(
+                                &[(cand, e)],
+                                cargs,
+                                name,
+                                site_class,
+                                call_at,
+                                diamond.is_some() || name == "<init>",
+                                diamond.is_some(),
+                            );
                             return Outcome::Failed;
                         }
                         let msg = format!(

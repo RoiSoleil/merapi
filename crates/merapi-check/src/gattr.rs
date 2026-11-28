@@ -338,11 +338,17 @@ impl Attr<'_, '_> {
     }
 
     pub fn check_raw_type(&mut self, ty: &Type, node: &SyntaxNode) {
+        fn is_raw(types: &crate::types::Types<'_>, c: &merapi_model::ClassType) -> bool {
+            c.args.is_empty()
+                && types.is_generic(c.class)
+                && (!types.type_params(c.class).is_empty()
+                    || matches!(&c.outer, Some(Type::Class(o)) if is_raw(types, o)))
+        }
         let raw = match ty {
-            Type::Class(c) if c.args.is_empty() && self.types().is_generic(c.class) => c.class,
+            Type::Class(c) if is_raw(self.types(), c) => c.class,
             _ => return,
         };
-        let at = self.span_at(start(node), node);
+        let at = self.span_at(crate::lints::type_name_pos(node), node);
         let generic = format!(
             "{}{}",
             self.generic_display(raw),

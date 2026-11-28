@@ -1605,6 +1605,12 @@ pub fn attribute_with<'a>(
         &cx,
         &sources.members(index),
     ));
+    diagnostics.extend(crate::lints::autocloseable_class(
+        &cx,
+        &sources.members(index),
+        sources.class_pos(index),
+        &sources.class_node(index)?,
+    ));
     let mut member_units = Vec::new();
     let mut fields = Vec::new();
     let mut initializers = Vec::new();
@@ -1847,6 +1853,12 @@ pub fn attribute_with<'a>(
             _ => {}
         }
     }
+    diagnostics.extend(crate::lints::class_lints(
+        &cx,
+        &members,
+        decl_pos,
+        &class_node,
+    ));
     {
         let mut attr = Attr::new(&cx, false);
         let mods = decl.as_ref().and_then(crate::enter::decl_modifiers);
@@ -1857,6 +1869,7 @@ pub fn attribute_with<'a>(
             mods.as_ref(),
             at,
         );
+        attr.lint_equals_hashcode(at);
         diagnostics.extend(attr.diags);
     }
     for (i, source) in header.methods.iter().enumerate() {

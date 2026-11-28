@@ -34,6 +34,7 @@ pub struct CheckOptions {
     pub major_version: u16,
     pub preview: bool,
     pub source: u32,
+    pub compact_diags: bool,
 }
 
 pub struct FileData {
@@ -354,8 +355,8 @@ fn first_flag(flags: u32) -> &'static str {
         .unwrap_or("")
 }
 
-pub fn strictfp_warning(flags: Flags, at: Span, major_version: u16) -> Option<Diagnostic> {
-    (flags.contains(Flags::STRICT) && major_version >= 61).then(|| {
+pub fn strictfp_warning(flags: Flags, at: Span) -> Option<Diagnostic> {
+    flags.contains(Flags::STRICT).then(|| {
         Diagnostic::warning(messages::STRICTFP)
             .lint("strictfp")
             .at(at)
@@ -916,11 +917,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 decl,
                 ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
             ) {
-                discover.diagnostics.extend(strictfp_warning(
-                    flags,
-                    decl_span,
-                    options.major_version,
-                ));
+                discover
+                    .diagnostics
+                    .extend(strictfp_warning(flags, decl_span));
                 discover
                     .diagnostics
                     .extend(check_flags(ModTarget::TopClass, checked, decl_span));
@@ -2238,7 +2237,6 @@ impl Sources {
                         diagnostics.extend(strictfp_warning(
                             raw_mflags,
                             token_span(file.file, &name_tok),
-                            self.options.major_version,
                         ));
                         if let Some(d) = check_flags(
                             ModTarget::Method {

@@ -241,13 +241,17 @@ errors/unreachable
 errors/var-decl-not-allowed
 errors/void-value
 errors/xplugin-not-found
+errors/xdiags-compact
+errors/xdiags-verbose
 lints/deprecated-types
 lints/maxwarns
 lints/notes-plural
 lints/nowarn
+lints/serial-overrides
 lints/sun-proprietary
 lints/sun-proprietary-release
 lints/suppress
+lints/try
 lints/werror-custom
 lints/werror-plain
 lints/xlint-basic
