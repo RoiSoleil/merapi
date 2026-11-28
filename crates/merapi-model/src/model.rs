@@ -136,6 +136,9 @@ pub struct Model {
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     object: OnceLock<ClassId>,
+    source_dirs: Vec<PathBuf>,
+    prefer_source: bool,
+    requested_sources: parking_lot::Mutex<Vec<PathBuf>>,
 }
 
 thread_local! {
@@ -178,7 +181,67 @@ impl Model {
             class_ids: RwLock::new(FxHashMap::default()),
             class_refs: RwLock::new(FxHashMap::default()),
             object: OnceLock::new(),
+            source_dirs: Vec::new(),
+            prefer_source: false,
+            requested_sources: parking_lot::Mutex::new(Vec::new()),
         })
+    }
+
+    pub fn set_source_path(&mut self, source_path: Option<Vec<PathBuf>>, prefer_source: bool) {
+        self.source_dirs = match source_path {
+            Some(dirs) => dirs.into_iter().filter(|d| d.is_dir()).collect(),
+            None => self
+                .class_path
+                .iter()
+                .filter_map(|e| match e {
+                    Entry::Directory(d) => Some(d.clone()),
+                    Entry::Jar(_) => None,
+                })
+                .collect(),
+        };
+        self.prefer_source = prefer_source;
+    }
+
+    pub fn requested_sources(&self) -> Vec<PathBuf> {
+        self.requested_sources.lock().clone()
+    }
+
+    fn find_source(&self, internal: &str) -> Option<PathBuf> {
+        if self.source_dirs.is_empty() || internal.is_empty() {
+            return None;
+        }
+        let relative = format!("{internal}.java");
+        self.source_dirs
+            .iter()
+            .map(|d| d.join(&relative))
+            .find(|p| p.is_file())
+    }
+
+    fn source_wins(&self, source: &std::path::Path, class: Option<&Entry>, name: &str) -> bool {
+        let Some(entry) = class else {
+            return true;
+        };
+        if self.prefer_source {
+            return true;
+        }
+        let Entry::Directory(root) = entry else {
+            return false;
+        };
+        let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        match (
+            modified(source),
+            modified(&root.join(format!("{name}.class"))),
+        ) {
+            (Some(s), Some(c)) => s > c,
+            _ => false,
+        }
+    }
+
+    fn request_source(&self, path: PathBuf) {
+        let mut requested = self.requested_sources.lock();
+        if !requested.contains(&path) {
+            requested.push(path);
+        }
     }
 
     pub fn bad_class_path(&self) -> &[(PathBuf, Error)] {
@@ -428,6 +491,9 @@ impl Model {
                 for cp in &self.class_path {
                     out.extend(cp.classes(name));
                 }
+                for dir in &self.source_dirs {
+                    out.extend(crate::classpath::source_classes(dir, name));
+                }
             }
             let mut seen = FxHashSet::default();
             out.into_iter()
@@ -585,10 +651,15 @@ impl Model {
             }
         }
         if module.kind == ModuleKind::Unnamed {
-            for (i, cp) in self.class_path.iter().enumerate() {
-                if cp.contains(name) {
-                    return ClassSource::ClassPath(i as u32);
-                }
+            let found = self.class_path.iter().position(|cp| cp.contains(name));
+            if let Some(source) = self.find_source(name)
+                && self.source_wins(&source, found.map(|i| &self.class_path[i]), name)
+            {
+                self.request_source(source);
+                return ClassSource::Missing;
+            }
+            if let Some(i) = found {
+                return ClassSource::ClassPath(i as u32);
             }
         }
         ClassSource::Missing

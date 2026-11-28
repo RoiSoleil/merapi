@@ -98,6 +98,20 @@ pub const CANT_WRITE: MessageKey = MessageKey {
     ecj: "Problem writing {0}: {1}",
 };
 
+pub const BAD_VALUE_FOR_OPTION: MessageKey = MessageKey {
+    code: "M0015",
+    merapi: "bad value `{1}` for option `{0}`",
+    javac: "bad value for {0} option: '{1}'",
+    ecj: "Invalid value for {0} argument: {1}",
+};
+
+pub const NO_VALUE_FOR_OPTION: MessageKey = MessageKey {
+    code: "M0016",
+    merapi: "option `{0}` requires a value",
+    javac: "no value for {0} option",
+    ecj: "Missing argument to {0}",
+};
+
 pub const CODEGEN_FAILED: MessageKey = MessageKey {
     code: "M0014",
     merapi: "cannot generate `{0}`: {1}",

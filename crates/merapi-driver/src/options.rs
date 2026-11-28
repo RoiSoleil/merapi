@@ -17,6 +17,79 @@ pub enum Action {
     Help,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CompileState {
+    Init,
+    Parse,
+    Enter,
+    Process,
+    Attr,
+    Flow,
+    TransTypes,
+    TransPatterns,
+    Lower,
+    Unlambda,
+    Generate,
+}
+
+impl CompileState {
+    fn parse(name: &str) -> Option<CompileState> {
+        Some(match name {
+            "INIT" => CompileState::Init,
+            "PARSE" => CompileState::Parse,
+            "ENTER" => CompileState::Enter,
+            "PROCESS" => CompileState::Process,
+            "ATTR" => CompileState::Attr,
+            "FLOW" => CompileState::Flow,
+            "TRANSTYPES" => CompileState::TransTypes,
+            "TRANSPATTERNS" => CompileState::TransPatterns,
+            "LOWER" => CompileState::Lower,
+            "UNLAMBDA" => CompileState::Unlambda,
+            "GENERATE" => CompileState::Generate,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShouldStop {
+    pub if_error: CompileState,
+    pub if_no_error: CompileState,
+}
+
+impl Default for ShouldStop {
+    fn default() -> ShouldStop {
+        ShouldStop {
+            if_error: CompileState::Init,
+            if_no_error: CompileState::Generate,
+        }
+    }
+}
+
+impl ShouldStop {
+    pub fn should_stop(&self, state: CompileState, errors: bool) -> bool {
+        let policy = if errors {
+            self.if_error
+        } else {
+            self.if_no_error
+        };
+        state > policy
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PkgInfo {
+    Always,
+    Legacy,
+    NonEmpty,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Implicit {
+    Class,
+    None,
+}
+
 #[derive(Clone, Debug)]
 pub struct Options {
     pub mode: Mode,
@@ -32,6 +105,11 @@ pub struct Options {
     pub flags: Vec<String>,
     pub sources: Vec<PathBuf>,
     pub class_names: Vec<String>,
+    pub source_path: Option<Vec<PathBuf>>,
+    pub module_version: Option<String>,
+    pub should_stop: ShouldStop,
+    pub pkginfo: PkgInfo,
+    pub implicit: Option<Implicit>,
 }
 
 const JAVAC_VALUE_OPTIONS: &[&str] = &[
@@ -73,6 +151,8 @@ const JAVAC_VALUE_OPTIONS: &[&str] = &[
     "-Xmaxerrs",
     "-Xmaxwarns",
     "-Xstdout",
+    "--module-version",
+    "--should-stop",
 ];
 
 const JAVAC_FLAGS: &[&str] = &[
@@ -93,6 +173,9 @@ const JAVAC_FLAGS: &[&str] = &[
     "-proc:none",
     "-proc:only",
     "-proc:full",
+    "-Xpkginfo:always",
+    "-Xpkginfo:legacy",
+    "-Xpkginfo:nonempty",
 ];
 
 const JAVAC_FLAG_PREFIXES: &[&str] = &[
@@ -202,6 +285,52 @@ fn invalid(key: MessageKey, arg: impl Into<String>) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(key).arg(arg))
 }
 
+fn valid_module_version(v: &str) -> bool {
+    if !v.starts_with(|c: char| c.is_ascii_digit()) {
+        return false;
+    }
+    let Some(sep) = v.find(['-', '+']) else {
+        return true;
+    };
+    let rest = &v[sep + 1..];
+    if rest.is_empty() {
+        return false;
+    }
+    if v.as_bytes()[sep] == b'-'
+        && let Some(plus) = rest.find('+')
+    {
+        return plus + 1 < rest.len();
+    }
+    true
+}
+
+fn should_stop_item(item: &str) -> Option<(&str, CompileState)> {
+    let (key, value) = item.trim().split_once('=')?;
+    Some((key, CompileState::parse(value)?))
+}
+
+#[derive(Default)]
+struct StopPolicy {
+    at: Option<CompileState>,
+    if_error: Option<CompileState>,
+    if_no_error: Option<CompileState>,
+}
+
+impl StopPolicy {
+    fn record(&mut self, item: &str) -> bool {
+        let Some((key, state)) = should_stop_item(item) else {
+            return false;
+        };
+        match key {
+            "at" => self.at = Some(state),
+            "ifError" => self.if_error = Some(state),
+            "ifNoError" => self.if_no_error = Some(state),
+            _ => {}
+        }
+        true
+    }
+}
+
 impl Options {
     pub fn processing_requested(&self) -> bool {
         self.flags.iter().any(|flag| {
@@ -228,7 +357,13 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         flags: Vec::new(),
         sources: Vec::new(),
         class_names: Vec::new(),
+        source_path: None,
+        module_version: None,
+        should_stop: ShouldStop::default(),
+        pkginfo: PkgInfo::Legacy,
+        implicit: None,
     };
+    let mut stop = StopPolicy::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if let Some(name) = arg.strip_prefix("--mode=") {
@@ -283,6 +418,29 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 "-source" | "--source" => options.source = Some(value),
                 "-target" | "--target" => options.target = Some(value),
                 "-encoding" => options.encoding = Some(value),
+                "-sourcepath" | "--source-path" => {
+                    options.source_path = Some(std::env::split_paths(&value).collect());
+                }
+                "--module-version" => {
+                    if value.is_empty() {
+                        return Err(invalid(messages::NO_VALUE_FOR_OPTION, arg));
+                    }
+                    if !valid_module_version(&value) {
+                        return Err(Box::new(
+                            Diagnostic::error(messages::BAD_VALUE_FOR_OPTION)
+                                .arg(arg)
+                                .arg(value),
+                        ));
+                    }
+                    options.module_version = Some(value);
+                }
+                "--should-stop" => {
+                    for item in value.split(';') {
+                        if !stop.record(item) {
+                            return Err(invalid(messages::INVALID_FLAG, format!("{arg}={value}")));
+                        }
+                    }
+                }
                 _ => {
                     options.flags.push(arg);
                     options.flags.push(value);
@@ -302,6 +460,21 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
             || JAVAC_FLAG_PREFIXES.iter().any(|p| arg.starts_with(p))
             || (options.mode == Mode::Ecj && ECJ_FLAG_PREFIXES.iter().any(|p| arg.starts_with(p)));
         if is_flag {
+            if let Some(kind) = arg.strip_prefix("-Xpkginfo:") {
+                options.pkginfo = match kind {
+                    "always" => PkgInfo::Always,
+                    "nonempty" => PkgInfo::NonEmpty,
+                    _ => PkgInfo::Legacy,
+                };
+            } else if let Some(kind) = arg.strip_prefix("-implicit:") {
+                options.implicit = Some(if kind == "none" {
+                    Implicit::None
+                } else {
+                    Implicit::Class
+                });
+            } else if let Some(item) = arg.strip_prefix("-XDshould-stop.") {
+                stop.record(item);
+            }
             options.flags.push(arg);
             continue;
         }
@@ -315,6 +488,12 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         } else {
             return Err(invalid(messages::INVALID_FLAG, arg));
         }
+    }
+    if let Some(state) = stop.at.or(stop.if_error) {
+        options.should_stop.if_error = state;
+    }
+    if let Some(state) = stop.if_no_error {
+        options.should_stop.if_no_error = state;
     }
     Ok(options)
 }
@@ -400,6 +579,70 @@ mod tests {
         let error = parse(Mode::Javac, args(&["-bogus"])).unwrap_err();
         assert_eq!(error.key, messages::INVALID_FLAG);
         assert_eq!(error.args, args(&["-bogus"]));
+    }
+
+    #[test]
+    fn should_stop_policies() {
+        let options = parse(Mode::Javac, args(&["--should-stop=ifError=FLOW", "A.java"])).unwrap();
+        assert_eq!(options.should_stop.if_error, CompileState::Flow);
+        assert_eq!(options.should_stop.if_no_error, CompileState::Generate);
+        let options = parse(
+            Mode::Javac,
+            args(&["--should-stop", "at=ATTR;ifNoError=FLOW", "A.java"]),
+        )
+        .unwrap();
+        assert_eq!(options.should_stop.if_error, CompileState::Attr);
+        assert_eq!(options.should_stop.if_no_error, CompileState::Flow);
+        let options = parse(
+            Mode::Javac,
+            args(&["-XDshould-stop.ifError=LOWER", "--should-stop=at=FLOW"]),
+        )
+        .unwrap();
+        assert_eq!(options.should_stop.if_error, CompileState::Flow);
+        assert!(
+            options
+                .should_stop
+                .should_stop(CompileState::TransTypes, true)
+        );
+        assert!(!options.should_stop.should_stop(CompileState::Flow, true));
+        for bad in ["--should-stop=ifError=FOO", "--should-stop:at=FLOW"] {
+            assert!(parse(Mode::Javac, args(&[bad])).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn module_version_and_pkginfo() {
+        let options = parse(
+            Mode::Javac,
+            args(&["--module-version", "1.0-beta+3", "-Xpkginfo:always"]),
+        )
+        .unwrap();
+        assert_eq!(options.module_version.as_deref(), Some("1.0-beta+3"));
+        assert_eq!(options.pkginfo, PkgInfo::Always);
+        for bad in ["x", "1-", "1+", "1-a+", ""] {
+            let error = parse(Mode::Javac, args(&["--module-version", bad])).unwrap_err();
+            let key = if bad.is_empty() {
+                messages::NO_VALUE_FOR_OPTION
+            } else {
+                messages::BAD_VALUE_FOR_OPTION
+            };
+            assert_eq!(error.key, key, "{bad}");
+        }
+        for bad in ["-Xpkginfo:foo", "-Xpkginfo", "-implicit:foo"] {
+            assert!(parse(Mode::Javac, args(&[bad])).is_err(), "{bad}");
+        }
+        let joined = std::env::join_paths(["a", "b"]).unwrap();
+        let joined = joined.to_str().unwrap();
+        let options = parse(
+            Mode::Javac,
+            args(&["-implicit:none", "-sourcepath", joined]),
+        )
+        .unwrap();
+        assert_eq!(options.implicit, Some(Implicit::None));
+        assert_eq!(
+            options.source_path,
+            Some(vec![PathBuf::from("a"), PathBuf::from("b")])
+        );
     }
 
     #[test]

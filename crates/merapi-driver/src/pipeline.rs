@@ -9,7 +9,7 @@ use merapi_span::{FileId, SourceMap};
 use merapi_syntax::ParseOptions;
 use rayon::prelude::*;
 
-use crate::options::Options;
+use crate::options::{CompileState, Options};
 use crate::{ExitCode, JAVA_FEATURE, Output};
 
 fn is_jdk(home: &Path) -> bool {
@@ -160,10 +160,21 @@ struct Reporter<'e, 'o, 'w> {
     deprecation: Aggregator,
     unchecked: Aggregator,
     compressed: bool,
+    buffer: Option<Vec<Diagnostic>>,
 }
 
 impl Reporter<'_, '_, '_> {
+    fn flush(&mut self) {
+        if let Some(buffered) = self.buffer.take() {
+            self.emit(&buffered);
+        }
+    }
+
     fn emit(&mut self, diagnostics: &[Diagnostic]) {
+        if let Some(buffer) = &mut self.buffer {
+            buffer.extend_from_slice(diagnostics);
+            return;
+        }
         for d in diagnostics {
             if d.severity == merapi_diag::Severity::Warning
                 && let Some(category) = d.lint
@@ -249,6 +260,7 @@ impl Reporter<'_, '_, '_> {
     }
 
     fn finish(&mut self) -> ExitCode {
+        self.flush();
         self.notes();
         if std::mem::take(&mut self.compressed) {
             let d = Diagnostic::new(
@@ -273,6 +285,7 @@ pub fn compile(
     sources: &SourceMap,
     emitter: &mut Emitter,
     out: &mut Output<'_>,
+    charset: crate::encoding::Charset,
 ) -> ExitCode {
     let mut reporter = Reporter {
         emitter,
@@ -284,6 +297,7 @@ pub fn compile(
         deprecation: Aggregator::default(),
         unchecked: Aggregator::default(),
         compressed: false,
+        buffer: None,
     };
     let java_home = find_java_home();
     if let (Some(value), Some(home)) = (options.release.as_deref(), java_home.as_deref())
@@ -300,180 +314,284 @@ pub fn compile(
         pool = pool.num_threads(jobs);
     }
     let _ = pool.build_global();
-    let parsed = {
-        let parsed: Vec<_> = files
-            .par_iter()
-            .map(|&file| {
-                let source = sources.get(file);
-                let parse =
-                    merapi_syntax::parse_with(source.text(), ParseOptions::for_path(source.path()));
-                let diagnostics = parse.diagnostics(file);
-                let (green, _, _) = parse.into_parts();
-                (
-                    ParsedFile {
-                        file,
-                        path: source.path().to_path_buf(),
-                        green,
-                    },
-                    diagnostics,
-                )
-            })
-            .collect::<Vec<_>>();
-        parsed
-    };
-    let mut syntax_errors = false;
-    let mut units = Vec::with_capacity(parsed.len());
-    for (unit, diagnostics) in parsed {
-        syntax_errors |= !diagnostics.is_empty();
-        reporter.emit(&diagnostics);
-        units.push(unit);
-    }
-    if syntax_errors {
-        return reporter.finish();
-    }
-    let Some(java_home) = java_home else {
-        reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
-        return reporter.finish();
-    };
-    let jdk = jdk_feature(&java_home)
-        .unwrap_or(JAVA_FEATURE)
-        .min(JAVA_FEATURE);
-    let release = options.release.as_deref().and_then(parse_release);
-    let platform = match release {
-        Some(r) if r != jdk => Platform::release(&java_home, r),
-        _ => Platform::current(&java_home),
-    };
-    let platform = match platform {
-        Ok(p) => p,
-        Err(_) => {
-            let shown = options.release.clone().unwrap_or_default();
-            reporter.emit(&[Diagnostic::error(messages::RELEASE_NOT_SUPPORTED)
-                .arg(shown)
-                .arg(java_home.display().to_string())]);
-            return reporter.finish();
-        }
-    };
-    let target = release
-        .or_else(|| options.target.as_deref().and_then(parse_release))
-        .unwrap_or(jdk);
-    let major_version = (44 + target) as u16;
-    let class_path = if options.class_path.is_empty() {
-        match std::env::var_os("CLASSPATH") {
-            Some(cp) => std::env::split_paths(&cp).collect(),
-            None => vec![PathBuf::from(".")],
-        }
-    } else {
-        options.class_path.clone()
-    };
-    let model = match Model::new(ModelOptions {
-        platform: Some(platform),
-        class_path,
-    }) {
-        Ok(m) => m,
-        Err(e) => {
-            reporter.emit(&[Diagnostic::error(messages::ERROR_READING_FILE)
-                .arg(java_home.display().to_string())
-                .arg(e.message)]);
-            return reporter.finish();
-        }
-    };
-    let entered = merapi_check::enter(&model, units, CheckOptions { major_version });
-    reporter.emit(&entered.diagnostics);
-    let sources_db = entered.sources.clone();
-    let header_diags = sources_db.complete_all(&model);
-    reporter.emit(&header_diags);
-    let count = sources_db.classes().len();
-    let mtypes = merapi_types::Types::new(&model);
-    let attributed: Vec<_> = (0..count)
-        .into_par_iter()
-        .map(|i| merapi_check::attribute(&model, Some(&mtypes), &sources_db, i))
+    let mut files: Vec<FileId> = files.to_vec();
+    let explicit = files.len();
+    let mut enter_phase: std::collections::HashSet<FileId> = std::collections::HashSet::new();
+    let mut last_all_enter = true;
+    let mut known: std::collections::HashSet<PathBuf> = files
+        .iter()
+        .map(|&f| canonical(sources.get(f).path()))
         .collect();
-    let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
-    let mut todo = Vec::new();
-    for a in attributed.into_iter().flatten() {
-        reporter.emit(&a.diagnostics);
-        if reporter.emitter.error_count() == 0 {
-            let flow = merapi_check::flow_nest(&a.units, &types);
-            reporter.emit(&flow);
+    loop {
+        reporter.buffer = Some(Vec::new());
+        let parsed = {
+            let parsed: Vec<_> = files
+                .par_iter()
+                .map(|&file| {
+                    let source = sources.get(file);
+                    let parse = merapi_syntax::parse_with(
+                        source.text(),
+                        ParseOptions::for_path(source.path()),
+                    );
+                    let diagnostics = parse.diagnostics(file);
+                    let (green, _, _) = parse.into_parts();
+                    (
+                        ParsedFile {
+                            file,
+                            path: source.path().to_path_buf(),
+                            green,
+                        },
+                        diagnostics,
+                    )
+                })
+                .collect::<Vec<_>>();
+            parsed
+        };
+        let mut syntax_errors = false;
+        let mut units = Vec::with_capacity(parsed.len());
+        for (unit, diagnostics) in parsed {
+            syntax_errors |= !diagnostics.is_empty();
+            reporter.emit(&diagnostics);
+            units.push(unit);
         }
-        if reporter.emitter.error_count() == 0 {
-            for mut unit in a.units {
-                merapi_check::translate_class(&types, &mut unit);
-                todo.push(unit);
+        if syntax_errors && options.should_stop.should_stop(CompileState::Enter, true) {
+            return reporter.finish();
+        }
+        let Some(java_home) = java_home.clone() else {
+            reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
+            return reporter.finish();
+        };
+        let jdk = jdk_feature(&java_home)
+            .unwrap_or(JAVA_FEATURE)
+            .min(JAVA_FEATURE);
+        let release = options.release.as_deref().and_then(parse_release);
+        let platform = match release {
+            Some(r) if r != jdk => Platform::release(&java_home, r),
+            _ => Platform::current(&java_home),
+        };
+        let platform = match platform {
+            Ok(p) => p,
+            Err(_) => {
+                let shown = options.release.clone().unwrap_or_default();
+                reporter.emit(&[Diagnostic::error(messages::RELEASE_NOT_SUPPORTED)
+                    .arg(shown)
+                    .arg(java_home.display().to_string())]);
+                return reporter.finish();
+            }
+        };
+        let target = release
+            .or_else(|| options.target.as_deref().and_then(parse_release))
+            .unwrap_or(jdk);
+        let major_version = (44 + target) as u16;
+        let class_path = if options.class_path.is_empty() {
+            match std::env::var_os("CLASSPATH") {
+                Some(cp) => std::env::split_paths(&cp).collect(),
+                None => vec![PathBuf::from(".")],
+            }
+        } else {
+            options.class_path.clone()
+        };
+        let mut model = match Model::new(ModelOptions {
+            platform: Some(platform),
+            class_path,
+        }) {
+            Ok(m) => m,
+            Err(e) => {
+                reporter.emit(&[Diagnostic::error(messages::ERROR_READING_FILE)
+                    .arg(java_home.display().to_string())
+                    .arg(e.message)]);
+                return reporter.finish();
+            }
+        };
+        model.set_source_path(
+            options.source_path.clone(),
+            options.flags.iter().any(|f| f == "-Xprefer:source"),
+        );
+        let model = model;
+        let entered = merapi_check::enter(&model, units, CheckOptions { major_version });
+        reporter.emit(&entered.diagnostics);
+        let sources_db = entered.sources.clone();
+        let header_diags = sources_db.complete_all(&model);
+        reporter.emit(&header_diags);
+        let header_requests = model.requested_sources().len();
+        let count = sources_db.classes().len();
+        let mtypes = merapi_types::Types::new(&model);
+        let implicit: std::collections::HashSet<FileId> =
+            files[explicit..].iter().copied().collect();
+        let implicit_none = options.implicit == Some(crate::options::Implicit::None);
+        let skipped = if implicit_none {
+            skipped_implicit(&model, &sources_db, &enter_phase)
+        } else {
+            vec![false; count]
+        };
+        let attributed: Vec<_> = (0..count)
+            .into_par_iter()
+            .map(|i| {
+                if skipped[i] {
+                    return None;
+                }
+                merapi_check::attribute(&model, Some(&mtypes), &sources_db, i)
+            })
+            .collect();
+        let mut added = false;
+        let mut all_enter = true;
+        for (i, path) in model.requested_sources().into_iter().enumerate() {
+            if !known.insert(canonical(&path)) {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let text = charset
+                .decode(&bytes)
+                .unwrap_or_else(|_| charset.decode_lossy(&bytes));
+            let file = sources.add(path, text);
+            files.push(file);
+            if i < header_requests && last_all_enter {
+                enter_phase.insert(file);
+            } else {
+                all_enter = false;
+            }
+            added = true;
+        }
+        if added {
+            last_all_enter = all_enter;
+            continue;
+        }
+        reporter.flush();
+        let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
+        let mut todo = Vec::new();
+        for a in attributed.into_iter().flatten() {
+            reporter.emit(&a.diagnostics);
+            let stop = |state, errors: usize| options.should_stop.should_stop(state, errors > 0);
+            if !stop(CompileState::Flow, reporter.emitter.error_count()) {
+                let flow = merapi_check::flow_nest(&a.units, &types);
+                reporter.emit(&flow);
+            }
+            if reporter.emitter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
+                for mut unit in a.units {
+                    if implicit_none && implicit.contains(&unit.file) {
+                        continue;
+                    }
+                    merapi_check::translate_class(&types, &mut unit);
+                    todo.push(unit);
+                }
+            }
+        }
+        if reporter.emitter.error_count() > 0 {
+            return reporter.finish();
+        }
+        let mut nests: Vec<Vec<merapi_check::ir::ClassUnit>> = Vec::new();
+        let mut nest_of: std::collections::HashMap<merapi_model::ClassId, usize> =
+            std::collections::HashMap::new();
+        for unit in todo {
+            let key = unit.nest.host.unwrap_or(unit.class);
+            let slot = *nest_of.entry(key).or_insert_with(|| {
+                nests.push(Vec::new());
+                nests.len() - 1
+            });
+            nests[slot].push(unit);
+        }
+        nests
+            .par_iter_mut()
+            .for_each(|units| merapi_check::lower_nest(&model, units, major_version));
+        for units in nests.iter_mut() {
+            for unit in units.iter_mut() {
+                merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version);
+            }
+        }
+        if major_version < 55 {
+            nests
+                .par_iter_mut()
+                .for_each(|units| merapi_check::private_access(&model, units));
+        }
+        let todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
+        let debug = debug_info(options);
+        let opts = CodegenOptions {
+            major_version,
+            lines: debug.lines,
+            vars: debug.vars,
+            source: debug.source,
+        };
+        let output_dir = options.output_dir.clone();
+        let results: Vec<_> = todo
+            .par_iter()
+            .map(|unit| {
+                let source = sources.get(unit.file);
+                let bytes = merapi_codegen::generate(&model, unit, &source, &opts);
+                let path = match &output_dir {
+                    Some(dir) => dir.join(format!("{}.class", unit.name)),
+                    None => source
+                        .path()
+                        .parent()
+                        .unwrap_or(Path::new("."))
+                        .join(format!(
+                            "{}.class",
+                            unit.name.as_str().rsplit('/').next().unwrap_or_default()
+                        )),
+                };
+                let written = bytes.map(|bytes| {
+                    if let Some(parent) = path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    std::fs::write(&path, bytes)
+                });
+                (unit.name, path, written)
+            })
+            .collect();
+        for (name, path, result) in results {
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
+                    .arg(path.display().to_string())
+                    .arg(e.to_string())]),
+                Err(e) => reporter.emit(&[Diagnostic::error(messages::CODEGEN_FAILED)
+                    .arg(name.as_str().replace('/', "."))
+                    .arg(e.to_string())]),
+            }
+        }
+        return reporter.finish();
+    }
+}
+
+fn skipped_implicit(
+    model: &Model,
+    sources: &merapi_check::Sources,
+    enter_phase: &std::collections::HashSet<FileId>,
+) -> Vec<bool> {
+    let classes = sources.classes();
+    let top = |mut i: usize| {
+        while let Some(o) = classes[i].outer {
+            i = o;
+        }
+        i
+    };
+    let mut skipped: Vec<bool> = classes
+        .iter()
+        .map(|c| enter_phase.contains(&sources.files[c.file].file))
+        .collect();
+    let mut work: Vec<usize> = (0..classes.len()).filter(|&i| !skipped[i]).collect();
+    while let Some(i) = work.pop() {
+        let Some(sup) = model
+            .complete(classes[i].id)
+            .ok()
+            .and_then(|info| info.superclass_id())
+        else {
+            continue;
+        };
+        let Some(j) = sources.class_index(sup) else {
+            continue;
+        };
+        for k in [j, top(j)] {
+            if skipped[k] {
+                skipped[k] = false;
+                work.push(k);
             }
         }
     }
-    if reporter.emitter.error_count() > 0 {
-        return reporter.finish();
-    }
-    let mut nests: Vec<Vec<merapi_check::ir::ClassUnit>> = Vec::new();
-    let mut nest_of: std::collections::HashMap<merapi_model::ClassId, usize> =
-        std::collections::HashMap::new();
-    for unit in todo {
-        let key = unit.nest.host.unwrap_or(unit.class);
-        let slot = *nest_of.entry(key).or_insert_with(|| {
-            nests.push(Vec::new());
-            nests.len() - 1
-        });
-        nests[slot].push(unit);
-    }
-    nests
-        .par_iter_mut()
-        .for_each(|units| merapi_check::lower_nest(&model, units, major_version));
-    for units in nests.iter_mut() {
-        for unit in units.iter_mut() {
-            merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version);
-        }
-    }
-    if major_version < 55 {
-        nests
-            .par_iter_mut()
-            .for_each(|units| merapi_check::private_access(&model, units));
-    }
-    let todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
-    let debug = debug_info(options);
-    let opts = CodegenOptions {
-        major_version,
-        lines: debug.lines,
-        vars: debug.vars,
-        source: debug.source,
-    };
-    let output_dir = options.output_dir.clone();
-    let results: Vec<_> = todo
-        .par_iter()
-        .map(|unit| {
-            let source = sources.get(unit.file);
-            let bytes = merapi_codegen::generate(&model, unit, &source, &opts);
-            let path = match &output_dir {
-                Some(dir) => dir.join(format!("{}.class", unit.name)),
-                None => source
-                    .path()
-                    .parent()
-                    .unwrap_or(Path::new("."))
-                    .join(format!(
-                        "{}.class",
-                        unit.name.as_str().rsplit('/').next().unwrap_or_default()
-                    )),
-            };
-            let written = bytes.map(|bytes| {
-                if let Some(parent) = path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                std::fs::write(&path, bytes)
-            });
-            (unit.name, path, written)
-        })
-        .collect();
-    for (name, path, result) in results {
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
-                .arg(path.display().to_string())
-                .arg(e.to_string())]),
-            Err(e) => reporter.emit(&[Diagnostic::error(messages::CODEGEN_FAILED)
-                .arg(name.as_str().replace('/', "."))
-                .arg(e.to_string())]),
-        }
-    }
-    reporter.finish()
+    skipped
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

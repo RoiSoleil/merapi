@@ -77,6 +77,9 @@ basic/release17
 basic/release8
 basic/sealed-classes
 basic/sieve
+basic/sourcepath-from-classpath
+basic/sourcepath-implicit
+basic/sourcepath-implicit-none
 basic/stack-trace
 basic/static-init
 basic/strictfp

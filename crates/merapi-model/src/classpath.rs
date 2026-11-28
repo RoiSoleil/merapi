@@ -163,6 +163,35 @@ impl Entry {
     }
 }
 
+pub(crate) fn source_classes(root: &Path, package: &str) -> Vec<String> {
+    let dir = if package.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(package)
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let base = name.strip_suffix(".java")?;
+            if !is_listed_class(base) {
+                return None;
+            }
+            Some(if package.is_empty() {
+                base.to_string()
+            } else {
+                format!("{package}/{base}")
+            })
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 fn class_path(root: &Path, internal: &str) -> PathBuf {
     root.join(format!("{internal}.class"))
 }

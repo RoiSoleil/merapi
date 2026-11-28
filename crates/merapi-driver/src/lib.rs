@@ -332,7 +332,7 @@ fn compile(
         let _ = write!(out.stderr, "{}", emitter.summary());
         return status;
     }
-    pipeline::compile(options, &files, sources, emitter, out)
+    pipeline::compile(options, &files, sources, emitter, out, charset)
 }
 
 pub fn main_with_std(program: &str, args: Vec<String>) -> i32 {
