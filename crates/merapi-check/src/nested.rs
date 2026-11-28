@@ -478,7 +478,9 @@ impl<'a> Attr<'a, '_> {
             self.diags.extend(a.diagnostics);
         }
         let refs = capture_refs(&a.units, self.frame);
-        cx.nested.borrow_mut().extend(a.units);
+        let mut nested = cx.nested.borrow_mut();
+        nested.retain(|u| !a.units.iter().any(|n| n.class == u.class));
+        nested.extend(a.units);
         refs
     }
 

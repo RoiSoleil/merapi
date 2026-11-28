@@ -2937,7 +2937,14 @@ impl Sources {
         let supers: Vec<ClassId> = match self.class_index(owner) {
             Some(i) => {
                 if immediate && let Some(c) = self.member_classes_named(i, name) {
-                    return Some(c);
+                    let private = visited.len() > 1
+                        && self
+                            .class_index(c)
+                            .and_then(|m| self.decl(m))
+                            .as_ref()
+                            .and_then(decl_modifiers)
+                            .is_some_and(|m| m.has(PRIVATE_KW));
+                    return (!private).then_some(c);
                 }
                 if SUPERS.with(|s| s.borrow().contains(&i)) {
                     return None;
@@ -3086,7 +3093,11 @@ impl TypeScope<'_> {
                         .iter()
                         .find(|(n, _)| *n == sym)
                         .map(|(_, v)| *v);
-                    let member = sources.member_classes_named(idx, sym);
+                    let member = if in_base {
+                        None
+                    } else {
+                        sources.member_classes_named(idx, sym)
+                    };
                     if let Some(v) = tyvar
                         && (in_base || member.is_none())
                     {
