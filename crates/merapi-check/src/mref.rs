@@ -1566,6 +1566,10 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             _ => Vec::new(),
         };
         if void {
+            let thrown = match &inst {
+                Some(Instantiation::Partial(p)) => p.thrown_types(cx.types),
+                _ => thrown,
+            };
             self.ex_constraints(cx, &thrown, &desc);
             return Ok(());
         }
