@@ -96,13 +96,138 @@ struct Key {
     member: MemberRef,
     method: bool,
     is_static: bool,
+    site: Option<(TextSize, u8)>,
+}
+
+impl Key {
+    fn at(self, pos: TextSize, index: u8) -> Key {
+        match self.site {
+            Some(_) => Key {
+                site: Some((pos, index)),
+                ..self
+            },
+            None => self,
+        }
+    }
+
+    fn same_member(&self, other: &Key) -> bool {
+        self.member == other.member
+            && self.method == other.method
+            && self.site.is_some() == other.site.is_some()
+    }
 }
 
 struct Scan<'a> {
     model: &'a Model,
     current: ClassId,
     nest: &'a [ClassId],
+    private: bool,
     found: Vec<(TextSize, Key, u32, Extra)>,
+}
+
+fn declared(model: &Model, m: &MemberRef, method: bool) -> Option<(ClassId, Flags)> {
+    if method {
+        let ids = model.methods_named(m.owner, m.name.as_str()).ok()?;
+        ids.into_iter().find_map(|id| {
+            let info = model.method(id)?;
+            (info.descriptor == m.descriptor).then_some((id.class, info.flags))
+        })
+    } else {
+        match model.find_field(m.owner, m.name.as_str()).ok()? {
+            merapi_model::FieldLookup::Found(f) => Some((f.class, model.field(f)?.flags)),
+            _ => None,
+        }
+    }
+}
+
+fn enclosing_class(model: &Model, c: ClassId) -> Option<ClassId> {
+    match model.complete(c).ok()?.nesting {
+        merapi_model::Nesting::Member { outer } => Some(outer),
+        merapi_model::Nesting::Local { enclosing }
+        | merapi_model::Nesting::Anonymous { enclosing } => Some(enclosing),
+        merapi_model::Nesting::TopLevel => None,
+    }
+}
+
+fn protected_key(
+    model: &Model,
+    current: ClassId,
+    m: &MemberRef,
+    method: bool,
+    receiver: Option<&Expr>,
+) -> Option<Key> {
+    if m.name.as_str() == "<init>" {
+        return None;
+    }
+    let (decl, flags) = declared(model, m, method)?;
+    if !flags.contains(Flags::PROTECTED)
+        || flags.contains(Flags::SYNTHETIC)
+        || model.class_package(decl) == model.class_package(current)
+    {
+        return None;
+    }
+    let sub = |a: ClassId, b: ClassId| model.is_subclass(a, b).unwrap_or(false);
+    let is_static = flags.contains(Flags::STATIC);
+    let qualifier = if is_static {
+        None
+    } else {
+        receiver.and_then(|r| r.ty.class_id())
+    };
+    if sub(current, decl) && !qualifier.is_some_and(|q| !sub(q, current)) {
+        return None;
+    }
+    let mut c = current;
+    match qualifier {
+        Some(q) => {
+            while !sub(q, c) {
+                c = enclosing_class(model, c)?;
+            }
+        }
+        None => {
+            while !sub(c, decl) {
+                c = enclosing_class(model, c)?;
+            }
+        }
+    }
+    Some(Key {
+        member: MemberRef { owner: c, ..*m },
+        method,
+        is_static,
+        site: Some((TextSize::from(0), 0)),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn access_key(
+    model: &Model,
+    current: ClassId,
+    nest: &[ClassId],
+    private: bool,
+    m: &MemberRef,
+    method: bool,
+    receiver: Option<&Expr>,
+    special: bool,
+) -> Option<Key> {
+    if m.owner != current && nest.contains(&m.owner) && m.name.as_str() != "<init>" {
+        let flags = member_flags(model, m, method);
+        if let Some(flags) = flags
+            && flags.contains(Flags::PRIVATE)
+        {
+            if !private || flags.contains(Flags::SYNTHETIC) {
+                return None;
+            }
+            return Some(Key {
+                member: *m,
+                method,
+                is_static: flags.contains(Flags::STATIC),
+                site: None,
+            });
+        }
+    }
+    if special {
+        return None;
+    }
+    protected_key(model, current, m, method, receiver)
 }
 
 fn member_flags(model: &Model, m: &MemberRef, method: bool) -> Option<Flags> {
@@ -121,23 +246,27 @@ fn member_flags(model: &Model, m: &MemberRef, method: bool) -> Option<Flags> {
 }
 
 impl Scan<'_> {
-    fn needs(&self, m: &MemberRef, method: bool) -> Option<Key> {
-        if m.owner == self.current || !self.nest.contains(&m.owner) || m.name.as_str() == "<init>" {
-            return None;
-        }
-        let flags = member_flags(self.model, m, method)?;
-        if !flags.contains(Flags::PRIVATE) || flags.contains(Flags::SYNTHETIC) {
-            return None;
-        }
-        Some(Key {
-            member: *m,
+    fn needs(
+        &self,
+        m: &MemberRef,
+        method: bool,
+        receiver: Option<&Expr>,
+        special: bool,
+    ) -> Option<Key> {
+        access_key(
+            self.model,
+            self.current,
+            self.nest,
+            self.private,
+            m,
             method,
-            is_static: flags.contains(Flags::STATIC),
-        })
+            receiver,
+            special,
+        )
     }
 
     fn ctor(&mut self, m: &MemberRef, pos: TextSize) {
-        if m.owner == self.current || !self.nest.contains(&m.owner) {
+        if !self.private || m.owner == self.current || !self.nest.contains(&m.owner) {
             return;
         }
         if member_flags(self.model, m, true).is_some_and(|f| f.contains(Flags::PRIVATE)) {
@@ -147,6 +276,7 @@ impl Scan<'_> {
                     member: *m,
                     method: true,
                     is_static: false,
+                    site: None,
                 },
                 CTOR,
                 Extra::None,
@@ -156,9 +286,10 @@ impl Scan<'_> {
 
     fn target_key(&self, t: &Expr) -> Option<Key> {
         match &t.kind {
-            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
-                self.needs(field, false)
-            }
+            ExprKind::Field {
+                field, receiver, ..
+            } => self.needs(field, false, Some(receiver), false),
+            ExprKind::StaticField { field, .. } => self.needs(field, false, None, false),
             _ => None,
         }
     }
@@ -168,21 +299,31 @@ impl Scan<'_> {
             ExprKind::Field {
                 receiver, field, ..
             } => {
-                if let Some(k) = self.needs(field, false) {
-                    self.found.push((e.pos, k, DEREF, Extra::None));
+                if let Some(k) = self.needs(field, false, Some(receiver), false) {
+                    self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
                 }
                 self.expr(receiver);
                 return;
             }
             ExprKind::StaticField { field, .. } => {
-                if let Some(k) = self.needs(field, false) {
-                    self.found.push((e.pos, k, DEREF, Extra::None));
+                if let Some(k) = self.needs(field, false, None, false) {
+                    self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
                 }
                 return;
             }
-            ExprKind::Invoke { method, .. } => {
-                if let Some(k) = self.needs(method, true) {
-                    self.found.push((e.pos, k, DEREF, Extra::None));
+            ExprKind::Invoke {
+                method,
+                receiver,
+                kind,
+                ..
+            } => {
+                if let Some(k) = self.needs(
+                    method,
+                    true,
+                    receiver.as_deref(),
+                    *kind == InvokeKind::Special,
+                ) {
+                    self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
                 }
                 if method.name.as_str() == "<init>" {
                     self.ctor(method, e.pos);
@@ -191,7 +332,8 @@ impl Scan<'_> {
             ExprKind::New { ctor, .. } => self.ctor(ctor, e.pos),
             ExprKind::Assign { target, value } => {
                 if let Some(k) = self.target_key(target) {
-                    self.found.push((target.pos, k, ASSIGN, Extra::None));
+                    self.found
+                        .push((e.pos, k.at(e.pos, 0), ASSIGN, Extra::None));
                     self.receiver_of(target);
                     self.expr(value);
                     return;
@@ -205,12 +347,13 @@ impl Scan<'_> {
             } => {
                 if let Some(k) = self.target_key(target) {
                     if boxed_prim(k.member.descriptor).is_some() && *operand != Operand::String {
-                        self.found.push((target.pos, k, DEREF, Extra::None));
-                        self.found.push((target.pos, k, ASSIGN, Extra::None));
+                        self.found
+                            .push((e.pos, k.at(e.pos, 0), ASSIGN, Extra::None));
+                        self.found.push((e.pos, k.at(e.pos, 1), DEREF, Extra::None));
                     } else {
                         self.found.push((
-                            target.pos,
-                            k,
+                            e.pos,
+                            k.at(e.pos, 0),
                             compound_code(*op, *operand, long_count(*op, value)),
                             Extra::Compound(*op, *operand, long_count(*op, value)),
                         ));
@@ -234,10 +377,19 @@ impl Scan<'_> {
                         (false, false) => POSTDEC,
                     };
                     if boxed_prim(k.member.descriptor).is_some() {
-                        self.found.push((target.pos, k, DEREF, Extra::None));
-                        self.found.push((target.pos, k, ASSIGN, Extra::None));
+                        if *prefix {
+                            self.found
+                                .push((e.pos, k.at(e.pos, 0), ASSIGN, Extra::None));
+                            self.found.push((e.pos, k.at(e.pos, 1), DEREF, Extra::None));
+                        } else {
+                            self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
+                            self.found
+                                .push((e.pos, k.at(e.pos, 1), ASSIGN, Extra::None));
+                            self.found.push((e.pos, k.at(e.pos, 2), DEREF, Extra::None));
+                        }
                     } else {
-                        self.found.push((target.pos, k, code, Extra::Inc(*operand)));
+                        self.found
+                            .push((e.pos, k.at(e.pos, 0), code, Extra::Inc(*operand)));
                     }
                     self.receiver_of(target);
                     return;
@@ -280,6 +432,8 @@ struct Accessor {
 
 struct Rewrite<'a> {
     model: &'a Model,
+    nest: &'a [ClassId],
+    private: bool,
     temp_base: std::cell::Cell<u32>,
     temps: std::cell::RefCell<Vec<LocalVar>>,
     current: ClassId,
@@ -407,11 +561,13 @@ impl Rewrite<'_> {
         for a in args.iter_mut() {
             self.expr(a);
         }
-        self.invoke(key, code, args, ty, pos)
+        self.invoke(key.at(pos, 0), code, args, ty, pos)
     }
 
     fn invoke(&self, key: Key, code: u32, args: Vec<Expr>, ty: Type, pos: TextSize) -> Expr {
-        let (name, descriptor) = self.names[&(key, code)];
+        let Some(&(name, descriptor)) = self.names.get(&(key, code)) else {
+            return Expr::error(pos);
+        };
         Expr::new(
             ExprKind::Invoke {
                 kind: InvokeKind::Static,
@@ -431,14 +587,27 @@ impl Rewrite<'_> {
         )
     }
 
-    fn key(&self, m: &MemberRef, method: bool) -> Option<Key> {
-        if m.owner == self.current {
-            return None;
-        }
+    fn key(
+        &self,
+        m: &MemberRef,
+        method: bool,
+        receiver: Option<&Expr>,
+        special: bool,
+    ) -> Option<Key> {
+        let k = access_key(
+            self.model,
+            self.current,
+            self.nest,
+            self.private,
+            m,
+            method,
+            receiver,
+            special,
+        )?;
         self.names
             .keys()
-            .find(|(k, _)| k.member == *m && k.method == method)
-            .map(|(k, _)| *k)
+            .any(|(n, _)| n.same_member(&k))
+            .then_some(k)
     }
 
     fn split(&self, target: Expr) -> (Option<Key>, Vec<Expr>, Type, Expr) {
@@ -448,7 +617,7 @@ impl Rewrite<'_> {
                 receiver,
                 field,
                 named,
-            } => match self.key(&field, false) {
+            } => match self.key(&field, false, Some(receiver.as_ref()), false) {
                 Some(k) => (Some(k), vec![*receiver], ty, Expr::error(target.pos)),
                 None => (
                     None,
@@ -466,7 +635,7 @@ impl Rewrite<'_> {
                     },
                 ),
             },
-            ExprKind::StaticField { field, named } => match self.key(&field, false) {
+            ExprKind::StaticField { field, named } => match self.key(&field, false, None, false) {
                 Some(k) => (Some(k), Vec::new(), ty, Expr::error(target.pos)),
                 None => (
                     None,
@@ -507,27 +676,29 @@ impl Rewrite<'_> {
                 receiver,
                 field,
                 named,
-            } if e.constant.is_none() => match self.key(&field, false) {
-                Some(k) => self.call(k, DEREF, vec![*receiver], ty, pos),
-                None => {
-                    let mut out = Expr {
-                        kind: ExprKind::Field {
-                            receiver,
-                            field,
-                            named,
-                        },
-                        ty,
-                        constant: None,
-                        pos,
-                    };
-                    if let ExprKind::Field { receiver, .. } = &mut out.kind {
-                        self.expr(receiver);
+            } if e.constant.is_none() => {
+                match self.key(&field, false, Some(receiver.as_ref()), false) {
+                    Some(k) => self.call(k, DEREF, vec![*receiver], ty, pos),
+                    None => {
+                        let mut out = Expr {
+                            kind: ExprKind::Field {
+                                receiver,
+                                field,
+                                named,
+                            },
+                            ty,
+                            constant: None,
+                            pos,
+                        };
+                        if let ExprKind::Field { receiver, .. } = &mut out.kind {
+                            self.expr(receiver);
+                        }
+                        out
                     }
-                    out
                 }
-            },
+            }
             ExprKind::StaticField { field, named } if e.constant.is_none() => {
-                match self.key(&field, false) {
+                match self.key(&field, false, None, false) {
                     Some(k) => self.call(k, DEREF, Vec::new(), ty, pos),
                     None => Expr {
                         kind: ExprKind::StaticField { field, named },
@@ -544,12 +715,28 @@ impl Rewrite<'_> {
                 args,
                 thrown,
                 param_types,
-            } if self.key(&method, true).is_some() => {
-                let k = self.key(&method, true).unwrap_or(Key {
-                    member: method,
-                    method: true,
-                    is_static: true,
-                });
+            } if self
+                .key(
+                    &method,
+                    true,
+                    receiver.as_deref(),
+                    kind == InvokeKind::Special,
+                )
+                .is_some() =>
+            {
+                let k = self
+                    .key(
+                        &method,
+                        true,
+                        receiver.as_deref(),
+                        kind == InvokeKind::Special,
+                    )
+                    .unwrap_or(Key {
+                        member: method,
+                        method: true,
+                        is_static: true,
+                        site: None,
+                    });
                 let mut all = Vec::new();
                 if let Some(r) = receiver {
                     all.push(*r);
@@ -600,11 +787,11 @@ impl Rewrite<'_> {
                         let (store, recv) = self.once(recv);
                         let mut v = *value;
                         self.expr(&mut v);
-                        let read = self.invoke(k, DEREF, recv.clone(), fty.clone(), pos);
+                        let read = self.invoke(k.at(pos, 1), DEREF, recv.clone(), fty.clone(), pos);
                         let combined = self.boxed_op(k, read, op, p, v, pos);
                         let mut args = recv;
                         args.push(combined);
-                        seq(store, self.invoke(k, ASSIGN, args, fty, pos))
+                        seq(store, self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos))
                     }
                     Some(k) => {
                         let mut args = recv;
@@ -670,16 +857,19 @@ impl Rewrite<'_> {
                         };
                         let p = crate::types::binary_promote(operand, PrimitiveType::Int);
                         let one = crate::attr::convert_prim(one, PrimitiveType::Int, p);
-                        let read = self.invoke(k, DEREF, recv.clone(), fty.clone(), pos);
+                        let (update_at, read_at) = if prefix { (0, 1) } else { (1, 2) };
+                        let read =
+                            self.invoke(k.at(pos, read_at), DEREF, recv.clone(), fty.clone(), pos);
                         let combined = self.boxed_op(k, read, op, p, one, pos);
                         let mut args = recv.clone();
                         args.push(combined);
-                        let update = self.invoke(k, ASSIGN, args, fty.clone(), pos);
+                        let update =
+                            self.invoke(k.at(pos, update_at), ASSIGN, args, fty.clone(), pos);
                         if prefix {
                             seq(store, update)
                         } else {
                             let old = self.temp(fty.clone(), pos);
-                            let read = self.invoke(k, DEREF, recv, fty.clone(), pos);
+                            let read = self.invoke(k.at(pos, 0), DEREF, recv, fty.clone(), pos);
                             let rest = seq(Some(update), old.clone());
                             seq(store, seq(Some(assign(old, read)), rest))
                         }
@@ -949,8 +1139,10 @@ fn relax_constructors(units: &mut [ClassUnit]) {
     }
 }
 
-pub fn private_access(model: &Model, units: &mut [ClassUnit]) {
-    relax_constructors(units);
+pub fn private_access(model: &Model, units: &mut [ClassUnit], private: bool) {
+    if private {
+        relax_constructors(units);
+    }
     let nest: Vec<ClassId> = units.iter().map(|u| u.class).collect();
     let mut found = Vec::new();
     for u in units.iter() {
@@ -958,6 +1150,7 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit]) {
             model,
             current: u.class,
             nest: &nest,
+            private,
             found: Vec::new(),
         };
         let cell = std::cell::RefCell::new(&mut scan);
@@ -1022,6 +1215,8 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit]) {
     for u in units.iter_mut() {
         let rw = Rewrite {
             model,
+            nest: &nest,
+            private,
             temp_base: std::cell::Cell::new(0),
             temps: std::cell::RefCell::new(Vec::new()),
             current: u.class,

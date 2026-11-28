@@ -69,6 +69,10 @@ basic/objects
 basic/overloads
 basic/packages
 basic/poly-conditional-arg
+basic/private-access-subclass
+basic/private-access-subclass-release8
+basic/protected-access-inner
+basic/protected-access-inner-release8
 basic/raw-explicit-type-arg
 basic/record-accessor-override
 basic/record-basic
@@ -166,6 +170,7 @@ errors/override-local-names
 errors/override-rules
 errors/package-missing
 errors/private-access
+errors/private-not-inherited
 errors/public-class-name
 errors/qualified-super
 errors/record-errors

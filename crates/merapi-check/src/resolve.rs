@@ -161,7 +161,7 @@ impl Attr<'_, '_> {
             return true;
         }
         if flags.contains(Flags::PRIVATE) {
-            return outermost_class(model, owner) == outermost_class(model, me);
+            return outermost_class(model, owner) == outermost_class(model, me) && owner == site;
         }
         let same_package = model.class_package(owner) == model.class_package(me);
         if same_package {
@@ -665,8 +665,8 @@ impl Attr<'_, '_> {
                 continue;
             }
             if id.class != site
-                && info.flags.contains(Flags::STATIC)
-                && self.types().is_interface(id.class)
+                && (info.flags.contains(Flags::PRIVATE)
+                    || info.flags.contains(Flags::STATIC) && self.types().is_interface(id.class))
             {
                 continue;
             }
