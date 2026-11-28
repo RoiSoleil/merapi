@@ -583,12 +583,9 @@ impl<'a> Attr<'a, '_> {
         }
         if let Some(super_thrown) = anon_super {
             let id = cx.sources.classes()[index].id;
-            let unit = a
-                .units
-                .iter()
-                .position(|u| u.class == id)
-                .expect("an attributed anonymous class has its own unit");
-            anon_init_thrown(&mut a.units, unit, &cx.types, super_thrown);
+            if let Some(unit) = a.units.iter().position(|u| u.class == id) {
+                anon_init_thrown(&mut a.units, unit, &cx.types, super_thrown);
+            }
         }
         let refs = capture_refs(&a.units, self.frame);
         let mut nested = cx.nested.borrow_mut();
