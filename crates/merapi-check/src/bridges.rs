@@ -370,7 +370,7 @@ pub fn bridges(
     sources: &crate::enter::Sources,
     class: ClassId,
     pos: TextSize,
-) -> Vec<MethodUnit> {
+) -> Vec<(MethodUnit, MemberRef)> {
     let b = Bridges {
         model,
         types,
@@ -451,7 +451,13 @@ pub fn bridges(
                 }
             };
             let param_count = params.len();
-            MethodUnit {
+            let target = MemberRef {
+                owner: impl_owner,
+                name: m.name,
+                descriptor: impl_desc,
+                owner_is_interface: types.is_interface(impl_owner),
+            };
+            let unit = MethodUnit {
                 name: m.name,
                 descriptor: m.descriptor,
                 flags: m.flags,
@@ -469,7 +475,8 @@ pub fn bridges(
                 frame: 0,
                 param_flags: vec![merapi_model::Flags::SYNTHETIC.0 as u16; param_count],
                 param_names: Vec::new(),
-            }
+            };
+            (unit, target)
         })
         .collect()
 }

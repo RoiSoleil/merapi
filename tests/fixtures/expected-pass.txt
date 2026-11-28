@@ -110,6 +110,7 @@ errors/access-protected
 errors/already-defined
 errors/ambiguous
 errors/annotation-decls
+errors/annotation-locals
 errors/annotation-targets
 errors/annotation-values
 errors/bad-operands

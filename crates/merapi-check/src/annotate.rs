@@ -92,6 +92,7 @@ impl Default for MemberAnnotations {
 
 #[derive(Clone, Debug, Default)]
 pub struct ClassAnnotations {
+    pub bridges: Vec<(Symbol, Symbol, crate::ir::MemberRef)>,
     pub package_annotated: bool,
     pub class: Vec<Compound>,
     pub class_types: Vec<TypeCompound>,
@@ -139,6 +140,7 @@ pub(crate) enum DeclKind {
     Method { void: bool },
     Constructor,
     Parameter,
+    Local { var: bool },
     Package,
     RecordComponent,
 }
@@ -182,6 +184,7 @@ fn decl_applicable(target: &str, kind: DeclKind) -> bool {
         "CONSTRUCTOR" => matches!(kind, DeclKind::Constructor),
         "ANNOTATION_TYPE" => matches!(kind, DeclKind::Type { annotation: true }),
         "PACKAGE" => matches!(kind, DeclKind::Package),
+        "LOCAL_VARIABLE" => matches!(kind, DeclKind::Local { .. }),
         _ => false,
     }
 }
@@ -195,6 +198,7 @@ fn type_use_applicable(kind: DeclKind) -> bool {
         | DeclKind::RecordComponent
         | DeclKind::Constructor => true,
         DeclKind::Method { void } => !void,
+        DeclKind::Local { var } => !var,
         DeclKind::Package => false,
     }
 }
@@ -221,6 +225,7 @@ fn target_names(cx: &ClassCx<'_>, c: ClassId) -> Vec<String> {
 }
 
 thread_local! {
+    static DEFERRED: std::cell::RefCell<Vec<Diagnostic>> = const { std::cell::RefCell::new(Vec::new()) };
     static VALIDATION: std::cell::RefCell<Vec<Diagnostic>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -1022,6 +1027,29 @@ pub(crate) fn type_path(
 }
 
 impl Attr<'_, '_> {
+    pub(crate) fn body_annotations(
+        &mut self,
+        mods: Option<&ast::Modifiers>,
+        ty: Option<&ast::Type>,
+        kind: DeclKind,
+        name: &str,
+    ) {
+        if mods.is_some_and(|m| m.annotations().next().is_some()) {
+            let _ = self.annotate(mods, kind, name);
+            let moved = VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut()));
+            self.diags.extend(moved);
+        }
+        if let Some(t) = ty
+            && t.syntax().descendants().any(|n| n.kind() == ANNOTATION)
+        {
+            let mark = self.diags.len();
+            let mut out = Vec::new();
+            self.inner_type_annotations(t, &Type::Error, Vec::new(), &mut out);
+            let moved: Vec<Diagnostic> = self.diags.drain(mark..).collect();
+            DEFERRED.with(|d| d.borrow_mut().extend(moved));
+        }
+    }
+
     fn type_use(&mut self, a: &ast::Annotation, type_param: bool) -> Option<Compound> {
         let c = self.compound(a, None)?;
         let ok = match targets(self.cx, c.ty) {
@@ -1308,6 +1336,14 @@ impl ClassCx<'_> {
             TypePath::None => Vec::new(),
         }
     }
+}
+
+pub(crate) fn take_deferred() -> Vec<Diagnostic> {
+    DEFERRED.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+pub(crate) fn restore_deferred(saved: Vec<Diagnostic>) {
+    DEFERRED.with(|d| *d.borrow_mut() = saved);
 }
 
 #[derive(Default)]

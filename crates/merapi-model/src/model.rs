@@ -142,7 +142,7 @@ pub struct Model {
     object: OnceLock<ClassId>,
     source_dirs: Vec<PathBuf>,
     prefer_source: bool,
-    requested_sources: parking_lot::Mutex<Vec<PathBuf>>,
+    requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
 }
 
 thread_local! {
@@ -206,8 +206,10 @@ impl Model {
         self.prefer_source = prefer_source;
     }
 
-    pub fn requested_sources(&self) -> Vec<PathBuf> {
-        self.requested_sources.lock().clone()
+    pub fn requested_sources(&self) -> Vec<(Symbol, PathBuf)> {
+        let mut out = self.requested_sources.lock().clone();
+        out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.as_str().cmp(b.0.as_str())));
+        out
     }
 
     fn find_source(&self, internal: &str) -> Option<PathBuf> {
@@ -241,10 +243,10 @@ impl Model {
         }
     }
 
-    fn request_source(&self, path: PathBuf) {
+    fn request_source(&self, name: Symbol, path: PathBuf) {
         let mut requested = self.requested_sources.lock();
-        if !requested.contains(&path) {
-            requested.push(path);
+        if !requested.iter().any(|(n, p)| *n == name && *p == path) {
+            requested.push((name, path));
         }
     }
 
@@ -659,7 +661,7 @@ impl Model {
             if let Some(source) = self.find_source(name)
                 && self.source_wins(&source, found.map(|i| &self.class_path[i]), name)
             {
-                self.request_source(source);
+                self.request_source(entry.name, source);
                 return ClassSource::Missing;
             }
             if let Some(i) = found {

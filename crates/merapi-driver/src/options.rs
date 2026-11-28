@@ -304,11 +304,6 @@ fn valid_module_version(v: &str) -> bool {
     true
 }
 
-fn should_stop_item(item: &str) -> Option<(&str, CompileState)> {
-    let (key, value) = item.trim().split_once('=')?;
-    Some((key, CompileState::parse(value)?))
-}
-
 #[derive(Default)]
 struct StopPolicy {
     at: Option<CompileState>,
@@ -318,16 +313,23 @@ struct StopPolicy {
 
 impl StopPolicy {
     fn record(&mut self, item: &str) -> bool {
-        let Some((key, state)) = should_stop_item(item) else {
-            return false;
+        let item = item.trim();
+        let Some((key, value)) = item.split_once('=') else {
+            return true;
         };
-        match key {
-            "at" => self.at = Some(state),
-            "ifError" => self.if_error = Some(state),
-            "ifNoError" => self.if_no_error = Some(state),
-            _ => {}
+        let slot = match key.trim() {
+            "at" => &mut self.at,
+            "ifError" => &mut self.if_error,
+            "ifNoError" => &mut self.if_no_error,
+            _ => return true,
+        };
+        match CompileState::parse(value.trim()) {
+            Some(state) => {
+                *slot = Some(state);
+                true
+            }
+            None => false,
         }
-        true
     }
 }
 
@@ -605,6 +607,12 @@ mod tests {
                 .should_stop(CompileState::TransTypes, true)
         );
         assert!(!options.should_stop.should_stop(CompileState::Flow, true));
+        let options = parse(
+            Mode::Javac,
+            args(&["--should-stop= ifError=FLOW ;;foo=bar;", "A.java"]),
+        )
+        .unwrap();
+        assert_eq!(options.should_stop.if_error, CompileState::Flow);
         for bad in ["--should-stop=ifError=FOO", "--should-stop:at=FLOW"] {
             assert!(parse(Mode::Javac, args(&[bad])).is_err(), "{bad}");
         }

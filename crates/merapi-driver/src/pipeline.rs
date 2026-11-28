@@ -322,37 +322,52 @@ pub fn compile(
         .iter()
         .map(|&f| canonical(sources.get(f).path()))
         .collect();
+    let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
+        std::collections::HashMap::new();
+    let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
+    let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
+    let mut discovery: Option<std::collections::HashSet<FileId>> = None;
     loop {
         reporter.buffer = Some(Vec::new());
-        let parsed = {
-            let parsed: Vec<_> = files
-                .par_iter()
-                .map(|&file| {
-                    let source = sources.get(file);
-                    let parse = merapi_syntax::parse_with(
-                        source.text(),
-                        ParseOptions::for_path(source.path()),
-                    );
-                    let diagnostics = parse.diagnostics(file);
-                    let (green, _, _) = parse.into_parts();
-                    (
-                        ParsedFile {
-                            file,
-                            path: source.path().to_path_buf(),
-                            green,
-                        },
-                        diagnostics,
-                    )
-                })
-                .collect::<Vec<_>>();
-            parsed
-        };
+        reporter.emit(&implicit_diagnostics);
+        let missing: Vec<FileId> = files
+            .iter()
+            .copied()
+            .filter(|f| !parsed_cache.contains_key(f))
+            .collect();
+        let fresh: Vec<_> = missing
+            .par_iter()
+            .map(|&file| {
+                let source = sources.get(file);
+                let parse =
+                    merapi_syntax::parse_with(source.text(), ParseOptions::for_path(source.path()));
+                let diagnostics = parse.diagnostics(file);
+                let (green, _, _) = parse.into_parts();
+                (
+                    file,
+                    ParsedFile {
+                        file,
+                        path: source.path().to_path_buf(),
+                        green,
+                    },
+                    diagnostics,
+                )
+            })
+            .collect();
+        for (file, unit, diagnostics) in fresh {
+            parsed_cache.insert(file, (unit, diagnostics));
+        }
         let mut syntax_errors = false;
-        let mut units = Vec::with_capacity(parsed.len());
-        for (unit, diagnostics) in parsed {
+        let mut units = Vec::with_capacity(files.len());
+        for file in &files {
+            let (unit, diagnostics) = &parsed_cache[file];
             syntax_errors |= !diagnostics.is_empty();
-            reporter.emit(&diagnostics);
-            units.push(unit);
+            reporter.emit(diagnostics);
+            units.push(ParsedFile {
+                file: unit.file,
+                path: unit.path.clone(),
+                green: unit.green.clone(),
+            });
         }
         if syntax_errors && options.should_stop.should_stop(CompileState::Enter, true) {
             return reporter.finish();
@@ -413,7 +428,11 @@ pub fn compile(
         let sources_db = entered.sources.clone();
         let header_diags = sources_db.complete_all(&model);
         reporter.emit(&header_diags);
-        let header_requests = model.requested_sources().len();
+        let header_requests: std::collections::HashSet<PathBuf> = model
+            .requested_sources()
+            .into_iter()
+            .map(|(_, p)| canonical(&p))
+            .collect();
         let count = sources_db.classes().len();
         let mtypes = merapi_types::Types::new(&model);
         let implicit: std::collections::HashSet<FileId> =
@@ -430,35 +449,90 @@ pub fn compile(
                 if skipped[i] {
                     return None;
                 }
+                if let Some(only) = &discovery {
+                    let file = sources_db.files[sources_db.classes()[i].file].file;
+                    if !only.contains(&file) {
+                        return None;
+                    }
+                }
                 merapi_check::attribute(&model, Some(&mtypes), &sources_db, i)
             })
             .collect();
-        let mut added = false;
+        let mut added = std::collections::HashSet::new();
         let mut all_enter = true;
-        for (i, path) in model.requested_sources().into_iter().enumerate() {
-            if !known.insert(canonical(&path)) {
+        for (name, path) in model.requested_sources() {
+            let key = canonical(&path);
+            if let Some(&file) = files
+                .iter()
+                .find(|&&f| canonical(sources.get(f).path()) == key)
+            {
+                if !requested_classes.contains(&(name, file)) {
+                    requested_classes.push((name, file));
+                }
+            }
+            if !known.insert(key.clone()) {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
+            let shown = path.display().to_string();
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    implicit_diagnostics.push(
+                        Diagnostic::error(messages::ERROR_READING_FILE)
+                            .arg(shown)
+                            .arg(e.to_string()),
+                    );
+                    continue;
+                }
             };
-            let text = charset
-                .decode(&bytes)
-                .unwrap_or_else(|_| charset.decode_lossy(&bytes));
-            let file = sources.add(path, text);
+            let file = match charset.decode(&bytes) {
+                Ok(text) => sources.add(path.clone(), text),
+                Err(unmappable) => {
+                    let valid = charset
+                        .decode(&bytes[..unmappable.offset])
+                        .unwrap_or_default();
+                    let offset = merapi_span::TextSize::of(valid.as_str());
+                    let file = sources.add(path.clone(), charset.decode_lossy(&bytes));
+                    let span = merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
+                    implicit_diagnostics.push(
+                        Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
+                            .arg(format!("{:X}", unmappable.byte))
+                            .arg(charset.name())
+                            .arg(shown)
+                            .at(span),
+                    );
+                    file
+                }
+            };
             files.push(file);
-            if i < header_requests && last_all_enter {
+            requested_classes.push((name, file));
+            if header_requests.contains(&key) && last_all_enter {
                 enter_phase.insert(file);
             } else {
                 all_enter = false;
             }
-            added = true;
+            added.insert(file);
         }
-        if added {
+        if !added.is_empty() {
             last_all_enter = all_enter;
+            discovery = Some(added);
+            continue;
+        }
+        if discovery.take().is_some() {
             continue;
         }
         reporter.flush();
+        for (name, file) in &requested_classes {
+            let defined = model
+                .find(name.as_str())
+                .is_some_and(|c| matches!(model.source(c), merapi_model::ClassSource::Source(_)));
+            if !defined {
+                reporter.emit(&[Diagnostic::error(messages::BAD_SOURCE_FILE)
+                    .arg(name.as_str().rsplit('/').next().unwrap_or_default())
+                    .arg(sources.get(*file).path().display().to_string())
+                    .arg(name.as_str().replace('/', "."))]);
+            }
+        }
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
         let attributed: Vec<_> = attributed.into_iter().flatten().collect();

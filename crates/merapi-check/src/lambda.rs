@@ -403,6 +403,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = crate::enter::node_span(self.cx.file, pos, p.syntax());
             let is_final = p.modifiers().is_some_and(|m| m.has(FINAL_KW));
             let ty = param_types.get(i).cloned().unwrap_or(Type::Error);
+            if !speculative {
+                let var = p.ty().is_none_or(|t| {
+                    matches!(&t, ast::Type::ClassType(c) if c.qualifier().is_none()
+                        && c.name().is_some_and(|n| n.text() == "var"))
+                });
+                let shown = ast::token_name(&tok).to_string();
+                let explicit = if var { None } else { p.ty() };
+                self.body_annotations(
+                    p.modifiers().as_ref(),
+                    explicit.as_ref(),
+                    crate::annotate::DeclKind::Parameter,
+                    &shown,
+                );
+            }
             let id = self.declare_local(
                 name,
                 ty,

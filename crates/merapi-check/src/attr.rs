@@ -911,6 +911,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
         let ty_node = decl.ty();
         let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if is_var(c));
+        if !self.speculative {
+            let name = decl
+                .declarators()
+                .next()
+                .and_then(|d| d.name())
+                .map(|t| ast::token_name(&t).to_string())
+                .unwrap_or_default();
+            let kind = crate::annotate::DeclKind::Local { var: is_var_decl };
+            let ty = if is_var_decl { None } else { ty_node.as_ref() };
+            self.body_annotations(decl.modifiers().as_ref(), ty, kind, &name);
+        }
         let base = match (&ty_node, is_var_decl) {
             (Some(_), true) => None,
             (Some(t), false) => {
@@ -1401,6 +1412,7 @@ pub fn attribute_with<'a>(
             )),
         );
     }
+    let outer_deferred = crate::annotate::take_deferred();
     let (annotations, anno_diags) = crate::annotate::class_annotations(&cx);
     let local = matches!(
         sources.classes()[index].kind,
@@ -1680,9 +1692,13 @@ pub fn attribute_with<'a>(
             methods.push(m);
         }
     }
-    methods.extend(crate::bridges::bridges(
-        model, &cx.types, sources, cx.class, decl_pos,
-    ));
+    let mut annotations = annotations;
+    for (unit, target) in crate::bridges::bridges(model, &cx.types, sources, cx.class, decl_pos) {
+        annotations
+            .bridges
+            .push((unit.name, unit.descriptor, target));
+        methods.push(unit);
+    }
     if is_enum {
         methods.push(crate::enums::private_values_method(
             &cx,
@@ -1719,6 +1735,8 @@ pub fn attribute_with<'a>(
     let mut units = vec![unit];
     units.extend(cx.nested.take());
     units.extend(member_units);
+    diagnostics.extend(crate::annotate::take_deferred());
+    crate::annotate::restore_deferred(outer_deferred);
     if local {
         annotate_diagnostics.append(&mut validate_diagnostics);
         annotate_diagnostics.append(&mut diagnostics);

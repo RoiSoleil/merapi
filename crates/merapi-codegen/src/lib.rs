@@ -410,19 +410,17 @@ fn method_annotations<'u>(
     m: &merapi_check::ir::MethodUnit,
 ) -> Option<&'u merapi_check::annotate::MemberAnnotations> {
     if m.flags.contains(Flags::BRIDGE) {
-        let call = m.body.as_ref()?.stmts.first().and_then(|s| match &s.kind {
-            StmtKind::Return(Some(e)) | StmtKind::Expr(e) => Some(e),
-            _ => None,
-        })?;
-        let merapi_check::ir::ExprKind::Invoke { method, .. } = &call.kind else {
-            return None;
-        };
-        if method.owner != unit.class {
+        let (_, _, target) = unit
+            .annotations
+            .bridges
+            .iter()
+            .find(|(n, d, _)| *n == m.name && *d == m.descriptor)?;
+        if target.owner != unit.class {
             return None;
         }
         return unit
             .annotations
-            .method(method.name, method.descriptor, m.pos);
+            .method(target.name, target.descriptor, m.pos);
     }
     if m.flags.contains(Flags::SYNTHETIC) {
         return None;

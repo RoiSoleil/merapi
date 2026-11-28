@@ -219,12 +219,17 @@ pub fn class_annotations(jdk: &Jdk, classes: &Path) -> std::io::Result<BTreeMap<
         .args(files.iter().map(|f| classes.join(f)))
         .output()?;
     let text = String::from_utf8_lossy(&output.stdout);
-    let mut sections: Vec<&str> = text.split("Classfile ").collect();
-    if !sections.is_empty() {
-        sections.remove(0);
+    let mut sections: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("Classfile ") {
+            sections.push(String::new());
+        } else if let Some(current) = sections.last_mut() {
+            current.push_str(line);
+            current.push('\n');
+        }
     }
     for (file, section) in files.iter().zip(sections) {
-        let lines = annotation_lines(section);
+        let lines = annotation_lines(&section);
         if !lines.is_empty() {
             out.insert(file.to_string_lossy().replace('\\', "/"), lines.join("\n"));
         }

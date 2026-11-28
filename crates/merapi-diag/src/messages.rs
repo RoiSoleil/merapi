@@ -112,6 +112,13 @@ pub const NO_VALUE_FOR_OPTION: MessageKey = MessageKey {
     ecj: "Missing argument to {0}",
 };
 
+pub const BAD_SOURCE_FILE: MessageKey = MessageKey {
+    code: "M0017",
+    merapi: "cannot access `{0}`: bad source file `{1}` does not contain class `{2}`",
+    javac: "cannot access {0}\n  bad source file: {1}\n    file does not contain class {2}\n    Please remove or make sure it appears in the correct subdirectory of the sourcepath.",
+    ecj: "The type {2} cannot be resolved: {1} does not contain it",
+};
+
 pub const CODEGEN_FAILED: MessageKey = MessageKey {
     code: "M0014",
     merapi: "cannot generate `{0}`: {1}",
