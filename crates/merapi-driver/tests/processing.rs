@@ -1,0 +1,124 @@
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn setup() -> Option<(tempfile::TempDir, PathBuf, merapi_testkit::Jdk)> {
+    let jdk = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21)?;
+    let dir = tempfile::tempdir().unwrap();
+    let processors = merapi_testkit::processors::build(&jdk, dir.path());
+    let src = dir.path().join("src").join("p");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("A.java"),
+        "package p;\n@org.merapi.testproc.Gen\npublic class A { String s = AGen.hello(); }\n",
+    )
+    .unwrap();
+    Some((dir, processors, jdk))
+}
+
+fn merapi(dir: &Path, jdk: &merapi_testkit::Jdk, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+    command
+        .current_dir(dir)
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args(args);
+    command
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+fn check(output: &Output) {
+    assert!(
+        output.status.success(),
+        "{}{}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn xprint_goes_to_stdout() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let output = merapi(dir.path(), &jdk, &["--mode=javac", "-Xprint", "-d", "out"])
+        .arg("-cp")
+        .arg(&processors)
+        .arg("src/p/A.java")
+        .output()
+        .unwrap();
+    assert!(
+        text(&output.stdout).contains("java.lang.String s;"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!text(&output.stderr).contains("java.lang.String s;"));
+}
+
+#[test]
+fn class_path_from_the_environment() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let output = merapi(dir.path(), &jdk, &["--mode=javac", "-d", "out"])
+        .env("CLASSPATH", &processors)
+        .arg("-processorpath")
+        .arg(&processors)
+        .arg("src/p/A.java")
+        .output()
+        .unwrap();
+    check(&output);
+    assert!(dir.path().join("out/p/AGen.class").is_file());
+}
+
+#[test]
+fn ecj_options_stay_out_of_the_host() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let output = merapi(
+        dir.path(),
+        &jdk,
+        &[
+            "--mode=ecj",
+            "-1.8",
+            "-warn:+unused",
+            "-log",
+            "build.log",
+            "-d",
+            "out",
+        ],
+    )
+    .arg("-cp")
+    .arg(&processors)
+    .arg("-processorpath")
+    .arg(&processors)
+    .arg("src/p/A.java")
+    .output()
+    .unwrap();
+    check(&output);
+    assert!(dir.path().join("out/p/AGen.class").is_file());
+}
+
+#[test]
+fn processor_exception_exit_code() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let output = merapi(
+        dir.path(),
+        &jdk,
+        &["--mode=javac", "-Agen.throw", "-d", "out"],
+    )
+    .arg("-cp")
+    .arg(&processors)
+    .arg("-processorpath")
+    .arg(&processors)
+    .arg("src/p/A.java")
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(text(&output.stderr).contains("An annotation processor threw an uncaught exception."));
+}

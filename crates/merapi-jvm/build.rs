@@ -72,12 +72,20 @@ fn main() {
     let classes = out.join("bridge-classes");
     println!("cargo:rerun-if-changed={}", sources.display());
     println!("cargo:rerun-if-env-changed=JAVA_HOME");
+    println!("cargo:rerun-if-env-changed=PATH");
+    println!("cargo:rerun-if-env-changed=MERAPI_SKIP_JAVA_BRIDGE");
     let mut found = Vec::new();
     match compile(&sources, &classes) {
         Ok(()) => class_files(&classes, &classes, &mut found),
         Err(e) => {
             let first = e.lines().next().unwrap_or_default().to_string();
-            println!("cargo:warning=the Java bridge was not built (JDK 21+ javac needed): {first}");
+            if std::env::var_os("MERAPI_SKIP_JAVA_BRIDGE").is_none() {
+                panic!(
+                    "the Java bridge needs a JDK 21+ javac (JAVA_HOME or PATH), \
+                     or set MERAPI_SKIP_JAVA_BRIDGE=1 to build without it: {e}"
+                );
+            }
+            println!("cargo:warning=the Java bridge was not built: {first}");
         }
     }
     found.sort();

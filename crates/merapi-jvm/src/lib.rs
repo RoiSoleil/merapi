@@ -19,6 +19,7 @@ pub enum JvmError {
     Create(i32),
     NoBridge,
     Java(String),
+    Reconfigured,
 }
 
 impl std::fmt::Display for JvmError {
@@ -29,11 +30,12 @@ impl std::fmt::Display for JvmError {
             JvmError::Create(code) => write!(f, "cannot create the JVM (JNI error {code})"),
             JvmError::NoBridge => write!(f, "this Merapi binary was built without its Java bridge"),
             JvmError::Java(message) => write!(f, "{message}"),
+            JvmError::Reconfigured => write!(f, "the JVM is already running with other options"),
         }
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VmConfig {
     pub java_home: PathBuf,
     pub options: Vec<String>,
@@ -51,6 +53,7 @@ pub enum HostStatus {
     Ok,
     Error,
     Usage,
+    SysErr,
     Abnormal,
     Unavailable,
 }
@@ -83,6 +86,7 @@ pub struct HostResult {
     pub classes: Vec<PathBuf>,
     pub resources: Vec<PathBuf>,
     pub output: String,
+    pub stdout: String,
 }
 
 pub fn bridge_available() -> bool {
@@ -112,8 +116,9 @@ pub fn libjvm_path(java_home: &Path) -> Option<PathBuf> {
 #[cfg(windows)]
 fn load_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
     const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0000_0008;
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     unsafe {
-        libloading::os::windows::Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH)
+        libloading::os::windows::Library::load_with_flags(&path, LOAD_WITH_ALTERED_SEARCH_PATH)
             .map(Into::into)
     }
 }
@@ -325,7 +330,7 @@ fn run_process(
         .l()?;
     let result = JObjectArray::from(result);
     let mut parts = Vec::new();
-    for i in 0..6 {
+    for i in 0..7 {
         parts.push(env.get_object_array_element(&result, i)?);
     }
     let mut parts = parts.into_iter();
@@ -334,6 +339,7 @@ fn run_process(
         "ok" => HostStatus::Ok,
         "error" => HostStatus::Error,
         "usage" => HostStatus::Usage,
+        "syserr" => HostStatus::SysErr,
         "unavailable" => HostStatus::Unavailable,
         _ => HostStatus::Abnormal,
     };
@@ -343,6 +349,7 @@ fn run_process(
     let classes = paths(read_strings(env, next())?);
     let resources = paths(read_strings(env, next())?);
     let output = read_string(env, next())?;
+    let stdout = read_string(env, next())?;
     Ok(HostResult {
         status,
         diagnostics: diagnostics(fields),
@@ -350,6 +357,7 @@ fn run_process(
         classes: dedup(classes),
         resources: dedup(resources),
         output,
+        stdout,
     })
 }
 
@@ -364,6 +372,7 @@ fn dedup(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 type Job = Box<dyn FnOnce(Result<(&mut JNIEnv, &GlobalRef), JvmError>) + Send>;
 
 struct Host {
+    config: VmConfig,
     jobs: Mutex<Sender<Job>>,
 }
 
@@ -374,13 +383,13 @@ const HOST_STACK_SIZE: usize = 256 * 1024 * 1024;
 fn host(config: &VmConfig) -> &'static Host {
     HOST.get_or_init(|| {
         let (sender, receiver) = channel::<Job>();
-        let config = config.clone();
+        let vm_config = config.clone();
         let spawned = std::thread::Builder::new()
             .name("merapi-jvm".into())
             .stack_size(HOST_STACK_SIZE)
             .spawn(move || {
                 let started = if bridge_available() {
-                    create_vm(&config)
+                    create_vm(&vm_config)
                 } else {
                     Err(JvmError::NoBridge)
                 };
@@ -401,6 +410,7 @@ fn host(config: &VmConfig) -> &'static Host {
             });
         let (fallback_sender, _) = channel::<Job>();
         Host {
+            config: config.clone(),
             jobs: Mutex::new(if spawned.is_ok() {
                 sender
             } else {
@@ -434,7 +444,12 @@ pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
         });
         let _ = reply.send(result);
     });
-    let _ = host(config).jobs.lock().unwrap().send(job);
+    let host = host(config);
+    if host.config != *config {
+        job(Err(JvmError::Reconfigured));
+    } else {
+        let _ = host.jobs.lock().unwrap().send(job);
+    }
     Pending { receiver }
 }
 

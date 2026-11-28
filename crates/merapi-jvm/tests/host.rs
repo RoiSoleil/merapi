@@ -116,11 +116,18 @@ fn processing_rounds_in_the_host() {
         },
     )
     .unwrap();
-    assert_eq!(thrown.status, HostStatus::Abnormal);
+    assert_eq!(thrown.status, HostStatus::SysErr);
     assert!(
         thrown
             .output
             .contains("An annotation processor threw an uncaught exception.")
     );
     assert!(thrown.output.contains("gen.throw requested"));
+
+    let other = VmConfig {
+        java_home: jdk.home.clone(),
+        options: strings(&["-Xmx64m"]),
+    };
+    let refused = merapi_jvm::process(&other, HostRequest::default());
+    assert_eq!(refused.unwrap_err(), merapi_jvm::JvmError::Reconfigured);
 }

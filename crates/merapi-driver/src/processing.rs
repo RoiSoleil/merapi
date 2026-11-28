@@ -70,6 +70,15 @@ impl<'s> Files<'s> {
     }
 }
 
+fn vm_options(options: &Options, java_home: &Path) -> Vec<String> {
+    let mut out = vec![format!("-Dapplication.home={}", java_home.display())];
+    if let Some(cp) = std::env::var_os("CLASSPATH") {
+        out.push(format!("-Denv.class.path={}", cp.to_string_lossy()));
+    }
+    out.extend(options.vm_options());
+    out
+}
+
 fn convert(d: &HostDiagnostic, files: &mut Files<'_>) -> Diagnostic {
     let severity = match d.kind {
         DiagnosticKind::Error => Severity::Error,
@@ -99,7 +108,7 @@ pub(crate) fn run(
     host_options.push("-implicit:none".into());
     let config = VmConfig {
         java_home: java_home.to_path_buf(),
-        options: options.vm_options(),
+        options: vm_options(options, java_home),
     };
     let request = HostRequest {
         options: host_options,
@@ -113,6 +122,11 @@ pub(crate) fn run(
             return Outcome::Stop(reporter.finish());
         }
     };
+    if !result.stdout.is_empty() {
+        let stdout =
+            merapi_diag::without_line_separator(&result.stdout, merapi_diag::LINE_SEPARATOR);
+        let _ = write!(reporter.out.stdout, "{stdout}");
+    }
     if !result.output.is_empty() {
         let output =
             merapi_diag::without_line_separator(&result.output, merapi_diag::LINE_SEPARATOR);
@@ -128,8 +142,12 @@ pub(crate) fn run(
     match result.status {
         HostStatus::Ok => {}
         HostStatus::Error => return Outcome::Stop(reporter.finish()),
-        HostStatus::Usage => return Outcome::Stop(ExitCode::CommandLine),
-        HostStatus::Abnormal => return Outcome::Stop(ExitCode::System),
+        HostStatus::Usage => {
+            let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
+            return Outcome::Stop(ExitCode::CommandLine);
+        }
+        HostStatus::SysErr => return Outcome::Stop(ExitCode::System),
+        HostStatus::Abnormal => return Outcome::Stop(ExitCode::Abnormal),
         HostStatus::Unavailable => {
             reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE)
                 .arg(format!("{} has no Java compiler", java_home.display()))]);

@@ -1,5 +1,7 @@
 package org.merapi.bridge;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
@@ -37,15 +39,27 @@ public final class Host {
         }
     }
 
+    private static final String NL = System.lineSeparator();
+
+    private static void trace(StringWriter out, String header, Throwable t) {
+        PrintWriter writer = new PrintWriter(out);
+        writer.print(header);
+        t.printStackTrace(writer);
+        writer.flush();
+    }
+
     public static Object[] process(String[] options, String[] files, String[] classNames) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         Collector collector = new Collector();
         StringWriter out = new StringWriter();
         if (compiler == null) {
-            return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], ""};
+            return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", ""};
         }
         String status;
         RecordingFileManager fileManager = null;
+        PrintStream savedOut = System.out;
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(stdout, true));
         try {
             StandardJavaFileManager standard = compiler.getStandardFileManager(collector, null, null);
             fileManager = new RecordingFileManager(standard);
@@ -55,18 +69,35 @@ public final class Host {
             status = task.call() ? "ok" : "error";
         } catch (IllegalArgumentException e) {
             out.write(e.getMessage() == null ? e.toString() : e.getMessage());
-            out.write(System.lineSeparator());
+            out.write(NL);
             status = "usage";
+        } catch (IllegalStateException e) {
+            Throwable cause = e.getCause();
+            boolean resource = cause instanceof OutOfMemoryError || cause instanceof StackOverflowError;
+            boolean fatal = cause != null && cause.getClass().getName().equals("com.sun.tools.javac.util.FatalError");
+            status = resource || fatal ? "syserr" : "abnormal";
+            if (cause == null) {
+                trace(out, "", e);
+            }
         } catch (RuntimeException e) {
-            Throwable cause = e.getCause() == null ? e : e.getCause();
-            PrintWriter writer = new PrintWriter(out);
-            writer.print(System.lineSeparator() + System.lineSeparator()
-                    + "An annotation processor threw an uncaught exception." + System.lineSeparator()
-                    + "Consult the following stack trace for details." + System.lineSeparator());
-            cause.printStackTrace(writer);
-            writer.flush();
+            if (e.getClass() == RuntimeException.class && e.getCause() != null) {
+                trace(out, NL + NL + "An annotation processor threw an uncaught exception." + NL
+                        + "Consult the following stack trace for details." + NL, e.getCause());
+                status = "syserr";
+            } else {
+                trace(out, "", e);
+                status = "abnormal";
+            }
+        } catch (OutOfMemoryError | StackOverflowError e) {
+            trace(out, NL + NL + "The system is out of resources." + NL
+                    + "Consult the following stack trace for details." + NL, e);
+            status = "syserr";
+        } catch (Throwable e) {
+            trace(out, "", e);
             status = "abnormal";
         } finally {
+            System.out.flush();
+            System.setOut(savedOut);
             if (fileManager != null) {
                 try {
                     fileManager.close();
@@ -84,7 +115,8 @@ public final class Host {
             sources.toArray(new String[0]),
             classes.toArray(new String[0]),
             resources.toArray(new String[0]),
-            out.toString()
+            out.toString(),
+            stdout.toString()
         };
     }
 }

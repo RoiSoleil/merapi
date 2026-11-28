@@ -535,6 +535,19 @@ impl Options {
                 args.next();
                 continue;
             }
+            if self.mode == Mode::Ecj {
+                if ECJ_VALUE_OPTIONS.contains(&arg.as_str()) {
+                    args.next();
+                    continue;
+                }
+                if let Some(level) = arg.strip_prefix('-').filter(|l| l.starts_with("1.")) {
+                    out.extend(["-source", level, "-target", level].map(str::to_string));
+                    continue;
+                }
+                if ECJ_FLAG_PREFIXES.iter().any(|p| arg.starts_with(p)) {
+                    continue;
+                }
+            }
             if JAVAC_VALUE_OPTIONS.contains(&arg.as_str()) {
                 if let Some(value) = args.next() {
                     out.push(arg.clone());
@@ -1001,6 +1014,27 @@ mod tests {
         assert!(plain.processing_enabled());
         let off = parse(Mode::Javac, args(&["-cp", "x", "A.java"])).unwrap();
         assert!(!off.processing_enabled());
+        let ecj = parse(
+            Mode::Ecj,
+            args(&[
+                "-warn:+unused",
+                "-1.8",
+                "-err:nullAnnot",
+                "-log",
+                "out.log",
+                "-repeat",
+                "2",
+                "-processorpath",
+                "x",
+                "-proceedOnError",
+                "A.java",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            ecj.host_options(),
+            args(&["-source", "1.8", "-target", "1.8", "-processorpath", "x"])
+        );
     }
 
     #[test]

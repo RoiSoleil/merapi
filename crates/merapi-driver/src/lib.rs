@@ -29,6 +29,7 @@ pub enum ExitCode {
     Error,
     CommandLine,
     System,
+    Abnormal,
 }
 
 impl ExitCode {
@@ -39,6 +40,7 @@ impl ExitCode {
             (_, ExitCode::Error) => 1,
             (_, ExitCode::CommandLine) => 2,
             (_, ExitCode::System) => 3,
+            (_, ExitCode::Abnormal) => 4,
         }
     }
 }
