@@ -248,10 +248,18 @@ pub fn anon_constructor(
     } else {
         Vec::new()
     };
+    let varargs = cx.sources.classes()[cx.index]
+        .anon_info()
+        .is_some_and(|a| a.varargs);
+    let flags = if varargs {
+        Flags(minfo.flags.0 | Flags::VARARGS.0)
+    } else {
+        Flags(minfo.flags.0 & !Flags::VARARGS.0)
+    };
     let unit = MethodUnit {
         name: minfo.name,
         descriptor: ctor_desc,
-        flags: minfo.flags,
+        flags,
         kind: MethodKind::Constructor {
             calls_this: false,
             generated: true,
@@ -845,6 +853,11 @@ impl<'a> Attr<'a, '_> {
             info.superclass = Some(created.clone());
             info.ctor_params = param_types.to_vec();
             info.ctor_throws = thrown.to_vec();
+            info.varargs = sup_info.methods.iter().any(|m| {
+                m.name == method.name
+                    && m.descriptor == method.descriptor
+                    && m.flags.contains(Flags::VARARGS)
+            });
             info.super_ctor = Some(method);
             info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
             if info.super_has_outer
@@ -859,11 +872,13 @@ impl<'a> Attr<'a, '_> {
             }
             user_args = args;
         }
-        self.cx.sources.classes()[index].set_anon(info);
-        let Ok(anon_info) = model.complete(self.cx.sources.classes()[index].id) else {
+        if !self.cx.sources.classes()[index].set_anon(info) {
+            self.unsupported(
+                node,
+                "anonymous class with a supertype depending on overload resolution",
+            );
             return Expr::error(pos);
-        };
-        let _ = anon_info;
+        }
         let Some(ctor) = self.cx.sources.anon_ctor(model, index) else {
             return Expr::error(pos);
         };

@@ -34,6 +34,7 @@ pub mod transtypes;
 pub mod types;
 mod walk;
 
+pub use access::private_access;
 pub use attr::{Attributed, attribute};
 pub use enter::{CheckOptions, Entered, ParsedFile, SourceClass, Sources, enter, needs_signature};
 pub use flow::{flow, flow_nest};

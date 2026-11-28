@@ -100,6 +100,7 @@ pub struct ClassInfo {
     pub fields: Box<[FieldInfo]>,
     pub methods: Box<[MethodInfo]>,
     pub member_classes: Box<[ClassId]>,
+    pub member_names: Box<[Option<Symbol>]>,
     pub enclosing_method: Option<EnclosingMethodInfo>,
     pub nest_host: Option<ClassId>,
     pub nest_members: Box<[ClassId]>,

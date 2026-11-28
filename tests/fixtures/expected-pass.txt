@@ -49,6 +49,8 @@ basic/m2-regressions
 basic/methodref-forms
 basic/multi-class-file
 basic/nested-access
+basic/nested-access-boxed
+basic/nested-access-boxed-release8
 basic/nested-access-release8
 basic/nested-field-lambdas
 basic/nested-field-lambdas-release8
@@ -77,6 +79,7 @@ basic/stack-trace
 basic/static-init
 basic/strictfp
 basic/strictfp-release8
+basic/string-compound-release8
 basic/strings
 basic/super-call-concrete
 basic/switch-int

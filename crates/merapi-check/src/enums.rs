@@ -357,7 +357,7 @@ impl Attr<'_, '_> {
                     super_has_outer: false,
                     diamond: false,
                 };
-                self.cx.sources.classes()[index].set_anon(info);
+                let _ = self.cx.sources.classes()[index].set_anon(info);
                 let anon_id = self.cx.sources.classes()[index].id;
                 let Ok(anon_info) = self.model().complete(anon_id) else {
                     return Expr::error(pos);

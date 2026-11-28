@@ -420,10 +420,17 @@ pub fn compile(
     nests
         .par_iter_mut()
         .for_each(|units| merapi_check::lower_nest(&model, units, major_version));
-    let mut todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
-    for unit in todo.iter_mut() {
-        merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version);
+    for units in nests.iter_mut() {
+        for unit in units.iter_mut() {
+            merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version);
+        }
     }
+    if major_version < 55 {
+        nests
+            .par_iter_mut()
+            .for_each(|units| merapi_check::private_access(&model, units));
+    }
+    let todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
     let debug = debug_info(options);
     let opts = CodegenOptions {
         major_version,

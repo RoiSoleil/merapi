@@ -42,6 +42,7 @@ impl SourceCompleter for MapCompleter {
             fields: Box::new([]),
             methods: Box::new([]),
             member_classes: Box::new([]),
+            member_names: Box::new([]),
             enclosing_method: Some(EnclosingMethodInfo {
                 class: self.enclosing,
                 method: None,

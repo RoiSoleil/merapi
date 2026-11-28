@@ -2393,6 +2393,11 @@ impl Sources {
                 .iter()
                 .map(|&m| self.classes()[m].id)
                 .collect(),
+            member_names: class
+                .members
+                .iter()
+                .map(|&m| Some(self.classes()[m].simple_name))
+                .collect(),
             enclosing_method: self.enclosing_method(model, index),
             nest_host: None,
             nest_members: Box::new([]),
@@ -2986,14 +2991,12 @@ impl Sources {
                     return None;
                 };
                 if immediate {
-                    let owner_name = model.class_name(owner);
-                    let found = info.member_classes.iter().copied().find(|&c| {
-                        let n = model.class_name(c);
-                        n.as_str()
-                            .strip_prefix(owner_name.as_str())
-                            .and_then(|rest| rest.strip_prefix('$'))
-                            == Some(name.as_str())
-                    });
+                    let found = info
+                        .member_classes
+                        .iter()
+                        .zip(info.member_names.iter())
+                        .find(|(_, n)| **n == Some(name))
+                        .map(|(c, _)| *c);
                     if let Some(c) = found
                         && model.complete(c).is_ok_and(
                             |i| matches!(i.nesting, Nesting::Member { outer } if outer == owner),
@@ -3040,8 +3043,16 @@ impl SourceClass {
         self.anon.read().clone()
     }
 
-    pub fn set_anon(&self, info: AnonInfo) {
-        *self.anon.write() = Some(info);
+    pub fn set_anon(&self, info: AnonInfo) -> bool {
+        let mut slot = self.anon.write();
+        let consistent = match (&*slot, self.supers.get()) {
+            (Some(prev), Some(_)) => {
+                prev.superclass == info.superclass && prev.interfaces == info.interfaces
+            }
+            _ => true,
+        };
+        *slot = Some(info);
+        consistent
     }
 
     fn supported_or_defined(&self) -> bool {

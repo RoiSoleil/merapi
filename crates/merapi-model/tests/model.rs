@@ -907,6 +907,7 @@ impl merapi_model::SourceCompleter for Fixed {
             fields: Box::new([]),
             methods: Box::new([]),
             member_classes: Box::new([]),
+            member_names: Box::new([]),
             enclosing_method: None,
             nest_host: None,
             nest_members: Box::new([]),

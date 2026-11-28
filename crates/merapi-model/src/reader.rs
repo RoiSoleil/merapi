@@ -376,6 +376,7 @@ fn read_class_inner(
     let mut nesting = Nesting::TopLevel;
     let mut simple_name = None;
     let mut member_classes = Vec::new();
+    let mut member_names = Vec::new();
     let mut enclosing_method = None;
     let mut nest_host = None;
     let mut nest_members = Vec::new();
@@ -417,6 +418,11 @@ fn read_class_inner(
                         && sym(outer)? == name
                     {
                         member_classes.push(reader.class_ref_sym(inner));
+                        member_names.push(if entry.inner_name == 0 {
+                            None
+                        } else {
+                            Some(sym(cp.utf8(entry.inner_name).map_err(fmt_err)?)?)
+                        });
                     }
                 }
             }
@@ -766,6 +772,7 @@ fn read_class_inner(
         fields: fields.into_boxed_slice(),
         methods: methods.into_boxed_slice(),
         member_classes: member_classes.into_boxed_slice(),
+        member_names: member_names.into_boxed_slice(),
         enclosing_method,
         nest_host,
         nest_members: nest_members.into_boxed_slice(),

@@ -2128,6 +2128,35 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 target,
                 value,
             } => {
+                if *operand == Operand::String && self.opts.major_version < 53 {
+                    self.string_builder_start();
+                    let lv = self.lv_prepare(target);
+                    let ty = lv.ty().clone();
+                    match lv.receiver_entries() {
+                        1 => self.dup_under(1),
+                        2 => {
+                            let n = self.state.stack.len();
+                            let pair: Vec<VT> = self.state.stack[n.saturating_sub(2)..].to_vec();
+                            self.op(Opcode::Dup2X1, 0, None);
+                            if self.alive && n >= 3 {
+                                for v in pair.into_iter().rev() {
+                                    self.state.stack.insert(n - 3, v);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.lv_load(&lv);
+                    self.append(&ty);
+                    self.gen_expr(value);
+                    self.append(&value.ty);
+                    self.string_builder_end();
+                    if need {
+                        self.dup_under(lv.receiver_entries());
+                    }
+                    self.lv_store(&lv);
+                    return;
+                }
                 let lv = self.lv_prepare(target);
                 let ty = lv.ty().clone();
                 if let (
@@ -2164,31 +2193,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.lv_dup_receiver(&lv);
                 match operand {
                     Operand::String => {
-                        if self.opts.major_version >= 53 {
-                            self.lv_load(&lv);
-                            self.concat(std::slice::from_ref(value), Some(ty.clone()));
-                        } else if lv.receiver_entries() > 0 {
-                            self.lv_load(&lv);
-                            self.string_builder_start();
-                            let top = self.state.stack.len();
-                            if top >= 2 {
-                                let a = self.state.stack[top - 2].clone();
-                                let b = self.state.stack[top - 1].clone();
-                                self.emit(Insn::Op(Opcode::Swap), 2, Some(b));
-                                self.state.push(a);
-                            }
-                            self.append(&ty);
-                            self.gen_expr(value);
-                            self.append(&value.ty);
-                            self.string_builder_end();
-                        } else {
-                            self.string_builder_start();
-                            self.lv_load(&lv);
-                            self.append(&ty);
-                            self.gen_expr(value);
-                            self.append(&value.ty);
-                            self.string_builder_end();
-                        }
+                        self.lv_load(&lv);
+                        self.concat(std::slice::from_ref(value), Some(ty.clone()));
                     }
                     Operand::Prim(p) => {
                         self.lv_load(&lv);

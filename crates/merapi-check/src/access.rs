@@ -17,15 +17,35 @@ const FIRSTASGOP: u32 = 12;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Extra {
     None,
-    Compound(BinaryOp, Operand),
+    Compound(BinaryOp, Operand, bool),
     Inc(PrimitiveType),
 }
 
-fn compound_code(op: BinaryOp, operand: Operand) -> u32 {
+fn long_count(op: BinaryOp, value: &Expr) -> bool {
+    matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr)
+        && matches!(
+            value.kind,
+            ExprKind::Convert {
+                from: PrimitiveType::Long,
+                ..
+            }
+        )
+}
+
+fn compound_code(op: BinaryOp, operand: Operand, long_count: bool) -> u32 {
     let p = match operand {
         Operand::String => return (131 + 1 - 96) * 2 + FIRSTASGOP,
         Operand::Prim(p) => p,
     };
+    if long_count {
+        let base: u32 = match op {
+            BinaryOp::Shl => 270,
+            BinaryOp::Shr => 272,
+            _ => 274,
+        };
+        let opcode = base + u32::from(p == PrimitiveType::Long);
+        return (opcode - 270 + 131 + 2 - 96) * 2 + FIRSTASGOP;
+    }
     let base: u32 = match op {
         BinaryOp::Add => 96,
         BinaryOp::Sub => 100,
@@ -62,9 +82,10 @@ fn boxed_prim(descriptor: Symbol) -> Option<PrimitiveType> {
     })
 }
 
-fn compound_param(op: BinaryOp, operand: Operand) -> Type {
+fn compound_param(op: BinaryOp, operand: Operand, long_count: bool) -> Type {
     match (op, operand) {
         (_, Operand::String) => Type::Error,
+        _ if long_count => Type::Primitive(PrimitiveType::Long),
         (BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr, _) => Type::Primitive(PrimitiveType::Int),
         (_, Operand::Prim(p)) => Type::Primitive(p),
     }
@@ -190,8 +211,8 @@ impl Scan<'_> {
                         self.found.push((
                             target.pos,
                             k,
-                            compound_code(*op, *operand),
-                            Extra::Compound(*op, *operand),
+                            compound_code(*op, *operand, long_count(*op, value)),
+                            Extra::Compound(*op, *operand, long_count(*op, value)),
                         ));
                     }
                     self.receiver_of(target);
@@ -265,6 +286,37 @@ struct Rewrite<'a> {
     names: &'a FxHashMap<(Key, u32), (Symbol, Symbol)>,
 }
 
+fn assign(target: Expr, value: Expr) -> Expr {
+    let ty = target.ty.clone();
+    let pos = value.pos;
+    Expr::new(
+        ExprKind::Assign {
+            target: Box::new(target),
+            value: Box::new(value),
+        },
+        ty,
+        pos,
+    )
+}
+
+fn seq(first: Option<Expr>, then: Expr) -> Expr {
+    match first {
+        Some(first) => {
+            let ty = then.ty.clone();
+            let pos = then.pos;
+            Expr::new(
+                ExprKind::Seq {
+                    first: Box::new(first),
+                    then: Box::new(then),
+                },
+                ty,
+                pos,
+            )
+        }
+        None => then,
+    }
+}
+
 fn pure(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::This | ExprKind::Local(_) | ExprKind::Const | ExprKind::Null => true,
@@ -275,38 +327,34 @@ fn pure(e: &Expr) -> bool {
 }
 
 impl Rewrite<'_> {
-    fn once(&self, recv: Vec<Expr>) -> (Vec<Expr>, Vec<Expr>) {
-        let Some(r) = recv.first() else {
-            return (Vec::new(), Vec::new());
-        };
-        if pure(r) {
-            return (recv.clone(), recv);
-        }
-        let r = recv
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| Expr::error(TextSize::from(0)));
+    fn temp(&self, ty: Type, pos: TextSize) -> Expr {
         let mut temps = self.temps.borrow_mut();
         let id = LocalId(self.temp_base.get() + temps.len() as u32);
         temps.push(LocalVar {
             name: Symbol::intern("access$tmp"),
-            ty: r.ty.clone(),
-            pos: r.pos,
+            ty: ty.clone(),
+            pos,
             synthetic: true,
             is_final: false,
             kind: VarKind::Local,
         });
-        let ty = r.ty.clone();
-        let pos = r.pos;
-        let store = Expr::new(
-            ExprKind::Assign {
-                target: Box::new(Expr::new(ExprKind::Local(id), ty.clone(), pos)),
-                value: Box::new(r),
-            },
-            ty.clone(),
-            pos,
-        );
-        (vec![store], vec![Expr::new(ExprKind::Local(id), ty, pos)])
+        Expr::new(ExprKind::Local(id), ty, pos)
+    }
+
+    fn once(&self, recv: Vec<Expr>) -> (Option<Expr>, Vec<Expr>) {
+        let mut recv = recv;
+        for r in recv.iter_mut() {
+            self.expr(r);
+        }
+        match recv.pop() {
+            Some(r) if !pure(&r) => {
+                let t = self.temp(r.ty.clone(), r.pos);
+                let store = assign(t.clone(), r);
+                (Some(store), vec![t])
+            }
+            Some(r) => (None, vec![r]),
+            None => (None, Vec::new()),
+        }
     }
 
     fn boxed_op(
@@ -356,10 +404,14 @@ impl Rewrite<'_> {
     }
 
     fn call(&self, key: Key, code: u32, mut args: Vec<Expr>, ty: Type, pos: TextSize) -> Expr {
-        let (name, descriptor) = self.names[&(key, code)];
         for a in args.iter_mut() {
             self.expr(a);
         }
+        self.invoke(key, code, args, ty, pos)
+    }
+
+    fn invoke(&self, key: Key, code: u32, args: Vec<Expr>, ty: Type, pos: TextSize) -> Expr {
+        let (name, descriptor) = self.names[&(key, code)];
         Expr::new(
             ExprKind::Invoke {
                 kind: InvokeKind::Static,
@@ -545,14 +597,14 @@ impl Rewrite<'_> {
                         let Operand::Prim(p) = operand else {
                             return Expr::error(pos);
                         };
+                        let (store, recv) = self.once(recv);
                         let mut v = *value;
                         self.expr(&mut v);
-                        let (outer, inner) = self.once(recv);
-                        let read = self.call(k, DEREF, inner, fty.clone(), pos);
+                        let read = self.invoke(k, DEREF, recv.clone(), fty.clone(), pos);
                         let combined = self.boxed_op(k, read, op, p, v, pos);
-                        let mut args = outer;
+                        let mut args = recv;
                         args.push(combined);
-                        self.call(k, ASSIGN, args, fty, pos)
+                        seq(store, self.invoke(k, ASSIGN, args, fty, pos))
                     }
                     Some(k) => {
                         let mut args = recv;
@@ -572,8 +624,14 @@ impl Rewrite<'_> {
                             }
                             _ => value,
                         };
+                        let long = long_count(op, &value);
+                        let code = compound_code(op, operand, long);
+                        let value = match value.kind {
+                            ExprKind::Convert { expr, .. } if long => *expr,
+                            kind => Expr { kind, ..value },
+                        };
                         args.push(value);
-                        self.call(k, compound_code(op, operand), args, fty, pos)
+                        self.call(k, code, args, fty, pos)
                     }
                     None => {
                         let mut t = target;
@@ -602,8 +660,7 @@ impl Rewrite<'_> {
                 let (k, recv, fty, target) = self.split(*target);
                 match k {
                     Some(k) if boxed_prim(k.member.descriptor).is_some() => {
-                        let (outer, inner) = self.once(recv);
-                        let read = self.call(k, DEREF, inner, fty.clone(), pos);
+                        let (store, recv) = self.once(recv);
                         let one =
                             Expr::constant(Const::Int(1), Type::Primitive(PrimitiveType::Int), pos);
                         let op = if increment {
@@ -613,25 +670,18 @@ impl Rewrite<'_> {
                         };
                         let p = crate::types::binary_promote(operand, PrimitiveType::Int);
                         let one = crate::attr::convert_prim(one, PrimitiveType::Int, p);
+                        let read = self.invoke(k, DEREF, recv.clone(), fty.clone(), pos);
                         let combined = self.boxed_op(k, read, op, p, one, pos);
-                        let mut args = outer;
+                        let mut args = recv.clone();
                         args.push(combined);
-                        let assigned = self.call(k, ASSIGN, args, fty.clone(), pos);
+                        let update = self.invoke(k, ASSIGN, args, fty.clone(), pos);
                         if prefix {
-                            assigned
+                            seq(store, update)
                         } else {
-                            let back = if increment {
-                                BinaryOp::Sub
-                            } else {
-                                BinaryOp::Add
-                            };
-                            let one = Expr::constant(
-                                Const::Int(1),
-                                Type::Primitive(PrimitiveType::Int),
-                                pos,
-                            );
-                            let one = crate::attr::convert_prim(one, PrimitiveType::Int, p);
-                            self.boxed_op(k, assigned, back, p, one, pos)
+                            let old = self.temp(fty.clone(), pos);
+                            let read = self.invoke(k, DEREF, recv, fty.clone(), pos);
+                            let rest = seq(Some(update), old.clone());
+                            seq(store, seq(Some(assign(old, read)), rest))
                         }
                     }
                     Some(k) => {
@@ -751,13 +801,19 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
             (Type::Primitive(p), _) => *p,
             _ => PrimitiveType::Int,
         };
-        if let Extra::Compound(op, operand) = a.extra {
+        if let Extra::Compound(op, operand, long) = a.extra {
+            let count = local(params.len() - 1);
+            let count = if long {
+                crate::attr::convert_prim(count, PrimitiveType::Long, PrimitiveType::Int)
+            } else {
+                count
+            };
             let value = Expr::new(
                 ExprKind::CompoundAssign {
                     op,
                     operand,
                     target: Box::new(target),
-                    value: Box::new(local(params.len() - 1)),
+                    value: Box::new(count),
                 },
                 fty.clone(),
                 pos,
@@ -942,8 +998,8 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit]) {
             let f = key.member.descriptor.as_str();
             match (code, extra) {
                 (ASSIGN, _) => format!("({this}{f}){f}"),
-                (_, Extra::Compound(op, operand)) => {
-                    let param = match compound_param(op, operand) {
+                (_, Extra::Compound(op, operand, long)) => {
+                    let param = match compound_param(op, operand, long) {
                         Type::Primitive(p) => p.descriptor().to_string(),
                         _ => "Ljava/lang/Object;".to_string(),
                     };
@@ -998,11 +1054,25 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit]) {
         .enumerate()
         .map(|(i, u)| (u.class, i))
         .collect();
-    let _ = &index;
+    let mut insert_at: Vec<usize> = units
+        .iter()
+        .map(|u| {
+            u.methods
+                .iter()
+                .position(|m| {
+                    m.flags.contains(Flags::SYNTHETIC)
+                        && (m.name.as_str().starts_with("lambda$")
+                            || m.name.as_str().starts_with("access$"))
+                })
+                .unwrap_or(u.methods.len())
+        })
+        .collect();
     for a in &accessors {
         if let Some(&i) = index.get(&a.owner) {
             let pos = units[i].decl_pos;
-            units[i].methods.push(accessor_body(model, a, pos));
+            let at = insert_at[i];
+            units[i].methods.insert(at, accessor_body(model, a, pos));
+            insert_at[i] += 1;
         }
     }
 }
