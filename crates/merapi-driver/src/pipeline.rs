@@ -467,19 +467,27 @@ pub fn compile(
         for (_, a) in &attributed {
             reporter.emit(&a.validate_diagnostics);
         }
-        for (i, a) in attributed {
+        let stop = |state, errors: usize| options.should_stop.should_stop(state, errors > 0);
+        let flows: Vec<Option<Vec<Diagnostic>>> = attributed
+            .par_iter()
+            .map(|(_, a)| {
+                (!stop(CompileState::Flow, 0) || !stop(CompileState::Flow, 1))
+                    .then(|| merapi_check::flow_nest(&a.units, &types))
+            })
+            .collect();
+        for ((i, a), flow) in attributed.into_iter().zip(flows) {
             reporter.emit(&a.diagnostics);
             if let Some(node) = sources_db.class_node(i) {
                 let file = sources_db.files[sources_db.classes()[i].file].file;
                 reporter.attributed(file, node.text_range());
             }
-            let stop = |state, errors: usize| options.should_stop.should_stop(state, errors > 0);
-            if !stop(CompileState::Flow, reporter.error_count()) {
-                let flow = merapi_check::flow_nest(&a.units, &types);
+            if !stop(CompileState::Flow, reporter.error_count())
+                && let Some(flow) = flow
+            {
                 reporter.emit(&flow);
             }
             if reporter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
-                for mut unit in a.units {
+                for unit in a.units {
                     if implicit_none && implicit.contains(&unit.file) {
                         continue;
                     }
@@ -488,8 +496,6 @@ pub fn compile(
                     {
                         continue;
                     }
-                    merapi_check::translate_class(&types, &mut unit);
-                    merapi_check::transpatterns::trans_patterns(&types, &mut unit, major_version);
                     todo.push(unit);
                 }
             }
@@ -497,6 +503,10 @@ pub fn compile(
         if reporter.error_count() > 0 {
             return reporter.finish();
         }
+        todo.par_iter_mut().for_each(|unit| {
+            merapi_check::translate_class(&types, unit);
+            merapi_check::transpatterns::trans_patterns(&types, unit, major_version);
+        });
         let mut preview_files: Vec<merapi_span::FileId> = Vec::new();
         for u in todo.iter().filter(|u| u.preview) {
             if !preview_files.contains(&u.file) {
@@ -523,11 +533,11 @@ pub fn compile(
         nests
             .par_iter_mut()
             .for_each(|units| merapi_check::lower_nest(&model, units, major_version));
-        for units in nests.iter_mut() {
+        nests.par_iter_mut().for_each(|units| {
             for unit in units.iter_mut() {
                 merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version);
             }
-        }
+        });
         nests
             .par_iter_mut()
             .for_each(|units| merapi_check::private_access(&model, units, major_version < 55));
