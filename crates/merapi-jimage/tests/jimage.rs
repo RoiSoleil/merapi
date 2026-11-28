@@ -237,11 +237,13 @@ fn jlink(jdk: &Jdk, options: &[&str]) -> Option<PathBuf> {
         return None;
     }
     std::fs::write(image.join("merapi-complete"), b"").ok()?;
-    if std::fs::rename(&image, &out).is_err() && !out.join("merapi-complete").is_file() {
-        let _ = std::fs::remove_dir_all(&out);
-        std::fs::rename(&image, &out).ok()?;
+    for attempt in 0..3 {
+        if std::fs::rename(&image, &out).is_ok() || out.join("merapi-complete").is_file() {
+            return Some(out);
+        }
+        let _ = std::fs::rename(&out, staging.path().join(format!("stale-{attempt}")));
     }
-    Some(out)
+    out.join("merapi-complete").is_file().then_some(out)
 }
 
 fn compare_with_system(jdk: &Jdk, image_path: &Path) -> usize {
