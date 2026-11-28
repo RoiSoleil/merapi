@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use merapi_testkit::{Compiler, Fixture, jdk, oracle};
 
@@ -28,31 +30,58 @@ fn fixtures_match_javac() {
         mode: "javac",
     };
     let work = tempfile::tempdir().unwrap();
+    let fixtures = Fixture::discover(&root);
+    assert!(!fixtures.is_empty());
+    let jobs = std::env::var("MERAPI_ORACLE_JOBS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|jobs| *jobs > 0)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .div_ceil(2)
+        });
+    let next = AtomicUsize::new(0);
+    let results = Mutex::new(vec![None; fixtures.len()]);
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.min(fixtures.len()) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(fixture) = fixtures.get(index) else {
+                        break;
+                    };
+                    let outcome = if fixture.min_jdk.is_some_and(|min| jdk.feature < min) {
+                        None
+                    } else {
+                        let dir = work.path().join(index.to_string());
+                        let comparison =
+                            oracle::compare(&jdk, &javac, &merapi, fixture, &dir).unwrap();
+                        Some((comparison.passed(), comparison.mismatches))
+                    };
+                    results.lock().unwrap()[index] = Some(outcome);
+                }
+            });
+        }
+    });
     let mut regressions = Vec::new();
     let mut newly_passing = Vec::new();
     let mut passed = 0;
-    let fixtures = Fixture::discover(&root);
-    assert!(!fixtures.is_empty());
     let mut skipped = 0;
-    for (index, fixture) in fixtures.iter().enumerate() {
-        if fixture.min_jdk.is_some_and(|min| jdk.feature < min) {
+    for (fixture, result) in fixtures.iter().zip(results.into_inner().unwrap()) {
+        let Some((ok, mismatches)) = result.expect("every fixture is compared") else {
             skipped += 1;
             continue;
-        }
-        let dir = work.path().join(index.to_string());
-        let comparison = oracle::compare(&jdk, &javac, &merapi, fixture, &dir).unwrap();
+        };
         let expected = expected_pass.contains(&fixture.name);
-        if comparison.passed() {
+        if ok {
             passed += 1;
             if !expected {
                 newly_passing.push(fixture.name.clone());
             }
         } else if expected {
-            regressions.push(format!(
-                "{}:\n{}",
-                fixture.name,
-                comparison.mismatches.join("\n")
-            ));
+            regressions.push(format!("{}:\n{}", fixture.name, mismatches.join("\n")));
         }
     }
     eprintln!(
