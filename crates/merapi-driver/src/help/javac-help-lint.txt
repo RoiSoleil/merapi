@@ -1,0 +1,49 @@
+The supported keys for -Xlint are:
+    all                  Enable all lint warning categories
+    auxiliaryclass       Warn about an auxiliary class that is hidden in a source file, and is used from other files.
+    cast                 Warn about use of unnecessary casts.
+    classfile            Warn about issues related to classfile contents.
+    dangling-doc-comments Warn about dangling documentation comments, not attached to any declaration.
+    dep-ann              Warn about items marked as deprecated in JavaDoc but not using the @Deprecated annotation.
+    deprecation          Warn about use of deprecated items.
+    divzero              Warn about division by constant integer 0.
+    empty                Warn about empty statement after if.
+    exports              Warn about issues regarding module exports.
+    fallthrough          Warn about falling through from one case of a switch statement to the next.
+    finally              Warn about finally clauses that do not terminate normally.
+    identity             Warn about uses of value-based classes where an identity class is expected.
+    incubating           Warn about use of incubating modules.
+    lossy-conversions    Warn about possible lossy conversions in compound assignment and bit shift operations.
+    missing-explicit-ctor Warn about missing explicit constructors in public and protected classes in exported packages.
+    module               Warn about module system related issues.
+    opens                Warn about issues regarding module opens.
+    options              Warn about issues relating to use of command line options.
+    output-file-clash    Warn when an output file is overwritten during compilation. This can occur, for example,
+                         on case-insensitive filesystems. Covers class files, native header files, and source files.
+    overloads            Warn about issues regarding method overloads.
+    overrides            Warn about issues regarding method overrides.
+    path                 Warn about invalid path elements on the command line.
+    preview              Warn about use of preview language features.
+    processing           Warn about issues regarding annotation processing.
+    rawtypes             Warn about use of raw types.
+    removal              Warn about use of API that has been marked for removal.
+    requires-automatic   Warn about use of automatic modules in the requires clauses.
+    requires-transitive-automatic Warn about automatic modules in requires transitive.
+    restricted           Warn about use of restricted methods.
+    serial               Warn about Serializable classes that do not have a serialVersionUID field. 
+                         Also warn about other suspect declarations in Serializable and Externalizable classes and interfaces.
+    static               Warn about accessing a static member using an instance.
+    strictfp             Warn about unnecessary use of the strictfp modifier.
+    synchronization      Deprecated alias for 'identity' with an identical effect. Users are encouraged to use
+                         'identity' instead of 'synchronization' for all current and future uses.
+    text-blocks          Warn about inconsistent white space characters in text block indentation.
+    this-escape          Warn when a constructor invokes a method that could be overriden in an external subclass.
+                         Such a method would execute before the subclass constructor completes its initialization.
+    try                  Warn about issues relating to use of try blocks (i.e. try-with-resources).
+    unchecked            Warn about unchecked operations.
+    varargs              Warn about potentially unsafe vararg methods.
+    none                 Disable all lint warning categories
+The following lint warning categories are enabled by default:
+    dep-ann, identity, incubating, module, opens, preview, removal, requires-transitive-automatic, strictfp.
+Categories and their aliases can be used interchangeably; for example, the flag
+'-Xlint:identity,synchronization' would be redundant.

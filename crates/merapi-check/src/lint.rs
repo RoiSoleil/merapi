@@ -1,29 +1,159 @@
+use merapi_diag::{Diagnostic, MessageKey};
 use merapi_syntax::SyntaxKind::STRING_LITERAL;
 use merapi_syntax::ast::{self, AstNode};
 
-pub const UNCHECKED: u8 = 1;
-pub const RAWTYPES: u8 = 2;
-pub const DEPRECATION: u8 = 4;
-pub const REMOVAL: u8 = 8;
-pub const OPTIONS: u8 = 16;
-pub const MODULE: u8 = 32;
-pub const INCUBATING: u8 = 64;
+pub type LintSet = u64;
 
-pub fn category_bit(category: &str) -> u8 {
-    match category {
-        "unchecked" => UNCHECKED,
-        "rawtypes" => RAWTYPES,
-        "deprecation" => DEPRECATION,
-        "removal" => REMOVAL,
-        "options" => OPTIONS,
-        "module" => MODULE,
-        "incubating" => INCUBATING,
-        "all" => UNCHECKED | RAWTYPES | DEPRECATION | REMOVAL | OPTIONS | MODULE | INCUBATING,
-        _ => 0,
+pub struct Category {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub suppressible: bool,
+    pub default: bool,
+}
+
+const fn category(name: &'static str, suppressible: bool, default: bool) -> Category {
+    Category {
+        name,
+        aliases: &[],
+        suppressible,
+        default,
     }
 }
 
-pub fn suppressions(mods: Option<&ast::Modifiers>) -> u8 {
+pub const CATEGORIES: &[Category] = &[
+    category("auxiliaryclass", true, false),
+    category("cast", true, false),
+    category("classfile", false, false),
+    category("dangling-doc-comments", true, false),
+    category("deprecation", true, false),
+    category("dep-ann", true, true),
+    category("divzero", true, false),
+    category("empty", true, false),
+    category("exports", true, false),
+    category("fallthrough", true, false),
+    category("finally", true, false),
+    Category {
+        name: "identity",
+        aliases: &["synchronization"],
+        suppressible: true,
+        default: true,
+    },
+    category("incubating", false, true),
+    category("lossy-conversions", true, false),
+    category("missing-explicit-ctor", true, false),
+    category("module", true, true),
+    category("opens", true, true),
+    category("options", false, false),
+    category("output-file-clash", false, false),
+    category("overloads", true, false),
+    category("overrides", true, false),
+    category("path", false, false),
+    category("processing", false, false),
+    category("rawtypes", true, false),
+    category("removal", true, true),
+    category("requires-automatic", true, false),
+    category("requires-transitive-automatic", true, true),
+    category("serial", true, false),
+    category("static", true, false),
+    category("strictfp", true, true),
+    category("text-blocks", true, false),
+    category("this-escape", true, false),
+    category("try", true, false),
+    category("unchecked", true, false),
+    category("varargs", true, false),
+    category("preview", true, true),
+    category("restricted", true, false),
+];
+
+pub const ALL: LintSet = (1 << CATEGORIES.len()) - 1;
+
+pub fn index(name: &str) -> Option<usize> {
+    CATEGORIES
+        .iter()
+        .position(|c| c.name == name || c.aliases.contains(&name))
+}
+
+pub fn category_bit(name: &str) -> LintSet {
+    index(name).map_or(0, |i| 1 << i)
+}
+
+pub fn get(bit: LintSet) -> Option<&'static Category> {
+    (bit != 0 && bit.is_power_of_two())
+        .then(|| CATEGORIES.get(bit.trailing_zeros() as usize))
+        .flatten()
+}
+
+pub fn suppressible(name: &str) -> bool {
+    index(name).is_some_and(|i| CATEGORIES[i].suppressible)
+}
+
+pub fn defaults(source: u32, preview: bool) -> LintSet {
+    let mut set = 0;
+    for (i, c) in CATEGORIES.iter().enumerate() {
+        let on = match c.name {
+            "dep-ann" => source >= 9,
+            "strictfp" => source >= 17,
+            "preview" => !preview,
+            _ => c.default,
+        };
+        if on {
+            set |= 1 << i;
+        }
+    }
+    set
+}
+
+pub const UNCHECKED: LintSet = 1 << 33;
+pub const RAWTYPES: LintSet = 1 << 23;
+pub const DEPRECATION: LintSet = 1 << 4;
+pub const REMOVAL: LintSet = 1 << 24;
+pub const OPTIONS: LintSet = 1 << 17;
+pub const MODULE: LintSet = 1 << 15;
+pub const INCUBATING: LintSet = 1 << 12;
+pub const PREVIEW: LintSet = 1 << 35;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiagFlags {
+    pub aggregate: bool,
+    pub mandatory: bool,
+    pub default_enabled: bool,
+    pub strict: bool,
+}
+
+pub fn flags(d: &Diagnostic) -> DiagFlags {
+    let key: &MessageKey = &d.key;
+    if *key == crate::lint_messages::SUN_PROPRIETARY {
+        return DiagFlags {
+            strict: true,
+            ..DiagFlags::default()
+        };
+    }
+    match d.lint {
+        Some("unchecked" | "removal" | "preview") => DiagFlags {
+            aggregate: true,
+            mandatory: true,
+            default_enabled: true,
+            strict: false,
+        },
+        Some("deprecation")
+            if *key != crate::lint_messages::DEPRECATED_ANNOTATION_HAS_NO_EFFECT =>
+        {
+            DiagFlags {
+                aggregate: true,
+                mandatory: true,
+                default_enabled: true,
+                strict: false,
+            }
+        }
+        Some("options") => DiagFlags {
+            default_enabled: true,
+            ..DiagFlags::default()
+        },
+        _ => DiagFlags::default(),
+    }
+}
+
+pub fn suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
     let Some(mods) = mods else {
         return 0;
     };
@@ -46,8 +176,35 @@ pub fn suppressions(mods: Option<&ast::Modifiers>) -> u8 {
             .filter_map(|e| e.into_token())
             .filter(|t| t.kind() == STRING_LITERAL)
         {
-            out |= category_bit(t.text().trim_matches('"'));
+            let name = t.text().trim_matches('"');
+            if suppressible(name) {
+                out |= category_bit(name);
+            }
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bits_match_names() {
+        for (bit, name) in [
+            (UNCHECKED, "unchecked"),
+            (RAWTYPES, "rawtypes"),
+            (DEPRECATION, "deprecation"),
+            (REMOVAL, "removal"),
+            (OPTIONS, "options"),
+            (MODULE, "module"),
+            (INCUBATING, "incubating"),
+            (PREVIEW, "preview"),
+        ] {
+            assert_eq!(category_bit(name), bit, "{name}");
+        }
+        assert_eq!(category_bit("synchronization"), category_bit("identity"));
+        assert_eq!(category_bit("all"), 0);
+        assert!(!suppressible("options"));
+    }
 }

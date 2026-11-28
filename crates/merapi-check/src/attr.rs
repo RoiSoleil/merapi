@@ -30,7 +30,7 @@ pub struct ClassCx<'a> {
     pub ids: std::cell::Cell<u32>,
     pub uses_assert: std::cell::Cell<bool>,
     pub this_type: Type,
-    pub class_suppress: u8,
+    pub class_suppress: crate::lint::LintSet,
     pub outers: Vec<OuterLevel<'a>>,
     pub nested: std::cell::RefCell<Vec<ClassUnit>>,
     pub preview: bool,
@@ -108,7 +108,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) lambda: Option<crate::lambda::LambdaCx<'c>>,
     pub(crate) speculative: bool,
     labeled_loop: bool,
-    pub suppress: u8,
+    pub suppress: crate::lint::LintSet,
     pub scope: TypeScope<'a>,
     pub frame: u32,
     pub enum_params: Option<(LocalId, LocalId)>,
@@ -1322,6 +1322,7 @@ pub struct OuterLevel<'a> {
     pub this_type: Type,
     pub locals: Vec<OuterLocal>,
     pub instance: bool,
+    pub suppress: crate::lint::LintSet,
 }
 
 static NEXT_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -1356,13 +1357,8 @@ impl<'a> ClassCx<'a> {
             ids: std::cell::Cell::new(0),
             uses_assert: std::cell::Cell::new(false),
             this_type: sources.source_this_type(index),
-            class_suppress: crate::lint::suppressions(
-                sources
-                    .decl(index)
-                    .as_ref()
-                    .and_then(crate::enter::decl_modifiers)
-                    .as_ref(),
-            ),
+            class_suppress: class_suppressions(sources, index)
+                | outers.iter().fold(0, |acc, o| acc | o.suppress),
             outers,
             nested: std::cell::RefCell::new(Vec::new()),
             preview: sources.options.preview,
@@ -1378,8 +1374,19 @@ impl<'a> ClassCx<'a> {
             this_type: self.this_type.clone(),
             locals,
             instance: true,
+            suppress: self.class_suppress,
         }
     }
+}
+
+fn class_suppressions(sources: &Sources, index: usize) -> crate::lint::LintSet {
+    crate::lint::suppressions(
+        sources
+            .decl(index)
+            .as_ref()
+            .and_then(crate::enter::decl_modifiers)
+            .as_ref(),
+    )
 }
 
 pub fn member_outers<'a>(
@@ -1402,6 +1409,7 @@ pub fn member_outers<'a>(
             this_type: sources.source_this_type(o),
             locals: Vec::new(),
             instance,
+            suppress: class_suppressions(sources, o),
         });
         instance = instance && c.has_outer_this;
         current = c.outer;

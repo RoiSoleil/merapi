@@ -413,6 +413,15 @@ pub fn compare_cached(
         candidate_time: actual.elapsed,
         ..Comparison::default()
     };
+    if fixture.exact_stderr && expected.stderr != actual.stderr {
+        comparison.mismatches.push(format!(
+            "stderr differs\n--- {} stderr\n{}--- {} stderr\n{}",
+            oracle.name(),
+            expected.stderr,
+            candidate.name(),
+            actual.stderr
+        ));
+    }
     if expected.success != actual.success {
         comparison.mismatches.push(format!(
             "{} {}, {} {}\n--- {} stderr\n{}--- {} stderr\n{}",

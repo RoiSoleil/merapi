@@ -1,9 +1,11 @@
 pub mod argfile;
 pub mod encoding;
+mod lints;
 mod modules;
 pub mod options;
 mod pipeline;
 mod release;
+mod report;
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -75,6 +77,13 @@ fn version_text(mode: Mode) -> String {
         Mode::Merapi => format!("merapi {VERSION}\n"),
         Mode::Javac => format!("javac {JAVA_FEATURE}\n"),
         Mode::Ecj => format!("Eclipse Compiler for Java(TM) (Merapi {VERSION})\n"),
+    }
+}
+
+fn full_version_text(mode: Mode) -> String {
+    match mode {
+        Mode::Javac => format!("javac full version \"{JAVA_FEATURE}\"\n"),
+        _ => version_text(mode),
     }
 }
 
@@ -264,8 +273,32 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             let _ = write!(early.out.stdout, "{}", version_text(mode));
             ExitCode::Ok
         }
+        Action::FullVersion => {
+            let _ = write!(early.out.stdout, "{}", full_version_text(mode));
+            ExitCode::Ok
+        }
         Action::Help => {
-            let _ = write!(early.out.stdout, "{}", usage_text(mode));
+            let text = match mode {
+                Mode::Javac => include_str!("help/javac-help.txt").to_string(),
+                _ => usage_text(mode),
+            };
+            let _ = write!(early.out.stdout, "{text}");
+            ExitCode::Ok
+        }
+        Action::HelpExtra => {
+            let _ = write!(
+                early.out.stdout,
+                "{}",
+                include_str!("help/javac-help-extra.txt")
+            );
+            ExitCode::Ok
+        }
+        Action::HelpLint => {
+            let _ = write!(
+                early.out.stdout,
+                "{}",
+                include_str!("help/javac-help-lint.txt")
+            );
             ExitCode::Ok
         }
         Action::Compile => compile(&options, charset, &early.sources, &mut emitter, early.out),

@@ -560,7 +560,9 @@ impl<'a> Attr<'a, '_> {
     }
 
     fn nested_outers(&self, inner: usize) -> Vec<OuterLevel<'a>> {
-        let mut outers = vec![self.cx.level(self.visible_locals())];
+        let mut level = self.cx.level(self.visible_locals());
+        level.suppress |= self.suppress;
+        let mut outers = vec![level];
         outers.extend(self.cx.outers.iter().cloned());
         recompute_instances(self.cx.sources, inner, &mut outers);
         outers

@@ -24,6 +24,7 @@ mod lambda;
 mod lambda_serial;
 pub mod lambda_to_method;
 pub mod lint;
+pub mod lint_messages;
 mod lower;
 pub mod messages;
 pub mod modules;
@@ -43,7 +44,9 @@ pub mod walk;
 
 pub use access::private_access;
 pub use attr::{Attributed, attribute};
-pub use enter::{CheckOptions, Entered, ParsedFile, SourceClass, Sources, enter, needs_signature};
+pub use enter::{
+    CheckOptions, Entered, NestKind, ParsedFile, SourceClass, Sources, enter, needs_signature,
+};
 pub use flow::flow_nest;
 pub use lower::lower_nest;
 pub use transtypes::translate_class;

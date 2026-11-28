@@ -349,3 +349,24 @@ pub const PLUGIN_NOT_FOUND: MessageKey = MessageKey {
     javac: "plug-in not found: {0}",
     ecj: "plug-in not found: {0}",
 };
+
+pub const WARNINGS_AND_WERROR: MessageKey = MessageKey {
+    code: "M0401",
+    merapi: "warnings found and `-Werror` specified",
+    javac: "warnings found and -Werror specified",
+    ecj: "warnings found and -Werror specified",
+};
+
+pub const COUNT_ERROR_RECOMPILE: MessageKey = MessageKey {
+    code: "M0402",
+    merapi: "only showing the first {0} errors, of {1} total; use -Xmaxerrs if you would like to see more",
+    javac: "only showing the first {0} errors, of {1} total; use -Xmaxerrs if you would like to see more",
+    ecj: "only showing the first {0} errors, of {1} total; use -Xmaxerrs if you would like to see more",
+};
+
+pub const COUNT_WARN_RECOMPILE: MessageKey = MessageKey {
+    code: "M0403",
+    merapi: "only showing the first {0} warnings, of {1} total; use -Xmaxwarns if you would like to see more",
+    javac: "only showing the first {0} warnings, of {1} total; use -Xmaxwarns if you would like to see more",
+    ecj: "only showing the first {0} warnings, of {1} total; use -Xmaxwarns if you would like to see more",
+};

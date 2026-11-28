@@ -240,6 +240,12 @@ errors/unreachable
 errors/var-decl-not-allowed
 errors/void-value
 errors/xplugin-not-found
+lints/maxwarns
+lints/notes-plural
+lints/nowarn
+lints/suppress
+lints/werror-custom
+lints/werror-plain
 modules/add-exports
 modules/add-exports-release
 modules/add-modules-missing

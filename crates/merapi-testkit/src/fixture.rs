@@ -9,6 +9,7 @@ pub struct Fixture {
     pub main: Option<String>,
     pub program_args: Vec<String>,
     pub min_jdk: Option<u32>,
+    pub exact_stderr: bool,
 }
 
 fn read_tokens(path: &Path) -> Vec<String> {
@@ -55,6 +56,7 @@ impl Fixture {
             min_jdk: read_tokens(&dir.join("min-jdk"))
                 .first()
                 .and_then(|t| t.parse().ok()),
+            exact_stderr: dir.join("exact-stderr").is_file(),
         })
     }
 

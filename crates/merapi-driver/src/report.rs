@@ -1,0 +1,456 @@
+use std::collections::HashSet;
+
+use merapi_check::lint::{self, LintSet};
+use merapi_check::lint_messages as lm;
+use merapi_check::messages as cm;
+use merapi_diag::{Diagnostic, Emitter, MessageKey, Severity, messages};
+use merapi_span::{FileId, SourceMap, TextRange};
+
+use crate::lints::LintConfig;
+use crate::options::Options;
+use crate::{ExitCode, Output};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Deferred {
+    InFile,
+    AdditionalInFile,
+    InFiles,
+    AdditionalInFiles,
+}
+
+struct NoteKeys {
+    filename: MessageKey,
+    filename_additional: MessageKey,
+    plural: MessageKey,
+    plural_additional: MessageKey,
+    recompile: MessageKey,
+}
+
+const DEPRECATION_NOTES: NoteKeys = NoteKeys {
+    filename: cm::DEPRECATED_FILENAME,
+    filename_additional: lm::DEPRECATED_FILENAME_ADDITIONAL,
+    plural: cm::DEPRECATED_PLURAL,
+    plural_additional: lm::DEPRECATED_PLURAL_ADDITIONAL,
+    recompile: cm::DEPRECATED_RECOMPILE,
+};
+
+const REMOVAL_NOTES: NoteKeys = NoteKeys {
+    filename: lm::REMOVAL_FILENAME,
+    filename_additional: lm::REMOVAL_FILENAME_ADDITIONAL,
+    plural: lm::REMOVAL_PLURAL,
+    plural_additional: lm::REMOVAL_PLURAL_ADDITIONAL,
+    recompile: lm::REMOVAL_RECOMPILE,
+};
+
+const UNCHECKED_NOTES: NoteKeys = NoteKeys {
+    filename: cm::UNCHECKED_FILENAME,
+    filename_additional: lm::UNCHECKED_FILENAME_ADDITIONAL,
+    plural: cm::UNCHECKED_PLURAL,
+    plural_additional: lm::UNCHECKED_PLURAL_ADDITIONAL,
+    recompile: cm::UNCHECKED_RECOMPILE,
+};
+
+#[derive(Default)]
+struct Aggregator {
+    reported: HashSet<Option<FileId>>,
+    kind: Option<Deferred>,
+    source: Option<FileId>,
+    single: bool,
+    any_emitted: bool,
+}
+
+impl Aggregator {
+    fn aggregate(&mut self, file: Option<FileId>, verbose: bool, room: bool) -> bool {
+        if verbose {
+            if room {
+                self.reported.insert(file);
+                self.any_emitted = true;
+                return true;
+            }
+            match self.kind {
+                None => {
+                    self.kind = Some(if self.reported.contains(&file) {
+                        Deferred::AdditionalInFile
+                    } else {
+                        Deferred::InFile
+                    });
+                    self.source = file;
+                    self.single = true;
+                }
+                Some(Deferred::InFile | Deferred::AdditionalInFile) if self.source != file => {
+                    self.kind = Some(Deferred::AdditionalInFiles);
+                    self.single = false;
+                }
+                _ => {}
+            }
+        } else {
+            match self.kind {
+                None => {
+                    self.kind = Some(Deferred::InFile);
+                    self.source = file;
+                    self.single = true;
+                }
+                Some(Deferred::InFile) if self.source != file => {
+                    self.kind = Some(Deferred::InFiles);
+                    self.single = false;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn notes(&self, keys: &NoteKeys, sources: &SourceMap) -> Vec<Diagnostic> {
+        let Some(kind) = self.kind else {
+            return Vec::new();
+        };
+        let key = match kind {
+            Deferred::InFile => keys.filename,
+            Deferred::AdditionalInFile => keys.filename_additional,
+            Deferred::InFiles => keys.plural,
+            Deferred::AdditionalInFiles => keys.plural_additional,
+        };
+        let mut note = Diagnostic::new(Severity::Note, key);
+        if self.single {
+            let path = self
+                .source
+                .map(|f| sources.get(f).path().display().to_string())
+                .unwrap_or_default();
+            note = note.arg(path);
+        }
+        let mut out = vec![note];
+        if !self.any_emitted {
+            out.push(Diagnostic::new(Severity::Note, keys.recompile));
+        }
+        out
+    }
+}
+
+pub struct Limits {
+    pub max_errors: usize,
+    pub max_warnings: usize,
+}
+
+fn limit(flags: &[String], name: &str) -> usize {
+    let mut value = 100;
+    let mut iter = flags.iter();
+    while let Some(flag) = iter.next() {
+        if flag == name
+            && let Some(v) = iter.next()
+            && let Ok(n) = v.parse::<i64>()
+        {
+            value = if n <= 0 { usize::MAX } else { n as usize };
+        }
+    }
+    value
+}
+
+impl Limits {
+    pub fn new(flags: &[String]) -> Limits {
+        Limits {
+            max_errors: limit(flags, "-Xmaxerrs"),
+            max_warnings: limit(flags, "-Xmaxwarns"),
+        }
+    }
+}
+
+pub(crate) fn source_level_key(d: &Diagnostic) -> Option<String> {
+    let code = d.key.code;
+    if code == cm::CANT_APPLY_DIAMOND_SOURCE.code {
+        return Some(String::new());
+    }
+    [
+        cm::FEATURE_NOT_SUPPORTED_IN_SOURCE.code,
+        cm::FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL.code,
+        cm::PREVIEW_FEATURE_DISABLED_PLURAL.code,
+    ]
+    .contains(&code)
+    .then(|| d.args.first().cloned().unwrap_or_default())
+}
+
+pub struct Reporter<'e, 'o, 'w> {
+    pub emitter: &'e mut Emitter,
+    pub out: &'o mut Output<'w>,
+    sources: &'e SourceMap,
+    emit_warnings: bool,
+    pub lint: LintConfig,
+    limits: Limits,
+    suppressed_errors: usize,
+    suppressed_warnings: usize,
+    lint_warnings: LintSet,
+    nonlint_warnings: usize,
+    reported: HashSet<(FileId, u32)>,
+    source_level: HashSet<(FileId, &'static str, String)>,
+    deprecation: Aggregator,
+    removal: Aggregator,
+    unchecked: Aggregator,
+    compressed: bool,
+    decls: Vec<(FileId, TextRange, bool)>,
+    pending: Vec<Diagnostic>,
+    pub preview: (Vec<FileId>, u32),
+    pub buffer: Option<Vec<Diagnostic>>,
+}
+
+impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
+    pub fn new(
+        options: &Options,
+        emitter: &'e mut Emitter,
+        out: &'o mut Output<'w>,
+        sources: &'e SourceMap,
+    ) -> Reporter<'e, 'o, 'w> {
+        Reporter {
+            emitter,
+            out,
+            sources,
+            emit_warnings: !options.flags.iter().any(|f| f == "-nowarn"),
+            lint: LintConfig::new(&options.flags, crate::JAVA_FEATURE),
+            limits: Limits::new(&options.flags),
+            suppressed_errors: 0,
+            suppressed_warnings: 0,
+            lint_warnings: 0,
+            nonlint_warnings: 0,
+            reported: HashSet::new(),
+            source_level: HashSet::new(),
+            deprecation: Aggregator::default(),
+            removal: Aggregator::default(),
+            unchecked: Aggregator::default(),
+            compressed: false,
+            decls: Vec::new(),
+            pending: Vec::new(),
+            preview: (Vec::new(), 0),
+            buffer: None,
+        }
+    }
+
+    pub fn set_decls(&mut self, decls: Vec<(FileId, TextRange)>) {
+        self.decls = decls.into_iter().map(|(f, r)| (f, r, false)).collect();
+    }
+
+    pub fn attributed(&mut self, file: FileId, range: TextRange) {
+        self.flush();
+        for decl in &mut self.decls {
+            if decl.0 == file && decl.1 == range {
+                decl.2 = true;
+            }
+        }
+    }
+
+    fn awaits_lint(&self, d: &Diagnostic) -> bool {
+        let (Some(category), Some(label)) = (d.lint, &d.primary) else {
+            return false;
+        };
+        if !lint::suppressible(category) {
+            return false;
+        }
+        let at = label.span.range.start();
+        self.decls.iter().any(|(file, range, done)| {
+            !done && *file == label.span.file && (at == range.start() || range.contains(at))
+        })
+    }
+
+    fn flush_pending(&mut self) {
+        let pending = std::mem::take(&mut self.pending);
+        for d in pending {
+            self.warning(&d);
+        }
+    }
+
+    pub fn flush(&mut self) {
+        if let Some(buffered) = self.buffer.take() {
+            self.emit(&buffered);
+        }
+    }
+
+    fn write(&mut self, d: &Diagnostic) {
+        if d.severity == Severity::Warning {
+            match d.lint.map(lint::category_bit).filter(|b| *b != 0) {
+                Some(bit) => self.lint_warnings |= bit,
+                None => self.nonlint_warnings += 1,
+            }
+        }
+        let text = self.emitter.emit(d, self.sources);
+        let _ = write!(self.out.stderr, "{text}");
+    }
+
+    fn passes_lint(&mut self, d: &Diagnostic) -> bool {
+        let Some(category) = d.lint else {
+            return true;
+        };
+        let bit = lint::category_bit(category);
+        if bit == 0 {
+            return true;
+        }
+        let flags = lint::flags(d);
+        if !flags.default_enabled {
+            return self.lint.is_enabled(bit);
+        }
+        if !lint::suppressible(category) {
+            return !self.lint.is_disabled(bit);
+        }
+        true
+    }
+
+    pub fn emit(&mut self, diagnostics: &[Diagnostic]) {
+        if let Some(buffer) = &mut self.buffer {
+            buffer.extend_from_slice(diagnostics);
+            return;
+        }
+        for d in diagnostics {
+            match d.severity {
+                Severity::Warning => self.warning(d),
+                Severity::Error => self.error(d),
+                Severity::Note | Severity::Info => self.write(d),
+            }
+        }
+    }
+
+    fn warning(&mut self, d: &Diagnostic) {
+        if let Some(bit) = d.lint.map(lint::category_bit)
+            && bit != 0
+            && !self.lint.is_enabled(bit)
+            && !lint::flags(d).default_enabled
+        {
+            return;
+        }
+        if self.awaits_lint(d) {
+            self.pending.push(d.clone());
+            return;
+        }
+        if !self.passes_lint(d) {
+            return;
+        }
+        let flags = lint::flags(d);
+        let file = d.primary.as_ref().map(|l| l.span.file);
+        if flags.aggregate {
+            let bit = d.lint.map_or(0, lint::category_bit);
+            let verbose = self.lint.is_enabled(bit);
+            let room = self.emitter.warning_count() < self.limits.max_warnings;
+            let aggregator = match d.lint {
+                Some("deprecation") => Some(&mut self.deprecation),
+                Some("removal") => Some(&mut self.removal),
+                Some("unchecked") => Some(&mut self.unchecked),
+                _ => None,
+            };
+            if let Some(agg) = aggregator
+                && !agg.aggregate(file, verbose, room)
+            {
+                return;
+            }
+        }
+        if flags.strict {
+            self.write(d);
+            return;
+        }
+        if self.emit_warnings || flags.mandatory {
+            if self.emitter.warning_count() < self.limits.max_warnings {
+                self.write(d);
+            } else {
+                self.suppressed_warnings += 1;
+            }
+        }
+    }
+
+    fn error(&mut self, d: &Diagnostic) {
+        if let Some(label) = &d.primary
+            && !self
+                .reported
+                .insert((label.span.file, u32::from(label.span.range.start())))
+        {
+            return;
+        }
+        if let Some(key) = source_level_key(d)
+            && let Some(label) = &d.primary
+            && !self.source_level.insert((label.span.file, d.key.code, key))
+        {
+            return;
+        }
+        if d.key.code == cm::COMPRESSED_PROB.code {
+            self.compressed = true;
+        }
+        if self.emitter.error_count() < self.limits.max_errors {
+            self.write(d);
+        } else {
+            self.suppressed_errors += 1;
+        }
+    }
+
+    pub fn error_count(&mut self) -> usize {
+        self.flush();
+        self.flush_pending();
+        if self.emitter.error_count() == 0
+            && self.emitter.warning_count() > 0
+            && ((self.lint.werror_nonlint && self.nonlint_warnings > 0)
+                || self.lint.werror & self.lint_warnings != 0)
+        {
+            self.write(&Diagnostic::error(messages::WARNINGS_AND_WERROR));
+        }
+        self.emitter.error_count()
+    }
+
+    fn notes(&mut self) {
+        let mut notes = self.deprecation.notes(&DEPRECATION_NOTES, self.sources);
+        notes.extend(self.removal.notes(&REMOVAL_NOTES, self.sources));
+        notes.extend(self.unchecked.notes(&UNCHECKED_NOTES, self.sources));
+        for d in &notes {
+            self.write(d);
+        }
+    }
+
+    fn preview_notes(&mut self) {
+        let (files, version) = std::mem::take(&mut self.preview);
+        if files.is_empty() {
+            return;
+        }
+        let first = if files.len() == 1 {
+            let path = self.sources.get(files[0]).path().display().to_string();
+            Diagnostic::new(Severity::Note, cm::PREVIEW_FILENAME)
+                .arg(path)
+                .arg(version.to_string())
+        } else {
+            Diagnostic::new(Severity::Note, cm::PREVIEW_PLURAL)
+                .arg(String::new())
+                .arg(version.to_string())
+        };
+        self.write(&first);
+        self.write(&Diagnostic::new(Severity::Note, cm::PREVIEW_RECOMPILE));
+    }
+
+    pub fn finish(&mut self) -> ExitCode {
+        self.flush();
+        for decl in &mut self.decls {
+            decl.2 = true;
+        }
+        self.error_count();
+        self.notes();
+        self.preview_notes();
+        if std::mem::take(&mut self.compressed) {
+            self.write(&Diagnostic::new(Severity::Note, cm::COMPRESSED_DIAGS));
+        }
+        let _ = write!(self.out.stderr, "{}", self.emitter.summary());
+        for (shown, suppressed, key) in [
+            (
+                self.emitter.error_count(),
+                self.suppressed_errors,
+                messages::COUNT_ERROR_RECOMPILE,
+            ),
+            (
+                self.emitter.warning_count(),
+                self.suppressed_warnings,
+                messages::COUNT_WARN_RECOMPILE,
+            ),
+        ] {
+            if suppressed > 0 {
+                let text = merapi_diag::format_message(
+                    key.template(self.emitter.mode()),
+                    &[shown.to_string(), (shown + suppressed).to_string()],
+                );
+                let _ = writeln!(self.out.stderr, "{text}");
+            }
+        }
+        if self.emitter.error_count() > 0 {
+            ExitCode::Error
+        } else {
+            ExitCode::Ok
+        }
+    }
+}

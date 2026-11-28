@@ -117,223 +117,6 @@ fn debug_info(options: &Options) -> DebugInfo {
     info
 }
 
-fn lint_options(options: &Options) -> u8 {
-    use merapi_check::lint::category_bit;
-    let mut enabled = category_bit("removal")
-        | category_bit("options")
-        | category_bit("module")
-        | category_bit("incubating");
-    for flag in &options.flags {
-        if flag == "-Xlint" {
-            enabled = category_bit("all");
-        } else if flag == "-deprecation" {
-            enabled |= category_bit("deprecation");
-        } else if let Some(list) = flag.strip_prefix("-Xlint:") {
-            for item in list.split(',') {
-                match item {
-                    "none" => enabled = 0,
-                    _ => match item.strip_prefix('-') {
-                        Some(off) => enabled &= !category_bit(off),
-                        None => enabled |= category_bit(item),
-                    },
-                }
-            }
-        }
-    }
-    enabled
-}
-
-fn source_level_key(d: &Diagnostic) -> Option<String> {
-    use merapi_check::messages as m;
-    let code = d.key.code;
-    if code == m::CANT_APPLY_DIAMOND_SOURCE.code {
-        return Some(String::new());
-    }
-    [
-        m::FEATURE_NOT_SUPPORTED_IN_SOURCE.code,
-        m::FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL.code,
-        m::PREVIEW_FEATURE_DISABLED_PLURAL.code,
-    ]
-    .contains(&code)
-    .then(|| d.args.first().cloned().unwrap_or_default())
-}
-
-#[derive(Default)]
-struct Aggregator {
-    files: Vec<merapi_span::FileId>,
-    emitted: bool,
-    deferred: bool,
-}
-
-struct Reporter<'e, 'o, 'w> {
-    emitter: &'e mut Emitter,
-    out: &'o mut Output<'w>,
-    sources: &'e SourceMap,
-    nowarn: bool,
-    reported: std::collections::HashSet<(merapi_span::FileId, u32)>,
-    source_level: std::collections::HashSet<(merapi_span::FileId, &'static str, String)>,
-    lint: u8,
-    deprecation: Aggregator,
-    unchecked: Aggregator,
-    compressed: bool,
-    preview: (Vec<merapi_span::FileId>, u32),
-    buffer: Option<Vec<Diagnostic>>,
-}
-
-impl Reporter<'_, '_, '_> {
-    fn flush(&mut self) {
-        if let Some(buffered) = self.buffer.take() {
-            self.emit(&buffered);
-        }
-    }
-
-    fn emit(&mut self, diagnostics: &[Diagnostic]) {
-        if let Some(buffer) = &mut self.buffer {
-            buffer.extend_from_slice(diagnostics);
-            return;
-        }
-        for d in diagnostics {
-            if d.severity == merapi_diag::Severity::Warning
-                && let Some(category) = d.lint
-            {
-                let bit = merapi_check::lint::category_bit(category);
-                if bit != 0 {
-                    let enabled = self.lint & bit != 0;
-                    let file = d.primary.as_ref().map(|l| l.span.file);
-                    let aggregator = match category {
-                        "unchecked" => Some(&mut self.unchecked),
-                        "deprecation" => Some(&mut self.deprecation),
-                        _ => None,
-                    };
-                    if let Some(agg) = aggregator {
-                        if let Some(file) = file
-                            && !agg.files.contains(&file)
-                        {
-                            agg.files.push(file);
-                        }
-                        if enabled {
-                            agg.emitted = true;
-                        } else {
-                            agg.deferred = true;
-                        }
-                    }
-                    if !enabled {
-                        continue;
-                    }
-                }
-            }
-            if self.nowarn && d.severity == merapi_diag::Severity::Warning {
-                continue;
-            }
-            if d.severity == merapi_diag::Severity::Error
-                && let Some(label) = &d.primary
-                && !self
-                    .reported
-                    .insert((label.span.file, u32::from(label.span.range.start())))
-            {
-                continue;
-            }
-            if let Some(key) = source_level_key(d)
-                && let Some(label) = &d.primary
-                && !self.source_level.insert((label.span.file, d.key.code, key))
-            {
-                continue;
-            }
-            if d.key.code == merapi_check::messages::COMPRESSED_PROB.code {
-                self.compressed = true;
-            }
-            let text = self.emitter.emit(d, self.sources);
-            let _ = write!(self.out.stderr, "{text}");
-        }
-    }
-
-    fn notes(&mut self) {
-        let groups = [
-            (
-                std::mem::take(&mut self.deprecation),
-                merapi_check::messages::DEPRECATED_FILENAME,
-                merapi_check::messages::DEPRECATED_PLURAL,
-                merapi_check::messages::DEPRECATED_RECOMPILE,
-            ),
-            (
-                std::mem::take(&mut self.unchecked),
-                merapi_check::messages::UNCHECKED_FILENAME,
-                merapi_check::messages::UNCHECKED_PLURAL,
-                merapi_check::messages::UNCHECKED_RECOMPILE,
-            ),
-        ];
-        for (agg, single, plural, recompile) in groups {
-            if !agg.deferred {
-                continue;
-            }
-            let first = if agg.files.len() == 1 {
-                let path = self.sources.get(agg.files[0]).path().display().to_string();
-                Diagnostic::new(merapi_diag::Severity::Note, single).arg(path)
-            } else {
-                Diagnostic::new(merapi_diag::Severity::Note, plural)
-            };
-            let text = self.emitter.emit(&first, self.sources);
-            let _ = write!(self.out.stderr, "{text}");
-            if !agg.emitted {
-                let d = Diagnostic::new(merapi_diag::Severity::Note, recompile);
-                let text = self.emitter.emit(&d, self.sources);
-                let _ = write!(self.out.stderr, "{text}");
-            }
-        }
-    }
-
-    fn preview_notes(&mut self) {
-        let (files, version) = std::mem::take(&mut self.preview);
-        if files.is_empty() {
-            return;
-        }
-        let first = if files.len() == 1 {
-            let path = self.sources.get(files[0]).path().display().to_string();
-            Diagnostic::new(
-                merapi_diag::Severity::Note,
-                merapi_check::messages::PREVIEW_FILENAME,
-            )
-            .arg(path)
-            .arg(version.to_string())
-        } else {
-            Diagnostic::new(
-                merapi_diag::Severity::Note,
-                merapi_check::messages::PREVIEW_PLURAL,
-            )
-            .arg(String::new())
-            .arg(version.to_string())
-        };
-        let text = self.emitter.emit(&first, self.sources);
-        let _ = write!(self.out.stderr, "{text}");
-        let d = Diagnostic::new(
-            merapi_diag::Severity::Note,
-            merapi_check::messages::PREVIEW_RECOMPILE,
-        );
-        let text = self.emitter.emit(&d, self.sources);
-        let _ = write!(self.out.stderr, "{text}");
-    }
-
-    fn finish(&mut self) -> ExitCode {
-        self.flush();
-        self.notes();
-        self.preview_notes();
-        if std::mem::take(&mut self.compressed) {
-            let d = Diagnostic::new(
-                merapi_diag::Severity::Note,
-                merapi_check::messages::COMPRESSED_DIAGS,
-            );
-            let text = self.emitter.emit(&d, self.sources);
-            let _ = write!(self.out.stderr, "{text}");
-        }
-        let _ = write!(self.out.stderr, "{}", self.emitter.summary());
-        if self.emitter.error_count() > 0 {
-            ExitCode::Error
-        } else {
-            ExitCode::Ok
-        }
-    }
-}
-
 pub fn compile(
     options: &Options,
     files: &[FileId],
@@ -342,20 +125,7 @@ pub fn compile(
     out: &mut Output<'_>,
     charset: crate::encoding::Charset,
 ) -> ExitCode {
-    let mut reporter = Reporter {
-        emitter,
-        out,
-        sources,
-        nowarn: options.flags.iter().any(|f| f == "-nowarn"),
-        reported: std::collections::HashSet::new(),
-        source_level: std::collections::HashSet::new(),
-        lint: lint_options(options),
-        deprecation: Aggregator::default(),
-        unchecked: Aggregator::default(),
-        compressed: false,
-        buffer: None,
-        preview: (Vec::new(), 0),
-    };
+    let mut reporter = crate::report::Reporter::new(options, emitter, out, sources);
     let java_home = find_java_home();
     let jdk = java_home
         .as_deref()
@@ -365,7 +135,10 @@ pub fn compile(
     let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref());
     reporter.emit(&validation);
     let levels = match outcome {
-        crate::release::Outcome::Ok(levels) => levels,
+        crate::release::Outcome::Ok(levels) => {
+            reporter.lint = crate::lints::LintConfig::new(&options.flags, levels.source);
+            levels
+        }
         crate::release::Outcome::Usage => {
             let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
             return ExitCode::CommandLine;
@@ -554,8 +327,22 @@ pub fn compile(
                 source,
             },
         );
-        reporter.emit(&entered.diagnostics);
         let sources_db = entered.sources.clone();
+        reporter.set_decls(
+            sources_db
+                .classes()
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.kind == merapi_check::NestKind::Top)
+                .filter_map(|(i, c)| {
+                    Some((
+                        sources_db.files[c.file].file,
+                        sources_db.class_node(i)?.text_range(),
+                    ))
+                })
+                .collect(),
+        );
+        reporter.emit(&entered.diagnostics);
         let header_diags = sources_db.complete_all(&model);
         reporter.emit(&header_diags);
         let header_requests: std::collections::HashSet<PathBuf> = model
@@ -585,7 +372,7 @@ pub fn compile(
                         return None;
                     }
                 }
-                merapi_check::attribute(&model, Some(&mtypes), &sources_db, i)
+                merapi_check::attribute(&model, Some(&mtypes), &sources_db, i).map(|a| (i, a))
             })
             .collect();
         let mut added = std::collections::HashSet::new();
@@ -652,6 +439,7 @@ pub fn compile(
         }
         reporter.emit(&implicit_diagnostics[emitted_implicit..]);
         reporter.flush();
+        reporter.error_count();
         for (name, file) in &requested_classes {
             if name.as_str() == "module-info" {
                 continue;
@@ -673,20 +461,24 @@ pub fn compile(
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
         let attributed: Vec<_> = attributed.into_iter().flatten().collect();
-        for a in &attributed {
+        for (_, a) in &attributed {
             reporter.emit(&a.annotate_diagnostics);
         }
-        for a in &attributed {
+        for (_, a) in &attributed {
             reporter.emit(&a.validate_diagnostics);
         }
-        for a in attributed {
+        for (i, a) in attributed {
             reporter.emit(&a.diagnostics);
+            if let Some(node) = sources_db.class_node(i) {
+                let file = sources_db.files[sources_db.classes()[i].file].file;
+                reporter.attributed(file, node.text_range());
+            }
             let stop = |state, errors: usize| options.should_stop.should_stop(state, errors > 0);
-            if !stop(CompileState::Flow, reporter.emitter.error_count()) {
+            if !stop(CompileState::Flow, reporter.error_count()) {
                 let flow = merapi_check::flow_nest(&a.units, &types);
                 reporter.emit(&flow);
             }
-            if reporter.emitter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
+            if reporter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
                 for mut unit in a.units {
                     if implicit_none && implicit.contains(&unit.file) {
                         continue;
@@ -702,7 +494,7 @@ pub fn compile(
                 }
             }
         }
-        if reporter.emitter.error_count() > 0 {
+        if reporter.error_count() > 0 {
             return reporter.finish();
         }
         let mut preview_files: Vec<merapi_span::FileId> = Vec::new();

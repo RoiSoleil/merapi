@@ -18,7 +18,7 @@ impl MessageKey {
     }
 }
 
-pub(crate) fn format_message(template: &str, args: &[String]) -> String {
+pub fn format_message(template: &str, args: &[String]) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(open) = rest.find('{') {

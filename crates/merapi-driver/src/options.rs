@@ -14,7 +14,10 @@ pub enum DiagnosticsFormat {
 pub enum Action {
     Compile,
     Version,
+    FullVersion,
     Help,
+    HelpExtra,
+    HelpLint,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -172,6 +175,11 @@ const JAVAC_VALUE_OPTIONS: &[&str] = &[
     "-Xstdout",
     "--module-version",
     "--should-stop",
+    "-profile",
+    "--debug",
+    "--diags",
+    "--multi-release",
+    "--preview-mode",
 ];
 
 const JAVAC_FLAGS: &[&str] = &[
@@ -195,6 +203,22 @@ const JAVAC_FLAGS: &[&str] = &[
     "-Xpkginfo:always",
     "-Xpkginfo:legacy",
     "-Xpkginfo:nonempty",
+    "-Xprefer:source",
+    "-Xprefer:newer",
+    "-Xdiags:compact",
+    "-Xdiags:verbose",
+    "-XprintRounds",
+    "-XprintProcessorInfo",
+    "-XXuserPathsFirst",
+    "--disable-line-doc-comments",
+    "--inherit-runtime-environment",
+    "-moreinfo",
+    "-prompt",
+    "-doe",
+    "-printsource",
+    "-warnunchecked",
+    "-O",
+    "-Xjcov",
 ];
 
 const JAVAC_FLAG_PREFIXES: &[&str] = &[
@@ -202,7 +226,10 @@ const JAVAC_FLAG_PREFIXES: &[&str] = &[
     "-Xlint:",
     "-Xdoclint:",
     "-Werror:",
-    "-Xprefer:",
+    "-Xplugin:",
+    "-Xdoclint/package:",
+    "-Djava.ext.dirs=",
+    "-Djava.endorsed.dirs=",
     "-A",
     "-J",
     "-XD",
@@ -299,6 +326,23 @@ const ECJ_FLAG_PREFIXES: &[&str] = &[
     "-properties",
     "-1.",
 ];
+
+fn valid_choice_flag(arg: &str) -> bool {
+    if let Some(list) = arg
+        .strip_prefix("-Xlint:")
+        .or_else(|| arg.strip_prefix("-Werror:"))
+    {
+        return crate::lints::valid_choices(list);
+    }
+    if arg != "-g:none"
+        && let Some(list) = arg.strip_prefix("-g:")
+    {
+        return crate::lints::split_choices(list)
+            .into_iter()
+            .all(|item| matches!(item, "lines" | "vars" | "source"));
+    }
+    true
+}
 
 fn parse_jobs(value: &str) -> Option<usize> {
     value.parse().ok().filter(|jobs| *jobs > 0)
@@ -521,6 +565,18 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 options.action = Action::Help;
                 continue;
             }
+            "-X" | "--help-extra" => {
+                options.action = Action::HelpExtra;
+                continue;
+            }
+            "--help-lint" => {
+                options.action = Action::HelpLint;
+                continue;
+            }
+            "-fullversion" | "--full-version" => {
+                options.action = Action::FullVersion;
+                continue;
+            }
             _ => {}
         }
         let (name, value) = match arg.split_once('=') {
@@ -632,8 +688,9 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
             options.flags.push(value);
             continue;
         }
-        let is_flag = JAVAC_FLAGS.contains(&arg.as_str())
-            || JAVAC_FLAG_PREFIXES.iter().any(|p| arg.starts_with(p))
+        let is_flag = (JAVAC_FLAGS.contains(&arg.as_str())
+            || JAVAC_FLAG_PREFIXES.iter().any(|p| arg.starts_with(p)))
+            && valid_choice_flag(&arg)
             || (options.mode == Mode::Ecj && ECJ_FLAG_PREFIXES.iter().any(|p| arg.starts_with(p)));
         if is_flag {
             if let Some(kind) = arg.strip_prefix("-Xpkginfo:") {
