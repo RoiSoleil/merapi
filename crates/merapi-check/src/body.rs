@@ -174,6 +174,9 @@ pub fn method(
         }
         .as_ref(),
     );
+    if minfo.flags.contains(Flags::DEPRECATED) {
+        attr.suppress |= crate::lint::DEPRECATION;
+    }
     attr.in_ctor = is_ctor;
     attr.owner_desc = method_owner_desc(cx, minfo.name.as_str(), &minfo.params);
     match member {

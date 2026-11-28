@@ -951,7 +951,7 @@ impl Sources {
                 match member {
                     ast::Member::FieldDecl(f) => {
                         let raw_fflags = modifier_flags(f.modifiers().as_ref());
-                        let mut fflags = raw_fflags.0;
+                        let mut fflags = raw_fflags.0 | deprecation_flags(f.modifiers().as_ref());
                         if class.is_interface {
                             fflags |= Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0;
                         }
@@ -1079,6 +1079,7 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
+                        mflags |= deprecation_flags(m.modifiers().as_ref());
                         if has_annotation(m.modifiers().as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
@@ -1186,6 +1187,7 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
+                        mflags |= deprecation_flags(c.modifiers().as_ref());
                         if has_annotation(c.modifiers().as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
@@ -1656,6 +1658,28 @@ fn local_sig(
         format!("<{}>", names.join(","))
     };
     format!("{prefix}{name}({})", shown.join(","))
+}
+
+pub fn deprecation_flags(mods: Option<&ast::Modifiers>) -> u32 {
+    let Some(mods) = mods else {
+        return 0;
+    };
+    let mut out = 0;
+    for a in mods.annotations() {
+        let named = a.name().is_some_and(|n| {
+            let t = n.text();
+            t == "Deprecated" || t == "java.lang.Deprecated"
+        });
+        if !named {
+            continue;
+        }
+        out |= Flags::DEPRECATED.0;
+        let text = a.syntax().text().to_string();
+        if text.contains("forRemoval") && text.contains("true") {
+            out |= Flags::DEPRECATED_REMOVAL.0;
+        }
+    }
+    out
 }
 
 pub fn has_annotation(mods: Option<&ast::Modifiers>, simple: &str) -> bool {

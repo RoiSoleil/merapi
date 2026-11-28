@@ -77,9 +77,9 @@ worker() {
             echo "unparsed $f"
             return
         fi
-        timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/j" "$main" "${args[@]}" > "$d/run.j" 2>&1
+        (cd "$d" && timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/j" "$main" "${args[@]}") > "$d/run.j" 2>&1
         jc=$?
-        timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/m" "$main" "${args[@]}" > "$d/run.m" 2>&1
+        (cd "$d" && timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/m" "$main" "${args[@]}") > "$d/run.m" 2>&1
         mc=$?
         if [ $jc -ne $mc ]; then
             echo "runfail $f"

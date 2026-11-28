@@ -21,7 +21,11 @@ pub fn suppressions(mods: Option<&ast::Modifiers>) -> u8 {
     let Some(mods) = mods else {
         return 0;
     };
-    let mut out = 0;
+    let mut out = if crate::enter::deprecation_flags(Some(mods)) != 0 {
+        DEPRECATION
+    } else {
+        0
+    };
     for a in mods.annotations() {
         let is_suppress = a.name().is_some_and(|n| {
             let text = n.text();

@@ -154,6 +154,7 @@ pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
 
 impl<'a, 'c> Attr<'a, 'c> {
     pub fn new(cx: &'c ClassCx<'a>, is_static: bool) -> Attr<'a, 'c> {
+        crate::types::clear_captures();
         Attr {
             cx,
             diags: Vec::new(),
@@ -203,12 +204,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn error(&mut self, key: MessageKey, at: Span, args: &[String]) {
+        let caps = self.types().take_capture_where();
         if self.constant_only {
             return;
         }
         let mut d = Diagnostic::error(key).at(at);
         d.args = args.to_vec();
-        let caps = self.types().take_capture_where();
         if let Some(last) = d.args.last_mut() {
             last.push_str(&caps);
         }

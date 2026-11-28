@@ -173,6 +173,10 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+pub fn clear_captures() {
+    CAPTURES.with(|c| c.borrow_mut().clear());
+}
+
 impl Types<'_> {
     pub fn take_capture_where(&self) -> String {
         let count = || CAPTURES.with(|c| c.borrow().len());

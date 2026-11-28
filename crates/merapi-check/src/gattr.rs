@@ -12,12 +12,12 @@ use crate::resolve::Cand;
 
 impl Attr<'_, '_> {
     pub fn warn(&mut self, category: &'static str, key: MessageKey, at: Span, args: &[String]) {
+        let caps = self.types().take_capture_where();
         if self.constant_only || self.suppress & lint::category_bit(category) != 0 {
             return;
         }
         let mut d = Diagnostic::warning(key).lint(category).at(at);
         d.args = args.to_vec();
-        let caps = self.types().take_capture_where();
         if let Some(last) = d.args.last_mut() {
             last.push_str(&caps);
         }
@@ -223,6 +223,40 @@ impl Attr<'_, '_> {
         true
     }
 
+    pub fn receiver_components(&self, ty: &Type) -> Vec<Type> {
+        let mut out = Vec::new();
+        let mut work = vec![ty.clone()];
+        let mut steps = 0;
+        while let Some(t) = work.pop() {
+            steps += 1;
+            if steps > 64 {
+                break;
+            }
+            match &t {
+                Type::TypeVar(v) => work.extend(self.types().type_var_bounds(*v).into_iter().rev()),
+                Type::Captured(c) => work.push(c.upper().clone()),
+                Type::Intersection(i) => work.extend(i.components.iter().rev().cloned()),
+                other => out.push(other.clone()),
+            }
+        }
+        out
+    }
+
+    fn outermost(&self, class: ClassId) -> ClassId {
+        let mut c = class;
+        for _ in 0..64 {
+            match self.model().complete(c).map(|i| i.nesting) {
+                Ok(merapi_model::Nesting::Member { outer }) => c = outer,
+                Ok(
+                    merapi_model::Nesting::Local { enclosing }
+                    | merapi_model::Nesting::Anonymous { enclosing },
+                ) => c = enclosing,
+                _ => break,
+            }
+        }
+        c
+    }
+
     pub fn check_deprecated(
         &mut self,
         flags: merapi_model::Flags,
@@ -231,8 +265,8 @@ impl Attr<'_, '_> {
         at: Span,
     ) {
         use merapi_model::Flags;
-        if owner == self.cx.class
-            || !flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
+        if !flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
+            || self.outermost(owner) == self.outermost(self.cx.class)
         {
             return;
         }

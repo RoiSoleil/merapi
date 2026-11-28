@@ -38,6 +38,7 @@ pub struct Cand {
     pub erased_params_changed: bool,
     pub bad_type_args: Option<String>,
     pub method: Option<MethodId>,
+    pub via: Option<ClassId>,
 }
 
 pub fn thrown_types(info: &merapi_model::MethodInfo, model: &merapi_model::Model) -> Box<[Type]> {
@@ -592,6 +593,7 @@ impl Attr<'_, '_> {
             erased_params_changed,
             bad_type_args,
             method: None,
+            via: None,
         }
     }
 

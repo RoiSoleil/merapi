@@ -21,6 +21,7 @@ basic/generics-bridges
 basic/generics-hierarchy
 basic/generics-raw
 basic/generics-review
+basic/generics-review2
 basic/generics-wildcards
 basic/hello
 basic/inference-calls
@@ -79,6 +80,7 @@ errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
 errors/generics-attr
+errors/generics-captures
 errors/generics-decl
 errors/generics-supertype
 errors/header-errors

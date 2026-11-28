@@ -406,28 +406,30 @@ impl Attr<'_, '_> {
         self.select_super = prev_super;
         let mut site_class = site_class;
         let mut site = site;
-        if cands.is_empty()
-            && let Site::Value(v) = &site
-            && let Type::TypeVar(var) = &v.ty
-        {
-            let bounds = self.types().type_var_bounds(*var);
-            for b in bounds.iter().skip(1) {
+        if let Site::Value(v) = &site {
+            let comps = self.receiver_components(&v.ty);
+            for b in comps.iter() {
                 let Some(c) = self.types().erasure(b).class_id() else {
                     continue;
                 };
+                if c == site_class {
+                    continue;
+                }
                 let (found, _) = self.method_candidates(b, c, &name, targs.as_deref());
-                if !found.is_empty() {
-                    cands = found;
-                    site_class = c;
-                    if let Site::Value(v) = site {
-                        let vpos = v.pos;
-                        site = Site::Value(Expr::new(
-                            ExprKind::CheckCast(Box::new(v)),
-                            Type::class(c),
-                            vpos,
-                        ));
+                for mut f in found {
+                    let erased: Vec<Type> =
+                        f.params.iter().map(|p| self.types().erasure(p)).collect();
+                    let dup = cands.iter().any(|x| {
+                        x.params.len() == erased.len()
+                            && x.params
+                                .iter()
+                                .zip(&erased)
+                                .all(|(a, b)| self.types().erasure(a) == *b)
+                    });
+                    if !dup {
+                        f.via = Some(c);
+                        cands.push(f);
                     }
-                    break;
                 }
             }
         }
@@ -559,6 +561,17 @@ impl Attr<'_, '_> {
             );
             return Expr::error(pos);
         }
+        if let Some(c) = cand.via {
+            site_class = c;
+            if let Site::Value(v) = site {
+                let vpos = v.pos;
+                site = Site::Value(Expr::new(
+                    ExprKind::CheckCast(Box::new(v)),
+                    Type::class(c),
+                    vpos,
+                ));
+            }
+        }
         let (kind, member) = self.invoke_kind(&cand, site_class, super_call);
         let mut ret = self.types().upper_bound(&cand.ret);
         if name == "getClass"
@@ -651,19 +664,31 @@ impl Attr<'_, '_> {
         let is_this = mc.name().is_some_and(|t| t.kind() == THIS_KW);
         let at = self.span_at(start(node), node);
         let prologue = std::mem::replace(&mut self.in_prologue, true);
-        let args = self.args(mc.args());
-        self.in_prologue = prologue;
+        let cargs = self.call_args(mc.args());
         let site = if is_this {
-            Some(self.cx.class)
+            Some((self.cx.class, self.cx.this_type.clone()))
         } else {
-            self.cx.info.superclass_id()
+            self.cx
+                .info
+                .superclass
+                .clone()
+                .and_then(|t| t.class_id().map(|c| (c, t)))
         };
-        let Some(site) = site else {
+        let Some((site, site_ty)) = site else {
+            self.in_prologue = prologue;
             return (Expr::error(pos), is_this);
         };
         let prev = std::mem::replace(&mut self.select_super, true);
-        let call = self.resolve_ctor_call(site, args, pos, at);
+        let ctx = crate::infer::CallContext {
+            expected: None,
+            poly: false,
+            forced: None,
+        };
+        let call = self
+            .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, pos, at)
+            .0;
         self.select_super = prev;
+        self.in_prologue = prologue;
         (call, is_this)
     }
 
