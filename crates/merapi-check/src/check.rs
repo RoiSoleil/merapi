@@ -427,8 +427,7 @@ impl ClassCx<'_> {
         } else if self.override_annotation(member).is_none()
             && !minfo.flags.contains(Flags::PRIVATE)
             && self.sources.classes()[self.index]
-                .anon
-                .get()
+                .anon_info()
                 .is_some_and(|a| a.diamond)
             && !self.is_overrider(&m)
         {
