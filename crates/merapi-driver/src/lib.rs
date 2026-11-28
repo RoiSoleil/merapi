@@ -18,7 +18,7 @@ use crate::encoding::Charset;
 use crate::options::{Action, DiagnosticsFormat, Options};
 
 pub const MAIN_STACK_SIZE: usize = 512 * 1024 * 1024;
-pub const WORKER_STACK_SIZE: usize = 64 * 1024 * 1024;
+pub const WORKER_STACK_SIZE: usize = MAIN_STACK_SIZE;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const JAVA_FEATURE: u32 = 27;
 
