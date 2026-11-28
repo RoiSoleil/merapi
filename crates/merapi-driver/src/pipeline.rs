@@ -59,6 +59,32 @@ fn jdk_feature(home: &Path) -> Option<u32> {
     }
 }
 
+fn parse_file(
+    sources: &SourceMap,
+    file: FileId,
+    source_level: u32,
+) -> (FileId, ParsedFile, Vec<Diagnostic>) {
+    let source = sources.get(file);
+    let parse = merapi_syntax::parse_with(source.text(), ParseOptions::for_path(source.path()));
+    let mut diagnostics = parse.diagnostics(file);
+    let (green, _, _) = parse.into_parts();
+    let root = merapi_syntax::SyntaxNode::new_root(green.clone());
+    let features = merapi_check::features::source_diagnostics(file, &root, source_level);
+    if !features.is_empty() {
+        diagnostics = merge_by_position(diagnostics, features);
+    }
+    (
+        file,
+        ParsedFile {
+            file,
+            path: source.path().to_path_buf(),
+            green,
+            module: merapi_model::ModuleId::UNNAMED,
+        },
+        diagnostics,
+    )
+}
+
 fn merge_by_position(syntax: Vec<Diagnostic>, features: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let pos = |d: &Diagnostic| d.primary.as_ref().map(|l| u32::from(l.span.range.start()));
     let mut out = Vec::with_capacity(syntax.len() + features.len());
@@ -159,6 +185,9 @@ pub fn compile(
     let _ = pool.build_global();
     let mut files: Vec<FileId> = files.to_vec();
     let mut generated_classes = false;
+    let source_level = levels.source;
+    let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
+        std::collections::HashMap::new();
     if options.processing_enabled() {
         let Some(home) = java_home.as_deref() else {
             reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
@@ -168,12 +197,21 @@ pub fn compile(
             .iter()
             .map(|&f| sources.get(f).path().to_path_buf())
             .collect();
+        let pending = crate::processing::start(options, home, &paths);
+        let parsed: Vec<_> = files
+            .par_iter()
+            .map(|&file| parse_file(sources, file, source_level))
+            .collect();
+        for (file, unit, diagnostics) in parsed {
+            parsed_cache.insert(file, (unit, diagnostics));
+        }
         let mut known = crate::processing::Files::new(sources, &files, charset);
-        match crate::processing::run(options, home, &mut known, &paths, &mut reporter) {
+        match crate::processing::finish(options, home, pending, &mut known, &mut reporter) {
             crate::processing::Outcome::Stop(code) => return code,
             crate::processing::Outcome::Continue {
                 sources: generated,
                 classes,
+                rewritten,
             } => {
                 generated_classes = classes;
                 for path in generated {
@@ -181,6 +219,15 @@ pub fn compile(
                         && !files.contains(&id)
                     {
                         files.push(id);
+                    }
+                }
+                for (path, text) in rewritten {
+                    let Some(original) = known.load(&path) else {
+                        continue;
+                    };
+                    if let Some(slot) = files.iter_mut().find(|f| **f == original) {
+                        *slot = sources.add(sources.get(original).path().to_path_buf(), text);
+                        reporter.rewritten.insert(*slot, original);
                     }
                 }
             }
@@ -193,12 +240,9 @@ pub fn compile(
         .iter()
         .map(|&f| (canonical(sources.get(f).path()), Some(f)))
         .collect();
-    let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
-        std::collections::HashMap::new();
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
     let mut discovery: Option<std::collections::HashSet<FileId>> = None;
-    let source_level = levels.source;
     loop {
         reporter.buffer = Some(Vec::new());
         reporter.emit(&implicit_diagnostics);
@@ -210,29 +254,7 @@ pub fn compile(
             .collect();
         let fresh: Vec<_> = missing
             .par_iter()
-            .map(|&file| {
-                let source = sources.get(file);
-                let parse =
-                    merapi_syntax::parse_with(source.text(), ParseOptions::for_path(source.path()));
-                let mut diagnostics = parse.diagnostics(file);
-                let (green, _, _) = parse.into_parts();
-                let root = merapi_syntax::SyntaxNode::new_root(green.clone());
-                let features =
-                    merapi_check::features::source_diagnostics(file, &root, source_level);
-                if !features.is_empty() {
-                    diagnostics = merge_by_position(diagnostics, features);
-                }
-                (
-                    file,
-                    ParsedFile {
-                        file,
-                        path: source.path().to_path_buf(),
-                        green,
-                        module: merapi_model::ModuleId::UNNAMED,
-                    },
-                    diagnostics,
-                )
-            })
+            .map(|&file| parse_file(sources, file, source_level))
             .collect();
         for (file, unit, diagnostics) in fresh {
             parsed_cache.insert(file, (unit, diagnostics));

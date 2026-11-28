@@ -73,7 +73,23 @@ pub fn build(jdk: &Jdk, out: &Path) -> PathBuf {
     let mut sources = Vec::new();
     collect(&root().join("src"), "java", &mut sources);
     let status = Command::new(jdk.javac())
-        .args(["--release", "21", "-proc:none", "-d"])
+        .args([
+            "-source",
+            "21",
+            "-target",
+            "21",
+            "-Xlint:-options",
+            "-proc:none",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+            "-d",
+        ])
         .arg(&classes)
         .args(&sources)
         .status()

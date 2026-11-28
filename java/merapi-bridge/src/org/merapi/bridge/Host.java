@@ -7,6 +7,8 @@ import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import com.sun.source.util.JavacTask;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaCompiler;
@@ -53,9 +55,11 @@ public final class Host {
         Collector collector = new Collector();
         StringWriter out = new StringWriter();
         if (compiler == null) {
-            return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", ""};
+            return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", "",
+                new String[0]};
         }
         String status;
+        List<String> rewritten = new ArrayList<>();
         RecordingFileManager fileManager = null;
         PrintStream savedOut = System.out;
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
@@ -66,7 +70,22 @@ public final class Host {
             Iterable<? extends JavaFileObject> units = standard.getJavaFileObjects(files);
             JavaCompiler.CompilationTask task = compiler.getTask(out, fileManager, collector,
                     Arrays.asList(options), classNames.length == 0 ? null : Arrays.asList(classNames), units);
+            Reemitter reemitter = null;
+            if (task instanceof JavacTask javacTask) {
+                reemitter = new Reemitter(javacTask);
+                if (reemitter.available()) {
+                    javacTask.addTaskListener(reemitter);
+                } else {
+                    reemitter = null;
+                }
+            }
             status = task.call() ? "ok" : "error";
+            if (reemitter != null && status.equals("ok")) {
+                for (Map.Entry<String, String> unit : reemitter.reemit().entrySet()) {
+                    rewritten.add(unit.getKey());
+                    rewritten.add(unit.getValue());
+                }
+            }
         } catch (IllegalArgumentException e) {
             out.write(e.getMessage() == null ? e.toString() : e.getMessage());
             out.write(NL);
@@ -116,7 +135,8 @@ public final class Host {
             classes.toArray(new String[0]),
             resources.toArray(new String[0]),
             out.toString(),
-            stdout.toString()
+            stdout.toString(),
+            rewritten.toArray(new String[0])
         };
     }
 }

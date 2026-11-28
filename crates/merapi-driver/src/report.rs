@@ -194,6 +194,7 @@ pub struct Reporter<'e, 'o, 'w> {
     pending: Vec<Diagnostic>,
     pub preview: (Vec<FileId>, u32),
     pub buffer: Option<Vec<Diagnostic>>,
+    pub rewritten: std::collections::HashMap<FileId, FileId>,
 }
 
 impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
@@ -226,6 +227,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             pending: Vec::new(),
             preview: (Vec::new(), 0),
             buffer: None,
+            rewritten: std::collections::HashMap::new(),
         }
     }
 
@@ -301,7 +303,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 None => self.nonlint_warnings += 1,
             }
         }
-        let text = self.emitter.emit(d, self.sources);
+        let text = if self.rewritten.is_empty() {
+            self.emitter.emit(d, self.sources)
+        } else {
+            let mapped = crate::processing::to_original(d, &self.rewritten, self.sources);
+            self.emitter.emit(&mapped, self.sources)
+        };
         let _ = write!(self.out.stderr, "{text}");
     }
 

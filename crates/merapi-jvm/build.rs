@@ -54,7 +54,21 @@ fn compile(sources: &Path, classes: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(classes);
     std::fs::create_dir_all(classes).map_err(|e| e.to_string())?;
     let output = Command::new(javac())
-        .args(["--release", "21", "-nowarn", "-encoding", "UTF-8", "-d"])
+        .args([
+            "-source",
+            "21",
+            "-target",
+            "21",
+            "-Xlint:-options",
+            "-nowarn",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+            "-encoding",
+            "UTF-8",
+            "-d",
+        ])
         .arg(classes)
         .args(&files)
         .output()

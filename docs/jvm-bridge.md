@@ -33,7 +33,7 @@ Decision: **B now, A later as an optimisation.**
 - Cost is paid only by projects with processors or plug-ins, and stays bounded: javac's
   `-proc:only` runs parse, enter and processing but no attribution, flow, desugaring or
   generation, which are most of javac's time. The host runs on its own thread, so Merapi can
-  parse the original sources meanwhile (not done yet: the driver waits for the host first).
+  parses the original sources on its rayon workers meanwhile.
 - A (the facade, as written in the plan) remains the route for processors that use only the
   public API (MapStruct, AutoValue, Dagger, Immutables) to avoid javac's front-end entirely. It is
   deferred to M9 and can coexist: the host is the fallback whenever a processor or plug-in needs
@@ -55,7 +55,9 @@ The plan's decision row is updated accordingly.
 - The VM is not destroyed: the process exits once compilation ends (`DestroyJavaVM` waits for
   non-daemon threads that processors may leave behind).
 - Java support code lives in `java/merapi-bridge` (package `org.merapi.bridge`). The build script
-  of `merapi-jvm` compiles it with the build JDK's `javac --release 21` and embeds the class files
+  of `merapi-jvm` compiles it with the build JDK's `javac -source 21 -target 21` (with
+  `--add-exports` for the `com.sun.tools.javac.tree` and `util` packages it extends, whose API
+  used here is the same from JDK 21 to 27) and embeds the class files
   in the binary; at run time a small class loader defines them from memory, so no jar is written
   or looked up. Without a JDK 21+ at build time, the build warns and the binary reports that the
   bridge is unavailable when a processor is requested.
@@ -99,20 +101,39 @@ and the Merapi-only options removed, so the rest is javac's own logic:
   and resources written by processors are already in `-d`, and the class output directory is
   then also searched for types, as javac finds them as entered symbols.
 
-## 5. Lombok
+## 5. Lombok and other tree-editing processors
 
 Lombok edits javac's trees in place during processing (new members, changed bodies for
-`@NonNull`, `@SneakyThrows`, `@Cleanup`, `val`). Running it natively is impossible, and Merapi
-compiling the original sources would miss the generated members.
+`@NonNull`, `@SneakyThrows`, `@Cleanup`, `val`, class modifiers for `@Value`/`@UtilityClass`).
+Merapi compiling the original sources would miss all of it, so the host re-emits, after the last
+round, the compilation units whose trees a processor changed, and Merapi compiles that text in
+place of the original file (a delombok inside the host, `org.merapi.bridge.Reemitter`):
 
-Recommended path, a delombok inside the host: after the last round, every compilation unit whose
-trees Lombok changed is re-emitted as Java source, and Merapi compiles that text in place of the
-original file. Members that Lombok added are printed after the last original member, on the
-closing line of their class; members it changed are printed in place over the lines of the
-original member. Line numbers of untouched code stay the same, so diagnostics still point at
-the right lines; columns inside rewritten members are those of the printed text (a stated
-divergence). `lombok.config` is honoured by Lombok itself. Projects that run `delombok` as a
-build step need nothing.
+- A `TaskListener` records each unit at `ENTER` finished (after `TypeEnter`, so the flags that
+  `Enter.visitClassDef` writes back and the default constructors javac adds are part of the
+  baseline): per class its modifiers, members and their source ranges, and a fingerprint of each
+  member. Units that import or use `lombok` get a fingerprint of the whole member tree (node
+  identities, flags, names, literals); the others a shallow one (the member, its modifier flags
+  and annotation list, its body statement list, parameter, type and initializer nodes), which is
+  what non-Lombok tree editors change and keeps the cost near zero.
+- After the rounds, members whose fingerprint changed are printed with javac's `Pretty`
+  (`sourceOutput`) through a subclass that starts every statement, expression, `.` selector,
+  binary operator and closing brace of a block on the line of the original node, and pads to the
+  original last line. Line numbers inside the rewritten members, and so the `LineNumberTable` and
+  stack traces, are the original ones.
+- New members are printed on one line just before the next original member (javac's member order,
+  so the class file's field and method order is javac's), or before the closing brace. They have
+  the line of that insertion point, while javac gives Lombok's members the line of their
+  annotation or field: the only line-number divergence, unavoidable without reordering members.
+- Changed class modifiers are re-emitted from the current annotations, the original keywords and
+  the flags the processor added. javac-generated members (`GENERATEDCONSTR`, `GENERATED_MEMBER`)
+  and enum constants are never printed.
+- Diagnostics in a rewritten unit are mapped back to the original file: same line, and the column
+  of the same token on the original line, so javac-format output (source line and caret) is the
+  one javac prints.
+
+`lombok.config` is honoured by Lombok itself. Lombok releases that do not support the running
+JDK fail exactly as with javac (Lombok 1.18.46 on JDK 27).
 
 ## 6. Plug-ins and `com.sun.source`
 

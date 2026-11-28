@@ -285,3 +285,5 @@ processing/proc-only
 processing/processor-error
 processing/rounds
 processing/werror
+processing/edit-trees
+processing/edit-trees-errors

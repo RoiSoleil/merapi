@@ -10,6 +10,11 @@ mod bridge {
     include!(concat!(env!("OUT_DIR"), "/bridge_classes.rs"));
 }
 
+const VM_OPTIONS: &[&str] = &[
+    "--add-opens=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+];
+
 const LOADER: &str = "org.merapi.bridge.BridgeLoader";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +92,7 @@ pub struct HostResult {
     pub resources: Vec<PathBuf>,
     pub output: String,
     pub stdout: String,
+    pub rewritten: Vec<(PathBuf, String)>,
 }
 
 pub fn bridge_available() -> bool {
@@ -141,10 +147,11 @@ fn create_vm(config: &VmConfig) -> Result<JavaVM, JvmError> {
             .get(b"JNI_CreateJavaVM\0")
             .map_err(|e| JvmError::Load(e.to_string()))?
     };
-    let strings: Vec<CString> = config
-        .options
+    let strings: Vec<CString> = VM_OPTIONS
         .iter()
-        .filter_map(|o| CString::new(o.as_str()).ok())
+        .map(|o| o.to_string())
+        .chain(config.options.iter().cloned())
+        .filter_map(|o| CString::new(o).ok())
         .collect();
     let mut options: Vec<sys::JavaVMOption> = strings
         .iter()
@@ -330,7 +337,7 @@ fn run_process(
         .l()?;
     let result = JObjectArray::from(result);
     let mut parts = Vec::new();
-    for i in 0..7 {
+    for i in 0..8 {
         parts.push(env.get_object_array_element(&result, i)?);
     }
     let mut parts = parts.into_iter();
@@ -350,6 +357,10 @@ fn run_process(
     let resources = paths(read_strings(env, next())?);
     let output = read_string(env, next())?;
     let stdout = read_string(env, next())?;
+    let rewritten = read_strings(env, next())?
+        .chunks_exact(2)
+        .map(|pair| (PathBuf::from(&pair[0]), pair[1].clone()))
+        .collect();
     Ok(HostResult {
         status,
         diagnostics: diagnostics(fields),
@@ -358,6 +369,7 @@ fn run_process(
         resources: dedup(resources),
         output,
         stdout,
+        rewritten,
     })
 }
 
