@@ -105,7 +105,8 @@ public class Main {
     }
 
     static String canon(Object value) {
-        if (value instanceof Annotation a) {
+        if (value instanceof Annotation) {
+            Annotation a = (Annotation) value;
             Method[] members = a.annotationType().getDeclaredMethods();
             Arrays.sort(members, (x, y) -> x.getName().compareTo(y.getName()));
             StringBuilder b = new StringBuilder("@").append(a.annotationType().getName()).append('(');
@@ -128,8 +129,8 @@ public class Main {
             }
             return items.toString();
         }
-        if (value instanceof Class<?> c) {
-            return c.getName();
+        if (value instanceof Class<?>) {
+            return ((Class<?>) value).getName();
         }
         return String.valueOf(value);
     }
