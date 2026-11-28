@@ -18,6 +18,12 @@ fn main() {
             }
         }
     }
-    let code = merapi_driver::main_with_std(&program, converted);
+    let code = std::thread::Builder::new()
+        .name("merapi".to_string())
+        .stack_size(merapi_driver::MAIN_STACK_SIZE)
+        .spawn(move || merapi_driver::main_with_std(&program, converted))
+        .ok()
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or(4);
     std::process::exit(code);
 }

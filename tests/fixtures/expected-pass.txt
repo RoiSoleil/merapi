@@ -7,6 +7,7 @@ basic/concat-split
 basic/constants
 basic/control-flow
 basic/debug-vars
+basic/deep-expressions
 basic/fields-compound
 basic/flow-targets
 basic/frames
