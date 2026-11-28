@@ -99,9 +99,39 @@ public class Main {
     static String show(Annotation[] annotations) {
         List<String> out = new ArrayList<>();
         for (Annotation a : annotations) {
-            out.add(a.toString());
+            out.add(canon(a));
         }
         return out.toString();
+    }
+
+    static String canon(Object value) {
+        if (value instanceof Annotation a) {
+            Method[] members = a.annotationType().getDeclaredMethods();
+            Arrays.sort(members, (x, y) -> x.getName().compareTo(y.getName()));
+            StringBuilder b = new StringBuilder("@").append(a.annotationType().getName()).append('(');
+            for (int i = 0; i < members.length; i++) {
+                if (i > 0) {
+                    b.append(", ");
+                }
+                try {
+                    b.append(members[i].getName()).append('=').append(canon(members[i].invoke(a)));
+                } catch (ReflectiveOperationException e) {
+                    b.append(e);
+                }
+            }
+            return b.append(')').toString();
+        }
+        if (value != null && value.getClass().isArray()) {
+            List<String> items = new ArrayList<>();
+            for (int i = 0; i < java.lang.reflect.Array.getLength(value); i++) {
+                items.add(canon(java.lang.reflect.Array.get(value, i)));
+            }
+            return items.toString();
+        }
+        if (value instanceof Class<?> c) {
+            return c.getName();
+        }
+        return String.valueOf(value);
     }
 
     static String show(AnnotatedElement e) {
@@ -134,7 +164,7 @@ public class Main {
         System.out.println(show(c));
         System.out.println(show(Child.class.getAnnotations()));
         System.out.println(show(Child.class.getDeclaredAnnotations()));
-        System.out.println(Arrays.toString(c.getAnnotationsByType(Tag.class)));
+        System.out.println(show(c.getAnnotationsByType(Tag.class)));
         Field f = c.getField("field");
         System.out.println(show(f) + " " + types(f.getAnnotatedType()));
         System.out.println(show(c.getField("numbers")) + show(c.getField("CONST")));
@@ -179,7 +209,7 @@ public class Main {
         System.out.println(impl);
         System.out.println(show(Generic.class.getMethod("get")));
         Method info = Info.class.getMethod("nesteds");
-        System.out.println(Arrays.toString((Object[]) info.getDefaultValue()));
+        System.out.println(canon(info.getDefaultValue()));
         System.out.println(Info.class.getMethod("number").getDefaultValue() + " "
             + Info.class.getMethod("big").getDefaultValue() + " "
             + Info.class.getMethod("color").getDefaultValue() + " "
