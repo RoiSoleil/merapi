@@ -137,6 +137,101 @@ pub fn class_shapes(jdk: &Jdk, classes: &Path) -> std::io::Result<BTreeMap<Strin
     Ok(shapes)
 }
 
+const ANNOTATION_ATTRIBUTES: &[&str] = &[
+    "RuntimeVisibleAnnotations:",
+    "RuntimeInvisibleAnnotations:",
+    "RuntimeVisibleParameterAnnotations:",
+    "RuntimeInvisibleParameterAnnotations:",
+    "RuntimeVisibleTypeAnnotations:",
+    "RuntimeInvisibleTypeAnnotations:",
+    "AnnotationDefault:",
+];
+
+fn is_pool_reference(line: &str) -> bool {
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    line.starts_with('#') || (rest.len() < line.len() && rest.starts_with(": #"))
+}
+
+fn strip_pool_indices(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '#' {
+            while chars.peek().is_some_and(|d| d.is_ascii_digit()) {
+                chars.next();
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub fn annotation_lines(javap_verbose: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut member = String::from("<class>");
+    let mut attribute: Option<(String, usize)> = None;
+    for line in javap_verbose.lines() {
+        let stripped = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        if indent == 2 && stripped.ends_with(';') && !stripped.starts_with('#') {
+            member = stripped.to_string();
+            attribute = None;
+            continue;
+        }
+        if let Some((name, at)) = &attribute {
+            if indent > *at && !stripped.is_empty() {
+                if !is_pool_reference(stripped) {
+                    let text = if stripped.starts_with("default_value:") {
+                        strip_pool_indices(stripped)
+                    } else {
+                        stripped.to_string()
+                    };
+                    out.push(format!("{member} | {name} {text}"));
+                }
+                continue;
+            }
+            attribute = None;
+        }
+        if ANNOTATION_ATTRIBUTES.contains(&stripped) {
+            if indent == 0 {
+                member = String::from("<class>");
+            }
+            attribute = Some((stripped.to_string(), indent));
+            out.push(format!("{member} | {stripped}"));
+        }
+    }
+    out.sort();
+    out
+}
+
+pub fn class_annotations(jdk: &Jdk, classes: &Path) -> std::io::Result<BTreeMap<String, String>> {
+    let mut files = Vec::new();
+    class_files(classes, classes, &mut files);
+    files.sort();
+    let mut out = BTreeMap::new();
+    if files.is_empty() {
+        return Ok(out);
+    }
+    let output = Command::new(jdk.javap())
+        .arg("-v")
+        .arg("-p")
+        .args(files.iter().map(|f| classes.join(f)))
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut sections: Vec<&str> = text.split("Classfile ").collect();
+    if !sections.is_empty() {
+        sections.remove(0);
+    }
+    for (file, section) in files.iter().zip(sections) {
+        let lines = annotation_lines(section);
+        if !lines.is_empty() {
+            out.insert(file.to_string_lossy().replace('\\', "/"), lines.join("\n"));
+        }
+    }
+    Ok(out)
+}
+
 pub const LAMBDA_NAMING_JDK: u32 = 27;
 
 pub fn normalize_lambda_members(shape: &str) -> String {
@@ -269,6 +364,25 @@ pub fn compare(
                     "shape of {file} differs\n--- expected\n{shape}--- actual\n{}",
                     actual_shapes.get(file).cloned().unwrap_or_default()
                 ));
+            }
+        }
+    }
+    let expected_annotations = class_annotations(oracle_jdk, &oracle_out)?;
+    let actual_annotations = class_annotations(oracle_jdk, &candidate_out)?;
+    if expected_annotations != actual_annotations {
+        for (file, expected) in &expected_annotations {
+            let actual = actual_annotations.get(file).cloned().unwrap_or_default();
+            if &actual != expected {
+                comparison.mismatches.push(format!(
+                    "annotations of {file} differ\n--- expected\n{expected}\n--- actual\n{actual}"
+                ));
+            }
+        }
+        for file in actual_annotations.keys() {
+            if !expected_annotations.contains_key(file) {
+                comparison
+                    .mismatches
+                    .push(format!("unexpected annotations in {file}"));
             }
         }
     }
