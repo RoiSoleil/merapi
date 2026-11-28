@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, ClassInfo, Flags, Model, PrimitiveType, Type};
 
@@ -105,6 +107,7 @@ pub struct Attr<'a, 'c> {
     pub scope: TypeScope<'a>,
     pub frame: u32,
     pub enum_params: Option<(LocalId, LocalId)>,
+    pub in_compact: bool,
 }
 
 fn labels_loop(l: &ast::LabeledStmt) -> bool {
@@ -190,6 +193,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             suppress: cx.class_suppress,
             frame: next_frame(),
             enum_params: None,
+            in_compact: false,
             scope: {
                 let mut s = cx.scope.clone();
                 s.static_ctx = is_static;
@@ -959,7 +963,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     self.error(messages::CANT_INFER_NULL, at, &[name.to_string()]);
                                     (Type::Error, Some(v))
                                 }
-                                ty => (ty.clone(), Some(v)),
+                                ty => (self.upward(ty), Some(v)),
                             }
                         }
                     }
@@ -1385,6 +1389,7 @@ pub fn attribute_with<'a>(
             )),
         );
     }
+    diagnostics.extend(crate::sealed::check(&cx));
     diagnostics.extend(cx.check_implementations());
     if let Some(mt) = mt
         && let Some(anno) = sources.functional_interface_annotation(model, index)
@@ -1441,6 +1446,16 @@ pub fn attribute_with<'a>(
             .position(|m| *m == MethodSource::Declared { member })
     };
     let mut enum_constants = Vec::new();
+    fields.extend(crate::records::component_fields(&cx));
+    if let Some(i) = header
+        .methods
+        .iter()
+        .position(|m| *m == MethodSource::RecordCanonical)
+    {
+        let (unit, d) = crate::records::implicit_canonical(&cx, i, decl_pos, &class_node);
+        diagnostics.extend(d);
+        methods.push(unit);
+    }
     if is_enum {
         methods.push(crate::enums::values_method(&cx, decl_pos));
         methods.push(crate::enums::value_of_method(&cx, decl_pos));
@@ -1564,8 +1579,11 @@ pub fn attribute_with<'a>(
                     });
                 }
             }
-            ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) => {
+            ast::Member::MethodDecl(_)
+            | ast::Member::ConstructorDecl(_)
+            | ast::Member::CompactConstructorDecl(_) => {
                 if let Some(mi) = method_of_member(member_index) {
+                    diagnostics.extend(crate::records::check_member(&cx, mi, member));
                     diagnostics.extend(cx.check_method_override(mi, member));
                     let (unit, d) = crate::body::method(&cx, mi, member);
                     diagnostics.extend(d);
@@ -1625,6 +1643,13 @@ pub fn attribute_with<'a>(
             _ => {}
         }
     }
+    for (i, source) in header.methods.iter().enumerate() {
+        if crate::records::is_generated(*source)
+            && let Some(m) = crate::records::generated_method(&cx, i, decl_pos)
+        {
+            methods.push(m);
+        }
+    }
     methods.extend(crate::bridges::bridges(
         model, &cx.types, sources, cx.class, decl_pos,
     ));
@@ -1664,4 +1689,101 @@ pub fn attribute_with<'a>(
     units.extend(cx.nested.take());
     units.extend(member_units);
     Some(Attributed { units, diagnostics })
+}
+
+fn mentions_captured(t: &Type) -> bool {
+    match t {
+        Type::Captured(_) => true,
+        Type::Class(c) => {
+            c.args.iter().any(mentions_captured) || c.outer.as_ref().is_some_and(mentions_captured)
+        }
+        Type::Array(c) => mentions_captured(c),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Unbounded => false,
+            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                mentions_captured(b)
+            }
+        },
+        Type::Intersection(i) => i.components.iter().any(mentions_captured),
+        _ => false,
+    }
+}
+
+impl Attr<'_, '_> {
+    pub fn upward(&self, t: &Type) -> Type {
+        self.upward_depth(t, 0)
+    }
+
+    fn upward_depth(&self, t: &Type, depth: usize) -> Type {
+        if depth > 16 || !mentions_captured(t) {
+            return t.clone();
+        }
+        match t {
+            Type::Captured(c) => self.upward_depth(c.upper(), depth + 1),
+            Type::Array(c) => Type::array(self.upward_depth(c, depth + 1)),
+            Type::Intersection(i) => {
+                let comps: Vec<Type> = i
+                    .components
+                    .iter()
+                    .map(|c| self.upward_depth(c, depth + 1))
+                    .collect();
+                Type::Intersection(Arc::new(merapi_model::IntersectionType {
+                    components: comps.into_boxed_slice(),
+                    all_interfaces: i.all_interfaces,
+                }))
+            }
+            Type::Class(c) => {
+                let args: Vec<Type> = c
+                    .args
+                    .iter()
+                    .map(|a| self.upward_arg(a, depth + 1))
+                    .collect();
+                let outer = c.outer.as_ref().map(|o| self.upward_depth(o, depth + 1));
+                Type::parameterized(c.class, args, outer)
+            }
+            other => other.clone(),
+        }
+    }
+
+    fn upward_arg(&self, a: &Type, depth: usize) -> Type {
+        if !mentions_captured(a) {
+            return a.clone();
+        }
+        match a {
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Extends(b) => Type::Wildcard(Arc::new(
+                    merapi_model::Wildcard::Extends(self.upward_depth(b, depth)),
+                )),
+                merapi_model::Wildcard::Super(b) => match self.downward(b) {
+                    Some(l) => Type::Wildcard(Arc::new(merapi_model::Wildcard::Super(l))),
+                    None => Type::Wildcard(Arc::new(merapi_model::Wildcard::Unbounded)),
+                },
+                merapi_model::Wildcard::Unbounded => a.clone(),
+            },
+            _ => {
+                let u = self.upward_depth(a, depth);
+                if u != self.syms().object_type() {
+                    return Type::Wildcard(Arc::new(merapi_model::Wildcard::Extends(u)));
+                }
+                if let Type::Captured(c) = a
+                    && !matches!(c.lower, Type::Null)
+                    && let Some(l) = self.downward(&c.lower)
+                {
+                    return Type::Wildcard(Arc::new(merapi_model::Wildcard::Super(l)));
+                }
+                Type::Wildcard(Arc::new(merapi_model::Wildcard::Unbounded))
+            }
+        }
+    }
+
+    fn downward(&self, t: &Type) -> Option<Type> {
+        if !mentions_captured(t) {
+            return Some(t.clone());
+        }
+        match t {
+            Type::Captured(c) if !matches!(c.lower, Type::Null) => self.downward(&c.lower),
+            Type::Array(c) => self.downward(c).map(Type::array),
+            _ => None,
+        }
+    }
 }

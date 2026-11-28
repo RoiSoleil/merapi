@@ -183,6 +183,14 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 self.sub_erased(a);
                 e.ty = self.erase(&e.ty);
             }
+            ExprKind::Bootstrap(call) => {
+                for a in call.args.iter_mut() {
+                    let v = take(a);
+                    let pt = self.erase(&v.ty);
+                    *a = self.expr(v, Some(&pt));
+                }
+                e.ty = self.erase(&e.ty);
+            }
             ExprKind::ClassLit(t) => {
                 *t = self.erase(t);
                 e.ty = self.erase(&e.ty);

@@ -76,7 +76,7 @@ impl Sources {
                 .enclosing_method(model, index)
                 .map(|e| (e.class, e.method)),
             captured: Vec::new(),
-            permitted: self.permitted(index),
+            permitted: self.permitted(model, index),
             anon_ctor: class.kind == NestKind::Anonymous
                 && class.anon.get().is_some_and(|a| a.interfaces.is_empty()),
         }
@@ -220,6 +220,7 @@ pub fn anon_constructor(
         signature: None,
         frame: attr.frame,
         param_flags,
+        param_names: Vec::new(),
     };
     (unit, attr.diags)
 }
@@ -273,6 +274,11 @@ pub fn walk_expr(e: &Expr, write: bool, f: &mut dyn FnMut(&Expr, bool)) {
         | ExprKind::ArrayLiteral { elements: list }
         | ExprKind::StringConcat(list) => {
             for a in list {
+                walk_expr(a, false, f);
+            }
+        }
+        ExprKind::Bootstrap(call) => {
+            for a in &call.args {
                 walk_expr(a, false, f);
             }
         }

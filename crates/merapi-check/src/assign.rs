@@ -391,6 +391,11 @@ impl<'u> Assign<'u> {
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. } => {}
             ExprKind::NullCheck(inner) => self.scan_expr(inner),
+            ExprKind::Bootstrap(call) => {
+                for a in &call.args {
+                    self.scan_expr(a);
+                }
+            }
             ExprKind::Local(id) => self.check_init(e.pos, VarRef::Local(*id)),
             ExprKind::StaticField { named, field } => {
                 if *named && let Some(i) = self.field_index(field) {

@@ -479,7 +479,7 @@ pub const INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS: MessageKey = MessageKey {
 pub const RECORD_CANNOT_DECLARE_INSTANCE_FIELDS: MessageKey = MessageKey {
     code: "M1146",
     merapi: "records cannot declare instance fields; use a record component instead",
-    javac: "field declaration must be static\n(consider replacing field with record component)",
+    javac: "field declaration must be static\n  (consider replacing field with record component)",
     ecj: "Instance fields may not be declared in a record class",
 };
 

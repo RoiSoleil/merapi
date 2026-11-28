@@ -153,6 +153,7 @@ pub fn default_constructor(
         signature,
         frame: attr.frame,
         param_flags,
+        param_names: Vec::new(),
     };
     (unit, attr.diags)
 }
@@ -224,8 +225,13 @@ pub fn method(
             c.body(),
             c.name().map(|t| t.text_range().start()),
         ),
+        ast::Member::CompactConstructorDecl(c) => {
+            (None, c.body(), c.name().map(|t| t.text_range().start()))
+        }
         _ => (None, None, None),
     };
+    let canonical = crate::records::canonical_kind(cx, index);
+    let compact = canonical == Some(crate::enter::CanonicalKind::Compact);
     let pos = name_pos.unwrap_or_else(|| start(member.syntax()));
     let mut params = Vec::new();
     let enum_ctor = is_ctor && cx.sources.is_enum(cx.index);
@@ -233,6 +239,10 @@ pub fn method(
         let (a, b) = attr.declare_enum_params(start(member.syntax()));
         params.push(a);
         params.push(b);
+    }
+    if compact {
+        params.extend(attr.declare_components(None));
+        attr.in_compact = true;
     }
     if let Some(list) = params_node {
         for (i, p) in list.params().enumerate() {
@@ -314,6 +324,11 @@ pub fn method(
         for s in rest {
             attr.stmt_into(&s, &mut prologue);
         }
+        if compact {
+            let end_pos = b.syntax().text_range().end();
+            let assigns = attr.component_assignments(&params, end_pos);
+            prologue.extend(assigns);
+        }
         attr.scopes.pop();
         let end = b
             .syntax()
@@ -334,11 +349,16 @@ pub fn method(
             generated: false,
         };
     }
-    let enum_flags = if enum_ctor {
+    let mut enum_flags = if enum_ctor {
         crate::enums::enum_param_flags(&attr.locals, &params)
     } else {
         Vec::new()
     };
+    let mut canonical_names = Vec::new();
+    if let Some(kind) = canonical {
+        enum_flags = crate::records::param_flags_for(kind, &attr.locals, &params);
+        canonical_names = params.iter().map(|p| attr.locals[p.index()].name).collect();
+    }
     let unit = MethodUnit {
         name: minfo.name,
         descriptor: minfo.descriptor,
@@ -359,6 +379,7 @@ pub fn method(
         },
         frame: attr.frame,
         param_flags: enum_flags,
+        param_names: canonical_names,
     };
     (unit, attr.diags)
 }

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use merapi_diag::{Diagnostic, messages as diag_messages};
+use merapi_model::RecordComponentInfo;
 use merapi_model::{
     ClassId, ClassInfo, ClassSource, EnclosingMethodInfo, Error, ErrorKind, FieldInfo, Flags,
     MethodId, MethodInfo, Model, ModuleId, Nesting, ParameterInfo, PrimitiveType, Result,
@@ -56,6 +57,24 @@ pub enum MethodSource {
     DefaultConstructor,
     EnumValues,
     EnumValueOf,
+    RecordCanonical,
+    RecordToString,
+    RecordHashCode,
+    RecordEquals,
+    RecordAccessor { component: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanonicalKind {
+    Implicit,
+    Compact,
+    Explicit,
+}
+
+#[derive(Clone, Debug)]
+pub struct RecordHeader {
+    pub components: Vec<(Symbol, Type, TextSize)>,
+    pub canonical: Option<(usize, CanonicalKind)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +87,7 @@ pub struct Header {
     pub methods: Vec<MethodSource>,
     pub fields: Vec<FieldSource>,
     pub diagnostics: Vec<Diagnostic>,
+    pub record: Option<RecordHeader>,
 }
 
 pub struct Supers {
@@ -135,6 +155,7 @@ pub struct SourceClass {
     pub static_ctx: bool,
     pub has_outer_this: bool,
     pub anon: OnceLock<AnonInfo>,
+    permitted: OnceLock<Vec<ClassId>>,
     supers: OnceLock<Supers>,
     header: OnceLock<Header>,
     constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
@@ -461,7 +482,7 @@ impl Discover<'_> {
         };
         let supported = matches!(
             node.kind(),
-            CLASS_DECL | INTERFACE_DECL | CLASS_BODY | ENUM_DECL
+            CLASS_DECL | INTERFACE_DECL | CLASS_BODY | ENUM_DECL | RECORD_DECL
         );
         let index = self.base + self.classes.len();
         let key = Symbol::intern(&internal);
@@ -480,6 +501,7 @@ impl Discover<'_> {
             static_ctx: !has_outer_this,
             has_outer_this,
             anon: OnceLock::new(),
+            permitted: OnceLock::new(),
             supers: OnceLock::new(),
             header: OnceLock::new(),
             constants: OnceLock::new(),
@@ -782,10 +804,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             Ok(id) => {
                 class.id = id;
                 if !class.supported {
-                    let what = match p.node.kind() {
-                        RECORD_DECL => "record declarations",
-                        _ => "annotation type declarations",
-                    };
+                    let what = "annotation type declarations";
                     diagnostics.push(not_implemented(
                         sources.files[class.file].file,
                         &p.node,
@@ -874,6 +893,7 @@ impl Sources {
         match self.decl(index)? {
             ast::TypeDecl::ClassDecl(d) => d.type_parameters(),
             ast::TypeDecl::InterfaceDecl(d) => d.type_parameters(),
+            ast::TypeDecl::RecordDecl(d) => d.type_parameters(),
             _ => None,
         }
     }
@@ -977,7 +997,7 @@ impl Sources {
         }
     }
 
-    pub fn permitted(&self, index: usize) -> Vec<ClassId> {
+    pub fn permitted(&self, model: &Model, index: usize) -> Vec<ClassId> {
         if self.is_enum(index) && self.options.major_version >= 61 {
             return self
                 .enum_constants(index)
@@ -987,7 +1007,65 @@ impl Sources {
                 .map(|i| self.classes()[i].id)
                 .collect();
         }
-        Vec::new()
+        if !self.is_sealed(index) {
+            return Vec::new();
+        }
+        self.permitted_cache(model, index).to_vec()
+    }
+
+    pub fn is_sealed(&self, index: usize) -> bool {
+        self.decl(index)
+            .as_ref()
+            .and_then(decl_modifiers)
+            .is_some_and(|m| m.has(SEALED_KW))
+    }
+
+    pub fn is_non_sealed(&self, index: usize) -> bool {
+        self.decl(index)
+            .as_ref()
+            .and_then(decl_modifiers)
+            .is_some_and(|m| m.has(NON_SEALED_KW))
+    }
+
+    pub fn permits_clause(&self, index: usize) -> Option<ast::PermitsClause> {
+        match self.decl(index)? {
+            ast::TypeDecl::ClassDecl(d) => d.permits_clause(),
+            ast::TypeDecl::InterfaceDecl(d) => d.permits_clause(),
+            _ => None,
+        }
+    }
+
+    fn permitted_cache(&self, model: &Model, index: usize) -> &[ClassId] {
+        let class = &self.classes()[index];
+        class.permitted.get_or_init(|| {
+            if let Some(clause) = self.permits_clause(index) {
+                let scope = self.type_scope(model, index);
+                return clause
+                    .types()
+                    .filter_map(|t| scope.resolve_type(&t, &mut Vec::new()).class_id())
+                    .collect();
+            }
+            let mut out = Vec::new();
+            for (j, other) in self.classes().iter().enumerate() {
+                if j == index
+                    || other.file != class.file
+                    || !other.supported
+                    || !matches!(other.kind, NestKind::Top | NestKind::Member)
+                    || SUPERS.with(|s| s.borrow().contains(&j))
+                {
+                    continue;
+                }
+                let s = self.supers(model, j);
+                if s.superclass
+                    .iter()
+                    .chain(s.interfaces.iter())
+                    .any(|t| t.class_id() == Some(class.id))
+                {
+                    out.push(other.id);
+                }
+            }
+            out
+        })
     }
 
     pub fn is_enum(&self, index: usize) -> bool {
@@ -1244,6 +1322,7 @@ impl Sources {
                 ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
                 ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
                 ast::TypeDecl::EnumDecl(d) => (None, d.implements_clause()),
+                ast::TypeDecl::RecordDecl(d) => (None, d.implements_clause()),
                 _ => (None, None),
             };
             let check_super = |ty: &Type,
@@ -1327,6 +1406,12 @@ impl Sources {
                     }
                 }
             }
+        }
+        if superclass.is_none()
+            && class.node.kind == RECORD_DECL
+            && let Some(r) = model.find("java/lang/Record")
+        {
+            superclass = Some(Type::class(r));
         }
         if superclass.is_none()
             && class.node.kind == ENUM_DECL
@@ -1516,9 +1601,128 @@ impl Sources {
             }
         };
         let members = self.members(index);
-        let has_ctor = members
-            .iter()
-            .any(|m| matches!(m, ast::Member::ConstructorDecl(c) if c.name().is_some()));
+        let is_record = class.node.kind == RECORD_DECL;
+        if self.is_sealed(index) {
+            class_flags |= Flags::SEALED.0;
+            flags = Flags(class_flags);
+        }
+        let mut record: Option<RecordHeader> = None;
+        let mut record_varargs = false;
+        if is_record {
+            class_flags |= Flags::FINAL.0 | Flags::RECORD.0;
+            flags = Flags(class_flags);
+            let mut components = Vec::new();
+            if let Some(ast::TypeDecl::RecordDecl(d)) = &decl
+                && let Some(h) = d.header()
+            {
+                for c in h.components() {
+                    let Some(tok) = c.name() else {
+                        continue;
+                    };
+                    let mut ty = match c.ty() {
+                        Some(t) => scope.resolve_type(&t, &mut diagnostics),
+                        None => Type::Error,
+                    };
+                    if c.is_varargs() {
+                        ty = Type::array(ty);
+                    }
+                    components.push((
+                        Symbol::intern(&ast::token_name(&tok)),
+                        ty,
+                        tok.text_range().start(),
+                    ));
+                }
+            }
+            let lcx = LocalCx {
+                model,
+                class: id,
+                vars: &type_vars,
+            };
+            for (i, (name, ty, _)) in components.iter().enumerate() {
+                fields.push(FieldInfo {
+                    name: *name,
+                    descriptor: Symbol::intern(&ty.erasure(&lcx).descriptor(&lcx)),
+                    flags: Flags(Flags::PRIVATE.0 | Flags::FINAL.0),
+                    generic_signature: needs_signature(ty),
+                    ty: ty.clone(),
+                    constant: None,
+                });
+                field_sources.push(FieldSource {
+                    member: usize::MAX - 1,
+                    declarator: i,
+                });
+            }
+            record_varargs = matches!(&decl, Some(ast::TypeDecl::RecordDecl(d))
+                if d.header().and_then(|h| h.components().last()).is_some_and(|c| c.is_varargs()));
+            record = Some(RecordHeader {
+                components,
+                canonical: None,
+            });
+        }
+        let component_types: Vec<Type> = record
+            .as_ref()
+            .map(|r| r.components.iter().map(|(_, t, _)| t.clone()).collect())
+            .unwrap_or_default();
+        let declares_canonical = is_record
+            && members.iter().any(|m| match m {
+                ast::Member::CompactConstructorDecl(_) => true,
+                ast::Member::ConstructorDecl(c) => {
+                    let (ps, _, _) = self.parameters(&scope, c.parameters(), &mut Vec::new());
+                    ps.len() == component_types.len()
+                        && ps.iter().zip(&component_types).all(|(a, b)| {
+                            let lcx = LocalCx {
+                                model,
+                                class: id,
+                                vars: &type_vars,
+                            };
+                            a.erasure(&lcx) == b.erasure(&lcx)
+                        })
+                }
+                _ => false,
+            });
+        if is_record && !declares_canonical {
+            let access = class_flags & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0);
+            let lcx = LocalCx {
+                model,
+                class: id,
+                vars: &type_vars,
+            };
+            let descriptor =
+                merapi_model::types::method_descriptor(&component_types, &Type::Void, &lcx);
+            let parameters: Vec<ParameterInfo> = record
+                .as_ref()
+                .map(|r| {
+                    r.components
+                        .iter()
+                        .map(|(n, _, _)| ParameterInfo {
+                            name: Some(*n),
+                            flags: Flags(0),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(r) = &mut record {
+                r.canonical = Some((methods.len(), CanonicalKind::Implicit));
+            }
+            let varargs = if record_varargs { Flags::VARARGS.0 } else { 0 };
+            methods.push(MethodInfo {
+                name: Symbol::intern("<init>"),
+                descriptor: Symbol::intern(&descriptor),
+                flags: Flags(access | varargs),
+                type_params: Box::new([]),
+                params: component_types.clone().into_boxed_slice(),
+                ret: Type::Void,
+                throws: Box::new([]),
+                parameters: parameters.into_boxed_slice(),
+                generic_signature: component_types.iter().any(needs_signature),
+                signature_throws: false,
+            });
+            method_sources.push(MethodSource::RecordCanonical);
+        }
+        let has_ctor = is_record
+            || members
+                .iter()
+                .any(|m| matches!(m, ast::Member::ConstructorDecl(c) if c.name().is_some()));
         if is_enum {
             let this_ty = Type::class(id);
             let array = Type::array(this_ty.clone());
@@ -1956,11 +2160,68 @@ impl Sources {
                         });
                     }
                     ast::Member::CompactConstructorDecl(c) => {
-                        diagnostics.push(not_implemented(
+                        if !is_record {
+                            diagnostics.push(not_implemented(
+                                file.file,
+                                c.syntax(),
+                                "compact constructors",
+                            ));
+                            continue;
+                        }
+                        let mflags = modifier_flags(c.modifiers().as_ref()).0
+                            & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+                        let lcx = LocalCx {
+                            model,
+                            class: id,
+                            vars: &type_vars,
+                        };
+                        let descriptor = merapi_model::types::method_descriptor(
+                            &component_types,
+                            &Type::Void,
+                            &lcx,
+                        );
+                        let parameters: Vec<ParameterInfo> = record
+                            .as_ref()
+                            .map(|r| {
+                                r.components
+                                    .iter()
+                                    .map(|(n, _, _)| ParameterInfo {
+                                        name: Some(*n),
+                                        flags: Flags::MANDATED,
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if let Some(r) = &mut record {
+                            r.canonical = Some((methods.len(), CanonicalKind::Compact));
+                        }
+                        let throws = self.throws(
+                            &scope,
+                            &types,
+                            &lcx,
+                            c.throws_clause(),
                             file.file,
-                            c.syntax(),
-                            "compact constructors",
-                        ));
+                            &mut diagnostics,
+                        );
+                        methods.push(MethodInfo {
+                            name: Symbol::intern("<init>"),
+                            descriptor: Symbol::intern(&descriptor),
+                            flags: Flags(
+                                mflags
+                                    | class_strict
+                                    | if record_varargs { Flags::VARARGS.0 } else { 0 },
+                            ),
+                            type_params: Box::new([]),
+                            params: component_types.clone().into_boxed_slice(),
+                            ret: Type::Void,
+                            throws,
+                            parameters: parameters.into_boxed_slice(),
+                            generic_signature: component_types.iter().any(needs_signature),
+                            signature_throws: false,
+                        });
+                        method_sources.push(MethodSource::Declared {
+                            member: member_index,
+                        });
                     }
                     ast::Member::ClassDecl(_)
                     | ast::Member::InterfaceDecl(_)
@@ -1969,6 +2230,91 @@ impl Sources {
                     | ast::Member::AnnotationTypeDecl(_) => {}
                     ast::Member::Initializer(_) | ast::Member::EmptyDecl(_) => {}
                 }
+            }
+        }
+        if let Some(r) = &mut record {
+            if r.canonical.is_none() {
+                r.canonical = methods
+                    .iter()
+                    .enumerate()
+                    .position(|(i, m)| {
+                        m.is_constructor()
+                            && matches!(method_sources[i], MethodSource::Declared { .. })
+                            && m.params.len() == component_types.len()
+                            && m.params.iter().zip(&component_types).all(|(a, b)| a == b)
+                    })
+                    .map(|i| (i, CanonicalKind::Explicit));
+            }
+            let has = |methods: &[MethodInfo], name: &str, params: usize| {
+                methods
+                    .iter()
+                    .any(|m| m.name.as_str() == name && m.params.len() == params)
+            };
+            let object = self.syms.object_type();
+            let lcx = LocalCx {
+                model,
+                class: id,
+                vars: &type_vars,
+            };
+            let generated = [
+                (
+                    "toString",
+                    "()Ljava/lang/String;",
+                    self.syms.string_type(),
+                    vec![],
+                    MethodSource::RecordToString,
+                ),
+                (
+                    "hashCode",
+                    "()I",
+                    Type::Primitive(PrimitiveType::Int),
+                    vec![],
+                    MethodSource::RecordHashCode,
+                ),
+                (
+                    "equals",
+                    "(Ljava/lang/Object;)Z",
+                    Type::Primitive(PrimitiveType::Boolean),
+                    vec![object],
+                    MethodSource::RecordEquals,
+                ),
+            ];
+            for (name, desc, ret, params, source) in generated {
+                if has(&methods, name, params.len()) {
+                    continue;
+                }
+                methods.push(MethodInfo {
+                    name: Symbol::intern(name),
+                    descriptor: Symbol::intern(desc),
+                    flags: Flags(Flags::PUBLIC.0 | Flags::FINAL.0),
+                    type_params: Box::new([]),
+                    params: params.into_boxed_slice(),
+                    ret,
+                    throws: Box::new([]),
+                    parameters: Box::new([]),
+                    generic_signature: false,
+                    signature_throws: false,
+                });
+                method_sources.push(source);
+            }
+            let components = r.components.clone();
+            for (i, (name, ty, _)) in components.iter().enumerate() {
+                if has(&methods, name.as_str(), 0) {
+                    continue;
+                }
+                methods.push(MethodInfo {
+                    name: *name,
+                    descriptor: Symbol::intern(&format!("(){}", ty.erasure(&lcx).descriptor(&lcx))),
+                    flags: Flags::PUBLIC,
+                    type_params: Box::new([]),
+                    params: Box::new([]),
+                    ret: ty.clone(),
+                    throws: Box::new([]),
+                    parameters: Box::new([]),
+                    generic_signature: needs_signature(ty),
+                    signature_throws: false,
+                });
+                method_sources.push(MethodSource::RecordAccessor { component: i });
             }
         }
         self.check_cyclic_type_vars(&mut type_vars, id, &mut diagnostics);
@@ -1992,10 +2338,30 @@ impl Sources {
                 .interfaces
                 .iter()
                 .any(|t| needs_signature(t) || local_generic(t));
+        let record_components: Vec<RecordComponentInfo> = record
+            .as_ref()
+            .map(|r| {
+                let lcx = LocalCx {
+                    model,
+                    class: id,
+                    vars: &type_vars,
+                };
+                r.components
+                    .iter()
+                    .map(|(n, t, _)| RecordComponentInfo {
+                        name: *n,
+                        descriptor: Symbol::intern(&t.erasure(&lcx).descriptor(&lcx)),
+                        ty: t.clone(),
+                        generic_signature: needs_signature(t),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let _ = class.header.set(Header {
             methods: method_sources,
             fields: field_sources,
             diagnostics,
+            record,
         });
         Ok(ClassInfo {
             name: model.class_name(id),
@@ -2021,8 +2387,8 @@ impl Sources {
             enclosing_method: self.enclosing_method(model, index),
             nest_host: None,
             nest_members: Box::new([]),
-            permitted_subclasses: self.permitted(index).into_boxed_slice(),
-            record_components: Box::new([]),
+            permitted_subclasses: self.permitted(model, index).into_boxed_slice(),
+            record_components: record_components.into_boxed_slice(),
             source_file: file
                 .path
                 .file_name()

@@ -1455,7 +1455,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let is_static = flags.contains(Flags::STATIC);
                     let own = id.class == self.cx.class;
                     let has_init = own && self.cx.field_has_init(id.index as usize);
-                    let assignable = *named && own && self.in_ctor && is_static == self.is_static;
+                    let assignable = *named
+                        && own
+                        && self.in_ctor
+                        && !self.in_compact
+                        && is_static == self.is_static;
                     if has_init || !assignable {
                         let kind = if is_static { "static final" } else { "final" };
                         let owner = self.types().simple_name(id.class);

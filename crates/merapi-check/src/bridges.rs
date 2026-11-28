@@ -450,6 +450,7 @@ pub fn bridges(
                     pos,
                 }
             };
+            let param_count = params.len();
             MethodUnit {
                 name: m.name,
                 descriptor: m.descriptor,
@@ -466,7 +467,8 @@ pub fn bridges(
                 throws: m.throws.clone(),
                 signature: None,
                 frame: 0,
-                param_flags: Vec::new(),
+                param_flags: vec![merapi_model::Flags::SYNTHETIC.0 as u16; param_count],
+                param_names: Vec::new(),
             }
         })
         .collect()

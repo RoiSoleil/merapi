@@ -1589,6 +1589,56 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             ExprKind::OuterThis { .. } | ExprKind::Captured { .. } => {
                 self.emit(Insn::Op(Opcode::Aload0), 0, Some(VT::Ref(self.class_name)));
             }
+            ExprKind::Bootstrap(call) => {
+                for a in &call.args {
+                    self.gen_expr(a);
+                }
+                self.stat_begin(e.pos);
+                let owner = self.model.class_name(call.bootstrap.owner);
+                let factory = if call.bootstrap.owner_is_interface {
+                    self.pool.interface_method_ref(
+                        owner.as_str(),
+                        call.bootstrap.name.as_str(),
+                        call.bootstrap.descriptor.as_str(),
+                    )
+                } else {
+                    self.pool.method_ref(
+                        owner.as_str(),
+                        call.bootstrap.name.as_str(),
+                        call.bootstrap.descriptor.as_str(),
+                    )
+                };
+                let handle = self
+                    .pool
+                    .method_handle(method_handle_kind::INVOKE_STATIC, factory);
+                let mut bsm_args = Vec::new();
+                for a in &call.static_args {
+                    let i = match a {
+                        BootstrapArg::Class(c) => {
+                            let n = self.model.class_name(*c);
+                            self.pool.class(n.as_str())
+                        }
+                        BootstrapArg::String(s) => self.pool.string(s.as_str()),
+                        BootstrapArg::GetField(f) => {
+                            let r = self.member_ref(f, true);
+                            self.pool.method_handle(method_handle_kind::GET_FIELD, r)
+                        }
+                    };
+                    bsm_args.push(i);
+                }
+                let bsm = self.pool.bootstrap_method(handle, &bsm_args);
+                let indy =
+                    self.pool
+                        .invoke_dynamic(bsm, call.name.as_str(), call.descriptor.as_str());
+                self.uses_indy = true;
+                let push = if matches!(e.ty, Type::Void) {
+                    None
+                } else {
+                    Some(self.vt(&e.ty))
+                };
+                let pops = self.arg_entries(&call.args);
+                self.emit(Insn::InvokeDynamic(indy), pops, push);
+            }
             ExprKind::NullCheck(inner) => {
                 self.gen_expr(inner);
                 self.null_check();

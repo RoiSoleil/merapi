@@ -198,6 +198,7 @@ pub enum ExprKind {
         local: LocalId,
         name: Symbol,
     },
+    Bootstrap(Box<IndyCall>),
     NewArray {
         dims: Vec<Expr>,
     },
@@ -445,6 +446,22 @@ pub enum StmtKind {
     Empty,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BootstrapArg {
+    Class(ClassId),
+    String(Symbol),
+    GetField(MemberRef),
+}
+
+#[derive(Clone, Debug)]
+pub struct IndyCall {
+    pub bootstrap: MemberRef,
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub args: Vec<Expr>,
+    pub static_args: Vec<BootstrapArg>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct CaptureRef {
     pub local: LocalId,
@@ -536,6 +553,7 @@ pub struct MethodUnit {
     pub signature: Option<Symbol>,
     pub frame: u32,
     pub param_flags: Vec<u16>,
+    pub param_names: Vec<Symbol>,
 }
 
 #[derive(Clone, Debug)]

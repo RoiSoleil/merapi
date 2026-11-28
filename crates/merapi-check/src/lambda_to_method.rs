@@ -339,6 +339,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
             signature: None,
             frame: 0,
             param_flags: Vec::new(),
+            param_names: Vec::new(),
         };
         self.added.push(method);
         let handle = if this {

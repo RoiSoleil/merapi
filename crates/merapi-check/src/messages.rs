@@ -1063,3 +1063,52 @@ pub const ENUM_LABEL_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
     javac: "an enum switch constant case label must be an enumeration constant",
     ecj: "The qualified case label {0} must be replaced with the unqualified enum constant {1}",
 };
+
+pub const INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD: MessageKey = MessageKey {
+    code: "M2276",
+    merapi: "invalid {0} constructor in record `{1}`: {2}",
+    javac: "invalid {0} constructor in record {1}\n  ({2})",
+    ecj: "Invalid {0} constructor in record {1}: {2}",
+};
+
+pub const INVALID_ACCESSOR_METHOD_IN_RECORD: MessageKey = MessageKey {
+    code: "M2277",
+    merapi: "invalid accessor method in record `{0}`: {1}",
+    javac: "invalid accessor method in record {0}\n  ({1})",
+    ecj: "Invalid accessor method in record {0}: {1}",
+};
+
+pub const SEALED_CLASS_MUST_HAVE_SUBCLASSES: MessageKey = MessageKey {
+    code: "M2278",
+    merapi: "sealed class must have subclasses",
+    javac: "sealed class must have subclasses",
+    ecj: "Sealed class or interface lacks the permits clause and no class or interface from the same compilation unit declares {0} as its direct superclass or superinterface",
+};
+
+pub const CANT_INHERIT_FROM_SEALED: MessageKey = MessageKey {
+    code: "M2279",
+    merapi: "class is not allowed to extend sealed class `{0}` (as it is not listed in its `permits` clause)",
+    javac: "class is not allowed to extend sealed class: {0} (as it is not listed in its 'permits' clause)",
+    ecj: "The class {1} cannot extend the class {0} as it is not a permitted subtype of {0}",
+};
+
+pub const NON_SEALED_SEALED_OR_FINAL_EXPECTED: MessageKey = MessageKey {
+    code: "M2280",
+    merapi: "sealed, non-sealed or final modifiers expected",
+    javac: "sealed, non-sealed or final modifiers expected",
+    ecj: "The class {0} with a sealed direct superclass or a sealed direct superinterface {1} should be declared either final, sealed, or non-sealed",
+};
+
+pub const NON_SEALED_WITH_NO_SEALED_SUPERTYPE: MessageKey = MessageKey {
+    code: "M2281",
+    merapi: "non-sealed modifier not allowed here: class `{0}` does not have any sealed supertypes",
+    javac: "non-sealed modifier not allowed here\n  (class {0} does not have any sealed supertypes)",
+    ecj: "A class {0} declared as non-sealed should have either a sealed direct superclass or a sealed direct superinterface",
+};
+
+pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
+    code: "M2282",
+    merapi: "invalid permits clause: {0}",
+    javac: "invalid permits clause\n  ({0})",
+    ecj: "Permitted type {0} does not declare {1} as a direct supertype",
+};

@@ -275,6 +275,7 @@ impl Builder<'_, '_> {
             signature: None,
             frame: 0,
             param_flags: Vec::new(),
+            param_names: Vec::new(),
         }
     }
 }

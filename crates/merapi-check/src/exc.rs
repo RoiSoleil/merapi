@@ -166,6 +166,11 @@ impl<'u, 't> Exc<'u, 't> {
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. } => {}
             ExprKind::NullCheck(a) => self.expr(a),
+            ExprKind::Bootstrap(call) => {
+                for a in &call.args {
+                    self.expr(a);
+                }
+            }
             ExprKind::Field { receiver: a, .. }
             | ExprKind::ArrayLength(a)
             | ExprKind::Unary { operand: a, .. }

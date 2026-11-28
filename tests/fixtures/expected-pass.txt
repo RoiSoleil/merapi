@@ -53,9 +53,12 @@ basic/null-pointer
 basic/objects
 basic/overloads
 basic/packages
+basic/record-basic
+basic/record-features
 basic/recursion
 basic/release17
 basic/release8
+basic/sealed-classes
 basic/sieve
 basic/stack-trace
 basic/static-init
@@ -69,6 +72,7 @@ basic/try-catch
 basic/try-finally
 basic/try-with-resources
 basic/var-locals
+basic/var-projection
 errors/abstract
 errors/access-class
 errors/access-protected
@@ -129,8 +133,10 @@ errors/package-missing
 errors/private-access
 errors/public-class-name
 errors/qualified-super
+errors/record-errors
 errors/release-invalid
 errors/returns
+errors/sealed-errors
 errors/static-context-ctor
 errors/switch-labels
 errors/syntax

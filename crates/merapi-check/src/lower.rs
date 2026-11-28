@@ -467,6 +467,11 @@ impl Rewriter<'_> {
                     self.expr(ctx, a);
                 }
             }
+            ExprKind::Bootstrap(call) => {
+                for a in call.args.iter_mut() {
+                    self.expr(ctx, a);
+                }
+            }
             ExprKind::Conditional {
                 cond,
                 then,
@@ -1022,6 +1027,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             signature: None,
             frame: 0,
             param_flags: Vec::new(),
+            param_names: Vec::new(),
         });
     }
 }

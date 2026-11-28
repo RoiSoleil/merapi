@@ -1,0 +1,429 @@
+use merapi_diag::Diagnostic;
+use merapi_model::{Flags, PrimitiveType, Type};
+use merapi_span::{Symbol, TextSize};
+
+use crate::attr::{Attr, ClassCx, LocalInfo};
+use crate::enter::{CanonicalKind, MethodSource};
+use crate::ir::*;
+use crate::messages;
+use merapi_syntax::ast;
+
+pub fn component_fields(cx: &ClassCx<'_>) -> Vec<FieldUnit> {
+    let Some(record) = &cx.header.record else {
+        return Vec::new();
+    };
+    record
+        .components
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, _, pos))| {
+            let f = cx.info.fields.get(i)?;
+            Some(FieldUnit {
+                name: f.name,
+                descriptor: f.descriptor,
+                flags: f.flags,
+                constant: None,
+                ty: f.ty.clone(),
+                has_init: false,
+                pos: *pos,
+                signature: f
+                    .generic_signature
+                    .then(|| Symbol::intern(&f.ty.signature(cx.model))),
+            })
+        })
+        .collect()
+}
+
+fn field_ref(cx: &ClassCx<'_>, i: usize) -> MemberRef {
+    let f = &cx.info.fields[i];
+    MemberRef {
+        owner: cx.class,
+        name: f.name,
+        descriptor: f.descriptor,
+        owner_is_interface: false,
+    }
+}
+
+impl Attr<'_, '_> {
+    pub fn declare_components(&mut self, final_from: Option<&[bool]>) -> Vec<LocalId> {
+        let Some(record) = &self.cx.header.record else {
+            return Vec::new();
+        };
+        let components = record.components.clone();
+        components
+            .iter()
+            .enumerate()
+            .map(|(i, (name, ty, pos))| {
+                self.declare_local(
+                    *name,
+                    ty.clone(),
+                    *pos,
+                    None,
+                    LocalInfo {
+                        is_final: final_from.and_then(|f| f.get(i).copied()).unwrap_or(false),
+                        constant: None,
+                        has_init: true,
+                        kind: VarKind::Param,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    pub fn component_assignments(&self, params: &[LocalId], pos: TextSize) -> Vec<Stmt> {
+        params
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let field = field_ref(self.cx, i);
+                let ty = self.locals[p.index()].ty.clone();
+                Stmt {
+                    kind: StmtKind::Expr(Expr::new(
+                        ExprKind::Assign {
+                            target: Box::new(Expr::new(
+                                ExprKind::Field {
+                                    receiver: Box::new(Expr::new(
+                                        ExprKind::This,
+                                        self.cx.this_type.clone(),
+                                        pos,
+                                    )),
+                                    field,
+                                    named: true,
+                                },
+                                ty.clone(),
+                                pos,
+                            )),
+                            value: Box::new(self.local_expr(p, pos)),
+                        },
+                        ty,
+                        pos,
+                    )),
+                    pos,
+                }
+            })
+            .collect()
+    }
+}
+
+pub fn canonical_kind(cx: &ClassCx<'_>, index: usize) -> Option<CanonicalKind> {
+    let (i, kind) = cx.header.record.as_ref()?.canonical?;
+    (i == index).then_some(kind)
+}
+
+pub fn implicit_canonical(
+    cx: &ClassCx<'_>,
+    index: usize,
+    pos: TextSize,
+    decl: &merapi_syntax::SyntaxNode,
+) -> (MethodUnit, Vec<Diagnostic>) {
+    let minfo = &cx.info.methods[index];
+    let mut attr = Attr::new(cx, false);
+    attr.in_ctor = true;
+    attr.ret = Some(Type::Void);
+    let params = attr.declare_components(None);
+    let mut stmts = Vec::new();
+    if let Some(sup) = cx.info.superclass_id() {
+        let at = crate::enter::node_span(cx.file, pos, decl);
+        attr.select_super = true;
+        let call = attr.resolve_ctor_call(sup, Vec::new(), pos, at);
+        attr.select_super = false;
+        stmts.push(Stmt {
+            kind: StmtKind::Expr(call),
+            pos,
+        });
+    }
+    stmts.extend(attr.component_assignments(&params, pos));
+    let names = params.iter().map(|p| attr.locals[p.index()].name).collect();
+    let unit = MethodUnit {
+        name: minfo.name,
+        descriptor: minfo.descriptor,
+        flags: minfo.flags,
+        kind: MethodKind::Constructor {
+            calls_this: false,
+            generated: true,
+        },
+        ret: Type::Void,
+        params: params.clone(),
+        locals: attr.locals,
+        body: Some(Block { stmts, end: pos }),
+        pos,
+        throws: Vec::new(),
+        signature: minfo
+            .generic_signature
+            .then(|| Symbol::intern(&cx.model.method_signature(minfo))),
+        frame: attr.frame,
+        param_flags: vec![0; params.len()],
+        param_names: names,
+    };
+    (unit, attr.diags)
+}
+
+fn object_methods_call(
+    cx: &ClassCx<'_>,
+    name: &str,
+    args: Vec<Expr>,
+    ret: Type,
+    pos: TextSize,
+) -> Expr {
+    let model = cx.model;
+    let this_desc = Type::class(cx.class).descriptor(model);
+    let (desc, ret_desc) = match name {
+        "toString" => (format!("({this_desc})"), "Ljava/lang/String;"),
+        "hashCode" => (format!("({this_desc})"), "I"),
+        _ => (format!("({this_desc}Ljava/lang/Object;)"), "Z"),
+    };
+    let components: Vec<Symbol> = cx
+        .header
+        .record
+        .as_ref()
+        .map(|r| r.components.iter().map(|(n, _, _)| *n).collect())
+        .unwrap_or_default();
+    let names: Vec<&str> = components.iter().map(|n| n.as_str()).collect();
+    let mut static_args = vec![
+        BootstrapArg::Class(cx.class),
+        BootstrapArg::String(Symbol::intern(&names.join(";"))),
+    ];
+    for i in 0..components.len() {
+        static_args.push(BootstrapArg::GetField(field_ref(cx, i)));
+    }
+    let bootstrap = MemberRef {
+        owner: model
+            .find("java/lang/runtime/ObjectMethods")
+            .unwrap_or(cx.syms.object),
+        name: Symbol::intern("bootstrap"),
+        descriptor: Symbol::intern(
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/TypeDescriptor;Ljava/lang/Class;Ljava/lang/String;[Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;",
+        ),
+        owner_is_interface: false,
+    };
+    Expr::new(
+        ExprKind::Bootstrap(Box::new(IndyCall {
+            bootstrap,
+            name: Symbol::intern(name),
+            descriptor: Symbol::intern(&format!("{desc}{ret_desc}")),
+            args,
+            static_args,
+        })),
+        ret,
+        pos,
+    )
+}
+
+pub fn generated_method(cx: &ClassCx<'_>, index: usize, pos: TextSize) -> Option<MethodUnit> {
+    let minfo = &cx.info.methods[index];
+    let source = cx.header.methods[index];
+    let this = || Expr::new(ExprKind::This, cx.this_type.clone(), pos);
+    let mut locals = Vec::new();
+    let mut params = Vec::new();
+    let value = match source {
+        MethodSource::RecordToString => {
+            object_methods_call(cx, "toString", vec![this()], cx.syms.string_type(), pos)
+        }
+        MethodSource::RecordHashCode => object_methods_call(
+            cx,
+            "hashCode",
+            vec![this()],
+            Type::Primitive(PrimitiveType::Int),
+            pos,
+        ),
+        MethodSource::RecordEquals => {
+            locals.push(LocalVar {
+                name: Symbol::intern("o"),
+                ty: cx.syms.object_type(),
+                pos,
+                synthetic: false,
+                is_final: false,
+                kind: VarKind::Param,
+            });
+            params.push(LocalId(0));
+            object_methods_call(
+                cx,
+                "equals",
+                vec![
+                    this(),
+                    Expr::new(ExprKind::Local(LocalId(0)), cx.syms.object_type(), pos),
+                ],
+                Type::Primitive(PrimitiveType::Boolean),
+                pos,
+            )
+        }
+        MethodSource::RecordAccessor { component } => {
+            let field = field_ref(cx, component);
+            Expr::new(
+                ExprKind::Field {
+                    receiver: Box::new(this()),
+                    field,
+                    named: false,
+                },
+                minfo.ret.clone(),
+                pos,
+            )
+        }
+        _ => return None,
+    };
+    Some(MethodUnit {
+        name: minfo.name,
+        descriptor: minfo.descriptor,
+        flags: minfo.flags,
+        kind: MethodKind::Method,
+        ret: minfo.ret.clone(),
+        params,
+        locals,
+        body: Some(Block {
+            stmts: vec![Stmt {
+                kind: StmtKind::Return(Some(value)),
+                pos,
+            }],
+            end: pos,
+        }),
+        pos,
+        throws: Vec::new(),
+        signature: minfo
+            .generic_signature
+            .then(|| Symbol::intern(&cx.model.method_signature(minfo))),
+        frame: 0,
+        param_flags: Vec::new(),
+        param_names: Vec::new(),
+    })
+}
+
+pub fn is_generated(source: MethodSource) -> bool {
+    matches!(
+        source,
+        MethodSource::RecordToString
+            | MethodSource::RecordHashCode
+            | MethodSource::RecordEquals
+            | MethodSource::RecordAccessor { .. }
+    )
+}
+
+pub fn param_flags_for(kind: CanonicalKind, locals: &[LocalVar], params: &[LocalId]) -> Vec<u16> {
+    params
+        .iter()
+        .map(|p| match kind {
+            CanonicalKind::Compact => Flags::MANDATED.0 as u16,
+            _ => {
+                if locals[p.index()].is_final {
+                    Flags::FINAL.0 as u16
+                } else {
+                    0
+                }
+            }
+        })
+        .collect()
+}
+
+fn access_name(flags: Flags) -> &'static str {
+    if flags.contains(Flags::PUBLIC) {
+        "public"
+    } else if flags.contains(Flags::PROTECTED) {
+        "protected"
+    } else if flags.contains(Flags::PRIVATE) {
+        "private"
+    } else {
+        "package"
+    }
+}
+
+fn access_rank(flags: Flags) -> u8 {
+    if flags.contains(Flags::PUBLIC) {
+        3
+    } else if flags.contains(Flags::PROTECTED) {
+        2
+    } else if flags.contains(Flags::PRIVATE) {
+        0
+    } else {
+        1
+    }
+}
+
+pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let Some(record) = &cx.header.record else {
+        return out;
+    };
+    let minfo = &cx.info.methods[index];
+    let record_name = cx.types.simple_name(cx.class);
+    let name_pos = match member {
+        ast::Member::MethodDecl(m) => m.name(),
+        ast::Member::ConstructorDecl(c) => c.name(),
+        ast::Member::CompactConstructorDecl(c) => c.name(),
+        _ => None,
+    };
+    let Some(tok) = name_pos else {
+        return out;
+    };
+    let at = crate::enter::token_span(cx.file, &tok);
+    if let Some(kind) = canonical_kind(cx, index) {
+        let word = if kind == CanonicalKind::Compact {
+            "compact"
+        } else {
+            "canonical"
+        };
+        if access_rank(minfo.flags) < access_rank(cx.info.flags) {
+            out.push(
+                Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
+                    .arg(word)
+                    .arg(record_name.clone())
+                    .arg(format!(
+                        "attempting to assign stronger access privileges; was {}",
+                        access_name(cx.info.flags)
+                    ))
+                    .at(at),
+            );
+            return out;
+        }
+        if kind == CanonicalKind::Explicit
+            && let ast::Member::ConstructorDecl(c) = member
+        {
+            let names: Vec<String> = c
+                .parameters()
+                .map(|l| {
+                    l.params()
+                        .filter_map(|p| p.name())
+                        .map(|t| ast::token_name(&t).to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mismatch = names
+                .iter()
+                .zip(&record.components)
+                .any(|(n, (c, _, _))| n.as_str() != c.as_str());
+            if mismatch {
+                out.push(
+                    Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
+                        .arg(word)
+                        .arg(record_name)
+                        .arg("invalid parameter names in canonical constructor")
+                        .at(at),
+                );
+            }
+        }
+        return out;
+    }
+    if let ast::Member::MethodDecl(_) = member
+        && minfo.params.is_empty()
+        && !minfo.flags.contains(Flags::STATIC)
+        && let Some((_, ty, _)) = record.components.iter().find(|(n, _, _)| *n == minfo.name)
+    {
+        let detail = if !minfo.flags.contains(Flags::PUBLIC) {
+            Some("accessor method must be public".to_string())
+        } else if minfo.ret != *ty {
+            Some(format!(
+                "return type of accessor method {}() must match the type of record component {}",
+                minfo.name, minfo.name
+            ))
+        } else {
+            None
+        };
+        if let Some(detail) = detail {
+            out.push(
+                Diagnostic::error(messages::INVALID_ACCESSOR_METHOD_IN_RECORD)
+                    .arg(record_name)
+                    .arg(detail)
+                    .at(at),
+            );
+        }
+    }
+    out
+}

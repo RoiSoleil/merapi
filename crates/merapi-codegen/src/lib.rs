@@ -120,6 +120,20 @@ pub fn generate(
             .map(|c| cb.pool.class(model.class_name(c).as_str()))
             .collect();
         let signature = m.signature.map(|s| cb.pool.utf8(s.as_str()));
+        let method_parameters =
+            (!m.param_flags.is_empty() || !m.param_names.is_empty()).then(|| {
+                let count = m.param_flags.len().max(m.param_names.len());
+                (0..count)
+                    .map(|i| merapi_classfile::MethodParameter {
+                        name: m
+                            .param_names
+                            .get(i)
+                            .map(|n| cb.pool.utf8(n.as_str()))
+                            .unwrap_or(0),
+                        access_flags: m.param_flags.get(i).copied().unwrap_or(0),
+                    })
+                    .collect::<Vec<_>>()
+            });
         let mb = cb.add_method(
             access(m.flags, method_mask),
             m.name.as_str(),
@@ -131,16 +145,8 @@ pub fn generate(
         if !thrown.is_empty() {
             mb.attributes.push(Attr::Exceptions(thrown));
         }
-        if !m.param_flags.is_empty() {
-            mb.attributes.push(Attr::MethodParameters(
-                m.param_flags
-                    .iter()
-                    .map(|&f| merapi_classfile::MethodParameter {
-                        name: 0,
-                        access_flags: f,
-                    })
-                    .collect(),
-            ));
+        if let Some(params) = method_parameters {
+            mb.attributes.push(Attr::MethodParameters(params));
         }
         if let Some(i) = signature {
             mb.attributes.push(Attr::Signature(i));
@@ -186,6 +192,7 @@ pub fn generate(
         cb.attributes.push(Attr::SourceFile(i));
     }
     let _ = uses_indy;
+    let attr_start = cb.pool.len() as u16;
     if let Some((class, method)) = unit.nest.enclosing_method {
         let c = cb.pool.class(model.class_name(class).as_str());
         let m = method
@@ -211,6 +218,29 @@ pub fn generate(
             cb.attributes.push(Attr::NestHost(h));
         }
     }
+    if let Ok(info) = model.complete(unit.class)
+        && info.flags.contains(Flags::RECORD)
+    {
+        let components = info
+            .record_components
+            .iter()
+            .map(|c| {
+                let name = cb.pool.utf8(c.name.as_str());
+                let descriptor = cb.pool.utf8(c.descriptor.as_str());
+                let mut attributes = Vec::new();
+                if c.generic_signature {
+                    let sig = cb.pool.utf8(&c.ty.signature(model));
+                    attributes.push(Attr::Signature(sig));
+                }
+                merapi_classfile::write::RecordComponent {
+                    name,
+                    descriptor,
+                    attributes,
+                }
+            })
+            .collect();
+        cb.attributes.push(Attr::Record(components));
+    }
     if opts.major_version >= 61 && !unit.nest.permitted.is_empty() {
         let permitted = unit
             .nest
@@ -220,7 +250,7 @@ pub fn generate(
             .collect();
         cb.attributes.push(Attr::PermittedSubclasses(permitted));
     }
-    let inner = inner_classes(model, unit, &mut cb);
+    let inner = inner_classes(model, unit, &mut cb, attr_start);
     if !inner.is_empty() {
         cb.attributes.push(Attr::InnerClasses(inner));
     }
@@ -277,17 +307,47 @@ fn descriptor_classes(d: &[u8], out: &mut Vec<Vec<u8>>) {
     }
 }
 
-fn inner_classes(model: &Model, unit: &ClassUnit, cb: &mut ClassBuilder) -> Vec<InnerClass> {
+fn inner_classes(
+    model: &Model,
+    unit: &ClassUnit,
+    cb: &mut ClassBuilder,
+    attr_start: u16,
+) -> Vec<InnerClass> {
     let mut names: Vec<Vec<u8>> = Vec::new();
     let count = cb.pool.len() as u16;
+    let mut header: Vec<Vec<u8>> = vec![model.class_name(unit.class).as_str().as_bytes().to_vec()];
+    if let Some(sup) = unit.superclass {
+        header.push(model.class_name(sup).as_str().as_bytes().to_vec());
+    }
+    for &i in &unit.interfaces {
+        header.push(model.class_name(i).as_str().as_bytes().to_vec());
+    }
+    let mut tail = Vec::new();
+    let mut bootstrap: Vec<Vec<u8>> = Vec::new();
     for i in 1..count {
+        if i == attr_start {
+            tail = std::mem::take(&mut names);
+        }
         match cb.pool.get(i) {
             Some(merapi_classfile::write::PoolEntry::Class(_)) => {
                 if let Some(n) = cb.pool.class_name_at(i) {
                     if n.first() == Some(&b'[') {
                         descriptor_classes(n, &mut names);
-                    } else {
+                    } else if !header.iter().any(|h| h.as_slice() == n) {
                         names.push(n.to_vec());
+                    }
+                }
+            }
+            Some(merapi_classfile::write::PoolEntry::Fieldref(c, _))
+            | Some(merapi_classfile::write::PoolEntry::Methodref(c, _))
+            | Some(merapi_classfile::write::PoolEntry::InterfaceMethodref(c, _)) => {
+                let c = *c;
+                if let Some(n) = cb.pool.class_name_at(c) {
+                    let n = n.to_vec();
+                    if n.first() == Some(&b'[') {
+                        descriptor_classes(&n, &mut names);
+                    } else {
+                        names.push(n);
                     }
                 }
             }
@@ -296,12 +356,23 @@ fn inner_classes(model: &Model, unit: &ClassUnit, cb: &mut ClassBuilder) -> Vec<
                 let d = *d;
                 if let Some(bytes) = cb.pool.utf8_at(d) {
                     let bytes = bytes.to_vec();
-                    descriptor_classes(&bytes, &mut names);
+                    if bytes.starts_with(b"(Ljava/lang/invoke/MethodHandles$Lookup;") {
+                        descriptor_classes(&bytes, &mut bootstrap);
+                    } else {
+                        descriptor_classes(&bytes, &mut names);
+                    }
                 }
             }
             _ => {}
         }
     }
+    let (code, attrs) = if attr_start < count {
+        (tail, std::mem::take(&mut names))
+    } else {
+        (std::mem::take(&mut names), Vec::new())
+    };
+    names = code;
+    names.extend(header);
     for &c in unit
         .nest
         .members
@@ -326,6 +397,8 @@ fn inner_classes(model: &Model, unit: &ClassUnit, cb: &mut ClassBuilder) -> Vec<
     if let Some(s) = unit.signature {
         descriptor_classes(s.as_str().as_bytes(), &mut names);
     }
+    names.extend(attrs);
+    names.extend(bootstrap);
     let mut entered: Vec<merapi_model::ClassId> = Vec::new();
     for n in names {
         if !n.contains(&b'$') {

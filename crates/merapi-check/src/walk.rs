@@ -68,6 +68,7 @@ impl Expr {
                 }
             }
             ExprKind::Indy(i) => i.args.iter().for_each(f),
+            ExprKind::Bootstrap(b) => b.args.iter().for_each(f),
         }
     }
 
@@ -138,6 +139,7 @@ impl Expr {
                 }
             }
             ExprKind::Indy(i) => i.args.iter_mut().for_each(f),
+            ExprKind::Bootstrap(b) => b.args.iter_mut().for_each(f),
         }
     }
 }
