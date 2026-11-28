@@ -1107,7 +1107,7 @@ impl Model {
             || entry
                 .located
                 .get()
-                .is_some_and(|s| !matches!(s, ClassSource::Missing))
+                .is_some_and(|s| !matches!(s, ClassSource::Missing | ClassSource::ClassPath(_)))
         {
             return Err(already());
         }

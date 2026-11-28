@@ -253,5 +253,6 @@ modules/multi-errors
 modules/patch-module
 modules/single
 modules/structure-errors
+modules/switch-map-name
 modules/too-many-modules
 modules/unnamed-not-visible

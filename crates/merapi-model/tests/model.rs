@@ -922,6 +922,30 @@ impl merapi_model::SourceCompleter for Fixed {
 }
 
 #[test]
+fn source_definition_shadows_a_located_class_path_class() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    let model = model(&jdk, vec![f.dir.clone()]);
+    let located = model.find("p/A").unwrap();
+    assert!(!model.is_defined(ModuleId::UNNAMED, "p/A"));
+    let a = model
+        .define_class(
+            ModuleId::UNNAMED,
+            "p/A",
+            ClassSource::Source(std::sync::Arc::new(Fixed)),
+        )
+        .unwrap();
+    assert_eq!(a, located);
+    assert!(model.is_defined(ModuleId::UNNAMED, "p/A"));
+    assert_eq!(
+        model.complete(a).unwrap().source_file.unwrap().as_str(),
+        "Src.java"
+    );
+}
+
+#[test]
 fn source_classes_take_precedence() {
     let Some(jdk) = jdk_or_skip() else {
         return;

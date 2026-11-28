@@ -77,11 +77,12 @@ impl Sources {
             None => {
                 let top_class = &self.classes()[top];
                 let base = model.class_name(top_class.id).to_string();
+                let module = model.class_module(top_class.id);
                 let mut i = self.anon_next.get(&top).copied().unwrap_or(1);
                 let id = loop {
                     let name = format!("{base}${i}");
                     i += 1;
-                    if model.is_defined(ModuleId::UNNAMED, &name) {
+                    if model.is_defined(module, &name) {
                         continue;
                     }
                     let completer = MapCompleter {
@@ -92,11 +93,9 @@ impl Sources {
                             .file_name()
                             .map(|n| Symbol::intern(&n.to_string_lossy())),
                     };
-                    if let Ok(id) = model.define_class(
-                        ModuleId::UNNAMED,
-                        &name,
-                        ClassSource::Source(Arc::new(completer)),
-                    ) {
+                    if let Ok(id) =
+                        model.define_class(module, &name, ClassSource::Source(Arc::new(completer)))
+                    {
                         break id;
                     }
                 };
