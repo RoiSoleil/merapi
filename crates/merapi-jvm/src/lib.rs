@@ -1,0 +1,495 @@
+use std::ffi::{CString, c_void};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Mutex, OnceLock};
+
+use jni::objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue};
+use jni::{JNIEnv, JavaVM, sys};
+
+mod bridge {
+    include!(concat!(env!("OUT_DIR"), "/bridge_classes.rs"));
+}
+
+const LOADER: &str = "org.merapi.bridge.BridgeLoader";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JvmError {
+    NoLibjvm(PathBuf),
+    Load(String),
+    Create(i32),
+    NoBridge,
+    Java(String),
+}
+
+impl std::fmt::Display for JvmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            JvmError::NoLibjvm(home) => write!(f, "no JVM library found in {}", home.display()),
+            JvmError::Load(message) => write!(f, "cannot load the JVM: {message}"),
+            JvmError::Create(code) => write!(f, "cannot create the JVM (JNI error {code})"),
+            JvmError::NoBridge => write!(f, "this Merapi binary was built without its Java bridge"),
+            JvmError::Java(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VmConfig {
+    pub java_home: PathBuf,
+    pub options: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HostRequest {
+    pub options: Vec<String>,
+    pub files: Vec<String>,
+    pub class_names: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostStatus {
+    Ok,
+    Error,
+    Usage,
+    Abnormal,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticKind {
+    Error,
+    Warning,
+    MandatoryWarning,
+    Note,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostDiagnostic {
+    pub kind: DiagnosticKind,
+    pub code: String,
+    pub path: Option<PathBuf>,
+    pub position: Option<u64>,
+    pub line: Option<u64>,
+    pub column: Option<u64>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct HostResult {
+    pub status: HostStatus,
+    pub diagnostics: Vec<HostDiagnostic>,
+    pub sources: Vec<PathBuf>,
+    pub classes: Vec<PathBuf>,
+    pub resources: Vec<PathBuf>,
+    pub output: String,
+}
+
+pub fn bridge_available() -> bool {
+    bridge::CLASSES.iter().any(|(name, _)| *name == LOADER)
+}
+
+pub fn libjvm_path(java_home: &Path) -> Option<PathBuf> {
+    let candidates: &[&[&str]] = if cfg!(windows) {
+        &[&["bin", "server", "jvm.dll"], &["bin", "client", "jvm.dll"]]
+    } else if cfg!(target_os = "macos") {
+        &[
+            &["lib", "server", "libjvm.dylib"],
+            &["lib", "client", "libjvm.dylib"],
+        ]
+    } else {
+        &[
+            &["lib", "server", "libjvm.so"],
+            &["lib", "client", "libjvm.so"],
+        ]
+    };
+    candidates
+        .iter()
+        .map(|parts| parts.iter().fold(java_home.to_path_buf(), |p, c| p.join(c)))
+        .find(|p| p.is_file())
+}
+
+#[cfg(windows)]
+fn load_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0000_0008;
+    unsafe {
+        libloading::os::windows::Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH)
+            .map(Into::into)
+    }
+}
+
+#[cfg(not(windows))]
+fn load_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    unsafe { libloading::Library::new(path) }
+}
+
+type CreateJavaVm =
+    unsafe extern "system" fn(*mut *mut sys::JavaVM, *mut *mut c_void, *mut c_void) -> sys::jint;
+
+fn create_vm(config: &VmConfig) -> Result<JavaVM, JvmError> {
+    let path = libjvm_path(&config.java_home)
+        .ok_or_else(|| JvmError::NoLibjvm(config.java_home.clone()))?;
+    let library = load_library(&path).map_err(|e| JvmError::Load(e.to_string()))?;
+    let library: &'static libloading::Library = Box::leak(Box::new(library));
+    let create: libloading::Symbol<'static, CreateJavaVm> = unsafe {
+        library
+            .get(b"JNI_CreateJavaVM\0")
+            .map_err(|e| JvmError::Load(e.to_string()))?
+    };
+    let strings: Vec<CString> = config
+        .options
+        .iter()
+        .filter_map(|o| CString::new(o.as_str()).ok())
+        .collect();
+    let mut options: Vec<sys::JavaVMOption> = strings
+        .iter()
+        .map(|s| sys::JavaVMOption {
+            optionString: s.as_ptr() as *mut _,
+            extraInfo: std::ptr::null_mut(),
+        })
+        .collect();
+    let mut args = sys::JavaVMInitArgs {
+        version: sys::JNI_VERSION_1_8,
+        nOptions: options.len() as sys::jint,
+        options: options.as_mut_ptr(),
+        ignoreUnrecognized: sys::JNI_FALSE,
+    };
+    let mut vm: *mut sys::JavaVM = std::ptr::null_mut();
+    let mut env: *mut c_void = std::ptr::null_mut();
+    let code = unsafe { create(&mut vm, &mut env, &mut args as *mut _ as *mut c_void) };
+    if code != sys::JNI_OK {
+        return Err(JvmError::Create(code));
+    }
+    unsafe { JavaVM::from_raw(vm) }.map_err(|e| JvmError::Load(e.to_string()))
+}
+
+fn java_error(env: &mut JNIEnv, error: jni::errors::Error) -> JvmError {
+    if !matches!(error, jni::errors::Error::JavaException) {
+        return JvmError::Java(error.to_string());
+    }
+    let Ok(throwable) = env.exception_occurred() else {
+        return JvmError::Java(error.to_string());
+    };
+    let _ = env.exception_clear();
+    let text = env
+        .call_method(&throwable, "toString", "()Ljava/lang/String;", &[])
+        .and_then(|v| v.l())
+        .ok()
+        .and_then(|o| env.get_string(&JString::from(o)).ok().map(String::from));
+    let _ = env.exception_clear();
+    JvmError::Java(text.unwrap_or_else(|| error.to_string()))
+}
+
+fn string_array<'l>(
+    env: &mut JNIEnv<'l>,
+    items: &[String],
+) -> jni::errors::Result<JObjectArray<'l>> {
+    let array = env.new_object_array(items.len() as i32, "java/lang/String", JObject::null())?;
+    for (i, item) in items.iter().enumerate() {
+        let s = env.new_string(item)?;
+        env.set_object_array_element(&array, i as i32, &s)?;
+        env.delete_local_ref(s)?;
+    }
+    Ok(array)
+}
+
+fn read_string(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<String> {
+    if object.is_null() {
+        return Ok(String::new());
+    }
+    let s = JString::from(object);
+    let text = String::from(env.get_string(&s)?);
+    env.delete_local_ref(s)?;
+    Ok(text)
+}
+
+fn read_strings(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<Vec<String>> {
+    if object.is_null() {
+        return Ok(Vec::new());
+    }
+    let array = JObjectArray::from(object);
+    let len = env.get_array_length(&array)?;
+    let mut out = Vec::with_capacity(len as usize);
+    for i in 0..len {
+        let item = env.get_object_array_element(&array, i)?;
+        out.push(read_string(env, item)?);
+    }
+    env.delete_local_ref(array)?;
+    Ok(out)
+}
+
+fn define_bridge(env: &mut JNIEnv) -> jni::errors::Result<GlobalRef> {
+    let system = env
+        .call_static_method(
+            "java/lang/ClassLoader",
+            "getSystemClassLoader",
+            "()Ljava/lang/ClassLoader;",
+            &[],
+        )?
+        .l()?;
+    let (_, loader_bytes) = bridge::CLASSES
+        .iter()
+        .find(|(name, _)| *name == LOADER)
+        .expect("bridge loader");
+    let loader_class = env.define_class(LOADER.replace('.', "/"), &system, loader_bytes)?;
+    let rest: Vec<&(&str, &[u8])> = bridge::CLASSES
+        .iter()
+        .filter(|(name, _)| *name != LOADER)
+        .collect();
+    let names: Vec<String> = rest.iter().map(|(n, _)| n.to_string()).collect();
+    let names = string_array(env, &names)?;
+    let bytes = env.new_object_array(rest.len() as i32, "[B", JObject::null())?;
+    for (i, (_, data)) in rest.iter().enumerate() {
+        let array = env.byte_array_from_slice(data)?;
+        env.set_object_array_element(&bytes, i as i32, &array)?;
+        env.delete_local_ref(array)?;
+    }
+    let loader = env.new_object(
+        loader_class,
+        "(Ljava/lang/ClassLoader;[Ljava/lang/String;[[B)V",
+        &[
+            JValue::Object(&system),
+            JValue::Object(&names),
+            JValue::Object(&bytes),
+        ],
+    )?;
+    env.new_global_ref(loader)
+}
+
+fn load_class<'l>(
+    env: &mut JNIEnv<'l>,
+    loader: &GlobalRef,
+    name: &str,
+) -> jni::errors::Result<JClass<'l>> {
+    let name = env.new_string(name)?;
+    let class = env
+        .call_method(
+            loader.as_obj(),
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&name)],
+        )?
+        .l()?;
+    Ok(JClass::from(class))
+}
+
+fn parse_kind(kind: &str) -> DiagnosticKind {
+    match kind {
+        "ERROR" => DiagnosticKind::Error,
+        "WARNING" => DiagnosticKind::Warning,
+        "MANDATORY_WARNING" => DiagnosticKind::MandatoryWarning,
+        "NOTE" => DiagnosticKind::Note,
+        _ => DiagnosticKind::Other,
+    }
+}
+
+fn number(text: &str) -> Option<u64> {
+    text.parse::<i64>().ok().and_then(|n| u64::try_from(n).ok())
+}
+
+fn diagnostics(fields: Vec<String>) -> Vec<HostDiagnostic> {
+    fields
+        .chunks_exact(7)
+        .map(|c| HostDiagnostic {
+            kind: parse_kind(&c[0]),
+            code: c[1].clone(),
+            path: (!c[2].is_empty()).then(|| PathBuf::from(&c[2])),
+            position: number(&c[3]),
+            line: number(&c[4]).filter(|&n| n > 0),
+            column: number(&c[5]).filter(|&n| n > 0),
+            message: c[6].clone(),
+        })
+        .collect()
+}
+
+fn run_process(
+    env: &mut JNIEnv,
+    loader: &GlobalRef,
+    request: &HostRequest,
+) -> jni::errors::Result<HostResult> {
+    let host = load_class(env, loader, "org.merapi.bridge.Host")?;
+    let options = string_array(env, &request.options)?;
+    let files = string_array(env, &request.files)?;
+    let names = string_array(env, &request.class_names)?;
+    let result = env
+        .call_static_method(
+            host,
+            "process",
+            "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)[Ljava/lang/Object;",
+            &[
+                JValue::Object(&options),
+                JValue::Object(&files),
+                JValue::Object(&names),
+            ],
+        )?
+        .l()?;
+    let result = JObjectArray::from(result);
+    let mut parts = Vec::new();
+    for i in 0..6 {
+        parts.push(env.get_object_array_element(&result, i)?);
+    }
+    let mut parts = parts.into_iter();
+    let mut next = || parts.next().unwrap();
+    let status = match read_string(env, next())?.as_str() {
+        "ok" => HostStatus::Ok,
+        "error" => HostStatus::Error,
+        "usage" => HostStatus::Usage,
+        "unavailable" => HostStatus::Unavailable,
+        _ => HostStatus::Abnormal,
+    };
+    let fields = read_strings(env, next())?;
+    let paths = |v: Vec<String>| v.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+    let sources = paths(read_strings(env, next())?);
+    let classes = paths(read_strings(env, next())?);
+    let resources = paths(read_strings(env, next())?);
+    let output = read_string(env, next())?;
+    Ok(HostResult {
+        status,
+        diagnostics: diagnostics(fields),
+        sources: dedup(sources),
+        classes: dedup(classes),
+        resources: dedup(resources),
+        output,
+    })
+}
+
+fn dedup(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = std::collections::HashSet::new();
+    paths
+        .into_iter()
+        .filter(|p| seen.insert(p.clone()))
+        .collect()
+}
+
+type Job = Box<dyn FnOnce(Result<(&mut JNIEnv, &GlobalRef), JvmError>) + Send>;
+
+struct Host {
+    jobs: Mutex<Sender<Job>>,
+}
+
+static HOST: OnceLock<Host> = OnceLock::new();
+
+const HOST_STACK_SIZE: usize = 256 * 1024 * 1024;
+
+fn host(config: &VmConfig) -> &'static Host {
+    HOST.get_or_init(|| {
+        let (sender, receiver) = channel::<Job>();
+        let config = config.clone();
+        let spawned = std::thread::Builder::new()
+            .name("merapi-jvm".into())
+            .stack_size(HOST_STACK_SIZE)
+            .spawn(move || {
+                let started = if bridge_available() {
+                    create_vm(&config)
+                } else {
+                    Err(JvmError::NoBridge)
+                };
+                let mut state = started.and_then(|vm| {
+                    let vm: &'static JavaVM = Box::leak(Box::new(vm));
+                    let mut env = vm
+                        .attach_current_thread_permanently()
+                        .map_err(|e| JvmError::Java(e.to_string()))?;
+                    let loader = define_bridge(&mut env).map_err(|e| java_error(&mut env, e))?;
+                    Ok((env, loader))
+                });
+                for job in receiver {
+                    match &mut state {
+                        Ok((env, loader)) => job(Ok((env, loader))),
+                        Err(e) => job(Err(e.clone())),
+                    }
+                }
+            });
+        let (fallback_sender, _) = channel::<Job>();
+        Host {
+            jobs: Mutex::new(if spawned.is_ok() {
+                sender
+            } else {
+                fallback_sender
+            }),
+        }
+    })
+}
+
+pub struct Pending {
+    receiver: std::sync::mpsc::Receiver<Result<HostResult, JvmError>>,
+}
+
+impl Pending {
+    pub fn wait(self) -> Result<HostResult, JvmError> {
+        self.receiver
+            .recv()
+            .unwrap_or_else(|_| Err(JvmError::Java("the JVM thread stopped".into())))
+    }
+}
+
+pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
+    let (reply, receiver) = channel();
+    let job: Job = Box::new(move |state| {
+        let result = state.and_then(|(env, loader)| {
+            env.with_local_frame(64, |env| {
+                Ok::<_, jni::errors::Error>(run_process(env, loader, &request))
+            })
+            .map_err(|e| JvmError::Java(e.to_string()))
+            .and_then(|r| r.map_err(|e| java_error(env, e)))
+        });
+        let _ = reply.send(result);
+    });
+    let _ = host(config).jobs.lock().unwrap().send(job);
+    Pending { receiver }
+}
+
+pub fn process(config: &VmConfig, request: HostRequest) -> Result<HostResult, JvmError> {
+    spawn_process(config, request).wait()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libjvm_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(libjvm_path(dir.path()), None);
+        let server = if cfg!(windows) {
+            dir.path().join("bin").join("server").join("jvm.dll")
+        } else if cfg!(target_os = "macos") {
+            dir.path().join("lib").join("server").join("libjvm.dylib")
+        } else {
+            dir.path().join("lib").join("server").join("libjvm.so")
+        };
+        std::fs::create_dir_all(server.parent().unwrap()).unwrap();
+        std::fs::write(&server, b"").unwrap();
+        assert_eq!(libjvm_path(dir.path()), Some(server));
+    }
+
+    #[test]
+    fn diagnostic_records() {
+        let fields: Vec<String> = [
+            "ERROR",
+            "compiler.err.proc.messager",
+            "/p/A.java",
+            "12",
+            "2",
+            "5",
+            "boom",
+            "NOTE",
+            "compiler.note.proc.messager",
+            "",
+            "-1",
+            "-1",
+            "-1",
+            "hello",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let parsed = diagnostics(fields);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].kind, DiagnosticKind::Error);
+        assert_eq!(parsed[0].path.as_deref(), Some(Path::new("/p/A.java")));
+        assert_eq!(parsed[0].position, Some(12));
+        assert_eq!(parsed[1].path, None);
+        assert_eq!(parsed[1].position, None);
+        assert_eq!(parsed[1].line, None);
+    }
+}

@@ -1,0 +1,136 @@
+# JVM bridge (M8)
+
+Annotation processors, `-Xplugin` plug-ins and `javax.tools` clients are Java code. Merapi runs
+them in a JVM embedded in the `merapi` process through JNI, started only when one of them is
+requested. Without processors and plug-ins no JVM is loaded and the native pipeline is unchanged.
+
+## 1. How Java code sees the program
+
+Two designs were considered.
+
+**A. A Merapi facade.** A Java library implements `javax.lang.model` (`Element`, `TypeMirror`,
+`Elements`, `Types`, `AnnotationMirror`), `javax.annotation.processing` (`Filer`, `Messager`,
+`RoundEnvironment`) and `com.sun.source` (`Trees`, `TaskListener`) over JNI handles into Merapi's
+model and syntax trees.
+
+**B. javac as the processing host.** The embedded JVM runs the installed JDK's own `javac`
+front-end (`JavacTool` → `JavacTaskImpl`) on the same command line, for the phases the Java code
+needs. Processors and plug-ins see javac's real model, trees and internals. Merapi then compiles
+the program natively, including the generated sources.
+
+Decision: **B now, A later as an optimisation.**
+
+- Rungs 8 and 9 are Lombok and Error Prone. Both cast to `com.sun.tools.javac` internals:
+  Lombok's `LombokProcessor.init` unwraps the environment to `JavacProcessingEnvironment` and edits
+  `JCTree`s with `TreeMaker`; Error Prone's `ErrorProneAnalyzer` is a `TaskListener` that needs
+  `JCCompilationUnit`, `Symbol`, `Type`, `Context`, `Attr` and `Types`. Those are concrete classes
+  of `jdk.compiler`; a facade cannot be substituted for them. NullAway and Checker Framework are
+  in the same situation. Only B runs them.
+- Exact semantics for free: rounds, deferred diagnostics, `Filer` rules, `-Xprint`,
+  `-XprintRounds`, the `processing` lint, `--release` views of the platform, multi-round
+  generation of types referenced before they exist. These are the behaviours projects depend on
+  and the hardest to reproduce in a facade.
+- Cost is paid only by projects with processors or plug-ins, and stays bounded: javac's
+  `-proc:only` runs parse, enter and processing but no attribution, flow, desugaring or
+  generation, which are most of javac's time. The host runs on its own thread, so Merapi can
+  parse the original sources meanwhile (not done yet: the driver waits for the host first).
+- A (the facade, as written in the plan) remains the route for processors that use only the
+  public API (MapStruct, AutoValue, Dagger, Immutables) to avoid javac's front-end entirely. It is
+  deferred to M9 and can coexist: the host is the fallback whenever a processor or plug-in needs
+  javac internals.
+
+The plan's decision row is updated accordingly.
+
+## 2. Embedded JVM
+
+- Crate `merapi-jvm`, `jni` crate bindings. `libjvm` is loaded with `libloading` from the JDK that
+  Merapi already uses (`JAVA_HOME`, else the `javac`/`java` on the `PATH`):
+  `lib/server/libjvm.so`, `lib/server/libjvm.dylib`, `bin/server/jvm.dll` (loaded with the altered
+  search path so its sibling DLLs resolve), with `client` as a fallback. Nothing links against
+  `libjvm`, so `merapi` starts without a JDK on the library path.
+- Started lazily, once per process (JNI allows one VM per process), on a dedicated thread with
+  Merapi's worker stack size, like the `java` launcher which never runs the VM on the primordial
+  thread. `-J<flag>` options become VM options (`-J-Xmx2g`, `-J--add-opens=...` that Error Prone
+  needs), as the `javac` launcher does.
+- The VM is not destroyed: the process exits once compilation ends (`DestroyJavaVM` waits for
+  non-daemon threads that processors may leave behind).
+- Java support code lives in `java/merapi-bridge` (package `org.merapi.bridge`). The build script
+  of `merapi-jvm` compiles it with the build JDK's `javac --release 21` and embeds the class files
+  in the binary; at run time a small class loader defines them from memory, so no jar is written
+  or looked up. Without a JDK 21+ at build time, the build warns and the binary reports that the
+  bridge is unavailable when a processor is requested.
+
+## 3. Threading
+
+- All JNI calls are made from the host thread, which owns the VM. Rayon workers never call into
+  Java: the native pipeline does not wait on the host until it needs the processing results.
+- javac itself is single-threaded per task, as in `JavacTaskImpl`.
+- When the facade (A) arrives, Java-to-Rust calls will only read Merapi's model, which is
+  immutable after header resolution and `Sync`; handles are indices into arenas, never pointers.
+
+## 4. Annotation processing
+
+Processing is enabled exactly when javac 23+ enables it (`JavaCompiler.explicitAnnotationProcessingRequested`):
+`-processor`, `-processorpath`/`--processor-path`, `--processor-module-path`, `-proc:only`,
+`-proc:full`, `-A...` or `-Xprint`; never with `-proc:none`. Implicit discovery on the class path
+(the default up to JDK 22) is not done: this is the javac 23+ default that Merapi follows.
+
+The host runs `javac` with the user's command line, with `-proc:only` and `-implicit:none` added
+and the Merapi-only options removed, so the rest is javac's own logic:
+
+- Discovery: `JavacProcessingEnvironment.initProcessorLoader` (ServiceLoader on
+  `--processor-module-path`, `-processorpath`, else the class path), `-processor` names,
+  `-A` options and their validation, `-proc:` modes, `-s` and the `Filer`
+  (`JavacFiler`: sources to `SOURCE_OUTPUT`, classes and resources to `CLASS_OUTPUT`, the
+  duplicate-file and `FilerException` rules).
+- Rounds: `JavacProcessingEnvironment.doProcessing` and `Round`: each round enters the generated
+  sources, the final round has `processingOver()`, an error from a processor or an unrecoverable
+  error stops processing, deferred "cannot find symbol" errors on types that a later round
+  generates are dropped.
+- Diagnostics: a `DiagnosticListener` returns javac's diagnostics to Rust with their kind, code,
+  file, offset, line, column and message; they are rendered by Merapi's emitter in the selected
+  format (javac's format in `javac` mode, so `Messager` output is byte-identical). Only
+  diagnostics javac reports for processing are kept (`compiler.*.proc.*`, every error); javac's
+  lint warnings on the sources are dropped because Merapi reports its own.
+- Errors during processing stop the compilation, as in javac where `JavaCompiler.processAnnotations`
+  sets the error state before attribution. `-proc:only` stops after the host.
+- Re-entry: the paths of the sources written through the `Filer` (recorded by a forwarding file
+  manager) are added to Merapi's source list and compiled natively with the others; class files
+  and resources written by processors are already in `-d`, and the class output directory is
+  then also searched for types, as javac finds them as entered symbols.
+
+## 5. Lombok
+
+Lombok edits javac's trees in place during processing (new members, changed bodies for
+`@NonNull`, `@SneakyThrows`, `@Cleanup`, `val`). Running it natively is impossible, and Merapi
+compiling the original sources would miss the generated members.
+
+Recommended path, a delombok inside the host: after the last round, every compilation unit whose
+trees Lombok changed is re-emitted as Java source, and Merapi compiles that text in place of the
+original file. Members that Lombok added are printed after the last original member, on the
+closing line of their class; members it changed are printed in place over the lines of the
+original member. Line numbers of untouched code stay the same, so diagnostics still point at
+the right lines; columns inside rewritten members are those of the printed text (a stated
+divergence). `lombok.config` is honoured by Lombok itself. Projects that run `delombok` as a
+build step need nothing.
+
+## 6. Plug-ins and `com.sun.source`
+
+`-Xplugin:` is handled by the host too: `BasicJavacTask.initPlugins` loads them through the
+processor class loader, and `TaskListener`s registered by them receive javac's own events and
+trees. A plug-in needs attributed trees, so with plug-ins the host runs up to `FLOW`
+(`--should-stop=ifNoError=FLOW`) instead of `-proc:only`, in parallel with Merapi's native
+compilation of the same sources; the host's diagnostics are merged in. Error Prone therefore runs
+unchanged, at the cost of javac's attribution in the host; this is the realistic path, since its
+checks are written against javac's `Symbol`/`Type`/`JCTree`. Plug-ins with `autoStart()` are only
+looked for when `-Xplugin` or processing starts the host (a divergence: javac also loads them
+from the class path without any option).
+
+## 7. `javax.tools`
+
+`merapi-api.jar` provides `org.merapi.api.MerapiCompiler implements javax.tools.JavaCompiler`
+(also a `ServiceLoader` provider of `javax.tools.JavaCompiler` and `javax.tools.Tool`). It loads
+the `merapi` JNI library and runs the native driver on the task's options and files when they are
+plain files from a `StandardJavaFileManager`; for in-memory file objects, custom file managers,
+task listeners or processor instances passed through the API it delegates to the JDK's
+`JavacTool`, which keeps every client working.

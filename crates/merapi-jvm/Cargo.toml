@@ -1,0 +1,18 @@
+[package]
+name = "merapi-jvm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+jni = "0.21.1"
+libloading = "0.8"
+
+[dev-dependencies]
+merapi-testkit = { path = "../merapi-testkit" }
+tempfile = "3.27.0"
+
+[lints]
+workspace = true
