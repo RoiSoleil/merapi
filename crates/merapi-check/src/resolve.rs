@@ -22,6 +22,11 @@ pub enum Resolved {
     Error,
 }
 
+pub(crate) type CandidateCache = rustc_hash::FxHashMap<
+    (Type, ClassId, Symbol, Option<Vec<Type>>, bool),
+    (Vec<Cand>, Option<Flags>),
+>;
+
 #[derive(Clone, Debug)]
 pub struct Cand {
     pub owner: ClassId,
@@ -654,6 +659,28 @@ impl Attr<'_, '_> {
     }
 
     pub fn method_candidates(
+        &self,
+        site_ty: &Type,
+        site: ClassId,
+        name: &str,
+        targs: Option<&[Type]>,
+    ) -> (Vec<Cand>, Option<Flags>) {
+        let key = (
+            site_ty.clone(),
+            site,
+            Symbol::intern(name),
+            targs.map(<[Type]>::to_vec),
+            self.select_super,
+        );
+        if let Some(found) = self.cx.candidates.borrow().get(&key) {
+            return found.clone();
+        }
+        let found = self.method_candidates_uncached(site_ty, site, name, targs);
+        self.cx.candidates.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    fn method_candidates_uncached(
         &self,
         site_ty: &Type,
         site: ClassId,

@@ -35,6 +35,7 @@ pub struct ClassCx<'a> {
     pub nested: std::cell::RefCell<Vec<ClassUnit>>,
     pub preview: bool,
     pub uses_preview: std::cell::Cell<bool>,
+    pub(crate) candidates: std::cell::RefCell<crate::resolve::CandidateCache>,
 }
 
 impl ClassCx<'_> {
@@ -1371,6 +1372,7 @@ impl<'a> ClassCx<'a> {
             nested: std::cell::RefCell::new(Vec::new()),
             preview: sources.options.preview,
             uses_preview: std::cell::Cell::new(false),
+            candidates: Default::default(),
         })
     }
 
