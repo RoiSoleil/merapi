@@ -160,6 +160,7 @@ struct Reporter<'e, 'o, 'w> {
     deprecation: Aggregator,
     unchecked: Aggregator,
     compressed: bool,
+    preview: (Vec<merapi_span::FileId>, u32),
     buffer: Option<Vec<Diagnostic>>,
 }
 
@@ -259,9 +260,41 @@ impl Reporter<'_, '_, '_> {
         }
     }
 
+    fn preview_notes(&mut self) {
+        let (files, version) = std::mem::take(&mut self.preview);
+        if files.is_empty() {
+            return;
+        }
+        let first = if files.len() == 1 {
+            let path = self.sources.get(files[0]).path().display().to_string();
+            Diagnostic::new(
+                merapi_diag::Severity::Note,
+                merapi_check::messages::PREVIEW_FILENAME,
+            )
+            .arg(path)
+            .arg(version.to_string())
+        } else {
+            Diagnostic::new(
+                merapi_diag::Severity::Note,
+                merapi_check::messages::PREVIEW_PLURAL,
+            )
+            .arg(String::new())
+            .arg(version.to_string())
+        };
+        let text = self.emitter.emit(&first, self.sources);
+        let _ = write!(self.out.stderr, "{text}");
+        let d = Diagnostic::new(
+            merapi_diag::Severity::Note,
+            merapi_check::messages::PREVIEW_RECOMPILE,
+        );
+        let text = self.emitter.emit(&d, self.sources);
+        let _ = write!(self.out.stderr, "{text}");
+    }
+
     fn finish(&mut self) -> ExitCode {
         self.flush();
         self.notes();
+        self.preview_notes();
         if std::mem::take(&mut self.compressed) {
             let d = Diagnostic::new(
                 merapi_diag::Severity::Note,
@@ -298,6 +331,7 @@ pub fn compile(
         unchecked: Aggregator::default(),
         compressed: false,
         buffer: None,
+        preview: (Vec::new(), 0),
     };
     let java_home = find_java_home();
     if let (Some(value), Some(home)) = (options.release.as_deref(), java_home.as_deref())
@@ -399,6 +433,24 @@ pub fn compile(
             .or_else(|| options.target.as_deref().and_then(parse_release))
             .unwrap_or(jdk);
         let major_version = (44 + target) as u16;
+        let preview = options.flags.iter().any(|f| f == "--enable-preview");
+        let source = release
+            .or_else(|| options.source.as_deref().and_then(parse_release))
+            .unwrap_or(jdk);
+        if preview && options.release.is_none() && options.source.is_none() {
+            reporter.emit(&[Diagnostic::error(
+                merapi_check::messages::PREVIEW_WITHOUT_SOURCE,
+            )]);
+            return ExitCode::CommandLine;
+        }
+        if preview && source != jdk {
+            reporter.emit(&[
+                Diagnostic::error(merapi_check::messages::PREVIEW_INVALID_RELEASE)
+                    .arg(source.to_string())
+                    .arg(jdk.to_string()),
+            ]);
+            return ExitCode::CommandLine;
+        }
         let class_path = if options.class_path.is_empty() {
             match std::env::var_os("CLASSPATH") {
                 Some(cp) => std::env::split_paths(&cp).collect(),
@@ -424,7 +476,14 @@ pub fn compile(
             options.flags.iter().any(|f| f == "-Xprefer:source"),
         );
         let model = model;
-        let entered = merapi_check::enter(&model, units, CheckOptions { major_version });
+        let entered = merapi_check::enter(
+            &model,
+            units,
+            CheckOptions {
+                major_version,
+                preview,
+            },
+        );
         reporter.emit(&entered.diagnostics);
         let sources_db = entered.sources.clone();
         let header_diags = sources_db.complete_all(&model);
@@ -561,12 +620,25 @@ pub fn compile(
                         continue;
                     }
                     merapi_check::translate_class(&types, &mut unit);
+                    merapi_check::transpatterns::trans_patterns(&types, &mut unit, major_version);
                     todo.push(unit);
                 }
             }
         }
         if reporter.emitter.error_count() > 0 {
             return reporter.finish();
+        }
+        let mut preview_files: Vec<merapi_span::FileId> = Vec::new();
+        for u in todo.iter().filter(|u| u.preview) {
+            if !preview_files.contains(&u.file) {
+                preview_files.push(u.file);
+            }
+        }
+        for u in todo.iter_mut() {
+            u.preview = preview_files.contains(&u.file);
+        }
+        if !preview_files.is_empty() {
+            reporter.preview = (preview_files, jdk);
         }
         let mut nests: Vec<Vec<merapi_check::ir::ClassUnit>> = Vec::new();
         let mut nest_of: std::collections::HashMap<merapi_model::ClassId, usize> =

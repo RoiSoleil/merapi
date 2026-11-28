@@ -141,8 +141,60 @@ impl Capture<'_, '_> {
         }
     }
 
+    fn guards(&mut self, s: &Stmt) {
+        fn in_expr<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+            match &e.kind {
+                ExprKind::Lambda(_) => {}
+                ExprKind::Switch(sw) => {
+                    in_expr(&sw.selector, out);
+                    for c in &sw.cases {
+                        if let Some(g) = &c.guard {
+                            out.push(g);
+                        }
+                    }
+                }
+                _ => e.for_each_child(&mut |c| in_expr(c, out)),
+            }
+        }
+        let mut found = Vec::new();
+        if let StmtKind::Switch(sw) = &s.kind {
+            for c in &sw.cases {
+                if let Some(g) = &c.guard {
+                    found.push(g);
+                }
+            }
+        }
+        s.for_each_part(&mut |e| in_expr(e, &mut found), &mut |_| {});
+        for g in found {
+            self.guard_expr(g);
+        }
+    }
+
+    fn guard_expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Local(id) => {
+                if e.constant.is_none()
+                    && !self.facts.is_effectively_final(self.table, *id)
+                    && !self.reported.contains(&e.pos)
+                {
+                    self.reported.push(e.pos);
+                    let name = self.table[id.index()].name;
+                    self.diagnostics.push(
+                        Diagnostic::error(messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR)
+                            .arg(name.to_string())
+                            .arg("a guard".to_string())
+                            .at(Span::new(self.file, TextRange::empty(e.pos))),
+                    );
+                }
+            }
+            ExprKind::Lambda(_) => {}
+            _ => e.for_each_child(&mut |c| self.guard_expr(c)),
+        }
+    }
+
     fn stmt(&mut self, s: &Stmt) {
         self.lambdas(s);
+        self.guards(s);
         match &s.kind {
             StmtKind::Block(b) => self.stmts(&b.stmts),
             StmtKind::If {

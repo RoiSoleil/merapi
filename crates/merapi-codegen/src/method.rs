@@ -160,6 +160,24 @@ pub struct MethodGen<'a, 'u> {
     handlers: Vec<HandlerEntry>,
     max_reg: u16,
     pub internal_error: Option<&'static str>,
+    switch_exprs: Vec<SwitchExprCx>,
+    restarts: FxHashMap<TargetId, Label>,
+    guarded: bool,
+    fresh: Vec<Label>,
+    fresh_dead: bool,
+    restart_used: rustc_hash::FxHashSet<TargetId>,
+    deferred_breaks: Vec<Label>,
+    pm_catches: Vec<(State, Vec<CatchRange>)>,
+}
+
+type CatchRange = ((Label, usize), (Label, usize));
+
+struct SwitchExprCx {
+    target: TargetId,
+    stash: Vec<(u16, Type)>,
+    result: Option<(u16, Type)>,
+    exit_vt: VT,
+    cond: Option<(Vec<Label>, Vec<Label>)>,
 }
 
 fn local_kind(ty: &Type) -> LocalKind {
@@ -305,6 +323,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             handlers: Vec::new(),
             max_reg: 0,
             internal_error: None,
+            switch_exprs: Vec::new(),
+            restarts: FxHashMap::default(),
+            guarded: false,
+            fresh: Vec::new(),
+            fresh_dead: false,
+            restart_used: rustc_hash::FxHashSet::default(),
+            deferred_breaks: Vec::new(),
+            pm_catches: Vec::new(),
         };
         if !is_static {
             let this = if ctor && unit.superclass.is_some() {
@@ -432,6 +458,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn close_scope(&mut self, saved: (u16, usize)) {
         let vars = self.scopes.pop().unwrap_or_default();
+        let initialized = (saved.0 as usize..self.lvar.len())
+            .any(|slot| self.lvar[slot].is_some() && self.state.is_defined(slot));
+        if initialized {
+            let deferred = std::mem::take(&mut self.deferred_breaks);
+            self.resolve(deferred);
+            self.fresh.clear();
+            self.flush_goto();
+        }
         if !vars.is_empty() {
             self.flush_goto();
             let end = self.code.here();
@@ -464,6 +498,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.state.define(slot, false);
         }
         self.next_reg = saved.0;
+        if let Some((label, at)) = self.frames.last().map(|f| (f.0, f.1))
+            && at == self.insns
+            && self.alive
+        {
+            self.frame_here(label);
+        }
     }
 
     fn code_bound(&self, label: Label) -> bool {
@@ -584,6 +624,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.flush_goto();
         self.mark_line();
         self.code.emit(insn);
+        self.fresh.clear();
         self.insns += 1;
         self.state.pop(pop);
         if let Some(vt) = push {
@@ -596,6 +637,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn here(&mut self) -> Label {
+        self.fresh.clear();
         self.flush_goto();
         let l = self.code.here();
         self.bound.insert(l);
@@ -637,7 +679,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         let label = self.code.new_label();
         self.flush_goto();
-        self.mark_line();
+        let threaded_only = op == Opcode::Goto && !self.fresh.is_empty() && self.fresh_dead;
+        if !threaded_only {
+            self.mark_line();
+        }
         self.state.pop(branch_pops(op));
         let snapshot = self.state.clone();
         match self.pending.get_mut(&label) {
@@ -650,10 +695,28 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
         }
         if op == Opcode::Goto {
+            let fresh = std::mem::take(&mut self.fresh);
+            if !fresh.is_empty() {
+                for f in &fresh {
+                    self.code.retarget(*f, label);
+                }
+                if self
+                    .frames
+                    .last()
+                    .is_some_and(|f| f.1 == self.insns && fresh.contains(&f.0))
+                {
+                    self.frames.pop();
+                }
+                if threaded_only {
+                    self.alive = false;
+                    return Some(label);
+                }
+            }
             self.pending_goto = Some(label);
             self.alive = false;
         } else {
             self.code.branch(op, label);
+            self.fresh.clear();
             self.insns += 1;
         }
         Some(label)
@@ -698,6 +761,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         self.code.bind(label);
         self.bound.insert(label);
+        if count > 0 {
+            if self.fresh.is_empty() {
+                self.fresh_dead = !self.alive;
+            }
+            self.fresh.push(label);
+        }
         if self.alive {
             self.state.join(&st);
         } else {
@@ -727,7 +796,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     pub fn gen_field_init(
         &mut self,
         field: &MemberRef,
-        value: &Expr,
+        value: &'u Expr,
         is_static: bool,
         pos: TextSize,
     ) {
@@ -858,13 +927,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let saved = self.pending_line;
                 self.unwind(Some(*t));
                 self.pending_line = saved;
-                if let Some(l) = self.branch(Opcode::Goto)
+                if let Some(start) = self.restarts.get(t).copied() {
+                    if self.alive {
+                        self.restart_used.insert(*t);
+                    }
+                    self.branch_to(Opcode::Goto, start);
+                } else if let Some(l) = self.branch(Opcode::Goto)
                     && let Some(env) = self.targets.get_mut(t)
                 {
                     env.conts.push(l);
                 }
                 self.end_gaps(Some(*t));
             }
+            StmtKind::Yield { target, value } => self.gen_yield(*target, value),
+            StmtKind::PatternCatch { body, scoped } => self.gen_pattern_catch(body, *scoped, s.pos),
             StmtKind::Return(value) => {
                 let saved_scope = self.open_scope();
                 let saved = self.pending_line;
@@ -930,7 +1006,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         &mut self,
         target: TargetId,
         body: &'u Stmt,
-        cond: Option<&Expr>,
+        cond: Option<&'u Expr>,
         step: &'u [Stmt],
         test_first: bool,
     ) {
@@ -989,7 +1065,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         &mut self,
         target: TargetId,
         var: LocalId,
-        array: &Expr,
+        array: &'u Expr,
         temps: &[LocalId; 3],
         body: &'u Stmt,
     ) {
@@ -1070,7 +1146,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         out
     }
 
-    fn gen_cond(&mut self, e: &Expr) -> Cond {
+    fn gen_cond(&mut self, e: &'u Expr) -> Cond {
         if let Some(c) = &e.constant {
             return Cond::new(if c.as_bool() == Some(true) {
                 CondOp::Always
@@ -1176,6 +1252,28 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     true_jumps,
                     false_jumps,
                 }
+            }
+            ExprKind::Switch(sw) => {
+                self.flush_goto();
+                self.gen_switch_cond(sw)
+            }
+            ExprKind::Let { stmts, expr } => {
+                self.flush_goto();
+                let limit = self.open_scope();
+                for st in stmts {
+                    self.gen_stmt(st);
+                }
+                let c = self.gen_cond(expr);
+                let bound = limit.0 as usize;
+                for l in c.true_jumps.iter().chain(c.false_jumps.iter()) {
+                    if let Some((st, _)) = self.pending.get_mut(l) {
+                        for slot in bound..st.defined.len() {
+                            st.defined[slot] = false;
+                        }
+                    }
+                }
+                self.close_scope(limit);
+                c
             }
             ExprKind::RefCompare { equal, lhs, rhs } => {
                 if matches!(rhs.kind, ExprKind::Null) {
@@ -1518,7 +1616,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    pub fn gen_discard(&mut self, e: &Expr) {
+    pub fn gen_discard(&mut self, e: &'u Expr) {
         match &e.kind {
             ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
                 self.gen_assign(e, false)
@@ -1547,7 +1645,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         args.len()
     }
 
-    pub fn gen_expr(&mut self, e: &Expr) {
+    pub fn gen_expr(&mut self, e: &'u Expr) {
         if let Some(c) = &e.constant {
             self.push_const(c, &e.ty);
             return;
@@ -1630,6 +1728,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                             let r = self.member_ref(f, true);
                             self.pool.method_handle(method_handle_kind::GET_FIELD, r)
                         }
+                        BootstrapArg::Int(v) => self.pool.integer(*v),
+                        BootstrapArg::Long(v) => self.pool.long(*v),
+                        BootstrapArg::Float(v) => self.pool.float(f32::from_bits(*v)),
+                        BootstrapArg::Double(v) => self.pool.double(f64::from_bits(*v)),
+                        BootstrapArg::EnumDesc { class, name } => {
+                            self.enum_desc(class.as_str(), name.as_str())
+                        }
                     };
                     bsm_args.push(i);
                 }
@@ -1693,6 +1798,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 args,
                 ..
             } => {
+                let guarded = std::mem::take(&mut self.guarded);
                 let mut pops = self.arg_entries(args);
                 let mut receiver_vt = None;
                 if let Some(r) = receiver {
@@ -1710,6 +1816,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 } else {
                     Some(self.vt(&e.ty))
                 };
+                self.mark_line();
+                let range_start = guarded.then(|| {
+                    let l = self.here();
+                    (l, self.insns)
+                });
                 match kind {
                     InvokeKind::Static => self.op_const(Opcode::Invokestatic, i, pops, push),
                     InvokeKind::Virtual => self.op_const(Opcode::Invokevirtual, i, pops, push),
@@ -1727,9 +1838,21 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         );
                     }
                 }
+                if let Some(start) = range_start {
+                    let l = self.here();
+                    let end = (l, self.insns);
+                    if let Some(top) = self.pm_catches.last_mut() {
+                        top.1.push((start, end));
+                    }
+                }
                 if method.name.as_str() == "<init>" && receiver_vt == Some(VT::UninitThis) {
                     self.mark_initialized(&VT::UninitThis, VT::Ref(self.class_name));
                 }
+            }
+            ExprKind::Guarded(inner) => {
+                self.guarded = true;
+                self.gen_expr(inner);
+                self.guarded = false;
             }
             ExprKind::New {
                 class, ctor, args, ..
@@ -1832,6 +1955,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let c = self.gen_cond(e);
                 self.load_cond(c);
             }
+            ExprKind::InstanceOf { test, .. } if test.is_primitive() => {
+                self.op(Opcode::Iconst1, 0, Some(VT::Int));
+            }
             ExprKind::InstanceOf { expr, test } => {
                 self.gen_expr(expr);
                 let c = self.class_ref(test);
@@ -1864,6 +1990,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
                 self.resolve(then_exit);
             }
+            ExprKind::Switch(sw) => {
+                self.flush_goto();
+                self.gen_switch_expr(sw, &e.ty);
+            }
+            ExprKind::Let { stmts, expr } => {
+                self.flush_goto();
+                let limit = self.open_scope();
+                for st in stmts {
+                    self.gen_stmt(st);
+                }
+                self.gen_expr(expr);
+                self.close_scope(limit);
+            }
+            ExprKind::PatternTest { .. } => {}
             ExprKind::CheckCast(inner) => {
                 self.gen_expr(inner);
                 let c = self.class_ref(&e.ty);
@@ -1930,7 +2070,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.op(Opcode::Pop, 1, None);
     }
 
-    fn gen_indy(&mut self, indy: &Indy) {
+    fn gen_indy(&mut self, indy: &'u Indy) {
         for a in &indy.args {
             self.gen_expr(a);
         }
@@ -2015,7 +2155,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn lv_prepare(&mut self, target: &Expr) -> Lv {
+    fn lv_prepare(&mut self, target: &'u Expr) -> Lv {
         match &target.kind {
             ExprKind::Local(id) => Lv::Local(self.slot_or_declare(*id), self.local_ty(*id)),
             ExprKind::StaticField { field: f, .. } => Lv::Static(*f, target.ty.clone()),
@@ -2115,7 +2255,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn gen_assign(&mut self, e: &Expr, need: bool) {
+    fn gen_assign(&mut self, e: &'u Expr, need: bool) {
         match &e.kind {
             ExprKind::Assign { target, value } => {
                 let lv = self.lv_prepare(target);
@@ -2323,7 +2463,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         );
     }
 
-    fn concat(&mut self, parts: &[Expr], first_on_stack: Option<Type>) {
+    fn concat(&mut self, parts: &'u [Expr], first_on_stack: Option<Type>) {
         if self.opts.major_version < 53 {
             self.string_builder_start();
             for p in parts {

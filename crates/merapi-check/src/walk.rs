@@ -24,6 +24,7 @@ impl Expr {
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::NullCheck(a)
+            | ExprKind::Guarded(a)
             | ExprKind::IncDec { target: a, .. } => f(a),
             ExprKind::ArrayElement { array: a, index: b }
             | ExprKind::Binary { lhs: a, rhs: b, .. }
@@ -69,6 +70,24 @@ impl Expr {
             }
             ExprKind::Indy(i) => i.args.iter().for_each(f),
             ExprKind::Bootstrap(b) => b.args.iter().for_each(f),
+            ExprKind::PatternTest { expr, .. } => f(expr),
+            ExprKind::Switch(sw) => {
+                f(&sw.selector);
+                for c in &sw.cases {
+                    if let Some(g) = &c.guard {
+                        f(g);
+                    }
+                    for st in &c.stmts {
+                        stmt_exprs(st, f);
+                    }
+                }
+            }
+            ExprKind::Let { stmts, expr } => {
+                for st in stmts {
+                    stmt_exprs(st, f);
+                }
+                f(expr);
+            }
         }
     }
 
@@ -95,6 +114,7 @@ impl Expr {
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::NullCheck(a)
+            | ExprKind::Guarded(a)
             | ExprKind::IncDec { target: a, .. } => f(a),
             ExprKind::ArrayElement { array: a, index: b }
             | ExprKind::Binary { lhs: a, rhs: b, .. }
@@ -140,6 +160,24 @@ impl Expr {
             }
             ExprKind::Indy(i) => i.args.iter_mut().for_each(f),
             ExprKind::Bootstrap(b) => b.args.iter_mut().for_each(f),
+            ExprKind::PatternTest { expr, .. } => f(expr),
+            ExprKind::Switch(sw) => {
+                f(&mut sw.selector);
+                for c in &mut sw.cases {
+                    if let Some(g) = &mut c.guard {
+                        f(g);
+                    }
+                    for st in &mut c.stmts {
+                        stmt_exprs_mut(st, f);
+                    }
+                }
+            }
+            ExprKind::Let { stmts, expr } => {
+                for st in stmts {
+                    stmt_exprs_mut(st, f);
+                }
+                f(expr);
+            }
         }
     }
 }
@@ -151,14 +189,16 @@ impl Stmt {
         on_stmt: &mut dyn FnMut(&'s Stmt),
     ) {
         match &self.kind {
-            StmtKind::Expr(e) | StmtKind::Throw(e) => on_expr(e),
+            StmtKind::Expr(e) | StmtKind::Throw(e) | StmtKind::Yield { value: e, .. } => on_expr(e),
             StmtKind::LocalClass { .. } => {}
             StmtKind::Local { init, .. } => {
                 if let Some(e) = init {
                     on_expr(e);
                 }
             }
-            StmtKind::Block(b) => b.stmts.iter().for_each(on_stmt),
+            StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => {
+                b.stmts.iter().for_each(on_stmt)
+            }
             StmtKind::If {
                 cond,
                 then,
@@ -213,6 +253,9 @@ impl Stmt {
             StmtKind::Switch(sw) => {
                 on_expr(&sw.selector);
                 for c in &sw.cases {
+                    if let Some(g) = &c.guard {
+                        on_expr(g);
+                    }
                     c.stmts.iter().for_each(&mut *on_stmt);
                 }
             }
@@ -236,14 +279,16 @@ impl Stmt {
         on_stmt: &mut dyn FnMut(&'s mut Stmt),
     ) {
         match &mut self.kind {
-            StmtKind::Expr(e) | StmtKind::Throw(e) => on_expr(e),
+            StmtKind::Expr(e) | StmtKind::Throw(e) | StmtKind::Yield { value: e, .. } => on_expr(e),
             StmtKind::LocalClass { .. } => {}
             StmtKind::Local { init, .. } => {
                 if let Some(e) = init {
                     on_expr(e);
                 }
             }
-            StmtKind::Block(b) => b.stmts.iter_mut().for_each(on_stmt),
+            StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => {
+                b.stmts.iter_mut().for_each(on_stmt)
+            }
             StmtKind::If {
                 cond,
                 then,
@@ -298,6 +343,9 @@ impl Stmt {
             StmtKind::Switch(sw) => {
                 on_expr(&mut sw.selector);
                 for c in &mut sw.cases {
+                    if let Some(g) = &mut c.guard {
+                        on_expr(g);
+                    }
                     c.stmts.iter_mut().for_each(&mut *on_stmt);
                 }
             }
@@ -351,4 +399,22 @@ pub fn lambdas_in_expr<'e>(e: &'e Expr, out: &mut Vec<&'e Lambda>) {
         return;
     }
     e.for_each_child(&mut |c| lambdas_in_expr(c, out));
+}
+
+pub fn stmt_exprs<'s>(s: &'s Stmt, f: &mut dyn FnMut(&'s Expr)) {
+    for part in s.parts() {
+        match part {
+            Part::Expr(e) => f(e),
+            Part::Stmt(st) => stmt_exprs(st, f),
+        }
+    }
+}
+
+pub fn stmt_exprs_mut<'s>(s: &'s mut Stmt, f: &mut dyn FnMut(&'s mut Expr)) {
+    for part in s.parts_mut() {
+        match part {
+            PartMut::Expr(e) => f(e),
+            PartMut::Stmt(st) => stmt_exprs_mut(st, f),
+        }
+    }
 }

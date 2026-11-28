@@ -319,6 +319,7 @@ impl Sources {
                 block: Some(0),
             }],
             uses_assert: false,
+            preview: false,
             decl_pos: pos,
             file: self.files[top_class.file].file,
             source_file: self.files[top_class.file]

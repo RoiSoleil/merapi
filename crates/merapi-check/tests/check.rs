@@ -30,7 +30,10 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             path: "A.java".into(),
             green,
         }],
-        CheckOptions { major_version: 69 },
+        CheckOptions {
+            major_version: 69,
+            preview: false,
+        },
     );
     let mut diagnostics = entered.diagnostics.clone();
     let db = entered.sources.clone();
@@ -244,12 +247,11 @@ fn not_applicable_and_ambiguous() {
 }
 
 #[test]
-fn case_null_is_not_implemented() {
+fn case_null_is_accepted() {
     let Some((_, diags)) =
         check("class A { void m(String s) { switch (s) { case null: break; default: } } }")
     else {
         return;
     };
-    assert_eq!(codes(&diags), [merapi_diag::messages::NOT_IMPLEMENTED.code]);
-    assert_eq!(diags[0].args, ["case null"]);
+    assert!(diags.is_empty(), "{diags:?}");
 }

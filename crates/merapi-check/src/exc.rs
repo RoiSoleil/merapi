@@ -165,7 +165,7 @@ impl<'u, 't> Exc<'u, 't> {
             | ExprKind::AssertionsDisabled
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. } => {}
-            ExprKind::NullCheck(a) => self.expr(a),
+            ExprKind::NullCheck(a) | ExprKind::Guarded(a) => self.expr(a),
             ExprKind::Bootstrap(call) => {
                 for a in &call.args {
                     self.expr(a);
@@ -179,7 +179,21 @@ impl<'u, 't> Exc<'u, 't> {
             | ExprKind::Convert { expr: a, .. }
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
-            | ExprKind::InstanceOf { expr: a, .. } => self.expr(a),
+            | ExprKind::InstanceOf { expr: a, .. }
+            | ExprKind::PatternTest { expr: a, .. } => self.expr(a),
+            ExprKind::Switch(sw) => {
+                self.expr(&sw.selector);
+                for c in &sw.cases {
+                    if let Some(g) = &c.guard {
+                        self.expr(g);
+                    }
+                    self.stats(&c.stmts);
+                }
+            }
+            ExprKind::Let { stmts, expr } => {
+                self.stats(stmts);
+                self.expr(expr);
+            }
             ExprKind::ArrayElement { array: a, index: b }
             | ExprKind::Binary { lhs: a, rhs: b, .. }
             | ExprKind::RefCompare { lhs: a, rhs: b, .. }
@@ -337,7 +351,7 @@ impl<'u, 't> Exc<'u, 't> {
                     self.expr(i);
                 }
             }
-            StmtKind::Block(b) => self.stats(&b.stmts),
+            StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => self.stats(&b.stmts),
             StmtKind::LocalClass { .. } => {}
             StmtKind::If {
                 cond,
@@ -380,8 +394,15 @@ impl<'u, 't> Exc<'u, 't> {
             StmtKind::Switch(sw) => {
                 self.expr(&sw.selector);
                 for c in &sw.cases {
+                    if let Some(g) = &c.guard {
+                        self.expr(g);
+                    }
                     self.stats(&c.stmts);
                 }
+            }
+            StmtKind::Yield { value, .. } => {
+                self.expr(value);
+                self.pending.push(Exit::Jump);
             }
             StmtKind::Try(t) => self.try_stmt(t),
             StmtKind::Synchronized { lock, body, .. } => {
@@ -575,9 +596,9 @@ fn assigned_in(stmts: &[Stmt], local: LocalId) -> bool {
 fn stmt_assigns(s: &Stmt, l: LocalId) -> bool {
     let e = |x: &Expr| expr_assigns(x, l);
     match &s.kind {
-        StmtKind::Expr(x) | StmtKind::Throw(x) => e(x),
+        StmtKind::Expr(x) | StmtKind::Throw(x) | StmtKind::Yield { value: x, .. } => e(x),
         StmtKind::Local { init, .. } => init.as_ref().is_some_and(e),
-        StmtKind::Block(b) => assigned_in(&b.stmts, l),
+        StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => assigned_in(&b.stmts, l),
         StmtKind::If {
             cond,
             then,
@@ -604,9 +625,7 @@ fn stmt_assigns(s: &Stmt, l: LocalId) -> bool {
         }
         StmtKind::ForEachArray { array, body, .. } => e(array) || stmt_assigns(body, l),
         StmtKind::Labeled { body, .. } => stmt_assigns(body, l),
-        StmtKind::Switch(sw) => {
-            e(&sw.selector) || sw.cases.iter().any(|c| assigned_in(&c.stmts, l))
-        }
+        StmtKind::Switch(sw) => switch_assigns(sw, l),
         StmtKind::Try(t) => {
             t.resources.iter().any(|r| e(&r.init))
                 || assigned_in(&t.body.stmts, l)
@@ -623,6 +642,13 @@ fn stmt_assigns(s: &Stmt, l: LocalId) -> bool {
         | StmtKind::Empty
         | StmtKind::LocalClass { .. } => false,
     }
+}
+
+fn switch_assigns(sw: &SwitchStmt, l: LocalId) -> bool {
+    expr_assigns(&sw.selector, l)
+        || sw.cases.iter().any(|c| {
+            c.guard.as_ref().is_some_and(|g| expr_assigns(g, l)) || assigned_in(&c.stmts, l)
+        })
 }
 
 fn expr_assigns(x: &Expr, l: LocalId) -> bool {
@@ -642,7 +668,10 @@ fn expr_assigns(x: &Expr, l: LocalId) -> bool {
         | ExprKind::Convert { expr: a, .. }
         | ExprKind::Box { expr: a, .. }
         | ExprKind::Unbox { expr: a, .. }
-        | ExprKind::InstanceOf { expr: a, .. } => r(a),
+        | ExprKind::InstanceOf { expr: a, .. }
+        | ExprKind::PatternTest { expr: a, .. } => r(a),
+        ExprKind::Switch(sw) => switch_assigns(sw, l),
+        ExprKind::Let { stmts, expr } => assigned_in(stmts, l) || r(expr),
         ExprKind::ArrayElement { array: a, index: b }
         | ExprKind::Binary { lhs: a, rhs: b, .. }
         | ExprKind::RefCompare { lhs: a, rhs: b, .. }

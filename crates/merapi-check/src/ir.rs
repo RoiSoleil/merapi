@@ -22,6 +22,8 @@ pub enum VarKind {
     CatchParam,
     MultiCatchParam,
     Resource,
+    Binding,
+    PreservedBinding,
 }
 
 #[derive(Clone, Debug)]
@@ -271,7 +273,49 @@ pub enum ExprKind {
     MethodRef(Box<MethodRef>),
     Indy(Box<Indy>),
     NullCheck(Box<Expr>),
+    Switch(Box<SwitchStmt>),
+    Let {
+        stmts: Vec<Stmt>,
+        expr: Box<Expr>,
+    },
+    PatternTest {
+        expr: Box<Expr>,
+        pattern: Box<Pattern>,
+    },
+    Guarded(Box<Expr>),
     Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub ty: Type,
+    pub pos: TextSize,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatternKind {
+    Binding(Option<LocalId>),
+    Any,
+    Record {
+        record: ClassId,
+        components: Vec<RecordComponentPattern>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct RecordComponentPattern {
+    pub accessor: MemberRef,
+    pub ty: Type,
+    pub pattern: Pattern,
+}
+
+#[derive(Clone, Debug)]
+pub enum CaseLabel {
+    Const(Const, Type),
+    Enum { class: ClassId, name: Symbol },
+    Null,
+    Pattern(Pattern),
 }
 
 #[derive(Clone, Debug)]
@@ -426,6 +470,10 @@ pub enum StmtKind {
     },
     Break(TargetId),
     Continue(TargetId),
+    Yield {
+        target: TargetId,
+        value: Expr,
+    },
     Return(Option<Expr>),
     Throw(Expr),
     Try(Box<TryStmt>),
@@ -443,6 +491,10 @@ pub enum StmtKind {
     LocalClass {
         refs: Vec<CaptureRef>,
     },
+    PatternCatch {
+        body: Block,
+        scoped: bool,
+    },
     Empty,
 }
 
@@ -451,6 +503,11 @@ pub enum BootstrapArg {
     Class(ClassId),
     String(Symbol),
     GetField(MemberRef),
+    Int(i32),
+    Long(i64),
+    Float(u32),
+    Double(u64),
+    EnumDesc { class: Symbol, name: Symbol },
 }
 
 #[derive(Clone, Debug)]
@@ -515,6 +572,10 @@ pub struct Case {
     pub rule: bool,
     pub stmts: Vec<Stmt>,
     pub pos: TextSize,
+    pub end: TextSize,
+    pub pats: Vec<(CaseLabel, TextSize)>,
+    pub guard: Option<Expr>,
+    pub completes: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -525,6 +586,21 @@ pub struct SwitchStmt {
     pub cases: Vec<Case>,
     pub temps: Option<[LocalId; 2]>,
     pub end: TextSize,
+    pub pos: TextSize,
+    pub info: SwitchInfo,
+    pub missing: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SwitchInfo {
+    pub pattern: bool,
+    pub enum_selector: bool,
+    pub unconditional: bool,
+    pub exhaustive: bool,
+    pub needs_exhaustive: bool,
+    pub restart: bool,
+    pub no_null_check: bool,
+    pub endpos_lost: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -610,6 +686,7 @@ pub struct ClassUnit {
     pub initializers: Vec<Initializer>,
     pub init_order: Vec<InitEntry>,
     pub uses_assert: bool,
+    pub preview: bool,
     pub decl_pos: TextSize,
     pub file: FileId,
     pub source_file: Symbol,

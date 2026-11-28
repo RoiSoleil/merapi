@@ -57,6 +57,22 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn expr(&mut self, e: &ast::Expr) -> Expr {
+        let keeps = match e {
+            ast::Expr::ParenExpr(_)
+            | ast::Expr::InstanceofExpr(_)
+            | ast::Expr::ConditionalExpr(_) => true,
+            ast::Expr::PrefixExpr(p) => p.op() == Some(BANG),
+            ast::Expr::BinaryExpr(b) => matches!(b.op(), Some(AMP2 | PIPE2)),
+            _ => false,
+        };
+        let v = self.expr_inner(e);
+        if !keeps {
+            self.bindings = Default::default();
+        }
+        v
+    }
+
+    fn expr_inner(&mut self, e: &ast::Expr) -> Expr {
         let node = e.syntax();
         let pos = pref(node);
         match e {
@@ -100,7 +116,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
                     return Expr::error(pos);
                 }
-                if self.in_prologue {
+                if self.in_prologue && !self.early_lhs {
                     let at = self.span_of(node);
                     self.error(
                         messages::CANT_REF_BEFORE_CTOR_CALLED,
@@ -158,9 +174,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.method_ref_expr(m, target)
             }
             ast::Expr::ClassLiteral(c) => self.class_literal(c, node),
-            ast::Expr::SwitchExpr(_) => {
-                self.unsupported(node, "switch expressions");
-                Expr::error(pos)
+            ast::Expr::SwitchExpr(sw) => {
+                let target = self.expected.take();
+                self.switch_expr(sw, target)
             }
             _ => {
                 self.unsupported(node, "this expression");
@@ -1316,10 +1332,20 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn instanceof(&mut self, i: &ast::InstanceofExpr) -> Expr {
         let node = i.syntax();
         let pos = pref(node);
-        if i.pattern().is_some() {
-            self.unsupported(node, "instanceof patterns");
-            return Expr::error(pos);
+        if let Some(p) = i.pattern() {
+            return self.instanceof_pattern(i, &p);
         }
+        let v = self.instanceof_plain(i, node, pos);
+        self.bindings = Default::default();
+        v
+    }
+
+    fn instanceof_plain(
+        &mut self,
+        i: &ast::InstanceofExpr,
+        node: &SyntaxNode,
+        pos: TextSize,
+    ) -> Expr {
         let (Some(e), Some(ty)) = (i.expr(), i.ty()) else {
             return Expr::error(pos);
         };
@@ -1395,6 +1421,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         };
         let v = self.value(&operand);
+        if op == Some(BANG) {
+            self.bindings = self.take_bindings().negate();
+        }
         if v.is_error() {
             return Expr::error(pos);
         }
@@ -1618,12 +1647,49 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (Some(l), Some(r), Some(op)) = (b.lhs(), b.rhs(), b.op()) else {
             return Expr::error(pos);
         };
+        if matches!(op, AMP2 | PIPE2) {
+            let lhs = self.value(&l);
+            let lb = self.take_bindings();
+            let scope = if op == AMP2 {
+                lb.when_true.clone()
+            } else {
+                lb.when_false.clone()
+            };
+            let rhs = self.in_bindings(&scope, |a| a.value(&r));
+            let rb = self.take_bindings();
+            let at = self.span_at(pos, node);
+            let combined = if op == AMP2 {
+                self.and_bindings(at, &lb, &rb)
+            } else {
+                self.or_bindings(at, &lb, &rb)
+            };
+            let e = self.cond_binary(op, lhs, rhs, pos, node);
+            self.bindings = combined;
+            return e;
+        }
         let lhs = self.value(&l);
         let rhs = self.value(&r);
         if lhs.is_error() || rhs.is_error() {
             return Expr::error(pos);
         }
-        if matches!(op, AMP2 | PIPE2) {
+        let Some(bop) = binary_op(op) else {
+            return Expr::error(pos);
+        };
+        self.binary_values(bop, lhs, rhs, pos, node)
+    }
+
+    fn cond_binary(
+        &mut self,
+        op: SyntaxKind,
+        lhs: Expr,
+        rhs: Expr,
+        pos: TextSize,
+        node: &SyntaxNode,
+    ) -> Expr {
+        if lhs.is_error() || rhs.is_error() {
+            return Expr::error(pos);
+        }
+        {
             let symbol = if op == AMP2 { "&&" } else { "||" };
             if !self.boolean_of(&lhs.ty) || !self.boolean_of(&rhs.ty) {
                 return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
@@ -1646,12 +1712,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let mut e = Expr::new(kind, bool_ty(), pos);
             e.constant = constant;
-            return e;
+            e
         }
-        let Some(bop) = binary_op(op) else {
-            return Expr::error(pos);
-        };
-        self.binary_values(bop, lhs, rhs, pos, node)
     }
 
     pub fn binary_values(
@@ -1823,7 +1885,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return v;
         }
-        let functional = crate::lambda::is_functional_expr(&inner);
+        let functional =
+            crate::lambda::is_functional_expr(&inner) || matches!(inner, ast::Expr::SwitchExpr(_));
         let v = self.expr_targeted(e, target);
         if functional {
             return v;
@@ -1839,7 +1902,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return v;
         }
-        if crate::infer::is_poly_call(&inner) || crate::lambda::is_functional_expr(&inner) {
+        if crate::infer::is_poly_call(&inner)
+            || crate::lambda::is_functional_expr(&inner)
+            || matches!(inner, ast::Expr::SwitchExpr(_))
+        {
             self.expected = Some(target.clone());
         }
         let v = self.expr(e);
@@ -1862,19 +1928,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                 || crate::lambda::is_functional_expr(x)
                 || matches!(
                     crate::lambda::strip_parens(x),
-                    ast::Expr::ConditionalExpr(_)
+                    ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_)
                 )
         };
-        let then = if poly(&te) {
-            self.expr_to(&te, target)
-        } else {
-            self.value(&te)
-        };
-        let otherwise = if poly(&ee) {
-            self.expr_to(&ee, target)
-        } else {
-            self.value(&ee)
-        };
+        let cb = self.take_bindings();
+        let then = self.in_bindings(&cb.when_true, |a| {
+            if poly(&te) {
+                a.expr_to(&te, target)
+            } else {
+                a.value(&te)
+            }
+        });
+        let otherwise = self.in_bindings(&cb.when_false, |a| {
+            if poly(&ee) {
+                a.expr_to(&ee, target)
+            } else {
+                a.value(&ee)
+            }
+        });
+        self.bindings = Default::default();
         if cond.is_error() || then.is_error() || otherwise.is_error() {
             return Some(Expr::error(pos));
         }
@@ -1934,8 +2006,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             let v = self.value(&ce);
             self.boolean_value(v, &ce)
         };
-        let then = self.value(&te);
-        let otherwise = self.value(&ee);
+        let cb = self.take_bindings();
+        let then = self.in_bindings(&cb.when_true, |a| a.value(&te));
+        let tb = self.take_bindings();
+        let otherwise = self.in_bindings(&cb.when_false, |a| a.value(&ee));
+        let fb = self.take_bindings();
+        let at = self.span_at(pos, node);
+        let combined = self.conditional_bindings(at, &cb, &tb, &fb);
+        let r = self.conditional_rest(cond, then, otherwise, pos);
+        self.bindings = combined;
+        r
+    }
+
+    fn conditional_rest(&mut self, cond: Expr, then: Expr, otherwise: Expr, pos: TextSize) -> Expr {
         if cond.is_error() || then.is_error() || otherwise.is_error() {
             return Expr::error(pos);
         }
@@ -2013,13 +2096,59 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn check_early_assign(&mut self, target: &Expr, l: &ast::Expr) {
+        let ExprKind::Field {
+            receiver, field, ..
+        } = &target.kind
+        else {
+            return;
+        };
+        if !matches!(receiver.kind, ExprKind::This) {
+            return;
+        }
+        let at = self.span_of(l.syntax());
+        let name = field.name.to_string();
+        let index = self
+            .cx
+            .info
+            .fields
+            .iter()
+            .position(|f| f.name == field.name && f.descriptor == field.descriptor);
+        let Some(index) = index.filter(|_| field.owner == self.cx.class) else {
+            self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]);
+            return;
+        };
+        if self.cx.field_has_init(index) {
+            self.error(
+                messages::CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED,
+                at,
+                &[name],
+            );
+        }
+    }
+
     fn assign(&mut self, a: &ast::AssignExpr) -> Expr {
         let node = a.syntax();
         let pos = pref(node);
         let (Some(l), Some(r), Some(op)) = (a.lhs(), a.rhs(), a.op()) else {
             return Expr::error(pos);
         };
+        let early = op == EQ
+            && self.in_prologue
+            && match crate::lambda::strip_parens(&l) {
+                ast::Expr::NameExpr(_) => true,
+                ast::Expr::FieldAccess(f) => matches!(
+                    f.receiver(),
+                    Some(ast::Expr::ThisExpr(t)) if t.qualifier().is_none()
+                ),
+                _ => false,
+            };
+        let saved_early = std::mem::replace(&mut self.early_lhs, early);
         let target = self.expr(&l);
+        self.early_lhs = saved_early;
+        if early {
+            self.check_early_assign(&target, &l);
+        }
         if op == EQ {
             let target_ty = target.ty.clone();
             self.check_raw_assign(&target, l.syntax());

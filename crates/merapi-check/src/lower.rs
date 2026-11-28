@@ -537,7 +537,23 @@ impl Rewriter<'_> {
                     self.expr(ctx, a);
                 }
             }
+            ExprKind::Switch(sw) => self.switch(ctx, sw),
+            ExprKind::Let { stmts, expr } => {
+                self.stmts(ctx, stmts);
+                self.expr(ctx, expr);
+            }
+            ExprKind::PatternTest { expr, .. } => self.expr(ctx, expr),
             _ => {}
+        }
+    }
+
+    fn switch(&mut self, ctx: &Ctx<'_>, sw: &mut SwitchStmt) {
+        self.expr(ctx, &mut sw.selector);
+        for c in sw.cases.iter_mut() {
+            if let Some(g) = &mut c.guard {
+                self.expr(ctx, g);
+            }
+            self.stmts(ctx, &mut c.stmts);
         }
     }
 
@@ -555,7 +571,9 @@ impl Rewriter<'_> {
                     self.expr(ctx, e);
                 }
             }
-            StmtKind::Block(b) => self.stmts(ctx, &mut b.stmts),
+            StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => {
+                self.stmts(ctx, &mut b.stmts)
+            }
             StmtKind::If {
                 cond,
                 then,
@@ -607,12 +625,8 @@ impl Rewriter<'_> {
                     self.stmts(ctx, &mut f.stmts);
                 }
             }
-            StmtKind::Switch(sw) => {
-                self.expr(ctx, &mut sw.selector);
-                for c in sw.cases.iter_mut() {
-                    self.stmts(ctx, &mut c.stmts);
-                }
-            }
+            StmtKind::Switch(sw) => self.switch(ctx, sw),
+            StmtKind::Yield { value, .. } => self.expr(ctx, value),
             StmtKind::Synchronized { lock, body, .. } => {
                 self.expr(ctx, lock);
                 self.stmts(ctx, &mut body.stmts);

@@ -30,6 +30,7 @@ struct Exit {
     pos: TextSize,
     inits: Bits,
     uninits: Bits,
+    cond: Option<Box<[Bits; 4]>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,7 @@ struct Assign<'u> {
     is_ctor: bool,
     scanning_inits: bool,
     not_effectively_final: FxHashSet<(usize, LocalId)>,
+    cond_yields: Vec<TargetId>,
 }
 
 impl<'u> Assign<'u> {
@@ -136,6 +138,7 @@ impl<'u> Assign<'u> {
             pos,
             inits: self.inits.clone(),
             uninits: self.uninits.clone(),
+            cond: None,
         });
         self.mark_dead();
     }
@@ -292,6 +295,7 @@ impl<'u> Assign<'u> {
     fn is_cond(e: &Expr) -> bool {
         match &e.kind {
             ExprKind::CondAnd(..) | ExprKind::CondOr(..) | ExprKind::Not(_) => true,
+            ExprKind::Switch(_) => is_boolean(&e.ty),
             ExprKind::Conditional {
                 then, otherwise, ..
             } => is_boolean(&then.ty) && is_boolean(&otherwise.ty),
@@ -344,6 +348,9 @@ impl<'u> Assign<'u> {
                 std::mem::swap(&mut self.t_inits, &mut self.f_inits);
                 std::mem::swap(&mut self.t_uninits, &mut self.f_uninits);
             }
+            ExprKind::Switch(sw) if is_boolean(&e.ty) => {
+                self.switch(sw, true, true);
+            }
             ExprKind::Conditional {
                 cond,
                 then,
@@ -390,7 +397,7 @@ impl<'u> Assign<'u> {
             | ExprKind::AssertionsDisabled
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. } => {}
-            ExprKind::NullCheck(inner) => self.scan_expr(inner),
+            ExprKind::NullCheck(inner) | ExprKind::Guarded(inner) => self.scan_expr(inner),
             ExprKind::Bootstrap(call) => {
                 for a in &call.args {
                     self.scan_expr(a);
@@ -422,6 +429,15 @@ impl<'u> Assign<'u> {
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::InstanceOf { expr: a, .. } => self.scan_expr(a),
+            ExprKind::PatternTest { expr, pattern } => {
+                self.scan_expr(expr);
+                self.bind_pattern(pattern);
+            }
+            ExprKind::Switch(sw) => self.switch(sw, true, false),
+            ExprKind::Let { stmts, expr } => {
+                self.stats(stmts);
+                self.scan_expr(expr);
+            }
             ExprKind::ArrayElement { array, index } => {
                 self.scan_expr(array);
                 self.scan_expr(index);
@@ -628,7 +644,7 @@ impl<'u> Assign<'u> {
                     self.let_init_adr(s.pos, adr);
                 }
             }
-            StmtKind::Block(b) => self.block(b),
+            StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => self.block(b),
             StmtKind::Empty => {}
             StmtKind::LocalClass { refs } => self.capture_refs(refs),
             StmtKind::If {
@@ -839,35 +855,28 @@ impl<'u> Assign<'u> {
                 self.stmt(body);
                 self.resolve(Jump::Break(*target), saved);
             }
-            StmtKind::Switch(sw) => {
-                let saved = std::mem::take(&mut self.pending);
-                let nextadr_prev = self.nextadr;
-                self.scan_expr(&sw.selector);
-                let mut inits_switch = self.inits.clone();
-                let mut uninits_switch = self.uninits.clone();
-                let has_default = sw.cases.iter().any(|c| c.is_default);
-                for c in &sw.cases {
-                    self.inits = inits_switch.clone();
-                    self.uninits.and_set(&uninits_switch);
-                    self.stats(&c.stmts);
-                    if c.rule {
-                        self.record_exit(Jump::Break(sw.target), c.pos);
-                    }
-                    for st in &c.stmts {
-                        if let StmtKind::Local { local, .. } = st.kind
-                            && let Some(adr) = self.adr_of(VarRef::Local(local))
-                        {
-                            inits_switch.excl(adr);
-                            uninits_switch.incl(adr);
-                        }
-                    }
-                }
-                if !has_default {
-                    self.inits = inits_switch.clone();
-                    self.uninits.and_set(&uninits_switch);
-                }
-                self.resolve(Jump::Break(sw.target), saved);
-                self.nextadr = nextadr_prev;
+            StmtKind::Switch(sw) => self.switch(sw, false, false),
+            StmtKind::Yield { target, value } if self.cond_yields.contains(target) => {
+                self.scan_cond(value);
+                let bits = Box::new([
+                    self.t_inits.clone(),
+                    self.f_inits.clone(),
+                    self.t_uninits.clone(),
+                    self.f_uninits.clone(),
+                ]);
+                self.merge();
+                self.pending.push(Exit {
+                    jump: Jump::Break(*target),
+                    pos: s.pos,
+                    inits: self.inits.clone(),
+                    uninits: self.uninits.clone(),
+                    cond: Some(bits),
+                });
+                self.mark_dead();
+            }
+            StmtKind::Yield { target, value } => {
+                self.scan_expr(value);
+                self.record_exit(Jump::Break(*target), s.pos);
             }
             StmtKind::Try(t) => self.try_stmt(t),
             StmtKind::Synchronized { lock, body, .. } => {
@@ -900,6 +909,99 @@ impl<'u> Assign<'u> {
                 self.mark_dead();
             }
         }
+    }
+
+    fn bind_pattern(&mut self, p: &Pattern) {
+        match &p.kind {
+            PatternKind::Binding(Some(id)) => {
+                let adr = match self.adr_of(VarRef::Local(*id)) {
+                    Some(adr) if adr < self.nextadr => adr,
+                    _ => self.new_local(*id),
+                };
+                self.init_param(adr);
+            }
+            PatternKind::Binding(None) | PatternKind::Any => {}
+            PatternKind::Record { components, .. } => {
+                for c in components {
+                    self.bind_pattern(&c.pattern);
+                }
+            }
+        }
+    }
+
+    fn switch(&mut self, sw: &SwitchStmt, expression: bool, cond: bool) {
+        let saved = std::mem::take(&mut self.pending);
+        let nextadr_prev = self.nextadr;
+        self.scan_expr(&sw.selector);
+        let mut inits_switch = self.inits.clone();
+        let mut uninits_switch = self.uninits.clone();
+        if cond {
+            self.cond_yields.push(sw.target);
+        }
+        for c in &sw.cases {
+            self.inits = inits_switch.clone();
+            self.uninits.and_set(&uninits_switch);
+            for (label, _) in &c.pats {
+                if let CaseLabel::Pattern(p) = label {
+                    self.bind_pattern(p);
+                }
+            }
+            if let Some(g) = &c.guard {
+                self.scan_cond(g);
+                self.inits = self.t_inits.clone();
+                self.uninits = self.t_uninits.clone();
+            }
+            self.stats(&c.stmts);
+            if c.rule && !expression {
+                self.record_exit(Jump::Break(sw.target), c.pos);
+            }
+            for st in &c.stmts {
+                if let StmtKind::Local { local, .. } = st.kind
+                    && let Some(adr) = self.adr_of(VarRef::Local(local))
+                {
+                    inits_switch.excl(adr);
+                    uninits_switch.incl(adr);
+                }
+            }
+        }
+        if cond {
+            self.cond_yields.pop();
+        }
+        let exhaustive = sw.info.unconditional || sw.info.exhaustive;
+        if !exhaustive {
+            if expression {
+                self.mark_dead();
+            } else if !sw.info.needs_exhaustive {
+                self.inits = inits_switch.clone();
+                self.uninits.and_set(&uninits_switch);
+            }
+        }
+        if cond {
+            let mut dead = self.inits.clone();
+            dead.incl_range(self.firstadr, self.nextadr);
+            let mut dead_u = self.uninits.clone();
+            dead_u.incl_range(self.firstadr, self.nextadr);
+            self.t_inits = dead.clone();
+            self.f_inits = dead;
+            self.t_uninits = dead_u.clone();
+            self.f_uninits = dead_u;
+            let exits = std::mem::replace(&mut self.pending, saved);
+            for e in exits {
+                match (e.jump == Jump::Break(sw.target), e.cond) {
+                    (true, Some(b)) => {
+                        self.t_inits.and_set(&b[0]);
+                        self.f_inits.and_set(&b[1]);
+                        self.t_uninits.and_set(&b[2]);
+                        self.f_uninits.and_set(&b[3]);
+                    }
+                    (true, None) => {}
+                    (false, cond) => self.pending.push(Exit { cond, ..e }),
+                }
+            }
+        } else {
+            self.resolve(Jump::Break(sw.target), saved);
+        }
+        self.nextadr = nextadr_prev;
     }
 
     fn try_stmt(&mut self, t: &TryStmt) {
@@ -1063,6 +1165,7 @@ pub fn assign(
         is_ctor: false,
         scanning_inits: false,
         not_effectively_final: FxHashSet::default(),
+        cond_yields: Vec::new(),
     };
     let blank = |f: &FieldUnit| f.flags.contains(Flags::FINAL) && !f.has_init;
     for (i, f) in unit.fields.iter().enumerate() {

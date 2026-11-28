@@ -150,6 +150,7 @@ pub enum LocalKind {
 #[derive(Clone, Debug, Default)]
 pub struct CodeBuilder {
     items: Vec<Item>,
+    branches_to: std::collections::HashMap<u32, Vec<usize>>,
     next_label: u32,
     pub max_stack: Option<u16>,
     pub max_locals: Option<u16>,
@@ -274,6 +275,12 @@ impl CodeBuilder {
     }
 
     pub fn emit(&mut self, insn: Insn) {
+        if let Insn::Branch { target, .. } = &insn {
+            self.branches_to
+                .entry(target.0)
+                .or_default()
+                .push(self.items.len());
+        }
         self.items.push(Item::Insn(insn));
     }
 
@@ -283,6 +290,18 @@ impl CodeBuilder {
 
     pub fn branch(&mut self, opcode: Opcode, target: Label) {
         self.emit(Insn::Branch { opcode, target });
+    }
+
+    pub fn retarget(&mut self, from: Label, to: Label) {
+        let Some(indices) = self.branches_to.remove(&from.0) else {
+            return;
+        };
+        for &k in &indices {
+            if let Some(Item::Insn(Insn::Branch { target, .. })) = self.items.get_mut(k) {
+                *target = to;
+            }
+        }
+        self.branches_to.entry(to.0).or_default().extend(indices);
     }
 
     pub fn constant(&mut self, opcode: Opcode, index: u16) {

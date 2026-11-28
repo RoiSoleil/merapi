@@ -274,11 +274,11 @@ pub fn method(
         if !is_ctor {
             return attr.block(&b);
         }
-        let mut stmts_iter = b.statements().peekable();
+        let all: Vec<ast::Stmt> = b.statements().collect();
         let mut prologue = Vec::new();
         let mut calls_this = false;
-        let explicit = match stmts_iter.peek() {
-            Some(ast::Stmt::ExprStmt(es)) => match es.expr() {
+        let ctor_call = |s: &ast::Stmt| match s {
+            ast::Stmt::ExprStmt(es) => match es.expr() {
                 Some(ast::Expr::MethodCall(mc)) if mc.is_constructor_invocation() => {
                     Some((mc, es.clone()))
                 }
@@ -286,9 +286,18 @@ pub fn method(
             },
             _ => None,
         };
+        let explicit_at = all.iter().position(|s| ctor_call(s).is_some());
+        let explicit = explicit_at.and_then(|i| ctor_call(&all[i]));
         attr.scopes.push(Vec::new());
+        let mut stmts_iter = all.into_iter();
         match explicit {
             Some((mc, es)) => {
+                let early = explicit_at.unwrap_or(0);
+                let saved = std::mem::replace(&mut attr.in_prologue, true);
+                for s in stmts_iter.by_ref().take(early) {
+                    attr.stmt_into(&s, &mut prologue);
+                }
+                attr.in_prologue = saved;
                 stmts_iter.next();
                 let (call, is_this) = attr.ctor_invocation(&mc);
                 calls_this = is_this;

@@ -90,6 +90,19 @@ struct Alive {
     facts: FlowFacts,
 }
 
+enum Nested<'e> {
+    Lambda(&'e Lambda),
+    Switch(&'e SwitchStmt),
+}
+
+fn nested_in_expr<'e>(e: &'e Expr, out: &mut Vec<Nested<'e>>) {
+    match &e.kind {
+        ExprKind::Lambda(l) => out.push(Nested::Lambda(l)),
+        ExprKind::Switch(sw) => out.push(Nested::Switch(sw)),
+        _ => e.for_each_child(&mut |c| nested_in_expr(c, out)),
+    }
+}
+
 impl Alive {
     fn error(&mut self, key: merapi_diag::MessageKey, pos: TextSize) {
         self.diagnostics
@@ -148,13 +161,72 @@ impl Alive {
 
     fn lambdas(&mut self, s: &Stmt) {
         let mut found = Vec::new();
-        s.for_each_part(
-            &mut |e| crate::walk::lambdas_in_expr(e, &mut found),
-            &mut |_| {},
-        );
-        for l in found {
-            self.lambda(l);
+        s.for_each_part(&mut |e| nested_in_expr(e, &mut found), &mut |_| {});
+        self.nested(found);
+    }
+
+    fn nested(&mut self, found: Vec<Nested<'_>>) {
+        for n in found {
+            match n {
+                Nested::Lambda(l) => self.lambda(l),
+                Nested::Switch(sw) => self.switch_expr(sw),
+            }
         }
+    }
+
+    fn switch_expr(&mut self, sw: &SwitchStmt) {
+        let mut found = Vec::new();
+        nested_in_expr(&sw.selector, &mut found);
+        self.nested(found);
+        let saved = std::mem::take(&mut self.pending);
+        let prev_alive = self.alive;
+        let n = sw.cases.len();
+        for (i, c) in sw.cases.iter().enumerate() {
+            self.alive = Liveness::Alive;
+            if let Some(g) = &c.guard {
+                let mut found = Vec::new();
+                nested_in_expr(g, &mut found);
+                self.nested(found);
+            }
+            self.stats(&c.stmts);
+            if self.alive == Liveness::Alive {
+                if c.rule {
+                    self.error(messages::RULE_COMPLETES_NORMALLY, c.end);
+                } else if i + 1 == n {
+                    self.error(messages::SWITCH_EXPRESSION_COMPLETES_NORMALLY, sw.end);
+                }
+            }
+        }
+        if !sw.info.unconditional && !sw.info.exhaustive {
+            self.not_exhaustive(sw, true);
+        }
+        self.alive = prev_alive;
+        let b = self.resolve(Jump::Break(sw.target), saved);
+        self.alive = self.alive.or(b);
+    }
+
+    fn not_exhaustive(&mut self, sw: &SwitchStmt, expression: bool) {
+        let at = Span::new(self.file, TextRange::empty(sw.pos));
+        let missing = &sw.missing;
+        let d = if missing.is_empty() {
+            let key = if expression {
+                messages::NOT_EXHAUSTIVE
+            } else {
+                messages::NOT_EXHAUSTIVE_STATEMENT
+            };
+            Diagnostic::error(key)
+        } else {
+            let key = if expression {
+                messages::NOT_EXHAUSTIVE_DETAILS
+            } else {
+                messages::NOT_EXHAUSTIVE_STATEMENT_DETAILS
+            };
+            let lines: Vec<String> = missing.iter().map(|m| format!("      {m}")).collect();
+            Diagnostic::error(key)
+                .arg(missing.join(", "))
+                .arg(lines.join("\n"))
+        };
+        self.diagnostics.push(d.at(at));
     }
 
     fn lambda(&mut self, l: &Lambda) {
@@ -175,7 +247,7 @@ impl Alive {
             | StmtKind::Empty
             | StmtKind::LocalClass { .. }
             | StmtKind::Assert { .. } => {}
-            StmtKind::Block(b) => self.stats(&b.stmts),
+            StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => self.stats(&b.stmts),
             StmtKind::If {
                 then, otherwise, ..
             } => {
@@ -246,20 +318,31 @@ impl Alive {
             }
             StmtKind::Switch(sw) => {
                 let saved = std::mem::take(&mut self.pending);
-                let has_default = sw.cases.iter().any(|c| c.is_default);
                 for c in &sw.cases {
                     self.alive = Liveness::Alive;
+                    if let Some(g) = &c.guard {
+                        let mut found = Vec::new();
+                        nested_in_expr(g, &mut found);
+                        self.nested(found);
+                    }
                     self.stats(&c.stmts);
                     if self.alive != Liveness::Dead && c.rule {
                         self.pending.push(Jump::Break(sw.target));
                         self.alive = Liveness::Dead;
                     }
                 }
-                if !has_default {
+                if sw.info.needs_exhaustive && !sw.info.unconditional && !sw.info.exhaustive {
+                    self.not_exhaustive(sw, false);
+                }
+                if !sw.info.unconditional && !sw.info.needs_exhaustive {
                     self.alive = Liveness::Alive;
                 }
                 let b = self.resolve(Jump::Break(sw.target), saved);
                 self.alive = self.alive.or(b);
+            }
+            StmtKind::Yield { target, .. } => {
+                self.pending.push(Jump::Break(*target));
+                self.alive = Liveness::Dead;
             }
             StmtKind::Try(t) => {
                 let saved = std::mem::take(&mut self.pending);
@@ -305,6 +388,30 @@ impl Alive {
             StmtKind::Throw(_) => self.alive = Liveness::Dead,
         }
     }
+}
+
+pub(crate) fn stmt_can_complete(file: FileId, s: &Stmt) -> bool {
+    let mut flow = Alive {
+        file,
+        diagnostics: Vec::new(),
+        alive: Liveness::Alive,
+        pending: Vec::new(),
+        facts: FlowFacts::default(),
+    };
+    flow.scan_stat(s);
+    flow.alive != Liveness::Dead
+}
+
+pub(crate) fn breaks_to(file: FileId, s: &Stmt, target: TargetId) -> bool {
+    let mut flow = Alive {
+        file,
+        diagnostics: Vec::new(),
+        alive: Liveness::Alive,
+        pending: Vec::new(),
+        facts: FlowFacts::default(),
+    };
+    flow.scan_stat(s);
+    flow.pending.contains(&Jump::Break(target))
 }
 
 pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
@@ -360,10 +467,8 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
                     });
                     if let Some(value) = field {
                         let mut found = Vec::new();
-                        crate::walk::lambdas_in_expr(value, &mut found);
-                        for l in found {
-                            flow.lambda(l);
-                        }
+                        nested_in_expr(value, &mut found);
+                        flow.nested(found);
                     }
                 }
                 continue;

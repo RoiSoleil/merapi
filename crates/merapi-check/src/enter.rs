@@ -31,6 +31,7 @@ pub struct ParsedFile {
 #[derive(Clone, Copy, Debug)]
 pub struct CheckOptions {
     pub major_version: u16,
+    pub preview: bool,
 }
 
 pub struct FileData {
@@ -48,6 +49,7 @@ pub struct FileScope {
     pub on_demand: Vec<Symbol>,
     pub static_single: Vec<(ClassId, Symbol)>,
     pub static_on_demand: Vec<ClassId>,
+    pub module_packages: Vec<Symbol>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -212,6 +214,32 @@ pub fn first_token(node: &SyntaxNode, kind: merapi_syntax::SyntaxKind) -> Option
     node.children_with_tokens()
         .filter_map(|e| e.into_token())
         .find(|t| t.kind() == kind)
+}
+
+fn module_exports(model: &Model, root: ModuleId) -> Vec<Symbol> {
+    let mut out = Vec::new();
+    let mut seen = vec![root];
+    let mut todo = vec![root];
+    while let Some(m) = todo.pop() {
+        let Ok(Some(info)) = model.module_info(m) else {
+            continue;
+        };
+        for e in info.exports.iter() {
+            if e.to.is_empty() && !out.contains(&e.package) {
+                out.push(e.package);
+            }
+        }
+        for r in info.requires.iter() {
+            if r.flags.contains(Flags(0x0020))
+                && let Some(dep) = model.module(r.module.as_str())
+                && !seen.contains(&dep)
+            {
+                seen.push(dep);
+                todo.push(dep);
+            }
+        }
+    }
+    out
 }
 
 pub fn not_implemented(file: FileId, node: &SyntaxNode, what: &str) -> Diagnostic {
@@ -539,6 +567,7 @@ impl Discover<'_> {
                     | RECORD_DECL
                     | ANNOTATION_TYPE_DECL
                     | PACKAGE_DECL
+                    | COMPILATION_UNIT
             );
         let index = self.base + self.classes.len();
         let key = Symbol::intern(&internal);
@@ -575,7 +604,7 @@ impl Discover<'_> {
                     .at(decl_span),
             );
         }
-        let body = if node.kind() == CLASS_BODY {
+        let body = if matches!(node.kind(), CLASS_BODY | COMPILATION_UNIT) {
             Some(node.clone())
         } else {
             node.children()
@@ -785,7 +814,59 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 );
             }
         }
+        if root.is_implicitly_declared_class() {
+            let stem = unit
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if let Some(p) = root.package() {
+                let pos = p.syntax().text_range().start();
+                discover.diagnostics.push(
+                    Diagnostic::error(messages::IMPLICIT_CLASS_PACKAGE).at(node_span(
+                        unit.file,
+                        pos,
+                        p.syntax(),
+                    )),
+                );
+            }
+            let has_main = root.members().any(|m| match m {
+                ast::Member::MethodDecl(md) => {
+                    md.name().is_some_and(|n| n.text() == "main")
+                        && md.parameters().is_none_or(|p| p.params().count() <= 1)
+                }
+                _ => false,
+            });
+            if !has_main {
+                let pos = root
+                    .members()
+                    .next()
+                    .map(|m| m.syntax().text_range().start())
+                    .unwrap_or_default();
+                discover.diagnostics.push(
+                    Diagnostic::error(messages::IMPLICIT_CLASS_NO_MAIN).at(node_span(
+                        unit.file,
+                        pos,
+                        root.syntax(),
+                    )),
+                );
+            }
+            let index = discover.class(
+                root.syntax(),
+                NestKind::Top,
+                None,
+                stem.clone(),
+                stem,
+                true,
+                None,
+                false,
+            );
+            file_classes.push(index);
+        }
         for decl in root.type_decls() {
+            if root.is_implicitly_declared_class() {
+                break;
+            }
             let Some(name) = decl_name(&decl) else {
                 continue;
             };
@@ -1070,6 +1151,9 @@ impl Sources {
     }
 
     pub fn members(&self, index: usize) -> Vec<ast::Member> {
+        if let Some(cu) = self.class_node(index).and_then(ast::CompilationUnit::cast) {
+            return cu.members().collect();
+        }
         if let Some(ast::TypeDecl::EnumDecl(e)) = self.decl(index) {
             return e.body().map(|b| b.members().collect()).unwrap_or_default();
         }
@@ -1186,23 +1270,41 @@ impl Sources {
         }
         scope.on_demand.push(Symbol::intern("java/lang"));
         let root = self.root(file_index);
+        if root.is_implicitly_declared_class()
+            && let Some(base) = model.module("java.base")
+        {
+            scope.module_packages = module_exports(model, base);
+        }
         for import in root.imports() {
             let Some(name) = import.name() else {
                 continue;
             };
-            if import.is_module() {
-                scope.diagnostics.push(not_implemented(
-                    fid,
-                    import.syntax(),
-                    "module import declarations",
-                ));
-                continue;
-            }
             let segments: Vec<SyntaxToken> = name.segments().collect();
             let texts: Vec<String> = segments
                 .iter()
                 .map(|t| ast::token_name(t).to_string())
                 .collect();
+            if import.is_module() {
+                let mname = texts.join(".");
+                match model.module(&mname) {
+                    Some(m) => {
+                        for p in module_exports(model, m) {
+                            if !scope.module_packages.contains(&p) {
+                                scope.module_packages.push(p);
+                            }
+                        }
+                    }
+                    None => {
+                        let at = name.syntax().text_range();
+                        scope.diagnostics.push(
+                            Diagnostic::error(messages::MODULE_NOT_FOUND)
+                                .arg(mname)
+                                .at(span(fid, at.start(), at.end())),
+                        );
+                    }
+                }
+                continue;
+            }
             let dots: Vec<SyntaxToken> = import
                 .syntax()
                 .descendants_with_tokens()
@@ -1625,6 +1727,9 @@ impl Sources {
         };
         let mut class_flags =
             flags.0 & (Flags::PUBLIC.0 | Flags::FINAL.0 | Flags::ABSTRACT.0 | nested_mask);
+        if class.node.kind == COMPILATION_UNIT {
+            class_flags |= Flags::FINAL.0;
+        }
         if class.is_interface {
             class_flags |= Flags::INTERFACE.0 | Flags::ABSTRACT.0;
             if class.node.kind == ANNOTATION_TYPE_DECL {
@@ -3028,6 +3133,9 @@ pub enum Lookup {
 
 fn is_class_level(node: &SyntaxNode) -> bool {
     class_decl_kind(node.kind())
+        || (node.kind() == COMPILATION_UNIT
+            && ast::CompilationUnit::cast(node.clone())
+                .is_some_and(|c| c.is_implicitly_declared_class()))
         || (node.kind() == CLASS_BODY
             && node
                 .parent()
@@ -3356,8 +3464,8 @@ impl TypeScope<'_> {
                         continue;
                     };
                     let class = &sources.classes()[idx];
-                    let in_base =
-                        !matches!(prev.kind(), CLASS_BODY | ENUM_BODY) && anc.kind() != CLASS_BODY;
+                    let in_base = !matches!(prev.kind(), CLASS_BODY | ENUM_BODY)
+                        && !matches!(anc.kind(), CLASS_BODY | COMPILATION_UNIT);
                     let tyvar = sources
                         .class_vars(idx)
                         .iter()
@@ -3441,6 +3549,16 @@ impl TypeScope<'_> {
                 if let Some(c) = self.sources.find_member_type(self.model, *owner, name) {
                     found = Some(c);
                     break;
+                }
+            }
+        }
+        if found.is_none() {
+            for p in &scope.module_packages {
+                if let Some(c) = self.model.find(&format!("{p}/{name}")) {
+                    match found {
+                        Some(prev) if prev != c => return Lookup::Ambiguous,
+                        _ => found = Some(c),
+                    }
                 }
             }
         }

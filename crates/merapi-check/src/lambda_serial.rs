@@ -347,6 +347,10 @@ pub(crate) fn deserialize_methods(
                 pos,
             }],
             pos,
+            end: pos,
+            pats: Vec::new(),
+            guard: None,
+            completes: false,
         });
     }
     let string = builder.string();
@@ -380,6 +384,9 @@ pub(crate) fn deserialize_methods(
             cases: switch_cases,
             temps: Some([LocalId(1), LocalId(2)]),
             end: pos,
+            pos,
+            info: crate::ir::SwitchInfo::default(),
+            missing: Vec::new(),
         })),
         pos,
     };

@@ -1,0 +1,1189 @@
+use std::sync::Arc;
+
+use merapi_model::{ClassId, PrimitiveType, Type};
+use merapi_span::{Span, Symbol, TextSize};
+use merapi_syntax::SyntaxKind::*;
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+
+use crate::attr::{Attr, pref, start};
+use crate::generics::TypeOps;
+use crate::ir::*;
+use crate::messages;
+use crate::patterns::Bindings;
+use crate::resolve::Resolved;
+
+pub(crate) struct YieldCx {
+    pub target: TargetId,
+    pub expected: Option<Type>,
+    pub found: Vec<(TextSize, Type, Option<Const>)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelKind {
+    Int,
+    String,
+    Enum(ClassId),
+    Pattern,
+    Error,
+}
+
+fn strip_parens(e: &ast::Expr) -> ast::Expr {
+    match e {
+        ast::Expr::ParenExpr(p) => p
+            .expr()
+            .map(|i| strip_parens(&i))
+            .unwrap_or_else(|| e.clone()),
+        other => other.clone(),
+    }
+}
+
+fn is_null_literal(e: &ast::Expr) -> bool {
+    matches!(strip_parens(e), ast::Expr::Literal(l) if matches!(l.value(), ast::LiteralValue::Null))
+}
+
+fn case_label_of(case: &ast::SwitchCase) -> Option<ast::SwitchLabel> {
+    match case {
+        ast::SwitchCase::SwitchGroup(g) => g.label(),
+        ast::SwitchCase::SwitchRule(r) => r.label(),
+    }
+}
+
+pub(crate) fn pattern_has_bindings(p: &Pattern) -> bool {
+    match &p.kind {
+        PatternKind::Binding(v) => v.is_some(),
+        PatternKind::Any => false,
+        PatternKind::Record { components, .. } => {
+            components.iter().any(|c| pattern_has_bindings(&c.pattern))
+        }
+    }
+}
+
+impl<'a, 'c> Attr<'a, 'c> {
+    pub(crate) fn switch_stmt(&mut self, sw: &ast::SwitchStmt, node: &SyntaxNode) -> StmtKind {
+        let s = self.switch_common(sw.selector(), sw.block(), node, false);
+        StmtKind::Switch(Box::new(s))
+    }
+
+    pub(crate) fn switch_expr(&mut self, sw: &ast::SwitchExpr, target: Option<Type>) -> Expr {
+        let node = sw.syntax();
+        let pos = start(node);
+        let target = target.filter(|t| !matches!(t, Type::Error));
+        self.yields.push(YieldCx {
+            target: TargetId(u32::MAX),
+            expected: target.clone(),
+            found: Vec::new(),
+        });
+        let mut s = self.switch_common(sw.selector(), sw.block(), node, true);
+        let cx = self.yields.pop().unwrap_or(YieldCx {
+            target: s.target,
+            expected: None,
+            found: Vec::new(),
+        });
+        let at = self.span_at(pos, node);
+        if s.cases.is_empty() {
+            self.error(messages::SWITCH_EXPRESSION_EMPTY, at, &[]);
+        } else if cx.found.is_empty() {
+            self.error(messages::SWITCH_EXPRESSION_NO_RESULT_EXPRESSIONS, at, &[]);
+        }
+        let ty = match &target {
+            Some(t) => t.clone(),
+            None => {
+                let ty = self.cond_type(&cx.found);
+                let target_id = s.target;
+                for c in s.cases.iter_mut() {
+                    for st in c.stmts.iter_mut() {
+                        self.coerce_yields(st, target_id, &ty);
+                    }
+                }
+                ty
+            }
+        };
+        if s.selector.is_error() {
+            return Expr::new(ExprKind::Switch(Box::new(s)), ty, pos);
+        }
+        Expr::new(ExprKind::Switch(Box::new(s)), ty, pos)
+    }
+
+    fn coerce_yields(&self, s: &mut Stmt, target: TargetId, ty: &Type) {
+        if let StmtKind::Yield { target: t, value } = &mut s.kind
+            && *t == target
+        {
+            let v = std::mem::replace(value, Expr::error(s.pos));
+            *value = self.coerce(v, ty);
+            return;
+        }
+        for part in s.parts_mut() {
+            if let crate::walk::PartMut::Stmt(st) = part {
+                self.coerce_yields(st, target, ty);
+            }
+        }
+    }
+
+    pub(crate) fn cond_type(&self, found: &[(TextSize, Type, Option<Const>)]) -> Type {
+        let types: Vec<Type> = found.iter().map(|(_, t, _)| t.clone()).collect();
+        let Some(first) = types.first() else {
+            return self.syms().object_type();
+        };
+        if types.iter().any(|t| matches!(t, Type::Error)) {
+            return Type::Error;
+        }
+        if types
+            .iter()
+            .skip(1)
+            .all(|t| self.types().is_same_type(first, t))
+        {
+            return first.clone();
+        }
+        let unboxed: Vec<Option<PrimitiveType>> = types
+            .iter()
+            .map(|t| match t {
+                Type::Primitive(p) => Some(*p),
+                other => self.syms().unboxed(other),
+            })
+            .collect();
+        if unboxed.iter().all(Option::is_some) {
+            use PrimitiveType::*;
+            let prims: Vec<PrimitiveType> = unboxed.iter().map(|p| p.unwrap_or(Int)).collect();
+            for (i, p) in prims.iter().enumerate() {
+                if !matches!(p, Byte | Short | Char) {
+                    continue;
+                }
+                let ok = prims.iter().enumerate().filter(|(j, _)| *j != i).all(|(j, q)| {
+                    *q == Int
+                        && matches!(&found[j].2, Some(Const::Int(v)) if crate::types::fits(*p, *v))
+                });
+                if ok {
+                    return Type::Primitive(*p);
+                }
+            }
+            for cand in [Byte, Char, Short, Int, Long, Float, Double, Boolean] {
+                if prims.iter().all(|p| {
+                    *p == cand
+                        || (*p != Boolean && cand != Boolean && crate::types::prim_widens(*p, cand))
+                }) {
+                    return Type::Primitive(cand);
+                }
+            }
+        }
+        let boxed: Vec<Type> = types
+            .iter()
+            .map(|t| match t {
+                Type::Primitive(p) => self.syms().boxed(*p),
+                other => other.clone(),
+            })
+            .collect();
+        for (i, t) in boxed.iter().enumerate() {
+            if boxed
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .all(|(_, o)| self.types().is_subtype(o, t))
+            {
+                return t.clone();
+            }
+        }
+        let refs: Vec<Type> = boxed
+            .into_iter()
+            .filter(|t| !matches!(t, Type::Null))
+            .collect();
+        match self.types().mt {
+            Some(mt) if !refs.is_empty() => mt.lub(&refs),
+            _ => self.syms().object_type(),
+        }
+    }
+
+    pub(crate) fn yield_stmt(&mut self, y: &ast::YieldStmt, node: &SyntaxNode) -> StmtKind {
+        let pos = start(node);
+        let Some(e) = y.expr() else {
+            return StmtKind::Empty;
+        };
+        let Some(cx) = self.yields.last() else {
+            let at = self.span_at(pos, node);
+            let key = if matches!(e, ast::Expr::ParenExpr(_)) {
+                messages::NO_SWITCH_EXPRESSION_QUALIFY
+            } else {
+                messages::NO_SWITCH_EXPRESSION
+            };
+            self.error(key, at, &[]);
+            let _ = self.expr(&e);
+            return StmtKind::Empty;
+        };
+        let target = cx.target;
+        let expected = cx.expected.clone();
+        let value = match &expected {
+            Some(t) => self.yield_to(&e, t),
+            None => self.value(&e),
+        };
+        if let Some(cx) = self.yields.last_mut() {
+            cx.found
+                .push((pref(e.syntax()), value.ty.clone(), value.constant.clone()));
+        }
+        StmtKind::Yield { target, value }
+    }
+
+    fn yield_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
+        let inner = crate::lambda::strip_parens(e);
+        let functional = crate::lambda::is_functional_expr(&inner);
+        let v = self.expr_targeted(e, target);
+        if functional || v.is_error() {
+            return v;
+        }
+        if matches!(v.ty, Type::Void) {
+            let at = self.span_of(e.syntax());
+            self.error(messages::VOID_NOT_ALLOWED, at, &[]);
+            return Expr::error(v.pos);
+        }
+        if let Some(key) = self.conversion_error(&v, target) {
+            let key = if key == messages::POSSIBLE_LOSS {
+                messages::POSSIBLE_LOSS_IN_SWITCH_EXPRESSION
+            } else if key == messages::INCOMPATIBLE_TYPES {
+                messages::INCOMPATIBLE_IN_SWITCH_EXPRESSION
+            } else {
+                key
+            };
+            let at = self.span_of(e.syntax());
+            let args = [self.display(&v.ty), self.display(target)];
+            self.error(key, at, &args);
+            return Expr::new(v.kind, Type::Error, v.pos);
+        }
+        self.assign_convert(v, target, e.syntax())
+    }
+
+    fn classify(
+        &mut self,
+        selector: &Expr,
+        has_pattern_labels: bool,
+        sel_node: Option<&SyntaxNode>,
+    ) -> SelKind {
+        if selector.is_error() {
+            return SelKind::Error;
+        }
+        let syms = self.syms();
+        let prim = match &selector.ty {
+            Type::Primitive(p) => Some(*p),
+            t => syms.unboxed(t),
+        };
+        let int_switch = matches!(
+            prim,
+            Some(
+                PrimitiveType::Int
+                    | PrimitiveType::Char
+                    | PrimitiveType::Short
+                    | PrimitiveType::Byte
+            )
+        );
+        if selector.ty.is_primitive() && !int_switch {
+            if let Some(n) = sel_node {
+                self.check_preview_primitive(n);
+            }
+            return SelKind::Pattern;
+        }
+        let enum_class = self.enum_class_of(&selector.ty);
+        let string = syms.is_string(&selector.ty);
+        if has_pattern_labels {
+            return SelKind::Pattern;
+        }
+        if int_switch {
+            return SelKind::Int;
+        }
+        if string {
+            return SelKind::String;
+        }
+        if let Some(e) = enum_class {
+            return SelKind::Enum(e);
+        }
+        SelKind::Pattern
+    }
+
+    fn switch_common(
+        &mut self,
+        selector: Option<ast::Expr>,
+        block: Option<ast::SwitchBlock>,
+        node: &SyntaxNode,
+        expression: bool,
+    ) -> SwitchStmt {
+        let selector_node = selector.clone();
+        let selector = match &selector {
+            Some(e) => self.value(e),
+            None => Expr::error(start(node)),
+        };
+        let cases_ast: Vec<ast::SwitchCase> = block.iter().flat_map(|b| b.cases()).collect();
+        let has_pattern_labels = cases_ast.iter().any(|c| {
+            case_label_of(c).is_some_and(|l| {
+                l.labels().any(|x| match x {
+                    ast::CaseLabel::CasePattern(_) => true,
+                    ast::CaseLabel::CaseConstant(cc) => {
+                        cc.expr().is_some_and(|e| is_null_literal(&e))
+                    }
+                    ast::CaseLabel::DefaultLabel(_) => false,
+                })
+            })
+        });
+        let kind = self.classify(
+            &selector,
+            has_pattern_labels,
+            selector_node.as_ref().map(|e| e.syntax()),
+        );
+        let syms = self.syms();
+        let seltype = selector.ty.clone();
+        let sel_prim = match &seltype {
+            Type::Primitive(p) => Some(*p),
+            t => syms.unboxed(t),
+        };
+        let enum_class = self.enum_class_of(&seltype);
+        let string_switch = syms.is_string(&seltype);
+        let int_switch = matches!(
+            sel_prim,
+            Some(
+                PrimitiveType::Int
+                    | PrimitiveType::Char
+                    | PrimitiveType::Short
+                    | PrimitiveType::Byte
+            )
+        );
+        let boolean_switch = sel_prim == Some(PrimitiveType::Boolean);
+        let pattern_switch = kind == SelKind::Pattern;
+        let switch_kind = match kind {
+            SelKind::String => SwitchKind::String,
+            _ => SwitchKind::Int,
+        };
+        let label_ty = match (kind, sel_prim) {
+            (SelKind::Int, Some(p)) => Type::Primitive(p),
+            (SelKind::String, _) => syms.string_type(),
+            _ => Type::Error,
+        };
+        let mut enum_map: Option<MemberRef> = None;
+        let target = self.switch_target(expression);
+        if let Some(cx) = self.yields.last_mut()
+            && expression
+        {
+            cx.target = target;
+        }
+        let mut cases = Vec::new();
+        let mut seen: Vec<Const> = Vec::new();
+        let mut seen_enums: Vec<Symbol> = Vec::new();
+        let mut has_default = false;
+        let mut has_unconditional = false;
+        let mut has_null = false;
+        let mut last_pattern_erroneous = false;
+        let mut unconditional_label: Option<(usize, usize)> = None;
+        let mut case_kind: Option<bool> = None;
+        let mut mixing_error = false;
+        let mut label_positions: Vec<Vec<TextSize>> = Vec::new();
+        let mut case_nodes: Vec<SyntaxNode> = Vec::new();
+        self.scopes.push(Vec::new());
+        for case in &cases_ast {
+            let (label, rule, cnode) = match case {
+                ast::SwitchCase::SwitchGroup(g) => (g.label(), false, g.syntax().clone()),
+                ast::SwitchCase::SwitchRule(r) => (r.label(), true, r.syntax().clone()),
+            };
+            let cpos = start(&cnode);
+            match case_kind {
+                None => case_kind = Some(rule),
+                Some(k) if k != rule && !mixing_error => {
+                    let at = self.span_at(cpos, &cnode);
+                    self.error(messages::DIFFERENT_CASE_KINDS, at, &[]);
+                    mixing_error = true;
+                }
+                _ => {}
+            }
+            let mut labels = Vec::new();
+            let mut pats: Vec<(CaseLabel, TextSize)> = Vec::new();
+            let mut is_default = false;
+            let mut current: Option<Bindings> = None;
+            let mut guard_expr: Option<Expr> = None;
+            let mut guard_bindings: Option<Bindings> = None;
+            let mut positions = Vec::new();
+            if let Some(label) = &label {
+                let label_kw = label
+                    .syntax()
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == DEFAULT_KW);
+                if let Some(kw) = label_kw {
+                    let at = self.span_at(kw.text_range().start(), label.syntax());
+                    if has_default {
+                        self.error(messages::DUPLICATE_DEFAULT_LABEL, at, &[]);
+                    } else if has_unconditional {
+                        self.error(messages::UNCONDITIONAL_PATTERN_AND_DEFAULT, at, &[]);
+                    }
+                    has_default = true;
+                    is_default = true;
+                    positions.push(kw.text_range().start());
+                    current = Some(Bindings::default());
+                }
+                for l in label.labels() {
+                    let lpos = start(l.syntax());
+                    positions.push(lpos);
+                    let lat = self.span_at(lpos, l.syntax());
+                    let mut lb = Bindings::default();
+                    match l {
+                        ast::CaseLabel::DefaultLabel(_) => {
+                            if has_default {
+                                self.error(messages::DUPLICATE_DEFAULT_LABEL, lat, &[]);
+                            } else if has_unconditional {
+                                self.error(messages::UNCONDITIONAL_PATTERN_AND_DEFAULT, lat, &[]);
+                            }
+                            has_default = true;
+                            is_default = true;
+                        }
+                        ast::CaseLabel::CaseConstant(cc) => {
+                            let Some(e) = cc.expr() else {
+                                continue;
+                            };
+                            if is_null_literal(&e) {
+                                if has_null {
+                                    self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
+                                }
+                                has_null = true;
+                                if seltype.is_primitive() {
+                                    let at = self.span_of(e.syntax());
+                                    let args = ["<null>".to_string(), self.display(&seltype)];
+                                    self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                                }
+                                pats.push((CaseLabel::Null, lpos));
+                                lb.null_pattern = true;
+                            } else if let (Some(ec), false) = (enum_class, kind == SelKind::Error) {
+                                if pattern_switch {
+                                    if let Some(name) =
+                                        self.enum_label_name(&e, ec, &mut seen_enums, lat)
+                                    {
+                                        pats.push((CaseLabel::Enum { class: ec, name }, lpos));
+                                    }
+                                } else if let Some(c) = self.enum_case_label(
+                                    &e,
+                                    ec,
+                                    &mut enum_map,
+                                    &mut seen,
+                                    cpos,
+                                    &cnode,
+                                ) {
+                                    labels.push((c, pref(e.syntax())));
+                                    let name = match strip_parens(&e) {
+                                        ast::Expr::NameExpr(n) => n.name(),
+                                        ast::Expr::FieldAccess(f) => f.name(),
+                                        _ => None,
+                                    };
+                                    if let Some(t) = name {
+                                        let name = Symbol::intern(&ast::token_name(&t));
+                                        pats.push((CaseLabel::Enum { class: ec, name }, lpos));
+                                    }
+                                }
+                            } else if kind == SelKind::Error {
+                                let mark = self.diags.len();
+                                let _ = self.value(&e);
+                                self.diags.truncate(mark);
+                            } else if pattern_switch {
+                                self.pattern_switch_constant(
+                                    &e,
+                                    &seltype,
+                                    string_switch,
+                                    int_switch,
+                                    &mut seen,
+                                    &mut seen_enums,
+                                    &mut pats,
+                                    lpos,
+                                    lat,
+                                    cpos,
+                                    &cnode,
+                                );
+                            } else if let Some(c) = self.case_constant(
+                                &e,
+                                switch_kind,
+                                &label_ty,
+                                &mut seen,
+                                cpos,
+                                &cnode,
+                            ) {
+                                labels.push((c, pref(e.syntax())));
+                            }
+                        }
+                        ast::CaseLabel::CasePattern(cp) => {
+                            let Some(p) = cp.pattern() else {
+                                continue;
+                            };
+                            let pattern = self.pattern(&p, &seltype);
+                            let bindings = std::mem::take(&mut self.pattern_bindings);
+                            let pat_at = self.span_at(start(p.syntax()), p.syntax());
+                            let primary = pattern.ty.clone();
+                            if primary.is_primitive() {
+                                self.check_preview_primitive(p.syntax());
+                            }
+                            let castable = self.castable_pattern(pat_at, &seltype, &primary);
+                            let _ = castable;
+                            lb.when_true = bindings;
+                            if guard_bindings.is_none()
+                                && let Some(g) = label.guard().and_then(|g| g.expr())
+                            {
+                                let scope = lb.when_true.clone();
+                                let gv = self.in_bindings(&scope, |a| {
+                                    let v = a.value(&g);
+                                    a.boolean_value(v, &g)
+                                });
+                                let gb = self.take_bindings();
+                                if gv.constant.as_ref().and_then(Const::as_bool) == Some(false) {
+                                    let at = self.span_of(g.syntax());
+                                    self.error(
+                                        messages::GUARD_HAS_CONSTANT_EXPRESSION_FALSE,
+                                        at,
+                                        &[],
+                                    );
+                                }
+                                guard_expr = Some(gv);
+                                guard_bindings = Some(gb);
+                            }
+                            let unguarded =
+                                guard_expr.as_ref().is_none_or(|g| {
+                                    g.constant.as_ref().and_then(Const::as_bool) == Some(true)
+                                }) && !label.guard().is_some_and(|_| guard_expr.is_none());
+                            let erased_pt = self.types().erasure(&primary);
+                            let is_record = matches!(pattern.kind, PatternKind::Record { .. });
+                            let unconditional = unguarded
+                                && !is_record
+                                && !matches!(erased_pt, Type::Error)
+                                && self.unconditionally_exact(&seltype, &erased_pt);
+                            if unconditional {
+                                if has_unconditional {
+                                    self.error(
+                                        messages::DUPLICATE_UNCONDITIONAL_PATTERN,
+                                        pat_at,
+                                        &[],
+                                    );
+                                } else if has_default {
+                                    self.error(
+                                        messages::UNCONDITIONAL_PATTERN_AND_DEFAULT,
+                                        pat_at,
+                                        &[],
+                                    );
+                                }
+                                has_unconditional = true;
+                                unconditional_label = Some((cases.len(), pats.len()));
+                            }
+                            last_pattern_erroneous = matches!(erased_pt, Type::Error);
+                            pats.push((CaseLabel::Pattern(pattern), lpos));
+                        }
+                    }
+                    let at = self.span_at(lpos, &cnode);
+                    current = Some(self.case_bindings(at, current, lb));
+                }
+            }
+            let mut current = current.unwrap_or_default();
+            if let Some(gb) = guard_bindings.take() {
+                let at = self.span_at(cpos, &cnode);
+                current = self.and_bindings(at, &current, &gb);
+            }
+            let mut stmts = Vec::new();
+            let mut end = cnode.text_range().end();
+            let scope = current.when_true.clone();
+            self.scopes.push(scope);
+            match case {
+                ast::SwitchCase::SwitchGroup(g) => {
+                    for s in g.statements() {
+                        self.stmt_into(&s, &mut stmts);
+                    }
+                }
+                ast::SwitchCase::SwitchRule(r) => {
+                    self.scopes.push(Vec::new());
+                    if let Some(b) = r.body() {
+                        end = b
+                            .syntax()
+                            .last_token()
+                            .map(|t| t.text_range().start())
+                            .unwrap_or(end);
+                        match (&b, expression) {
+                            (ast::Stmt::ExprStmt(es), true) => {
+                                let spos = start(b.syntax());
+                                if let Some(e) = es.expr() {
+                                    let y = self.rule_yield(&e);
+                                    stmts.push(Stmt { kind: y, pos: spos });
+                                }
+                            }
+                            _ => self.stmt_into(&b, &mut stmts),
+                        }
+                    }
+                    self.scopes.pop();
+                }
+            }
+            let preserved_here: Vec<LocalId> = self.scopes.pop().unwrap_or_default();
+            let _ = preserved_here;
+            if let Some(scope) = self.scopes.last_mut() {
+                for st in &stmts {
+                    if let StmtKind::Local { local, .. } = st.kind {
+                        scope.push(local);
+                    }
+                }
+            }
+            let completes = crate::flow::can_complete_normally(
+                self.cx.file,
+                &Block {
+                    stmts: stmts.clone(),
+                    end,
+                },
+            );
+            label_positions.push(positions);
+            case_nodes.push(cnode.clone());
+            cases.push(Case {
+                labels,
+                is_default,
+                rule,
+                stmts,
+                pos: cpos,
+                end,
+                pats,
+                guard: guard_expr,
+                completes,
+            });
+        }
+        self.scopes.pop();
+        self.targets.pop();
+        if pattern_switch {
+            self.check_case_structure(&cases, &label_positions, &case_nodes, has_default);
+            self.check_dominance(&cases, &label_positions, &case_nodes, unconditional_label);
+        }
+        let unconditional = has_default || has_unconditional || last_pattern_erroneous;
+        let needs_exhaustive = pattern_switch;
+        let mut exhaustive = false;
+        let mut missing = Vec::new();
+        if !unconditional && (expression || needs_exhaustive) && kind != SelKind::Error {
+            let (ok, m) = self.exhausts(&seltype, &cases, boolean_switch);
+            exhaustive = ok;
+            missing = m;
+        }
+        if kind == SelKind::Error {
+            exhaustive = true;
+        }
+        let temps = match kind {
+            SelKind::String => {
+                let pos = start(node);
+                Some([
+                    self.synthetic_local("s$", syms.string_type(), pos),
+                    self.synthetic_local("tmp$", Type::Primitive(PrimitiveType::Int), pos),
+                ])
+            }
+            _ => None,
+        };
+        let end = node
+            .last_token()
+            .map(|t| t.text_range().start())
+            .unwrap_or(node.text_range().end());
+        let selector = match kind {
+            SelKind::Int => {
+                let sel = self.coerce(selector, &label_ty);
+                self.coerce(sel, &Type::Primitive(PrimitiveType::Int))
+            }
+            SelKind::Enum(ec) => {
+                let map = match enum_map {
+                    Some(m) => Some(m),
+                    None if !self.local_enum(ec) => self.enum_map_field(ec),
+                    None => None,
+                };
+                self.enum_selector(selector, ec, map)
+            }
+            _ => selector,
+        };
+        SwitchStmt {
+            target,
+            selector,
+            kind: switch_kind,
+            cases,
+            temps,
+            end,
+            pos: start(node),
+            info: SwitchInfo {
+                pattern: pattern_switch,
+                enum_selector: pattern_switch && enum_class.is_some(),
+                unconditional,
+                exhaustive,
+                needs_exhaustive,
+                restart: false,
+                no_null_check: false,
+                endpos_lost: matches!(kind, SelKind::String | SelKind::Enum(_)),
+            },
+            missing,
+        }
+    }
+
+    fn rule_yield(&mut self, e: &ast::Expr) -> StmtKind {
+        let Some(cx) = self.yields.last() else {
+            return StmtKind::Expr(self.expr(e));
+        };
+        let target = cx.target;
+        let expected = cx.expected.clone();
+        let value = match &expected {
+            Some(t) => self.yield_to(e, t),
+            None => self.value(e),
+        };
+        if let Some(cx) = self.yields.last_mut() {
+            cx.found
+                .push((pref(e.syntax()), value.ty.clone(), value.constant.clone()));
+        }
+        StmtKind::Yield { target, value }
+    }
+
+    pub(crate) fn unconditionally_exact(&self, sel: &Type, pattern: &Type) -> bool {
+        let types = self.types();
+        if sel.is_primitive() || pattern.is_primitive() {
+            return sel == pattern;
+        }
+        let s = types.erasure(sel);
+        let s = match &s {
+            Type::TypeVar(_) | Type::Captured(_) => types.erasure(&types.upper_bound(sel)),
+            _ => s,
+        };
+        types.is_subtype(&s, pattern)
+    }
+
+    fn enum_label_name(
+        &mut self,
+        e: &ast::Expr,
+        enum_class: ClassId,
+        seen: &mut Vec<Symbol>,
+        label_at: Span,
+    ) -> Option<Symbol> {
+        let at = self.span_of(e.syntax());
+        let name = match e {
+            ast::Expr::NameExpr(n) => n.name().map(|t| ast::token_name(&t).to_string()),
+            ast::Expr::FieldAccess(f) => {
+                let ok = f.receiver().is_some_and(|r| {
+                    matches!(self.qualifier(&r, true, false), Resolved::Type(c) if c == enum_class)
+                });
+                if ok {
+                    f.name().map(|t| ast::token_name(&t).to_string())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let names = self.enum_constant_names(enum_class);
+        let Some(name) = name.filter(|n| names.iter().any(|c| c.as_str() == n)) else {
+            let v = self.value(e);
+            if !v.is_error() {
+                self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
+            }
+            return None;
+        };
+        let sym = Symbol::intern(&name);
+        if seen.contains(&sym) {
+            self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
+            return None;
+        }
+        seen.push(sym);
+        Some(sym)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pattern_switch_constant(
+        &mut self,
+        e: &ast::Expr,
+        seltype: &Type,
+        string_switch: bool,
+        int_switch: bool,
+        seen: &mut Vec<Const>,
+        seen_enums: &mut Vec<Symbol>,
+        pats: &mut Vec<(CaseLabel, TextSize)>,
+        lpos: TextSize,
+        lat: Span,
+        cpos: TextSize,
+        cnode: &SyntaxNode,
+    ) {
+        if let Some(c) = self.qualified_enum_constant(e) {
+            let (class, name) = c;
+            if seen_enums.contains(&name) {
+                self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
+                return;
+            }
+            let cty = Type::class(class);
+            if !self.types().is_castable(seltype, &cty) {
+                let at = self.span_of(e.syntax());
+                let args = [self.display(&cty), self.display(seltype)];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                return;
+            }
+            seen_enums.push(name);
+            pats.push((CaseLabel::Enum { class, name }, lpos));
+            return;
+        }
+        if let ast::Expr::NameExpr(n) = strip_parens(e)
+            && let Some(tok) = n.name()
+            && self
+                .lookup_local(Symbol::intern(&ast::token_name(&tok)))
+                .is_none()
+            && self.is_type_name(&strip_parens(e))
+        {
+            let at = self.span_of(e.syntax());
+            self.error(messages::PATTERN_EXPECTED, at, &[]);
+            return;
+        }
+        let v = self.value(e);
+        if v.is_error() {
+            return;
+        }
+        let v = if int_switch || string_switch {
+            self.assign_convert(v, seltype, e.syntax())
+        } else {
+            v
+        };
+        if v.is_error() {
+            return;
+        }
+        let Some(c) = v.constant.clone() else {
+            let at = self.span_of(e.syntax());
+            let key = if string_switch {
+                messages::STRING_CONST_REQ
+            } else if int_switch {
+                messages::CONST_EXPR_REQ
+            } else {
+                messages::PATTERN_OR_ENUM_REQ
+            };
+            self.error(key, at, &[]);
+            return;
+        };
+        let cty = v.ty.clone();
+        let lfdb = matches!(
+            cty,
+            Type::Primitive(
+                PrimitiveType::Long
+                    | PrimitiveType::Float
+                    | PrimitiveType::Double
+                    | PrimitiveType::Boolean
+            )
+        );
+        if lfdb {
+            self.check_preview_primitive(e.syntax());
+        }
+        let unboxed_sel = match seltype {
+            Type::Primitive(p) => Some(*p),
+            t => self.syms().unboxed(t),
+        };
+        let same = matches!(cty, Type::Primitive(p) if Some(p) == unboxed_sel);
+        if !string_switch && !int_switch && !(lfdb && same) {
+            let args = [self.display(&cty), self.display(seltype)];
+            self.error(messages::CONSTANT_LABEL_NOT_COMPATIBLE, lat, &args);
+            return;
+        }
+        if seen.contains(&c) {
+            let at = self.span_at(cpos, cnode);
+            self.error(messages::DUPLICATE_CASE_LABEL, at, &[]);
+            return;
+        }
+        seen.push(c.clone());
+        let label_ty = if string_switch {
+            self.syms().string_type()
+        } else {
+            match unboxed_sel {
+                Some(p) => Type::Primitive(p),
+                None => cty,
+            }
+        };
+        pats.push((CaseLabel::Const(c, label_ty), lpos));
+    }
+
+    fn qualified_enum_constant(&mut self, e: &ast::Expr) -> Option<(ClassId, Symbol)> {
+        let ast::Expr::FieldAccess(f) = strip_parens(e) else {
+            return None;
+        };
+        let r = f.receiver()?;
+        let mark = self.diags.len();
+        let q = self.qualifier(&r, true, false);
+        self.diags.truncate(mark);
+        let Resolved::Type(c) = q else {
+            return None;
+        };
+        let name = Symbol::intern(&ast::token_name(&f.name()?));
+        let info = self.model().complete(c).ok()?;
+        if !info.flags.contains(merapi_model::Flags::ENUM) {
+            return None;
+        }
+        self.enum_constant_names(c)
+            .contains(&name)
+            .then_some((c, name))
+    }
+
+    fn is_type_name(&mut self, e: &ast::Expr) -> bool {
+        let mark = self.diags.len();
+        let r = self.qualifier(e, true, false);
+        self.diags.truncate(mark);
+        matches!(r, Resolved::Type(_))
+    }
+
+    fn check_case_structure(
+        &mut self,
+        cases: &[Case],
+        positions: &[Vec<TextSize>],
+        nodes: &[SyntaxNode],
+        _has_default: bool,
+    ) {
+        for (i, c) in cases.iter().enumerate() {
+            let lp = &positions[i];
+            let node = &nodes[i];
+            let first_is_default_kw = c.is_default && c.pats.is_empty() && lp.len() == 1;
+            if first_is_default_kw {
+                continue;
+            }
+            let at = |a: &Self, k: usize| a.span_at(lp[k], node);
+            let kinds: Vec<u8> = self.label_kinds(c, lp);
+            if kinds.is_empty() {
+                continue;
+            }
+            match kinds[0] {
+                1 => {
+                    if kinds.len() > 1 {
+                        if kinds[1] == 3 {
+                            if kinds.len() > 2 {
+                                let a = at(self, 2);
+                                self.error(messages::INVALID_CASE_LABEL_COMBINATION, a, &[]);
+                            }
+                        } else {
+                            let a = at(self, 1);
+                            self.error(messages::INVALID_CASE_LABEL_COMBINATION, a, &[]);
+                        }
+                    }
+                }
+                0 => {
+                    for (k, kind) in kinds.iter().enumerate().skip(1) {
+                        if *kind != 0 {
+                            let a = at(self, k);
+                            self.error(messages::INVALID_CASE_LABEL_COMBINATION, a, &[]);
+                            break;
+                        }
+                    }
+                }
+                _ => {
+                    if kinds.len() > 1 {
+                        let all_underscore = c.pats.iter().all(|(l, _)| match l {
+                            CaseLabel::Pattern(p) => !pattern_has_bindings(p),
+                            _ => true,
+                        });
+                        if !all_underscore {
+                            let a = at(self, 1);
+                            self.error(messages::FLOWS_THROUGH_FROM_PATTERN, a, &[]);
+                        }
+                        for (k, kind) in kinds.iter().enumerate().skip(1) {
+                            if *kind == 0 || *kind == 1 {
+                                let a = at(self, k);
+                                self.error(messages::INVALID_CASE_LABEL_COMBINATION, a, &[]);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let group = cases.first().is_some_and(|c| !c.rule);
+        if group {
+            let mut previous_completes = false;
+            for (i, c) in cases.iter().enumerate() {
+                let first_pattern = match c.pats.first() {
+                    Some((CaseLabel::Pattern(p), _)) if !c.is_default || !c.pats.is_empty() => {
+                        Some(p)
+                    }
+                    _ => None,
+                };
+                let binds = first_pattern.is_some_and(|p| {
+                    pattern_has_bindings(p) || c.guard.is_some() && self.guard_has_bindings(c)
+                });
+                let lpos = positions[i].first().copied().unwrap_or(c.pos);
+                if previous_completes && !c.stmts.is_empty() && first_pattern.is_some() && binds {
+                    let at = self.span_at(lpos, &nodes[i]);
+                    self.error(messages::FLOWS_THROUGH_TO_PATTERN, at, &[]);
+                } else if c.stmts.is_empty()
+                    && first_pattern.is_some()
+                    && binds
+                    && cases[i + 1..].iter().any(|n| !n.stmts.is_empty())
+                {
+                    let at = self.span_at(lpos, &nodes[i]);
+                    self.error(messages::FLOWS_THROUGH_FROM_PATTERN, at, &[]);
+                }
+                previous_completes = c.completes;
+            }
+        }
+    }
+
+    fn guard_has_bindings(&self, c: &Case) -> bool {
+        fn expr(e: &Expr) -> bool {
+            if let ExprKind::PatternTest { pattern, .. } = &e.kind
+                && pattern_has_bindings(pattern)
+            {
+                return true;
+            }
+            let mut found = false;
+            e.for_each_child(&mut |x| found |= expr(x));
+            found
+        }
+        c.guard.as_ref().is_some_and(expr)
+    }
+
+    fn label_kinds(&self, c: &Case, lp: &[TextSize]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut pi = 0;
+        for &p in lp {
+            match c.pats.get(pi) {
+                Some((l, lpos)) if *lpos == p => {
+                    out.push(match l {
+                        CaseLabel::Null => 1,
+                        CaseLabel::Pattern(_) => 2,
+                        _ => 0,
+                    });
+                    pi += 1;
+                }
+                _ => {
+                    if c.is_default {
+                        out.push(3);
+                    } else {
+                        out.push(0);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn check_dominance(
+        &mut self,
+        cases: &[Case],
+        positions: &[Vec<TextSize>],
+        nodes: &[SyntaxNode],
+        unconditional: Option<(usize, usize)>,
+    ) {
+        let _ = unconditional;
+        let mut prior: Vec<(usize, usize)> = Vec::new();
+        let mut seen_default = false;
+        let mut seen_default_label = false;
+        let mut warned = false;
+        for (ci, c) in cases.iter().enumerate() {
+            let lp = &positions[ci];
+            let kinds = self.label_kinds(c, lp);
+            let mut pi = 0;
+            for (k, kind) in kinds.iter().enumerate() {
+                let at = self.span_at(lp[k], &nodes[ci]);
+                if *kind == 3 {
+                    seen_default = true;
+                    seen_default_label |= matches!(c.pats.first(), Some((CaseLabel::Null, _)));
+                    continue;
+                }
+                let Some((label, _)) = c.pats.get(pi) else {
+                    continue;
+                };
+                let cur = pi;
+                pi += 1;
+                if matches!(label, CaseLabel::Null) {
+                    if seen_default {
+                        self.error(messages::PATTERN_DOMINATED, at, &[]);
+                    }
+                    continue;
+                }
+                let is_pattern = matches!(label, CaseLabel::Pattern(_));
+                if seen_default && !warned && (is_pattern || seen_default_label) {
+                    self.error(messages::PATTERN_DOMINATED, at, &[]);
+                    warned = true;
+                }
+                let current_ty = self.label_type(label);
+                for &(tc, tl) in prior.iter().rev() {
+                    let test_case = &cases[tc];
+                    let test_label = &test_case.pats[tl].0;
+                    let test_ty = self.label_type(test_label);
+                    if matches!(current_ty, Type::Error) || matches!(test_ty, Type::Error) {
+                        continue;
+                    }
+                    let unguarded = test_case
+                        .guard
+                        .as_ref()
+                        .is_none_or(|g| g.constant.as_ref().and_then(Const::as_bool) == Some(true));
+                    let dominated = match (label, test_label) {
+                        (CaseLabel::Pattern(cp), CaseLabel::Pattern(tp)) => {
+                            (tc == ci || unguarded) && self.pattern_dominated(tp, cp)
+                        }
+                        (CaseLabel::Pattern(_), _) => false,
+                        (_, CaseLabel::Pattern(_)) => {
+                            let boxed = match &current_ty {
+                                Type::Primitive(p) => self.syms().boxed(*p),
+                                t => t.clone(),
+                            };
+                            unguarded && self.types().is_subtype(&boxed, &test_ty)
+                        }
+                        _ => false,
+                    };
+                    if dominated {
+                        self.error(messages::PATTERN_DOMINATED, at, &[]);
+                    }
+                }
+                prior.push((ci, cur));
+            }
+        }
+    }
+
+    fn label_type(&self, l: &CaseLabel) -> Type {
+        match l {
+            CaseLabel::Pattern(p) => self.types().erasure(&p.ty),
+            CaseLabel::Const(_, t) => t.clone(),
+            CaseLabel::Enum { class, .. } => Type::class(*class),
+            CaseLabel::Null => Type::Null,
+        }
+    }
+
+    fn pattern_dominated(&self, existing: &Pattern, current: &Pattern) -> bool {
+        let et = self.types().erasure(&existing.ty);
+        let ct = self.types().erasure(&current.ty);
+        if !self.unconditionally_exact(&ct, &et) {
+            return false;
+        }
+        match (&current.kind, &existing.kind) {
+            (PatternKind::Binding(_) | PatternKind::Any, e) => {
+                matches!(e, PatternKind::Binding(_) | PatternKind::Any)
+            }
+            (PatternKind::Record { .. }, PatternKind::Binding(_) | PatternKind::Any) => true,
+            (
+                PatternKind::Record { components: cc, .. },
+                PatternKind::Record { components: ec, .. },
+            ) => {
+                cc.len() == ec.len()
+                    && cc
+                        .iter()
+                        .zip(ec.iter())
+                        .all(|(c, e)| self.pattern_dominated(&e.pattern, &c.pattern))
+            }
+        }
+    }
+
+    pub(crate) fn case_constant(
+        &mut self,
+        e: &ast::Expr,
+        kind: SwitchKind,
+        label_ty: &Type,
+        seen: &mut Vec<Const>,
+        case_pos: TextSize,
+        case_node: &SyntaxNode,
+    ) -> Option<Const> {
+        let v = self.value(e);
+        if v.is_error() || matches!(label_ty, Type::Error) {
+            return None;
+        }
+        let at = self.span_of(e.syntax());
+        let v = self.assign_convert(v, label_ty, e.syntax());
+        if v.is_error() {
+            return None;
+        }
+        let Some(c) = v.constant.clone() else {
+            let key = match kind {
+                SwitchKind::String => messages::STRING_CONST_REQ,
+                SwitchKind::Int => messages::CONST_EXPR_REQ,
+            };
+            self.error(key, at, &[]);
+            return None;
+        };
+        let c = match (kind, c) {
+            (SwitchKind::Int, Const::Int(i)) => Const::Int(i),
+            (SwitchKind::String, Const::String(s)) => Const::String(Arc::clone(&s)),
+            _ => return None,
+        };
+        if seen.contains(&c) {
+            let label_at = self.span_at(case_pos, case_node);
+            self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
+            return None;
+        }
+        seen.push(c.clone());
+        Some(c)
+    }
+}

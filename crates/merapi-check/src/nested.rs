@@ -300,7 +300,22 @@ pub fn walk_expr(e: &Expr, write: bool, f: &mut dyn FnMut(&Expr, bool)) {
         | ExprKind::Box { expr: a, .. }
         | ExprKind::Unbox { expr: a, .. }
         | ExprKind::InstanceOf { expr: a, .. }
-        | ExprKind::NullCheck(a) => walk_expr(a, false, f),
+        | ExprKind::PatternTest { expr: a, .. }
+        | ExprKind::NullCheck(a)
+        | ExprKind::Guarded(a) => walk_expr(a, false, f),
+        ExprKind::Switch(sw) => {
+            walk_expr(&sw.selector, false, f);
+            for c in &sw.cases {
+                if let Some(g) = &c.guard {
+                    walk_expr(g, false, f);
+                }
+                walk_stmts(&c.stmts, f);
+            }
+        }
+        ExprKind::Let { stmts, expr } => {
+            walk_stmts(stmts, f);
+            walk_expr(expr, false, f);
+        }
         ExprKind::ArrayElement { array: a, index: b }
         | ExprKind::Binary { lhs: a, rhs: b, .. }
         | ExprKind::RefCompare { lhs: a, rhs: b, .. }
@@ -371,13 +386,15 @@ pub fn walk_stmts(stmts: &[Stmt], f: &mut dyn FnMut(&Expr, bool)) {
 
 pub fn walk_stmt(s: &Stmt, f: &mut dyn FnMut(&Expr, bool)) {
     match &s.kind {
-        StmtKind::Expr(e) | StmtKind::Throw(e) => walk_expr(e, false, f),
+        StmtKind::Expr(e) | StmtKind::Throw(e) | StmtKind::Yield { value: e, .. } => {
+            walk_expr(e, false, f)
+        }
         StmtKind::Local { init, .. } => {
             if let Some(e) = init {
                 walk_expr(e, false, f);
             }
         }
-        StmtKind::Block(b) => walk_stmts(&b.stmts, f),
+        StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => walk_stmts(&b.stmts, f),
         StmtKind::If {
             cond,
             then,
@@ -432,6 +449,9 @@ pub fn walk_stmt(s: &Stmt, f: &mut dyn FnMut(&Expr, bool)) {
         StmtKind::Switch(sw) => {
             walk_expr(&sw.selector, false, f);
             for c in &sw.cases {
+                if let Some(g) = &c.guard {
+                    walk_expr(g, false, f);
+                }
                 walk_stmts(&c.stmts, f);
             }
         }

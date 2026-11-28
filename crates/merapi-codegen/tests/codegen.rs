@@ -23,7 +23,10 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             path: "A.java".into(),
             green,
         }],
-        CheckOptions { major_version },
+        CheckOptions {
+            major_version,
+            preview: false,
+        },
     );
     assert!(entered.diagnostics.is_empty());
     let db = entered.sources.clone();

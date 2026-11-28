@@ -39,6 +39,9 @@ pub fn generate(
         unit.name.as_str(),
         super_name.map(|s| s.as_str()),
     );
+    if unit.preview {
+        cb.minor_version = 0xFFFF;
+    }
     for &i in &unit.interfaces {
         cb.add_interface(model.class_name(i).as_str());
     }

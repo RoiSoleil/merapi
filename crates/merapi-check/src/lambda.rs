@@ -437,6 +437,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let saved_targets = std::mem::take(&mut self.targets);
         let saved_poly_args = std::mem::take(&mut self.poly_args);
+        let saved_yields = std::mem::take(&mut self.yields);
         let saved_ret = self.ret.replace(ret.clone());
         let saved_lambda = self.lambda.replace(LambdaCx {
             ret: ret.clone(),
@@ -511,6 +512,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.ret = saved_ret;
         self.targets = saved_targets;
         self.poly_args = saved_poly_args;
+        self.yields = saved_yields;
         self.scopes.pop();
         LambdaBody {
             params,

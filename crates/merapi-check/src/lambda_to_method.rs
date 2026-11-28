@@ -115,6 +115,28 @@ impl Remap<'_> {
                     self.stmt(s);
                 }
             }
+            ExprKind::Switch(sw) => {
+                self.expr(&mut sw.selector);
+                if let Some(t) = &mut sw.temps {
+                    for x in t.iter_mut() {
+                        self.id(x);
+                    }
+                }
+                for c in sw.cases.iter_mut() {
+                    if let Some(g) = &mut c.guard {
+                        self.expr(g);
+                    }
+                    for st in c.stmts.iter_mut() {
+                        self.stmt(st);
+                    }
+                }
+            }
+            ExprKind::Let { stmts, expr } => {
+                for st in stmts.iter_mut() {
+                    self.stmt(st);
+                }
+                self.expr(expr);
+            }
             _ => e.for_each_child_mut(&mut |c| self.expr(c)),
         }
     }

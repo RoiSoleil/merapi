@@ -861,6 +861,41 @@ pub const DEPRECATED_PLURAL: MessageKey = MessageKey {
     ecj: "Some input files use or override a deprecated API.",
 };
 
+pub const PREVIEW_FILENAME: MessageKey = MessageKey {
+    code: "N2010",
+    merapi: "{0} uses preview features of Java SE {1}.",
+    javac: "{0} uses preview features of Java SE {1}.",
+    ecj: "{0} uses preview features of Java SE {1}.",
+};
+
+pub const PREVIEW_PLURAL: MessageKey = MessageKey {
+    code: "N2011",
+    merapi: "Some input files use preview features of Java SE {1}.",
+    javac: "Some input files use preview features of Java SE {1}.",
+    ecj: "Some input files use preview features of Java SE {1}.",
+};
+
+pub const PREVIEW_INVALID_RELEASE: MessageKey = MessageKey {
+    code: "M2337",
+    merapi: "invalid source release {0} with --enable-preview: preview language features are only supported for release {1}",
+    javac: "invalid source release {0} with --enable-preview\n  (preview language features are only supported for release {1})",
+    ecj: "Preview features enabled at an invalid source release level {0}, preview can be enabled only at source level {1}",
+};
+
+pub const PREVIEW_WITHOUT_SOURCE: MessageKey = MessageKey {
+    code: "M2338",
+    merapi: "--enable-preview must be used with either -source or --release",
+    javac: "--enable-preview must be used with either -source or --release",
+    ecj: "--enable-preview must be used with either -source or --release",
+};
+
+pub const PREVIEW_RECOMPILE: MessageKey = MessageKey {
+    code: "N2012",
+    merapi: "Recompile with -Xlint:preview for details.",
+    javac: "Recompile with -Xlint:preview for details.",
+    ecj: "Recompile with -Xlint:preview for details.",
+};
+
 pub const DEPRECATED_RECOMPILE: MessageKey = MessageKey {
     code: "N2006",
     merapi: "Recompile with -Xlint:deprecation for details.",
@@ -1412,4 +1447,256 @@ pub const PKG_ANNOTATIONS_SB_IN_PACKAGE_INFO_JAVA: MessageKey = MessageKey {
     merapi: "package annotations should be in file package-info.java",
     javac: "package annotations should be in file package-info.java",
     ecj: "Package annotations must be in file package-info.java",
+};
+
+pub const RULE_COMPLETES_NORMALLY: MessageKey = MessageKey {
+    code: "M2300",
+    merapi: "switch rule completes without providing a value: switch rules in switch expressions must either provide a value or throw",
+    javac: "switch rule completes without providing a value\n  (switch rules in switch expressions must either provide a value or throw)",
+    ecj: "A switch labeled block in a switch expression must yield a value or throw an an exception",
+};
+
+pub const SWITCH_EXPRESSION_COMPLETES_NORMALLY: MessageKey = MessageKey {
+    code: "M2301",
+    merapi: "switch expression completes without providing a value: switch expressions must either provide a value or throw for all possible input values",
+    javac: "switch expression completes without providing a value\n  (switch expressions must either provide a value or throw for all possible input values)",
+    ecj: "A switch labeled block in a switch expression must yield a value or throw an an exception",
+};
+
+pub const NOT_EXHAUSTIVE: MessageKey = MessageKey {
+    code: "M2302",
+    merapi: "the switch expression does not cover all possible input values",
+    javac: "the switch expression does not cover all possible input values",
+    ecj: "A Switch expression should cover all possible values",
+};
+
+pub const NOT_EXHAUSTIVE_STATEMENT: MessageKey = MessageKey {
+    code: "M2303",
+    merapi: "the switch statement does not cover all possible input values",
+    javac: "the switch statement does not cover all possible input values",
+    ecj: "An enhanced switch statement should be exhaustive; a default label expected",
+};
+
+pub const NOT_EXHAUSTIVE_DETAILS: MessageKey = MessageKey {
+    code: "M2304",
+    merapi: "the switch expression does not cover all possible input values: missing {0}",
+    javac: "the switch expression does not cover all possible input values\n  missing patterns:\n{1}",
+    ecj: "A Switch expression should cover all possible values",
+};
+
+pub const NOT_EXHAUSTIVE_STATEMENT_DETAILS: MessageKey = MessageKey {
+    code: "M2305",
+    merapi: "the switch statement does not cover all possible input values: missing {0}",
+    javac: "the switch statement does not cover all possible input values\n  missing patterns:\n{1}",
+    ecj: "An enhanced switch statement should be exhaustive; a default label expected",
+};
+
+pub const SWITCH_EXPRESSION_EMPTY: MessageKey = MessageKey {
+    code: "M2306",
+    merapi: "switch expression does not have any case clauses",
+    javac: "switch expression does not have any case clauses",
+    ecj: "A switch expression should have a default case",
+};
+
+pub const SWITCH_EXPRESSION_NO_RESULT_EXPRESSIONS: MessageKey = MessageKey {
+    code: "M2307",
+    merapi: "switch expression does not have any result expressions",
+    javac: "switch expression does not have any result expressions",
+    ecj: "A switch expression should have at least one result expression",
+};
+
+pub const NO_SWITCH_EXPRESSION: MessageKey = MessageKey {
+    code: "M2308",
+    merapi: "`yield` outside of a switch expression",
+    javac: "yield outside of switch expression",
+    ecj: "yield outside of switch expression",
+};
+
+pub const NO_SWITCH_EXPRESSION_QUALIFY: MessageKey = MessageKey {
+    code: "M2309",
+    merapi: "`yield` outside of a switch expression: to invoke a method called yield, qualify the yield with a receiver or type name",
+    javac: "yield outside of switch expression\n  (to invoke a method called yield, qualify the yield with a receiver or type name)",
+    ecj: "yield outside of switch expression",
+};
+
+pub const BREAK_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
+    code: "M2310",
+    merapi: "attempt to break out of a switch expression",
+    javac: "attempt to break out of a switch expression",
+    ecj: "Breaking out of switch expressions not permitted",
+};
+
+pub const CONTINUE_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
+    code: "M2311",
+    merapi: "attempt to continue out of a switch expression",
+    javac: "attempt to continue out of a switch expression",
+    ecj: "Continue out of switch expressions not permitted",
+};
+
+pub const RETURN_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
+    code: "M2312",
+    merapi: "attempt to return out of a switch expression",
+    javac: "attempt to return out of a switch expression",
+    ecj: "Return within switch expressions not permitted",
+};
+
+pub const INCOMPATIBLE_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
+    code: "M2313",
+    merapi: "mismatched types in switch expression: `{0}` cannot be converted to `{1}`",
+    javac: "incompatible types: bad type in switch expression\n    {0} cannot be converted to {1}",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+};
+
+pub const MATCH_BINDING_EXISTS: MessageKey = MessageKey {
+    code: "M2315",
+    merapi: "illegal attempt to redefine an existing match binding",
+    javac: "illegal attempt to redefine an existing match binding",
+    ecj: "A pattern variable with the same name is already defined in the statement",
+};
+
+pub const PREVIEW_FEATURE_DISABLED_PLURAL: MessageKey = MessageKey {
+    code: "M2316",
+    merapi: "{0} are a preview feature and are disabled by default (use --enable-preview to enable {0})",
+    javac: "{0} are a preview feature and are disabled by default.\n  (use --enable-preview to enable {0})",
+    ecj: "{0} is a preview feature and disabled by default. Use --enable-preview to enable",
+};
+
+pub const VAR_NOT_ALLOWED_HERE: MessageKey = MessageKey {
+    code: "M2317",
+    merapi: "`var` is not allowed here",
+    javac: "'var' is not allowed here",
+    ecj: "'var' is not allowed here",
+};
+
+pub const DECONSTRUCTION_PATTERN_VAR_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M2318",
+    merapi: "deconstruction patterns can only be applied to records, `var` is not allowed",
+    javac: "deconstruction patterns can only be applied to records, var is not allowed",
+    ecj: "Only record types are permitted in a record pattern",
+};
+
+pub const PATTERN_TYPE_CANNOT_INFER: MessageKey = MessageKey {
+    code: "M2319",
+    merapi: "cannot infer pattern type",
+    javac: "cannot infer pattern type",
+    ecj: "Cannot infer record pattern types for {0}",
+};
+
+pub const DECONSTRUCTION_PATTERN_ONLY_RECORDS: MessageKey = MessageKey {
+    code: "M2320",
+    merapi: "deconstruction patterns can only be applied to records, `{0}` is not a record",
+    javac: "deconstruction patterns can only be applied to records, {0} is not a record",
+    ecj: "Only record types are permitted in a record pattern",
+};
+
+pub const INCORRECT_NUMBER_OF_NESTED_PATTERNS: MessageKey = MessageKey {
+    code: "M2321",
+    merapi: "incorrect number of nested patterns: required `{0}`, found `{1}`",
+    javac: "incorrect number of nested patterns\n  required: {0}\n  found: {1}",
+    ecj: "Record pattern should match the signature of the record declaration",
+};
+
+pub const PATTERN_DOMINATED: MessageKey = MessageKey {
+    code: "M2322",
+    merapi: "this case label is dominated by a preceding case label",
+    javac: "this case label is dominated by a preceding case label",
+    ecj: "This case label is dominated by one of the preceding case labels",
+};
+
+pub const DUPLICATE_UNCONDITIONAL_PATTERN: MessageKey = MessageKey {
+    code: "M2323",
+    merapi: "duplicate unconditional pattern",
+    javac: "duplicate unconditional pattern",
+    ecj: "Duplicate unconditional pattern",
+};
+
+pub const UNCONDITIONAL_PATTERN_AND_DEFAULT: MessageKey = MessageKey {
+    code: "M2324",
+    merapi: "switch has both an unconditional pattern and a default label",
+    javac: "switch has both an unconditional pattern and a default label",
+    ecj: "Switch case cannot have both unconditional pattern and default label",
+};
+
+pub const GUARD_HAS_CONSTANT_EXPRESSION_FALSE: MessageKey = MessageKey {
+    code: "M2325",
+    merapi: "this case label has a guard that is a constant expression with value `false`",
+    javac: "this case label has a guard that is a constant expression with value 'false'",
+    ecj: "A case label guard cannot have a constant expression with value as 'false'",
+};
+
+pub const FLOWS_THROUGH_TO_PATTERN: MessageKey = MessageKey {
+    code: "M2327",
+    merapi: "illegal fall-through to a pattern: the previous case label is missing a break",
+    javac: "illegal fall-through to a pattern\n  (the previous case label is missing a break)",
+    ecj: "Illegal fall-through to a pattern",
+};
+
+pub const FLOWS_THROUGH_FROM_PATTERN: MessageKey = MessageKey {
+    code: "M2328",
+    merapi: "illegal fall-through from a pattern: the current case label is missing a break",
+    javac: "illegal fall-through from a pattern\n  (the current case label is missing a break)",
+    ecj: "Illegal fall-through from a case label pattern",
+};
+
+pub const INVALID_CASE_LABEL_COMBINATION: MessageKey = MessageKey {
+    code: "M2329",
+    merapi: "invalid case label combination",
+    javac: "invalid case label combination",
+    ecj: "Cannot mix pattern with other case labels",
+};
+
+pub const PATTERN_OR_ENUM_REQ: MessageKey = MessageKey {
+    code: "M2330",
+    merapi: "a pattern or enum constant is required",
+    javac: "pattern or enum constant required",
+    ecj: "Cannot mix pattern with other case labels",
+};
+
+pub const PATTERN_EXPECTED: MessageKey = MessageKey {
+    code: "M2331",
+    merapi: "type pattern expected",
+    javac: "type pattern expected",
+    ecj: "Cannot mix pattern with other case labels",
+};
+
+pub const CANNOT_ASSIGN_NOT_DECLARED_GUARD: MessageKey = MessageKey {
+    code: "M2332",
+    merapi: "cannot assign to `{0}`, as it was not declared inside the guard",
+    javac: "cannot assign to {0}, as it was not declared inside the guard",
+    ecj: "Local variable {0} referenced from a guard must be final or effectively final",
+};
+
+pub const CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
+    code: "M2333",
+    merapi: "assignment to initialized field `{0}` may only appear after an explicit constructor invocation",
+    javac: "assignment to initialized field '{0}' may only appear after an explicit constructor invocation",
+    ecj: "Cannot assign field '{0}' in an early construction context, because it has an initializer",
+};
+
+pub const IMPLICIT_CLASS_PACKAGE: MessageKey = MessageKey {
+    code: "M2335",
+    merapi: "a compact source file must not have a package declaration",
+    javac: "compact source file should not have package declaration",
+    ecj: "Implicitly declared class must not have a package declaration",
+};
+
+pub const IMPLICIT_CLASS_NO_MAIN: MessageKey = MessageKey {
+    code: "M2336",
+    merapi: "a compact source file must declare a `void main()` or `void main(String[] args)` method",
+    javac: "compact source file does not have main method in the form of void main() or void main(String[] args)",
+    ecj: "Implicitly declared class must have a candidate main method",
+};
+
+pub const MODULE_NOT_FOUND: MessageKey = MessageKey {
+    code: "M2334",
+    merapi: "module `{0}` not found",
+    javac: "module not found: {0}",
+    ecj: "The import {0} cannot be resolved",
+};
+
+pub const POSSIBLE_LOSS_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
+    code: "M2314",
+    merapi: "mismatched types in switch expression: converting `{0}` to `{1}` may lose precision",
+    javac: "incompatible types: bad type in switch expression\n    possible lossy conversion from {0} to {1}",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
 };

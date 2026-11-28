@@ -452,7 +452,7 @@ impl Attr<'_, '_> {
             .is_some_and(|i| sources.outermost(i) == sources.outermost(self.cx.index))
     }
 
-    fn enum_constant_names(&self, enum_class: ClassId) -> Vec<Symbol> {
+    pub(crate) fn enum_constant_names(&self, enum_class: ClassId) -> Vec<Symbol> {
         match self.cx.sources.class_index(enum_class) {
             Some(i) => self
                 .cx

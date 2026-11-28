@@ -33,6 +33,8 @@ pub struct ClassCx<'a> {
     pub class_suppress: u8,
     pub outers: Vec<OuterLevel<'a>>,
     pub nested: std::cell::RefCell<Vec<ClassUnit>>,
+    pub preview: bool,
+    pub uses_preview: std::cell::Cell<bool>,
 }
 
 impl ClassCx<'_> {
@@ -72,6 +74,7 @@ pub(crate) struct Target {
     pub is_loop: bool,
     pub is_switch: bool,
     pub loop_target: Option<TargetId>,
+    pub is_switch_expr: bool,
 }
 
 #[derive(Clone)]
@@ -109,6 +112,12 @@ pub struct Attr<'a, 'c> {
     pub frame: u32,
     pub enum_params: Option<(LocalId, LocalId)>,
     pub in_compact: bool,
+    pub(crate) bindings: crate::patterns::Bindings,
+    pub(crate) pattern_bindings: Vec<LocalId>,
+    pub(crate) clashes: Vec<LocalId>,
+    pub(crate) preserved: Vec<LocalId>,
+    pub(crate) yields: Vec<crate::switch::YieldCx>,
+    pub(crate) early_lhs: bool,
 }
 
 fn labels_loop(l: &ast::LabeledStmt) -> bool {
@@ -197,6 +206,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             frame: next_frame(),
             enum_params: None,
             in_compact: false,
+            bindings: Default::default(),
+            pattern_bindings: Vec::new(),
+            clashes: Vec::new(),
+            preserved: Vec::new(),
+            yields: Vec::new(),
+            early_lhs: false,
             scope: {
                 let mut s = cx.scope.clone();
                 s.static_ctx = is_static;
@@ -261,7 +276,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: Option<Span>,
         info: LocalInfo,
     ) -> LocalId {
+        let unnamed = name.as_str() == "_";
         if let Some(at) = at
+            && !unnamed
             && self.lookup_local(name).is_some()
         {
             let (kind, owner) = self.owner_desc.clone();
@@ -281,7 +298,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             kind: info.kind,
         });
         self.info.push(info);
-        if let Some(scope) = self.scopes.last_mut() {
+        if !unnamed && let Some(scope) = self.scopes.last_mut() {
             scope.push(id);
         }
         id
@@ -334,19 +351,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             is_loop,
             is_switch: false,
             loop_target: None,
+            is_switch_expr: false,
         });
         id
     }
 
-    pub(crate) fn switch_target(&mut self) -> TargetId {
+    pub(crate) fn switch_target(&mut self, expression: bool) -> TargetId {
         let id = TargetId(self.cx.next_id());
         self.labeled_loop = false;
         self.targets.push(Target {
             id,
             label: None,
             is_loop: false,
-            is_switch: true,
+            is_switch: !expression,
             loop_target: None,
+            is_switch_expr: expression,
         });
         id
     }
@@ -451,10 +470,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             ast::Stmt::IfStmt(i) => {
                 let cond = self.condition(i.condition(), node);
-                let then = Box::new(self.sub_stmt(i.then_branch(), node));
-                let otherwise = i
-                    .else_branch()
-                    .map(|e| Box::new(self.sub_stmt(Some(e), node)));
+                let cb = self.take_bindings();
+                let then = Box::new(
+                    self.in_bindings(&cb.when_true, |a| a.sub_stmt(i.then_branch(), node)),
+                );
+                let otherwise = i.else_branch().map(|e| {
+                    Box::new(self.in_bindings(&cb.when_false, |a| a.sub_stmt(Some(e), node)))
+                });
+                if !cb.is_empty() {
+                    let file = self.cx.file;
+                    let alive_then = crate::flow::stmt_can_complete(file, &then);
+                    let alive_else = otherwise
+                        .as_ref()
+                        .is_none_or(|o| crate::flow::stmt_can_complete(file, o));
+                    if alive_then && !alive_else {
+                        self.preserve_bindings(&cb.when_true);
+                    } else if alive_else && !alive_then {
+                        self.preserve_bindings(&cb.when_false);
+                    }
+                }
                 StmtKind::If {
                     cond,
                     then,
@@ -464,8 +498,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Stmt::WhileStmt(w) => {
                 let target = self.loop_target();
                 let cond = self.condition(w.condition(), node);
-                let body = Box::new(self.sub_stmt(w.body(), node));
+                let cb = self.take_bindings();
+                let body =
+                    Box::new(self.in_bindings(&cb.when_true, |a| a.sub_stmt(w.body(), node)));
                 self.targets.pop();
+                if !cb.when_false.is_empty() && !crate::flow::breaks_to(self.cx.file, &body, target)
+                {
+                    self.preserve_bindings(&cb.when_false);
+                }
                 StmtKind::While { target, cond, body }
             }
             ast::Stmt::DoStmt(d) => {
@@ -473,6 +513,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let body = Box::new(self.sub_stmt(d.body(), node));
                 self.targets.pop();
                 let cond = self.condition(d.condition(), node);
+                let cb = self.take_bindings();
+                if !cb.when_false.is_empty() && !crate::flow::breaks_to(self.cx.file, &body, target)
+                {
+                    self.preserve_bindings(&cb.when_false);
+                }
                 StmtKind::DoWhile { target, body, cond }
             }
             ast::Stmt::ForStmt(f) => {
@@ -497,8 +542,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let v = self.value(&c);
                     self.boolean_value(v, &c)
                 });
+                let cb = self.take_bindings();
                 let target = self.loop_target();
                 let mut update = Vec::new();
+                self.scopes.push(cb.when_true.clone());
                 if let Some(fu) = f.update() {
                     for es in fu.expressions() {
                         if let Some(e) = es.expr() {
@@ -511,8 +558,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
                 let body = Box::new(self.sub_stmt(f.body(), node));
+                self.scopes.pop();
                 self.targets.pop();
                 self.scopes.pop();
+                if !cb.when_false.is_empty() && !crate::flow::breaks_to(self.cx.file, &body, target)
+                {
+                    self.preserve_bindings(&cb.when_false);
+                }
                 StmtKind::For {
                     target,
                     init,
@@ -572,10 +624,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Stmt::TryStmt(t) => self.try_stmt(t, node),
             ast::Stmt::SwitchStmt(sw) => self.switch_stmt(sw, node),
             ast::Stmt::SynchronizedStmt(sy) => self.synchronized_stmt(sy, node),
-            ast::Stmt::YieldStmt(_) => {
-                self.unsupported(node, "yield statements");
-                StmtKind::Empty
-            }
+            ast::Stmt::YieldStmt(y) => self.yield_stmt(y, node),
             ast::Stmt::AssertStmt(a) => self.assert_stmt(a, node),
         };
         Stmt { kind, pos }
@@ -595,24 +644,39 @@ impl<'a, 'c> Attr<'a, 'c> {
             is_loop: true,
             is_switch: false,
             loop_target: None,
+            is_switch_expr: false,
         });
         id
     }
 
     fn jump(&mut self, label: Option<SyntaxToken>, node: &SyntaxNode, is_break: bool) -> StmtKind {
         let at = self.span_at(start(node), node);
+        let crossing = if is_break {
+            messages::BREAK_OUTSIDE_SWITCH_EXPRESSION
+        } else {
+            messages::CONTINUE_OUTSIDE_SWITCH_EXPRESSION
+        };
+        let mut pending = false;
         match label {
             Some(tok) => {
                 let name = Symbol::intern(&ast::token_name(&tok));
-                let found = self
-                    .targets
-                    .iter()
-                    .rev()
-                    .find(|t| t.label == Some(name))
-                    .copied();
+                let mut found = None;
+                for t in self.targets.iter().rev() {
+                    if t.label == Some(name) {
+                        found = Some(*t);
+                        break;
+                    }
+                    if t.is_switch_expr {
+                        pending = true;
+                    }
+                }
                 match found {
                     None => {
                         self.error(messages::UNDEF_LABEL, at, &[name.to_string()]);
+                        StmtKind::Empty
+                    }
+                    Some(_) if pending => {
+                        self.error(crossing, at, &[]);
                         StmtKind::Empty
                     }
                     Some(t) if is_break => StmtKind::Break(t.id),
@@ -625,29 +689,47 @@ impl<'a, 'c> Attr<'a, 'c> {
                     },
                 }
             }
-            None => match self
-                .targets
-                .iter()
-                .rev()
-                .find(|t| t.is_loop || (is_break && t.is_switch))
-                .copied()
-            {
-                Some(t) if is_break => StmtKind::Break(t.id),
-                Some(t) => StmtKind::Continue(t.id),
-                None => {
-                    let key = if is_break {
-                        messages::BREAK_OUTSIDE
-                    } else {
-                        messages::CONT_OUTSIDE
-                    };
-                    self.error(key, at, &[]);
-                    StmtKind::Empty
+            None => {
+                let mut found = None;
+                for t in self.targets.iter().rev() {
+                    if t.is_loop || (is_break && t.is_switch) {
+                        found = Some(*t);
+                        break;
+                    }
+                    if t.is_switch_expr {
+                        pending = true;
+                    }
                 }
-            },
+                match found {
+                    _ if pending => {
+                        self.error(crossing, at, &[]);
+                        StmtKind::Empty
+                    }
+                    Some(t) if is_break => StmtKind::Break(t.id),
+                    Some(t) => StmtKind::Continue(t.id),
+                    None => {
+                        let key = if is_break {
+                            messages::BREAK_OUTSIDE
+                        } else {
+                            messages::CONT_OUTSIDE
+                        };
+                        self.error(key, at, &[]);
+                        StmtKind::Empty
+                    }
+                }
+            }
         }
     }
 
     fn return_stmt(&mut self, r: &ast::ReturnStmt, node: &SyntaxNode) -> StmtKind {
+        if !self.yields.is_empty() {
+            let at = self.span_at(start(node), node);
+            self.error(messages::RETURN_OUTSIDE_SWITCH_EXPRESSION, at, &[]);
+            if let Some(e) = r.expr() {
+                let _ = self.expr(&e);
+            }
+            return StmtKind::Empty;
+        }
         if self.lambda.is_some() {
             return self.lambda_return_stmt(r, node);
         }
@@ -1267,6 +1349,8 @@ impl<'a> ClassCx<'a> {
             ),
             outers,
             nested: std::cell::RefCell::new(Vec::new()),
+            preview: sources.options.preview,
+            uses_preview: std::cell::Cell::new(false),
         })
     }
 
@@ -1720,6 +1804,7 @@ pub fn attribute_with<'a>(
         initializers,
         init_order,
         uses_assert: cx.uses_assert.get(),
+        preview: cx.uses_preview.get(),
         decl_pos,
         file: cx.file,
         source_file: info

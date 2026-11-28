@@ -21,6 +21,7 @@ basic/enum-basic
 basic/enum-features
 basic/enum-switch
 basic/fields-compound
+basic/flexible-ctor
 basic/flow-targets
 basic/frames
 basic/generic-ctor-arg
@@ -33,6 +34,7 @@ basic/generics-review2
 basic/generics-wildcards
 basic/hello
 basic/iface-member-types
+basic/implicit-class
 basic/inference-calls
 basic/inference-diamond
 basic/inference-nested
@@ -50,6 +52,7 @@ basic/lambda-streams
 basic/logic
 basic/m2-regressions
 basic/methodref-forms
+basic/module-import
 basic/multi-class-file
 basic/nested-access
 basic/nested-access-boxed
@@ -68,6 +71,8 @@ basic/null-pointer
 basic/objects
 basic/overloads
 basic/packages
+basic/patterns-basic
+basic/patterns-records
 basic/poly-conditional-arg
 basic/private-access-subclass
 basic/private-access-subclass-release8
@@ -94,6 +99,7 @@ basic/strictfp-release8
 basic/string-compound-release8
 basic/strings
 basic/super-call-concrete
+basic/switch-expr-basic
 basic/switch-int
 basic/switch-string
 basic/synchronized
@@ -103,6 +109,7 @@ basic/try-catch
 basic/try-finally
 basic/try-with-resources
 basic/type-annotations
+basic/unnamed-vars
 basic/var-locals
 basic/var-projection
 basic/wildcard-formal-bound
@@ -135,6 +142,7 @@ errors/exceptions-ctors
 errors/exceptions-init
 errors/final-assign
 errors/final-fields-attr
+errors/flexible-ctor-errors
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
@@ -143,6 +151,7 @@ errors/generics-captures
 errors/generics-decl
 errors/generics-supertype
 errors/header-errors
+errors/implicit-class-errors
 errors/implicit-super
 errors/incompatible-types
 errors/inference-errors
@@ -173,6 +182,10 @@ errors/override-annotation
 errors/override-local-names
 errors/override-rules
 errors/package-missing
+errors/patterns-attr
+errors/patterns-flow
+errors/preview-disabled
+errors/preview-release
 errors/private-access
 errors/private-not-inherited
 errors/private-site-access
@@ -184,6 +197,8 @@ errors/release-invalid
 errors/returns
 errors/sealed-errors
 errors/static-context-ctor
+errors/switch-expr-attr
+errors/switch-expr-flow
 errors/switch-labels
 errors/syntax
 errors/thrown-inference

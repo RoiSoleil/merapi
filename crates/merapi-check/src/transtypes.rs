@@ -11,6 +11,7 @@ pub struct TransTypes<'a, 'b> {
     ret: Type,
     fields: FxHashMap<Symbol, Type>,
     methods: FxHashMap<Symbol, (Vec<Type>, Type)>,
+    yields: Vec<(TargetId, Type)>,
 }
 
 fn take(e: &mut Expr) -> Expr {
@@ -29,6 +30,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             ret: types.erasure(ret),
             fields: FxHashMap::default(),
             methods: FxHashMap::default(),
+            yields: Vec::new(),
         }
     }
 
@@ -179,7 +181,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             | ExprKind::Error => {
                 e.ty = self.erase(&e.ty);
             }
-            ExprKind::NullCheck(a) => {
+            ExprKind::NullCheck(a) | ExprKind::Guarded(a) => {
                 self.sub_erased(a);
                 e.ty = self.erase(&e.ty);
             }
@@ -287,6 +289,30 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             ExprKind::InstanceOf { expr, test } => {
                 self.sub(expr, None);
                 *test = self.erase(test);
+            }
+            ExprKind::PatternTest { expr, .. } => self.sub(expr, None),
+            ExprKind::Switch(sw) => {
+                let ty = self.erase(&e.ty);
+                let boolean = Type::Primitive(PrimitiveType::Boolean);
+                self.at_erased(&mut sw.selector);
+                self.yields.push((sw.target, ty.clone()));
+                for c in sw.cases.iter_mut() {
+                    if let Some(g) = &mut c.guard {
+                        self.at(g, Some(&boolean));
+                    }
+                    for st in c.stmts.iter_mut() {
+                        self.stmt(st);
+                    }
+                }
+                self.yields.pop();
+                e.ty = ty;
+            }
+            ExprKind::Let { stmts, expr } => {
+                for st in stmts.iter_mut() {
+                    self.stmt(st);
+                }
+                self.sub_erased(expr);
+                e.ty = expr.ty.clone();
             }
             ExprKind::CheckCast(inner) => {
                 let target = self.erase(&e.ty);
@@ -413,7 +439,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let pt = self.erase(&self.locals[local.index()].ty);
                 self.opt(init, Some(&pt));
             }
-            StmtKind::Block(b) => self.block(b),
+            StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => self.block(b),
             StmtKind::If {
                 cond,
                 then,
@@ -471,10 +497,22 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             StmtKind::Switch(sw) => {
                 self.at_erased(&mut sw.selector);
                 for c in sw.cases.iter_mut() {
+                    if let Some(g) = &mut c.guard {
+                        self.at(g, Some(&boolean));
+                    }
                     for st in c.stmts.iter_mut() {
                         self.stmt(st);
                     }
                 }
+            }
+            StmtKind::Yield { target, value } => {
+                let pt = self
+                    .yields
+                    .iter()
+                    .rev()
+                    .find(|(t, _)| t == target)
+                    .map(|(_, t)| t.clone());
+                self.at(value, pt.as_ref());
             }
             StmtKind::Synchronized { lock, body, .. } => {
                 self.at_erased(lock);

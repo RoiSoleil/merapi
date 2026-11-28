@@ -304,7 +304,7 @@ impl Attr<'_, '_> {
                         self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
                         return Expr::error(pos);
                     }
-                    if self.in_prologue {
+                    if self.in_prologue && !self.early_lhs {
                         self.error(
                             messages::CANT_REF_BEFORE_CTOR_CALLED,
                             at,
