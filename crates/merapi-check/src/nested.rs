@@ -725,6 +725,11 @@ impl<'a> Attr<'a, '_> {
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
         self.diags.extend(diags);
+        let feature = crate::features::Feature::DiamondWithAnonymousClassCreation;
+        let level = self.cx.sources.options.source;
+        if diamond && !feature.allowed_in(level) {
+            self.diamond_source_error(&ct, &created, feature.fragment(level));
+        }
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
         let Some(sup) = created.class_id() else {
             let _ = self.call_args(n.args());
@@ -967,6 +972,21 @@ impl<'a> Attr<'a, '_> {
             Type::Captured(_) | Type::Intersection(_) | Type::Infer(_) => false,
             _ => true,
         }
+    }
+
+    fn diamond_source_error(&mut self, ct: &ast::ClassType, created: &Type, fragment: String) {
+        let Some(class) = created.class_id() else {
+            return;
+        };
+        let generic = crate::generics::TypeOps::this_type(self.types(), class);
+        let shown = self.display(&generic);
+        let vars: Vec<Type> = match &generic {
+            Type::Class(c) => c.args.to_vec(),
+            _ => Vec::new(),
+        };
+        let reason = format!("{fragment}{}", self.where_clause(&vars));
+        let at = self.diamond_span(ct);
+        self.error(messages::CANT_APPLY_DIAMOND_SOURCE, at, &[shown, reason]);
     }
 
     pub fn check_diamond_generic(&mut self, ct: &ast::ClassType, created: &Type) -> bool {

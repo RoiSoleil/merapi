@@ -296,12 +296,16 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn check_preview_primitive(&mut self, node: &SyntaxNode) {
+        let at = self.span_of(node);
+        self.check_preview_primitive_at(node, at);
+    }
+
+    pub(crate) fn check_preview_primitive_at(&mut self, node: &SyntaxNode, at: Span) {
         if self.cx.preview {
             self.cx.uses_preview.set(true);
             self.unsupported(node, "primitive patterns (preview)");
             return;
         }
-        let at = self.span_of(node);
         self.error(
             messages::PREVIEW_FEATURE_DISABLED_PLURAL,
             at,

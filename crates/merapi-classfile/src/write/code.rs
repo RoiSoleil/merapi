@@ -156,6 +156,7 @@ pub struct CodeBuilder {
     pub max_locals: Option<u16>,
     pub handlers: Vec<Handler>,
     pub attributes: Vec<CodeAttr>,
+    pub compress_catch_table: bool,
 }
 
 pub(crate) struct MethodContext {
@@ -833,10 +834,12 @@ impl CodeBuilder {
             let handler = to_u16(lay.pos(h.handler)?)?;
             table.push((start, end, handler, h.catch_type));
         }
-        let handler_pcs: Vec<u16> = table.iter().map(|t| t.2).collect();
-        table.retain(|&(s, e, _, _)| {
-            s != e && !(u32::from(s) + 1 == u32::from(e) && handler_pcs.contains(&s))
-        });
+        if self.compress_catch_table {
+            let handler_pcs: Vec<u16> = table.iter().map(|t| t.2).collect();
+            table.retain(|&(s, e, _, _)| {
+                s != e && !(u32::from(s) + 1 == u32::from(e) && handler_pcs.contains(&s))
+            });
+        }
         out.len_u2(table.len(), "exception handlers")?;
         for (start, end, handler, catch_type) in table {
             out.u2(start);

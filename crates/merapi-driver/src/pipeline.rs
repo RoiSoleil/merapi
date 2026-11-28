@@ -59,6 +59,33 @@ fn jdk_feature(home: &Path) -> Option<u32> {
     }
 }
 
+fn merge_by_position(syntax: Vec<Diagnostic>, features: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let pos = |d: &Diagnostic| d.primary.as_ref().map(|l| u32::from(l.span.range.start()));
+    let mut out = Vec::with_capacity(syntax.len() + features.len());
+    let mut features = features.into_iter().peekable();
+    for d in syntax {
+        while let Some(f) = features.next_if(|f| pos(f) < pos(&d)) {
+            out.push(f);
+        }
+        out.push(d);
+    }
+    out.extend(features);
+    out
+}
+
+fn source_level(options: &Options, java_home: Option<&Path>) -> u32 {
+    let jdk = java_home
+        .and_then(jdk_feature)
+        .unwrap_or(JAVA_FEATURE)
+        .min(JAVA_FEATURE);
+    options
+        .release
+        .as_deref()
+        .and_then(parse_release)
+        .or_else(|| options.source.as_deref().and_then(parse_release))
+        .unwrap_or(jdk)
+}
+
 fn parse_release(value: &str) -> Option<u32> {
     let v = value.strip_prefix("1.").unwrap_or(value);
     v.parse().ok()
@@ -143,14 +170,19 @@ fn lint_options(options: &Options) -> u8 {
     enabled
 }
 
-fn is_source_level(d: &Diagnostic) -> bool {
+fn source_level_key(d: &Diagnostic) -> Option<String> {
     use merapi_check::messages as m;
+    let code = d.key.code;
+    if code == m::CANT_APPLY_DIAMOND_SOURCE.code {
+        return Some(String::new());
+    }
     [
         m::FEATURE_NOT_SUPPORTED_IN_SOURCE.code,
         m::FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL.code,
         m::PREVIEW_FEATURE_DISABLED_PLURAL.code,
     ]
-    .contains(&d.key.code)
+    .contains(&code)
+    .then(|| d.args.first().cloned().unwrap_or_default())
 }
 
 #[derive(Default)]
@@ -228,13 +260,9 @@ impl Reporter<'_, '_, '_> {
             {
                 continue;
             }
-            if is_source_level(d)
+            if let Some(key) = source_level_key(d)
                 && let Some(label) = &d.primary
-                && !self.source_level.insert((
-                    label.span.file,
-                    d.key.code,
-                    d.args.first().cloned().unwrap_or_default(),
-                ))
+                && !self.source_level.insert((label.span.file, d.key.code, key))
             {
                 continue;
             }
@@ -383,6 +411,7 @@ pub fn compile(
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
     let mut discovery: Option<std::collections::HashSet<FileId>> = None;
+    let source_level = source_level(options, java_home.as_deref());
     loop {
         reporter.buffer = Some(Vec::new());
         reporter.emit(&implicit_diagnostics);
@@ -392,14 +421,6 @@ pub fn compile(
             .copied()
             .filter(|f| !parsed_cache.contains_key(f))
             .collect();
-        let source_level = options
-            .release
-            .as_deref()
-            .or(options.source.as_deref())
-            .and_then(parse_release)
-            .or_else(|| java_home.as_deref().and_then(jdk_feature))
-            .unwrap_or(JAVA_FEATURE)
-            .min(JAVA_FEATURE);
         let fresh: Vec<_> = missing
             .par_iter()
             .map(|&file| {
@@ -408,13 +429,11 @@ pub fn compile(
                     merapi_syntax::parse_with(source.text(), ParseOptions::for_path(source.path()));
                 let mut diagnostics = parse.diagnostics(file);
                 let (green, _, _) = parse.into_parts();
-                if diagnostics.is_empty() {
-                    let root = merapi_syntax::SyntaxNode::new_root(green.clone());
-                    diagnostics.extend(merapi_check::features::source_diagnostics(
-                        file,
-                        &root,
-                        source_level,
-                    ));
+                let root = merapi_syntax::SyntaxNode::new_root(green.clone());
+                let features =
+                    merapi_check::features::source_diagnostics(file, &root, source_level);
+                if !features.is_empty() {
+                    diagnostics = merge_by_position(diagnostics, features);
                 }
                 (
                     file,
@@ -472,9 +491,7 @@ pub fn compile(
             .unwrap_or(jdk);
         let major_version = (44 + target) as u16;
         let preview = options.flags.iter().any(|f| f == "--enable-preview");
-        let source = release
-            .or_else(|| options.source.as_deref().and_then(parse_release))
-            .unwrap_or(jdk);
+        let source = source_level;
         if preview && options.release.is_none() && options.source.is_none() {
             reporter.emit(&[Diagnostic::error(
                 merapi_check::messages::PREVIEW_WITHOUT_SOURCE,

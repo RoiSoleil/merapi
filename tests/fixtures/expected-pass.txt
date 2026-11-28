@@ -203,9 +203,12 @@ errors/record-errors
 errors/release-invalid
 errors/returns
 errors/sealed-errors
+errors/source-level-10
 errors/source-level-13
 errors/source-level-20
 errors/source-level-20-attr
+errors/source-level-8
+errors/source-level-8-attr
 errors/static-context-ctor
 errors/switch-expr-attr
 errors/switch-expr-flow

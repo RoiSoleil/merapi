@@ -255,6 +255,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         selector: &Expr,
         has_pattern_labels: bool,
         sel_node: Option<&SyntaxNode>,
+        sel_at: Option<Span>,
     ) -> SelKind {
         if selector.is_error() {
             return SelKind::Error;
@@ -274,13 +275,22 @@ impl<'a, 'c> Attr<'a, 'c> {
             )
         );
         if selector.ty.is_primitive() && !int_switch {
-            if let Some(n) = sel_node {
-                self.check_preview_primitive(n);
+            if let (Some(n), Some(at)) = (sel_node, sel_at) {
+                self.check_preview_primitive_at(n, at);
             }
             return SelKind::Pattern;
         }
         let enum_class = self.enum_class_of(&selector.ty);
         let string = syms.is_string(&selector.ty);
+        if !int_switch && !string && enum_class.is_none() {
+            let feature = crate::features::Feature::PatternSwitch;
+            let level = self.cx.sources.options.source;
+            if !feature.allowed_in(level)
+                && let Some(at) = sel_at
+            {
+                self.diags.push(feature.diagnostic(level, at));
+            }
+        }
         if has_pattern_labels {
             return SelKind::Pattern;
         }
@@ -320,10 +330,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 })
             })
         });
+        let sel_at = node
+            .children()
+            .find(|c| c.kind() == PAREN_EXPR)
+            .map(|c| self.span_at(start(&c), &c))
+            .or_else(|| selector_node.as_ref().map(|e| self.span_of(e.syntax())));
         let kind = self.classify(
             &selector,
             has_pattern_labels,
             selector_node.as_ref().map(|e| e.syntax()),
+            sel_at,
         );
         let syms = self.syms();
         let seltype = selector.ty.clone();

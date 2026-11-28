@@ -8,6 +8,11 @@ use crate::messages;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Feature {
+    PrivateInterfaceMethods,
+    DiamondWithAnonymousClassCreation,
+    VarSyntaxImplicitLambdas,
+    Records,
+    SealedClasses,
     SwitchMultipleCaseLabels,
     SwitchRules,
     SwitchExpressions,
@@ -25,6 +30,10 @@ pub enum Feature {
 impl Feature {
     pub fn min_source(self) -> u32 {
         match self {
+            Feature::PrivateInterfaceMethods | Feature::DiamondWithAnonymousClassCreation => 9,
+            Feature::VarSyntaxImplicitLambdas => 11,
+            Feature::Records => 16,
+            Feature::SealedClasses => 17,
             Feature::SwitchMultipleCaseLabels
             | Feature::SwitchRules
             | Feature::SwitchExpressions => 14,
@@ -38,6 +47,11 @@ impl Feature {
 
     pub fn name(self) -> &'static str {
         match self {
+            Feature::PrivateInterfaceMethods => "private interface methods",
+            Feature::DiamondWithAnonymousClassCreation => "'<>' with anonymous inner classes",
+            Feature::VarSyntaxImplicitLambdas => "var syntax in implicit lambdas",
+            Feature::Records => "records",
+            Feature::SealedClasses => "sealed classes",
             Feature::SwitchMultipleCaseLabels => "multiple case labels",
             Feature::SwitchRules => "switch rules",
             Feature::SwitchExpressions => "switch expressions",
@@ -56,12 +70,24 @@ impl Feature {
     pub fn plural(self) -> bool {
         !matches!(
             self,
-            Feature::PatternMatchingInstanceof | Feature::CaseNull | Feature::FlexibleConstructors
+            Feature::PatternMatchingInstanceof
+                | Feature::CaseNull
+                | Feature::FlexibleConstructors
+                | Feature::DiamondWithAnonymousClassCreation
         )
     }
 
     pub fn allowed_in(self, source: u32) -> bool {
         source >= self.min_source()
+    }
+
+    pub fn fragment(self, source: u32) -> String {
+        let verb = if self.plural() { "are" } else { "is" };
+        format!(
+            "{0} {verb} not supported in -source {source}\n    (use -source {1} or higher to enable {0})",
+            self.name(),
+            self.min_source()
+        )
     }
 
     pub fn diagnostic(self, source: u32, at: Span) -> Diagnostic {
@@ -89,6 +115,17 @@ impl Scan {
         if !f.allowed_in(self.source) {
             let at = Span::new(self.file, TextRange::empty(pos));
             self.out.push(f.diagnostic(self.source, at));
+        }
+    }
+
+    fn warn_record(&mut self, pos: TextSize) {
+        if !Feature::Records.allowed_in(self.source) {
+            let at = Span::new(self.file, TextRange::empty(pos));
+            self.out.push(
+                Diagnostic::warning(messages::RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW)
+                    .arg("record")
+                    .at(at),
+            );
         }
     }
 
@@ -147,6 +184,65 @@ impl Scan {
                 }
             }
             CASE_PATTERN => self.report(Feature::PatternSwitch, first_token_pos(n)),
+            RECORD_DECL => {
+                if let Some(t) = child_token(n, RECORD_KW) {
+                    let pos = t.text_range().start();
+                    self.report(Feature::Records, pos);
+                    self.warn_record(pos);
+                }
+            }
+            MODIFIERS => {
+                if let Some(t) = n
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| matches!(t.kind(), SEALED_KW | NON_SEALED_KW))
+                {
+                    self.report(Feature::SealedClasses, t.text_range().start());
+                }
+                if n.children_with_tokens().any(|e| e.kind() == PRIVATE_KW)
+                    && let Some(method) = n.parent().filter(|p| p.kind() == METHOD_DECL)
+                    && method
+                        .parent()
+                        .and_then(|b| b.parent())
+                        .is_some_and(|d| d.kind() == INTERFACE_DECL)
+                    && let Some(paren) = method
+                        .children()
+                        .find(|c| c.kind() == PARAMETER_LIST)
+                        .and_then(|l| child_token(&l, L_PAREN))
+                {
+                    self.report(Feature::PrivateInterfaceMethods, paren.text_range().start());
+                }
+            }
+            PERMITS_CLAUSE if !Feature::SealedClasses.allowed_in(self.source) => {
+                let end = prev_significant(n)
+                    .map(|t| t.text_range().end())
+                    .unwrap_or_else(|| n.text_range().start());
+                let at = Span::new(self.file, TextRange::empty(end));
+                self.out.push(
+                    Diagnostic::error(merapi_syntax::messages::EXPECTED)
+                        .arg("'{'")
+                        .arg("`permits`")
+                        .arg("permits")
+                        .arg("{")
+                        .at(at),
+                );
+            }
+            PARAMETER
+                if n.parent()
+                    .and_then(|l| l.parent())
+                    .is_some_and(|l| l.kind() == LAMBDA_EXPR) =>
+            {
+                let is_var = n
+                    .children()
+                    .find(|c| c.kind() == CLASS_TYPE)
+                    .is_some_and(|t| t.text() == "var");
+                if is_var
+                    && self.source >= 10
+                    && let Some(name) = child_token(n, IDENT)
+                {
+                    self.report(Feature::VarSyntaxImplicitLambdas, name.text_range().start());
+                }
+            }
             _ => {}
         }
         let rule = n.kind() == SWITCH_RULE;
@@ -164,10 +260,24 @@ impl Scan {
                 rowan::NodeOrToken::Token(t) => {
                     if t.kind() == COMMA
                         && n.kind() == SWITCH_LABEL
-                        && t.prev_sibling_or_token()
-                            .is_some_and(|p| p.kind() == CASE_CONSTANT || p.kind() == CASE_PATTERN)
+                        && std::iter::successors(t.prev_sibling_or_token(), |p| {
+                            p.prev_sibling_or_token()
+                        })
+                        .find(|p| !p.kind().is_trivia())
+                        .is_some_and(|p| p.kind() == CASE_CONSTANT || p.kind() == CASE_PATTERN)
                     {
-                        self.report(Feature::SwitchMultipleCaseLabels, t.text_range().start());
+                        let in_expr = n
+                            .ancestors()
+                            .find(|a| matches!(a.kind(), SWITCH_EXPR | SWITCH_STMT))
+                            .is_some_and(|a| a.kind() == SWITCH_EXPR);
+                        let pos = if in_expr {
+                            t.text_range().start()
+                        } else {
+                            std::iter::successors(t.next_token(), |x| x.next_token())
+                                .find(|x| !x.kind().is_trivia())
+                                .map_or(t.text_range().end(), |x| x.text_range().start())
+                        };
+                        self.report(Feature::SwitchMultipleCaseLabels, pos);
                     }
                     self.token(&t);
                 }
@@ -180,6 +290,13 @@ fn child_token(n: &SyntaxNode, kind: merapi_syntax::SyntaxKind) -> Option<Syntax
     n.children_with_tokens()
         .filter_map(|e| e.into_token())
         .find(|t| t.kind() == kind)
+}
+
+fn prev_significant(n: &SyntaxNode) -> Option<SyntaxToken> {
+    std::iter::successors(n.first_token().and_then(|t| t.prev_token()), |t| {
+        t.prev_token()
+    })
+    .find(|t| !t.kind().is_trivia())
 }
 
 fn first_token_pos(n: &SyntaxNode) -> TextSize {

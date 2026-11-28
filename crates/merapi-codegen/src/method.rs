@@ -301,7 +301,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             opts,
             pool,
             uses_indy: false,
-            code: CodeBuilder::new(),
+            code: {
+                let mut code = CodeBuilder::new();
+                code.compress_catch_table = true;
+                code
+            },
             tables: Vec::new(),
             next_reg: 0,
             lvar: Vec::new(),

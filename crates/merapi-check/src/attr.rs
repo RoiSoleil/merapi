@@ -99,6 +99,7 @@ pub struct Attr<'a, 'c> {
     pub constant_only: bool,
     pub select_super: bool,
     pub in_prologue: bool,
+    pub prologue_returned: bool,
     pub expected: Option<Type>,
     pub poly_mode: bool,
     pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall<'c>>>,
@@ -194,6 +195,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             constant_only: false,
             select_super: false,
             in_prologue: false,
+            prologue_returned: false,
             expected: None,
             poly_mode: false,
             last_partial: None,
@@ -745,7 +747,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let ret = self.ret.clone();
         let at = self.span_at(start(node), node);
-        if self.in_prologue {
+        if self.in_prologue && !self.prologue_returned {
+            self.prologue_returned = true;
             self.error(messages::RETURN_BEFORE_SUPERCLASS_INITIALIZED, at, &[]);
         }
         match (r.expr(), ret) {

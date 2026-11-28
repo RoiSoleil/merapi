@@ -1721,3 +1721,17 @@ pub const FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL: MessageKey = MessageKey {
     javac: "{0} are not supported in -source {1}\n  (use -source {2} or higher to enable {0})",
     ecj: "{0} are only available with source level {2} and above",
 };
+
+pub const RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW: MessageKey = MessageKey {
+    code: "N2013",
+    merapi: "`{0}` may become a restricted type name in a future release",
+    javac: "'{0}' may become a restricted type name in a future release and may be unusable for type declarations or as the element type of an array",
+    ecj: "'{0}' is not a valid type name",
+};
+
+pub const CANT_APPLY_DIAMOND_SOURCE: MessageKey = MessageKey {
+    code: "M2342",
+    merapi: "cannot infer the type arguments of `{0}`: {1}",
+    javac: "cannot infer type arguments for {0}\n  reason: {1}",
+    ecj: "'<>' cannot be used with anonymous classes",
+};
