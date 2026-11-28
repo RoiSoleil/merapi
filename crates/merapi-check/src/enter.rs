@@ -1674,8 +1674,19 @@ pub fn deprecation_flags(mods: Option<&ast::Modifiers>) -> u32 {
             continue;
         }
         out |= Flags::DEPRECATED.0;
-        let text = a.syntax().text().to_string();
-        if text.contains("forRemoval") && text.contains("true") {
+        let for_removal = a.args().is_some_and(|args| {
+            args.syntax()
+                .children()
+                .filter_map(ast::AnnotationPair::cast)
+                .any(|pair| {
+                    pair.name().is_some_and(|n| n.text() == "forRemoval")
+                        && pair
+                            .syntax()
+                            .last_child()
+                            .is_some_and(|value| value.text().to_string().trim() == "true")
+                })
+        });
+        if for_removal {
             out |= Flags::DEPRECATED_REMOVAL.0;
         }
     }

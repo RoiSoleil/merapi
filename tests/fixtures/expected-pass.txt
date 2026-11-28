@@ -69,6 +69,7 @@ errors/ctor-prologue
 errors/cyclic
 errors/da-finals
 errors/da-locals
+errors/deprecation-for-removal
 errors/deref-array
 errors/duplicate-class
 errors/exceptions
