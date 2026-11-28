@@ -728,15 +728,36 @@ impl<'a, 'c> Attr<'a, 'c> {
             let name_pos = name_tok.text_range().start();
             let at = node_span(self.cx.file, name_pos, d.syntax());
             let init_node = d.initializer();
-            let (ty, init) = match &base {
-                Some(base) => {
-                    let mut ty = base.clone();
-                    for _ in 0..d.dims() {
-                        ty = Type::array(ty);
-                    }
-                    let init = init_node.as_ref().map(|e| self.initializer(e, &ty));
-                    (ty, init)
+            if let Some(base) = &base {
+                let mut ty = base.clone();
+                for _ in 0..d.dims() {
+                    ty = Type::array(ty);
                 }
+                let local = self.declare_local(
+                    name,
+                    ty.clone(),
+                    name_pos,
+                    Some(at),
+                    LocalInfo {
+                        is_final,
+                        constant: None,
+                        has_init: init_node.is_some(),
+                        kind: VarKind::Local,
+                    },
+                );
+                let init = init_node.as_ref().map(|e| self.initializer(e, &ty));
+                if is_final && (ty.is_primitive() || self.syms().is_string(&ty)) {
+                    self.info[local.index()].constant =
+                        init.as_ref().and_then(|e| e.constant.clone());
+                }
+                out.push(Stmt {
+                    kind: StmtKind::Local { local, init },
+                    pos: name_pos,
+                });
+                continue;
+            }
+            let (ty, init) = match &base {
+                Some(_) => (Type::Error, None),
                 None => match &init_node {
                     Some(e) => {
                         if let ast::Expr::ArrayInitializer(_) = e {

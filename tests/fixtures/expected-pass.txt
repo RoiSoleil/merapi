@@ -19,6 +19,7 @@ basic/hello
 basic/inheritance
 basic/interfaces
 basic/logic
+basic/m2-regressions
 basic/multi-class-file
 basic/no-debug
 basic/null-pointer
@@ -65,6 +66,7 @@ errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
 errors/header-errors
+errors/implicit-super
 errors/incompatible-types
 errors/initializer-complete
 errors/interface-rules

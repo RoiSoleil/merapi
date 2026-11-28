@@ -321,6 +321,10 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn assert_stmt(&mut self, a: &ast::AssertStmt, node: &SyntaxNode) -> StmtKind {
+        if self.cx.info.is_interface() {
+            self.unsupported(node, "assert statements in interfaces");
+            return StmtKind::Empty;
+        }
         let cond = self.condition(a.condition(), node);
         let detail = a.detail().map(|d| self.value(&d));
         self.cx.uses_assert.set(true);

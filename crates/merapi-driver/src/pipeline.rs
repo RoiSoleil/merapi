@@ -171,11 +171,6 @@ pub fn compile(
         nowarn: options.flags.iter().any(|f| f == "-nowarn"),
         reported: std::collections::HashSet::new(),
     };
-    let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
-    if let Some(jobs) = options.jobs {
-        pool = pool.num_threads(jobs);
-    }
-    let _ = pool.build_global();
     let java_home = find_java_home();
     if let (Some(value), Some(home)) = (options.release.as_deref(), java_home.as_deref())
         && !release_supported(value, home)
@@ -186,6 +181,11 @@ pub fn compile(
         let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
         return ExitCode::CommandLine;
     }
+    let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
+    if let Some(jobs) = options.jobs {
+        pool = pool.num_threads(jobs);
+    }
+    let _ = pool.build_global();
     let parsed = {
         let parsed: Vec<_> = files
             .par_iter()

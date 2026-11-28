@@ -1094,6 +1094,36 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     }
                 }
             }
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let c = self.gen_cond(cond);
+                if c.is_true() {
+                    self.resolve(c.true_jumps);
+                    return self.gen_cond(then);
+                }
+                if c.is_false() {
+                    self.resolve(c.false_jumps);
+                    return self.gen_cond(otherwise);
+                }
+                let second_jumps = self.jump_false(&c);
+                self.resolve(c.true_jumps);
+                let first = self.gen_cond(then);
+                let mut false_jumps = self.jump_false(&first);
+                self.resolve(first.true_jumps);
+                let mut true_jumps: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
+                self.resolve(second_jumps);
+                let mut second = self.gen_cond(otherwise);
+                true_jumps.append(&mut second.true_jumps);
+                false_jumps.append(&mut second.false_jumps);
+                Cond {
+                    op: second.op,
+                    true_jumps,
+                    false_jumps,
+                }
+            }
             ExprKind::RefCompare { equal, lhs, rhs } => {
                 if matches!(rhs.kind, ExprKind::Null) {
                     self.gen_expr(lhs);
@@ -1785,6 +1815,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.gen_expr(array);
                 self.gen_expr(index);
                 Lv::Array(target.ty.clone())
+            }
+            ExprKind::Seq { first, then } => {
+                self.gen_expr(first);
+                self.pop_value(&first.ty);
+                self.lv_prepare(then)
             }
             _ => Lv::Local(0, Type::Error),
         }

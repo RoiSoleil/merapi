@@ -1021,6 +1021,13 @@ impl Sources {
                         if class.is_interface {
                             continue;
                         }
+                        if let Some(tp) = c.type_parameters() {
+                            diagnostics.push(not_implemented(
+                                file.file,
+                                tp.syntax(),
+                                "generic constructor declarations",
+                            ));
+                        }
                         has_ctor = true;
                         if let Some(d) = check_flags(
                             ModTarget::Ctor,

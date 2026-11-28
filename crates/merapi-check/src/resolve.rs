@@ -296,9 +296,16 @@ impl Attr<'_, '_> {
             return Resolved::Value(self.local_expr(id, pos));
         }
         let model = self.model();
+        let mut inaccessible = None;
         if let Ok(FieldLookup::Found(f)) = model.find_field(self.cx.class, &name) {
-            let e = self.field_expr(self.cx.class, f, None, pos, at, false);
-            return Resolved::Value(e);
+            let visible = model
+                .field(f)
+                .is_some_and(|i| self.accessible(f.class, i.flags, self.cx.class));
+            if visible || !(allow_type || allow_pkg) {
+                let e = self.field_expr(self.cx.class, f, None, pos, at, false);
+                return Resolved::Value(e);
+            }
+            inaccessible = Some(f);
         }
         let scope = self.cx.sources.scope(model, self.cx.scope.file_index);
         let statics: Vec<ClassId> = scope
@@ -326,6 +333,10 @@ impl Attr<'_, '_> {
         }
         if allow_pkg {
             return Resolved::Package(name);
+        }
+        if let Some(f) = inaccessible {
+            let e = self.field_expr(self.cx.class, f, None, pos, at, false);
+            return Resolved::Value(e);
         }
         let location = self.location();
         self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
@@ -473,10 +484,15 @@ impl Attr<'_, '_> {
                 continue;
             }
             let params: Vec<Type> = info.params.iter().map(|p| p.erasure(model)).collect();
-            if out
+            if let Some(i) = out
                 .iter()
-                .any(|c| c.params == params && c.name == info.name)
+                .position(|c| c.params == params && c.name == info.name)
             {
+                if out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT) {
+                    let other = thrown_types(info, model);
+                    let merged = self.intersect_thrown(&out[i].thrown, &other);
+                    out[i].thrown = merged.into_boxed_slice();
+                }
                 continue;
             }
             if !self.accessible(id.class, info.flags, site) {
@@ -495,6 +511,21 @@ impl Attr<'_, '_> {
             });
         }
         (out, hidden)
+    }
+
+    fn intersect_thrown(&self, a: &[Type], b: &[Type]) -> Vec<Type> {
+        let types = self.types();
+        let subset = |t: &Type, ts: &[Type]| ts.iter().any(|s| types.is_subtype(t, s));
+        let mut out: Vec<Type> = Vec::new();
+        for (x, y) in [(a, b), (b, a)] {
+            for t in x {
+                if subset(t, y) && !subset(t, &out) {
+                    out.retain(|o| !types.is_subtype(o, t));
+                    out.insert(0, t.clone());
+                }
+            }
+        }
+        out
     }
 
     pub fn ctor_candidates(&self, class: ClassId) -> (Vec<Cand>, Option<Flags>) {

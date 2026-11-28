@@ -964,6 +964,20 @@ impl Attr<'_, '_> {
                 }
             }
             ExprKind::ArrayElement { .. } => {}
+            ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }) => {
+                if let ExprKind::StaticField { field, .. } = &then.kind
+                    && let Some((id, flags)) = self.field_flags(field)
+                    && flags.contains(Flags::FINAL)
+                {
+                    let owner = self.types().simple_name(id.class);
+                    self.error(
+                        messages::CANT_ASSIGN_FINAL_FIELD,
+                        at,
+                        &["static final".to_string(), field.name.to_string(), owner],
+                    );
+                    return None;
+                }
+            }
             _ => {
                 self.error(messages::NOT_A_VARIABLE, at, &[]);
                 return None;

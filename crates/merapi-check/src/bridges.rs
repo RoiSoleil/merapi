@@ -1,5 +1,9 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use merapi_model::{ClassId, Flags, Model, Type};
 use merapi_span::{Symbol, TextSize};
+use rustc_hash::FxHashMap;
 
 use crate::ir::*;
 use crate::types::Types;
@@ -20,12 +24,23 @@ struct Bridges<'a> {
     model: &'a Model,
     types: &'a Types<'a>,
     sources: &'a crate::enter::Sources,
+    declared: RefCell<FxHashMap<ClassId, Rc<Vec<M>>>>,
+    members: RefCell<FxHashMap<ClassId, Rc<Vec<M>>>>,
 }
 
 const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
 
 impl Bridges<'_> {
-    fn declared(&self, c: ClassId) -> Vec<M> {
+    fn declared(&self, c: ClassId) -> Rc<Vec<M>> {
+        if let Some(v) = self.declared.borrow().get(&c) {
+            return Rc::clone(v);
+        }
+        let v = Rc::new(self.declared_uncached(c));
+        self.declared.borrow_mut().insert(c, Rc::clone(&v));
+        v
+    }
+
+    fn declared_uncached(&self, c: ClassId) -> Vec<M> {
         let Ok(info) = self.model.complete(c) else {
             return Vec::new();
         };
@@ -44,12 +59,18 @@ impl Bridges<'_> {
             .collect()
     }
 
-    fn members(&self, c: ClassId, depth: usize) -> Vec<M> {
-        let mut out = self.declared(c);
-        if depth < 32 && self.sources.class_index(c).is_some() {
-            out.extend(self.compute(c, depth + 1).into_iter().map(|(b, _)| b));
+    fn members(&self, c: ClassId, depth: usize) -> Rc<Vec<M>> {
+        if let Some(v) = self.members.borrow().get(&c) {
+            return Rc::clone(v);
         }
-        out
+        if depth >= 32 || self.sources.class_index(c).is_none() {
+            return self.declared(c);
+        }
+        let mut out = (*self.declared(c)).clone();
+        out.extend(self.compute(c, depth + 1).into_iter().map(|(b, _)| b));
+        let v = Rc::new(out);
+        self.members.borrow_mut().insert(c, Rc::clone(&v));
+        v
     }
 
     fn superclass(&self, c: ClassId) -> Option<ClassId> {
@@ -133,10 +154,10 @@ impl Bridges<'_> {
     fn implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)], depth: usize) -> Option<M> {
         let mut c = Some(origin);
         while let Some(id) = c {
-            let members = if id == origin {
-                let mut v = self.declared(id);
+            let members: Rc<Vec<M>> = if id == origin {
+                let mut v = (*self.declared(id)).clone();
                 v.extend(own.iter().map(|(b, _)| b.clone()));
-                v
+                Rc::new(v)
             } else {
                 self.members(id, depth)
             };
@@ -169,14 +190,13 @@ impl Bridges<'_> {
     ) -> Option<M> {
         let mut c = Some(origin);
         while let Some(id) = c {
-            let mut members = if id == origin {
-                self.declared(id)
+            let members: Rc<Vec<M>> = if id == origin {
+                let mut v = (*self.declared(id)).clone();
+                v.extend(own.iter().map(|(b, _)| b.clone()));
+                Rc::new(v)
             } else {
                 self.members(id, depth)
             };
-            if id == origin {
-                members.extend(own.iter().map(|(b, _)| b.clone()));
-            }
             for cand in members.iter().filter(|m| m.name == meth.name) {
                 if cand.owner == meth.owner && cand.descriptor == meth.descriptor {
                     return Some(cand.clone());
@@ -225,9 +245,8 @@ impl Bridges<'_> {
             .is_ok_and(|i| i.flags.contains(Flags::PUBLIC));
         let origin_interface = self.is_interface(origin);
         for site in self.sites(origin) {
-            let mut members = self.members(site, depth);
-            members.reverse();
-            for meth in members {
+            let members = self.members(site, depth);
+            for meth in members.iter().rev().cloned() {
                 if meth.name.as_str() == "<init>"
                     || meth.name.as_str() == "<clinit>"
                     || meth
@@ -316,6 +335,8 @@ pub fn bridges(
         model,
         types,
         sources,
+        declared: RefCell::new(FxHashMap::default()),
+        members: RefCell::new(FxHashMap::default()),
     };
     let own = b.compute(class, 0);
     let superclass = b.superclass(class);

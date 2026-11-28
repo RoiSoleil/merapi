@@ -587,7 +587,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 default_bound = true;
             }
             for s in &c.stmts {
-                self.gen_stmt(s);
+                match &s.kind {
+                    StmtKind::Local { local, .. } if !self.alive => {
+                        self.declare(*local, false);
+                    }
+                    _ => self.gen_stmt(s),
+                }
             }
             if c.rule
                 && self.alive

@@ -119,7 +119,9 @@ pub fn default_constructor(
     let mut stmts = Vec::new();
     if let Some(sup) = cx.info.superclass_id() {
         let at = node_span(cx.file, pos, decl);
+        attr.select_super = true;
         let call = attr.resolve_ctor_call(sup, Vec::new(), pos, at);
+        attr.select_super = false;
         stmts.push(Stmt {
             kind: StmtKind::Expr(call),
             pos,
@@ -225,9 +227,11 @@ pub fn method(
             }
             None => {
                 if let Some(sup) = cx.info.superclass_id() {
-                    let at = node_span(cx.file, pos, member.syntax());
-                    let call = attr.resolve_ctor_call(sup, Vec::new(), pos, at);
                     let body_pos = start(b.syntax());
+                    let at = node_span(cx.file, body_pos, member.syntax());
+                    attr.select_super = true;
+                    let call = attr.resolve_ctor_call(sup, Vec::new(), body_pos, at);
+                    attr.select_super = false;
                     prologue.push(Stmt {
                         kind: StmtKind::Expr(call),
                         pos: body_pos,
