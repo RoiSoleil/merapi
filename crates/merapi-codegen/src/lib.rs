@@ -107,6 +107,9 @@ pub fn generate(
                     g.gen_stmt(s);
                 }
                 g.gen_return_if_alive(body.end);
+                if let Some(what) = g.internal_error {
+                    return Err(WriteError::Internal(what));
+                }
                 let (code, indy) = g.finish();
                 uses_indy |= indy;
                 Some(code)
@@ -178,6 +181,9 @@ pub fn generate(
             })
             .unwrap_or(unit.decl_pos);
         g.gen_return_if_alive(end);
+        if let Some(what) = g.internal_error {
+            return Err(WriteError::Internal(what));
+        }
         let (code, indy) = g.finish();
         uses_indy |= indy;
         let mb = cb.add_method(0x0008, "<clinit>", "()V");
@@ -258,51 +264,119 @@ pub fn generate(
 }
 
 fn descriptor_classes(d: &[u8], out: &mut Vec<Vec<u8>>) {
-    let mut i = 0;
-    while i < d.len() {
-        if d[i] == b'L' {
-            let start = i + 1;
-            let mut j = start;
-            let mut depth = 0;
-            while j < d.len() {
-                match d[j] {
-                    b'<' => depth += 1,
-                    b'>' => depth -= 1,
-                    b';' if depth == 0 => break,
-                    _ => {}
+    let mut p = SigScan { d, i: 0, out };
+    if p.peek() == Some(b'<') {
+        p.formals();
+    }
+    while p.i < d.len() {
+        match p.peek() {
+            Some(b'(' | b')' | b'^') => p.i += 1,
+            Some(_) => {
+                let before = p.i;
+                p.ty();
+                if p.i == before {
+                    p.i += 1;
                 }
-                j += 1;
             }
-            let full = &d[start..j.min(d.len())];
-            let mut name = Vec::new();
-            let mut k = 0;
-            let mut level = 0;
-            while k < full.len() {
-                match full[k] {
-                    b'<' => {
-                        if level == 0 {
-                            out.push(name.clone());
+            None => break,
+        }
+    }
+}
+
+struct SigScan<'a, 'o> {
+    d: &'a [u8],
+    i: usize,
+    out: &'o mut Vec<Vec<u8>>,
+}
+
+impl SigScan<'_, '_> {
+    fn peek(&self) -> Option<u8> {
+        self.d.get(self.i).copied()
+    }
+
+    fn formals(&mut self) {
+        self.i += 1;
+        while let Some(c) = self.peek() {
+            if c == b'>' {
+                self.i += 1;
+                return;
+            }
+            while let Some(c) = self.peek() {
+                self.i += 1;
+                if c == b':' {
+                    break;
+                }
+            }
+            loop {
+                if self.peek() == Some(b':') {
+                    self.i += 1;
+                    continue;
+                }
+                if matches!(self.peek(), Some(b'L' | b'T' | b'[')) {
+                    self.ty();
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    fn ty(&mut self) {
+        match self.peek() {
+            Some(b'[') => {
+                self.i += 1;
+                self.ty();
+            }
+            Some(b'T') => {
+                while let Some(c) = self.peek() {
+                    self.i += 1;
+                    if c == b';' {
+                        break;
+                    }
+                }
+            }
+            Some(b'L') => {
+                self.i += 1;
+                let mut name = Vec::new();
+                while let Some(c) = self.peek() {
+                    match c {
+                        b';' => {
+                            self.i += 1;
+                            break;
                         }
-                        level += 1;
+                        b'<' => {
+                            self.out.push(name.clone());
+                            self.i += 1;
+                            while let Some(c) = self.peek() {
+                                if c == b'>' {
+                                    self.i += 1;
+                                    break;
+                                }
+                                if matches!(c, b'*' | b'+' | b'-') {
+                                    self.i += 1;
+                                    continue;
+                                }
+                                let before = self.i;
+                                self.ty();
+                                if self.i == before {
+                                    self.i += 1;
+                                }
+                            }
+                        }
+                        b'.' => {
+                            name.push(b'$');
+                            self.i += 1;
+                        }
+                        c => {
+                            name.push(c);
+                            self.i += 1;
+                        }
                     }
-                    b'>' => level -= 1,
-                    b'.' if level == 0 => {
-                        name.push(b'$');
-                    }
-                    c if level == 0 => name.push(c),
-                    _ => {}
                 }
-                k += 1;
+                self.out.push(name);
             }
-            out.push(name);
-            let inner_args = &d[start..j.min(d.len())];
-            if inner_args.contains(&b'<') {
-                let open = inner_args.iter().position(|&c| c == b'<').unwrap_or(0);
-                descriptor_classes(&inner_args[open..], out);
-            }
-            i = j + 1;
-        } else {
-            i += 1;
+            Some(_) => self.i += 1,
+            None => {}
         }
     }
 }
@@ -413,6 +487,18 @@ fn inner_classes(
     }
     let mut out = Vec::new();
     for c in entered {
+        if model.class_name(c).as_str() == LOOKUP {
+            let inner_class = cb.pool.class(LOOKUP);
+            let outer_class = cb.pool.class("java/lang/invoke/MethodHandles");
+            let inner_name = cb.pool.utf8("Lookup");
+            out.push(InnerClass {
+                inner_class,
+                outer_class,
+                inner_name,
+                access_flags: 0x0019,
+            });
+            continue;
+        }
         let Ok(info) = model.complete(c) else {
             continue;
         };
@@ -443,8 +529,17 @@ fn inner_classes(
     out
 }
 
+const LOOKUP: &str = "java/lang/invoke/MethodHandles$Lookup";
+
 fn enter_inner(model: &Model, c: merapi_model::ClassId, entered: &mut Vec<merapi_model::ClassId>) {
     if entered.contains(&c) {
+        return;
+    }
+    if !model.class_name(c).as_str().contains('$') {
+        return;
+    }
+    if model.class_name(c).as_str() == LOOKUP {
+        entered.push(c);
         return;
     }
     let Ok(info) = model.complete(c) else {
@@ -475,6 +570,7 @@ fn gen_initializers<'u>(g: &mut MethodGen<'_, 'u>, unit: &'u ClassUnit, statics:
                 value,
                 pos,
                 locals,
+                ..
             } => {
                 g.enter_table(locals);
                 g.gen_field_init(field, value, *is_static, *pos);

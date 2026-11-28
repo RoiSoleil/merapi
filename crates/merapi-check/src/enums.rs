@@ -212,6 +212,7 @@ pub fn values_init(cx: &ClassCx<'_>, pos: TextSize) -> (Initializer, FieldUnit) 
             value: call,
             pos,
             locals: Vec::new(),
+            frame: 0,
         },
         FieldUnit {
             name: field.name,
@@ -355,7 +356,7 @@ impl Attr<'_, '_> {
                     super_ctor: Some(method),
                     super_has_outer: false,
                 };
-                let _ = self.cx.sources.classes()[index].anon.set(info);
+                self.cx.sources.classes()[index].set_anon(info);
                 let anon_id = self.cx.sources.classes()[index].id;
                 let Ok(anon_info) = self.model().complete(anon_id) else {
                     return Expr::error(pos);

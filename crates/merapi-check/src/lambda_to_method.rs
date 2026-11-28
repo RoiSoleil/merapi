@@ -501,8 +501,16 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
     order.sort_by_key(|(p, _, _)| *p);
     for (_, is_init, i) in order {
         if is_init {
+            let is_static = unit.initializers[i].is_static();
+
+            let init_proxies: Vec<(LocalId, Expr)> = unit
+                .nest
+                .lambda_proxies
+                .iter()
+                .filter(|(k, _, _)| *k == usize::MAX - i)
+                .map(|(_, l, e)| (*l, e.clone()))
+                .collect();
             let init = &mut unit.initializers[i];
-            let is_static = init.is_static();
             let owner = OwnerInfo {
                 component: if is_static { "static" } else { "new" },
                 name: Symbol::intern(if is_static { "<clinit>" } else { "<init>" }),
@@ -520,7 +528,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         table: locals,
                         owner,
                         pending_var: Some(field.name),
-                        proxies: Vec::new(),
+                        proxies: init_proxies.clone(),
                     };
                     low.expr(value, &mut cx);
                 }
@@ -529,7 +537,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         table: locals,
                         owner,
                         pending_var: None,
-                        proxies: Vec::new(),
+                        proxies: init_proxies,
                     };
                     for s in body.stmts.iter_mut() {
                         low.stmt(s, &mut cx);

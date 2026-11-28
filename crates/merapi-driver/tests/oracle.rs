@@ -33,7 +33,12 @@ fn fixtures_match_javac() {
     let mut passed = 0;
     let fixtures = Fixture::discover(&root);
     assert!(!fixtures.is_empty());
+    let mut skipped = 0;
     for (index, fixture) in fixtures.iter().enumerate() {
+        if fixture.min_jdk.is_some_and(|min| jdk.feature < min) {
+            skipped += 1;
+            continue;
+        }
         let dir = work.path().join(index.to_string());
         let comparison = oracle::compare(&jdk, &javac, &merapi, fixture, &dir).unwrap();
         let expected = expected_pass.contains(&fixture.name);
@@ -51,9 +56,9 @@ fn fixtures_match_javac() {
         }
     }
     eprintln!(
-        "oracle {}: {passed}/{} fixtures match",
+        "oracle {}: {passed}/{} fixtures match ({skipped} need a newer JDK)",
         jdk.version,
-        fixtures.len()
+        fixtures.len() - skipped
     );
     assert!(
         regressions.is_empty(),

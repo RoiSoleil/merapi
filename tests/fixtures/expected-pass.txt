@@ -45,11 +45,16 @@ basic/logic
 basic/m2-regressions
 basic/methodref-forms
 basic/multi-class-file
+basic/nested-access
+basic/nested-access-release8
+basic/nested-field-lambdas
+basic/nested-field-lambdas-release8
 basic/nested-generic
 basic/nested-lambdas
 basic/nested-local-anon
 basic/nested-member
 basic/nested-release8
+basic/nested-review
 basic/no-debug
 basic/null-pointer
 basic/objects
@@ -125,7 +130,9 @@ errors/missing-symbol
 errors/modifiers
 errors/multi-class-order
 errors/nested-attr
+errors/nested-capture-lambda
 errors/nested-flow
+errors/nested-static-anon
 errors/non-static
 errors/not-applicable
 errors/not-loop-label

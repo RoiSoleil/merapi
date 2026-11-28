@@ -154,7 +154,7 @@ pub struct SourceClass {
     pub enclosing_member: Option<usize>,
     pub static_ctx: bool,
     pub has_outer_this: bool,
-    pub anon: OnceLock<AnonInfo>,
+    anon: parking_lot::RwLock<Option<AnonInfo>>,
     permitted: OnceLock<Vec<ClassId>>,
     supers: OnceLock<Supers>,
     header: OnceLock<Header>,
@@ -500,7 +500,7 @@ impl Discover<'_> {
             enclosing_member,
             static_ctx: !has_outer_this,
             has_outer_this,
-            anon: OnceLock::new(),
+            anon: parking_lot::RwLock::new(None),
             permitted: OnceLock::new(),
             supers: OnceLock::new(),
             header: OnceLock::new(),
@@ -1302,7 +1302,8 @@ impl Sources {
     fn compute_supers(&self, model: &Model, index: usize) -> Supers {
         let class = &self.classes()[index];
         if class.kind == NestKind::Anonymous {
-            let anon = class.anon.get();
+            let anon_owned = class.anon_info();
+            let anon = anon_owned.as_ref();
             return Supers {
                 superclass: anon
                     .and_then(|a| a.superclass.clone())
@@ -1786,7 +1787,8 @@ impl Sources {
             method_sources.push(MethodSource::EnumValueOf);
         }
         if class.kind == NestKind::Anonymous {
-            let anon = class.anon.get();
+            let anon_owned = class.anon_info();
+            let anon = anon_owned.as_ref();
             let mut params: Vec<Type> = Vec::new();
             if let Some(o) = anon.and_then(|a| a.super_outer.clone()) {
                 params.push(o);
@@ -2957,9 +2959,19 @@ impl Sources {
                     .collect()
             }
             None => {
+                let Ok(info) = model.complete(owner) else {
+                    return None;
+                };
                 if immediate {
-                    let candidate = format!("{}${name}", model.class_name(owner));
-                    if let Some(c) = model.find(&candidate)
+                    let owner_name = model.class_name(owner);
+                    let found = info.member_classes.iter().copied().find(|&c| {
+                        let n = model.class_name(c);
+                        n.as_str()
+                            .strip_prefix(owner_name.as_str())
+                            .and_then(|rest| rest.strip_prefix('$'))
+                            == Some(name.as_str())
+                    });
+                    if let Some(c) = found
                         && model.complete(c).is_ok_and(
                             |i| matches!(i.nesting, Nesting::Member { outer } if outer == owner),
                         )
@@ -2967,10 +2979,7 @@ impl Sources {
                         return Some(c);
                     }
                 }
-                match model.complete(owner) {
-                    Ok(info) => info.supertype_ids().collect(),
-                    Err(_) => Vec::new(),
-                }
+                info.supertype_ids().collect()
             }
         };
         supers
@@ -3004,6 +3013,14 @@ impl Sources {
 }
 
 impl SourceClass {
+    pub fn anon_info(&self) -> Option<AnonInfo> {
+        self.anon.read().clone()
+    }
+
+    pub fn set_anon(&self, info: AnonInfo) {
+        *self.anon.write() = Some(info);
+    }
+
     fn supported_or_defined(&self) -> bool {
         self.supported || self.kind != NestKind::Top
     }

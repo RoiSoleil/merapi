@@ -672,8 +672,10 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             frame_owner.insert(m.frame, i);
         }
         for init in &u.initializers {
-            if let Initializer::Block { frame, .. } = init {
-                frame_owner.insert(*frame, i);
+            match init {
+                Initializer::Block { frame, .. } | Initializer::Field { frame, .. } => {
+                    frame_owner.insert(*frame, i);
+                }
             }
         }
     }
@@ -801,26 +803,39 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
     }
     for c in 0..units.len() {
         let unit = &mut units[c];
-        for init in unit.initializers.iter_mut() {
+        for (ii, init) in unit.initializers.iter_mut().enumerate() {
+            let (frame, locals) = match init {
+                Initializer::Field { frame, locals, .. }
+                | Initializer::Block { frame, locals, .. } => (*frame, locals),
+            };
+            let ctx = Ctx {
+                class: c,
+                frame,
+                outer_param: None,
+                captured_params: &[],
+            };
+            rw.alias_base = locals.len() as u32;
+            rw.aliases.clear();
             match init {
-                Initializer::Field { value, .. } => {
-                    let ctx = Ctx {
-                        class: c,
-                        frame: u32::MAX,
-                        outer_param: None,
-                        captured_params: &[],
-                    };
-                    rw.expr(&ctx, value);
-                }
-                Initializer::Block { body, frame, .. } => {
-                    let ctx = Ctx {
-                        class: c,
-                        frame: *frame,
-                        outer_param: None,
-                        captured_params: &[],
-                    };
-                    rw.stmts(&ctx, &mut body.stmts);
-                }
+                Initializer::Field { value, .. } => rw.expr(&ctx, value),
+                Initializer::Block { body, .. } => rw.stmts(&ctx, &mut body.stmts),
+            }
+            let locals = match init {
+                Initializer::Field { locals, .. } | Initializer::Block { locals, .. } => locals,
+            };
+            for a in std::mem::take(&mut rw.aliases) {
+                let id = LocalId(locals.len() as u32);
+                locals.push(LocalVar {
+                    name: a.name,
+                    ty: a.ty,
+                    pos: unit.decl_pos,
+                    synthetic: true,
+                    is_final: true,
+                    kind: VarKind::Local,
+                });
+                unit.nest
+                    .lambda_proxies
+                    .push((usize::MAX - ii, id, a.proxy));
             }
         }
         for (mi, m) in unit.methods.iter_mut().enumerate() {

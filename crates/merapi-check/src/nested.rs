@@ -11,7 +11,38 @@ use crate::ir::*;
 use crate::messages;
 use crate::resolve::Resolved;
 
+pub struct AnonCtor {
+    pub descriptor: Symbol,
+    pub params: Vec<Type>,
+    pub throws: Box<[Type]>,
+}
+
 impl Sources {
+    pub fn anon_ctor(&self, model: &merapi_model::Model, index: usize) -> Option<AnonCtor> {
+        let class = &self.classes()[index];
+        let anon = class.anon_info()?;
+        let mut params: Vec<Type> = Vec::new();
+        if let Some(o) = anon.super_outer.clone() {
+            params.push(o);
+        }
+        params.extend(anon.ctor_params.iter().cloned());
+        let mut d = String::from("(");
+        if class.has_outer_this
+            && let Some(o) = class.outer
+        {
+            d.push_str(&format!("L{};", model.class_name(self.classes()[o].id)));
+        }
+        for p in &params {
+            d.push_str(&p.erasure(model).descriptor(model));
+        }
+        d.push_str(")V");
+        Some(AnonCtor {
+            descriptor: Symbol::intern(&d),
+            params,
+            throws: anon.ctor_throws.clone().into_boxed_slice(),
+        })
+    }
+
     pub fn inside_local(&self, index: usize) -> bool {
         let mut current = self.classes()[index].outer;
         while let Some(o) = current {
@@ -79,7 +110,7 @@ impl Sources {
             permitted: self.permitted(model, index),
             lambda_proxies: Vec::new(),
             anon_ctor: class.kind == NestKind::Anonymous
-                && class.anon.get().is_some_and(|a| a.interfaces.is_empty()),
+                && class.anon_info().is_some_and(|a| a.interfaces.is_empty()),
         }
     }
 
@@ -129,12 +160,25 @@ pub fn anon_constructor(
     pos: TextSize,
 ) -> (MethodUnit, Vec<Diagnostic>) {
     let minfo = &cx.info.methods[index];
-    let anon = cx.sources.classes()[cx.index].anon.get().cloned();
+    let current = cx.sources.anon_ctor(cx.model, cx.index);
+    let ctor_params: Vec<Type> = current
+        .as_ref()
+        .map(|c| c.params.clone())
+        .unwrap_or_else(|| minfo.params.to_vec());
+    let ctor_desc = current
+        .as_ref()
+        .map(|c| c.descriptor)
+        .unwrap_or(minfo.descriptor);
+    let ctor_throws: Box<[Type]> = current
+        .as_ref()
+        .map(|c| c.throws.clone())
+        .unwrap_or_else(|| minfo.throws.clone());
+    let anon = cx.sources.classes()[cx.index].anon_info();
     let mut attr = Attr::new(cx, false);
     attr.in_ctor = true;
     attr.ret = Some(Type::Void);
     let mut params = Vec::new();
-    for (i, ty) in minfo.params.iter().enumerate() {
+    for (i, ty) in ctor_params.iter().enumerate() {
         params.push(attr.declare_local(
             Symbol::intern(&format!("x{i}")),
             ty.clone(),
@@ -158,12 +202,12 @@ pub fn anon_constructor(
             .skip(skip)
             .map(|&p| attr.local_expr(p, pos))
             .collect();
-        let mut param_types: Vec<Type> = minfo.params.iter().skip(skip).cloned().collect();
+        let mut param_types: Vec<Type> = ctor_params.iter().skip(skip).cloned().collect();
         if anon.super_has_outer {
             let outer = if skip == 1 {
                 Some(Expr::new(
                     ExprKind::NullCheck(Box::new(attr.local_expr(params[0], pos))),
-                    minfo.params[0].clone(),
+                    ctor_params[0].clone(),
                     pos,
                 ))
             } else {
@@ -187,7 +231,7 @@ pub fn anon_constructor(
                     ))),
                     method: ctor,
                     args,
-                    thrown: minfo.throws.clone(),
+                    thrown: ctor_throws.clone(),
                     param_types: param_types.into_boxed_slice(),
                 },
                 Type::Void,
@@ -206,7 +250,7 @@ pub fn anon_constructor(
     };
     let unit = MethodUnit {
         name: minfo.name,
-        descriptor: minfo.descriptor,
+        descriptor: ctor_desc,
         flags: minfo.flags,
         kind: MethodKind::Constructor {
             calls_this: false,
@@ -217,7 +261,7 @@ pub fn anon_constructor(
         locals: attr.locals,
         body: Some(Block { stmts, end: pos }),
         pos,
-        throws: minfo.throws.to_vec(),
+        throws: ctor_throws.to_vec(),
         signature: None,
         frame: attr.frame,
         param_flags,
@@ -417,6 +461,12 @@ pub fn walk_unit(unit: &ClassUnit, f: &mut dyn FnMut(&Expr, bool)) {
 pub fn capture_refs(units: &[ClassUnit], frame: u32) -> Vec<CaptureRef> {
     let mut refs: Vec<CaptureRef> = Vec::new();
     for u in units {
+        let mut lambdas: Vec<(TextSize, TextSize)> = Vec::new();
+        walk_unit(u, &mut |e, _| {
+            if let ExprKind::Lambda(l) = &e.kind {
+                lambdas.push((e.pos, l.body.end.max(e.pos)));
+            }
+        });
         walk_unit(u, &mut |e, write| {
             if let ExprKind::Captured {
                 frame: f, local, ..
@@ -428,6 +478,7 @@ pub fn capture_refs(units: &[ClassUnit], frame: u32) -> Vec<CaptureRef> {
                     local: *local,
                     pos: e.pos,
                     write,
+                    lambda: lambdas.iter().any(|(a, b)| *a <= e.pos && e.pos <= *b),
                 });
             }
         });
@@ -718,22 +769,30 @@ impl<'a> Attr<'a, '_> {
             info.ctor_throws = thrown.to_vec();
             info.super_ctor = Some(method);
             info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
+            if info.super_has_outer
+                && qualifier.is_none()
+                && let Some(o) = self.cx.sources.outer_class(model, sup)
+                && self.implicit_this(o, Some(at), pos).is_none()
+            {
+                return Expr::error(pos);
+            }
             if let Some(q) = &qualifier {
                 info.super_outer = Some(self.types().erasure(&q.ty));
             }
             user_args = args;
         }
-        let _ = self.cx.sources.classes()[index].anon.set(info);
+        self.cx.sources.classes()[index].set_anon(info);
         let Ok(anon_info) = model.complete(self.cx.sources.classes()[index].id) else {
             return Expr::error(pos);
         };
-        let Some(ctor) = anon_info.methods.iter().find(|m| m.is_constructor()) else {
+        let _ = anon_info;
+        let Some(ctor) = self.cx.sources.anon_ctor(model, index) else {
             return Expr::error(pos);
         };
         let anon_id = self.cx.sources.classes()[index].id;
         let member = MemberRef {
             owner: anon_id,
-            name: ctor.name,
+            name: Symbol::intern("<init>"),
             descriptor: ctor.descriptor,
             owner_is_interface: false,
         };

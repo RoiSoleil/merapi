@@ -59,7 +59,11 @@ impl Capture<'_, '_> {
                 self.diagnostics.push(
                     Diagnostic::error(messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR)
                         .arg(name.to_string())
-                        .arg("an inner class")
+                        .arg(if r.lambda {
+                            "a lambda expression"
+                        } else {
+                            "an inner class"
+                        })
                         .at(Span::new(self.file, TextRange::empty(r.pos))),
                 );
             }
@@ -68,14 +72,9 @@ impl Capture<'_, '_> {
 
     fn body(&mut self, stmts: &[Stmt]) {
         let mut found: Vec<CaptureRef> = Vec::new();
-        crate::nested::walk_stmts(stmts, &mut |e, _| {
-            if let ExprKind::New { refs, .. } = &e.kind {
-                found.extend(refs.iter().copied());
-            }
-        });
-        let mut markers = Vec::new();
-        local_class_refs(stmts, &mut markers);
-        found.extend(markers);
+        for s in stmts {
+            stmt_refs(s, &mut found);
+        }
         self.stmts(stmts);
         found.sort_by_key(|r| r.pos);
         self.refs(&found);
@@ -188,45 +187,29 @@ impl Capture<'_, '_> {
     }
 }
 
-fn local_class_refs(stmts: &[Stmt], out: &mut Vec<CaptureRef>) {
-    for s in stmts {
-        match &s.kind {
-            StmtKind::LocalClass { refs } => out.extend(refs.iter().copied()),
-            StmtKind::Block(b) => local_class_refs(&b.stmts, out),
-            StmtKind::If {
-                then, otherwise, ..
-            } => {
-                local_class_refs(std::slice::from_ref(then), out);
-                if let Some(o) = otherwise {
-                    local_class_refs(std::slice::from_ref(o), out);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::DoWhile { body, .. }
-            | StmtKind::ForEachArray { body, .. }
-            | StmtKind::Labeled { body, .. } => local_class_refs(std::slice::from_ref(body), out),
-            StmtKind::For { init, body, .. } => {
-                local_class_refs(init, out);
-                local_class_refs(std::slice::from_ref(body), out);
-            }
-            StmtKind::Switch(sw) => {
-                for c in &sw.cases {
-                    local_class_refs(&c.stmts, out);
-                }
-            }
-            StmtKind::Try(t) => {
-                local_class_refs(&t.body.stmts, out);
-                for c in &t.catches {
-                    local_class_refs(&c.body.stmts, out);
-                }
-                if let Some(f) = &t.finalizer {
-                    local_class_refs(&f.stmts, out);
-                }
-            }
-            StmtKind::Synchronized { body, .. } => local_class_refs(&body.stmts, out),
-            _ => {}
+fn stmt_refs(s: &Stmt, out: &mut Vec<CaptureRef>) {
+    if let StmtKind::LocalClass { refs } = &s.kind {
+        out.extend(refs.iter().copied());
+    }
+    for part in s.parts() {
+        match part {
+            crate::walk::Part::Expr(e) => expr_refs(e, out),
+            crate::walk::Part::Stmt(st) => stmt_refs(st, out),
         }
     }
+}
+
+fn expr_refs(e: &Expr, out: &mut Vec<CaptureRef>) {
+    match &e.kind {
+        ExprKind::New { refs, .. } => out.extend(refs.iter().copied()),
+        ExprKind::Lambda(l) => {
+            for s in &l.body.stmts {
+                stmt_refs(s, out);
+            }
+        }
+        _ => {}
+    }
+    e.for_each_child(&mut |c| expr_refs(c, out));
 }
 
 pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Diagnostic> {
@@ -251,6 +234,10 @@ pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Di
                 for l in found {
                     c.lambda(l);
                 }
+                let mut refs = Vec::new();
+                expr_refs(value, &mut refs);
+                refs.sort_by_key(|r| r.pos);
+                c.refs(&refs);
             }
         }
     }

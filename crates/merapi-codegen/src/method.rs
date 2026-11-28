@@ -159,6 +159,7 @@ pub struct MethodGen<'a, 'u> {
     fins: Vec<FinData<'u>>,
     handlers: Vec<HandlerEntry>,
     max_reg: u16,
+    pub internal_error: Option<&'static str>,
 }
 
 fn local_kind(ty: &Type) -> LocalKind {
@@ -303,6 +304,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             fins: Vec::new(),
             handlers: Vec::new(),
             max_reg: 0,
+            internal_error: None,
         };
         if !is_static {
             let this = if ctor && unit.superclass.is_some() {
@@ -1587,7 +1589,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::Null => self.op(Opcode::AconstNull, 0, Some(VT::Null)),
             ExprKind::OuterThis { .. } | ExprKind::Captured { .. } => {
-                self.emit(Insn::Op(Opcode::Aload0), 0, Some(VT::Ref(self.class_name)));
+                self.internal_error =
+                    Some("an outer instance or captured variable was not lowered");
+                self.emit(Insn::Op(Opcode::AconstNull), 0, Some(VT::Null));
             }
             ExprKind::Bootstrap(call) => {
                 for a in &call.args {
@@ -2163,6 +2167,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         if self.opts.major_version >= 53 {
                             self.lv_load(&lv);
                             self.concat(std::slice::from_ref(value), Some(ty.clone()));
+                        } else if lv.receiver_entries() > 0 {
+                            self.lv_load(&lv);
+                            self.string_builder_start();
+                            let top = self.state.stack.len();
+                            if top >= 2 {
+                                let a = self.state.stack[top - 2].clone();
+                                let b = self.state.stack[top - 1].clone();
+                                self.emit(Insn::Op(Opcode::Swap), 2, Some(b));
+                                self.state.push(a);
+                            }
+                            self.append(&ty);
+                            self.gen_expr(value);
+                            self.append(&value.ty);
+                            self.string_builder_end();
                         } else {
                             self.string_builder_start();
                             self.lv_load(&lv);

@@ -353,28 +353,24 @@ impl Attr<'_, '_> {
         }
         let model = self.model();
         let mut inaccessible = None;
-        let mut inherited_private = false;
         if let Ok(FieldLookup::Found(f)) = model.find_field(self.cx.class, &name) {
-            inherited_private = f.class != self.cx.class
+            let inherited_private = f.class != self.cx.class
                 && model
                     .field(f)
                     .is_some_and(|i| i.flags.contains(Flags::PRIVATE));
             let visible = model
                 .field(f)
                 .is_some_and(|i| self.accessible(f.class, i.flags, self.cx.class));
-            if !inherited_private && (visible || !(allow_type || allow_pkg)) {
+            if !inherited_private && visible {
                 let e = self.field_expr(self.cx.class, f, None, pos, at, false);
                 return Resolved::Value(e);
             }
             inaccessible = Some(f);
         }
-        if (inaccessible.is_none() || inherited_private)
-            && let Some(r) = self.outer_var(&name, pos, at)
-        {
+        if let Some(r) = self.outer_var(&name, pos, at) {
             return r;
         }
-        if inherited_private
-            && !(allow_type || allow_pkg)
+        if !(allow_type || allow_pkg)
             && let Some(f) = inaccessible
         {
             let e = self.field_expr(self.cx.class, f, None, pos, at, false);

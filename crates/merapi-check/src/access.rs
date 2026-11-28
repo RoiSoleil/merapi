@@ -12,6 +12,63 @@ const PREDEC: u32 = 6;
 const POSTINC: u32 = 8;
 const POSTDEC: u32 = 10;
 const CTOR: u32 = u32::MAX;
+const FIRSTASGOP: u32 = 12;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Extra {
+    None,
+    Compound(BinaryOp, Operand),
+    Inc(PrimitiveType),
+}
+
+fn compound_code(op: BinaryOp, operand: Operand) -> u32 {
+    let p = match operand {
+        Operand::String => return (131 + 1 - 96) * 2 + FIRSTASGOP,
+        Operand::Prim(p) => p,
+    };
+    let base: u32 = match op {
+        BinaryOp::Add => 96,
+        BinaryOp::Sub => 100,
+        BinaryOp::Mul => 104,
+        BinaryOp::Div => 108,
+        BinaryOp::Rem => 112,
+        BinaryOp::Shl => 120,
+        BinaryOp::Shr => 122,
+        BinaryOp::Ushr => 124,
+        BinaryOp::And => 126,
+        BinaryOp::Or => 128,
+        _ => 130,
+    };
+    let offset = match p {
+        PrimitiveType::Long => 1,
+        PrimitiveType::Float => 2,
+        PrimitiveType::Double => 3,
+        _ => 0,
+    };
+    (base + offset - 96) * 2 + FIRSTASGOP
+}
+
+fn boxed_prim(descriptor: Symbol) -> Option<PrimitiveType> {
+    Some(match descriptor.as_str() {
+        "Ljava/lang/Boolean;" => PrimitiveType::Boolean,
+        "Ljava/lang/Byte;" => PrimitiveType::Byte,
+        "Ljava/lang/Character;" => PrimitiveType::Char,
+        "Ljava/lang/Short;" => PrimitiveType::Short,
+        "Ljava/lang/Integer;" => PrimitiveType::Int,
+        "Ljava/lang/Long;" => PrimitiveType::Long,
+        "Ljava/lang/Float;" => PrimitiveType::Float,
+        "Ljava/lang/Double;" => PrimitiveType::Double,
+        _ => return None,
+    })
+}
+
+fn compound_param(op: BinaryOp, operand: Operand) -> Type {
+    match (op, operand) {
+        (_, Operand::String) => Type::Error,
+        (BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr, _) => Type::Primitive(PrimitiveType::Int),
+        (_, Operand::Prim(p)) => Type::Primitive(p),
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Key {
@@ -24,7 +81,7 @@ struct Scan<'a> {
     model: &'a Model,
     current: ClassId,
     nest: &'a [ClassId],
-    found: Vec<(TextSize, Key, u32)>,
+    found: Vec<(TextSize, Key, u32, Extra)>,
 }
 
 fn member_flags(model: &Model, m: &MemberRef, method: bool) -> Option<Flags> {
@@ -71,6 +128,7 @@ impl Scan<'_> {
                     is_static: false,
                 },
                 CTOR,
+                Extra::None,
             ));
         }
     }
@@ -90,20 +148,20 @@ impl Scan<'_> {
                 receiver, field, ..
             } => {
                 if let Some(k) = self.needs(field, false) {
-                    self.found.push((e.pos, k, DEREF));
+                    self.found.push((e.pos, k, DEREF, Extra::None));
                 }
                 self.expr(receiver);
                 return;
             }
             ExprKind::StaticField { field, .. } => {
                 if let Some(k) = self.needs(field, false) {
-                    self.found.push((e.pos, k, DEREF));
+                    self.found.push((e.pos, k, DEREF, Extra::None));
                 }
                 return;
             }
             ExprKind::Invoke { method, .. } => {
                 if let Some(k) = self.needs(method, true) {
-                    self.found.push((e.pos, k, DEREF));
+                    self.found.push((e.pos, k, DEREF, Extra::None));
                 }
                 if method.name.as_str() == "<init>" {
                     self.ctor(method, e.pos);
@@ -112,16 +170,30 @@ impl Scan<'_> {
             ExprKind::New { ctor, .. } => self.ctor(ctor, e.pos),
             ExprKind::Assign { target, value } => {
                 if let Some(k) = self.target_key(target) {
-                    self.found.push((target.pos, k, ASSIGN));
+                    self.found.push((target.pos, k, ASSIGN, Extra::None));
                     self.receiver_of(target);
                     self.expr(value);
                     return;
                 }
             }
-            ExprKind::CompoundAssign { target, value, .. } => {
+            ExprKind::CompoundAssign {
+                target,
+                value,
+                op,
+                operand,
+            } => {
                 if let Some(k) = self.target_key(target) {
-                    self.found.push((target.pos, k, ASSIGN));
-                    self.found.push((target.pos, k, DEREF));
+                    if boxed_prim(k.member.descriptor).is_some() && *operand != Operand::String {
+                        self.found.push((target.pos, k, DEREF, Extra::None));
+                        self.found.push((target.pos, k, ASSIGN, Extra::None));
+                    } else {
+                        self.found.push((
+                            target.pos,
+                            k,
+                            compound_code(*op, *operand),
+                            Extra::Compound(*op, *operand),
+                        ));
+                    }
                     self.receiver_of(target);
                     self.expr(value);
                     return;
@@ -131,7 +203,7 @@ impl Scan<'_> {
                 target,
                 increment,
                 prefix,
-                ..
+                operand,
             } => {
                 if let Some(k) = self.target_key(target) {
                     let code = match (*prefix, *increment) {
@@ -140,7 +212,12 @@ impl Scan<'_> {
                         (false, true) => POSTINC,
                         (false, false) => POSTDEC,
                     };
-                    self.found.push((target.pos, k, code));
+                    if boxed_prim(k.member.descriptor).is_some() {
+                        self.found.push((target.pos, k, DEREF, Extra::None));
+                        self.found.push((target.pos, k, ASSIGN, Extra::None));
+                    } else {
+                        self.found.push((target.pos, k, code, Extra::Inc(*operand)));
+                    }
                     self.receiver_of(target);
                     return;
                 }
@@ -177,14 +254,107 @@ struct Accessor {
     descriptor: Symbol,
     key: Key,
     code: u32,
+    extra: Extra,
 }
 
 struct Rewrite<'a> {
+    model: &'a Model,
+    temp_base: std::cell::Cell<u32>,
+    temps: std::cell::RefCell<Vec<LocalVar>>,
     current: ClassId,
     names: &'a FxHashMap<(Key, u32), (Symbol, Symbol)>,
 }
 
+fn pure(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::This | ExprKind::Local(_) | ExprKind::Const | ExprKind::Null => true,
+        ExprKind::Field { receiver, .. } => pure(receiver),
+        ExprKind::CheckCast(inner) => pure(inner),
+        _ => false,
+    }
+}
+
 impl Rewrite<'_> {
+    fn once(&self, recv: Vec<Expr>) -> (Vec<Expr>, Vec<Expr>) {
+        let Some(r) = recv.first() else {
+            return (Vec::new(), Vec::new());
+        };
+        if pure(r) {
+            return (recv.clone(), recv);
+        }
+        let r = recv
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| Expr::error(TextSize::from(0)));
+        let mut temps = self.temps.borrow_mut();
+        let id = LocalId(self.temp_base.get() + temps.len() as u32);
+        temps.push(LocalVar {
+            name: Symbol::intern("access$tmp"),
+            ty: r.ty.clone(),
+            pos: r.pos,
+            synthetic: true,
+            is_final: false,
+            kind: VarKind::Local,
+        });
+        let ty = r.ty.clone();
+        let pos = r.pos;
+        let store = Expr::new(
+            ExprKind::Assign {
+                target: Box::new(Expr::new(ExprKind::Local(id), ty.clone(), pos)),
+                value: Box::new(r),
+            },
+            ty.clone(),
+            pos,
+        );
+        (vec![store], vec![Expr::new(ExprKind::Local(id), ty, pos)])
+    }
+
+    fn boxed_op(
+        &self,
+        k: Key,
+        read: Expr,
+        op: BinaryOp,
+        p: PrimitiveType,
+        value: Expr,
+        pos: TextSize,
+    ) -> Expr {
+        let field_prim = boxed_prim(k.member.descriptor).unwrap_or(p);
+        let unboxed = Expr::new(
+            ExprKind::Unbox {
+                expr: Box::new(read),
+                prim: field_prim,
+            },
+            Type::Primitive(field_prim),
+            pos,
+        );
+        let lhs = crate::attr::convert_prim(unboxed, field_prim, p);
+        let bin = Expr::new(
+            ExprKind::Binary {
+                op,
+                operand: p,
+                lhs: Box::new(lhs),
+                rhs: Box::new(value),
+            },
+            Type::Primitive(p),
+            pos,
+        );
+        let narrowed = crate::attr::convert_prim(bin, p, field_prim);
+        Expr::new(
+            ExprKind::Box {
+                expr: Box::new(narrowed),
+                prim: field_prim,
+            },
+            Type::class(self.box_class(field_prim)),
+            pos,
+        )
+    }
+
+    fn box_class(&self, p: PrimitiveType) -> ClassId {
+        self.model
+            .find(crate::types::box_name(p))
+            .unwrap_or_else(|| self.model.object_class())
+    }
+
     fn call(&self, key: Key, code: u32, mut args: Vec<Expr>, ty: Type, pos: TextSize) -> Expr {
         let (name, descriptor) = self.names[&(key, code)];
         for a in args.iter_mut() {
@@ -368,12 +538,42 @@ impl Rewrite<'_> {
             } => {
                 let (k, recv, fty, target) = self.split(*target);
                 match k {
-                    Some(k) => {
-                        let read = self.call(k, DEREF, recv.clone(), fty.clone(), pos);
-                        let combined = compound_value(op, operand, read, *value, &fty, pos);
-                        let mut args = recv;
+                    Some(k)
+                        if boxed_prim(k.member.descriptor).is_some()
+                            && operand != Operand::String =>
+                    {
+                        let Operand::Prim(p) = operand else {
+                            return Expr::error(pos);
+                        };
+                        let mut v = *value;
+                        self.expr(&mut v);
+                        let (outer, inner) = self.once(recv);
+                        let read = self.call(k, DEREF, inner, fty.clone(), pos);
+                        let combined = self.boxed_op(k, read, op, p, v, pos);
+                        let mut args = outer;
                         args.push(combined);
                         self.call(k, ASSIGN, args, fty, pos)
+                    }
+                    Some(k) => {
+                        let mut args = recv;
+                        let value = *value;
+                        let value = match (operand, &value.ty) {
+                            (Operand::String, Type::Primitive(p)) => {
+                                let p = *p;
+                                let vpos = value.pos;
+                                Expr::new(
+                                    ExprKind::Box {
+                                        expr: Box::new(value),
+                                        prim: p,
+                                    },
+                                    Type::class(self.box_class(p)),
+                                    vpos,
+                                )
+                            }
+                            _ => value,
+                        };
+                        args.push(value);
+                        self.call(k, compound_code(op, operand), args, fty, pos)
                     }
                     None => {
                         let mut t = target;
@@ -401,6 +601,39 @@ impl Rewrite<'_> {
             } => {
                 let (k, recv, fty, target) = self.split(*target);
                 match k {
+                    Some(k) if boxed_prim(k.member.descriptor).is_some() => {
+                        let (outer, inner) = self.once(recv);
+                        let read = self.call(k, DEREF, inner, fty.clone(), pos);
+                        let one =
+                            Expr::constant(Const::Int(1), Type::Primitive(PrimitiveType::Int), pos);
+                        let op = if increment {
+                            BinaryOp::Add
+                        } else {
+                            BinaryOp::Sub
+                        };
+                        let p = crate::types::binary_promote(operand, PrimitiveType::Int);
+                        let one = crate::attr::convert_prim(one, PrimitiveType::Int, p);
+                        let combined = self.boxed_op(k, read, op, p, one, pos);
+                        let mut args = outer;
+                        args.push(combined);
+                        let assigned = self.call(k, ASSIGN, args, fty.clone(), pos);
+                        if prefix {
+                            assigned
+                        } else {
+                            let back = if increment {
+                                BinaryOp::Sub
+                            } else {
+                                BinaryOp::Add
+                            };
+                            let one = Expr::constant(
+                                Const::Int(1),
+                                Type::Primitive(PrimitiveType::Int),
+                                pos,
+                            );
+                            let one = crate::attr::convert_prim(one, PrimitiveType::Int, p);
+                            self.boxed_op(k, assigned, back, p, one, pos)
+                        }
+                    }
                     Some(k) => {
                         let code = match (prefix, increment) {
                             (true, true) => PREINC,
@@ -451,45 +684,6 @@ impl Rewrite<'_> {
 
     fn stmt(&self, s: &mut Stmt) {
         s.for_each_part_mut(&mut |e| self.expr(e), &mut |st| self.stmt(st));
-    }
-}
-
-fn compound_value(
-    op: BinaryOp,
-    operand: Operand,
-    read: Expr,
-    value: Expr,
-    fty: &Type,
-    pos: TextSize,
-) -> Expr {
-    match operand {
-        Operand::String => Expr::new(ExprKind::StringConcat(vec![read, value]), fty.clone(), pos),
-        Operand::Prim(p) => {
-            let field_prim = match fty {
-                Type::Primitive(fp) => *fp,
-                _ => p,
-            };
-            let lhs = if field_prim != p {
-                crate::attr::convert_prim(read, field_prim, p)
-            } else {
-                read
-            };
-            let bin = Expr::new(
-                ExprKind::Binary {
-                    op,
-                    operand: p,
-                    lhs: Box::new(lhs),
-                    rhs: Box::new(value),
-                },
-                Type::Primitive(p),
-                pos,
-            );
-            if field_prim != p {
-                crate::attr::convert_prim(bin, p, field_prim)
-            } else {
-                bin
-            }
-        }
     }
 }
 
@@ -552,10 +746,24 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
                 pos,
             )
         };
-        let prim = match &fty {
-            Type::Primitive(p) => *p,
+        let prim = match (&fty, a.extra) {
+            (_, Extra::Inc(p)) => p,
+            (Type::Primitive(p), _) => *p,
             _ => PrimitiveType::Int,
         };
+        if let Extra::Compound(op, operand) = a.extra {
+            let value = Expr::new(
+                ExprKind::CompoundAssign {
+                    op,
+                    operand,
+                    target: Box::new(target),
+                    value: Box::new(local(params.len() - 1)),
+                },
+                fty.clone(),
+                pos,
+            );
+            return finish(a, value, ret, ids, locals, pos);
+        }
         match a.code {
             ASSIGN => Expr::new(
                 ExprKind::Assign {
@@ -578,6 +786,17 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
             _ => target,
         }
     };
+    finish(a, value, ret, ids, locals, pos)
+}
+
+fn finish(
+    a: &Accessor,
+    value: Expr,
+    ret: Type,
+    ids: Vec<LocalId>,
+    locals: Vec<LocalVar>,
+    pos: TextSize,
+) -> MethodUnit {
     let stmts = if matches!(ret, Type::Void) {
         vec![
             Stmt {
@@ -694,11 +913,11 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit]) {
     if found.is_empty() {
         return;
     }
-    found.sort_by_key(|(pos, _, _)| *pos);
+    found.sort_by_key(|(pos, _, _, _)| *pos);
     let mut nums: Vec<Key> = Vec::new();
     let mut accessors: Vec<Accessor> = Vec::new();
     let mut names: FxHashMap<(Key, u32), (Symbol, Symbol)> = FxHashMap::default();
-    for (_, key, code) in found {
+    for (_, key, code, extra) in found {
         let anum = match nums.iter().position(|k| *k == key) {
             Some(i) => i,
             None => {
@@ -721,8 +940,15 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit]) {
             format!("({this}{}", &d[1..])
         } else {
             let f = key.member.descriptor.as_str();
-            match code {
-                ASSIGN => format!("({this}{f}){f}"),
+            match (code, extra) {
+                (ASSIGN, _) => format!("({this}{f}){f}"),
+                (_, Extra::Compound(op, operand)) => {
+                    let param = match compound_param(op, operand) {
+                        Type::Primitive(p) => p.descriptor().to_string(),
+                        _ => "Ljava/lang/Object;".to_string(),
+                    };
+                    format!("({this}{param}){f}")
+                }
                 _ => format!("({this}){f}"),
             }
         };
@@ -734,23 +960,37 @@ pub fn private_access(model: &Model, units: &mut [ClassUnit]) {
             descriptor,
             key,
             code,
+            extra,
         });
     }
     for u in units.iter_mut() {
         let rw = Rewrite {
+            model,
+            temp_base: std::cell::Cell::new(0),
+            temps: std::cell::RefCell::new(Vec::new()),
             current: u.class,
             names: &names,
         };
         for init in u.initializers.iter_mut() {
             match init {
-                Initializer::Field { value, .. } => rw.expr(value),
-                Initializer::Block { body, .. } => body.stmts.iter_mut().for_each(|s| rw.stmt(s)),
+                Initializer::Field { value, locals, .. } => {
+                    rw.temp_base.set(locals.len() as u32);
+                    rw.expr(value);
+                    locals.extend(rw.temps.borrow_mut().drain(..));
+                }
+                Initializer::Block { body, locals, .. } => {
+                    rw.temp_base.set(locals.len() as u32);
+                    body.stmts.iter_mut().for_each(|s| rw.stmt(s));
+                    locals.extend(rw.temps.borrow_mut().drain(..));
+                }
             }
         }
         for m in u.methods.iter_mut() {
+            rw.temp_base.set(m.locals.len() as u32);
             if let Some(b) = &mut m.body {
                 b.stmts.iter_mut().for_each(|s| rw.stmt(s));
             }
+            m.locals.extend(rw.temps.borrow_mut().drain(..));
         }
     }
     let index: FxHashMap<ClassId, usize> = units

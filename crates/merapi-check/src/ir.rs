@@ -467,6 +467,7 @@ pub struct CaptureRef {
     pub local: LocalId,
     pub pos: TextSize,
     pub write: bool,
+    pub lambda: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -576,6 +577,7 @@ pub enum Initializer {
         value: Expr,
         pos: TextSize,
         locals: Vec<LocalVar>,
+        frame: u32,
     },
     Block {
         is_static: bool,

@@ -1488,6 +1488,7 @@ pub fn attribute_with<'a>(
                 field,
                 value,
                 pos,
+                frame: attr.frame,
                 locals: attr.locals,
             });
             fields.push(FieldUnit {
@@ -1562,6 +1563,7 @@ pub fn attribute_with<'a>(
                             },
                             value,
                             pos: field_pos,
+                            frame: attr.frame,
                             locals: attr.locals,
                         });
                     }

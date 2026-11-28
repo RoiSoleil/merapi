@@ -33,6 +33,7 @@ pub enum WriteError {
     CannotInsertFrame(u32),
     TooMany(&'static str),
     MisplacedAttribute(&'static str),
+    Internal(&'static str),
 }
 
 impl fmt::Display for WriteError {
@@ -50,6 +51,7 @@ impl fmt::Display for WriteError {
             WriteError::BadInstruction => f.write_str("malformed instruction"),
             WriteError::BadFrame => f.write_str("malformed stack map frame"),
             WriteError::BadRange => f.write_str("bad code range"),
+            WriteError::Internal(what) => write!(f, "internal compiler error: {what}"),
             WriteError::DuplicateFrame(p) => write!(f, "two stack map frames at {p}"),
             WriteError::CannotInsertFrame(p) => {
                 write!(
