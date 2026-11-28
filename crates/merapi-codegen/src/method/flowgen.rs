@@ -1,0 +1,767 @@
+use merapi_check::ir::*;
+use merapi_classfile::Opcode;
+use merapi_classfile::write::{Insn, Label};
+use merapi_model::{ModuleId, PrimitiveType, Type};
+use merapi_span::{Symbol, TextSize};
+
+use super::{Cond, CondOp, Env, FinData, FinKind, HandlerEntry, JumpEnv, MethodGen, width};
+use crate::state::{State, VT};
+
+#[derive(Clone, Copy)]
+enum TryBody<'u> {
+    Block(&'u Block),
+    Twr(&'u [Resource], &'u Block, TextSize),
+    Close(&'u Resource, u16),
+}
+
+#[derive(Clone, Copy)]
+enum Handler<'u> {
+    User(&'u Catch),
+    TwrRethrow(&'u Resource, u16, TextSize),
+    Suppress(&'u Resource),
+}
+
+type Pos = (Label, usize);
+
+struct TryPositions {
+    body_end: TextSize,
+    end: TextSize,
+    fin_first: TextSize,
+    fin_end: TextSize,
+}
+
+fn first_stat_pos(b: &Block) -> TextSize {
+    b.stmts.first().map(|s| s.pos).unwrap_or(b.end)
+}
+
+impl<'a, 'u> MethodGen<'a, 'u> {
+    fn pos_here(&mut self) -> Pos {
+        let l = self.here();
+        (l, self.insns)
+    }
+
+    pub(super) fn alloc_temp(&mut self, ty: &Type) -> u16 {
+        let slot = self.next_reg;
+        let w = width(ty);
+        self.next_reg += w;
+        self.max_reg = self.max_reg.max(self.next_reg);
+        let needed = self.next_reg as usize;
+        if self.lvar.len() < needed {
+            self.lvar.resize(needed, None);
+        }
+        self.lvar[slot as usize] = Some(VT::of(ty, self.model));
+        if w == 2 {
+            self.lvar[slot as usize + 1] = None;
+        }
+        self.state.define(slot as usize, false);
+        slot
+    }
+
+    pub(super) fn has_finally(&self) -> bool {
+        self.envs.iter().any(|e| match e {
+            Env::Fin(i) => {
+                let f = &self.fins[*i];
+                f.active && matches!(f.kind, FinKind::Block(_) | FinKind::TwrClose(..))
+            }
+            Env::Target(_) => false,
+        })
+    }
+
+    fn fins_to(&self, target: Option<TargetId>) -> Vec<usize> {
+        let mut out = Vec::new();
+        for e in self.envs.iter().rev() {
+            match e {
+                Env::Fin(i) => out.push(*i),
+                Env::Target(t) => {
+                    if Some(*t) == target {
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn unwind(&mut self, target: Option<TargetId>) {
+        for id in self.fins_to(target) {
+            self.gen_finalizer(id);
+        }
+    }
+
+    pub(super) fn end_gaps(&mut self, target: Option<TargetId>) {
+        for id in self.fins_to(target) {
+            self.end_gap(id);
+        }
+    }
+
+    fn end_gap(&mut self, id: usize) {
+        if self.fins[id].gaps.len() % 2 == 1 {
+            let p = self.pos_here();
+            self.fins[id].gaps.push(p);
+        }
+    }
+
+    fn with_outer_env(&mut self, id: usize, f: impl FnOnce(&mut Self)) {
+        let index = self.fins[id].env_index;
+        let saved = self.envs.split_off(index);
+        f(self);
+        self.envs.extend(saved);
+    }
+
+    fn gen_finalizer(&mut self, id: usize) {
+        if !self.alive || !self.fins[id].active {
+            return;
+        }
+        match self.fins[id].kind {
+            FinKind::Empty => {
+                let p = self.pos_here();
+                self.fins[id].gaps.push(p);
+            }
+            FinKind::Block(b) => {
+                let p = self.pos_here();
+                self.fins[id].gaps.push(p);
+                self.with_outer_env(id, |g| g.gen_block(b));
+            }
+            FinKind::TwrClose(r, slot) => {
+                let p = self.pos_here();
+                self.fins[id].gaps.push(p);
+                self.with_outer_env(id, |g| g.gen_close_checked(r, slot));
+            }
+            FinKind::Sync(slot) => {
+                let obj = self.model.object_class();
+                let ty = Type::class(obj);
+                self.load_local(slot, &ty);
+                self.op(Opcode::Monitorexit, 1, None);
+                let p = self.pos_here();
+                self.fins[id].gaps.push(p);
+            }
+        }
+    }
+
+    fn register_catch(&mut self, start: Pos, end: Pos, handler: Pos, catch_type: u16) {
+        self.handlers.push(HandlerEntry {
+            start,
+            end,
+            handler,
+            catch_type,
+            short_single: false,
+        });
+    }
+
+    fn entry_with(&mut self, state: &State, pushed: VT) -> Pos {
+        self.flush_goto();
+        let label = self.code.here();
+        self.bound.insert(label);
+        self.state = state.clone();
+        self.state.push(pushed);
+        self.alive = true;
+        self.frame_here(label);
+        (label, self.insns)
+    }
+
+    fn throwable(&self) -> Type {
+        Type::class(
+            self.model
+                .enter_class(ModuleId::UNNAMED, "java/lang/Throwable"),
+        )
+    }
+
+    fn handler_types(&mut self, h: &Handler<'u>) -> Vec<u16> {
+        match h {
+            Handler::User(c) => c
+                .types
+                .iter()
+                .filter(|(t, _)| !matches!(t, Type::Error))
+                .map(|(t, _)| {
+                    let t = t.clone();
+                    self.class_ref(&t)
+                })
+                .collect(),
+            _ => vec![self.pool.class("java/lang/Throwable")],
+        }
+    }
+
+    fn handler_vt(&self, h: &Handler<'u>) -> VT {
+        match h {
+            Handler::User(c) => self.vt(&self.local_ty(c.param)),
+            _ => VT::Ref(Symbol::intern("java/lang/Throwable")),
+        }
+    }
+
+    fn gen_try(
+        &mut self,
+        body: TryBody<'u>,
+        handlers: &[Handler<'u>],
+        fin: FinKind<'u>,
+        is_try: bool,
+        pos: TryPositions,
+    ) {
+        let limit = self.open_scope();
+        let id = self.fins.len();
+        self.fins.push(FinData {
+            kind: fin,
+            gaps: Vec::new(),
+            active: true,
+            env_index: self.envs.len(),
+        });
+        self.envs.push(Env::Fin(id));
+        let start = self.pos_here();
+        let state_try = self.state.clone();
+        match body {
+            TryBody::Block(b) => self.gen_block(b),
+            TryBody::Twr(res, b, p) => self.gen_twr_block(res, b, p),
+            TryBody::Close(r, slot) => self.gen_close(r, slot),
+        }
+        let end = self.pos_here();
+        let gaps = self.fins[id].gaps.clone();
+        self.stat_begin(pos.body_end);
+        self.gen_finalizer(id);
+        self.stat_begin(pos.end);
+        let mut exit = Vec::new();
+        if !(start.1 == end.1 && is_try) {
+            exit.extend(self.branch(Opcode::Goto));
+        }
+        self.end_gap(id);
+        if matches!(self.fins[id].kind, FinKind::TwrClose(..)) {
+            self.fins[id].active = false;
+        }
+        let has_fin = self.fins[id].active && !matches!(self.fins[id].kind, FinKind::Empty);
+        if start.1 != end.1 {
+            for (i, h) in handlers.iter().enumerate() {
+                let vt = self.handler_vt(h);
+                let handler = self.entry_with(&state_try, vt);
+                let types = self.handler_types(h);
+                let mut s = start;
+                let mut k = 0;
+                while k < gaps.len() {
+                    for &t in &types {
+                        self.register_catch(s, gaps[k], handler, t);
+                    }
+                    if k + 1 < gaps.len() {
+                        s = gaps[k + 1];
+                    }
+                    k += 2;
+                }
+                if s.1 < end.1 {
+                    for &t in &types {
+                        self.register_catch(s, end, handler, t);
+                    }
+                }
+                self.gen_handler(h);
+                self.gen_finalizer(id);
+                if has_fin || i + 1 < handlers.len() {
+                    self.stat_begin(pos.end);
+                    exit.extend(self.branch(Opcode::Goto));
+                }
+                self.end_gap(id);
+            }
+        }
+        if has_fin && (start.1 != end.1 || !is_try) {
+            self.next_reg = self.max_reg;
+            let throwable = self.throwable();
+            let catchall = self.entry_with(&state_try, VT::of(&throwable, self.model));
+            let all_gaps = self.fins[id].gaps.clone();
+            let mut startseg = start;
+            let mut k = 0;
+            while k + 1 < all_gaps.len() {
+                self.register_catch(startseg, all_gaps[k], catchall, 0);
+                startseg = all_gaps[k + 1];
+                k += 2;
+            }
+            self.stat_begin(pos.fin_first);
+            let exc = self.alloc_temp(&throwable);
+            self.store_local(exc, &throwable);
+            self.gen_finalizer(id);
+            self.stat_begin(pos.fin_end);
+            self.load_local(exc, &throwable);
+            if let Some(&gap) = self.fins[id].gaps.get(k) {
+                self.handlers.push(HandlerEntry {
+                    start: startseg,
+                    end: gap,
+                    handler: catchall,
+                    catch_type: 0,
+                    short_single: exc <= 3,
+                });
+            }
+            self.op(Opcode::Athrow, 1, None);
+            self.alive = false;
+        }
+        self.resolve(exit);
+        self.envs.pop();
+        self.close_scope(limit);
+    }
+
+    fn gen_handler(&mut self, h: &Handler<'u>) {
+        match *h {
+            Handler::User(c) => {
+                self.stat_begin(c.pos);
+                let limit = self.open_scope();
+                let slot = self.declare(c.param, false);
+                let ty = self.local_ty(c.param);
+                self.store_local(slot, &ty);
+                for s in &c.body.stmts {
+                    self.gen_stmt(s);
+                }
+                self.close_scope(limit);
+                self.stat_begin(c.body.end);
+            }
+            Handler::TwrRethrow(r, var, try_pos) => {
+                self.stat_begin(try_pos);
+                let throwable = self.throwable();
+                let limit = self.open_scope();
+                let t = self.declare(r.primary, false);
+                self.store_local(t, &throwable);
+                let mut skip = Vec::new();
+                if !r.non_null {
+                    let ty = self.local_ty(r.var);
+                    self.load_local(var, &ty);
+                    skip.extend(self.branch(Opcode::Ifnull));
+                }
+                self.gen_try(
+                    TryBody::Close(r, var),
+                    &[Handler::Suppress(r)],
+                    FinKind::Empty,
+                    true,
+                    TryPositions {
+                        body_end: try_pos,
+                        end: try_pos,
+                        fin_first: try_pos,
+                        fin_end: try_pos,
+                    },
+                );
+                self.resolve(skip);
+                self.load_local(t, &throwable);
+                self.op(Opcode::Athrow, 1, None);
+                self.alive = false;
+                self.close_scope(limit);
+            }
+            Handler::Suppress(r) => {
+                let throwable = self.throwable();
+                let limit = self.open_scope();
+                let x = self.declare(r.suppressed, false);
+                self.store_local(x, &throwable);
+                let t = self.slot(r.primary);
+                self.load_local(t, &throwable);
+                self.load_local(x, &throwable);
+                let i = self.pool.method_ref(
+                    "java/lang/Throwable",
+                    "addSuppressed",
+                    "(Ljava/lang/Throwable;)V",
+                );
+                self.op_const(Opcode::Invokevirtual, i, 2, None);
+                self.close_scope(limit);
+            }
+        }
+    }
+
+    fn gen_close(&mut self, r: &'u Resource, slot: u16) {
+        let ty = self.local_ty(r.var);
+        self.load_local(slot, &ty);
+        let i = self.member_ref(&r.close, false);
+        match r.close_kind {
+            InvokeKind::Interface => {
+                self.emit(Insn::InvokeInterface { index: i, count: 1 }, 1, None)
+            }
+            InvokeKind::Static => self.op_const(Opcode::Invokestatic, i, 1, None),
+            InvokeKind::Special => self.op_const(Opcode::Invokespecial, i, 1, None),
+            InvokeKind::Virtual => self.op_const(Opcode::Invokevirtual, i, 1, None),
+        }
+    }
+
+    fn gen_close_checked(&mut self, r: &'u Resource, slot: u16) {
+        if r.non_null {
+            self.gen_close(r, slot);
+            return;
+        }
+        let ty = self.local_ty(r.var);
+        self.load_local(slot, &ty);
+        let skip: Vec<Label> = self.branch(Opcode::Ifnull).into_iter().collect();
+        self.gen_close(r, slot);
+        self.resolve(skip);
+    }
+
+    fn gen_twr_block(&mut self, res: &'u [Resource], body: &'u Block, try_pos: TextSize) {
+        let limit = self.open_scope();
+        let r = &res[0];
+        self.stat_begin(r.pos);
+        self.gen_expr(&r.init);
+        let slot = self.declare(r.var, false);
+        let ty = self.local_ty(r.var);
+        self.store_local(slot, &ty);
+        let inner = if res.len() > 1 {
+            TryBody::Twr(&res[1..], body, try_pos)
+        } else {
+            TryBody::Block(body)
+        };
+        self.gen_try(
+            inner,
+            &[Handler::TwrRethrow(r, slot, try_pos)],
+            FinKind::TwrClose(r, slot),
+            true,
+            TryPositions {
+                body_end: body.end,
+                end: body.end,
+                fin_first: body.end,
+                fin_end: body.end,
+            },
+        );
+        self.close_scope(limit);
+    }
+
+    pub(super) fn gen_try_stmt(&mut self, t: &'u TryStmt, try_pos: TextSize) {
+        if !t.resources.is_empty() && t.catches.is_empty() && t.finalizer.is_none() {
+            self.gen_twr_block(&t.resources, &t.body, try_pos);
+            return;
+        }
+        let body = if t.resources.is_empty() {
+            TryBody::Block(&t.body)
+        } else {
+            TryBody::Twr(&t.resources, &t.body, try_pos)
+        };
+        let handlers: Vec<Handler<'u>> = t.catches.iter().map(Handler::User).collect();
+        let fin = match &t.finalizer {
+            Some(f) => FinKind::Block(f),
+            None => FinKind::Empty,
+        };
+        let (fin_first, fin_end) = match &t.finalizer {
+            Some(f) => (first_stat_pos(f), f.end),
+            None => (t.end, t.end),
+        };
+        self.gen_try(
+            body,
+            &handlers,
+            fin,
+            true,
+            TryPositions {
+                body_end: t.body.end,
+                end: t.end,
+                fin_first,
+                fin_end,
+            },
+        );
+    }
+
+    pub(super) fn gen_synchronized(&mut self, lock: &Expr, temp: LocalId, body: &'u Block) {
+        let limit = self.open_scope();
+        self.gen_expr(lock);
+        let top = self.state.top().cloned().unwrap_or(VT::Null);
+        self.op(Opcode::Dup, 0, Some(top));
+        let slot = self.declare(temp, false);
+        let ty = self.local_ty(temp);
+        self.store_local(slot, &ty);
+        self.op(Opcode::Monitorenter, 1, None);
+        self.gen_try(
+            TryBody::Block(body),
+            &[],
+            FinKind::Sync(slot),
+            false,
+            TryPositions {
+                body_end: body.end,
+                end: body.end,
+                fin_first: body.end,
+                fin_end: body.end,
+            },
+        );
+        self.close_scope(limit);
+    }
+
+    pub(super) fn gen_assert(&mut self, cond: &Expr, detail: Option<&Expr>, ctor: &MemberRef) {
+        if cond.constant.as_ref().and_then(Const::as_bool) == Some(true) {
+            return;
+        }
+        let i = self
+            .pool
+            .field_ref(self.class_name.as_str(), "$assertionsDisabled", "Z");
+        self.op_const(Opcode::Getstatic, i, 0, Some(VT::Int));
+        let first = Cond::new(CondOp::Op(Opcode::Ifne)).negate();
+        let c = if cond.constant.as_ref().and_then(Const::as_bool) == Some(false) {
+            first
+        } else {
+            let false_jumps = self.jump_false(&first);
+            self.resolve(first.true_jumps);
+            let mut r = self.gen_cond(cond).negate();
+            let mut merged = false_jumps;
+            merged.append(&mut r.false_jumps);
+            Cond {
+                op: r.op,
+                true_jumps: r.true_jumps,
+                false_jumps: merged,
+            }
+        };
+        let else_chain = self.jump_false(&c);
+        if !c.is_false() {
+            self.resolve(c.true_jumps);
+            let new = Expr::new(
+                ExprKind::New {
+                    class: ctor.owner,
+                    ctor: *ctor,
+                    args: detail.cloned().into_iter().collect(),
+                    thrown: Box::new([]),
+                },
+                Type::class(ctor.owner),
+                cond.pos,
+            );
+            self.gen_expr(&new);
+            self.op(Opcode::Athrow, 1, None);
+            self.alive = false;
+        }
+        self.resolve(else_chain);
+    }
+
+    pub fn gen_assertions_init(&mut self, pos: TextSize) {
+        self.stat_begin(pos);
+        let name = self.class_name;
+        let c = self.pool.class(name.as_str());
+        self.emit(
+            Insn::Ldc {
+                index: c,
+                wide: false,
+            },
+            0,
+            Some(VT::Ref(Symbol::intern("java/lang/Class"))),
+        );
+        let i = self
+            .pool
+            .method_ref("java/lang/Class", "desiredAssertionStatus", "()Z");
+        self.op_const(Opcode::Invokevirtual, i, 1, Some(VT::Int));
+        let c = Cond::new(CondOp::Op(Opcode::Ifne)).negate();
+        self.load_cond(c);
+        let f = self
+            .pool
+            .field_ref(name.as_str(), "$assertionsDisabled", "Z");
+        self.op_const(Opcode::Putstatic, f, 1, None);
+    }
+
+    fn bind_entry(&mut self, label: Label, state: &State) {
+        self.flush_goto();
+        self.code.bind(label);
+        self.bound.insert(label);
+        self.state = state.clone();
+        self.alive = true;
+        self.frame_here(label);
+    }
+
+    fn emit_switch(&mut self, keys: &[(i32, usize)], ncases: usize) -> (Vec<Label>, Label, State) {
+        let labels: Vec<Label> = (0..ncases).map(|_| self.code.new_label()).collect();
+        let default = self.code.new_label();
+        let nlabels = keys.len() as i64;
+        let (lo, hi) = keys.iter().fold((i32::MAX, i32::MIN), |(lo, hi), (k, _)| {
+            (lo.min(*k), hi.max(*k))
+        });
+        let table_space = 4 + (hi as i64 - lo as i64 + 1);
+        let table_time = 3;
+        let lookup_space = 3 + 2 * nlabels;
+        let lookup_time = nlabels;
+        let table = nlabels > 0 && table_space + 3 * table_time <= lookup_space + 3 * lookup_time;
+        let insn = if table {
+            let mut targets = vec![default; (hi as i64 - lo as i64 + 1) as usize];
+            for (k, c) in keys {
+                targets[(*k as i64 - lo as i64) as usize] = labels[*c];
+            }
+            Insn::TableSwitch {
+                default,
+                low: lo,
+                targets,
+            }
+        } else {
+            let mut pairs: Vec<(i32, Label)> = keys.iter().map(|(k, c)| (*k, labels[*c])).collect();
+            pairs.sort_by_key(|p| p.0);
+            Insn::LookupSwitch { default, pairs }
+        };
+        self.emit(insn, 1, None);
+        let state = self.state.clone();
+        self.alive = false;
+        (labels, default, state)
+    }
+
+    fn gen_cases(&mut self, target: TargetId, cases: &'u [Case], keys: &[(i32, usize)]) {
+        let (labels, default, state_switch) = self.emit_switch(keys, cases.len());
+        self.targets.insert(target, JumpEnv::default());
+        self.envs.push(Env::Target(target));
+        let mut default_bound = false;
+        for (i, c) in cases.iter().enumerate() {
+            self.bind_entry(labels[i], &state_switch);
+            if c.is_default {
+                self.code.bind(default);
+                self.bound.insert(default);
+                default_bound = true;
+            }
+            for s in &c.stmts {
+                self.gen_stmt(s);
+            }
+            if c.rule
+                && self.alive
+                && let Some(l) = self.branch(Opcode::Goto)
+                && let Some(env) = self.targets.get_mut(&target)
+            {
+                env.breaks.push(l);
+            }
+        }
+        self.envs.pop();
+        let env = self.targets.remove(&target).unwrap_or_default();
+        self.resolve(env.breaks);
+        if !default_bound {
+            self.bind_entry(default, &state_switch);
+        }
+    }
+
+    pub(super) fn gen_switch(&mut self, sw: &'u SwitchStmt) {
+        let limit = self.open_scope();
+        match sw.kind {
+            SwitchKind::Int => {
+                self.gen_expr(&sw.selector);
+                if sw.cases.is_empty() {
+                    self.op(Opcode::Pop, 1, None);
+                } else {
+                    let keys: Vec<(i32, usize)> = sw
+                        .cases
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(i, c)| {
+                            c.labels
+                                .iter()
+                                .filter_map(move |(k, _)| k.as_int().map(|k| (k, i)))
+                        })
+                        .collect();
+                    self.gen_cases(sw.target, &sw.cases, &keys);
+                }
+            }
+            SwitchKind::String => self.gen_string_switch(sw),
+        }
+        self.close_scope(limit);
+    }
+
+    fn gen_string_switch(&mut self, sw: &'u SwitchStmt) {
+        let string = Type::class(
+            self.model
+                .enter_class(ModuleId::UNNAMED, "java/lang/String"),
+        );
+        let int = Type::Primitive(PrimitiveType::Int);
+        self.gen_expr(&sw.selector);
+        if sw.cases.is_empty() {
+            let top = self.state.top().cloned().unwrap_or(VT::Null);
+            self.op(Opcode::Dup, 0, Some(top));
+            let i = self.pool.method_ref(
+                "java/util/Objects",
+                "requireNonNull",
+                "(Ljava/lang/Object;)Ljava/lang/Object;",
+            );
+            self.op_const(
+                Opcode::Invokestatic,
+                i,
+                1,
+                Some(VT::Ref(Symbol::intern("java/lang/Object"))),
+            );
+            self.op(Opcode::Pop, 1, None);
+            self.op(Opcode::Pop, 1, None);
+            return;
+        }
+        let Some([s_var, tmp_var]) = sw.temps else {
+            return;
+        };
+        let s = self.declare(s_var, false);
+        self.store_local(s, &string);
+        self.push_const(&Const::Int(-1), &int);
+        let tmp = self.declare(tmp_var, false);
+        self.store_local(tmp, &int);
+        let mut positions: Vec<(Vec<u16>, i32)> = Vec::new();
+        let mut hashes: Vec<(i32, Vec<usize>)> = Vec::new();
+        let mut position = 0i32;
+        for c in &sw.cases {
+            for (k, _) in &c.labels {
+                if let Const::String(units) = k {
+                    let units: Vec<u16> = units.to_vec();
+                    let h = units
+                        .iter()
+                        .fold(0i32, |h, &u| h.wrapping_mul(31).wrapping_add(u as i32));
+                    let idx = positions.len();
+                    positions.push((units, position));
+                    match hashes.iter_mut().find(|(hh, _)| *hh == h) {
+                        Some((_, v)) => v.push(idx),
+                        None => hashes.push((h, vec![idx])),
+                    }
+                }
+                position += 1;
+            }
+            if c.is_default {
+                position += 1;
+            }
+        }
+        self.load_local(s, &string);
+        let i = self.pool.method_ref("java/lang/String", "hashCode", "()I");
+        self.op_const(Opcode::Invokevirtual, i, 1, Some(VT::Int));
+        if hashes.is_empty() {
+            self.op(Opcode::Pop, 1, None);
+        } else {
+            self.gen_hash_switch(s, tmp, &positions, &hashes);
+        }
+        self.load_local(tmp, &int);
+        let mut keys = Vec::new();
+        let mut position = 0i32;
+        for (i, c) in sw.cases.iter().enumerate() {
+            for _ in &c.labels {
+                keys.push((position, i));
+                position += 1;
+            }
+            if c.is_default {
+                position += 1;
+            }
+        }
+        self.gen_cases(sw.target, &sw.cases, &keys);
+    }
+
+    fn gen_hash_switch(
+        &mut self,
+        s: u16,
+        tmp: u16,
+        positions: &[(Vec<u16>, i32)],
+        hashes: &[(i32, Vec<usize>)],
+    ) {
+        let string = Type::class(
+            self.model
+                .enter_class(ModuleId::UNNAMED, "java/lang/String"),
+        );
+        let int = Type::Primitive(PrimitiveType::Int);
+        let keys: Vec<(i32, usize)> = hashes
+            .iter()
+            .enumerate()
+            .map(|(i, (h, _))| (*h, i))
+            .collect();
+        let (labels, default, state_switch) = self.emit_switch(&keys, hashes.len());
+        let mut exits = Vec::new();
+        let equals = self
+            .pool
+            .method_ref("java/lang/String", "equals", "(Ljava/lang/Object;)Z");
+        for (ci, (_, group)) in hashes.iter().enumerate() {
+            self.bind_entry(labels[ci], &state_switch);
+            let mut done = Vec::new();
+            for (n, &idx) in group.iter().rev().enumerate() {
+                let (units, pos) = positions[idx].clone();
+                self.load_local(s, &string);
+                let c = self.pool.string_utf16(&units);
+                self.emit(
+                    Insn::Ldc {
+                        index: c,
+                        wide: false,
+                    },
+                    0,
+                    Some(VT::Ref(Symbol::intern("java/lang/String"))),
+                );
+                self.op_const(Opcode::Invokevirtual, equals, 2, Some(VT::Int));
+                let else_chain: Vec<Label> = self.branch(Opcode::Ifeq).into_iter().collect();
+                self.push_const(&Const::Int(pos), &int);
+                self.store_local(tmp, &int);
+                if n + 1 < group.len() {
+                    done.extend(self.branch(Opcode::Goto));
+                    self.resolve(else_chain);
+                } else {
+                    done.extend(else_chain);
+                }
+            }
+            self.resolve(done);
+            exits.extend(self.branch(Opcode::Goto));
+        }
+        self.resolve(exits);
+        self.bind_entry(default, &state_switch);
+    }
+}

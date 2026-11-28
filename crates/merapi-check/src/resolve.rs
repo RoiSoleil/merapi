@@ -28,6 +28,15 @@ pub struct Cand {
     pub flags: Flags,
     pub ret: Type,
     pub descriptor: Symbol,
+    pub thrown: Box<[Type]>,
+}
+
+pub fn thrown_types(info: &merapi_model::MethodInfo, model: &merapi_model::Model) -> Box<[Type]> {
+    info.throws
+        .iter()
+        .filter(|t| !matches!(t, Type::TypeVar(_)))
+        .map(|t| t.erasure(model))
+        .collect()
 }
 
 impl Cand {
@@ -173,8 +182,20 @@ impl Attr<'_, '_> {
             owner_is_interface,
         };
         let constant = self.field_constant(field, &ty);
+        let this_type = Type::class(self.cx.class);
+        let named = match &receiver {
+            None => !explicit_type,
+            Some(r) => matches!(r.kind, ExprKind::This) && r.ty == this_type,
+        };
         if is_static {
-            let mut e = Expr::new(ExprKind::StaticField(member), ty, pos);
+            let mut e = Expr::new(
+                ExprKind::StaticField {
+                    field: member,
+                    named,
+                },
+                ty,
+                pos,
+            );
             e.constant = constant;
             match receiver {
                 Some(r) if !matches!(r.kind, ExprKind::This) => Expr::new(
@@ -206,6 +227,7 @@ impl Attr<'_, '_> {
                 ExprKind::Field {
                     receiver: Box::new(receiver),
                     field: member,
+                    named,
                 },
                 ty,
                 pos,
@@ -372,7 +394,7 @@ impl Attr<'_, '_> {
     pub fn value_location(&self, e: &Expr, site_node: &SyntaxNode) -> String {
         let var_name = match &e.kind {
             ExprKind::Local(id) => Some(self.locals[id.index()].name.to_string()),
-            ExprKind::Field { field, .. } | ExprKind::StaticField(field) => {
+            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
                 Some(field.name.to_string())
             }
             _ => None,
@@ -432,6 +454,7 @@ impl Attr<'_, '_> {
                 flags: info.flags,
                 ret: info.ret.erasure(model),
                 descriptor: info.descriptor,
+                thrown: thrown_types(info, model),
             });
         }
         (out, hidden)
@@ -460,6 +483,7 @@ impl Attr<'_, '_> {
                 flags: info.flags,
                 ret: Type::Void,
                 descriptor: info.descriptor,
+                thrown: thrown_types(info, model),
             });
         }
         (out, hidden)

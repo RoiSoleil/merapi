@@ -1133,7 +1133,29 @@ impl CatchClause {
     }
 }
 
+impl Resource {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
+    pub fn ty(&self) -> Option<Type> {
+        child(&self.syntax)
+    }
+
+    pub fn declarator(&self) -> Option<VariableDeclarator> {
+        child(&self.syntax)
+    }
+
+    pub fn expr(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+}
+
 impl CatchParameter {
+    pub fn modifiers(&self) -> Option<Modifiers> {
+        child(&self.syntax)
+    }
+
     pub fn types(&self) -> Vec<Type> {
         match child::<Type>(&self.syntax) {
             Some(Type::UnionType(u)) => u.types().collect(),
@@ -1539,6 +1561,10 @@ impl MethodRef {
 
 impl ClassLiteral {
     pub fn ty(&self) -> Option<Expr> {
+        child(&self.syntax)
+    }
+
+    pub fn class_type(&self) -> Option<Type> {
         child(&self.syntax)
     }
 }

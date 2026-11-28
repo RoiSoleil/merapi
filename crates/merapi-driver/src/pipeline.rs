@@ -125,12 +125,21 @@ struct Reporter<'e, 'o, 'w> {
     out: &'o mut Output<'w>,
     sources: &'e SourceMap,
     nowarn: bool,
+    reported: std::collections::HashSet<(merapi_span::FileId, u32)>,
 }
 
 impl Reporter<'_, '_, '_> {
     fn emit(&mut self, diagnostics: &[Diagnostic]) {
         for d in diagnostics {
             if self.nowarn && d.severity == merapi_diag::Severity::Warning {
+                continue;
+            }
+            if d.severity == merapi_diag::Severity::Error
+                && let Some(label) = &d.primary
+                && !self
+                    .reported
+                    .insert((label.span.file, u32::from(label.span.range.start())))
+            {
                 continue;
             }
             let text = self.emitter.emit(d, self.sources);
@@ -160,6 +169,7 @@ pub fn compile(
         out,
         sources,
         nowarn: options.flags.iter().any(|f| f == "-nowarn"),
+        reported: std::collections::HashSet::new(),
     };
     let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
     if let Some(jobs) = options.jobs {

@@ -233,9 +233,86 @@ pub const ABSTRACT_INSTANTIATION: MessageKey = MessageKey {
 
 pub const CANT_ASSIGN_FINAL: MessageKey = MessageKey {
     code: "M2034",
-    merapi: "cannot assign to final variable `{0}`",
-    javac: "cannot assign a value to final variable {0}",
+    merapi: "cannot assign to {0} variable `{1}`",
+    javac: "cannot assign a value to {0} variable {1}",
+    ecj: "The final local variable {1} cannot be assigned. It must be blank and not using a compound assignment",
+};
+
+pub const CANT_ASSIGN_FINAL_FIELD: MessageKey = MessageKey {
+    code: "M2034",
+    merapi: "cannot assign to {0} field `{1}`",
+    javac: "cannot assign a value to {0} variable {1}",
+    ecj: "The final field {2}.{1} cannot be assigned",
+};
+
+pub const TRY_RESOURCE_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
+    code: "M2100",
+    merapi: "cannot assign to try-with-resources variable `{0}`",
+    javac: "auto-closeable resource {0} may not be assigned",
+    ecj: "The resource {0} of a try-with-resources statement cannot be assigned",
+};
+
+pub const VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED: MessageKey = MessageKey {
+    code: "M2101",
+    merapi: "variable `{0}` might not have been initialized",
+    javac: "variable {0} might not have been initialized",
+    ecj: "The local variable {0} may not have been initialized",
+};
+
+pub const FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED: MessageKey = MessageKey {
+    code: "M2101",
+    merapi: "final field `{0}` might not have been initialized",
+    javac: "variable {0} might not have been initialized",
+    ecj: "The blank final field {0} may not have been initialized",
+};
+
+pub const VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR: MessageKey = MessageKey {
+    code: "M2102",
+    merapi: "final field `{0}` is not initialized by the default constructor",
+    javac: "variable {0} not initialized in the default constructor",
+    ecj: "The blank final field {0} may not have been initialized",
+};
+
+pub const VAR_MIGHT_ALREADY_BE_ASSIGNED: MessageKey = MessageKey {
+    code: "M2103",
+    merapi: "final variable `{0}` might already have been assigned",
+    javac: "variable {0} might already have been assigned",
+    ecj: "The final local variable {0} may already have been assigned",
+};
+
+pub const FIELD_MIGHT_ALREADY_BE_ASSIGNED: MessageKey = MessageKey {
+    code: "M2103",
+    merapi: "final field `{0}` might already have been assigned",
+    javac: "variable {0} might already have been assigned",
+    ecj: "The final field {0} may already have been assigned",
+};
+
+pub const VAR_MIGHT_BE_ASSIGNED_IN_LOOP: MessageKey = MessageKey {
+    code: "M2104",
+    merapi: "final variable `{0}` might be assigned in a loop",
+    javac: "variable {0} might be assigned in loop",
+    ecj: "The final local variable {0} may already have been assigned",
+};
+
+pub const FIELD_MIGHT_BE_ASSIGNED_IN_LOOP: MessageKey = MessageKey {
+    code: "M2104",
+    merapi: "final field `{0}` might be assigned in a loop",
+    javac: "variable {0} might be assigned in loop",
+    ecj: "The final field {0} may already have been assigned",
+};
+
+pub const FINAL_PARAMETER_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
+    code: "M2105",
+    merapi: "cannot assign to final parameter `{0}`",
+    javac: "final parameter {0} may not be assigned",
     ecj: "The final local variable {0} cannot be assigned. It must be blank and not using a compound assignment",
+};
+
+pub const MULTICATCH_PARAMETER_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
+    code: "M2106",
+    merapi: "cannot assign to multi-catch parameter `{0}`",
+    javac: "multi-catch parameter {0} may not be assigned",
+    ecj: "The parameter {0} of a multi-catch block cannot be assigned",
 };
 
 pub const NOT_A_VARIABLE: MessageKey = MessageKey {
@@ -369,4 +446,123 @@ pub const INITIALIZER_MUST_COMPLETE: MessageKey = MessageKey {
     merapi: "this initializer cannot complete normally",
     javac: "initializer must be able to complete normally",
     ecj: "Initializer does not complete normally",
+};
+
+pub const UNREPORTED_EXCEPTION: MessageKey = MessageKey {
+    code: "M2110",
+    merapi: "unreported exception `{0}`: it must be caught or declared to be thrown",
+    javac: "unreported exception {0}; must be caught or declared to be thrown",
+    ecj: "Unhandled exception type {0}",
+};
+
+pub const UNREPORTED_EXCEPTION_DEFAULT_CTOR: MessageKey = MessageKey {
+    code: "M2111",
+    merapi: "unreported exception `{0}` in the default constructor",
+    javac: "unreported exception {0} in default constructor",
+    ecj: "Default constructor cannot handle exception type {0} thrown by implicit super constructor. Must define an explicit constructor",
+};
+
+pub const UNREPORTED_EXCEPTION_IMPLICIT_CLOSE: MessageKey = MessageKey {
+    code: "M2112",
+    merapi: "unreported exception `{0}` thrown by the implicit call to close() on resource `{1}`",
+    javac: "unreported exception {0}; must be caught or declared to be thrown\n  exception thrown from implicit call to close() on resource variable '{1}'",
+    ecj: "Unhandled exception type {0} thrown by automatic close() invocation on {1}",
+};
+
+pub const EXCEPT_ALREADY_CAUGHT: MessageKey = MessageKey {
+    code: "M2113",
+    merapi: "exception `{0}` has already been caught",
+    javac: "exception {0} has already been caught",
+    ecj: "Unreachable catch block for {0}. It is already handled by the catch block for {0}",
+};
+
+pub const EXCEPT_NEVER_THROWN: MessageKey = MessageKey {
+    code: "M2114",
+    merapi: "exception `{0}` is never thrown in the body of the try statement",
+    javac: "exception {0} is never thrown in body of corresponding try statement",
+    ecj: "Unreachable catch block for {0}. This exception is never thrown from the try statement body",
+};
+
+pub const UNREACHABLE_CATCH: MessageKey = MessageKey {
+    code: "M2115",
+    merapi: "unreachable catch clause: thrown type `{0}` has already been caught",
+    javac: "unreachable catch clause\n  thrown type {0} has already been caught",
+    ecj: "Unreachable catch block for {0}. It is already handled by the catch block for {0}",
+};
+
+pub const UNREACHABLE_CATCH1: MessageKey = MessageKey {
+    code: "M2115",
+    merapi: "unreachable catch clause: thrown types `{0}` have already been caught",
+    javac: "unreachable catch clause\n  thrown types {0} have already been caught",
+    ecj: "Unreachable catch block for {0}. It is already handled by the catch block for {0}",
+};
+
+pub const MULTICATCH_TYPES_MUST_BE_DISJOINT: MessageKey = MessageKey {
+    code: "M2116",
+    merapi: "alternatives in a multi-catch cannot be related by subclassing: `{0}` is a subclass of `{1}`",
+    javac: "Alternatives in a multi-catch statement cannot be related by subclassing\n  Alternative {0} is a subclass of alternative {1}",
+    ecj: "The exception {0} is already caught by the alternative {1}",
+};
+
+pub const DUPLICATE_CASE_LABEL: MessageKey = MessageKey {
+    code: "M2120",
+    merapi: "duplicate case label",
+    javac: "duplicate case label",
+    ecj: "Duplicate case",
+};
+
+pub const DUPLICATE_DEFAULT_LABEL: MessageKey = MessageKey {
+    code: "M2121",
+    merapi: "duplicate default label",
+    javac: "duplicate default label",
+    ecj: "The default case is already defined",
+};
+
+pub const CONST_EXPR_REQ: MessageKey = MessageKey {
+    code: "M2122",
+    merapi: "case labels must be constant expressions",
+    javac: "constant expression required",
+    ecj: "case expressions must be constant expressions",
+};
+
+pub const STRING_CONST_REQ: MessageKey = MessageKey {
+    code: "M2123",
+    merapi: "case labels of a string switch must be constant strings",
+    javac: "constant string expression required",
+    ecj: "case expressions must be constant expressions",
+};
+
+pub const CONSTANT_LABEL_NOT_COMPATIBLE: MessageKey = MessageKey {
+    code: "M2124",
+    merapi: "constant label of type `{0}` is not compatible with the selector type `{1}`",
+    javac: "constant label of type {0} is not compatible with switch selector type {1}",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+};
+
+pub const TRY_NOT_APPLICABLE: MessageKey = MessageKey {
+    code: "M2117",
+    merapi: "try-with-resources is not applicable to `{0}`: it does not implement `{1}`",
+    javac: "incompatible types: try-with-resources not applicable to variable type\n    ({0} cannot be converted to {1})",
+    ecj: "The resource type {0} does not implement java.lang.AutoCloseable",
+};
+
+pub const TRY_WITH_RESOURCES_EXPR_NEEDS_VAR: MessageKey = MessageKey {
+    code: "M2118",
+    merapi: "a try-with-resources resource must be a declaration or a variable",
+    javac: "the try-with-resources resource must either be a variable declaration or an expression denoting\na reference to a final or effectively final variable",
+    ecj: "The resource of a try-with-resources must be a variable declaration or a final or effectively final variable",
+};
+
+pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
+    code: "M2119",
+    merapi: "expected a reference type, found `{0}`",
+    javac: "unexpected type\n  required: reference\n  found:    {0}",
+    ecj: "{0} is not a valid type's argument for the synchronized statement",
+};
+
+pub const DIFFERENT_CASE_KINDS: MessageKey = MessageKey {
+    code: "M2125",
+    merapi: "different case kinds used in the switch",
+    javac: "different case kinds used in the switch",
+    ecj: "Mixing of different kinds of case statements '->' and ':' is not allowed within a switch",
 };

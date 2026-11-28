@@ -54,6 +54,9 @@ pub fn generate(
             fb.attributes.push(Attr::ConstantValue(c));
         }
     }
+    if unit.uses_assert {
+        cb.add_field(0x1018, "$assertionsDisabled", "Z");
+    }
     let mut uses_indy = false;
     for m in &unit.methods {
         let is_static = m.flags.contains(Flags::STATIC);
@@ -75,7 +78,7 @@ pub fn generate(
                     g.param(p);
                 }
                 let mut stmts = body.stmts.iter();
-                if let MethodKind::Constructor { calls_this } = m.kind {
+                if let MethodKind::Constructor { calls_this, .. } = m.kind {
                     if let Some(first) = stmts.next() {
                         g.gen_stmt(first);
                     }
@@ -93,6 +96,12 @@ pub fn generate(
             }
             None => None,
         };
+        let thrown: Vec<u16> = m
+            .throws
+            .iter()
+            .filter_map(Type::class_id)
+            .map(|c| cb.pool.class(model.class_name(c).as_str()))
+            .collect();
         let mb = cb.add_method(
             access(m.flags, 0x1DFF),
             m.name.as_str(),
@@ -101,8 +110,11 @@ pub fn generate(
         if let Some(code) = code {
             mb.set_code(code);
         }
+        if !thrown.is_empty() {
+            mb.attributes.push(Attr::Exceptions(thrown));
+        }
     }
-    if unit.initializers.iter().any(Initializer::is_static) {
+    if unit.uses_assert || unit.initializers.iter().any(Initializer::is_static) {
         let mut g = MethodGen::new(
             model,
             unit,
@@ -113,6 +125,9 @@ pub fn generate(
             false,
             Type::Void,
         );
+        if unit.uses_assert {
+            g.gen_assertions_init(unit.decl_pos);
+        }
         gen_initializers(&mut g, unit, true);
         let end = unit
             .initializers
@@ -123,7 +138,7 @@ pub fn generate(
                 Initializer::Field { pos, .. } => *pos,
                 Initializer::Block { body, .. } => body.end,
             })
-            .unwrap_or_default();
+            .unwrap_or(unit.decl_pos);
         g.gen_return_if_alive(end);
         let (code, indy) = g.finish();
         uses_indy |= indy;

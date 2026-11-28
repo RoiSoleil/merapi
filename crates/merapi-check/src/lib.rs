@@ -1,13 +1,17 @@
+mod assign;
 mod attr;
+mod bits;
 mod body;
 mod constfold;
 mod enter;
+mod exc;
 mod expr;
 mod flow;
 pub mod ir;
 pub mod jstring;
 pub mod messages;
 mod resolve;
+mod stmts;
 pub mod types;
 
 pub use attr::{Attributed, attribute};

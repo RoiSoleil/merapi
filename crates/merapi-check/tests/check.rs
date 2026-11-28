@@ -63,7 +63,10 @@ fn default_constructor_comes_first() {
     assert_eq!(names, ["<init>", "m"]);
     assert_eq!(
         units[0].methods[0].kind,
-        MethodKind::Constructor { calls_this: false }
+        MethodKind::Constructor {
+            calls_this: false,
+            generated: true
+        }
     );
 }
 

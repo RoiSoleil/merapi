@@ -130,10 +130,7 @@ impl Attr<'_, '_> {
                 self.unsupported(node, "method references");
                 Expr::error(pos)
             }
-            ast::Expr::ClassLiteral(_) => {
-                self.unsupported(node, "class literals");
-                Expr::error(pos)
-            }
+            ast::Expr::ClassLiteral(c) => self.class_literal(c, node),
             ast::Expr::SwitchExpr(_) => {
                 self.unsupported(node, "switch expressions");
                 Expr::error(pos)
@@ -352,6 +349,7 @@ impl Attr<'_, '_> {
         let super_call = matches!(site, Site::Super);
         let (kind, member) = self.invoke_kind(&cand, site_class, super_call);
         let ret = cand.ret.clone();
+        let thrown = cand.thrown.clone();
         if cand.is_static() {
             let call = Expr::new(
                 ExprKind::Invoke {
@@ -359,6 +357,7 @@ impl Attr<'_, '_> {
                     receiver: None,
                     method: member,
                     args,
+                    thrown,
                 },
                 ret.clone(),
                 pos,
@@ -394,6 +393,7 @@ impl Attr<'_, '_> {
                 receiver: Some(Box::new(receiver)),
                 method: member,
                 args,
+                thrown,
             },
             ret,
             pos,
@@ -453,6 +453,7 @@ impl Attr<'_, '_> {
                         ))),
                         method: member,
                         args,
+                        thrown: cand.thrown.clone(),
                     },
                     Type::Void,
                     pos,
@@ -506,11 +507,17 @@ impl Attr<'_, '_> {
         }
         let call = self.resolve_ctor_call(class, args, pos, at);
         match call.kind {
-            ExprKind::Invoke { method, args, .. } => Expr::new(
+            ExprKind::Invoke {
+                method,
+                args,
+                thrown,
+                ..
+            } => Expr::new(
                 ExprKind::New {
                     class,
                     ctor: method,
                     args,
+                    thrown,
                 },
                 Type::class(class),
                 pos,
@@ -803,28 +810,36 @@ impl Attr<'_, '_> {
                 let info = &self.info[id.index()];
                 if info.is_final && info.has_init {
                     let name = self.locals[id.index()].name.to_string();
-                    self.error(messages::CANT_ASSIGN_FINAL, at, &[name]);
+                    if info.kind == VarKind::Resource {
+                        self.error(messages::TRY_RESOURCE_MAY_NOT_BE_ASSIGNED, at, &[name]);
+                    } else {
+                        self.error(
+                            messages::CANT_ASSIGN_FINAL,
+                            at,
+                            &["final".to_string(), name],
+                        );
+                    }
                     return None;
                 }
             }
-            ExprKind::Field { field, receiver } => {
-                let this_receiver = matches!(receiver.kind, ExprKind::This);
-                if self.final_field(field)
-                    && !(self.in_ctor
-                        && !self.is_static
-                        && this_receiver
-                        && field.owner == self.cx.class)
+            ExprKind::Field { field, named, .. } | ExprKind::StaticField { field, named } => {
+                if let Some((id, flags)) = self.field_flags(field)
+                    && flags.contains(Flags::FINAL)
                 {
-                    self.error(messages::CANT_ASSIGN_FINAL, at, &[field.name.to_string()]);
-                    return None;
-                }
-            }
-            ExprKind::StaticField(field) => {
-                if self.final_field(field)
-                    && !(self.in_ctor && self.is_static && field.owner == self.cx.class)
-                {
-                    self.error(messages::CANT_ASSIGN_FINAL, at, &[field.name.to_string()]);
-                    return None;
+                    let is_static = flags.contains(Flags::STATIC);
+                    let own = id.class == self.cx.class;
+                    let has_init = own && self.cx.field_has_init(id.index as usize);
+                    let assignable = *named && own && self.in_ctor && is_static == self.is_static;
+                    if has_init || !assignable {
+                        let kind = if is_static { "static final" } else { "final" };
+                        let owner = self.types().simple_name(id.class);
+                        self.error(
+                            messages::CANT_ASSIGN_FINAL_FIELD,
+                            at,
+                            &[kind.to_string(), field.name.to_string(), owner],
+                        );
+                        return None;
+                    }
                 }
             }
             ExprKind::ArrayElement { .. } => {}
@@ -837,13 +852,11 @@ impl Attr<'_, '_> {
         Some(e)
     }
 
-    fn final_field(&self, field: &MemberRef) -> bool {
+    fn field_flags(&self, field: &MemberRef) -> Option<(merapi_model::FieldId, Flags)> {
         let model = self.model();
         match model.find_field(field.owner, field.name.as_str()) {
-            Ok(FieldLookup::Found(f)) => model
-                .field(f)
-                .is_some_and(|i| i.flags.contains(Flags::FINAL)),
-            _ => false,
+            Ok(FieldLookup::Found(f)) => model.field(f).map(|i| (f, i.flags)),
+            _ => None,
         }
     }
 

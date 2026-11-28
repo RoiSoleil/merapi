@@ -783,6 +783,13 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
+                        let throws = self.throws(
+                            &scope,
+                            &types,
+                            m.throws_clause(),
+                            file.file,
+                            &mut diagnostics,
+                        );
                         let name = Symbol::intern(&ast::token_name(&name_tok));
                         let descriptor =
                             merapi_model::types::method_descriptor(&params, &ret, model);
@@ -819,7 +826,7 @@ impl Sources {
                             type_params: Box::new([]),
                             params: params.into_boxed_slice(),
                             ret,
-                            throws: Box::new([]),
+                            throws,
                             parameters: parameters.into_boxed_slice(),
                             generic_signature: false,
                             signature_throws: false,
@@ -843,6 +850,13 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
+                        let throws = self.throws(
+                            &scope,
+                            &types,
+                            c.throws_clause(),
+                            file.file,
+                            &mut diagnostics,
+                        );
                         let name = Symbol::intern("<init>");
                         if self.duplicate_method(model, &methods, name, &params) {
                             diagnostics.push(
@@ -872,7 +886,7 @@ impl Sources {
                             type_params: Box::new([]),
                             params: params.into_boxed_slice(),
                             ret: Type::Void,
-                            throws: Box::new([]),
+                            throws,
                             parameters: parameters.into_boxed_slice(),
                             generic_signature: false,
                             signature_throws: false,
@@ -971,6 +985,38 @@ impl Sources {
                     .zip(params)
                     .all(|(a, b)| a.erasure(model) == b.erasure(model))
         })
+    }
+
+    fn throws(
+        &self,
+        scope: &TypeScope<'_>,
+        types: &Types<'_>,
+        clause: Option<ast::ThrowsClause>,
+        file: FileId,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Box<[Type]> {
+        let Some(clause) = clause else {
+            return Box::new([]);
+        };
+        let throwable = self.syms.throwable_type();
+        let mut out = Vec::new();
+        for t in clause.types() {
+            let ty = scope.resolve_type(&t, diagnostics);
+            if matches!(ty, Type::Error) {
+                continue;
+            }
+            if !types.is_subtype(&ty, &throwable) {
+                diagnostics.push(
+                    Diagnostic::error(messages::INCOMPATIBLE_TYPES)
+                        .arg(types.display(&ty))
+                        .arg(types.display(&throwable))
+                        .at(node_span(file, crate::attr::start(t.syntax()), t.syntax())),
+                );
+                continue;
+            }
+            out.push(ty);
+        }
+        out.into_boxed_slice()
     }
 
     fn parameters(

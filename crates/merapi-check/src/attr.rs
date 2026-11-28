@@ -23,6 +23,34 @@ pub struct ClassCx<'a> {
     pub header: &'a Header,
     pub file: FileId,
     pub scope: TypeScope<'a>,
+    pub ids: std::cell::Cell<u32>,
+    pub uses_assert: std::cell::Cell<bool>,
+}
+
+impl ClassCx<'_> {
+    pub fn next_id(&self) -> u32 {
+        let id = self.ids.get();
+        self.ids.set(id + 1);
+        id
+    }
+
+    pub fn field_has_init(&self, field: usize) -> bool {
+        if self.info.is_interface() {
+            return true;
+        }
+        let Some(source) = self.header.fields.get(field) else {
+            return false;
+        };
+        self.sources
+            .body(self.index)
+            .and_then(|b| b.members().nth(source.member))
+            .and_then(|m| match m {
+                ast::Member::FieldDecl(f) => f.declarators().nth(source.declarator),
+                _ => None,
+            })
+            .and_then(|d| d.initializer())
+            .is_some()
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -30,6 +58,7 @@ pub(crate) struct Target {
     pub id: TargetId,
     pub label: Option<Symbol>,
     pub is_loop: bool,
+    pub is_switch: bool,
     pub loop_target: Option<TargetId>,
 }
 
@@ -37,6 +66,7 @@ pub(crate) struct LocalInfo {
     pub is_final: bool,
     pub constant: Option<Const>,
     pub has_init: bool,
+    pub kind: VarKind,
 }
 
 pub struct Attr<'a, 'c> {
@@ -49,7 +79,6 @@ pub struct Attr<'a, 'c> {
     pub ret: Option<Type>,
     pub owner_desc: (&'static str, String),
     pub(crate) targets: Vec<Target>,
-    pub(crate) next_target: u32,
     pub in_ctor: bool,
     pub constant_only: bool,
     labeled_loop: bool,
@@ -123,7 +152,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             ret: None,
             owner_desc: ("class", cx.types.simple_name(cx.class)),
             targets: Vec::new(),
-            next_target: 0,
             in_ctor: false,
             constant_only: false,
             labeled_loop: false,
@@ -198,6 +226,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             ty,
             pos,
             synthetic: false,
+            is_final: info.is_final,
+            kind: info.kind,
         });
         self.info.push(info);
         if let Some(scope) = self.scopes.last_mut() {
@@ -213,11 +243,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             ty,
             pos,
             synthetic: true,
+            is_final: false,
+            kind: VarKind::Local,
         });
         self.info.push(LocalInfo {
             is_final: false,
             constant: None,
             has_init: true,
+            kind: VarKind::Local,
         });
         id
     }
@@ -243,12 +276,25 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn new_target(&mut self, label: Option<Symbol>, is_loop: bool) -> TargetId {
-        let id = TargetId(self.next_target);
-        self.next_target += 1;
+        let id = TargetId(self.cx.next_id());
         self.targets.push(Target {
             id,
             label,
             is_loop,
+            is_switch: false,
+            loop_target: None,
+        });
+        id
+    }
+
+    pub(crate) fn switch_target(&mut self) -> TargetId {
+        let id = TargetId(self.cx.next_id());
+        self.labeled_loop = false;
+        self.targets.push(Target {
+            id,
+            label: None,
+            is_loop: false,
+            is_switch: true,
             loop_target: None,
         });
         id
@@ -468,33 +514,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.unsupported(node, "local classes");
                 StmtKind::Empty
             }
-            ast::Stmt::TryStmt(_) => {
-                self.unsupported(node, "try statements");
-                StmtKind::Empty
-            }
-            ast::Stmt::SwitchStmt(_) => {
-                self.unsupported(node, "switch statements");
-                StmtKind::Empty
-            }
-            ast::Stmt::SynchronizedStmt(_) => {
-                self.unsupported(node, "synchronized statements");
-                StmtKind::Empty
-            }
+            ast::Stmt::TryStmt(t) => self.try_stmt(t, node),
+            ast::Stmt::SwitchStmt(sw) => self.switch_stmt(sw, node),
+            ast::Stmt::SynchronizedStmt(sy) => self.synchronized_stmt(sy, node),
             ast::Stmt::YieldStmt(_) => {
                 self.unsupported(node, "yield statements");
                 StmtKind::Empty
             }
-            ast::Stmt::AssertStmt(_) => {
-                self.unsupported(node, "assert statements");
-                StmtKind::Empty
-            }
+            ast::Stmt::AssertStmt(a) => self.assert_stmt(a, node),
         };
         Stmt { kind, pos }
     }
 
     fn loop_target(&mut self) -> TargetId {
-        let id = TargetId(self.next_target);
-        self.next_target += 1;
+        let id = TargetId(self.cx.next_id());
         if std::mem::take(&mut self.labeled_loop)
             && let Some(t) = self.targets.last_mut()
             && !t.is_loop
@@ -505,6 +538,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             id,
             label: None,
             is_loop: true,
+            is_switch: false,
             loop_target: None,
         });
         id
@@ -536,7 +570,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     },
                 }
             }
-            None => match self.targets.iter().rev().find(|t| t.is_loop).copied() {
+            None => match self
+                .targets
+                .iter()
+                .rev()
+                .find(|t| t.is_loop || (is_break && t.is_switch))
+                .copied()
+            {
                 Some(t) if is_break => StmtKind::Break(t.id),
                 Some(t) => StmtKind::Continue(t.id),
                 None => {
@@ -647,7 +687,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     LocalInfo {
                         is_final,
                         constant: None,
-                        has_init: true,
+                        has_init: false,
+                        kind: VarKind::Local,
                     },
                 )
             }
@@ -728,6 +769,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     is_final,
                     constant,
                     has_init: init.is_some(),
+                    kind: VarKind::Local,
                 },
             );
             out.push(Stmt {
@@ -937,6 +979,8 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
             file_index: class.file,
             class: Some(class.id),
         },
+        ids: std::cell::Cell::new(0),
+        uses_assert: std::cell::Cell::new(false),
     };
     let mut diagnostics = Vec::new();
     let decl = sources.decl(index)?;
@@ -1007,13 +1051,15 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
                     let constant = crate::body::field_constant(&cx, fi);
                     let init = d.as_ref().and_then(|d| d.initializer());
                     let is_static = finfo.flags.contains(Flags::STATIC);
+                    let field_pos = d
+                        .as_ref()
+                        .and_then(|d| d.name())
+                        .map(|t| t.text_range().start())
+                        .unwrap_or_else(|| start(f.syntax()));
+                    let has_init = init.is_some();
                     init_order.push(InitEntry {
                         is_static,
-                        pos: d
-                            .as_ref()
-                            .and_then(|d| d.name())
-                            .map(|t| t.text_range().start())
-                            .unwrap_or_else(|| start(f.syntax())),
+                        pos: field_pos,
                         block: None,
                     });
                     if let Some(init) = init
@@ -1045,6 +1091,8 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
                         flags: finfo.flags,
                         constant,
                         ty: finfo.ty.clone(),
+                        has_init,
+                        pos: field_pos,
                     });
                     emitted_fields[fi] = true;
                 }
@@ -1102,6 +1150,8 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
             methods,
             initializers,
             init_order,
+            uses_assert: cx.uses_assert.get(),
+            decl_pos: crate::enter::decl_keyword_pos(&decl),
             file: cx.file,
             source_file: info
                 .source_file

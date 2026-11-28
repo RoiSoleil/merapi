@@ -1,6 +1,6 @@
 use merapi_diag::Diagnostic;
 use merapi_model::Type;
-use merapi_span::{FileId, Span, TextRange};
+use merapi_span::{FileId, Span, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 
 use crate::ir::*;
@@ -24,161 +24,305 @@ impl Liveness {
     }
 
     fn or(self, other: Liveness) -> Liveness {
-        match (self, other) {
-            (Liveness::Alive, _) | (_, Liveness::Alive) => Liveness::Alive,
-            (Liveness::Recovery, _) | (_, Liveness::Recovery) => Liveness::Recovery,
-            _ => Liveness::Dead,
+        match self {
+            Liveness::Alive => Liveness::Alive,
+            Liveness::Dead => other,
+            Liveness::Recovery => {
+                if other == Liveness::Alive {
+                    Liveness::Alive
+                } else {
+                    Liveness::Recovery
+                }
+            }
+        }
+    }
+
+    fn and(self, other: Liveness) -> Liveness {
+        match self {
+            Liveness::Alive => other,
+            Liveness::Dead => Liveness::Dead,
+            Liveness::Recovery => {
+                if other == Liveness::Dead {
+                    Liveness::Dead
+                } else {
+                    Liveness::Recovery
+                }
+            }
         }
     }
 }
 
-struct Flow {
-    file: FileId,
-    diagnostics: Vec<Diagnostic>,
-    breaks: FxHashSet<TargetId>,
-    continues: FxHashSet<TargetId>,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Jump {
+    Break(TargetId),
+    Continue(TargetId),
+    Return,
 }
 
-fn is_true(e: &Expr) -> bool {
+pub(crate) fn is_true(e: &Expr) -> bool {
     e.constant.as_ref().and_then(Const::as_bool) == Some(true)
 }
 
-fn is_false(e: &Expr) -> bool {
+pub(crate) fn is_false(e: &Expr) -> bool {
     e.constant.as_ref().and_then(Const::as_bool) == Some(false)
 }
 
-impl Flow {
-    fn stmts(&mut self, stmts: &[Stmt], mut alive: Liveness) -> Liveness {
-        for s in stmts {
-            alive = self.scan(s, alive);
-        }
-        alive
+#[derive(Default)]
+pub struct FlowFacts {
+    pub finally_cannot_complete: FxHashSet<u32>,
+}
+
+struct Alive {
+    file: FileId,
+    diagnostics: Vec<Diagnostic>,
+    alive: Liveness,
+    pending: Vec<Jump>,
+    facts: FlowFacts,
+}
+
+impl Alive {
+    fn error(&mut self, key: merapi_diag::MessageKey, pos: TextSize) {
+        self.diagnostics
+            .push(Diagnostic::error(key).at(Span::new(self.file, TextRange::empty(pos))));
     }
 
-    fn scan(&mut self, s: &Stmt, alive: Liveness) -> Liveness {
-        let mut alive = alive;
-        if alive == Liveness::Dead {
-            self.diagnostics.push(
-                Diagnostic::error(messages::UNREACHABLE)
-                    .at(Span::new(self.file, TextRange::empty(s.pos))),
-            );
-            if !matches!(s.kind, StmtKind::Empty) {
-                alive = Liveness::Recovery;
+    fn resolve(&mut self, jump: Jump, saved: Vec<Jump>) -> Liveness {
+        let exits = std::mem::replace(&mut self.pending, saved);
+        let mut resolved = false;
+        for e in exits {
+            if e == jump {
+                resolved = true;
+            } else {
+                self.pending.push(e);
             }
         }
-        self.stmt(s, alive)
+        Liveness::from(resolved)
     }
 
-    fn stmt(&mut self, s: &Stmt, alive: Liveness) -> Liveness {
+    fn resolve_continues(&mut self, target: TargetId) -> Liveness {
+        let mut resolved = false;
+        self.pending.retain(|e| {
+            if *e == Jump::Continue(target) {
+                resolved = true;
+                false
+            } else {
+                true
+            }
+        });
+        Liveness::from(resolved)
+    }
+
+    fn stats(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            self.scan_stat(s);
+        }
+    }
+
+    fn scan_stat(&mut self, s: &Stmt) {
+        if self.alive == Liveness::Dead {
+            self.error(messages::UNREACHABLE, s.pos);
+            if !matches!(s.kind, StmtKind::Empty) {
+                self.alive = Liveness::Recovery;
+            }
+        }
+        self.stmt(s);
+    }
+
+    fn scan_block(&mut self, b: &Block, pos: TextSize) {
+        if self.alive == Liveness::Dead {
+            self.error(messages::UNREACHABLE, pos);
+            self.alive = Liveness::Recovery;
+        }
+        self.stats(&b.stmts);
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
-            StmtKind::Expr(_) | StmtKind::Local { .. } | StmtKind::Empty => alive,
-            StmtKind::Block(b) => self.stmts(&b.stmts, alive),
+            StmtKind::Expr(_)
+            | StmtKind::Local { .. }
+            | StmtKind::Empty
+            | StmtKind::Assert { .. } => {}
+            StmtKind::Block(b) => self.stats(&b.stmts),
             StmtKind::If {
                 then, otherwise, ..
             } => {
-                let after_then = self.scan(then, alive);
+                self.scan_stat(then);
                 match otherwise {
-                    Some(o) => after_then.or(self.scan(o, alive)),
-                    None => after_then.or(alive),
+                    Some(o) => {
+                        let after_then = self.alive;
+                        self.alive = Liveness::Alive;
+                        self.scan_stat(o);
+                        self.alive = self.alive.or(after_then);
+                    }
+                    None => self.alive = Liveness::Alive,
                 }
             }
             StmtKind::While { target, cond, body } => {
-                let body_alive = Liveness::from(!is_false(cond));
-                self.scan(body, body_alive);
-                Liveness::from(self.breaks.contains(target) || !is_true(cond))
+                let saved = std::mem::take(&mut self.pending);
+                self.alive = Liveness::from(!is_false(cond));
+                self.scan_stat(body);
+                let c = self.resolve_continues(*target);
+                self.alive = self.alive.or(c);
+                self.alive = self
+                    .resolve(Jump::Break(*target), saved)
+                    .or(Liveness::from(!is_true(cond)));
             }
             StmtKind::DoWhile { target, body, cond } => {
-                let after = self.scan(body, alive);
-                let after = after.or(Liveness::from(self.continues.contains(target)));
-                let normal = after != Liveness::Dead && !is_true(cond);
-                Liveness::from(normal || self.breaks.contains(target))
+                let saved = std::mem::take(&mut self.pending);
+                self.scan_stat(body);
+                let c = self.resolve_continues(*target);
+                self.alive = self.alive.or(c);
+                self.alive = self.alive.and(Liveness::from(!is_true(cond)));
+                let b = self.resolve(Jump::Break(*target), saved);
+                self.alive = self.alive.or(b);
             }
             StmtKind::For {
                 target,
                 init,
                 cond,
-                update,
                 body,
+                ..
             } => {
-                let alive = self.stmts(init, alive);
-                let cond_false = cond.as_ref().is_some_and(is_false);
-                let cond_true = cond.as_ref().is_none_or(is_true);
-                let body_alive = if cond_false { Liveness::Dead } else { alive };
-                let after = self.scan(body, body_alive);
-                let _ = after;
-                let _ = update;
-                Liveness::from(self.breaks.contains(target) || !cond_true)
+                self.stats(init);
+                let saved = std::mem::take(&mut self.pending);
+                self.alive = match cond {
+                    Some(c) => Liveness::from(!is_false(c)),
+                    None => Liveness::Alive,
+                };
+                self.scan_stat(body);
+                let c = self.resolve_continues(*target);
+                self.alive = self.alive.or(c);
+                let exits = cond.as_ref().is_some_and(|c| !is_true(c));
+                self.alive = self
+                    .resolve(Jump::Break(*target), saved)
+                    .or(Liveness::from(exits));
             }
-            StmtKind::ForEachArray { body, .. } => {
-                self.scan(body, alive);
-                alive
+            StmtKind::ForEachArray { target, body, .. } => {
+                let saved = std::mem::take(&mut self.pending);
+                self.scan_stat(body);
+                let c = self.resolve_continues(*target);
+                self.alive = self.alive.or(c);
+                self.resolve(Jump::Break(*target), saved);
+                self.alive = Liveness::Alive;
             }
             StmtKind::Labeled { target, body } => {
-                let after = self.scan(body, alive);
-                after.or(Liveness::from(self.breaks.contains(target)))
+                let saved = std::mem::take(&mut self.pending);
+                self.scan_stat(body);
+                let b = self.resolve(Jump::Break(*target), saved);
+                self.alive = self.alive.or(b);
             }
+            StmtKind::Switch(sw) => {
+                let saved = std::mem::take(&mut self.pending);
+                let has_default = sw.cases.iter().any(|c| c.is_default);
+                for c in &sw.cases {
+                    self.alive = Liveness::Alive;
+                    self.stats(&c.stmts);
+                    if self.alive != Liveness::Dead && c.rule {
+                        self.pending.push(Jump::Break(sw.target));
+                        self.alive = Liveness::Dead;
+                    }
+                }
+                if !has_default {
+                    self.alive = Liveness::Alive;
+                }
+                let b = self.resolve(Jump::Break(sw.target), saved);
+                self.alive = self.alive.or(b);
+            }
+            StmtKind::Try(t) => {
+                let saved = std::mem::take(&mut self.pending);
+                self.scan_block(&t.body, s.pos);
+                let mut alive_end = self.alive;
+                for c in &t.catches {
+                    self.alive = Liveness::Alive;
+                    self.stats(&c.body.stmts);
+                    alive_end = alive_end.or(self.alive);
+                }
+                match &t.finalizer {
+                    Some(f) => {
+                        let exits = std::mem::replace(&mut self.pending, saved);
+                        self.alive = Liveness::Alive;
+                        self.stats(&f.stmts);
+                        if self.alive == Liveness::Dead {
+                            self.facts.finally_cannot_complete.insert(t.id);
+                        } else {
+                            self.pending.extend(exits);
+                            self.alive = alive_end;
+                        }
+                    }
+                    None => {
+                        self.alive = alive_end;
+                        let exits = std::mem::replace(&mut self.pending, saved);
+                        self.pending.extend(exits);
+                    }
+                }
+            }
+            StmtKind::Synchronized { body, .. } => self.stats(&body.stmts),
             StmtKind::Break(t) => {
-                self.breaks.insert(*t);
-                Liveness::Dead
+                self.pending.push(Jump::Break(*t));
+                self.alive = Liveness::Dead;
             }
             StmtKind::Continue(t) => {
-                self.continues.insert(*t);
-                Liveness::Dead
+                self.pending.push(Jump::Continue(*t));
+                self.alive = Liveness::Dead;
             }
-            StmtKind::Return(_) | StmtKind::Throw(_) => Liveness::Dead,
+            StmtKind::Return(_) => {
+                self.pending.push(Jump::Return);
+                self.alive = Liveness::Dead;
+            }
+            StmtKind::Throw(_) => self.alive = Liveness::Dead,
         }
     }
 }
 
-pub fn flow(unit: &ClassUnit, types: &Types<'_>) -> Vec<Diagnostic> {
-    let mut flow = Flow {
+pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts) {
+    let mut flow = Alive {
         file: unit.file,
         diagnostics: Vec::new(),
-        breaks: FxHashSet::default(),
-        continues: FxHashSet::default(),
+        alive: Liveness::Alive,
+        pending: Vec::new(),
+        facts: FlowFacts::default(),
     };
-    let mut alive = Liveness::Alive;
     for statics in [true, false] {
         for entry in unit.init_order.iter().filter(|e| e.is_static == statics) {
-            if alive == Liveness::Dead {
-                flow.diagnostics.push(
-                    Diagnostic::error(messages::UNREACHABLE)
-                        .at(Span::new(unit.file, TextRange::empty(entry.pos))),
-                );
-                alive = Liveness::Recovery;
+            if flow.alive == Liveness::Dead {
+                flow.error(messages::UNREACHABLE, entry.pos);
+                flow.alive = Liveness::Recovery;
             }
             let Some(Initializer::Block { body, .. }) =
                 entry.block.and_then(|i| unit.initializers.get(i))
             else {
                 continue;
             };
-            flow.breaks.clear();
-            flow.continues.clear();
-            alive = flow.stmts(&body.stmts, alive);
-            if alive == Liveness::Dead {
-                flow.diagnostics.push(
-                    Diagnostic::error(messages::INITIALIZER_MUST_COMPLETE)
-                        .at(Span::new(unit.file, TextRange::empty(entry.pos))),
-                );
+            flow.stats(&body.stmts);
+            if flow.alive == Liveness::Dead {
+                flow.error(messages::INITIALIZER_MUST_COMPLETE, entry.pos);
             }
+            flow.pending.clear();
         }
     }
     for m in &unit.methods {
         let Some(body) = &m.body else {
             continue;
         };
-        flow.breaks.clear();
-        flow.continues.clear();
-        let alive = flow.stmts(&body.stmts, Liveness::Alive);
+        flow.alive = Liveness::Alive;
+        flow.stats(&body.stmts);
         let returns_value =
             !matches!(m.ret, Type::Void | Type::Error) && matches!(m.kind, MethodKind::Method);
-        if alive == Liveness::Alive && returns_value {
+        if flow.alive == Liveness::Alive && returns_value {
             flow.diagnostics.push(
                 Diagnostic::error(messages::MISSING_RETURN)
                     .arg(types.display(&m.ret))
                     .at(Span::new(unit.file, TextRange::empty(body.end))),
             );
         }
+        flow.pending.clear();
     }
-    flow.diagnostics
+    (flow.diagnostics, flow.facts)
+}
+
+pub fn flow(unit: &ClassUnit, types: &Types<'_>) -> Vec<Diagnostic> {
+    let (mut diagnostics, facts) = alive(unit, types);
+    diagnostics.extend(crate::assign::assign(unit, &facts));
+    diagnostics.extend(crate::exc::exceptions(unit, types, &facts));
+    diagnostics
 }

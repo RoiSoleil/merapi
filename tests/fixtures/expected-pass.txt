@@ -1,6 +1,7 @@
 basic/arith-int
 basic/arith-wide
 basic/arrays
+basic/assert-classlit
 basic/boxing
 basic/chars
 basic/concat-split
@@ -8,6 +9,7 @@ basic/constants
 basic/control-flow
 basic/debug-vars
 basic/deep-expressions
+basic/definite-assignment
 basic/fields-compound
 basic/flow-targets
 basic/frames
@@ -28,6 +30,12 @@ basic/sieve
 basic/stack-trace
 basic/static-init
 basic/strings
+basic/switch-int
+basic/switch-string
+basic/synchronized
+basic/try-catch
+basic/try-finally
+basic/try-with-resources
 basic/var-locals
 errors/abstract
 errors/already-defined
@@ -39,11 +47,18 @@ errors/cant-resolve-var
 errors/casts
 errors/condition-types
 errors/cyclic
+errors/da-finals
+errors/da-locals
 errors/deref-array
 errors/duplicate-class
+errors/exceptions
+errors/exceptions-ctors
+errors/exceptions-init
 errors/final-assign
+errors/final-fields-attr
 errors/flow-only
 errors/flow-per-method
+errors/flow-try-switch
 errors/header-errors
 errors/incompatible-types
 errors/initializer-complete
@@ -61,7 +76,9 @@ errors/public-class-name
 errors/release-invalid
 errors/returns
 errors/static-context-ctor
+errors/switch-labels
 errors/syntax
+errors/try-attr
 errors/unreachable
 errors/var-decl-not-allowed
 errors/void-value

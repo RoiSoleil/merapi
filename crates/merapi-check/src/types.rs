@@ -46,6 +46,13 @@ pub struct Symtab {
     pub cloneable: ClassId,
     pub serializable: ClassId,
     pub boxes: [ClassId; 8],
+    pub throwable: ClassId,
+    pub exception: ClassId,
+    pub runtime_exception: ClassId,
+    pub error: ClassId,
+    pub auto_closeable: ClassId,
+    pub assertion_error: ClassId,
+    pub class: ClassId,
 }
 
 impl Symtab {
@@ -57,7 +64,18 @@ impl Symtab {
             cloneable: class("java/lang/Cloneable"),
             serializable: class("java/io/Serializable"),
             boxes: BOX_NAMES.map(class),
+            throwable: class("java/lang/Throwable"),
+            exception: class("java/lang/Exception"),
+            runtime_exception: class("java/lang/RuntimeException"),
+            error: class("java/lang/Error"),
+            auto_closeable: class("java/lang/AutoCloseable"),
+            assertion_error: class("java/lang/AssertionError"),
+            class: class("java/lang/Class"),
         }
+    }
+
+    pub fn throwable_type(&self) -> Type {
+        Type::class(self.throwable)
     }
 
     pub fn object_type(&self) -> Type {

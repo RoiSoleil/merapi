@@ -15,12 +15,23 @@ impl LocalId {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TargetId(pub u32);
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VarKind {
+    Local,
+    Param,
+    CatchParam,
+    MultiCatchParam,
+    Resource,
+}
+
 #[derive(Clone, Debug)]
 pub struct LocalVar {
     pub name: Symbol,
     pub ty: Type,
     pub pos: TextSize,
     pub synthetic: bool,
+    pub is_final: bool,
+    pub kind: VarKind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,10 +158,14 @@ pub enum ExprKind {
     Null,
     Local(LocalId),
     This,
-    StaticField(MemberRef),
+    StaticField {
+        field: MemberRef,
+        named: bool,
+    },
     Field {
         receiver: Box<Expr>,
         field: MemberRef,
+        named: bool,
     },
     ArrayLength(Box<Expr>),
     ArrayElement {
@@ -162,12 +177,16 @@ pub enum ExprKind {
         receiver: Option<Box<Expr>>,
         method: MemberRef,
         args: Vec<Expr>,
+        thrown: Box<[Type]>,
     },
     New {
         class: ClassId,
         ctor: MemberRef,
         args: Vec<Expr>,
+        thrown: Box<[Type]>,
     },
+    ClassLit(Type),
+    AssertionsDisabled,
     NewArray {
         dims: Vec<Expr>,
     },
@@ -318,7 +337,76 @@ pub enum StmtKind {
     Continue(TargetId),
     Return(Option<Expr>),
     Throw(Expr),
+    Try(Box<TryStmt>),
+    Switch(Box<SwitchStmt>),
+    Synchronized {
+        lock: Expr,
+        temp: LocalId,
+        body: Block,
+    },
+    Assert {
+        cond: Expr,
+        detail: Option<Expr>,
+        error_ctor: MemberRef,
+    },
     Empty,
+}
+
+#[derive(Clone, Debug)]
+pub struct Catch {
+    pub param: LocalId,
+    pub types: Vec<(Type, TextSize)>,
+    pub body: Block,
+    pub pos: TextSize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Resource {
+    pub var: LocalId,
+    pub init: Expr,
+    pub declared: bool,
+    pub pos: TextSize,
+    pub close: MemberRef,
+    pub close_kind: InvokeKind,
+    pub close_thrown: Box<[Type]>,
+    pub non_null: bool,
+    pub primary: LocalId,
+    pub suppressed: LocalId,
+}
+
+#[derive(Clone, Debug)]
+pub struct TryStmt {
+    pub id: u32,
+    pub resources: Vec<Resource>,
+    pub body: Block,
+    pub catches: Vec<Catch>,
+    pub finalizer: Option<Block>,
+    pub end: TextSize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SwitchKind {
+    Int,
+    String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub labels: Vec<(Const, TextSize)>,
+    pub is_default: bool,
+    pub rule: bool,
+    pub stmts: Vec<Stmt>,
+    pub pos: TextSize,
+}
+
+#[derive(Clone, Debug)]
+pub struct SwitchStmt {
+    pub target: TargetId,
+    pub selector: Expr,
+    pub kind: SwitchKind,
+    pub cases: Vec<Case>,
+    pub temps: Option<[LocalId; 2]>,
+    pub end: TextSize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -330,7 +418,7 @@ pub struct Block {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MethodKind {
     Method,
-    Constructor { calls_this: bool },
+    Constructor { calls_this: bool, generated: bool },
 }
 
 #[derive(Clone, Debug)]
@@ -344,6 +432,7 @@ pub struct MethodUnit {
     pub locals: Vec<LocalVar>,
     pub body: Option<Block>,
     pub pos: TextSize,
+    pub throws: Vec<Type>,
 }
 
 #[derive(Clone, Debug)]
@@ -353,6 +442,8 @@ pub struct FieldUnit {
     pub flags: Flags,
     pub constant: Option<Const>,
     pub ty: Type,
+    pub has_init: bool,
+    pub pos: TextSize,
 }
 
 #[derive(Clone, Debug)]
@@ -392,6 +483,8 @@ pub struct ClassUnit {
     pub methods: Vec<MethodUnit>,
     pub initializers: Vec<Initializer>,
     pub init_order: Vec<InitEntry>,
+    pub uses_assert: bool,
+    pub decl_pos: TextSize,
     pub file: FileId,
     pub source_file: Symbol,
 }

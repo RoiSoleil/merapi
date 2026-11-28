@@ -1,0 +1,646 @@
+use merapi_diag::{Diagnostic, MessageKey};
+use merapi_model::Type;
+use merapi_span::{FileId, Span, TextRange, TextSize};
+use rustc_hash::FxHashMap;
+
+use crate::flow::FlowFacts;
+use crate::ir::*;
+use crate::messages;
+use crate::types::Types;
+
+#[derive(Clone)]
+enum Kind {
+    Normal,
+    DefaultCtor,
+    ImplicitClose(String),
+}
+
+enum Exit {
+    Thrown { pos: TextSize, ty: Type, kind: Kind },
+    Jump,
+}
+
+struct Exc<'u, 't> {
+    unit: &'u ClassUnit,
+    types: &'t Types<'t>,
+    facts: &'u FlowFacts,
+    file: FileId,
+    diagnostics: Vec<Diagnostic>,
+    thrown: Vec<Type>,
+    caught: Vec<Type>,
+    pending: Vec<Exit>,
+    precise: Vec<FxHashMap<LocalId, Vec<Type>>>,
+    tables: Vec<&'u [LocalVar]>,
+    generated_ctor: bool,
+    scanning_inits: bool,
+}
+
+impl<'u, 't> Exc<'u, 't> {
+    fn sub(&self, a: &Type, b: &Type) -> bool {
+        self.types.is_subtype(a, b)
+    }
+
+    fn subset(&self, t: &Type, ts: &[Type]) -> bool {
+        ts.iter().any(|s| self.sub(t, s))
+    }
+
+    fn intersects(&self, t: &Type, ts: &[Type]) -> bool {
+        ts.iter().any(|s| self.sub(t, s) || self.sub(s, t))
+    }
+
+    fn excl(&self, t: &Type, ts: &[Type]) -> Vec<Type> {
+        ts.iter().filter(|s| !self.sub(s, t)).cloned().collect()
+    }
+
+    fn incl(&self, t: &Type, ts: &[Type]) -> Vec<Type> {
+        if self.subset(t, ts) {
+            ts.to_vec()
+        } else {
+            let mut out = vec![t.clone()];
+            out.extend(self.excl(t, ts));
+            out
+        }
+    }
+
+    fn union(&self, ts1: &[Type], ts2: &[Type]) -> Vec<Type> {
+        let mut ts = ts1.to_vec();
+        for t in ts2 {
+            ts = self.incl(t, &ts);
+        }
+        ts
+    }
+
+    fn diff(&self, ts1: &[Type], ts2: &[Type]) -> Vec<Type> {
+        let mut ts = ts1.to_vec();
+        for t in ts2 {
+            ts = self.excl(t, &ts);
+        }
+        ts
+    }
+
+    fn intersect(&self, ts1: &[Type], ts2: &[Type]) -> Vec<Type> {
+        let mut ts = Vec::new();
+        for t in ts1 {
+            if self.subset(t, ts2) {
+                ts = self.incl(t, &ts);
+            }
+        }
+        for t in ts2 {
+            if self.subset(t, ts1) {
+                ts = self.incl(t, &ts);
+            }
+        }
+        ts
+    }
+
+    fn is_unchecked(&self, t: &Type) -> bool {
+        let syms = self.types.syms;
+        match t {
+            Type::Class(_) => {
+                self.sub(t, &Type::class(syms.runtime_exception))
+                    || self.sub(t, &Type::class(syms.error))
+            }
+            Type::Error | Type::Null => true,
+            _ => false,
+        }
+    }
+
+    fn is_exception_or_throwable(&self, t: &Type) -> bool {
+        let syms = self.types.syms;
+        t.class_id()
+            .is_some_and(|c| c == syms.throwable || c == syms.exception)
+    }
+
+    fn mark_thrown(&mut self, pos: TextSize, ty: &Type, kind: Kind) {
+        if self.is_unchecked(ty) {
+            return;
+        }
+        if !self.subset(ty, &self.caught) {
+            self.pending.push(Exit::Thrown {
+                pos,
+                ty: ty.clone(),
+                kind,
+            });
+        }
+        self.thrown = self.incl(ty, &self.thrown);
+    }
+
+    fn report(&mut self, key: MessageKey, pos: TextSize, args: Vec<String>) {
+        let mut d = Diagnostic::error(key).at(Span::new(self.file, TextRange::empty(pos)));
+        d.args = args;
+        self.diagnostics.push(d);
+    }
+
+    fn error_uncaught(&mut self) {
+        let exits = std::mem::take(&mut self.pending);
+        for e in exits {
+            if let Exit::Thrown { pos, ty, kind } = e {
+                let shown = self.types.display(&ty);
+                match kind {
+                    Kind::Normal => self.report(messages::UNREPORTED_EXCEPTION, pos, vec![shown]),
+                    Kind::DefaultCtor => self.report(
+                        messages::UNREPORTED_EXCEPTION_DEFAULT_CTOR,
+                        pos,
+                        vec![shown],
+                    ),
+                    Kind::ImplicitClose(name) => self.report(
+                        messages::UNREPORTED_EXCEPTION_IMPLICIT_CLOSE,
+                        pos,
+                        vec![shown, name],
+                    ),
+                }
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &'u Expr) {
+        match &e.kind {
+            ExprKind::Const
+            | ExprKind::Null
+            | ExprKind::This
+            | ExprKind::Error
+            | ExprKind::Local(_)
+            | ExprKind::StaticField { .. }
+            | ExprKind::ClassLit(_)
+            | ExprKind::AssertionsDisabled => {}
+            ExprKind::Field { receiver: a, .. }
+            | ExprKind::ArrayLength(a)
+            | ExprKind::Unary { operand: a, .. }
+            | ExprKind::Not(a)
+            | ExprKind::CheckCast(a)
+            | ExprKind::Convert { expr: a, .. }
+            | ExprKind::Box { expr: a, .. }
+            | ExprKind::Unbox { expr: a, .. }
+            | ExprKind::InstanceOf { expr: a, .. } => self.expr(a),
+            ExprKind::ArrayElement { array: a, index: b }
+            | ExprKind::Binary { lhs: a, rhs: b, .. }
+            | ExprKind::RefCompare { lhs: a, rhs: b, .. }
+            | ExprKind::CondAnd(a, b)
+            | ExprKind::CondOr(a, b)
+            | ExprKind::Seq { first: a, then: b }
+            | ExprKind::Assign {
+                target: a,
+                value: b,
+            }
+            | ExprKind::CompoundAssign {
+                target: a,
+                value: b,
+                ..
+            } => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::IncDec { target, .. } => self.expr(target),
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr(cond);
+                self.expr(then);
+                self.expr(otherwise);
+            }
+            ExprKind::Invoke {
+                receiver,
+                method,
+                args,
+                thrown,
+                ..
+            } => {
+                if let Some(r) = receiver {
+                    self.expr(r);
+                }
+                for a in args {
+                    self.expr(a);
+                }
+                let kind = if self.generated_ctor {
+                    Kind::DefaultCtor
+                } else {
+                    Kind::Normal
+                };
+                for t in thrown.iter() {
+                    self.mark_thrown(e.pos, t, kind.clone());
+                }
+                if method.name.as_str() == "<init>"
+                    && method.owner != self.unit.class
+                    && receiver
+                        .as_ref()
+                        .is_some_and(|r| matches!(r.kind, ExprKind::This))
+                {
+                    self.instance_initializers();
+                }
+            }
+            ExprKind::New { args, thrown, .. } => {
+                for a in args {
+                    self.expr(a);
+                }
+                for t in thrown.iter() {
+                    self.mark_thrown(e.pos, t, Kind::Normal);
+                }
+            }
+            ExprKind::NewArray { dims: list }
+            | ExprKind::ArrayLiteral { elements: list }
+            | ExprKind::StringConcat(list) => {
+                for a in list {
+                    self.expr(a);
+                }
+            }
+        }
+    }
+
+    fn instance_initializers(&mut self) {
+        if self.scanning_inits {
+            return;
+        }
+        self.scanning_inits = true;
+        let generated = std::mem::replace(&mut self.generated_ctor, false);
+        let unit = self.unit;
+        for init in unit.initializers.iter().filter(|i| !i.is_static()) {
+            self.initializer(init);
+            self.error_uncaught();
+        }
+        self.generated_ctor = generated;
+        self.scanning_inits = false;
+    }
+
+    fn initializer(&mut self, init: &'u Initializer) {
+        match init {
+            Initializer::Field { value, .. } => self.expr(value),
+            Initializer::Block { locals, body, .. } => {
+                self.tables.push(locals);
+                self.stats(&body.stmts);
+                self.tables.pop();
+            }
+        }
+    }
+
+    fn stats(&mut self, stmts: &'u [Stmt]) {
+        for s in stmts {
+            self.stmt(s);
+        }
+    }
+
+    fn precise_types(&self, e: &Expr) -> Option<Vec<Type>> {
+        let ExprKind::Local(id) = e.kind else {
+            return None;
+        };
+        self.precise.last().and_then(|m| m.get(&id)).cloned()
+    }
+
+    fn stmt(&mut self, s: &'u Stmt) {
+        match &s.kind {
+            StmtKind::Expr(e) => self.expr(e),
+            StmtKind::Local { init, .. } => {
+                if let Some(i) = init {
+                    self.expr(i);
+                }
+            }
+            StmtKind::Block(b) => self.stats(&b.stmts),
+            StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr(cond);
+                self.stmt(then);
+                if let Some(o) = otherwise {
+                    self.stmt(o);
+                }
+            }
+            StmtKind::While { cond, body, .. } => {
+                self.expr(cond);
+                self.stmt(body);
+            }
+            StmtKind::DoWhile { body, cond, .. } => {
+                self.stmt(body);
+                self.expr(cond);
+            }
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+                ..
+            } => {
+                self.stats(init);
+                if let Some(c) = cond {
+                    self.expr(c);
+                }
+                self.stmt(body);
+                self.stats(update);
+            }
+            StmtKind::ForEachArray { array, body, .. } => {
+                self.expr(array);
+                self.stmt(body);
+            }
+            StmtKind::Labeled { body, .. } => self.stmt(body),
+            StmtKind::Switch(sw) => {
+                self.expr(&sw.selector);
+                for c in &sw.cases {
+                    self.stats(&c.stmts);
+                }
+            }
+            StmtKind::Try(t) => self.try_stmt(t),
+            StmtKind::Synchronized { lock, body, .. } => {
+                self.expr(lock);
+                self.stats(&body.stmts);
+            }
+            StmtKind::Assert { cond, detail, .. } => {
+                self.expr(cond);
+                if let Some(d) = detail {
+                    self.expr(d);
+                }
+            }
+            StmtKind::Break(_) | StmtKind::Continue(_) => self.pending.push(Exit::Jump),
+            StmtKind::Return(v) => {
+                if let Some(v) = v {
+                    self.expr(v);
+                }
+                self.pending.push(Exit::Jump);
+            }
+            StmtKind::Throw(e) => {
+                self.expr(e);
+                match self.precise_types(e) {
+                    Some(types) => {
+                        for t in types {
+                            self.mark_thrown(s.pos, &t, Kind::Normal);
+                        }
+                    }
+                    None => self.mark_thrown(s.pos, &e.ty, Kind::Normal),
+                }
+            }
+            StmtKind::Empty => {}
+        }
+    }
+
+    fn try_stmt(&mut self, t: &'u TryStmt) {
+        let caught_prev = self.caught.clone();
+        let thrown_prev = std::mem::take(&mut self.thrown);
+        for c in &t.catches {
+            for (ty, _) in &c.types {
+                self.caught = self.incl(ty, &self.caught);
+            }
+        }
+        let saved = std::mem::take(&mut self.pending);
+        for r in &t.resources {
+            self.expr(&r.init);
+        }
+        for r in &t.resources {
+            let kind = if r.declared {
+                let name = self
+                    .tables
+                    .last()
+                    .map(|vars| vars[r.var.index()].name.to_string())
+                    .unwrap_or_default();
+                Kind::ImplicitClose(name)
+            } else {
+                Kind::Normal
+            };
+            for ty in r.close_thrown.iter() {
+                self.mark_thrown(r.pos, ty, kind.clone());
+            }
+        }
+        self.stats(&t.body.stmts);
+        let syms = self.types.syms;
+        let thrown_in_try = self.union(
+            &self.thrown,
+            &[Type::class(syms.runtime_exception), Type::class(syms.error)],
+        );
+        self.thrown = thrown_prev.clone();
+        self.caught = caught_prev;
+        let mut caught_in_try: Vec<Type> = Vec::new();
+        for c in &t.catches {
+            let mut ctypes = Vec::new();
+            let rethrown = self.diff(&thrown_in_try, &caught_in_try);
+            let multi = c.types.len() > 1;
+            for (exc, pos) in &c.types {
+                if matches!(exc, Type::Error) {
+                    continue;
+                }
+                ctypes.push(exc.clone());
+                if exc.class_id() == Some(syms.object) {
+                    continue;
+                }
+                let pos = if multi { *pos } else { c.pos };
+                self.check_caught_type(pos, exc, &thrown_in_try, &caught_in_try);
+                caught_in_try = self.incl(exc, &caught_in_try);
+            }
+            let precise = self.intersect(&ctypes, &rethrown);
+            let effectively_final = !assigned_in(&c.body.stmts, c.param);
+            let mut map = self.precise.last().cloned().unwrap_or_default();
+            if effectively_final {
+                map.insert(c.param, precise);
+            } else {
+                map.remove(&c.param);
+            }
+            self.precise.push(map);
+            self.stats(&c.body.stmts);
+            self.precise.pop();
+        }
+        match &t.finalizer {
+            Some(f) => {
+                let saved_thrown = std::mem::take(&mut self.thrown);
+                let exits = std::mem::replace(&mut self.pending, saved);
+                self.stats(&f.stmts);
+                if self.facts.finally_cannot_complete.contains(&t.id) {
+                    self.thrown = self.union(&self.thrown, &thrown_prev);
+                } else {
+                    let rest = self.diff(&thrown_in_try, &caught_in_try);
+                    self.thrown = self.union(&self.thrown, &rest);
+                    self.thrown = self.union(&self.thrown, &saved_thrown);
+                    self.pending.extend(exits);
+                }
+            }
+            None => {
+                let rest = self.diff(&thrown_in_try, &caught_in_try);
+                self.thrown = self.union(&self.thrown, &rest);
+                let exits = std::mem::replace(&mut self.pending, saved);
+                self.pending.extend(exits);
+            }
+        }
+    }
+
+    fn check_caught_type(
+        &mut self,
+        pos: TextSize,
+        exc: &Type,
+        thrown_in_try: &[Type],
+        caught_in_try: &[Type],
+    ) {
+        let shown = self.types.display(exc);
+        if self.subset(exc, caught_in_try) {
+            self.report(messages::EXCEPT_ALREADY_CAUGHT, pos, vec![shown]);
+        } else if !self.is_unchecked(exc)
+            && !self.is_exception_or_throwable(exc)
+            && !self.intersects(exc, thrown_in_try)
+        {
+            self.report(messages::EXCEPT_NEVER_THROWN, pos, vec![shown]);
+        } else {
+            let catchable = self.intersect(std::slice::from_ref(exc), thrown_in_try);
+            if self.diff(&catchable, caught_in_try).is_empty()
+                && !self.is_exception_or_throwable(exc)
+            {
+                let list = catchable
+                    .iter()
+                    .map(|t| self.types.display(t))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let key = if catchable.len() == 1 {
+                    messages::UNREACHABLE_CATCH
+                } else {
+                    messages::UNREACHABLE_CATCH1
+                };
+                let mut d =
+                    Diagnostic::warning(key).at(Span::new(self.file, TextRange::empty(pos)));
+                d.args = vec![list];
+                self.diagnostics.push(d);
+            }
+        }
+    }
+
+    fn method(&mut self, m: &'u MethodUnit) {
+        let Some(body) = &m.body else {
+            return;
+        };
+        let caught_prev = self.caught.clone();
+        self.caught = self.union(&self.caught, &m.throws);
+        self.generated_ctor = matches!(
+            m.kind,
+            MethodKind::Constructor {
+                generated: true,
+                ..
+            }
+        );
+        self.tables.push(&m.locals);
+        self.stats(&body.stmts);
+        self.tables.pop();
+        self.generated_ctor = false;
+        let exits = std::mem::take(&mut self.pending);
+        for e in exits {
+            if matches!(e, Exit::Thrown { .. }) {
+                self.pending.push(e);
+            }
+        }
+        self.caught = caught_prev;
+    }
+}
+
+fn assigned_in(stmts: &[Stmt], local: LocalId) -> bool {
+    stmts.iter().any(|s| stmt_assigns(s, local))
+}
+
+fn stmt_assigns(s: &Stmt, l: LocalId) -> bool {
+    let e = |x: &Expr| expr_assigns(x, l);
+    match &s.kind {
+        StmtKind::Expr(x) | StmtKind::Throw(x) => e(x),
+        StmtKind::Local { init, .. } => init.as_ref().is_some_and(e),
+        StmtKind::Block(b) => assigned_in(&b.stmts, l),
+        StmtKind::If {
+            cond,
+            then,
+            otherwise,
+        } => {
+            e(cond)
+                || stmt_assigns(then, l)
+                || otherwise.as_ref().is_some_and(|o| stmt_assigns(o, l))
+        }
+        StmtKind::While { cond, body, .. } | StmtKind::DoWhile { body, cond, .. } => {
+            e(cond) || stmt_assigns(body, l)
+        }
+        StmtKind::For {
+            init,
+            cond,
+            update,
+            body,
+            ..
+        } => {
+            assigned_in(init, l)
+                || cond.as_ref().is_some_and(e)
+                || assigned_in(update, l)
+                || stmt_assigns(body, l)
+        }
+        StmtKind::ForEachArray { array, body, .. } => e(array) || stmt_assigns(body, l),
+        StmtKind::Labeled { body, .. } => stmt_assigns(body, l),
+        StmtKind::Switch(sw) => {
+            e(&sw.selector) || sw.cases.iter().any(|c| assigned_in(&c.stmts, l))
+        }
+        StmtKind::Try(t) => {
+            t.resources.iter().any(|r| e(&r.init))
+                || assigned_in(&t.body.stmts, l)
+                || t.catches.iter().any(|c| assigned_in(&c.body.stmts, l))
+                || t.finalizer
+                    .as_ref()
+                    .is_some_and(|f| assigned_in(&f.stmts, l))
+        }
+        StmtKind::Synchronized { lock, body, .. } => e(lock) || assigned_in(&body.stmts, l),
+        StmtKind::Assert { cond, detail, .. } => e(cond) || detail.as_ref().is_some_and(e),
+        StmtKind::Return(v) => v.as_ref().is_some_and(e),
+        StmtKind::Break(_) | StmtKind::Continue(_) | StmtKind::Empty => false,
+    }
+}
+
+fn expr_assigns(x: &Expr, l: LocalId) -> bool {
+    let r = |y: &Expr| expr_assigns(y, l);
+    match &x.kind {
+        ExprKind::Assign { target, value } | ExprKind::CompoundAssign { target, value, .. } => {
+            matches!(target.kind, ExprKind::Local(id) if id == l) || r(target) || r(value)
+        }
+        ExprKind::IncDec { target, .. } => {
+            matches!(target.kind, ExprKind::Local(id) if id == l) || r(target)
+        }
+        ExprKind::Field { receiver: a, .. }
+        | ExprKind::ArrayLength(a)
+        | ExprKind::Unary { operand: a, .. }
+        | ExprKind::Not(a)
+        | ExprKind::CheckCast(a)
+        | ExprKind::Convert { expr: a, .. }
+        | ExprKind::Box { expr: a, .. }
+        | ExprKind::Unbox { expr: a, .. }
+        | ExprKind::InstanceOf { expr: a, .. } => r(a),
+        ExprKind::ArrayElement { array: a, index: b }
+        | ExprKind::Binary { lhs: a, rhs: b, .. }
+        | ExprKind::RefCompare { lhs: a, rhs: b, .. }
+        | ExprKind::CondAnd(a, b)
+        | ExprKind::CondOr(a, b)
+        | ExprKind::Seq { first: a, then: b } => r(a) || r(b),
+        ExprKind::Conditional {
+            cond,
+            then,
+            otherwise,
+        } => r(cond) || r(then) || r(otherwise),
+        ExprKind::Invoke { receiver, args, .. } => {
+            receiver.as_deref().is_some_and(r) || args.iter().any(r)
+        }
+        ExprKind::New { args, .. }
+        | ExprKind::NewArray { dims: args }
+        | ExprKind::ArrayLiteral { elements: args }
+        | ExprKind::StringConcat(args) => args.iter().any(r),
+        _ => false,
+    }
+}
+
+pub fn exceptions(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Diagnostic> {
+    let mut x = Exc {
+        unit,
+        types,
+        facts,
+        file: unit.file,
+        diagnostics: Vec::new(),
+        thrown: Vec::new(),
+        caught: Vec::new(),
+        pending: Vec::new(),
+        precise: Vec::new(),
+        tables: Vec::new(),
+        generated_ctor: false,
+        scanning_inits: false,
+    };
+    for init in unit.initializers.iter().filter(|i| i.is_static()) {
+        x.initializer(init);
+        x.error_uncaught();
+    }
+    for m in &unit.methods {
+        x.method(m);
+        x.error_uncaught();
+    }
+    x.diagnostics
+}

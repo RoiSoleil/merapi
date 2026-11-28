@@ -1,0 +1,1040 @@
+use merapi_diag::{Diagnostic, MessageKey};
+use merapi_model::{Flags, PrimitiveType, Type};
+use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
+
+use crate::bits::Bits;
+use crate::flow::{FlowFacts, Jump, is_false, is_true};
+use crate::ir::*;
+use crate::messages;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VarRef {
+    Local(LocalId),
+    Field(usize),
+}
+
+struct Var {
+    name: Symbol,
+    pos: TextSize,
+    is_final: bool,
+    kind: VarKind,
+    field: Option<bool>,
+    of: VarRef,
+}
+
+struct Exit {
+    jump: Jump,
+    pos: TextSize,
+    inits: Bits,
+    uninits: Bits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlowKind {
+    Normal,
+    SpeculativeLoop,
+}
+
+struct Assign<'u> {
+    unit: &'u ClassUnit,
+    facts: &'u FlowFacts,
+    file: FileId,
+    diagnostics: Vec<Diagnostic>,
+    vars: Vec<Var>,
+    tables: Vec<(&'u [LocalVar], Vec<Option<usize>>)>,
+    field_adr: Vec<Option<usize>>,
+    inits: Bits,
+    uninits: Bits,
+    uninits_try: Bits,
+    t_inits: Bits,
+    f_inits: Bits,
+    t_uninits: Bits,
+    f_uninits: Bits,
+    firstadr: usize,
+    nextadr: usize,
+    returnadr: usize,
+    pending: Vec<Exit>,
+    flow_kind: FlowKind,
+    is_ctor: bool,
+    scanning_inits: bool,
+}
+
+impl<'u> Assign<'u> {
+    fn error(&mut self, key: MessageKey, pos: TextSize, name: Symbol) {
+        self.diagnostics.push(
+            Diagnostic::error(key)
+                .arg(name.to_string())
+                .at(Span::new(self.file, TextRange::empty(pos))),
+        );
+    }
+
+    fn adr_of(&self, v: VarRef) -> Option<usize> {
+        match v {
+            VarRef::Local(id) => self
+                .tables
+                .last()
+                .and_then(|(_, adrs)| adrs.get(id.index()).copied().flatten()),
+            VarRef::Field(i) => self.field_adr.get(i).copied().flatten(),
+        }
+    }
+
+    fn new_var(&mut self, var: Var) -> usize {
+        let adr = self.nextadr;
+        match var.of {
+            VarRef::Local(id) => {
+                if let Some((_, adrs)) = self.tables.last_mut() {
+                    adrs[id.index()] = Some(adr);
+                }
+            }
+            VarRef::Field(i) => self.field_adr[i] = Some(adr),
+        }
+        if self.vars.len() <= adr {
+            self.vars.push(var);
+        } else {
+            self.vars[adr] = var;
+        }
+        self.inits.excl(adr);
+        self.uninits.incl(adr);
+        self.nextadr += 1;
+        adr
+    }
+
+    fn new_local(&mut self, id: LocalId) -> usize {
+        let Some((vars, _)) = self.tables.last() else {
+            return 0;
+        };
+        let v = &vars[id.index()];
+        let var = Var {
+            name: v.name,
+            pos: v.pos,
+            is_final: v.is_final,
+            kind: v.kind,
+            field: None,
+            of: VarRef::Local(id),
+        };
+        self.new_var(var)
+    }
+
+    fn init_param(&mut self, adr: usize) {
+        self.inits.incl(adr);
+        self.uninits.excl(adr);
+    }
+
+    fn mark_dead(&mut self) {
+        self.inits.incl_range(self.returnadr, self.nextadr);
+        self.uninits.incl_range(self.returnadr, self.nextadr);
+    }
+
+    fn record_exit(&mut self, jump: Jump, pos: TextSize) {
+        self.pending.push(Exit {
+            jump,
+            pos,
+            inits: self.inits.clone(),
+            uninits: self.uninits.clone(),
+        });
+        self.mark_dead();
+    }
+
+    fn resolve(&mut self, jump: Jump, saved: Vec<Exit>) {
+        let exits = std::mem::replace(&mut self.pending, saved);
+        for e in exits {
+            if e.jump == jump {
+                self.inits.and_set(&e.inits);
+                self.uninits.and_set(&e.uninits);
+            } else {
+                self.pending.push(e);
+            }
+        }
+    }
+
+    fn resolve_continues(&mut self, target: TargetId) {
+        let exits = std::mem::take(&mut self.pending);
+        for e in exits {
+            if e.jump == Jump::Continue(target) {
+                self.inits.and_set(&e.inits);
+                self.uninits.and_set(&e.uninits);
+            } else {
+                self.pending.push(e);
+            }
+        }
+    }
+
+    fn trackable(&self, adr: usize) -> bool {
+        adr < self.nextadr
+    }
+
+    fn let_init_adr(&mut self, pos: TextSize, adr: usize) {
+        if adr >= self.firstadr && self.trackable(adr) {
+            let var = &self.vars[adr];
+            let name = var.name;
+            let field = var.field.is_some();
+            if !var.is_final {
+                if self.uninits.is_member(adr) {
+                    self.uninit(adr);
+                }
+            } else if matches!(var.kind, VarKind::Param | VarKind::CatchParam) {
+                self.error(messages::FINAL_PARAMETER_MAY_NOT_BE_ASSIGNED, pos, name);
+            } else if var.kind == VarKind::MultiCatchParam {
+                self.error(
+                    messages::MULTICATCH_PARAMETER_MAY_NOT_BE_ASSIGNED,
+                    pos,
+                    name,
+                );
+            } else if !self.uninits.is_member(adr) {
+                let key = match (self.flow_kind, field) {
+                    (FlowKind::Normal, false) => messages::VAR_MIGHT_ALREADY_BE_ASSIGNED,
+                    (FlowKind::Normal, true) => messages::FIELD_MIGHT_ALREADY_BE_ASSIGNED,
+                    (FlowKind::SpeculativeLoop, false) => messages::VAR_MIGHT_BE_ASSIGNED_IN_LOOP,
+                    (FlowKind::SpeculativeLoop, true) => messages::FIELD_MIGHT_BE_ASSIGNED_IN_LOOP,
+                };
+                self.error(key, pos, name);
+            } else {
+                self.uninit(adr);
+            }
+            self.inits.incl(adr);
+        } else if self.vars.get(adr).is_some_and(|v| v.is_final) {
+            let name = self.vars[adr].name;
+            let key = if self.vars[adr].field.is_some() {
+                messages::FIELD_MIGHT_ALREADY_BE_ASSIGNED
+            } else {
+                messages::VAR_MIGHT_ALREADY_BE_ASSIGNED
+            };
+            self.error(key, pos, name);
+        }
+    }
+
+    fn uninit(&mut self, adr: usize) {
+        if !self.inits.is_member(adr) {
+            self.uninits.excl(adr);
+            self.uninits_try.excl(adr);
+        } else {
+            self.uninits.excl(adr);
+        }
+    }
+
+    fn var_of(&self, e: &Expr) -> Option<VarRef> {
+        match &e.kind {
+            ExprKind::Local(id) => Some(VarRef::Local(*id)),
+            ExprKind::Field {
+                field, named: true, ..
+            }
+            | ExprKind::StaticField {
+                field, named: true, ..
+            } => self.field_index(field).map(VarRef::Field),
+            _ => None,
+        }
+    }
+
+    fn field_index(&self, field: &MemberRef) -> Option<usize> {
+        if field.owner != self.unit.class {
+            return None;
+        }
+        self.unit
+            .fields
+            .iter()
+            .position(|f| f.name == field.name && f.descriptor == field.descriptor)
+    }
+
+    fn let_init(&mut self, target: &Expr) {
+        if let Some(v) = self.var_of(target)
+            && let Some(adr) = self.adr_of(v)
+        {
+            self.let_init_adr(target.pos, adr);
+        }
+    }
+
+    fn check_init(&mut self, pos: TextSize, v: VarRef) {
+        let Some(adr) = self.adr_of(v) else {
+            return;
+        };
+        let is_local = matches!(v, VarRef::Local(_));
+        if (adr >= self.firstadr || is_local) && self.trackable(adr) && !self.inits.is_member(adr) {
+            let key = if is_local {
+                messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+            } else {
+                messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+            };
+            let name = self.vars[adr].name;
+            self.error(key, pos, name);
+            self.inits.incl(adr);
+        }
+    }
+
+    fn check_init_key(&mut self, pos: TextSize, adr: usize, key: MessageKey) {
+        if adr >= self.firstadr && self.trackable(adr) && !self.inits.is_member(adr) {
+            let name = self.vars[adr].name;
+            self.error(key, pos, name);
+            self.inits.incl(adr);
+        }
+    }
+
+    fn split(&mut self) {
+        self.f_inits = self.inits.clone();
+        self.f_uninits = self.uninits.clone();
+        self.t_inits = self.inits.clone();
+        self.t_uninits = self.uninits.clone();
+    }
+
+    fn merge(&mut self) {
+        self.f_inits.and_set(&self.t_inits);
+        self.f_uninits.and_set(&self.t_uninits);
+        self.inits = self.f_inits.clone();
+        self.uninits = self.f_uninits.clone();
+    }
+
+    fn is_cond(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::CondAnd(..) | ExprKind::CondOr(..) | ExprKind::Not(_) => true,
+            ExprKind::Conditional {
+                then, otherwise, ..
+            } => is_boolean(&then.ty) && is_boolean(&otherwise.ty),
+            _ => false,
+        }
+    }
+
+    fn scan_cond(&mut self, e: &Expr) {
+        if is_false(e) {
+            self.t_inits = self.inits.clone();
+            self.t_inits.incl_range(self.firstadr, self.nextadr);
+            self.t_uninits = self.uninits.clone();
+            self.t_uninits.incl_range(self.firstadr, self.nextadr);
+            self.f_inits = self.inits.clone();
+            self.f_uninits = self.uninits.clone();
+            return;
+        }
+        if is_true(e) {
+            self.f_inits = self.inits.clone();
+            self.f_inits.incl_range(self.firstadr, self.nextadr);
+            self.f_uninits = self.uninits.clone();
+            self.f_uninits.incl_range(self.firstadr, self.nextadr);
+            self.t_inits = self.inits.clone();
+            self.t_uninits = self.uninits.clone();
+            return;
+        }
+        match &e.kind {
+            ExprKind::CondAnd(a, b) => {
+                self.scan_cond(a);
+                let f_left = self.f_inits.clone();
+                let fu_left = self.f_uninits.clone();
+                self.inits = self.t_inits.clone();
+                self.uninits = self.t_uninits.clone();
+                self.scan_cond(b);
+                self.f_inits.and_set(&f_left);
+                self.f_uninits.and_set(&fu_left);
+            }
+            ExprKind::CondOr(a, b) => {
+                self.scan_cond(a);
+                let t_left = self.t_inits.clone();
+                let tu_left = self.t_uninits.clone();
+                self.inits = self.f_inits.clone();
+                self.uninits = self.f_uninits.clone();
+                self.scan_cond(b);
+                self.t_inits.and_set(&t_left);
+                self.t_uninits.and_set(&tu_left);
+            }
+            ExprKind::Not(x) => {
+                self.scan_cond(x);
+                std::mem::swap(&mut self.t_inits, &mut self.f_inits);
+                std::mem::swap(&mut self.t_uninits, &mut self.f_uninits);
+            }
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } if Self::is_cond(e) => {
+                self.scan_cond(cond);
+                let before_else = (self.f_inits.clone(), self.f_uninits.clone());
+                self.inits = self.t_inits.clone();
+                self.uninits = self.t_uninits.clone();
+                self.scan_cond(then);
+                let after_then = (
+                    self.t_inits.clone(),
+                    self.f_inits.clone(),
+                    self.t_uninits.clone(),
+                    self.f_uninits.clone(),
+                );
+                self.inits = before_else.0;
+                self.uninits = before_else.1;
+                self.scan_cond(otherwise);
+                self.t_inits.and_set(&after_then.0);
+                self.f_inits.and_set(&after_then.1);
+                self.t_uninits.and_set(&after_then.2);
+                self.f_uninits.and_set(&after_then.3);
+            }
+            _ => {
+                self.scan_expr(e);
+                self.split();
+            }
+        }
+    }
+
+    fn scan_expr(&mut self, e: &Expr) {
+        if Self::is_cond(e) {
+            self.scan_cond(e);
+            self.merge();
+            return;
+        }
+        match &e.kind {
+            ExprKind::Const
+            | ExprKind::Null
+            | ExprKind::This
+            | ExprKind::Error
+            | ExprKind::ClassLit(_)
+            | ExprKind::AssertionsDisabled => {}
+            ExprKind::Local(id) => self.check_init(e.pos, VarRef::Local(*id)),
+            ExprKind::StaticField { named, field } => {
+                if *named && let Some(i) = self.field_index(field) {
+                    self.check_init(e.pos, VarRef::Field(i));
+                }
+            }
+            ExprKind::Field {
+                receiver,
+                field,
+                named,
+            } => {
+                if *named {
+                    if let Some(i) = self.field_index(field) {
+                        self.check_init(e.pos, VarRef::Field(i));
+                    }
+                } else {
+                    self.scan_expr(receiver);
+                }
+            }
+            ExprKind::ArrayLength(a)
+            | ExprKind::Unary { operand: a, .. }
+            | ExprKind::CheckCast(a)
+            | ExprKind::Convert { expr: a, .. }
+            | ExprKind::Box { expr: a, .. }
+            | ExprKind::Unbox { expr: a, .. }
+            | ExprKind::InstanceOf { expr: a, .. } => self.scan_expr(a),
+            ExprKind::ArrayElement { array, index } => {
+                self.scan_expr(array);
+                self.scan_expr(index);
+            }
+            ExprKind::Invoke {
+                receiver,
+                method,
+                args,
+                ..
+            } => {
+                if let Some(r) = receiver {
+                    self.scan_expr(r);
+                }
+                for a in args {
+                    self.scan_expr(a);
+                }
+                if self.is_ctor
+                    && method.name.as_str() == "<init>"
+                    && receiver
+                        .as_ref()
+                        .is_some_and(|r| matches!(r.kind, ExprKind::This))
+                {
+                    if method.owner == self.unit.class {
+                        for adr in self.firstadr..self.nextadr {
+                            if self.vars[adr].field == Some(false) {
+                                self.let_init_adr(e.pos, adr);
+                            }
+                        }
+                    } else {
+                        self.instance_initializers();
+                    }
+                }
+            }
+            ExprKind::New { args, .. } => {
+                for a in args {
+                    self.scan_expr(a);
+                }
+            }
+            ExprKind::NewArray { dims } => {
+                for d in dims {
+                    self.scan_expr(d);
+                }
+            }
+            ExprKind::ArrayLiteral { elements } => {
+                for d in elements {
+                    self.scan_expr(d);
+                }
+            }
+            ExprKind::Binary { lhs, rhs, .. } | ExprKind::RefCompare { lhs, rhs, .. } => {
+                self.scan_expr(lhs);
+                self.scan_expr(rhs);
+            }
+            ExprKind::Not(_) | ExprKind::CondAnd(..) | ExprKind::CondOr(..) => {}
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.scan_cond(cond);
+                let before_else = (self.f_inits.clone(), self.f_uninits.clone());
+                self.inits = self.t_inits.clone();
+                self.uninits = self.t_uninits.clone();
+                self.scan_expr(then);
+                let after_then = (self.inits.clone(), self.uninits.clone());
+                self.inits = before_else.0;
+                self.uninits = before_else.1;
+                self.scan_expr(otherwise);
+                self.inits.and_set(&after_then.0);
+                self.uninits.and_set(&after_then.1);
+            }
+            ExprKind::StringConcat(parts) => {
+                for p in parts {
+                    self.scan_expr(p);
+                }
+            }
+            ExprKind::Seq { first, then } => {
+                self.scan_expr(first);
+                self.scan_expr(then);
+            }
+            ExprKind::Assign { target, value } => {
+                if self.var_of(target).is_none() {
+                    self.scan_lhs(target);
+                }
+                self.scan_expr(value);
+                self.let_init(target);
+            }
+            ExprKind::CompoundAssign { target, value, .. } => {
+                self.scan_expr(target);
+                self.scan_expr(value);
+                self.let_init(target);
+            }
+            ExprKind::IncDec { target, .. } => {
+                self.scan_expr(target);
+                self.let_init(target);
+            }
+        }
+    }
+
+    fn scan_lhs(&mut self, target: &Expr) {
+        match &target.kind {
+            ExprKind::Field {
+                receiver,
+                named: false,
+                ..
+            } => self.scan_expr(receiver),
+            ExprKind::Field { .. } | ExprKind::StaticField { .. } => {}
+            _ => self.scan_expr(target),
+        }
+    }
+
+    fn instance_initializers(&mut self) {
+        if self.scanning_inits {
+            return;
+        }
+        self.scanning_inits = true;
+        let unit = self.unit;
+        for init in unit.initializers.iter().filter(|i| !i.is_static()) {
+            self.initializer(init);
+            self.pending.clear();
+        }
+        self.scanning_inits = false;
+    }
+
+    fn initializer(&mut self, init: &'u Initializer) {
+        match init {
+            Initializer::Field { value, .. } => self.scan_expr(value),
+            Initializer::Block { locals, body, .. } => {
+                self.tables.push((locals, vec![None; locals.len()]));
+                self.block(body);
+                self.tables.pop();
+            }
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        let prev = self.nextadr;
+        self.stats(&b.stmts);
+        self.nextadr = prev;
+    }
+
+    fn stats(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            self.stmt(s);
+        }
+    }
+
+    fn errors(&self) -> usize {
+        self.diagnostics.len()
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            StmtKind::Expr(e) => self.scan_expr(e),
+            StmtKind::Local { local, init } => {
+                let adr = self.new_local(*local);
+                if let Some(init) = init {
+                    self.scan_expr(init);
+                    self.let_init_adr(s.pos, adr);
+                }
+            }
+            StmtKind::Block(b) => self.block(b),
+            StmtKind::Empty => {}
+            StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.scan_cond(cond);
+                let before_else = (self.f_inits.clone(), self.f_uninits.clone());
+                self.inits = self.t_inits.clone();
+                self.uninits = self.t_uninits.clone();
+                self.stmt(then);
+                match otherwise {
+                    Some(o) => {
+                        let after_then = (self.inits.clone(), self.uninits.clone());
+                        self.inits = before_else.0;
+                        self.uninits = before_else.1;
+                        self.stmt(o);
+                        self.inits.and_set(&after_then.0);
+                        self.uninits.and_set(&after_then.1);
+                    }
+                    None => {
+                        self.inits.and_set(&before_else.0);
+                        self.uninits.and_set(&before_else.1);
+                    }
+                }
+            }
+            StmtKind::While { target, cond, body } => {
+                let saved = std::mem::take(&mut self.pending);
+                let prev_kind = self.flow_kind;
+                self.flow_kind = FlowKind::Normal;
+                let mut inits_skip = Bits::new();
+                let mut uninits_skip = Bits::new();
+                let prev_errors = self.errors();
+                let mut uninits_entry = self.uninits.clone();
+                uninits_entry.exclude_from(self.nextadr);
+                loop {
+                    self.scan_cond(cond);
+                    if self.flow_kind == FlowKind::Normal {
+                        inits_skip = self.f_inits.clone();
+                        uninits_skip = self.f_uninits.clone();
+                    }
+                    self.inits = self.t_inits.clone();
+                    self.uninits = self.t_uninits.clone();
+                    self.stmt(body);
+                    self.resolve_continues(*target);
+                    if self.errors() != prev_errors
+                        || self.flow_kind == FlowKind::SpeculativeLoop
+                        || uninits_entry
+                            .clone()
+                            .diff_set(&self.uninits)
+                            .next_bit(self.firstadr)
+                            .is_none()
+                    {
+                        break;
+                    }
+                    uninits_entry.and_set(&self.uninits);
+                    self.uninits = uninits_entry.clone();
+                    self.flow_kind = FlowKind::SpeculativeLoop;
+                }
+                self.flow_kind = prev_kind;
+                self.inits = inits_skip;
+                self.uninits = uninits_skip;
+                self.resolve(Jump::Break(*target), saved);
+            }
+            StmtKind::DoWhile { target, body, cond } => {
+                let saved = std::mem::take(&mut self.pending);
+                let prev_kind = self.flow_kind;
+                self.flow_kind = FlowKind::Normal;
+                let mut inits_skip = Bits::new();
+                let mut uninits_skip = Bits::new();
+                let prev_errors = self.errors();
+                loop {
+                    let mut uninits_entry = self.uninits.clone();
+                    uninits_entry.exclude_from(self.nextadr);
+                    self.stmt(body);
+                    self.resolve_continues(*target);
+                    self.scan_cond(cond);
+                    if self.flow_kind == FlowKind::Normal {
+                        inits_skip = self.f_inits.clone();
+                        uninits_skip = self.f_uninits.clone();
+                    }
+                    if self.errors() != prev_errors
+                        || self.flow_kind == FlowKind::SpeculativeLoop
+                        || uninits_entry
+                            .clone()
+                            .diff_set(&self.t_uninits)
+                            .next_bit(self.firstadr)
+                            .is_none()
+                    {
+                        break;
+                    }
+                    self.inits = self.t_inits.clone();
+                    uninits_entry.and_set(&self.t_uninits);
+                    self.uninits = uninits_entry;
+                    self.flow_kind = FlowKind::SpeculativeLoop;
+                }
+                self.flow_kind = prev_kind;
+                self.inits = inits_skip;
+                self.uninits = uninits_skip;
+                self.resolve(Jump::Break(*target), saved);
+            }
+            StmtKind::For {
+                target,
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                let prev_kind = self.flow_kind;
+                self.flow_kind = FlowKind::Normal;
+                let nextadr_prev = self.nextadr;
+                self.stats(init);
+                let mut inits_skip = Bits::new();
+                let mut uninits_skip = Bits::new();
+                let saved = std::mem::take(&mut self.pending);
+                let prev_errors = self.errors();
+                loop {
+                    let mut uninits_entry = self.uninits.clone();
+                    uninits_entry.exclude_from(self.nextadr);
+                    match cond {
+                        Some(c) => {
+                            self.scan_cond(c);
+                            if self.flow_kind == FlowKind::Normal {
+                                inits_skip = self.f_inits.clone();
+                                uninits_skip = self.f_uninits.clone();
+                            }
+                            self.inits = self.t_inits.clone();
+                            self.uninits = self.t_uninits.clone();
+                        }
+                        None => {
+                            if self.flow_kind == FlowKind::Normal {
+                                inits_skip = self.inits.clone();
+                                inits_skip.incl_range(self.firstadr, self.nextadr);
+                                uninits_skip = self.uninits.clone();
+                                uninits_skip.incl_range(self.firstadr, self.nextadr);
+                            }
+                        }
+                    }
+                    self.stmt(body);
+                    self.resolve_continues(*target);
+                    self.stats(update);
+                    if self.errors() != prev_errors
+                        || self.flow_kind == FlowKind::SpeculativeLoop
+                        || uninits_entry
+                            .clone()
+                            .diff_set(&self.uninits)
+                            .next_bit(self.firstadr)
+                            .is_none()
+                    {
+                        break;
+                    }
+                    uninits_entry.and_set(&self.uninits);
+                    self.uninits = uninits_entry;
+                    self.flow_kind = FlowKind::SpeculativeLoop;
+                }
+                self.flow_kind = prev_kind;
+                self.inits = inits_skip;
+                self.uninits = uninits_skip;
+                self.resolve(Jump::Break(*target), saved);
+                self.nextadr = nextadr_prev;
+            }
+            StmtKind::ForEachArray {
+                target,
+                var,
+                array,
+                body,
+                ..
+            } => {
+                let adr = self.new_local(*var);
+                let prev_kind = self.flow_kind;
+                self.flow_kind = FlowKind::Normal;
+                let nextadr_prev = self.nextadr;
+                self.scan_expr(array);
+                let inits_start = self.inits.clone();
+                let mut uninits_start = self.uninits.clone();
+                self.let_init_adr(s.pos, adr);
+                let saved = std::mem::take(&mut self.pending);
+                let prev_errors = self.errors();
+                loop {
+                    let mut uninits_entry = self.uninits.clone();
+                    uninits_entry.exclude_from(self.nextadr);
+                    self.stmt(body);
+                    self.resolve_continues(*target);
+                    if self.errors() != prev_errors
+                        || self.flow_kind == FlowKind::SpeculativeLoop
+                        || uninits_entry
+                            .clone()
+                            .diff_set(&self.uninits)
+                            .next_bit(self.firstadr)
+                            .is_none()
+                    {
+                        break;
+                    }
+                    uninits_entry.and_set(&self.uninits);
+                    self.uninits = uninits_entry;
+                    self.flow_kind = FlowKind::SpeculativeLoop;
+                }
+                self.flow_kind = prev_kind;
+                self.inits = inits_start;
+                uninits_start.and_set(&self.uninits);
+                self.uninits = uninits_start;
+                self.resolve(Jump::Break(*target), saved);
+                self.nextadr = nextadr_prev;
+            }
+            StmtKind::Labeled { target, body } => {
+                let saved = std::mem::take(&mut self.pending);
+                self.stmt(body);
+                self.resolve(Jump::Break(*target), saved);
+            }
+            StmtKind::Switch(sw) => {
+                let saved = std::mem::take(&mut self.pending);
+                let nextadr_prev = self.nextadr;
+                self.scan_expr(&sw.selector);
+                let mut inits_switch = self.inits.clone();
+                let mut uninits_switch = self.uninits.clone();
+                let has_default = sw.cases.iter().any(|c| c.is_default);
+                for c in &sw.cases {
+                    self.inits = inits_switch.clone();
+                    self.uninits.and_set(&uninits_switch);
+                    self.stats(&c.stmts);
+                    if c.rule {
+                        self.record_exit(Jump::Break(sw.target), c.pos);
+                    }
+                    for st in &c.stmts {
+                        if let StmtKind::Local { local, .. } = st.kind
+                            && let Some(adr) = self.adr_of(VarRef::Local(local))
+                        {
+                            inits_switch.excl(adr);
+                            uninits_switch.incl(adr);
+                        }
+                    }
+                }
+                if !has_default {
+                    self.inits = inits_switch.clone();
+                    self.uninits.and_set(&uninits_switch);
+                }
+                self.resolve(Jump::Break(sw.target), saved);
+                self.nextadr = nextadr_prev;
+            }
+            StmtKind::Try(t) => self.try_stmt(t),
+            StmtKind::Synchronized { lock, body, .. } => {
+                self.scan_expr(lock);
+                self.block(body);
+            }
+            StmtKind::Assert { cond, detail, .. } => {
+                let inits_exit = self.inits.clone();
+                let mut uninits_exit = self.uninits.clone();
+                self.scan_cond(cond);
+                uninits_exit.and_set(&self.t_uninits);
+                if let Some(d) = detail {
+                    self.inits = self.f_inits.clone();
+                    self.uninits = self.f_uninits.clone();
+                    self.scan_expr(d);
+                }
+                self.inits = inits_exit;
+                self.uninits = uninits_exit;
+            }
+            StmtKind::Break(t) => self.record_exit(Jump::Break(*t), s.pos),
+            StmtKind::Continue(t) => self.record_exit(Jump::Continue(*t), s.pos),
+            StmtKind::Return(v) => {
+                if let Some(v) = v {
+                    self.scan_expr(v);
+                }
+                self.record_exit(Jump::Return, s.pos);
+            }
+            StmtKind::Throw(e) => {
+                self.scan_expr(e);
+                self.mark_dead();
+            }
+        }
+    }
+
+    fn try_stmt(&mut self, t: &TryStmt) {
+        let uninits_try_prev = self.uninits_try.clone();
+        let saved = std::mem::take(&mut self.pending);
+        let inits_try = self.inits.clone();
+        self.uninits_try = self.uninits.clone();
+        for r in &t.resources {
+            if r.declared {
+                let adr = self.new_local(r.var);
+                self.scan_expr(&r.init);
+                self.let_init_adr(r.pos, adr);
+            } else {
+                self.scan_expr(&r.init);
+            }
+        }
+        self.block(&t.body);
+        self.uninits_try.and_set(&self.uninits);
+        let mut inits_end = self.inits.clone();
+        let mut uninits_end = self.uninits.clone();
+        let nextadr_catch = self.nextadr;
+        let inits_catch_prev = inits_try.clone();
+        let uninits_catch_prev = self.uninits_try.clone();
+        for c in &t.catches {
+            self.inits = inits_catch_prev.clone();
+            self.uninits = uninits_catch_prev.clone();
+            let adr = self.new_local(c.param);
+            self.init_param(adr);
+            self.block(&c.body);
+            inits_end.and_set(&self.inits);
+            uninits_end.and_set(&self.uninits);
+            self.nextadr = nextadr_catch;
+        }
+        match &t.finalizer {
+            Some(f) => {
+                self.inits = inits_try.clone();
+                self.uninits = self.uninits_try.clone();
+                let exits = std::mem::replace(&mut self.pending, saved);
+                self.block(f);
+                if !self.facts.finally_cannot_complete.contains(&t.id) {
+                    self.uninits.and_set(&uninits_end);
+                    for mut e in exits {
+                        e.inits.or_set(&self.inits);
+                        e.uninits.and_set(&self.uninits);
+                        self.pending.push(e);
+                    }
+                    self.inits.or_set(&inits_end);
+                }
+            }
+            None => {
+                self.inits = inits_end;
+                self.uninits = uninits_end;
+                let exits = std::mem::replace(&mut self.pending, saved);
+                self.pending.extend(exits);
+            }
+        }
+        self.uninits_try.and_set(&uninits_try_prev);
+        let u = self.uninits.clone();
+        self.uninits_try.and_set(&u);
+    }
+
+    fn method(&mut self, m: &'u MethodUnit) {
+        let Some(body) = &m.body else {
+            return;
+        };
+        let inits_prev = self.inits.clone();
+        let uninits_prev = self.uninits.clone();
+        let nextadr_prev = self.nextadr;
+        let firstadr_prev = self.firstadr;
+        let returnadr_prev = self.returnadr;
+        let ctor = matches!(m.kind, MethodKind::Constructor { .. });
+        let generated = matches!(
+            m.kind,
+            MethodKind::Constructor {
+                generated: true,
+                ..
+            }
+        );
+        self.is_ctor = ctor;
+        if !ctor {
+            self.firstadr = self.nextadr;
+        }
+        self.tables.push((&m.locals, vec![None; m.locals.len()]));
+        for &p in &m.params {
+            let adr = self.new_local(p);
+            self.init_param(adr);
+        }
+        self.block(body);
+        if ctor {
+            for adr in self.firstadr..self.nextadr {
+                if self.vars[adr].field == Some(false) {
+                    if generated {
+                        let pos = self.vars[adr].pos;
+                        self.check_init_key(
+                            pos,
+                            adr,
+                            messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR,
+                        );
+                    } else {
+                        self.check_init_key(
+                            body.end,
+                            adr,
+                            messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED,
+                        );
+                    }
+                }
+            }
+        }
+        let exits = std::mem::take(&mut self.pending);
+        for e in exits {
+            if ctor {
+                self.inits = e.inits;
+                for adr in self.firstadr..self.nextadr {
+                    let key = if self.vars[adr].field.is_some() {
+                        messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                    } else {
+                        messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                    };
+                    self.check_init_key(e.pos, adr, key);
+                }
+            }
+        }
+        self.tables.pop();
+        self.inits = inits_prev;
+        self.uninits = uninits_prev;
+        self.nextadr = nextadr_prev;
+        self.firstadr = firstadr_prev;
+        self.returnadr = returnadr_prev;
+        self.is_ctor = false;
+    }
+}
+
+fn is_boolean(t: &Type) -> bool {
+    matches!(t, Type::Primitive(PrimitiveType::Boolean))
+}
+
+pub fn assign(unit: &ClassUnit, facts: &FlowFacts) -> Vec<Diagnostic> {
+    let mut a = Assign {
+        unit,
+        facts,
+        file: unit.file,
+        diagnostics: Vec::new(),
+        vars: Vec::new(),
+        tables: Vec::new(),
+        field_adr: vec![None; unit.fields.len()],
+        inits: Bits::new(),
+        uninits: Bits::new(),
+        uninits_try: Bits::new(),
+        t_inits: Bits::new(),
+        f_inits: Bits::new(),
+        t_uninits: Bits::new(),
+        f_uninits: Bits::new(),
+        firstadr: 0,
+        nextadr: 0,
+        returnadr: 0,
+        pending: Vec::new(),
+        flow_kind: FlowKind::Normal,
+        is_ctor: false,
+        scanning_inits: false,
+    };
+    let blank = |f: &FieldUnit| f.flags.contains(Flags::FINAL) && !f.has_init;
+    for (i, f) in unit.fields.iter().enumerate() {
+        if f.flags.contains(Flags::STATIC) && blank(f) {
+            a.new_var(Var {
+                name: f.name,
+                pos: f.pos,
+                is_final: true,
+                kind: VarKind::Local,
+                field: Some(true),
+                of: VarRef::Field(i),
+            });
+        }
+    }
+    for init in unit.initializers.iter().filter(|i| i.is_static()) {
+        a.initializer(init);
+        a.pending.clear();
+    }
+    for adr in a.firstadr..a.nextadr {
+        if a.vars[adr].field == Some(true) {
+            let pos = a.vars[adr].pos;
+            a.check_init_key(pos, adr, messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED);
+        }
+    }
+    for (i, f) in unit.fields.iter().enumerate() {
+        if !f.flags.contains(Flags::STATIC) && blank(f) {
+            a.new_var(Var {
+                name: f.name,
+                pos: f.pos,
+                is_final: true,
+                kind: VarKind::Local,
+                field: Some(false),
+                of: VarRef::Field(i),
+            });
+        }
+    }
+    for m in &unit.methods {
+        a.method(m);
+    }
+    a.diagnostics
+}

@@ -40,6 +40,8 @@ pub fn source_field_constant(
             file_index: class.file,
             class: Some(class.id),
         },
+        ids: std::cell::Cell::new(0),
+        uses_assert: std::cell::Cell::new(false),
     };
     field_constant(&cx, field)
 }
@@ -127,12 +129,16 @@ pub fn default_constructor(
         name: minfo.name,
         descriptor: minfo.descriptor,
         flags: minfo.flags,
-        kind: MethodKind::Constructor { calls_this: false },
+        kind: MethodKind::Constructor {
+            calls_this: false,
+            generated: true,
+        },
         ret: Type::Void,
         params: Vec::new(),
         locals: attr.locals,
         body: Some(Block { stmts, end: pos }),
         pos,
+        throws: minfo.throws.to_vec(),
     };
     (unit, attr.diags)
 }
@@ -183,7 +189,8 @@ pub fn method(
                 LocalInfo {
                     is_final,
                     constant: None,
-                    has_init: true,
+                    has_init: false,
+                    kind: VarKind::Param,
                 },
             ));
         }
@@ -228,7 +235,10 @@ pub fn method(
                 }
             }
         }
-        kind = MethodKind::Constructor { calls_this };
+        kind = MethodKind::Constructor {
+            calls_this,
+            generated: false,
+        };
         let rest: Vec<ast::Stmt> = stmts_iter.collect();
         for s in rest {
             attr.stmt_into(&s, &mut prologue);
@@ -248,7 +258,10 @@ pub fn method(
         }
     });
     if is_ctor && body.is_none() {
-        kind = MethodKind::Constructor { calls_this: false };
+        kind = MethodKind::Constructor {
+            calls_this: false,
+            generated: false,
+        };
     }
     let unit = MethodUnit {
         name: minfo.name,
@@ -260,6 +273,7 @@ pub fn method(
         locals: attr.locals,
         body,
         pos,
+        throws: minfo.throws.to_vec(),
     };
     (unit, attr.diags)
 }
