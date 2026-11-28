@@ -21,6 +21,7 @@ merapi-types = { path = "../merapi-types" }
 merapi-codegen = { path = "../merapi-codegen" }
 merapi-diag = { version = "0.1.0", path = "../merapi-diag" }
 merapi-jimage = { path = "../merapi-jimage" }
+merapi-jvm = { path = "../merapi-jvm" }
 merapi-model = { path = "../merapi-model" }
 merapi-syntax = { path = "../merapi-syntax" }
 rayon = "1.10"

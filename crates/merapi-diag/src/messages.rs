@@ -350,6 +350,20 @@ pub const PLUGIN_NOT_FOUND: MessageKey = MessageKey {
     ecj: "plug-in not found: {0}",
 };
 
+pub const HOST_MESSAGE: MessageKey = MessageKey {
+    code: "M0133",
+    merapi: "{0}",
+    javac: "{0}",
+    ecj: "{0}",
+};
+
+pub const JVM_UNAVAILABLE: MessageKey = MessageKey {
+    code: "M0134",
+    merapi: "cannot run annotation processors or plug-ins: {0}",
+    javac: "cannot run annotation processors or plug-ins: {0}",
+    ecj: "cannot run annotation processors or plug-ins: {0}",
+};
+
 pub const ERROR_WRITING_FILE: MessageKey = MessageKey {
     code: "M0404",
     merapi: "cannot write `{0}`: {1}",

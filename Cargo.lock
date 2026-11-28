@@ -371,6 +371,7 @@ dependencies = [
  "merapi-codegen",
  "merapi-diag",
  "merapi-jimage",
+ "merapi-jvm",
  "merapi-model",
  "merapi-span",
  "merapi-syntax",

@@ -5,6 +5,7 @@ mod lints;
 mod modules;
 pub mod options;
 mod pipeline;
+mod processing;
 mod release;
 mod report;
 

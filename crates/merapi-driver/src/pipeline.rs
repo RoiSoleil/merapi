@@ -158,6 +158,34 @@ pub fn compile(
     }
     let _ = pool.build_global();
     let mut files: Vec<FileId> = files.to_vec();
+    let mut generated_classes = false;
+    if options.processing_enabled() {
+        let Some(home) = java_home.as_deref() else {
+            reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
+            return reporter.finish();
+        };
+        let paths: Vec<PathBuf> = files
+            .iter()
+            .map(|&f| sources.get(f).path().to_path_buf())
+            .collect();
+        let mut known = crate::processing::Files::new(sources, &files, charset);
+        match crate::processing::run(options, home, &mut known, &paths, &mut reporter) {
+            crate::processing::Outcome::Stop(code) => return code,
+            crate::processing::Outcome::Continue {
+                sources: generated,
+                classes,
+            } => {
+                generated_classes = classes;
+                for path in generated {
+                    if let Some(id) = known.load(&path)
+                        && !files.contains(&id)
+                    {
+                        files.push(id);
+                    }
+                }
+            }
+        }
+    }
     let explicit = files.len();
     let mut enter_phase: std::collections::HashSet<FileId> = std::collections::HashSet::new();
     let mut last_all_enter = true;
@@ -256,6 +284,15 @@ pub fn compile(
         } else {
             options.class_path.clone()
         };
+        let mut class_path = class_path;
+        if generated_classes {
+            class_path.push(
+                options
+                    .output_dir
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from(".")),
+            );
+        }
         let setup = crate::modules::setup(options, &units, explicit);
         let mut model = match Model::new(ModelOptions {
             platform: Some(platform),
@@ -783,6 +820,6 @@ fn header_dir(options: &Options) -> Option<PathBuf> {
         .map(|w| PathBuf::from(&w[1]))
 }
 
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

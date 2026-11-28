@@ -68,7 +68,7 @@ pub fn compile(
         .current_dir(&fixture.dir)
         .arg("-d")
         .arg(out_dir)
-        .args(&fixture.options)
+        .args(crate::processors::expand(&fixture.options))
         .args(&fixture.sources);
     let start = Instant::now();
     let output = command.output()?;
@@ -341,6 +341,14 @@ fn cache_key(oracle_jdk: &Jdk, oracle: &Compiler, fixture: &Fixture) -> String {
     std::hash::Hash::hash(&oracle.name(), &mut hasher);
     std::hash::Hash::hash(&fixture.dir, &mut hasher);
     hash_tree(&fixture.dir, &fixture.dir, &mut hasher);
+    if fixture
+        .options
+        .iter()
+        .any(|o| o.contains(crate::processors::PLACEHOLDER))
+    {
+        let root = crate::processors::root();
+        hash_tree(&root, &root, &mut hasher);
+    }
     format!("{:016x}", std::hash::Hasher::finish(&hasher))
 }
 

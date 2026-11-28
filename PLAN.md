@@ -25,7 +25,7 @@ Level 3: a real `javac` competitor.
 | Warnings | Every `-Xlint` category with the same triggers as `javac`, plus `-Werror`. |
 | Bytecode | Equivalent to `javac` (same behaviour, signatures, attributes, reflection view), not byte-identical. Deterministic output. |
 | Integration | Binary `merapi`, plus `javac` and `ecj` aliases that select their mode. Maven `<fork>`/`<executable>`, Gradle `forkOptions.executable`. A Java jar exposes `javax.tools.JavaCompiler` and `com.sun.source` over Merapi through JNI. |
-| Annotation processing | Embedded JVM through the `jni` crate, `javax.annotation.processing` / `javax.lang.model` implemented on top of Merapi's model. |
+| Annotation processing | Embedded JVM through the `jni` crate, started only when processors or plug-ins are requested. The installed JDK's `javac` front-end runs in it as the processing host (rounds, `javax.lang.model`, `Filer`, `Messager`, Lombok, `-Xplugin`), Merapi compiles the result natively; a `javax.lang.model` facade over Merapi's model is a later optimisation for processors that only use the public API (`docs/jvm-bridge.md`). |
 | Platforms | Linux x86_64 and aarch64, macOS (x86_64, aarch64), Windows x86_64. |
 | Dependencies | Proven crates allowed (rayon, salsa, jni, clap, miette/ariadne, memchr, ...). |
 | Rust | Latest stable edition, Cargo workspace. |
@@ -49,7 +49,7 @@ Level 3: a real `javac` competitor.
 | `merapi-check` | Attribution of bodies, constant folding, definite assignment, reachability, exception checking, all language rules and lints. |
 | `merapi-lower` | Desugaring: inner/local/anonymous classes, nestmates, enums, records, lambdas and method references, switch on strings/enums/patterns, string concatenation, try-with-resources, assertions, bridge methods. |
 | `merapi-codegen` | Bytecode generation, StackMapTable computation, `--release` target constraints. |
-| `merapi-jvm` | Embedded JVM (JNI): annotation processing rounds, `-Xplugin`, TaskListener callbacks. |
+| `merapi-jvm` | Embedded JVM (JNI): annotation processing rounds, `-Xplugin`, TaskListener callbacks; its Java support classes are in `java/merapi-bridge`. |
 | `merapi-driver` | `javac`-compatible CLI, argfiles, output, exit codes, parallel scheduling. |
 | `java/merapi-api` | Java jar: `javax.tools`, `com.sun.source`, `javax.lang.model` bridges to Rust. |
 | `merapi-testkit` | Oracle harness against `javac`, corpus runners, benchmarks. |
@@ -141,13 +141,14 @@ The rungs are taken from ecj-non-regression-test's `projects.json`, so each one 
 | M5 | Done | jtreg positive runner (`tests/jtreg-positive.sh`): 885/923 (95%). |
 | M6 | In progress | `--release 8..27` through `ct.sym`, `-source`/`-target` validation, `module-info` compilation, module graph, `--module-path` (exploded, modular and automatic jars), `--module-source-path`, `-m`, `--add-modules`/`--add-exports`/`--add-reads`/`--limit-modules`/`--patch-module`, javac's package visibility diagnostics, multi-release jars read for the target. Missing: implicit `module-info` from the class output, `--upgrade-module-path`/`--system`, rungs 2-4 with `--release 8`. |
 | M7 | In progress | Option parity table in `docs/javac-options.md`: every javac option is parsed and validated like `Option`/`Arguments`; `-Werror`/`-Werror:`, `-Xmaxerrs`/`-Xmaxwarns`, `-nowarn`, `-Xdiags`, `-Xstdout`, `-h`, `-parameters`, `-g` keys, `--help-lint`/`-X`. Lint plumbing mirrors `Lint`/`Log`/`WarningAggregator` (defaults, `@SuppressWarnings` by declaration range, aggregated notes, JDK 26 lint deferral). Lints done: cast, dep-ann, deprecation (members and types, javadoc `@deprecated`), divzero, empty, fallthrough, finally, lossy-conversions, missing-explicit-ctor, rawtypes, removal, static, strictfp, try, unchecked, `sun.proprietary`; partial: serial, overrides, varargs. With `-Xlint:all`, 246 of the 261 basic/errors/modules fixtures give javac's exact stderr. Missing: auxiliaryclass, classfile, dangling-doc-comments, exports, identity, opens, output-file-clash, overloads, path, requires-automatic, restricted, text-blocks, this-escape; `-XDrawDiagnostics` keys; rung 7. |
-| M8-M10 | Not started | |
+| M8 | In progress | `merapi-jvm`: lazy embedded JVM, Java bridge compiled at build time and defined from memory; annotation processing through the javac host (`docs/jvm-bridge.md`), generated sources compiled natively, `processing/*` oracle fixtures identical to `javac`. Missing: Lombok re-emission, `-Xplugin`, `javax.tools` jar, rungs 8 and 9. |
+| M9-M10 | Not started | |
 
 The oracle compares 244 fixtures with `javac` 27 (and the 223 that run on JDK 21 with `javac` 21): acceptance, diagnostics lines, `javap` shapes, annotation attributes and runtime output; all are identical.
 
 A triage of 10 real projects (Apache Commons, Gson, Jsoup) found 3 silent miscompilations, all fixed, and 13 error families, most fixed. The ladder rungs have not yet been measured with the ecj-non-regression-test runner.
 
-Known gaps: type annotations inside method bodies are not emitted; private constructors are reached through relaxed access instead of access constructors below target 11; primitive patterns are not implemented; `var` below source 10 is not rejected the way `javac` does; annotation processing (M8) and `ecj` mode (M9b).
+Known gaps: type annotations inside method bodies are not emitted; private constructors are reached through relaxed access instead of access constructors below target 11; primitive patterns are not implemented; `var` below source 10 is not rejected the way `javac` does; Lombok, plug-ins and `javax.tools` (M8) and `ecj` mode (M9b).
 
 Milestones overlap: once M1 lands, front-end, type system, codegen and test corpora progress in parallel worktrees.
 

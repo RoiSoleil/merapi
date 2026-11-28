@@ -278,3 +278,10 @@ modules/structure-errors
 modules/switch-map-name
 modules/too-many-modules
 modules/unnamed-not-visible
+processing/messager
+processing/messager-nowarn
+processing/proc-none
+processing/proc-only
+processing/processor-error
+processing/rounds
+processing/werror

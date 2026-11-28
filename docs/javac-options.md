@@ -10,7 +10,7 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 | Option | Status | Notes |
 |---|---|---|
 | `@<file>` | done | Argument files, `JDK_JAVAC_OPTIONS`. |
-| `-A<key>[=<value>]` | accepted | Annotation processing is M8. |
+| `-A<key>[=<value>]` | done | Passed to the processors run by the javac host (`docs/jvm-bridge.md`). |
 | `--add-modules` | done | M6. |
 | `--boot-class-path`, `-bootclasspath` | partial | Validated against `--release`/`-source` like `Arguments`; not used for lookup. |
 | `--class-path`, `-classpath`, `-cp` | done | `CLASSPATH` fallback. |
@@ -24,7 +24,7 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 | `--help`, `-help`, `-?` | done | javac's text in `javac` mode. |
 | `--help-extra`, `-X` | done | |
 | `-implicit:{none,class}` | done | |
-| `-J<flag>` | accepted | No JVM is started before M8. |
+| `-J<flag>` | done | Options of the embedded JVM, started only for processors and plug-ins. |
 | `--limit-modules` | done | M6. |
 | `--module`, `-m` | done | M6. |
 | `--module-path`, `-p` | done | M6. |
@@ -32,10 +32,10 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 | `--module-version` | done | |
 | `-nowarn` | done | Keeps mandatory (aggregated) and strict warnings, like `Log.emitWarnings`. |
 | `-parameters` | done | `MethodParameters` with names (runtime fixture). |
-| `-proc:{none,only,full}`, `-processor`, `--processor-path`, `-processorpath`, `--processor-module-path` | accepted | M8. |
+| `-proc:{none,only,full}`, `-processor`, `--processor-path`, `-processorpath`, `--processor-module-path` | done | Enabled like javac 23+ `explicitAnnotationProcessingRequested`; rounds run in the javac host, generated sources are compiled natively. |
 | `-profile` | accepted | Value not validated yet. |
 | `--release` | done | M6, `ct.sym`. |
-| `-s` | accepted | No processors before M8. |
+| `-s` | done | `Filer` source output. |
 | `--source`, `-source` | done | |
 | `--source-path`, `-sourcepath` | done | |
 | `--system` | partial | Validated, the running JDK image is used. |
@@ -52,7 +52,7 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 |---|---|---|
 | `--add-exports`, `--add-reads`, `--patch-module` | done | M6. |
 | `--add-opens` | done | Warning `addopens.ignored` like javac. |
-| `--default-module-for-created-files` | accepted | M8. |
+| `--default-module-for-created-files` | done | Passed to the javac host. |
 | `--disable-line-doc-comments` | accepted | |
 | `-Djava.endorsed.dirs=`, `-Djava.ext.dirs=` | accepted | |
 | `--help-lint` | done | |
@@ -65,7 +65,7 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 | `-Xpkginfo:{always,legacy,nonempty}` | done | |
 | `-Xplugin:` | accepted | M8 (`plug-in not found`). |
 | `-Xprefer:{source,newer}` | partial | `source` is honoured. |
-| `-Xprint`, `-XprintRounds`, `-XprintProcessorInfo` | accepted | M8. |
+| `-Xprint`, `-XprintRounds`, `-XprintProcessorInfo` | partial | Run by the javac host; their output goes to stderr. |
 | `-Xstdout <file>` | done | Diagnostics go to the file. |
 
 ## Hidden options
@@ -110,7 +110,7 @@ compared with javac 27 by fixtures under `tests/fixtures/lints`.
 | `overrides` | off | partial | `equals` without `hashCode`; varargs overriding planned. |
 | `path` | off | planned | |
 | `preview` | on | partial | Preview notes. |
-| `processing` | off | planned | M8. |
+| `processing` | off | done | Reported by the javac host. |
 | `rawtypes` | off | done | |
 | `removal` | on, aggregated | done | |
 | `requires-automatic`, `requires-transitive-automatic` | off / on | planned | |

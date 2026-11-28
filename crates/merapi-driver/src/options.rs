@@ -115,6 +115,7 @@ pub struct Options {
     pub implicit: Option<Implicit>,
     pub modules: ModuleOptions,
     pub plugins: Vec<Vec<String>>,
+    pub args: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -504,10 +505,76 @@ impl Options {
     pub fn processing_requested(&self) -> bool {
         self.flags.iter().any(|flag| {
             flag == "-processor"
+                || flag == "-processorpath"
+                || flag == "--processor-path"
+                || flag == "--processor-module-path"
                 || flag == "-proc:only"
                 || flag == "-proc:full"
+                || flag.starts_with("-A")
                 || flag == "-Xprint"
         })
+    }
+
+    pub fn processing_enabled(&self) -> bool {
+        self.processing_requested() && !self.proc_mode_is("none")
+    }
+
+    pub fn proc_mode_is(&self, mode: &str) -> bool {
+        self.flags
+            .iter()
+            .rev()
+            .find_map(|f| f.strip_prefix("-proc:"))
+            .is_some_and(|m| m == mode)
+    }
+
+    pub fn host_options(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut args = self.args.iter();
+        while let Some(arg) = args.next() {
+            if arg == "-Xstdout" || arg == "--should-stop" {
+                args.next();
+                continue;
+            }
+            if JAVAC_VALUE_OPTIONS.contains(&arg.as_str()) {
+                if let Some(value) = args.next() {
+                    out.push(arg.clone());
+                    out.push(value.clone());
+                }
+                continue;
+            }
+            let merapi_only = [
+                "--mode=",
+                "--diagnostics=",
+                "--jobs=",
+                "-J",
+                "-proc:",
+                "-implicit:",
+            ]
+            .iter()
+            .any(|p| arg.starts_with(p));
+            let dropped = merapi_only
+                || arg == "-Werror"
+                || arg.starts_with("-Werror:")
+                || arg == "-verbose"
+                || arg.starts_with("--should-stop=")
+                || arg.starts_with("-XDshould-stop.");
+            if dropped || self.sources.iter().any(|s| s.as_os_str() == arg.as_str()) {
+                continue;
+            }
+            if self.class_names.contains(arg) {
+                continue;
+            }
+            out.push(arg.clone());
+        }
+        out
+    }
+
+    pub fn vm_options(&self) -> Vec<String> {
+        self.flags
+            .iter()
+            .filter_map(|f| f.strip_prefix("-J"))
+            .map(str::to_string)
+            .collect()
     }
 }
 
@@ -533,6 +600,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         implicit: None,
         modules: ModuleOptions::default(),
         plugins: Vec::new(),
+        args: args.clone(),
     };
     let mut stop = StopPolicy::default();
     let mut args = args.into_iter();
@@ -893,6 +961,46 @@ mod tests {
             options.source_path,
             Some(vec![PathBuf::from("a"), PathBuf::from("b")])
         );
+    }
+
+    #[test]
+    fn processing_host_options() {
+        let options = parse(
+            Mode::Merapi,
+            args(&[
+                "--mode=javac",
+                "-J-Xmx1g",
+                "-processorpath",
+                "procs",
+                "-d",
+                "A.java",
+                "-proc:full",
+                "-Werror",
+                "--should-stop",
+                "at=FLOW",
+                "-Xstdout",
+                "log",
+                "-Akey=v",
+                "B.java",
+                "p.C",
+            ]),
+        )
+        .unwrap();
+        assert!(options.processing_enabled());
+        assert_eq!(
+            options.host_options(),
+            args(&["-processorpath", "procs", "-d", "A.java", "-Akey=v"])
+        );
+        assert_eq!(options.vm_options(), args(&["-Xmx1g"]));
+        let none = parse(
+            Mode::Javac,
+            args(&["-processorpath", "x", "-proc:none", "A.java"]),
+        );
+        assert!(!none.unwrap().processing_enabled());
+        let plain = parse(Mode::Javac, args(&["-proc:none", "-proc:full", "A.java"])).unwrap();
+        assert!(plain.processing_enabled());
+        let off = parse(Mode::Javac, args(&["-cp", "x", "A.java"])).unwrap();
+        assert!(!off.processing_enabled());
     }
 
     #[test]
