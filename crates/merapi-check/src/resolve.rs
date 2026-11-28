@@ -37,6 +37,7 @@ pub struct Cand {
     pub raw_site: Option<Type>,
     pub erased_params_changed: bool,
     pub bad_type_args: Option<String>,
+    pub unchecked_targs: bool,
     pub method: Option<MethodId>,
     pub via: Option<ClassId>,
 }
@@ -571,13 +572,16 @@ impl Attr<'_, '_> {
         }
         let mut infer = false;
         let mut bad_type_args = None;
+        let mut unchecked_targs = false;
         if !type_params.is_empty() {
             match targs {
                 Some(ta) if ta.len() == type_params.len() => {
                     for (v, a) in type_params.iter().zip(ta) {
                         for b in types.type_var_bounds(*v) {
                             let bound = types.subst(&b, &type_params, ta);
-                            if !types.is_subtype(a, &bound) && bad_type_args.is_none() {
+                            let conv = types.is_subtype_unchecked(a, &bound);
+                            unchecked_targs |= conv == Conversion::Unchecked;
+                            if conv == Conversion::No && bad_type_args.is_none() {
                                 bad_type_args = Some(format!(
                                     "explicit type argument {} does not conform to declared bound(s) {}",
                                     types.display(a),
@@ -623,6 +627,7 @@ impl Attr<'_, '_> {
             raw_site,
             erased_params_changed,
             bad_type_args,
+            unchecked_targs,
             method: None,
             via: None,
         }
@@ -646,6 +651,8 @@ impl Attr<'_, '_> {
                     .declared_methods(self.syms().object, name)
                     .unwrap_or_default(),
             );
+        } else {
+            ids.sort_by_key(|m| self.types().is_interface(m.class));
         }
         for id in ids {
             let Some(info) = model.method(id) else {

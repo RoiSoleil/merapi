@@ -386,6 +386,17 @@ impl ClassCx<'_> {
             info: minfo,
         };
         let pos = self.method_pos(index).unwrap_or_else(|| self.class_pos());
+        if self.info.flags.contains(Flags::RECORD)
+            && minfo.params.is_empty()
+            && self
+                .info
+                .record_components
+                .iter()
+                .any(|rc| rc.name == minfo.name)
+        {
+            self.body_checks(minfo, member, pos, &mut out);
+            return out;
+        }
         for site in self.sites_for_override() {
             let Ok(sinfo) = self.model.complete(site) else {
                 continue;
@@ -412,6 +423,20 @@ impl ClassCx<'_> {
                     .arg(self.method_desc(&m))
                     .arg(self.types.simple_name(self.class))
                     .at(node_span(self.file, at, member.syntax())),
+            );
+        } else if self.override_annotation(member).is_none()
+            && !minfo.flags.contains(Flags::PRIVATE)
+            && self.sources.classes()[self.index]
+                .anon
+                .get()
+                .is_some_and(|a| a.diamond)
+            && !self.is_overrider(&m)
+        {
+            out.push(
+                Diagnostic::error(messages::ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS)
+                    .arg("(due to <>, every non-private method declared in this anonymous class must override or implement a method from a supertype)")
+                    .arg(self.method_desc(&m))
+                    .at(Span::new(self.file, TextRange::empty(pos))),
             );
         } else if let Some(at) = self.override_annotation(member)
             && minfo.flags.contains(Flags::STATIC)

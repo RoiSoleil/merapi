@@ -676,6 +676,7 @@ impl<'a> Attr<'a, '_> {
         n: &ast::NewExpr,
         body: &ast::ClassBody,
         qualifier: Option<Expr>,
+        ctx: crate::infer::CallContext,
     ) -> Expr {
         let node = n.syntax();
         let pos = start(node);
@@ -696,11 +697,7 @@ impl<'a> Attr<'a, '_> {
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
         self.diags.extend(diags);
-        if diamond {
-            self.unsupported(node, "diamond with anonymous classes");
-            let _ = self.call_args(n.args());
-            return Expr::error(pos);
-        }
+        let diamond = diamond && self.check_diamond_generic(&ct, &created);
         let Some(sup) = created.class_id() else {
             let _ = self.call_args(n.args());
             return Expr::error(pos);
@@ -720,14 +717,95 @@ impl<'a> Attr<'a, '_> {
             super_outer: None,
             super_ctor: None,
             super_has_outer: false,
+            diamond,
         };
         let mut user_args = Vec::new();
-        if sup_info.is_interface() {
-            if let Some(first) = n.args().and_then(|l| l.args().next()) {
-                let at = self.span_of(first.syntax());
-                self.error(messages::ANON_CLASS_IMPL_INTF_NO_ARGS, at, &[]);
+        if sup_info.is_interface()
+            && let Some(first) = n.args().and_then(|l| l.args().next())
+        {
+            let at = self.span_of(first.syntax());
+            self.error(messages::ANON_CLASS_IMPL_INTF_NO_ARGS, at, &[]);
+            return Expr::error(pos);
+        }
+        if diamond {
+            if !sup_info.is_interface() && sup_info.flags.contains(Flags::FINAL) {
+                let shown = self.display(&created);
+                self.error(
+                    messages::CANT_INHERIT_FINAL,
+                    self.span_of(ct.syntax()),
+                    &[shown, String::new()],
+                );
                 return Expr::error(pos);
             }
+            let site_ty = crate::generics::TypeOps::this_type(self.types(), sup);
+            let prev = std::mem::replace(&mut self.select_super, true);
+            let (call, inferred) =
+                self.resolve_ctor_call_typed(sup, &site_ty, cargs, ctx, true, pos, at);
+            self.select_super = prev;
+            if matches!(call.kind, ExprKind::Error) && !call.is_error() {
+                return call;
+            }
+            let ExprKind::Invoke {
+                method,
+                args,
+                thrown,
+                param_types,
+                ..
+            } = call.kind
+            else {
+                return Expr::error(pos);
+            };
+            let mut allparams = Vec::new();
+            let mut cur = Some(&inferred);
+            while let Some(Type::Class(c)) = cur {
+                allparams.splice(0..0, c.args.iter().cloned());
+                cur = c.outer.as_ref();
+            }
+            let invalid: Vec<Type> = allparams
+                .into_iter()
+                .filter(|t| !self.denotable(t))
+                .collect();
+            if !invalid.is_empty() {
+                let shown = format!("{}<>", self.types().simple_name(sup));
+                let list = self.types().display_list(&invalid);
+                let reason = if invalid.len() > 1 {
+                    format!(
+                        "type arguments {list} inferred for {shown} are not allowed in this context\n    inferred arguments are not expressible in the Signature attribute"
+                    )
+                } else {
+                    format!(
+                        "type argument {list} inferred for {shown} is not allowed in this context\n    inferred argument is not expressible in the Signature attribute"
+                    )
+                };
+                let reason = format!("{reason}{}", self.where_clause(&invalid));
+                let at = self.diamond_span(&ct);
+                self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
+                return Expr::error(pos);
+            }
+            if self.speculative {
+                return Expr::new(ExprKind::Error, inferred, pos);
+            }
+            if sup_info.is_interface() {
+                info.superclass = Some(self.syms().object_type());
+                info.interfaces = vec![inferred.clone()];
+                info.super_ctor = Some(MemberRef {
+                    owner: self.syms().object,
+                    name: Symbol::intern("<init>"),
+                    descriptor: Symbol::intern("()V"),
+                    owner_is_interface: false,
+                });
+            } else {
+                info.superclass = Some(inferred.clone());
+                info.ctor_params = param_types.to_vec();
+                info.ctor_throws = thrown.to_vec();
+                info.super_ctor = Some(method);
+                info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
+                if let Some(q) = &qualifier {
+                    info.super_outer = Some(self.types().erasure(&q.ty));
+                }
+                user_args = args;
+            }
+        } else if sup_info.is_interface() {
             info.superclass = Some(self.syms().object_type());
             info.interfaces = vec![created.clone()];
             info.super_ctor = Some(MemberRef {
@@ -824,6 +902,49 @@ impl<'a> Attr<'a, '_> {
             Self::insert_outer_arg(&mut e, this);
         }
         e
+    }
+
+    fn denotable(&self, t: &Type) -> bool {
+        match t {
+            Type::Class(c) => {
+                c.args.iter().all(|a| self.denotable(a))
+                    && c.outer.as_ref().is_none_or(|o| self.denotable(o))
+            }
+            Type::Array(c) => self.denotable(c),
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Unbounded => true,
+                merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                    self.denotable(b)
+                }
+            },
+            Type::Captured(_) | Type::Intersection(_) | Type::Infer(_) => false,
+            _ => true,
+        }
+    }
+
+    pub fn check_diamond_generic(&mut self, ct: &ast::ClassType, created: &Type) -> bool {
+        let Some(class) = created.class_id() else {
+            return true;
+        };
+        if !crate::generics::TypeOps::type_params(self.types(), class).is_empty() {
+            return true;
+        }
+        let shown = self.display(created);
+        let reason = format!("cannot use '<>' with non-generic class {shown}");
+        let at = self.diamond_span(ct);
+        self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
+        false
+    }
+
+    fn diamond_span(&self, ct: &ast::ClassType) -> Span {
+        match ct
+            .syntax()
+            .children()
+            .find(|c| ast::TypeArguments::can_cast(c.kind()))
+        {
+            Some(a) => self.span_at(start(&a), ct.syntax()),
+            None => self.span_of(ct.syntax()),
+        }
     }
 
     pub fn qualified_member_type(

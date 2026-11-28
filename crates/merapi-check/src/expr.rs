@@ -574,14 +574,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
             let mut cand = cand;
-            let unchecked = args.iter().enumerate().any(|(i, a)| {
-                let p = if phase < 3 {
-                    cand.params.get(i).cloned().unwrap_or(Type::Error)
-                } else {
-                    cand.vararg_param(i)
-                };
-                self.is_unchecked_conversion(&a.ty, &p)
-            });
+            let unchecked = cand.unchecked_targs
+                || args.iter().enumerate().any(|(i, a)| {
+                    let p = if phase < 3 {
+                        cand.params.get(i).cloned().unwrap_or(Type::Error)
+                    } else {
+                        cand.vararg_param(i)
+                    };
+                    self.is_unchecked_conversion(&a.ty, &p)
+                });
             if unchecked {
                 cand.ret = self.types().erasure(&cand.ret);
                 cand.thrown = cand
@@ -852,7 +853,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         pos: TextSize,
         at: Span,
     ) -> (Expr, Type) {
-        let (cands, hidden) = self.ctor_candidates(site_ty, site);
+        let (cands, hidden) = if diamond && self.types().is_interface(site) {
+            let object = self.syms().object;
+            self.ctor_candidates(&self.syms().object_type(), object)
+        } else {
+            self.ctor_candidates(site_ty, site)
+        };
         let name = self.types().simple_name(site);
         if cands.is_empty() {
             if let Some(flags) = hidden {
@@ -972,8 +978,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => None,
         };
         if let Some(body) = n.body() {
-            let _ = self.take_call_context();
-            return self.anonymous_new(n, &body, qualifier);
+            let ctx = self.take_call_context();
+            return self.anonymous_new(n, &body, qualifier, ctx);
         }
         let Some(ct) = n.ty() else {
             return Expr::error(pos);
@@ -985,6 +991,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
         self.diags.extend(diags);
+        let diamond = diamond && self.check_diamond_generic(&ct, &created);
         let cargs = self.call_args(n.args());
         let at = self.span_at(pos, node);
         if let Type::TypeVar(_) = created {
@@ -1824,13 +1831,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             let v = self.value(&ce);
             self.boolean_value(v, &ce)
         };
-        let then = if crate::infer::is_poly_call(&te) || crate::lambda::is_functional_expr(&te) {
+        let poly = |x: &ast::Expr| {
+            crate::infer::is_poly_call(x)
+                || crate::lambda::is_functional_expr(x)
+                || matches!(
+                    crate::lambda::strip_parens(x),
+                    ast::Expr::ConditionalExpr(_)
+                )
+        };
+        let then = if poly(&te) {
             self.expr_to(&te, target)
         } else {
             self.value(&te)
         };
-        let otherwise = if crate::infer::is_poly_call(&ee) || crate::lambda::is_functional_expr(&ee)
-        {
+        let otherwise = if poly(&ee) {
             self.expr_to(&ee, target)
         } else {
             self.value(&ee)

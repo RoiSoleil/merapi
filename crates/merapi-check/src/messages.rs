@@ -938,6 +938,13 @@ pub const CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE: MessageKey = MessageKey {
     ecj: "The member type {0} cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type {1}",
 };
 
+pub const ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = MessageKey {
+    code: "M2511",
+    merapi: "method does not override or implement a method from a supertype: {0}",
+    javac: "method does not override or implement a method from a supertype\n  {0}",
+    ecj: "The method {0} of type {1} must override or implement a supertype method",
+};
+
 pub const ANON_CLASS_IMPL_INTF_NO_ARGS: MessageKey = MessageKey {
     code: "M2267",
     merapi: "an anonymous class implementing an interface cannot have constructor arguments",

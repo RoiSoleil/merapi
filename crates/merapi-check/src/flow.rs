@@ -319,6 +319,18 @@ pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
     flow.alive != Liveness::Dead
 }
 
+pub(crate) fn block_facts(file: FileId, block: &Block) -> FlowFacts {
+    let mut flow = Alive {
+        file,
+        diagnostics: Vec::new(),
+        alive: Liveness::Alive,
+        pending: Vec::new(),
+        facts: FlowFacts::default(),
+    };
+    flow.stats(&block.stmts);
+    flow.facts
+}
+
 pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts) {
     let mut flow = Alive {
         file: unit.file,

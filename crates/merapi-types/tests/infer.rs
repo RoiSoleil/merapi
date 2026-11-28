@@ -451,6 +451,16 @@ fn cases() -> Vec<Case> {
             Some("List<CharSequence>"),
         ),
         case(
+            "Object x = Collections.<Comparable>max(ci);",
+            Call {
+                site: Site::Static("java.util.Collections"),
+                name: "max",
+                args: vec![T("Collection<Integer>")],
+                targs: Some(vec!["Comparable"]),
+            },
+            Some("Object"),
+        ),
+        case(
             "Set<Integer> x = new HashSet<>(Arrays.asList(bi, bi));",
             Call {
                 site: Site::New("java.util.HashSet"),

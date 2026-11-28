@@ -6,8 +6,8 @@ use merapi_span::Symbol;
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
-    ArgCheck, ArgType, DeferredArg, FunctionalError, FunctionalInstError, MethodCheckDetail,
-    MethodType, Stuck,
+    ArgCheck, ArgType, DeferredArg, DeferredMode, FunctionalError, FunctionalInstError,
+    MethodCheckDetail, MethodType, Stuck,
 };
 
 use crate::attr::{Attr, LocalInfo, start};
@@ -730,17 +730,44 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (Some(t), Some(e)) = (c.then_expr(), c.else_expr()) else {
             return None;
         };
-        if !is_functional_expr(&t) && !is_functional_expr(&e) {
+        let poly_branch = |x: &ast::Expr| {
+            let x = strip_parens(x);
+            is_functional_expr(&x)
+                || crate::infer::is_poly_call(&x)
+                || matches!(x, ast::Expr::ConditionalExpr(_))
+        };
+        if !poly_branch(&t) && !poly_branch(&e) {
             return None;
         }
         let mark = self.diags.len();
+        let nested_mark = self.cx.nested.borrow().len();
         let (_, a, _) = self.arg_of(&t);
         let (_, b, _) = self.arg_of(&e);
         self.diags.truncate(mark);
+        if self.boolean_or_numeric_arg(&a) && self.boolean_or_numeric_arg(&b) {
+            self.cx.nested.borrow_mut().truncate(nested_mark);
+            return None;
+        }
         Some(ArgType::Deferred(Rc::new(ConditionalArg {
             branches: vec![a, b],
             display: pretty(&ast::Expr::ConditionalExpr(c.clone())),
         })))
+    }
+}
+
+impl Attr<'_, '_> {
+    fn boolean_or_numeric_arg(&self, a: &ArgType<'_>) -> bool {
+        let ty = match a {
+            ArgType::Standalone(Type::Null) => return true,
+            ArgType::Standalone(t) => t.clone(),
+            ArgType::Call(p) => match self.types().mt {
+                Some(mt) => p.return_type(mt),
+                None => return false,
+            },
+            ArgType::Deferred(_) => return false,
+        };
+        !matches!(ty, Type::TypeVar(_) | Type::Error)
+            && (ty.is_primitive() || self.unboxed(&ty).is_some())
     }
 }
 
@@ -848,6 +875,64 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
 
     fn wrap_return(&self, pos: u32, d: MethodCheckDetail) -> MethodCheckDetail {
         MethodCheckDetail::functional_with(pos, "bad return type in lambda expression", d)
+    }
+
+    fn check_returns(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        body: &LambdaBody<'_>,
+        ret: &Type,
+        pos: u32,
+    ) -> Result<(), MethodCheckDetail> {
+        let void = matches!(ret, Type::Void);
+        if body.expression {
+            let r = body.returns.first();
+            if void {
+                if !body.expr_stmt {
+                    let p = r.map(|r| r.pos).unwrap_or(pos);
+                    return Err(MethodCheckDetail::functional(
+                        p,
+                        "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)",
+                    ));
+                }
+                return Ok(());
+            }
+            if let Some(r) = r
+                && let Some(arg) = &r.arg
+            {
+                cx.check_nested(arg, ret)
+                    .map_err(|d| self.wrap_return(r.pos, d))?;
+            }
+            return Ok(());
+        }
+        for r in &body.returns {
+            match (&r.arg, void) {
+                (Some(_), true) => {
+                    return Err(self.wrap_return(
+                        pos,
+                        MethodCheckDetail::functional(pos, "unexpected return value"),
+                    ));
+                }
+                (None, false) => {
+                    return Err(self.wrap_return(
+                        pos,
+                        MethodCheckDetail::functional(pos, "missing return value"),
+                    ));
+                }
+                (Some(arg), false) => {
+                    cx.check_nested(arg, ret)
+                        .map_err(|d| self.wrap_return(r.pos, d))?;
+                }
+                (None, true) => {}
+            }
+        }
+        if body.can_complete && !void && !matches!(ret, Type::Error) {
+            return Err(self.wrap_return(
+                pos,
+                MethodCheckDetail::functional(pos, "missing return value"),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -1033,53 +1118,16 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
                 &fresh
             }
         };
-        let void = matches!(ret, Type::Void);
-        if body.expression {
-            let r = body.returns.first();
-            if void {
-                if !body.expr_stmt {
-                    let p = r.map(|r| r.pos).unwrap_or(pos);
-                    return Err(MethodCheckDetail::functional(
-                        p,
-                        "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)",
-                    ));
+        self.check_returns(cx, body, &ret, pos)?;
+        if cx.mode == DeferredMode::Check && cx.is_free_any(&desc.throws) {
+            let mut thrown =
+                crate::exc::lambda_thrown(self.env.cx.file, self.env.types(), &body.body);
+            for r in &body.returns {
+                if let Some(ArgType::Call(p)) = &r.arg {
+                    thrown.extend(p.thrown_types(cx.types));
                 }
-                return Ok(());
             }
-            if let Some(r) = r
-                && let Some(arg) = &r.arg
-            {
-                cx.check_nested(arg, &ret)
-                    .map_err(|d| self.wrap_return(r.pos, d))?;
-            }
-            return Ok(());
-        }
-        for r in &body.returns {
-            match (&r.arg, void) {
-                (Some(_), true) => {
-                    return Err(self.wrap_return(
-                        pos,
-                        MethodCheckDetail::functional(pos, "unexpected return value"),
-                    ));
-                }
-                (None, false) => {
-                    return Err(self.wrap_return(
-                        pos,
-                        MethodCheckDetail::functional(pos, "missing return value"),
-                    ));
-                }
-                (Some(arg), false) => {
-                    cx.check_nested(arg, &ret)
-                        .map_err(|d| self.wrap_return(r.pos, d))?;
-                }
-                (None, true) => {}
-            }
-        }
-        if body.can_complete && !void && !matches!(ret, Type::Error) {
-            return Err(self.wrap_return(
-                pos,
-                MethodCheckDetail::functional(pos, "missing return value"),
-            ));
+            cx.check_ex_constraints(&thrown, &desc.throws);
         }
         Ok(())
     }

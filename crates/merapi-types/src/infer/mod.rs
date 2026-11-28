@@ -444,6 +444,12 @@ impl InferenceContext {
             .push_back(Action::PropagateBounds { t: bound, kind });
     }
 
+    pub(crate) fn set_throws(&self, v: InferVar) {
+        if let Some(idx) = self.index(v) {
+            self.vars.borrow_mut()[idx].kind = VarKind::Throws;
+        }
+    }
+
     pub(crate) fn set_inst(&self, v: InferVar, inst: Type) {
         if let Some(idx) = self.index(v) {
             let mut vars = self.vars.borrow_mut();

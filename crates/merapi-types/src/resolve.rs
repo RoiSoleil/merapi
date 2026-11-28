@@ -151,6 +151,10 @@ impl ArgCheck<'_, '_> {
         self.ics.iter().any(|ic| ic.free(t))
     }
 
+    pub fn is_free_any(&self, ts: &[Type]) -> bool {
+        ts.iter().any(|t| self.is_free(t))
+    }
+
     pub fn inference_context(&self) -> Option<&InferenceContext> {
         self.ics.first().copied()
     }
@@ -161,6 +165,37 @@ impl ArgCheck<'_, '_> {
 
     pub fn is_same_type(&mut self, t: &Type, s: &Type) -> bool {
         self.types.is_same_type_in(t, s, self.ics)
+    }
+
+    pub fn check_ex_constraints(&mut self, thrown: &[Type], at_func: &[Type]) -> bool {
+        let (non_proper, proper): (Vec<Type>, Vec<Type>) =
+            at_func.iter().cloned().partition(|e| self.is_free(e));
+        let uncaught: Vec<Type> = thrown
+            .iter()
+            .filter(|e| match e {
+                Type::Infer(v) => self.ics.iter().any(|ic| ic.owns(*v)),
+                _ => !self.free_in(e) && self.types.is_checked(e),
+            })
+            .filter(|e| !proper.iter().any(|p| self.types.is_subtype(e, p)))
+            .cloned()
+            .collect();
+        if non_proper.is_empty() && !uncaught.is_empty() {
+            return false;
+        }
+        let non_proper: Vec<Type> = non_proper.iter().map(|e| self.as_inst_type(e)).collect();
+        for x in &uncaught {
+            for e in &non_proper {
+                self.is_subtype(x, e);
+            }
+        }
+        for e in &non_proper {
+            if let Type::Infer(v) = e
+                && let Some(ic) = self.ics.iter().find(|ic| ic.owns(*v))
+            {
+                ic.set_throws(*v);
+            }
+        }
+        true
     }
 
     pub fn as_inst_type(&self, t: &Type) -> Type {
@@ -445,6 +480,37 @@ impl PartialCall<'_> {
 
     pub fn is_unchecked(&self) -> bool {
         self.unchecked
+    }
+
+    pub fn thrown_types(&self, types: &Types) -> Vec<Type> {
+        let mut out = Vec::new();
+        self.collect_thrown(types, &mut out);
+        out
+    }
+
+    fn collect_thrown(&self, types: &Types, out: &mut Vec<Type>) {
+        for t in self.ic.as_inst_types(types, &self.mt.throws) {
+            if !out.contains(&t) {
+                out.push(t);
+            }
+        }
+        for rec in self.poly.iter().flatten() {
+            match rec {
+                PolyRecord::Propagated { partial, .. } => partial.collect_thrown(types, out),
+                PolyRecord::Solved(i) => collect_instantiated_thrown(i, out),
+            }
+        }
+    }
+}
+
+fn collect_instantiated_thrown(i: &Instantiated, out: &mut Vec<Type>) {
+    for t in i.method_type.throws.iter() {
+        if !out.contains(t) {
+            out.push(t.clone());
+        }
+    }
+    for p in i.poly_args.iter().flatten() {
+        collect_instantiated_thrown(&p.instantiated, out);
     }
 }
 

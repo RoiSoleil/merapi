@@ -4,8 +4,8 @@ use merapi_model::{ClassId, Flags, MethodId, PrimitiveType, Type};
 use merapi_span::{Symbol, TextSize};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
-    ArgCheck, ArgType, CandidateOutcome, DeferredArg, Instantiation, MethodCheckDetail, MethodType,
-    Phase, Resolution, Selection, Stuck, Target, Warner,
+    ArgCheck, ArgType, CandidateOutcome, DeferredArg, DeferredMode, Instantiation,
+    MethodCheckDetail, MethodType, Phase, Resolution, Selection, Stuck, Target, Warner,
 };
 
 use crate::attr::{Attr, LocalInfo, start};
@@ -147,6 +147,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let name = n.name().map(|t| ast::token_name(&t).to_string())?;
                 let (v, _) = self.scope.find_type_var(&name)?;
                 Some(Qual::Type(Type::TypeVar(v)))
+            }
+            ast::Expr::NameExpr(n)
+                if m.is_constructor_ref()
+                    && let Some(c) = n.name().and_then(|t| {
+                        match self.scope.lookup_type(&ast::token_name(&t), q.syntax()) {
+                            crate::enter::Lookup::Found(c) => Some(c),
+                            _ => None,
+                        }
+                    }) =>
+            {
+                Some(Qual::Type(Type::class(c)))
             }
             ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
                 match self.qualifier(&q, true, false) {
@@ -762,7 +773,30 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         self.check_mref_thrown(&inst, &desc, at);
+        self.check_mref_deprecated(&lookup, at);
         self.build_mref(q, lookup, inst, &info, pos)
+    }
+
+    fn check_mref_deprecated(&mut self, lookup: &Lookup, at: merapi_span::Span) {
+        let Some(m) = lookup.method else {
+            return;
+        };
+        let Some(info) = self.model().method(m) else {
+            return;
+        };
+        if !info
+            .flags
+            .intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
+        {
+            return;
+        }
+        let name = if info.is_constructor() {
+            self.types().simple_name(m.class)
+        } else {
+            info.name.to_string()
+        };
+        let desc = format!("{name}({})", self.types().display_list(&info.params));
+        self.check_deprecated(info.flags, m.class, desc, at);
     }
 
     fn check_mref_thrown(&mut self, inst: &MethodType, desc: &MethodType, at: merapi_span::Span) {
@@ -1093,6 +1127,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             raw_site: None,
             erased_params_changed: false,
             bad_type_args: None,
+            unchecked_targs: false,
             method: Some(method),
             via: None,
         };
@@ -1291,6 +1326,12 @@ impl MethodRefArg<'_, '_> {
         )
     }
 
+    fn ex_constraints(&self, cx: &mut ArgCheck<'_, '_>, thrown: &[Type], desc: &MethodType) {
+        if cx.mode == DeferredMode::Check {
+            cx.check_ex_constraints(thrown, &desc.throws);
+        }
+    }
+
     fn exact_check(
         &self,
         cx: &mut ArgCheck<'_, '_>,
@@ -1456,35 +1497,52 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             .map_err(|f| MethodCheckDetail::functional(self.pos(), f))?;
         let desc = info.desc;
         if let Some(m) = self.exact {
-            return self.exact_check(cx, m, &desc);
+            self.exact_check(cx, m, &desc)?;
+            let site = cx.types.capture(self.qual.ty());
+            let thrown = cx.types.method_type(&site, m).throws;
+            self.ex_constraints(cx, &thrown, &desc);
+            return Ok(());
         }
         let params: Vec<Type> = desc.params.iter().map(|p| cx.as_inst_type(p)).collect();
         let mut env = self.env.fork();
         let lookup = env
             .mref_lookup(&self.qual, &self.node, &params, self.targs.as_deref())
             .map_err(|e| self.fail(e.fragment))?;
-        if matches!(desc.ret, Type::Void) {
+        let void = matches!(desc.ret, Type::Void);
+        let inst = match lookup.kind {
+            Kind::ArrayCtor => None,
+            _ => {
+                let target = if void { Target::None } else { Target::AnyPoly };
+                match env.mref_instantiate(&lookup, self.targs.as_deref(), target) {
+                    None if !void => return Err(self.fail("")),
+                    i => i,
+                }
+            }
+        };
+        let thrown = match &inst {
+            Some(Instantiation::Done(i)) => i.method_type.throws.to_vec(),
+            _ => Vec::new(),
+        };
+        if void {
+            self.ex_constraints(cx, &thrown, &desc);
             return Ok(());
         }
-        let ret = match lookup.kind {
-            Kind::ArrayCtor => lookup.site.clone(),
-            _ => match env.mref_instantiate(&lookup, self.targs.as_deref(), Target::AnyPoly) {
-                Some(Instantiation::Partial(p)) => {
-                    if lookup.kind == Kind::Ctor && !lookup.diamond {
-                        lookup.site.clone()
-                    } else {
-                        return cx.check_nested(&ArgType::Call(p), &desc.ret).map_err(|d| {
-                            MethodCheckDetail::functional_with(
-                                self.pos(),
-                                "bad return type in method reference",
-                                d,
-                            )
-                        });
-                    }
+        let ret = match inst {
+            None => lookup.site.clone(),
+            Some(Instantiation::Partial(p)) => {
+                if lookup.kind == Kind::Ctor && !lookup.diamond {
+                    lookup.site.clone()
+                } else {
+                    return cx.check_nested(&ArgType::Call(p), &desc.ret).map_err(|d| {
+                        MethodCheckDetail::functional_with(
+                            self.pos(),
+                            "bad return type in method reference",
+                            d,
+                        )
+                    });
                 }
-                Some(Instantiation::Done(i)) => env.mref_result_type(&lookup, &i.method_type),
-                None => return Err(self.fail("")),
-            },
+            }
+            Some(Instantiation::Done(i)) => env.mref_result_type(&lookup, &i.method_type),
         };
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
@@ -1493,6 +1551,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         if !cx.assignable(&captured, &desc.ret, None) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
+        self.ex_constraints(cx, &thrown, &desc);
         Ok(())
     }
 

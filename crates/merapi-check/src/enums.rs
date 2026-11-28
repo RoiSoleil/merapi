@@ -355,6 +355,7 @@ impl Attr<'_, '_> {
                     super_outer: None,
                     super_ctor: Some(method),
                     super_has_outer: false,
+                    diamond: false,
                 };
                 self.cx.sources.classes()[index].set_anon(info);
                 let anon_id = self.cx.sources.classes()[index].id;

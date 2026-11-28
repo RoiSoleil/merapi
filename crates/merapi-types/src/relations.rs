@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use merapi_model::{ClassId, PrimitiveType, Type, Wildcard};
+use merapi_model::{ClassId, PrimitiveType, Type, TypeVarId, Wildcard};
 
 use crate::infer::{BoundKind, InferenceContext};
 use crate::types::Types;
@@ -45,6 +45,16 @@ impl Types<'_> {
 
     pub fn is_subtype(&self, t: &Type, s: &Type) -> bool {
         self.is_subtype_in(t, s, true, &[])
+    }
+
+    pub fn is_checked(&self, t: &Type) -> bool {
+        match t {
+            Type::Class(_) | Type::TypeVar(_) => {
+                !self.is_subtype(t, &Type::class(self.syms.runtime_exception))
+                    && !self.is_subtype(t, &Type::class(self.syms.error))
+            }
+            _ => false,
+        }
     }
 
     pub fn is_subtype_no_capture(&self, t: &Type, s: &Type) -> bool {
@@ -186,7 +196,7 @@ impl Types<'_> {
             }
         });
         if fresh {
-            let r = self.contains_types_in(self.type_args(t), self.type_args(s), ics);
+            let r = self.contains_class_args(t, s, ics);
             CONTAINS_CACHE.with(|c| {
                 let mut c = c.borrow_mut();
                 if let Some(p) = c.iter().rposition(|x| *x == pair) {
@@ -196,8 +206,22 @@ impl Types<'_> {
             r
         } else {
             let rewritten = self.rewrite_supers(s);
-            self.contains_types_in(self.type_args(t), self.type_args(&rewritten), ics)
+            self.contains_class_args(t, &rewritten, ics)
         }
+    }
+
+    fn contains_class_args(&self, t: &Type, s: &Type, ics: Ics) -> bool {
+        let (ts, ss) = (self.type_args(t), self.type_args(s));
+        let formals = match t {
+            Type::Class(c) => self.own_type_params(c.class),
+            _ => &[],
+        };
+        ts.len() == ss.len()
+            && ts
+                .iter()
+                .zip(ss)
+                .enumerate()
+                .all(|(i, (a, b))| self.contains_type_formal(a, b, formals.get(i).copied(), ics))
     }
 
     fn rewrite_supers(&self, t: &Type) -> Type {
@@ -458,6 +482,25 @@ impl Types<'_> {
     }
 
     pub(crate) fn contains_type_in(&self, t: &Type, s: &Type, ics: Ics) -> bool {
+        self.contains_type_formal(t, s, None, ics)
+    }
+
+    fn formal_wild_upper_bound(&self, s: &Type, formal: Option<TypeVarId>) -> Type {
+        match (s, formal) {
+            (Type::Wildcard(w), Some(f)) if !matches!(**w, Wildcard::Extends(_)) => {
+                self.type_var_upper(f)
+            }
+            _ => self.wild_upper_bound(s),
+        }
+    }
+
+    fn contains_type_formal(
+        &self,
+        t: &Type,
+        s: &Type,
+        formal: Option<TypeVarId>,
+        ics: Ics,
+    ) -> bool {
         match t {
             Type::Wildcard(tw) => {
                 if self.undet(s, ics).is_some() {
@@ -482,7 +525,7 @@ impl Types<'_> {
                     ))
                     && (is_super_bound(t)
                         || self.is_subtype_in(
-                            &self.wild_upper_bound(s),
+                            &self.formal_wild_upper_bound(s, formal),
                             &self.wild_upper_bound(t),
                             false,
                             ics,

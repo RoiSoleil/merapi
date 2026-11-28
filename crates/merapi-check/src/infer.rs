@@ -58,7 +58,10 @@ fn strip(e: &ast::Expr) -> ast::Expr {
 pub fn is_poly_call(e: &ast::Expr) -> bool {
     match strip(e) {
         ast::Expr::MethodCall(mc) => !mc.is_constructor_invocation(),
-        ast::Expr::NewExpr(n) => n.body().is_none(),
+        ast::Expr::NewExpr(n) => n
+            .ty()
+            .and_then(|t| t.type_arguments())
+            .is_some_and(|a| a.is_diamond()),
         _ => false,
     }
 }

@@ -21,7 +21,7 @@ enum Exit {
 }
 
 struct Exc<'u, 't> {
-    unit: &'u ClassUnit,
+    unit: Option<&'u ClassUnit>,
     types: &'t Types<'t>,
     facts: &'u FlowFacts,
     file: FileId,
@@ -230,7 +230,7 @@ impl<'u, 't> Exc<'u, 't> {
                     self.mark_thrown(e.pos, t, kind.clone());
                 }
                 if method.name.as_str() == "<init>"
-                    && method.owner != self.unit.class
+                    && self.unit.is_some_and(|u| method.owner != u.class)
                     && receiver
                         .as_ref()
                         .is_some_and(|r| matches!(r.kind, ExprKind::This))
@@ -290,7 +290,9 @@ impl<'u, 't> Exc<'u, 't> {
         }
         self.scanning_inits = true;
         let generated = std::mem::replace(&mut self.generated_ctor, false);
-        let unit = self.unit;
+        let Some(unit) = self.unit else {
+            return;
+        };
         for init in unit.initializers.iter().filter(|i| !i.is_static()) {
             self.initializer(init);
             self.error_uncaught();
@@ -665,7 +667,7 @@ fn expr_assigns(x: &Expr, l: LocalId) -> bool {
 
 pub fn exceptions(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Diagnostic> {
     let mut x = Exc {
-        unit,
+        unit: Some(unit),
         types,
         facts,
         file: unit.file,
@@ -687,4 +689,24 @@ pub fn exceptions(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec
         x.error_uncaught();
     }
     x.diagnostics
+}
+
+pub(crate) fn lambda_thrown(file: FileId, types: &Types<'_>, body: &Block) -> Vec<Type> {
+    let facts = crate::flow::block_facts(file, body);
+    let mut x = Exc {
+        unit: None,
+        types,
+        facts: &facts,
+        file,
+        diagnostics: Vec::new(),
+        thrown: Vec::new(),
+        caught: vec![Type::class(types.syms.throwable)],
+        pending: Vec::new(),
+        precise: Vec::new(),
+        tables: Vec::new(),
+        generated_ctor: false,
+        scanning_inits: false,
+    };
+    x.stats(&body.stmts);
+    x.thrown
 }

@@ -69,6 +69,10 @@ fn subtyping_matrix_collections() {
         ("int[]", "long[]", false),
         ("Integer[][]", "Number[][]", true),
         ("Integer[][]", "Object[]", true),
+        ("EnumSet<?>[]", "EnumSet<? extends Enum<?>>[]", true),
+        ("Enum<?>[]", "Enum<? extends Enum<?>>[]", true),
+        ("Class<?>[]", "Class<? extends Object>[]", true),
+        ("List<?>[]", "List<? extends Number>[]", false),
         ("null", "String", true),
         ("null", "int[]", true),
         ("int", "long", true),
@@ -419,6 +423,17 @@ fn unchecked_conversion() {
             .is_subtype_unchecked(&e.ty("List[]"), &e.ty("List<String>[]"), &mut w)
     );
     assert!(w.has_non_silent_unchecked());
+    let mut w = Warner::new();
+    assert!(e.types.is_subtype_unchecked(
+        &e.ty("Comparable"),
+        &e.ty("Comparable<? super Comparable>"),
+        &mut w
+    ));
+    assert!(w.has_non_silent_unchecked());
+    assert!(e.types.is_checked(&e.ty("java.io.IOException")));
+    assert!(e.types.is_checked(&e.ty("Throwable")));
+    assert!(!e.types.is_checked(&e.ty("IllegalStateException")));
+    assert!(!e.types.is_checked(&e.ty("AssertionError")));
     assert!(e.types.is_raw(&e.ty("List")));
     assert!(!e.types.is_raw(&e.ty("String")));
     assert!(e.types.is_reifiable(&e.ty("List<?>")));

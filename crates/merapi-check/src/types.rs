@@ -299,6 +299,12 @@ impl<'a> Types<'a> {
     }
 
     pub fn simple_name(&self, class: ClassId) -> String {
+        if self.model.is_completed(class)
+            && let Ok(info) = self.model.complete(class)
+            && matches!(info.nesting, merapi_model::Nesting::Local { .. })
+        {
+            return info.simple_name.to_string();
+        }
         let name = self.model.class_name(class).as_str();
         let simple = name.rsplit('/').next().unwrap_or(name);
         simple.rsplit('$').next().unwrap_or(simple).to_string()

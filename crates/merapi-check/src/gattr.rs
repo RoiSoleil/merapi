@@ -105,7 +105,7 @@ impl Attr<'_, '_> {
                 unchecked.push((i, a.ty.clone(), p));
             }
         }
-        if !unchecked.is_empty() {
+        if !unchecked.is_empty() || cand.unchecked_targs {
             let ctor = cand.name.as_str() == "<init>";
             let name = if ctor {
                 self.types().simple_name(cand.owner)
@@ -117,7 +117,11 @@ impl Attr<'_, '_> {
             } else {
                 self.types().display_list(&cand.params)
             };
-            let found = self.arg_list(args);
+            let found = if args.is_empty() {
+                "no arguments".to_string()
+            } else {
+                self.arg_list(args)
+            };
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
             let owner = self.types().simple_name(cand.owner);

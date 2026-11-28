@@ -87,6 +87,7 @@ pub struct Header {
     pub methods: Vec<MethodSource>,
     pub fields: Vec<FieldSource>,
     pub diagnostics: Vec<Diagnostic>,
+    pub throws_pending: Vec<(Type, Type, Span)>,
     pub record: Option<RecordHeader>,
 }
 
@@ -139,6 +140,7 @@ pub struct AnonInfo {
     pub super_outer: Option<Type>,
     pub super_ctor: Option<crate::ir::MemberRef>,
     pub super_has_outer: bool,
+    pub diamond: bool,
 }
 
 pub struct SourceClass {
@@ -1500,6 +1502,7 @@ impl Sources {
             return Err(Error::new(ErrorKind::Cycle, "cyclic inheritance"));
         }
         let mut diagnostics = Vec::new();
+        let mut throws_pending = Vec::new();
         let types = Types::new(model, &self.syms);
         let mut scope = self.type_scope(model, index);
         let mut type_vars: Vec<TypeVarInfo> = Vec::new();
@@ -1989,6 +1992,7 @@ impl Sources {
                             m.throws_clause(),
                             file.file,
                             &mut diagnostics,
+                            &mut throws_pending,
                         );
                         let name = Symbol::intern(&ast::token_name(&name_tok));
                         let lcx = LocalCx {
@@ -2108,6 +2112,7 @@ impl Sources {
                             c.throws_clause(),
                             file.file,
                             &mut diagnostics,
+                            &mut throws_pending,
                         );
                         let name = Symbol::intern("<init>");
                         let lcx = LocalCx {
@@ -2204,6 +2209,7 @@ impl Sources {
                             c.throws_clause(),
                             file.file,
                             &mut diagnostics,
+                            &mut throws_pending,
                         );
                         methods.push(MethodInfo {
                             name: Symbol::intern("<init>"),
@@ -2363,6 +2369,7 @@ impl Sources {
             methods: method_sources,
             fields: field_sources,
             diagnostics,
+            throws_pending,
             record,
         });
         Ok(ClassInfo {
@@ -2564,6 +2571,7 @@ impl Sources {
             .map(|p| node_span(file, crate::attr::start(p.syntax()), p.syntax()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn throws(
         &self,
         scope: &TypeScope<'_>,
@@ -2572,6 +2580,7 @@ impl Sources {
         clause: Option<ast::ThrowsClause>,
         file: FileId,
         diagnostics: &mut Vec<Diagnostic>,
+        pending: &mut Vec<(Type, Type, Span)>,
     ) -> Box<[Type]> {
         let Some(clause) = clause else {
             return Box::new([]);
@@ -2588,13 +2597,11 @@ impl Sources {
                 _ => ty.clone(),
             };
             if !types.is_subtype(&erased, &throwable) {
-                diagnostics.push(
-                    Diagnostic::error(messages::INCOMPATIBLE_TYPES)
-                        .arg(types.display(&ty))
-                        .arg(types.display(&throwable))
-                        .at(node_span(file, crate::attr::start(t.syntax()), t.syntax())),
-                );
-                continue;
+                pending.push((
+                    ty.clone(),
+                    erased,
+                    node_span(file, crate::attr::start(t.syntax()), t.syntax()),
+                ));
             }
             out.push(ty);
         }
@@ -2632,6 +2639,22 @@ impl Sources {
             }
         }
         (params, infos, varargs)
+    }
+
+    pub fn throws_diagnostics(&self, model: &Model, header: &Header) -> Vec<Diagnostic> {
+        let types = Types::new(model, &self.syms);
+        let throwable = self.syms.throwable_type();
+        header
+            .throws_pending
+            .iter()
+            .filter(|(_, erased, _)| !types.is_subtype(erased, &throwable))
+            .map(|(ty, _, at)| {
+                Diagnostic::error(messages::INCOMPATIBLE_TYPES)
+                    .arg(types.display(ty))
+                    .arg(types.display(&throwable))
+                    .at(*at)
+            })
+            .collect()
     }
 
     pub fn complete_all(&self, model: &Model) -> Vec<Diagnostic> {
