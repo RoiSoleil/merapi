@@ -662,7 +662,8 @@ impl Attr<'_, '_> {
     ) -> (Vec<Cand>, Option<Flags>) {
         let model = self.model();
         let mut out: Vec<Cand> = Vec::new();
-        let mut keys: Vec<Vec<Type>> = Vec::new();
+        let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), usize> =
+            rustc_hash::FxHashMap::default();
         let mut hidden = None;
         let mut ids = model.methods_named(site, name).unwrap_or_default();
         if self.types().is_interface(site) {
@@ -695,11 +696,8 @@ impl Attr<'_, '_> {
                 .iter()
                 .map(|p| self.types().member_erasure(site, id.class, p))
                 .collect();
-            if let Some(i) = keys
-                .iter()
-                .zip(&out)
-                .position(|(k, c)| *k == key && c.name == info.name)
-            {
+            let key = (key, info.name);
+            if let Some(&i) = keys.get(&key) {
                 if out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT) {
                     let other = thrown_types(info, model);
                     let merged = self.intersect_thrown(&out[i].thrown, &other);
@@ -727,7 +725,7 @@ impl Attr<'_, '_> {
                 hidden = hidden.or(Some(info.flags));
                 continue;
             }
-            keys.push(key);
+            keys.insert(key, out.len());
             let mut cand = self.member_cand(site_ty, id.class, info, targs);
             cand.method = Some(id);
             out.push(cand);

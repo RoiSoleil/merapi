@@ -189,6 +189,11 @@ impl<'m> Types<'m> {
     }
 
     pub fn member_erasure(&self, origin: ClassId, owner: ClassId, member: &Type) -> Type {
+        match member {
+            Type::Primitive(_) | Type::Null | Type::Void | Type::Error => return member.clone(),
+            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => return member.clone(),
+            _ => {}
+        }
         let site = self.declared_type(origin);
         self.erasure(&self.member_type_of(&site, owner, member, false))
     }
