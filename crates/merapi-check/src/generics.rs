@@ -28,13 +28,6 @@ pub trait TypeOps {
     fn is_reifiable(&self, t: &Type) -> bool;
     fn type_var_bounds(&self, v: TypeVarId) -> Vec<Type>;
     fn member_erasure(&self, origin: ClassId, owner: ClassId, t: &Type) -> Type;
-    fn infer_type_args(
-        &self,
-        type_params: &[TypeVarId],
-        formals: &[Type],
-        actuals: &[Type],
-        expected: Option<&Type>,
-    ) -> Option<Vec<Type>>;
 }
 
 fn mentions(t: &Type, vars: &[TypeVarId]) -> bool {
@@ -123,33 +116,6 @@ impl Types<'_> {
             },
             _ => t.clone(),
         }
-    }
-
-    fn capture_args(&self, class: ClassId, args: &[Type]) -> Vec<Type> {
-        let params = self.type_params(class);
-        args.iter()
-            .enumerate()
-            .map(|(i, a)| match a {
-                Type::Wildcard(w) if matches!(**w, Wildcard::Unbounded) => {
-                    let bound = params
-                        .get(i)
-                        .map(|v| self.type_var_bounds(*v))
-                        .and_then(|b| b.into_iter().next());
-                    match bound {
-                        Some(b) if b.class_id() != Some(self.syms.object) => {
-                            let b = if mentions(&b, params) {
-                                self.subst_inner(&b, params, args)
-                            } else {
-                                b
-                            };
-                            wildcard(Wildcard::Extends(b))
-                        }
-                        _ => a.clone(),
-                    }
-                }
-                other => other.clone(),
-            })
-            .collect()
     }
 
     fn as_super_depth(&self, t: &Type, class: ClassId, depth: u32) -> Option<Type> {
@@ -313,6 +279,9 @@ impl Types<'_> {
 
 impl TypeOps for Types<'_> {
     fn type_params(&self, class: ClassId) -> &[TypeVarId] {
+        if let Some(mt) = self.mt {
+            return mt.own_type_params(class);
+        }
         match self.model.complete(class) {
             Ok(info) => &info.type_params,
             Err(_) => &[],
@@ -320,6 +289,9 @@ impl TypeOps for Types<'_> {
     }
 
     fn this_type(&self, class: ClassId) -> Type {
+        if let Some(mt) = self.mt {
+            return mt.declared_type(class);
+        }
         let params = self.type_params(class);
         if params.is_empty() {
             Type::class(class)
@@ -333,10 +305,16 @@ impl TypeOps for Types<'_> {
     }
 
     fn is_generic(&self, class: ClassId) -> bool {
+        if let Some(mt) = self.mt {
+            return mt.is_generic(class);
+        }
         !self.type_params(class).is_empty()
     }
 
     fn is_raw(&self, t: &Type) -> bool {
+        if let Some(mt) = self.mt {
+            return mt.is_raw(t);
+        }
         match t {
             Type::Class(c) => c.args.is_empty() && self.is_generic(c.class),
             Type::Array(c) => self.is_raw(c),
@@ -345,6 +323,10 @@ impl TypeOps for Types<'_> {
     }
 
     fn subst(&self, t: &Type, from: &[TypeVarId], to: &[Type]) -> Type {
+        if let Some(mt) = self.mt {
+            let from: Vec<Type> = from.iter().map(|v| Type::TypeVar(*v)).collect();
+            return mt.subst(t, &from, to);
+        }
         if from.is_empty() {
             return t.clone();
         }
@@ -352,10 +334,20 @@ impl TypeOps for Types<'_> {
     }
 
     fn as_super(&self, t: &Type, class: ClassId) -> Option<Type> {
+        if let Some(mt) = self.mt {
+            return mt.as_super(t, class);
+        }
         self.as_super_depth(t, class, 0)
     }
 
     fn member_type(&self, site: &Type, owner: ClassId, t: &Type) -> Type {
+        if let Some(mt) = self.mt {
+            let site = match site {
+                Type::TypeVar(_) | Type::Captured(_) => mt.capture(&mt.upper_bound(site)),
+                _ => mt.capture(site),
+            };
+            return mt.member_type_of(&site, owner, t, false);
+        }
         let params = self.type_params(owner);
         if params.is_empty() {
             return t.clone();
@@ -366,15 +358,18 @@ impl TypeOps for Types<'_> {
         };
         match base {
             Some(Type::Class(c)) if c.args.is_empty() => t.erasure(self.model),
-            Some(Type::Class(c)) => {
-                let args = self.capture_args(owner, &c.args);
-                self.subst_inner(t, params, &args)
-            }
+            Some(Type::Class(c)) => self.subst_inner(t, params, &c.args),
             _ => t.clone(),
         }
     }
 
     fn upper_bound(&self, t: &Type) -> Type {
+        if let Some(mt) = self.mt {
+            return match t {
+                Type::Wildcard(_) => mt.wild_upper_bound(t),
+                _ => t.clone(),
+            };
+        }
         match t {
             Type::Wildcard(w) => match &**w {
                 Wildcard::Extends(b) => self.upper_bound(b),
@@ -385,10 +380,23 @@ impl TypeOps for Types<'_> {
     }
 
     fn is_subtype(&self, s: &Type, t: &Type) -> bool {
+        if let Some(mt) = self.mt {
+            return mt.is_subtype(s, t);
+        }
         self.is_subtype_depth(s, t, 0)
     }
 
     fn is_subtype_unchecked(&self, s: &Type, t: &Type) -> Conversion {
+        if let Some(mt) = self.mt {
+            let mut w = merapi_types::Warner::new();
+            return if !mt.is_subtype_unchecked(s, t, &mut w) {
+                Conversion::No
+            } else if w.has_non_silent_unchecked() {
+                Conversion::Unchecked
+            } else {
+                Conversion::Ok
+            };
+        }
         if let (Type::Array(a), Type::Array(b)) = (s, t) {
             return match (&**a, &**b) {
                 (Type::Primitive(x), Type::Primitive(y)) => {
@@ -427,6 +435,9 @@ impl TypeOps for Types<'_> {
     }
 
     fn is_same_type(&self, s: &Type, t: &Type) -> bool {
+        if let Some(mt) = self.mt {
+            return mt.is_same_type(s, t);
+        }
         match (s, t) {
             (Type::Error, _) | (_, Type::Error) => true,
             (Type::Class(a), Type::Class(b)) => {
@@ -453,10 +464,20 @@ impl TypeOps for Types<'_> {
     }
 
     fn contains_type(&self, t: &Type, s: &Type) -> bool {
+        if let Some(mt) = self.mt {
+            return mt.contains_type(t, s);
+        }
         self.contains_depth(t, s, 0)
     }
 
     fn is_castable(&self, s: &Type, t: &Type) -> Conversion {
+        if let Some(mt) = self.mt {
+            return match mt.is_unchecked_cast(s, t) {
+                None => Conversion::No,
+                Some(true) => Conversion::Unchecked,
+                Some(false) => Conversion::Ok,
+            };
+        }
         if self.is_subtype(s, t) {
             return Conversion::Ok;
         }
@@ -483,6 +504,9 @@ impl TypeOps for Types<'_> {
     }
 
     fn is_reifiable(&self, t: &Type) -> bool {
+        if let Some(mt) = self.mt {
+            return mt.is_reifiable(t);
+        }
         match t {
             Type::Class(c) => {
                 c.args
@@ -497,6 +521,9 @@ impl TypeOps for Types<'_> {
     }
 
     fn type_var_bounds(&self, v: TypeVarId) -> Vec<Type> {
+        if let Some(mt) = self.mt {
+            return mt.type_var_bounds(v);
+        }
         match self.model.type_var_info(v) {
             Some(info) => info.bounds().cloned().collect(),
             None => Vec::new(),
@@ -504,21 +531,13 @@ impl TypeOps for Types<'_> {
     }
 
     fn member_erasure(&self, origin: ClassId, owner: ClassId, t: &Type) -> Type {
+        if let Some(mt) = self.mt {
+            return mt.member_erasure(origin, owner, t);
+        }
         if origin == owner || self.type_params(owner).is_empty() {
             return t.erasure(self.model);
         }
         let site = self.this_type(origin);
         self.member_type(&site, owner, t).erasure(self.model)
-    }
-
-    fn infer_type_args(
-        &self,
-        type_params: &[TypeVarId],
-        formals: &[Type],
-        actuals: &[Type],
-        expected: Option<&Type>,
-    ) -> Option<Vec<Type>> {
-        let _ = (type_params, formals, actuals, expected);
-        None
     }
 }

@@ -370,11 +370,12 @@ pub fn compile(
     let header_diags = sources_db.complete_all(&model);
     reporter.emit(&header_diags);
     let count = sources_db.classes().len();
+    let mtypes = merapi_types::Types::new(&model);
     let attributed: Vec<_> = (0..count)
         .into_par_iter()
-        .map(|i| merapi_check::attribute(&model, &sources_db, i))
+        .map(|i| merapi_check::attribute(&model, Some(&mtypes), &sources_db, i))
         .collect();
-    let types = Types::new(&model, &sources_db.syms);
+    let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
     let mut todo = Vec::new();
     for a in attributed.into_iter().flatten() {
         reporter.emit(&a.diagnostics);

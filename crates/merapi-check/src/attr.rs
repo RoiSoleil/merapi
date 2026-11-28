@@ -87,6 +87,10 @@ pub struct Attr<'a, 'c> {
     pub constant_only: bool,
     pub select_super: bool,
     pub in_prologue: bool,
+    pub expected: Option<Type>,
+    pub poly_mode: bool,
+    pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall>>,
+    pub forced: Option<Box<merapi_types::Instantiated>>,
     labeled_loop: bool,
     pub suppress: u8,
     pub scope: TypeScope<'a>,
@@ -164,6 +168,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             constant_only: false,
             select_super: false,
             in_prologue: false,
+            expected: None,
+            poly_mode: false,
+            last_partial: None,
+            forced: None,
             labeled_loop: false,
             suppress: cx.class_suppress,
             scope: {
@@ -200,6 +208,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mut d = Diagnostic::error(key).at(at);
         d.args = args.to_vec();
+        let caps = self.types().take_capture_where();
+        if let Some(last) = d.args.last_mut() {
+            last.push_str(&caps);
+        }
         self.diags.push(d);
     }
 
@@ -1151,7 +1163,12 @@ pub struct Attributed {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attributed> {
+pub fn attribute<'a>(
+    model: &'a Model,
+    mt: Option<&'a merapi_types::Types<'a>>,
+    sources: &'a Sources,
+    index: usize,
+) -> Option<Attributed> {
     let class = &sources.classes()[index];
     if !class.supported {
         return None;
@@ -1163,7 +1180,7 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
         model,
         sources,
         syms: &sources.syms,
-        types: Types::new(model, &sources.syms),
+        types: Types::with(model, &sources.syms, mt),
         index,
         class: class.id,
         info,

@@ -168,14 +168,69 @@ pub fn fits(p: PrimitiveType, value: i32) -> bool {
     }
 }
 
+thread_local! {
+    static CAPTURES: std::cell::RefCell<Vec<std::sync::Arc<merapi_model::types::CapturedType>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Types<'_> {
+    pub fn take_capture_where(&self) -> String {
+        let count = || CAPTURES.with(|c| c.borrow().len());
+        if count() == 0 {
+            return String::new();
+        }
+        let mut lines = Vec::new();
+        let mut i = 0;
+        while i < count() {
+            let c = CAPTURES.with(|caps| caps.borrow()[i].clone());
+            let upper = self.display(c.upper());
+            let wild = self.display(&Type::Wildcard(std::sync::Arc::new(c.wildcard.clone())));
+            let lower = if matches!(c.lower, Type::Null | Type::Error) {
+                String::new()
+            } else {
+                format!(" super: {}", self.display(&c.lower))
+            };
+            lines.push(format!(
+                "\n    CAP#{} extends {upper}{lower} from capture of {wild}",
+                i + 1
+            ));
+            i += 1;
+        }
+        let names: Vec<String> = (1..=lines.len()).map(|i| format!("CAP#{i}")).collect();
+        let mut out = if names.len() == 1 {
+            format!("\n  where {} is a fresh type-variable:", names[0])
+        } else {
+            format!("\n  where {} are fresh type-variables:", names.join(","))
+        };
+        for l in lines {
+            out.push_str(&l);
+        }
+        CAPTURES.with(|c| c.borrow_mut().clear());
+        out
+    }
+}
+
 pub struct Types<'a> {
     pub model: &'a Model,
     pub syms: &'a Symtab,
+    pub mt: Option<&'a merapi_types::Types<'a>>,
 }
 
 impl<'a> Types<'a> {
     pub fn new(model: &'a Model, syms: &'a Symtab) -> Types<'a> {
-        Types { model, syms }
+        Types {
+            model,
+            syms,
+            mt: None,
+        }
+    }
+
+    pub fn with(
+        model: &'a Model,
+        syms: &'a Symtab,
+        mt: Option<&'a merapi_types::Types<'a>>,
+    ) -> Types<'a> {
+        Types { model, syms, mt }
     }
 
     pub fn is_interface(&self, class: ClassId) -> bool {
@@ -285,6 +340,28 @@ impl<'a> Types<'a> {
                     self.write_display(b, out);
                 }
             },
+            Type::Captured(c) if c.is_fresh() => out.push_str(&ty.display(self.model)),
+            Type::Captured(c) => {
+                let n = CAPTURES.with(|caps| {
+                    let mut caps = caps.borrow_mut();
+                    match caps.iter().position(|x| x.id() == c.id()) {
+                        Some(i) => i + 1,
+                        None => {
+                            caps.push(c.clone());
+                            caps.len()
+                        }
+                    }
+                });
+                out.push_str(&format!("CAP#{n}"));
+            }
+            Type::Intersection(i) => {
+                for (n, c) in i.components.iter().enumerate() {
+                    if n > 0 {
+                        out.push('&');
+                    }
+                    self.write_display(c, out);
+                }
+            }
             _ => out.push_str(&ty.display(self.model)),
         }
     }

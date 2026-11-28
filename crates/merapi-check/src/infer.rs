@@ -1,0 +1,547 @@
+use std::rc::Rc;
+
+use merapi_model::{ClassId, Type};
+use merapi_span::Span;
+use merapi_syntax::ast;
+use merapi_types::{
+    ArgType, CandidateOutcome, Instantiation, MethodCheckError, Phase, Selection, Target,
+};
+
+use crate::attr::Attr;
+use crate::generics::TypeOps;
+use crate::ir::*;
+use crate::messages;
+use crate::resolve::Cand;
+
+pub struct CallArgs {
+    pub exprs: Vec<Expr>,
+    pub types: Vec<ArgType>,
+    pub poly: Vec<Option<ast::Expr>>,
+}
+
+impl CallArgs {
+    pub fn has_poly(&self) -> bool {
+        self.poly.iter().any(Option::is_some)
+    }
+}
+
+pub struct CallContext {
+    pub expected: Option<Type>,
+    pub poly: bool,
+    pub forced: Option<Box<merapi_types::Instantiated>>,
+}
+
+pub enum Outcome {
+    Selected(Box<Cand>, u8),
+    Partial(Type),
+    Failed,
+}
+
+fn strip(e: &ast::Expr) -> ast::Expr {
+    let mut e = e.clone();
+    while let ast::Expr::ParenExpr(p) = &e {
+        match p.expr() {
+            Some(x) => e = x,
+            None => break,
+        }
+    }
+    e
+}
+
+pub fn is_poly_call(e: &ast::Expr) -> bool {
+    match strip(e) {
+        ast::Expr::MethodCall(mc) => !mc.is_constructor_invocation(),
+        ast::Expr::NewExpr(n) => n.body().is_none(),
+        _ => false,
+    }
+}
+
+fn phase_number(p: Phase) -> u8 {
+    match p {
+        Phase::Basic => 1,
+        Phase::Box => 2,
+        Phase::Varargs => 3,
+    }
+}
+
+impl Attr<'_, '_> {
+    fn detail_message(&self, d: &merapi_types::MethodCheckDetail) -> String {
+        use merapi_types::MethodCheckDetail as D;
+        match d {
+            D::InconvertibleTypes { found, req } => format!(
+                "{} cannot be converted to {}",
+                self.display(found),
+                self.display(req)
+            ),
+            D::PossibleLossOfPrecision { found, req } => format!(
+                "possible lossy conversion from {} to {}",
+                self.display(found),
+                self.display(req)
+            ),
+            D::Inference(e) => self.inference_message(e),
+            D::Other(s) => s.clone(),
+        }
+    }
+
+    pub fn inference_message(&self, e: &merapi_types::InferenceError) -> String {
+        use merapi_types::{BoundKind as K, InferenceError as E};
+        let list = |ts: &[Type]| self.types().display_list(ts);
+        let frag = |(k, ts): &(K, Vec<Type>)| match k {
+            K::Eq => format!("equality constraints: {}", list(ts)),
+            K::Lower => format!("lower bounds: {}", list(ts)),
+            K::Upper => format!("upper bounds: {}", list(ts)),
+        };
+        match e {
+            E::IncompatibleEqBounds { var, bounds } => format!(
+                "inference variable {} has incompatible equality constraints {}",
+                self.display(var),
+                list(bounds)
+            ),
+            E::IncompatibleUpperBounds { var, bounds } => format!(
+                "inference variable {} has incompatible upper bounds {}",
+                self.display(var),
+                list(bounds)
+            ),
+            E::IncompatibleBounds { var, first, second } => format!(
+                "inference variable {} has incompatible bounds\n    {}\n    {}",
+                self.display(var),
+                frag(first),
+                frag(second)
+            ),
+            E::InferredDoNotConform {
+                kind,
+                inferred,
+                bounds,
+            } => {
+                let (what, label) = match kind {
+                    K::Eq => ("equality constraint(s)", "equality constraints(s)"),
+                    K::Lower => ("lower bound(s)", "lower bound(s)"),
+                    K::Upper => ("upper bound(s)", "upper bound(s)"),
+                };
+                format!(
+                    "inferred type does not conform to {what}\n    inferred: {}\n    {label}: {}",
+                    self.display(inferred),
+                    list(bounds)
+                )
+            }
+            E::NoUniqueMaximalInstance { var, bounds } => format!(
+                "no unique maximal instance exists for type variable {} with upper bounds {}",
+                self.display(var),
+                list(bounds)
+            ),
+            E::NoUniqueMinimalInstance { var, bounds } => format!(
+                "no unique minimal instance exists for type variable {} with lower bounds {}",
+                self.display(var),
+                list(bounds)
+            ),
+            E::NoConformingInstance { vars, from, to } => format!(
+                "no instance(s) of type variable(s) {} exist so that {} conforms to {}",
+                list(vars),
+                self.display(from),
+                self.display(to)
+            ),
+            E::NoProgress => String::new(),
+        }
+    }
+
+    pub fn check_error_message(&self, e: &MethodCheckError) -> String {
+        let vars = |v: &[Type]| self.types().display_list(v);
+        match e {
+            MethodCheckError::ArityMismatch { infer_vars: None } => {
+                "actual and formal argument lists differ in length".to_string()
+            }
+            MethodCheckError::ArityMismatch {
+                infer_vars: Some(v),
+            } => format!(
+                "cannot infer type-variable(s) {}\n    (actual and formal argument lists differ in length)",
+                vars(v)
+            ),
+            MethodCheckError::ArgMismatch {
+                infer_vars: None,
+                detail,
+            } => format!("argument mismatch; {}", self.detail_message(detail)),
+            MethodCheckError::ArgMismatch {
+                infer_vars: Some(v),
+                detail,
+            } => format!(
+                "cannot infer type-variable(s) {}\n    (argument mismatch; {})",
+                vars(v),
+                self.detail_message(detail)
+            ),
+            MethodCheckError::VarargsMismatch {
+                infer_vars: None,
+                detail,
+            } => format!("varargs mismatch; {}", self.detail_message(detail)),
+            MethodCheckError::VarargsMismatch {
+                infer_vars: Some(v),
+                detail,
+            } => format!(
+                "cannot infer type-variable(s) {}\n    (varargs mismatch; {})",
+                vars(v),
+                self.detail_message(detail)
+            ),
+            MethodCheckError::WrongNumberTypeArgs { required } => {
+                format!("wrong number of type arguments; required {required}")
+            }
+            MethodCheckError::ExplicitParamDoNotConform { arg, bounds } => format!(
+                "explicit type argument {} does not conform to declared bound(s) {}",
+                self.display(arg),
+                vars(bounds)
+            ),
+            MethodCheckError::Inference(e) => self.inference_message(e),
+        }
+    }
+
+    fn method_tvars(&self, m: Option<merapi_model::MethodId>) -> Vec<Type> {
+        m.and_then(|m| self.model().method(m))
+            .map(|i| i.type_params.iter().map(|v| Type::TypeVar(*v)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn call_args(&mut self, list: Option<ast::ArgList>) -> CallArgs {
+        let mut out = CallArgs {
+            exprs: Vec::new(),
+            types: Vec::new(),
+            poly: Vec::new(),
+        };
+        let Some(list) = list else {
+            return out;
+        };
+        let speculate = self.types().mt.is_some();
+        for a in list.args() {
+            if speculate && is_poly_call(&a) {
+                let mark = self.diags.len();
+                self.poly_mode = true;
+                self.last_partial = None;
+                let e = self.value(&a);
+                self.poly_mode = false;
+                let partial = self.last_partial.take();
+                if let Some(p) = partial.filter(|_| !matches!(e.ty, Type::Error)) {
+                    self.diags.truncate(mark);
+                    out.types.push(ArgType::Call(p));
+                    out.poly.push(Some(a));
+                    out.exprs.push(e);
+                    continue;
+                }
+                out.types.push(ArgType::Standalone(e.ty.clone()));
+                out.poly.push(None);
+                out.exprs.push(e);
+                continue;
+            }
+            let e = self.value(&a);
+            out.types.push(ArgType::Standalone(e.ty.clone()));
+            out.poly.push(None);
+            out.exprs.push(e);
+        }
+        out
+    }
+
+    pub fn take_call_context(&mut self) -> CallContext {
+        CallContext {
+            expected: self.expected.take(),
+            poly: std::mem::replace(&mut self.poly_mode, false),
+            forced: self.forced.take(),
+        }
+    }
+
+    pub fn arg_type_display(&self, a: &ArgType) -> String {
+        match (a, self.types().mt) {
+            (ArgType::Standalone(t), _) => self.display(t),
+            (ArgType::Call(p), Some(mt)) => self.display(&p.return_type(mt)),
+            (other, Some(mt)) => other.display(mt),
+            (_, None) => String::new(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_inferred(
+        &mut self,
+        site_ty: &Type,
+        cands: &[Cand],
+        cargs: &mut CallArgs,
+        targs: Option<&[Type]>,
+        ctx: CallContext,
+        diamond: Option<ClassId>,
+        name: &str,
+        site_class: ClassId,
+        at: Span,
+        call_at: Span,
+    ) -> Outcome {
+        let Some(mt) = self.types().mt else {
+            return Outcome::Failed;
+        };
+        let CallContext {
+            expected,
+            poly,
+            forced,
+        } = ctx;
+        if let Some(i) = forced
+            && let Some(m) = i.method
+            && let Some(mut cand) = cands.iter().find(|c| c.method == Some(m)).cloned()
+        {
+            cand.params = i.method_type.params.to_vec();
+            cand.ret = i.method_type.ret.clone();
+            cand.thrown = i.method_type.throws.clone();
+            cand.infer = false;
+            cand.bad_type_args = None;
+            let phase = if i.varargs { 3 } else { 2 };
+            self.reattribute_poly(&cand, phase, cargs, &i.poly_args);
+            return Outcome::Selected(Box::new(cand), phase);
+        }
+        if cargs.exprs.iter().any(Expr::is_error) {
+            return Outcome::Failed;
+        }
+        let site = mt.capture(site_ty);
+        let ids: Vec<_> = cands.iter().filter_map(|c| c.method).collect();
+        let res = match diamond {
+            Some(c) => mt.resolve_diamond(c, None, &ids, &cargs.types),
+            None => mt.resolve_method(&site, &ids, &cargs.types, targs),
+        };
+        let cand_of = |m| cands.iter().find(|c| c.method == Some(m)).cloned();
+        match res.selection {
+            Selection::Found(m) => {
+                let Some(mut cand) = cand_of(m) else {
+                    return Outcome::Failed;
+                };
+                let target = if poly {
+                    Target::AnyPoly
+                } else {
+                    match &expected {
+                        Some(t) => Target::Assign(t),
+                        None => Target::None,
+                    }
+                };
+                let inst = match diamond {
+                    Some(c) => mt.check_diamond(c, None, m, &cargs.types, res.phase, target),
+                    None => mt.check_method(&site, m, &cargs.types, targs, res.phase, target),
+                };
+                match inst {
+                    Ok(Instantiation::Done(i)) => {
+                        cand.params = i.method_type.params.to_vec();
+                        cand.ret = i.method_type.ret.clone();
+                        cand.thrown = i.method_type.throws.clone();
+                        cand.infer = false;
+                        cand.bad_type_args = None;
+                        let phase = phase_number(res.phase);
+                        self.reattribute_poly(&cand, phase, cargs, &i.poly_args);
+                        Outcome::Selected(Box::new(cand), phase)
+                    }
+                    Ok(Instantiation::Partial(p)) => {
+                        let ret = p.return_type(mt);
+                        self.last_partial = Some(Rc::clone(&p));
+                        Outcome::Partial(ret)
+                    }
+                    Err(e) => {
+                        let msg = format!(
+                            "{}{}",
+                            self.check_error_message(&e),
+                            self.where_clause(&self.method_tvars(Some(m)))
+                        );
+                        self.error(messages::PROB_FOUND_REQ, call_at, &[msg]);
+                        Outcome::Failed
+                    }
+                }
+            }
+            Selection::Inapplicable(list) => {
+                if cargs.exprs.iter().any(Expr::is_error) {
+                    return Outcome::Failed;
+                }
+                let failing: Vec<(Cand, MethodCheckError)> = list
+                    .iter()
+                    .filter_map(|m| {
+                        let err = res.candidates.iter().rev().find_map(|c| {
+                            if c.method != *m || c.phase != res.phase {
+                                return None;
+                            }
+                            match &c.outcome {
+                                CandidateOutcome::Inapplicable(e) => Some(e.clone()),
+                                CandidateOutcome::Applicable(_) => None,
+                            }
+                        })?;
+                        Some((cand_of(*m)?, err))
+                    })
+                    .collect();
+                self.report_inferred_inapplicable(
+                    &failing,
+                    cargs,
+                    name,
+                    site_class,
+                    at,
+                    diamond.is_some() || name == "<init>",
+                    diamond.is_some(),
+                );
+                Outcome::Failed
+            }
+            Selection::Ambiguous(_) if cargs.exprs.iter().any(Expr::is_error) => Outcome::Failed,
+            Selection::Ambiguous(v) => {
+                if let (Some(a), Some(b)) = (
+                    v.first().copied().and_then(cand_of),
+                    v.get(1).copied().and_then(cand_of),
+                ) {
+                    self.report_ambiguous(&a, &b, name, at);
+                }
+                Outcome::Failed
+            }
+            Selection::NotFound => Outcome::Failed,
+        }
+    }
+
+    fn reattribute_poly(
+        &mut self,
+        cand: &Cand,
+        phase: u8,
+        cargs: &mut CallArgs,
+        polys: &[Option<merapi_types::PolyInstantiation>],
+    ) {
+        let n = cand.params.len();
+        for i in 0..cargs.poly.len() {
+            let Some(node) = cargs.poly[i].take() else {
+                continue;
+            };
+            if let Some(Some(p)) = polys.get(i) {
+                self.forced = Some(p.instantiated.clone());
+                let e = self.value(&node);
+                self.forced = None;
+                cargs.types[i] = ArgType::Standalone(e.ty.clone());
+                cargs.exprs[i] = e;
+                continue;
+            }
+            let formal = if phase == 3 && i + 1 >= n {
+                match cand.params.last() {
+                    Some(Type::Array(c)) => (**c).clone(),
+                    Some(t) => t.clone(),
+                    None => Type::Error,
+                }
+            } else {
+                cand.params.get(i).cloned().unwrap_or(Type::Error)
+            };
+            self.expected = Some(formal);
+            let e = self.value(&node);
+            self.expected = None;
+            cargs.types[i] = ArgType::Standalone(e.ty.clone());
+            cargs.exprs[i] = e;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_inferred_inapplicable(
+        &mut self,
+        failing: &[(Cand, MethodCheckError)],
+        cargs: &CallArgs,
+        name: &str,
+        site: ClassId,
+        at: Span,
+        ctor: bool,
+        diamond: bool,
+    ) {
+        if diamond {
+            let shown = format!("{}<>", self.types().simple_name(site));
+            match failing {
+                [(c, e)] => {
+                    let reason = format!(
+                        "{}{}",
+                        self.check_error_message(e),
+                        self.where_clause(
+                            &self
+                                .types()
+                                .type_params(c.owner)
+                                .iter()
+                                .map(|v| Type::TypeVar(*v))
+                                .collect::<Vec<_>>()
+                        )
+                    );
+                    self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
+                }
+                _ => self.error(messages::CANT_APPLY_DIAMOND, at, &[shown]),
+            }
+            return;
+        }
+        let kind = if ctor { "constructor" } else { "method" };
+        let shown = if ctor {
+            self.types().simple_name(site)
+        } else {
+            name.to_string()
+        };
+        let found: Vec<String> = cargs
+            .types
+            .iter()
+            .map(|a| self.arg_type_display(a))
+            .collect();
+        let found = found.join(",");
+        if let [(c, e)] = failing {
+            let (desc, params) = self.method_desc(c);
+            let _ = desc;
+            let required = if params.is_empty() {
+                "no arguments".to_string()
+            } else {
+                self.types().display_list(&params)
+            };
+            let owner_ty = self.types().this_type(c.owner);
+            let mut where_tys = params.clone();
+            where_tys.push(owner_ty.clone());
+            let reason = format!(
+                "{}{}",
+                self.check_error_message(e),
+                self.where_clause(&where_tys)
+            );
+            let owner_shown = self.display(&owner_ty);
+            let owner_kind = self.types().kind_name(c.owner).to_string();
+            if matches!(
+                e,
+                MethodCheckError::WrongNumberTypeArgs { .. }
+                    | MethodCheckError::ExplicitParamDoNotConform { .. }
+            ) {
+                self.error(
+                    messages::CANT_APPLY_REASON,
+                    at,
+                    &[kind.to_string(), shown, owner_kind, owner_shown, reason],
+                );
+                return;
+            }
+            let key = if ctor {
+                messages::CANT_APPLY_CTOR
+            } else {
+                messages::CANT_APPLY_METHOD
+            };
+            let found = if cargs.types.is_empty() {
+                "no arguments".to_string()
+            } else {
+                found
+            };
+            self.error(
+                key,
+                at,
+                &[
+                    shown,
+                    String::new(),
+                    owner_kind,
+                    owner_shown,
+                    required,
+                    found,
+                    reason,
+                ],
+            );
+            return;
+        }
+        let mut details = String::new();
+        for (c, e) in failing {
+            let owner = self.types().simple_name(c.owner);
+            let (desc, _) = self.method_desc(c);
+            let sig = if ctor {
+                desc
+            } else {
+                format!("{owner}.{desc}")
+            };
+            details.push_str(&format!(
+                "\n    {kind} {sig} is not applicable\n      ({})",
+                self.check_error_message(e)
+            ));
+        }
+        let location = self.types().simple_name(site);
+        self.error(
+            messages::CANT_APPLY_SYMBOLS,
+            at,
+            &[kind.to_string(), shown, found, details, location],
+        );
+    }
+}

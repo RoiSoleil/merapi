@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 encoding_rs = "0.8.35"
 merapi-check = { path = "../merapi-check" }
+merapi-types = { path = "../merapi-types" }
 merapi-codegen = { path = "../merapi-codegen" }
 merapi-diag = { version = "0.1.0", path = "../merapi-diag" }
 merapi-jimage = { path = "../merapi-jimage" }

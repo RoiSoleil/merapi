@@ -903,6 +903,27 @@ pub const CANT_APPLY_REASON: MessageKey = MessageKey {
     ecj: "The {0} {1} of type {3} is not applicable: {4}",
 };
 
+pub const CANT_APPLY_DIAMOND: MessageKey = MessageKey {
+    code: "M2264",
+    merapi: "cannot infer the type arguments of `{0}`",
+    javac: "cannot infer type arguments for {0}",
+    ecj: "Cannot infer type arguments for {0}",
+};
+
+pub const CANT_APPLY_DIAMOND_1: MessageKey = MessageKey {
+    code: "M2265",
+    merapi: "cannot infer the type arguments of `{0}`: {1}",
+    javac: "cannot infer type arguments for {0}\n  reason: {1}",
+    ecj: "Cannot infer type arguments for {0}",
+};
+
+pub const PROB_FOUND_REQ: MessageKey = MessageKey {
+    code: "M2263",
+    merapi: "mismatched types: {0}",
+    javac: "incompatible types: {0}",
+    ecj: "Type mismatch: {0}",
+};
+
 pub const FOREACH_NOT_APPLICABLE: MessageKey = MessageKey {
     code: "M2261",
     merapi: "for-each needs an array or a `java.lang.Iterable`, found `{0}`",

@@ -244,6 +244,7 @@ impl Attr<'_, '_> {
             return Expr::error(pos);
         };
         let name = ast::token_name(&name_tok).to_string();
+        let ctx = self.take_call_context();
         let targs = match mc.type_arguments() {
             Some(ta) => {
                 let mut diags = Vec::new();
@@ -369,10 +370,12 @@ impl Attr<'_, '_> {
                 Resolved::Type(c) => (c, Type::class(c), Site::Type),
                 Resolved::Value(v) => match &v.ty {
                     Type::Class(c) => (c.class, v.ty.clone(), Site::Value(v)),
-                    Type::TypeVar(_) => match self.types().erasure(&v.ty).class_id() {
-                        Some(c) => (c, v.ty.clone(), Site::Value(v)),
-                        None => return Expr::error(pos),
-                    },
+                    Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => {
+                        match self.types().erasure(&v.ty).class_id() {
+                            Some(c) => (c, v.ty.clone(), Site::Value(v)),
+                            None => return Expr::error(pos),
+                        }
+                    }
                     Type::Array(_) => {
                         if name == "clone" {
                             self.unsupported(node, "array clone");
@@ -396,7 +399,7 @@ impl Attr<'_, '_> {
                 }
             },
         };
-        let args = self.args(mc.args());
+        let mut cargs = self.call_args(mc.args());
         let prev_super = std::mem::replace(&mut self.select_super, matches!(site, Site::Super));
         let (mut cands, mut hidden) =
             self.method_candidates(&site_ty, site_class, &name, targs.as_deref());
@@ -458,14 +461,14 @@ impl Attr<'_, '_> {
         if cands.is_empty() {
             if let Some(flags) = hidden {
                 let owner = self.types().simple_name(site_class);
-                let desc = format!("{name}({})", self.arg_list(&args));
+                let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
                 self.error(Self::access_error_key(flags), at, &[desc, owner]);
             } else {
                 let location = match &site {
                     Site::Value(v) => self.value_location(v, node),
                     _ => self.types().location(site_class),
                 };
-                let args_text = self.arg_list(&args);
+                let args_text = self.arg_list(&cargs.exprs);
                 let simple = self.types().simple_name(site_class);
                 self.error(
                     messages::CANT_RESOLVE_METHOD,
@@ -475,36 +478,70 @@ impl Attr<'_, '_> {
             }
             return Expr::error(pos);
         }
-        let (index, phase) = match self.select(&cands, &args) {
-            Selection::Found(i, p) => (i, p),
-            Selection::Ambiguous(_, _) if args.iter().any(Expr::is_error) => {
-                return Expr::error(pos);
-            }
-            Selection::Ambiguous(a, b) => {
-                let (a, b) = (cands[a].clone(), cands[b].clone());
-                self.report_ambiguous(&a, &b, &name, at);
-                return Expr::error(pos);
-            }
-            Selection::None => {
-                if !args.iter().any(Expr::is_error) {
-                    self.report_inapplicable(&cands, &args, &name, site_class, at, false);
+        let use_infer =
+            self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
+        let (cand, phase, args) = if use_infer {
+            match self.resolve_inferred(
+                &site_ty,
+                &cands,
+                &mut cargs,
+                targs.as_deref(),
+                ctx,
+                None,
+                &name,
+                site_class,
+                at,
+                self.span_at(pos, node),
+            ) {
+                crate::infer::Outcome::Selected(c, p) => (*c, p, cargs.exprs),
+                crate::infer::Outcome::Partial(ty) => {
+                    return Expr::new(ExprKind::Error, ty, pos);
                 }
-                return Expr::error(pos);
+                crate::infer::Outcome::Failed => return Expr::error(pos),
             }
-        };
-        let mut cand = cands[index].clone();
-        if cand.infer {
-            match self.infer_cand(&cand, &site_ty, &args) {
-                Some(inferred) => cand = inferred,
-                None => {
-                    self.needs_inference(
-                        node,
-                        "generic method calls without explicit type arguments",
-                    );
+        } else {
+            let args = cargs.exprs;
+            let (index, phase) = match self.select(&cands, &args) {
+                Selection::Found(i, p) => (i, p),
+                Selection::Ambiguous(_, _) if args.iter().any(Expr::is_error) => {
                     return Expr::error(pos);
                 }
+                Selection::Ambiguous(a, b) => {
+                    let (a, b) = (cands[a].clone(), cands[b].clone());
+                    self.report_ambiguous(&a, &b, &name, at);
+                    return Expr::error(pos);
+                }
+                Selection::None => {
+                    if !args.iter().any(Expr::is_error) {
+                        self.report_inapplicable(&cands, &args, &name, site_class, at, false);
+                    }
+                    return Expr::error(pos);
+                }
+            };
+            let cand = cands[index].clone();
+            if cand.infer {
+                self.needs_inference(node, "generic method calls without explicit type arguments");
+                return Expr::error(pos);
             }
-        }
+            let mut cand = cand;
+            let unchecked = args.iter().enumerate().any(|(i, a)| {
+                let p = if phase < 3 {
+                    cand.params.get(i).cloned().unwrap_or(Type::Error)
+                } else {
+                    cand.vararg_param(i)
+                };
+                self.is_unchecked_conversion(&a.ty, &p)
+            });
+            if unchecked {
+                cand.ret = self.types().erasure(&cand.ret);
+                cand.thrown = cand
+                    .thrown
+                    .iter()
+                    .map(|t| self.types().erasure(t))
+                    .collect();
+            }
+            (cand, phase, args)
+        };
         self.check_raw_call(&cand, node);
         self.check_deprecated_cand(&cand, at);
         let call_at = self.span_at(pos, node);
@@ -645,40 +682,101 @@ impl Attr<'_, '_> {
                 _ => Type::class(site),
             }
         };
-        self.resolve_ctor_call_typed(site, &site_ty, args, pos, at)
+        let cargs = crate::infer::CallArgs {
+            types: args
+                .iter()
+                .map(|a| merapi_types::ArgType::Standalone(a.ty.clone()))
+                .collect(),
+            poly: vec![None; args.len()],
+            exprs: args,
+        };
+        let ctx = crate::infer::CallContext {
+            expected: None,
+            poly: false,
+            forced: None,
+        };
+        self.resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, pos, at)
+            .0
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn resolve_ctor_call_typed(
         &mut self,
         site: ClassId,
         site_ty: &Type,
-        args: Vec<Expr>,
+        mut cargs: crate::infer::CallArgs,
+        ctx: crate::infer::CallContext,
+        diamond: bool,
         pos: TextSize,
         at: Span,
-    ) -> Expr {
+    ) -> (Expr, Type) {
         let (cands, hidden) = self.ctor_candidates(site_ty, site);
         let name = self.types().simple_name(site);
         if cands.is_empty() {
             if let Some(flags) = hidden {
-                let desc = format!("{name}({})", self.arg_list(&args));
+                let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
                 self.error(Self::access_error_key(flags), at, &[desc, name]);
             }
-            return Expr::error(pos);
+            return (Expr::error(pos), Type::Error);
         }
-        match self.select(&cands, &args) {
-            Selection::Found(i, phase) => {
-                let mut cand = cands[i].clone();
-                if cand.infer
-                    && let Some(inferred) = self.infer_cand(&cand, site_ty, &args)
-                {
-                    cand = inferred;
+        let use_infer = self.types().mt.is_some()
+            && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer));
+        let mut created = site_ty.clone();
+        let selected = if use_infer {
+            match self.resolve_inferred(
+                site_ty,
+                &cands,
+                &mut cargs,
+                None,
+                ctx,
+                diamond.then_some(site),
+                "<init>",
+                site,
+                at,
+                at,
+            ) {
+                crate::infer::Outcome::Selected(c, p) => {
+                    let mut c = *c;
+                    if diamond {
+                        created = std::mem::replace(&mut c.ret, Type::Void);
+                    }
+                    Some((c, p))
                 }
+                crate::infer::Outcome::Partial(ty) => {
+                    return (Expr::new(ExprKind::Error, ty.clone(), pos), ty);
+                }
+                crate::infer::Outcome::Failed => return (Expr::error(pos), Type::Error),
+            }
+        } else {
+            if diamond {
+                self.needs_inference_at(at, "diamond class instance creation");
+                return (Expr::error(pos), Type::Error);
+            }
+            match self.select(&cands, &cargs.exprs) {
+                Selection::Found(i, phase) => Some((cands[i].clone(), phase)),
+                Selection::Ambiguous(_, _) if cargs.exprs.iter().any(Expr::is_error) => None,
+                Selection::Ambiguous(a, b) => {
+                    let (a, b) = (cands[a].clone(), cands[b].clone());
+                    self.report_ambiguous(&a, &b, &name, at);
+                    None
+                }
+                Selection::None => {
+                    if !cargs.exprs.iter().any(Expr::is_error) {
+                        self.report_inapplicable(&cands, &cargs.exprs, &name, site, at, true);
+                    }
+                    None
+                }
+            }
+        };
+        let args = cargs.exprs;
+        let call = match selected {
+            Some((cand, phase)) => {
                 if cand.infer {
                     self.needs_inference_at(
                         at,
                         "generic constructor calls without explicit type arguments",
                     );
-                    return Expr::error(pos);
+                    return (Expr::error(pos), Type::Error);
                 }
                 if let Some(raw) = &cand.raw_site
                     && cand.erased_params_changed
@@ -712,19 +810,9 @@ impl Attr<'_, '_> {
                     pos,
                 )
             }
-            Selection::Ambiguous(_, _) if args.iter().any(Expr::is_error) => Expr::error(pos),
-            Selection::Ambiguous(a, b) => {
-                let (a, b) = (cands[a].clone(), cands[b].clone());
-                self.report_ambiguous(&a, &b, &name, at);
-                Expr::error(pos)
-            }
-            Selection::None => {
-                if !args.iter().any(Expr::is_error) {
-                    self.report_inapplicable(&cands, &args, &name, site, at, true);
-                }
-                Expr::error(pos)
-            }
-        }
+            None => Expr::error(pos),
+        };
+        (call, created)
     }
 
     fn new_expr(&mut self, n: &ast::NewExpr) -> Expr {
@@ -742,9 +830,10 @@ impl Attr<'_, '_> {
             return Expr::error(pos);
         };
         let mut diags = Vec::new();
+        let ctx = self.take_call_context();
         let (created, diamond) = self.scope.resolve_generic_class(&ct, &mut diags);
         self.diags.extend(diags);
-        let args = self.args(n.args());
+        let cargs = self.call_args(n.args());
         let at = self.span_at(pos, node);
         if let Type::TypeVar(_) = created {
             let req = self.scope.type_found_req(&created, "class", ct.syntax());
@@ -754,10 +843,6 @@ impl Attr<'_, '_> {
         let Some(class) = created.class_id() else {
             return Expr::error(pos);
         };
-        if diamond {
-            self.needs_inference(node, "diamond class instance creation");
-            return Expr::error(pos);
-        }
         if node
             .children()
             .any(|c| ast::TypeArguments::can_cast(c.kind()))
@@ -765,7 +850,9 @@ impl Attr<'_, '_> {
             self.unsupported(node, "explicit constructor type arguments");
             return Expr::error(pos);
         }
-        self.validate_type(&ast::Type::ClassType(ct.clone()), &created, true);
+        if !diamond {
+            self.validate_type(&ast::Type::ClassType(ct.clone()), &created, true);
+        }
         let flags = self
             .model()
             .complete(class)
@@ -776,7 +863,16 @@ impl Attr<'_, '_> {
             self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
             return Expr::error(pos);
         }
-        let call = self.resolve_ctor_call_typed(class, &created, args, pos, at);
+        let site_ty = if diamond {
+            self.types().this_type(class)
+        } else {
+            created
+        };
+        let (call, created) =
+            self.resolve_ctor_call_typed(class, &site_ty, cargs, ctx, diamond, pos, at);
+        if matches!(call.kind, ExprKind::Error) && !call.is_error() {
+            return call;
+        }
         match call.kind {
             ExprKind::Invoke {
                 method,
@@ -1451,7 +1547,11 @@ impl Attr<'_, '_> {
         {
             return v;
         }
+        if crate::infer::is_poly_call(&inner) {
+            self.expected = Some(target.clone());
+        }
         let v = self.expr(e);
+        self.expected = None;
         self.assign_convert(v, target, e.syntax())
     }
 
@@ -1465,8 +1565,16 @@ impl Attr<'_, '_> {
             let v = self.value(&ce);
             self.boolean_value(v, &ce)
         };
-        let then = self.value(&te);
-        let otherwise = self.value(&ee);
+        let then = if crate::infer::is_poly_call(&te) {
+            self.expr_to(&te, target)
+        } else {
+            self.value(&te)
+        };
+        let otherwise = if crate::infer::is_poly_call(&ee) {
+            self.expr_to(&ee, target)
+        } else {
+            self.value(&ee)
+        };
         if cond.is_error() || then.is_error() || otherwise.is_error() {
             return Some(Expr::error(pos));
         }
@@ -1598,7 +1706,10 @@ impl Attr<'_, '_> {
         } else if self.types().is_subtype(&y, &x) {
             x
         } else {
-            syms.object_type()
+            match self.types().mt {
+                Some(mt) => mt.lub(&[x, y]),
+                None => syms.object_type(),
+            }
         }
     }
 

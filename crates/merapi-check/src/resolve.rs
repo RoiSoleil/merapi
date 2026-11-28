@@ -1,7 +1,7 @@
 use merapi_diag::MessageKey;
 use merapi_model::{
-    ClassId, ConstValue, FieldId, FieldLookup, Flags, MethodInfo, ModuleId, PrimitiveType, Type,
-    TypeVarId,
+    ClassId, ConstValue, FieldId, FieldLookup, Flags, MethodId, MethodInfo, ModuleId,
+    PrimitiveType, Type,
 };
 
 use crate::generics::{Conversion, TypeOps};
@@ -33,11 +33,11 @@ pub struct Cand {
     pub ret: Type,
     pub descriptor: Symbol,
     pub thrown: Box<[Type]>,
-    pub type_params: Vec<TypeVarId>,
     pub infer: bool,
     pub raw_site: Option<Type>,
     pub erased_params_changed: bool,
     pub bad_type_args: Option<String>,
+    pub method: Option<MethodId>,
 }
 
 pub fn thrown_types(info: &merapi_model::MethodInfo, model: &merapi_model::Model) -> Box<[Type]> {
@@ -53,7 +53,7 @@ impl Cand {
         self.flags.contains(Flags::STATIC)
     }
 
-    fn vararg_param(&self, i: usize) -> Type {
+    pub fn vararg_param(&self, i: usize) -> Type {
         let n = self.params.len();
         if i + 1 < n {
             return self.params[i].clone();
@@ -445,7 +445,10 @@ impl Attr<'_, '_> {
                         Type::Primitive(PrimitiveType::Int),
                         pos,
                     )),
-                    t @ (Type::Class(_) | Type::TypeVar(_)) => {
+                    t @ (Type::Class(_)
+                    | Type::TypeVar(_)
+                    | Type::Captured(_)
+                    | Type::Intersection(_)) => {
                         let Some(class) = self.types().erasure(t).class_id() else {
                             return Resolved::Error;
                         };
@@ -584,11 +587,11 @@ impl Attr<'_, '_> {
             ret,
             descriptor: info.descriptor,
             thrown: thrown.into_boxed_slice(),
-            type_params,
             infer,
             raw_site,
             erased_params_changed,
             bad_type_args,
+            method: None,
         }
     }
 
@@ -640,7 +643,8 @@ impl Attr<'_, '_> {
                 if out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT) {
                     let other = thrown_types(info, model);
                     let merged = self.intersect_thrown(&out[i].thrown, &other);
-                    let candidate = self.member_cand(site_ty, id.class, info, targs);
+                    let mut candidate = self.member_cand(site_ty, id.class, info, targs);
+                    candidate.method = Some(id);
                     let types = self.types();
                     let sub = |a: &[Type], b: &[Type]| {
                         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| types.is_subtype(x, y))
@@ -664,7 +668,9 @@ impl Attr<'_, '_> {
                 continue;
             }
             keys.push(key);
-            out.push(self.member_cand(site_ty, id.class, info, targs));
+            let mut cand = self.member_cand(site_ty, id.class, info, targs);
+            cand.method = Some(id);
+            out.push(cand);
         }
         (out, hidden)
     }
@@ -714,7 +720,9 @@ impl Attr<'_, '_> {
                 hidden = hidden.or(Some(info.flags));
                 continue;
             }
-            out.push(self.member_cand(site_ty, class, info, None));
+            let mut cand = self.member_cand(site_ty, class, info, None);
+            cand.method = Some(id);
+            out.push(cand);
         }
         (out, hidden)
     }
@@ -722,7 +730,7 @@ impl Attr<'_, '_> {
     pub fn unboxed(&self, ty: &Type) -> Option<PrimitiveType> {
         match ty {
             Type::Class(_) => self.syms().unboxed(ty),
-            Type::TypeVar(_) | Type::Wildcard(_) => {
+            Type::TypeVar(_) | Type::Wildcard(_) | Type::Captured(_) | Type::Intersection(_) => {
                 let erased = self.types().erasure(&self.types().upper_bound(ty));
                 self.syms().unboxed(&erased)
             }

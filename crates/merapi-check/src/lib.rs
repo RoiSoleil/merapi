@@ -12,6 +12,7 @@ mod expr;
 mod flow;
 mod gattr;
 pub mod generics;
+mod infer;
 pub mod ir;
 pub mod jstring;
 pub mod lint;

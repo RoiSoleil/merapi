@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 merapi-diag = { version = "0.1.0", path = "../merapi-diag" }
 merapi-model = { path = "../merapi-model" }
+merapi-types = { path = "../merapi-types" }
 merapi-span = { version = "0.1.0", path = "../merapi-span" }
 merapi-syntax = { path = "../merapi-syntax" }
 parking_lot = "0.12.5"

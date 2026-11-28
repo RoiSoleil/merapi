@@ -37,7 +37,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
     let source_file = sources.get(file);
     let mut out = Vec::new();
     for i in 0..db.classes().len() {
-        let a = merapi_check::attribute(&model, &db, i).unwrap();
+        let a = merapi_check::attribute(&model, None, &db, i).unwrap();
         assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
         out.push(merapi_codegen::generate(&model, &a.unit, &source_file, &opts).unwrap());
     }

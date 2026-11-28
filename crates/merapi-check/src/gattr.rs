@@ -17,6 +17,10 @@ impl Attr<'_, '_> {
         }
         let mut d = Diagnostic::warning(key).lint(category).at(at);
         d.args = args.to_vec();
+        let caps = self.types().take_capture_where();
+        if let Some(last) = d.args.last_mut() {
+            last.push_str(&caps);
+        }
         self.diags.push(d);
     }
 
@@ -50,30 +54,6 @@ impl Attr<'_, '_> {
             cand.name.to_string()
         };
         (format!("{name}({declared})"), params)
-    }
-
-    pub fn infer_cand(
-        &self,
-        cand: &Cand,
-        site_ty: &Type,
-        args: &[crate::ir::Expr],
-    ) -> Option<Cand> {
-        let model = self.model();
-        let info = model
-            .methods_named(cand.owner, cand.name.as_str())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|id| model.method(id))
-            .find(|m| m.descriptor == cand.descriptor)?;
-        let identity: Vec<Type> = cand.type_params.iter().map(|v| Type::TypeVar(*v)).collect();
-        let formals = self
-            .member_cand(site_ty, cand.owner, info, Some(&identity))
-            .params;
-        let actuals: Vec<Type> = args.iter().map(|a| a.ty.clone()).collect();
-        let targs = self
-            .types()
-            .infer_type_args(&cand.type_params, &formals, &actuals, None)?;
-        Some(self.member_cand(site_ty, cand.owner, info, Some(&targs)))
     }
 
     pub fn warn_unchecked_call(&mut self, cand: &Cand, raw: &Type, at: Span) {

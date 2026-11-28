@@ -38,7 +38,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
     let types = Types::new(&model, &db.syms);
     let mut units = Vec::new();
     for i in 0..db.classes().len() {
-        if let Some(a) = merapi_check::attribute(&model, &db, i) {
+        if let Some(a) = merapi_check::attribute(&model, None, &db, i) {
             diagnostics.extend(a.diagnostics);
             if diagnostics.is_empty() {
                 diagnostics.extend(merapi_check::flow(&a.unit, &types));
