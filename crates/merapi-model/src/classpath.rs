@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 
 pub(crate) enum Entry {
     Directory(PathBuf),
-    Jar(Jar),
+    Jar(Box<Jar>),
 }
 
 pub(crate) struct Jar {
@@ -90,7 +90,7 @@ impl Entry {
         if !path.is_file() {
             return Ok(None);
         }
-        let zip = Zip::open(path).map_err(|e| Error::io(e.to_string()))?;
+        let zip = Zip::open_file(path).map_err(|e| Error::io(e.to_string()))?;
         let mut names: Vec<(String, u32)> = Vec::new();
         zip.scan_names(|offset, name| {
             names.push((String::from_utf8_lossy(name).into_owned(), offset));
@@ -147,14 +147,14 @@ impl Entry {
         for classes in packages.values_mut() {
             classes.sort();
         }
-        Ok(Some(Entry::Jar(Jar {
+        Ok(Some(Entry::Jar(Box::new(Jar {
             path: path.to_path_buf(),
             zip,
             offsets,
             packages,
             entries,
             versioned: versioned.into_iter().map(|(k, (_, v))| (k, v)).collect(),
-        })))
+        }))))
     }
 
     pub(crate) fn packages(&self) -> Vec<String> {
@@ -250,10 +250,9 @@ impl Entry {
                 let Some(&offset) = jar.offsets.get(name.as_str()) else {
                     return Ok(None);
                 };
-                let bytes = jar
-                    .zip
-                    .read(offset)
-                    .map_err(|e| Error::io(format!("{}({name}): {e}", jar.path.display())))?;
+                let bytes = jar.zip.read(offset).map_err(|e| {
+                    Error::io(format!("{}({name}): {}", jar.path.display(), e.detail()))
+                })?;
                 Ok(Some(bytes.into_owned()))
             }
         }

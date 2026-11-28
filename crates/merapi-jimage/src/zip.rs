@@ -8,19 +8,28 @@ use memmap2::Mmap;
 use crate::error::{Error, Result};
 
 const EOCD_SIGNATURE: u32 = 0x0605_4b50;
+const EOCD_SIZE: usize = 22;
 const ZIP64_LOCATOR_SIGNATURE: u32 = 0x0706_4b50;
+const ZIP64_LOCATOR_SIZE: usize = 20;
 const ZIP64_EOCD_SIGNATURE: u32 = 0x0606_4b50;
+const ZIP64_EOCD_SIZE: usize = 56;
 const CENTRAL_SIGNATURE: u32 = 0x0201_4b50;
 const LOCAL_SIGNATURE: u32 = 0x0403_4b50;
 const CENTRAL_HEADER_SIZE: usize = 46;
 const LOCAL_HEADER_SIZE: usize = 30;
 const MAX_ENTRY_SIZE: u64 = i32::MAX as u64;
 
+enum Storage {
+    Mapped(Mmap),
+    File { file: File, central: Vec<u8> },
+}
+
 pub struct Zip {
     path: PathBuf,
-    map: Mmap,
+    storage: Storage,
     central_start: usize,
     central_end: usize,
+    base: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -46,47 +55,123 @@ fn le64(data: &[u8], at: usize) -> Option<u64> {
     ))
 }
 
+fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        file.read_exact_at(buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        let mut buf = buf;
+        let mut offset = offset;
+        while !buf.is_empty() {
+            let n = file.seek_read(buf, offset)?;
+            if n == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            buf = &mut buf[n..];
+            offset += n as u64;
+        }
+        Ok(())
+    }
+}
+
+struct Layout {
+    central_pos: u64,
+    central_size: u64,
+    base: u64,
+}
+
+fn find_layout(
+    path: &Path,
+    len: u64,
+    mut read: impl FnMut(u64, usize) -> std::io::Result<Vec<u8>>,
+) -> Result<Layout> {
+    let corrupt = |m: &str| Error::format(path, m.to_string());
+    let io = |e| Error::io(path, e);
+    if len < EOCD_SIZE as u64 {
+        return Err(corrupt("zip end of central directory not found"));
+    }
+    let tail_len = len.min((EOCD_SIZE + 0xFFFF) as u64);
+    let tail_start = len - tail_len;
+    let tail = read(tail_start, tail_len as usize).map_err(io)?;
+    let eocd = (0..=tail.len() - EOCD_SIZE)
+        .rev()
+        .find(|&at| le32(&tail, at) == Some(EOCD_SIGNATURE))
+        .ok_or_else(|| corrupt("zip end of central directory not found"))?;
+    let mut end_pos = tail_start + eocd as u64;
+    let mut size = u64::from(le32(&tail, eocd + 12).unwrap_or(0));
+    let mut offset = u64::from(le32(&tail, eocd + 16).unwrap_or(0));
+    if eocd >= ZIP64_LOCATOR_SIZE
+        && le32(&tail, eocd - ZIP64_LOCATOR_SIZE) == Some(ZIP64_LOCATOR_SIGNATURE)
+    {
+        let record = le64(&tail, eocd - ZIP64_LOCATOR_SIZE + 8).unwrap_or(u64::MAX);
+        if record
+            .checked_add(ZIP64_EOCD_SIZE as u64)
+            .is_some_and(|end| end <= len)
+            && let Ok(bytes) = read(record, ZIP64_EOCD_SIZE)
+            && le32(&bytes, 0) == Some(ZIP64_EOCD_SIGNATURE)
+        {
+            size = le64(&bytes, 40).unwrap_or(0);
+            offset = le64(&bytes, 48).unwrap_or(0);
+            end_pos = record;
+        }
+    }
+    let central_pos = end_pos
+        .checked_sub(size)
+        .ok_or_else(|| corrupt("invalid END header (bad central directory size)"))?;
+    let base = central_pos
+        .checked_sub(offset)
+        .ok_or_else(|| corrupt("invalid END header (bad central directory offset)"))?;
+    if u32::try_from(size).is_err() {
+        return Err(corrupt(
+            "zip central directory beyond 4 GiB is not supported",
+        ));
+    }
+    Ok(Layout {
+        central_pos,
+        central_size: size,
+        base,
+    })
+}
+
 impl Zip {
     pub fn open(path: &Path) -> Result<Zip> {
         let file = File::open(path).map_err(|e| Error::io(path, e))?;
         let map = unsafe { Mmap::map(&file) }.map_err(|e| Error::io(path, e))?;
-        let corrupt = |m: &str| Error::format(path, m.to_string());
-        if map.len() < 22 {
-            return Err(corrupt("zip end of central directory not found"));
-        }
-        let search_start = map.len().saturating_sub(22 + 0xFFFF);
-        let eocd = (search_start..=map.len().saturating_sub(22))
-            .rev()
-            .find(|&at| le32(&map, at) == Some(EOCD_SIGNATURE))
-            .ok_or_else(|| corrupt("zip end of central directory not found"))?;
-        let mut size = le32(&map, eocd + 12).unwrap_or(0) as u64;
-        let mut offset = le32(&map, eocd + 16).unwrap_or(0) as u64;
-        if (size == 0xFFFF_FFFF || offset == 0xFFFF_FFFF)
-            && eocd >= 20
-            && le32(&map, eocd - 20) == Some(ZIP64_LOCATOR_SIGNATURE)
-        {
-            let record = le64(&map, eocd - 12).unwrap_or(u64::MAX) as usize;
-            if le32(&map, record) != Some(ZIP64_EOCD_SIGNATURE) {
-                return Err(corrupt("invalid zip64 end of central directory"));
-            }
-            size = le64(&map, record + 40).unwrap_or(0);
-            offset = le64(&map, record + 48).unwrap_or(0);
-        }
-        let central_start = offset as usize;
-        let central_end = central_start
-            .checked_add(size as usize)
-            .filter(|&end| end <= map.len())
-            .ok_or_else(|| corrupt("zip central directory out of range"))?;
-        if u32::try_from(central_end).is_err() {
-            return Err(corrupt(
-                "zip central directory beyond 4 GiB is not supported",
-            ));
-        }
+        let layout = find_layout(path, map.len() as u64, |at, n| {
+            let start = at as usize;
+            Ok(map[start..start + n].to_vec())
+        })?;
+        let central_start = layout.central_pos as usize;
         Ok(Zip {
             path: path.to_path_buf(),
-            map,
+            storage: Storage::Mapped(map),
             central_start,
+            central_end: central_start + layout.central_size as usize,
+            base: layout.base,
+        })
+    }
+
+    pub fn open_file(path: &Path) -> Result<Zip> {
+        let file = File::open(path).map_err(|e| Error::io(path, e))?;
+        let len = file.metadata().map_err(|e| Error::io(path, e))?.len();
+        let read = |at: u64, n: usize| {
+            let mut buf = vec![0; n];
+            read_exact_at(&file, &mut buf, at).map(|()| buf)
+        };
+        let layout = find_layout(path, len, read)?;
+        let central = read(layout.central_pos, layout.central_size as usize)
+            .map_err(|e| Error::io(path, e))?;
+        let central_end = central.len();
+        Ok(Zip {
+            path: path.to_path_buf(),
+            storage: Storage::File { file, central },
+            central_start: 0,
             central_end,
+            base: layout.base,
         })
     }
 
@@ -98,22 +183,51 @@ impl Zip {
         Error::format(&self.path, message)
     }
 
+    fn central(&self) -> &[u8] {
+        match &self.storage {
+            Storage::Mapped(map) => &map[self.central_start..self.central_end],
+            Storage::File { central, .. } => &central[self.central_start..self.central_end],
+        }
+    }
+
+    fn data(&self, at: u64, len: usize) -> Result<Cow<'_, [u8]>> {
+        let out_of_range = || self.corrupt("zip entry out of range");
+        match &self.storage {
+            Storage::Mapped(map) => {
+                let start = usize::try_from(at).map_err(|_| out_of_range())?;
+                start
+                    .checked_add(len)
+                    .and_then(|end| map.get(start..end))
+                    .map(Cow::Borrowed)
+                    .ok_or_else(out_of_range)
+            }
+            Storage::File { file, .. } => {
+                let mut buf = vec![0; len];
+                match read_exact_at(file, &mut buf, at) {
+                    Ok(()) => Ok(Cow::Owned(buf)),
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Err(out_of_range()),
+                    Err(e) => Err(Error::io(&self.path, e)),
+                }
+            }
+        }
+    }
+
     pub(crate) fn entry_at(&self, at: usize) -> Result<Entry<'_>> {
-        let map = &self.map[..self.central_end];
-        if le32(map, at) != Some(CENTRAL_SIGNATURE) {
+        let central = self.central();
+        if le32(central, at) != Some(CENTRAL_SIGNATURE) {
             return Err(self.corrupt("invalid zip central directory entry"));
         }
-        let field = |o: usize| le16(map, at + o).unwrap_or(0) as usize;
+        let field = |o: usize| le16(central, at + o).unwrap_or(0) as usize;
         let name_start = at + CENTRAL_HEADER_SIZE;
         let name_end = name_start + field(28);
-        let name = map
+        let name = central
             .get(name_start..name_end)
             .ok_or_else(|| self.corrupt("truncated zip central directory"))?;
         Ok(Entry { name })
     }
 
     pub fn scan_names<'a>(&'a self, mut visit: impl FnMut(u32, &'a [u8])) -> Result<()> {
-        let central = &self.map[self.central_start..self.central_end];
+        let central = self.central();
         let mut at = 0;
         while at < central.len() {
             let header = central
@@ -126,7 +240,7 @@ impl Zip {
             let name = central
                 .get(name_start..name_end)
                 .ok_or_else(|| self.corrupt("truncated zip central directory"))?;
-            visit((self.central_start + at) as u32, name);
+            visit(at as u32, name);
             at = name_end + field(30) + field(32);
         }
         Ok(())
@@ -135,7 +249,7 @@ impl Zip {
     pub fn read(&self, central_offset: u32) -> Result<Cow<'_, [u8]>> {
         let at = central_offset as usize;
         let entry = self.entry_at(at)?;
-        let map = &self.map[..];
+        let map = self.central();
         let method = le16(map, at + 10).unwrap_or(0);
         let mut compressed = le32(map, at + 20).unwrap_or(0) as u64;
         let mut uncompressed = le32(map, at + 24).unwrap_or(0) as u64;
@@ -162,30 +276,32 @@ impl Zip {
                 cursor += 4 + len;
             }
         }
-        let local = usize::try_from(local).map_err(|_| self.corrupt("bad zip local offset"))?;
+        let local = local
+            .checked_add(self.base)
+            .ok_or_else(|| self.corrupt("bad zip local offset"))?;
         let compressed =
             usize::try_from(compressed).map_err(|_| self.corrupt("bad zip entry size"))?;
-        if le32(map, local) != Some(LOCAL_SIGNATURE) {
+        let header = self
+            .data(local, LOCAL_HEADER_SIZE)
+            .map_err(|_| self.corrupt("invalid zip local header"))?;
+        if le32(&header, 0) != Some(LOCAL_SIGNATURE) {
             return Err(self.corrupt("invalid zip local header"));
         }
         let data_start = local
-            + LOCAL_HEADER_SIZE
-            + le16(map, local + 26).unwrap_or(0) as usize
-            + le16(map, local + 28).unwrap_or(0) as usize;
-        let data = data_start
-            .checked_add(compressed)
-            .and_then(|end| map.get(data_start..end))
-            .ok_or_else(|| self.corrupt("zip entry out of range"))?;
+            + LOCAL_HEADER_SIZE as u64
+            + u64::from(le16(&header, 26).unwrap_or(0))
+            + u64::from(le16(&header, 28).unwrap_or(0));
+        let data = self.data(data_start, compressed)?;
         match method {
             0 if uncompressed != data.len() as u64 => Err(self.corrupt("zip entry size mismatch")),
-            0 => Ok(Cow::Borrowed(data)),
+            0 => Ok(data),
             8 => {
                 if uncompressed > MAX_ENTRY_SIZE {
                     return Err(self.corrupt(format!("bad uncompressed size: {uncompressed}")));
                 }
                 let mut out =
                     Vec::with_capacity((uncompressed as usize).min(data.len().saturating_mul(4)));
-                flate2::read::DeflateDecoder::new(data)
+                flate2::read::DeflateDecoder::new(&data[..])
                     .take(uncompressed + 1)
                     .read_to_end(&mut out)
                     .map_err(|e| self.corrupt(format!("zip inflate failed: {e}")))?;
@@ -232,16 +348,50 @@ mod tests {
         out
     }
 
-    fn read(bytes: &[u8]) -> crate::error::Result<Vec<u8>> {
+    fn read_with(bytes: &[u8], mapped: bool) -> crate::error::Result<Vec<u8>> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ct.sym");
         std::fs::write(&path, bytes).unwrap();
-        let zip = Zip::open(&path)?;
+        let zip = if mapped {
+            Zip::open(&path)?
+        } else {
+            Zip::open_file(&path)?
+        };
         let mut entries = Vec::new();
         zip.scan_names(|central, name| entries.push((central, name.to_vec())))?;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].1, b"A/x.sig");
         zip.read(entries[0].0).map(|bytes| bytes.into_owned())
+    }
+
+    fn read(bytes: &[u8]) -> crate::error::Result<Vec<u8>> {
+        let mapped = read_with(bytes, true);
+        let positioned = read_with(bytes, false);
+        assert_eq!(mapped.is_ok(), positioned.is_ok());
+        if let (Ok(a), Ok(b)) = (&mapped, &positioned) {
+            assert_eq!(a, b);
+        }
+        mapped
+    }
+
+    #[test]
+    fn data_prepended_to_the_archive_is_skipped() {
+        let mut bytes = b"#!/bin/sh\nexec java -jar \"$0\" \"$@\"\n".to_vec();
+        bytes.extend_from_slice(&archive(0, b"abc", 3, 0));
+        assert_eq!(read(&bytes).unwrap(), b"abc");
+        let deflated = [0x4B, 0x4C, 0x4A, 0x06, 0x00];
+        let mut bytes = vec![0x7F; 4096];
+        bytes.extend_from_slice(&archive(8, &deflated, 3, 0));
+        assert_eq!(read(&bytes).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn central_directory_before_its_recorded_offset_is_rejected() {
+        let mut bytes = archive(0, b"abc", 3, 0);
+        let end = bytes.len() - 22;
+        let offset = u32::from_le_bytes(bytes[end + 16..end + 20].try_into().unwrap());
+        bytes[end + 16..end + 20].copy_from_slice(&(offset + 100).to_le_bytes());
+        assert!(read(&bytes).is_err());
     }
 
     #[test]
