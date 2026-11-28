@@ -181,6 +181,8 @@ pub struct Model {
     unnamed_entries: usize,
     bad_class_path: Vec<(PathBuf, Error)>,
     module_options: ModuleOptions,
+    target: Option<u32>,
+    unnamed_jars: Vec<PathBuf>,
     binary_modules: Vec<BinaryModule>,
     patches: Vec<Patch>,
     modules: OnceLock<ModuleTable>,
@@ -222,10 +224,13 @@ impl Model {
         let unnamed_entries = class_path.len();
         let mut binary_modules = Vec::new();
         let mut patches = Vec::new();
+        let mut unnamed_jars = Vec::new();
         if modular {
-            for found in
-                modules::scan_module_path(&options.modules.module_path, options.multi_release)
-            {
+            for found in modules::scan_module_path(
+                &options.modules.module_path,
+                options.multi_release,
+                &mut unnamed_jars,
+            ) {
                 let (name, info, entry) = match found {
                     Found::Explicit { info, entry } => (info.name, Some(info), entry),
                     Found::Automatic { name, entry } => (Symbol::intern(&name), None, entry),
@@ -260,6 +265,8 @@ impl Model {
             unnamed_entries,
             bad_class_path,
             module_options: options.modules,
+            target: options.multi_release,
+            unnamed_jars,
             binary_modules,
             patches,
             modules: OnceLock::new(),
@@ -337,6 +344,10 @@ impl Model {
         if !requested.iter().any(|(n, p)| *n == name && *p == path) {
             requested.push((name, path));
         }
+    }
+
+    pub fn unnamed_module_jars(&self) -> &[PathBuf] {
+        &self.unnamed_jars
     }
 
     pub fn bad_class_path(&self) -> &[(PathBuf, Error)] {
@@ -660,9 +671,8 @@ impl Model {
         let mut enabled: Vec<ModuleId> = Vec::new();
         if roots.contains(&ModuleId::UNNAMED) {
             let all_api = self
-                .platform
-                .as_ref()
-                .and_then(Platform::release_number)
+                .target
+                .or_else(|| self.platform.as_ref().and_then(Platform::release_number))
                 .is_none_or(|r| r >= 11);
             let java_se = self
                 .module("java.se")
@@ -797,13 +807,15 @@ impl Model {
                 if r.module.as_str() == "java.base" {
                     continue;
                 }
+                let transitive = r.flags.contains(crate::Flags(0x0020));
                 let Some(dep) = self.module(r.module.as_str()) else {
-                    if (is_primary || roots.contains(&current)) && !missing.contains(&r.module) {
+                    if ((transitive && is_primary) || roots.contains(&current))
+                        && !missing.contains(&r.module)
+                    {
                         missing.push(r.module);
                     }
                     continue;
                 };
-                let transitive = r.flags.contains(crate::Flags(0x0020));
                 if (transitive && is_primary) || roots.contains(&current) {
                     primary.push(dep);
                 } else {

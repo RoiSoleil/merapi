@@ -15,80 +15,160 @@ pub struct Setup {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-enum Spec {
-    Pattern { prefix: PathBuf, suffix: PathBuf },
-    Module { name: String, dirs: Vec<PathBuf> },
+fn module_specific(value: &str) -> Option<(&str, &str)> {
+    let (name, paths) = value.split_once('=')?;
+    let valid = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '$' | '_' | '.'));
+    valid.then_some((name, paths))
 }
 
-fn parse_specs(values: &[String]) -> Vec<Spec> {
-    let mut out = Vec::new();
-    for value in values {
-        if let Some((name, paths)) = value.split_once('=')
-            && !name.contains(['/', '\\', '*'])
-        {
-            out.push(Spec::Module {
-                name: name.to_string(),
-                dirs: std::env::split_paths(paths).collect(),
-            });
-            continue;
-        }
-        for path in std::env::split_paths(value) {
-            let text = path.to_string_lossy().into_owned();
-            match text.split_once('*') {
-                Some((before, after)) => out.push(Spec::Pattern {
-                    prefix: PathBuf::from(before.trim_end_matches(['/', '\\'])),
-                    suffix: PathBuf::from(after.trim_start_matches(['/', '\\'])),
-                }),
-                None => out.push(Spec::Pattern {
-                    prefix: path,
-                    suffix: PathBuf::new(),
-                }),
+fn matching_brace(value: &[char], offset: usize) -> Result<usize, String> {
+    let mut depth = 1;
+    for (i, &c) in value.iter().enumerate().skip(offset + 1) {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(i);
+                }
             }
+            _ => {}
         }
     }
-    out
+    Err("mismatched braces".to_string())
+}
+
+fn expand_braces(value: &str, results: &mut Vec<String>) -> Result<(), String> {
+    let chars: Vec<char> = value.chars().collect();
+    let text = |from: usize, to: usize| chars[from..to].iter().collect::<String>();
+    let mut depth = 0;
+    let mut start = 0;
+    let mut prefix = String::new();
+    let mut suffix = String::new();
+    for i in 0..chars.len() {
+        match chars[i] {
+            '{' => {
+                depth += 1;
+                if depth == 1 {
+                    prefix = text(0, i);
+                    suffix = text(matching_brace(&chars, i)? + 1, chars.len());
+                    start = i + 1;
+                }
+            }
+            ',' if depth == 1 => {
+                expand_braces(&format!("{prefix}{}{suffix}", text(start, i)), results)?;
+                start = i + 1;
+            }
+            '}' => match depth {
+                0 => return Err("mismatched braces".to_string()),
+                1 => {
+                    return expand_braces(&format!("{prefix}{}{suffix}", text(start, i)), results);
+                }
+                _ => depth -= 1,
+            },
+            _ => {}
+        }
+    }
+    if depth > 0 {
+        return Err("mismatched braces".to_string());
+    }
+    results.push(value.to_string());
+    Ok(())
+}
+
+fn is_separator(c: char) -> bool {
+    c == '/' || c == std::path::MAIN_SEPARATOR
+}
+
+fn add_pattern(map: &mut Vec<(String, Vec<PathBuf>)>, prefix: &Path, suffix: Option<&Path>) {
+    let Ok(entries) = std::fs::read_dir(prefix) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    children.sort();
+    for entry in children {
+        let path = match suffix {
+            Some(s) => entry.join(s),
+            None => entry.clone(),
+        };
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        match map.iter_mut().find(|(n, _)| n == name) {
+            Some((_, paths)) => paths.push(path),
+            None => map.push((name.to_string(), vec![path])),
+        }
+    }
+}
+
+fn from_pattern(value: &str) -> Result<Vec<(String, Vec<PathBuf>)>, String> {
+    let mut segments = Vec::new();
+    for s in std::env::split_paths(value) {
+        expand_braces(&s.to_string_lossy(), &mut segments)?;
+    }
+    let mut map: Vec<(String, Vec<PathBuf>)> = Vec::new();
+    for seg in segments {
+        let chars: Vec<char> = seg.chars().collect();
+        let Some(mark) = chars.iter().position(|&c| c == '*') else {
+            add_pattern(&mut map, Path::new(&seg), None);
+            continue;
+        };
+        let illegal = || format!("illegal use of * in {seg}");
+        if mark == 0 || !is_separator(chars[mark - 1]) {
+            return Err(illegal());
+        }
+        let prefix: String = chars[..mark - 1].iter().collect();
+        let end = mark + 1;
+        let suffix = if end == chars.len() {
+            None
+        } else if !is_separator(chars[end]) || chars[end..].contains(&'*') {
+            return Err(illegal());
+        } else {
+            Some(PathBuf::from(chars[end + 1..].iter().collect::<String>()))
+        };
+        add_pattern(&mut map, Path::new(&prefix), suffix.as_deref());
+    }
+    map.retain(|(_, paths)| paths.iter().any(|p| p.join("module-info.java").is_file()));
+    Ok(map)
+}
+
+pub fn module_source_path(values: &[String]) -> Result<Vec<(String, Vec<PathBuf>)>, String> {
+    let mut map = match values.iter().rfind(|v| module_specific(v).is_none()) {
+        Some(pattern) => from_pattern(pattern)?,
+        None => Vec::new(),
+    };
+    for (name, paths) in values.iter().filter_map(|v| module_specific(v)) {
+        let paths: Vec<PathBuf> = std::env::split_paths(paths).collect();
+        match map.iter_mut().find(|(n, _)| n == name) {
+            Some((_, existing)) => *existing = paths,
+            None => map.push((name.to_string(), paths)),
+        }
+    }
+    Ok(map)
+}
+
+fn module_dirs(values: &[String]) -> Vec<(String, PathBuf)> {
+    module_source_path(values)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|(name, paths)| paths.into_iter().map(move |p| (name.clone(), p)))
+        .collect()
 }
 
 fn absolute(path: &Path) -> PathBuf {
     std::fs::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
         .unwrap_or_else(|_| path.to_path_buf())
-}
-
-fn module_dirs(specs: &[Spec]) -> Vec<(String, PathBuf)> {
-    let mut out: Vec<(String, PathBuf)> = Vec::new();
-    for spec in specs {
-        match spec {
-            Spec::Module { name, dirs } => {
-                for d in dirs {
-                    out.push((name.clone(), d.clone()));
-                }
-            }
-            Spec::Pattern { prefix, suffix } => {
-                let base = if prefix.as_os_str().is_empty() {
-                    PathBuf::from(".")
-                } else {
-                    prefix.clone()
-                };
-                let Ok(entries) = std::fs::read_dir(&base) else {
-                    continue;
-                };
-                let mut names: Vec<String> = entries
-                    .flatten()
-                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .collect();
-                names.sort();
-                for name in names {
-                    let dir = base.join(&name).join(suffix);
-                    if dir.is_dir() && !out.iter().any(|(n, _)| *n == name) {
-                        out.push((name, dir));
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 fn parse_module_info(path: &Path) -> Option<ModuleInfo> {
@@ -168,7 +248,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
         .collect();
     let multi = !m.module_source_path.is_empty();
     if multi {
-        let dirs = module_dirs(&parse_specs(&m.module_source_path));
+        let dirs = module_dirs(&m.module_source_path);
         let absolute_dirs: Vec<(String, PathBuf)> =
             dirs.iter().map(|(n, d)| (n.clone(), absolute(d))).collect();
         let mut roots: Vec<String> = Vec::new();
@@ -192,7 +272,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
             }
         }
         let mut seen: Vec<String> = Vec::new();
-        for (name, dir) in &dirs {
+        for (name, _) in &dirs {
             if seen.contains(name) {
                 continue;
             }
@@ -201,7 +281,11 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
                 .enumerate()
                 .find(|(i, u)| file_modules[*i].as_deref() == Some(name) && is_module_info(u))
                 .and_then(|(_, u)| merapi_check::modules::module_info_from_syntax(&root(u)))
-                .or_else(|| parse_module_info(&dir.join("module-info.java")));
+                .or_else(|| {
+                    dirs.iter()
+                        .filter(|(n, _)| n == name)
+                        .find_map(|(_, d)| parse_module_info(&d.join("module-info.java")))
+                });
             let Some(mut info) = info else {
                 continue;
             };
@@ -294,6 +378,12 @@ pub fn graph_diagnostics(
     if !model.is_modular() {
         return out;
     }
+    for jar in model.unnamed_module_jars() {
+        out.push(
+            Diagnostic::error(messages::CANT_GET_MODULE_NAME_FOR_JAR)
+                .arg(jar.display().to_string()),
+        );
+    }
     let graph = model.graph();
     let mut incubating: Vec<String> = graph
         .modules
@@ -339,6 +429,24 @@ pub fn graph_diagnostics(
             .is_some_and(|m| model.module_kind(m) == merapi_model::ModuleKind::Platform)
     };
     let release = options.release.is_some();
+    for value in &options.modules.add_reads {
+        let Some(r) = merapi_model::parse_add_reads(value) else {
+            continue;
+        };
+        if !known(&r.module) {
+            out.push(not_found("--add-reads", &r.module));
+            continue;
+        }
+        if release && system(&r.module) {
+            out.push(Diagnostic::error(messages::ADD_READS_WITH_RELEASE).arg(r.module.clone()));
+            continue;
+        }
+        for t in &r.targets {
+            if t != merapi_model::ALL_UNNAMED && !known(t) {
+                out.push(not_found("--add-reads", t));
+            }
+        }
+    }
     let mut unknown: Vec<String> = Vec::new();
     for value in &options.modules.add_exports {
         let Some(e) = merapi_model::parse_add_exports(value) else {
@@ -359,24 +467,6 @@ pub fn graph_diagnostics(
             if t != merapi_model::ALL_UNNAMED && !known(t) && !unknown.contains(t) {
                 out.push(not_found("--add-exports", t));
                 unknown.push(t.clone());
-            }
-        }
-    }
-    for value in &options.modules.add_reads {
-        let Some(r) = merapi_model::parse_add_reads(value) else {
-            continue;
-        };
-        if !known(&r.module) {
-            out.push(not_found("--add-reads", &r.module));
-            continue;
-        }
-        if release && system(&r.module) {
-            out.push(Diagnostic::error(messages::ADD_READS_WITH_RELEASE).arg(r.module.clone()));
-            continue;
-        }
-        for t in &r.targets {
-            if t != merapi_model::ALL_UNNAMED && !known(t) {
-                out.push(not_found("--add-reads", t));
             }
         }
     }
@@ -425,7 +515,7 @@ pub fn module_sources(options: &Options, modules: &str) -> Result<Vec<PathBuf>, 
             messages::MODULE_SOURCE_PATH_REQUIRED_WITH_MODULE,
         )));
     }
-    let dirs = module_dirs(&parse_specs(&options.modules.module_source_path));
+    let dirs = module_dirs(&options.modules.module_source_path);
     let mut out = Vec::new();
     for name in modules.split(',').filter(|m| !m.is_empty()) {
         let found: Vec<&PathBuf> = dirs
@@ -443,4 +533,18 @@ pub fn module_sources(options: &Options, modules: &str) -> Result<Vec<PathBuf>, 
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_braces;
+
+    #[test]
+    fn braces() {
+        let mut out = Vec::new();
+        expand_braces("a/{b,c/{d,e}}/f", &mut out).unwrap();
+        assert_eq!(out, ["a/b/f", "a/c/d/f", "a/c/e/f"]);
+        assert!(expand_braces("a/{b", &mut Vec::new()).is_err());
+        assert!(expand_braces("a/b}", &mut Vec::new()).is_err());
+    }
 }

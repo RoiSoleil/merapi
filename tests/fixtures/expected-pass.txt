@@ -234,11 +234,15 @@ modules/add-exports-release
 modules/add-modules-missing
 modules/add-reads
 modules/add-reads-missing
+modules/bad-option-value
 modules/directive-errors
 modules/limit-modules
+modules/msp-illegal
 modules/multi
+modules/multi-braces
 modules/multi-errors
 modules/patch-module
 modules/single
 modules/structure-errors
+modules/too-many-modules
 modules/unnamed-not-visible

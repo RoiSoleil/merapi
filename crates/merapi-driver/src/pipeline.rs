@@ -507,8 +507,8 @@ pub fn compile(
                 }
             }
         }
-        reporter.emit(&setup.diagnostics);
-        let mut structure = crate::modules::graph_diagnostics(options, &model, &units);
+        let mut structure = setup.diagnostics.clone();
+        structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
         structure.extend(crate::modules::structure_diagnostics(&model, &units));
         reporter.emit(&structure);
         if structure

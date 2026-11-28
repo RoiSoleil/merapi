@@ -325,6 +325,85 @@ fn valid_module_version(v: &str) -> bool {
     true
 }
 
+fn module_list(value: &str) -> bool {
+    !value.trim_start_matches(',').is_empty()
+}
+
+fn add_reads_form(value: &str) -> bool {
+    value
+        .split_once('=')
+        .is_some_and(|(module, targets)| !module.is_empty() && module_list(targets))
+}
+
+fn add_exports_form(value: &str) -> bool {
+    value.split_once('/').is_some_and(|(module, rest)| {
+        !module.is_empty()
+            && rest
+                .split_once('=')
+                .is_some_and(|(package, targets)| !package.is_empty() && module_list(targets))
+    })
+}
+
+fn patch_form(value: &str) -> bool {
+    value.split_once('=').is_some_and(|(module, paths)| {
+        !module.is_empty() && !module.contains('/') && module_list(paths)
+    })
+}
+
+fn check_value(option: &str, value: &str, ok: bool) -> Result<(), Box<Diagnostic>> {
+    if value.is_empty() {
+        return Err(invalid(messages::NO_VALUE_FOR_OPTION, option));
+    }
+    if !ok {
+        return Err(Box::new(
+            Diagnostic::error(messages::BAD_VALUE_FOR_OPTION)
+                .arg(option)
+                .arg(value),
+        ));
+    }
+    Ok(())
+}
+
+fn specific_module(value: &str) -> Option<&str> {
+    let (name, _) = value.split_once('=')?;
+    (!name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '$' | '_' | '.')))
+    .then_some(name)
+}
+
+fn check_module_source_path(
+    option: &str,
+    value: &str,
+    previous: &[String],
+) -> Result<(), Box<Diagnostic>> {
+    if value.is_empty() {
+        return Err(invalid(messages::NO_VALUE_FOR_OPTION, option));
+    }
+    if previous.is_empty() {
+        return Ok(());
+    }
+    match specific_module(value) {
+        Some(module) => {
+            if previous.iter().any(|p| specific_module(p) == Some(module)) {
+                return Err(invalid(
+                    messages::REPEATED_VALUE_FOR_MODULE_SOURCE_PATH,
+                    module,
+                ));
+            }
+        }
+        None => {
+            if previous.iter().any(|p| specific_module(p).is_none()) {
+                return Err(Box::new(Diagnostic::error(
+                    messages::MULTIPLE_VALUES_FOR_MODULE_SOURCE_PATH,
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct StopPolicy {
     at: Option<CompileState>,
@@ -465,14 +544,41 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                     options.modules.upgrade_module_path =
                         Some(std::env::split_paths(&value).collect());
                 }
-                "--module-source-path" => options.modules.module_source_path.push(value),
+                "--module-source-path" => {
+                    check_module_source_path(&arg, &value, &options.modules.module_source_path)?;
+                    options.modules.module_source_path.push(value);
+                }
                 "--system" => options.modules.system = Some(value),
-                "--add-modules" => options.modules.add_modules.push(value),
-                "--limit-modules" => options.modules.limit_modules.push(value),
-                "--add-exports" => options.modules.add_exports.push(value),
+                "--add-modules" => {
+                    check_value(&arg, &value, module_list(&value))?;
+                    options.modules.add_modules.push(value);
+                }
+                "--limit-modules" => {
+                    check_value(&arg, &value, module_list(&value))?;
+                    options.modules.limit_modules = vec![value];
+                }
+                "--add-exports" => {
+                    check_value(&arg, &value, add_exports_form(&value))?;
+                    options.modules.add_exports.push(value);
+                }
                 "--add-opens" => options.modules.add_opens.push(value),
-                "--add-reads" => options.modules.add_reads.push(value),
-                "--patch-module" => options.modules.patch_module.push(value),
+                "--add-reads" => {
+                    check_value(&arg, &value, add_reads_form(&value))?;
+                    options.modules.add_reads.push(value);
+                }
+                "--patch-module" => {
+                    check_value(&arg, &value, patch_form(&value))?;
+                    let module = value.split_once('=').map(|(m, _)| m).unwrap_or_default();
+                    if options
+                        .modules
+                        .patch_module
+                        .iter()
+                        .any(|p| p.split_once('=').is_some_and(|(m, _)| m == module))
+                    {
+                        return Err(invalid(messages::REPEATED_VALUE_FOR_PATCH_MODULE, module));
+                    }
+                    options.modules.patch_module.push(value);
+                }
                 "-m" | "--module" => options.modules.module = Some(value),
                 "-bootclasspath" | "--boot-class-path" => {
                     options.modules.boot_class_path.push("--boot-class-path");
@@ -701,6 +807,42 @@ mod tests {
             options.source_path,
             Some(vec![PathBuf::from("a"), PathBuf::from("b")])
         );
+    }
+
+    #[test]
+    fn module_option_values() {
+        for bad in [
+            &["--add-exports", "foo"][..],
+            &["--add-exports", "a/b="],
+            &["--add-reads", "a="],
+            &["--patch-module", "a/b=x"],
+            &["--patch-module", "a=x", "--patch-module", "a=y"],
+            &["--add-modules", ",,"],
+            &[
+                "--module-source-path",
+                "src/*",
+                "--module-source-path",
+                "gen",
+            ],
+            &["--module-source-path", "m=a", "--module-source-path", "m=b"],
+        ] {
+            assert!(parse(Mode::Javac, args(bad)).is_err(), "{bad:?}");
+        }
+        let options = parse(
+            Mode::Javac,
+            args(&[
+                "--limit-modules",
+                "a",
+                "--limit-modules",
+                "b",
+                "--module-source-path",
+                "m=a",
+                "--module-source-path",
+                "src",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(options.modules.limit_modules, args(&["b"]));
     }
 
     #[test]

@@ -1,0 +1,1 @@
+--add-exports java.base/jdk.internal.misc --add-reads x=y

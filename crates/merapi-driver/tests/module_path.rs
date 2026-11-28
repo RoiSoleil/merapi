@@ -84,6 +84,24 @@ fn libraries(jdk: &Jdk, root: &Path) {
         .args(["--release", "11", "-C"])
         .arg(root.join("mr11"))
         .arg("."));
+    let e = write(root, "lib-src/e/module-info.java", "module e { }\n");
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(root.join("indirect/e"))
+        .arg(&e));
+    for (name, text) in [
+        ("d", "module d { requires e; }\n"),
+        ("t", "module t { requires transitive e; }\n"),
+    ] {
+        let source = write(root, &format!("lib-src/{name}/module-info.java"), text);
+        run(Command::new(jdk.javac())
+            .arg("-p")
+            .arg(root.join("indirect"))
+            .arg("-d")
+            .arg(root.join("indirect").join(name))
+            .arg(&source));
+    }
+    std::fs::remove_dir_all(root.join("indirect/e")).unwrap();
 }
 
 fn fixture(root: &Path, name: &str, files: &[(&str, &str)], options: &[&str]) -> Fixture {
@@ -119,6 +137,7 @@ fn module_path_matches_javac() {
         if cfg!(windows) { ";" } else { ":" },
         root.join("lib").display()
     );
+    let indirect = root.join("indirect").display().to_string();
     let mr = root.join("lib-mr/mr.jar").display().to_string();
     let user = "public class U {\n    int f() {\n        return a.api.Api.answer() + foo.Foo.f();\n    }\n    int g() {\n        return a.internal.Secret.value();\n    }\n}\n";
     let mut cases = vec![
@@ -182,6 +201,24 @@ fn module_path_matches_javac() {
                 "module c {\n    requires b;\n    requires a;\n}\n",
             )],
             &["--module-path", &mods],
+        ),
+        fixture(
+            root,
+            "indirect-missing",
+            &[(
+                "src/module-info.java",
+                "module c {\n    requires transitive d;\n}\n",
+            )],
+            &["--module-path", &indirect],
+        ),
+        fixture(
+            root,
+            "indirect-transitive-missing",
+            &[(
+                "src/module-info.java",
+                "module c {\n    requires transitive t;\n}\n",
+            )],
+            &["--module-path", &indirect],
         ),
     ];
     for release in ["8", "11", "17"] {

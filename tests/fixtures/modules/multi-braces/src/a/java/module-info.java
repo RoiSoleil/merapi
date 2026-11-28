@@ -1,0 +1,1 @@
+module a { exports a; }

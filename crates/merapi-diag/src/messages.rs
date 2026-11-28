@@ -307,3 +307,38 @@ pub const TARGET_DEFAULT_SOURCE_CONFLICT_LEGACY: MessageKey = MessageKey {
     javac: "target release {0} conflicts with default source release {1}",
     ecj: "Target level '{0}' is incompatible with source level '{1}'",
 };
+
+pub const REPEATED_VALUE_FOR_PATCH_MODULE: MessageKey = MessageKey {
+    code: "M0127",
+    merapi: "`--patch-module` is given more than once for module `{0}`",
+    javac: "--patch-module specified more than once for module {0}",
+    ecj: "--patch-module specified more than once for module {0}",
+};
+
+pub const REPEATED_VALUE_FOR_MODULE_SOURCE_PATH: MessageKey = MessageKey {
+    code: "M0128",
+    merapi: "`--module-source-path` is given more than once for module `{0}`",
+    javac: "--module-source-path specified more than once for module {0}",
+    ecj: "--module-source-path specified more than once for module {0}",
+};
+
+pub const MULTIPLE_VALUES_FOR_MODULE_SOURCE_PATH: MessageKey = MessageKey {
+    code: "M0129",
+    merapi: "`--module-source-path` is given more than once with a pattern",
+    javac: "--module-source-path specified more than once with a pattern argument",
+    ecj: "--module-source-path specified more than once with a pattern argument",
+};
+
+pub const ILLEGAL_ARGUMENT_FOR_OPTION: MessageKey = MessageKey {
+    code: "M0130",
+    merapi: "illegal argument for `{0}`: {1}",
+    javac: "illegal argument for {0}: {1}",
+    ecj: "illegal argument for {0}: {1}",
+};
+
+pub const CANT_GET_MODULE_NAME_FOR_JAR: MessageKey = MessageKey {
+    code: "M0131",
+    merapi: "cannot determine the module name of `{0}`",
+    javac: "cannot determine module name for {0}",
+    ecj: "cannot determine module name for {0}",
+};

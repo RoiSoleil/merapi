@@ -61,12 +61,15 @@ fn required_target(source: u32) -> u32 {
 }
 
 fn release_supported(release: u32, jdk: u32, home: Option<&Path>) -> bool {
-    release == jdk
-        || home.is_some_and(|home| {
-            Platform::supported_releases(home)
-                .map(|r| r.contains(&release))
-                .unwrap_or(false)
-        })
+    match home {
+        None => (MIN_LEVEL..=jdk).contains(&release),
+        Some(home) => {
+            release == jdk
+                || Platform::supported_releases(home)
+                    .map(|r| r.contains(&release))
+                    .unwrap_or(false)
+        }
+    }
 }
 
 fn canonical_release(value: &str) -> Option<u32> {
@@ -399,6 +402,7 @@ mod tests {
         );
         assert_eq!(outcome, Outcome::Usage);
         assert_eq!(run(&["--release", "7"]).1, Outcome::Usage);
+        assert!(matches!(run(&["--release", "17"]).1, Outcome::Ok(_)));
         assert_eq!(
             run(&["--release", "27"]).1,
             Outcome::Ok(Levels {

@@ -280,6 +280,13 @@ fn compile(
     emitter: &mut Emitter,
     out: &mut Output<'_>,
 ) -> ExitCode {
+    if let Err(reason) = modules::module_source_path(&options.modules.module_source_path) {
+        let diagnostic = Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)
+            .arg("--module-source-path")
+            .arg(reason);
+        let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
+        return ExitCode::CommandLine;
+    }
     let mut module_sources = Vec::new();
     if let Some(list) = &options.modules.module {
         match modules::module_sources(options, list) {
@@ -296,6 +303,9 @@ fn compile(
         .cloned()
         .chain(module_sources)
         .collect();
+    if paths.is_empty() && options.modules.module.is_some() {
+        return ExitCode::Ok;
+    }
     if paths.is_empty() {
         let diagnostic = Diagnostic::error(messages::NO_SOURCE_FILES);
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));

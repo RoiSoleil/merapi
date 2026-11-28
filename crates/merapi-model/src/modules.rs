@@ -60,23 +60,101 @@ fn module_info_of(entry: &Entry) -> Option<ModuleInfo> {
     crate::reader::read_module_info(&bytes).ok()
 }
 
-fn open_module(path: &Path, release: Option<u32>) -> Option<Found> {
+const KEYWORDS: &[&str] = &[
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "try",
+    "void",
+    "volatile",
+    "while",
+    "true",
+    "false",
+    "null",
+    "_",
+];
+
+pub fn is_module_name(name: &str) -> bool {
+    name.split('.').all(|id| {
+        let mut chars = id.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
+            && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+            && !KEYWORDS.contains(&id)
+    })
+}
+
+fn open_module(path: &Path, release: Option<u32>, errors: &mut Vec<PathBuf>) -> Option<Found> {
     let entry = Entry::open(path, release).ok()??;
     if let Some(info) = module_info_of(&entry) {
         return Some(Found::Explicit { info, entry });
     }
     match &entry {
         Entry::Jar(jar) => {
-            let name = jar
-                .automatic_module_name()
-                .or_else(|| automatic_name(path))?;
+            let name = match jar.automatic_module_name() {
+                Some(name) if is_module_name(&name) => Some(name),
+                Some(_) => None,
+                None => automatic_name(path),
+            };
+            let Some(name) = name else {
+                errors.push(path.to_path_buf());
+                return None;
+            };
             Some(Found::Automatic { name, entry })
         }
         Entry::Directory(_) => None,
     }
 }
 
-pub(crate) fn scan_module_path(paths: &[PathBuf], release: Option<u32>) -> Vec<Found> {
+pub(crate) fn scan_module_path(
+    paths: &[PathBuf],
+    release: Option<u32>,
+    errors: &mut Vec<PathBuf>,
+) -> Vec<Found> {
     let mut out: Vec<Found> = Vec::new();
     let push = |found: Found, out: &mut Vec<Found>| {
         if !out.iter().any(|f| f.name() == found.name()) {
@@ -92,15 +170,15 @@ pub(crate) fn scan_module_path(paths: &[PathBuf], release: Option<u32>) -> Vec<F
             children.sort();
             for child in children {
                 let is_jar = child.extension().is_some_and(|e| e == "jar");
-                if (is_jar && child.is_file()) || child.join("module-info.class").is_file() {
-                    if let Some(found) = open_module(&child, release) {
-                        push(found, &mut out);
-                    }
+                if ((is_jar && child.is_file()) || child.join("module-info.class").is_file())
+                    && let Some(found) = open_module(&child, release, errors)
+                {
+                    push(found, &mut out);
                 }
             }
             continue;
         }
-        if let Some(found) = open_module(path, release) {
+        if let Some(found) = open_module(path, release, errors) {
             push(found, &mut out);
         }
     }

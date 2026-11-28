@@ -31,11 +31,7 @@ fn multi_release(archive: &mut ZipArchive<File>) -> bool {
     if file.read_to_string(&mut text).is_err() {
         return false;
     }
-    text.lines().any(|line| {
-        line.split_once(':').is_some_and(|(key, value)| {
-            key.trim() == "Multi-Release" && value.trim().eq_ignore_ascii_case("true")
-        })
-    })
+    main_attribute(&text, "Multi-Release").is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
 const MAX_PREALLOCATION: u64 = 1 << 20;
@@ -57,11 +53,39 @@ impl Jar {
         let mut file = archive.by_name("META-INF/MANIFEST.MF").ok()?;
         let mut text = String::new();
         file.read_to_string(&mut text).ok()?;
-        text.lines().find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            (key.trim() == "Automatic-Module-Name").then(|| value.trim().to_string())
-        })
+        main_attribute(&text, "Automatic-Module-Name")
     }
+}
+
+pub(crate) fn main_attribute(manifest: &str, name: &str) -> Option<String> {
+    let mut current: Option<(String, String)> = None;
+    let mut found = None;
+    let mut finish = |entry: Option<(String, String)>| {
+        if let Some((key, value)) = entry
+            && found.is_none()
+            && key.eq_ignore_ascii_case(name)
+        {
+            found = Some(value);
+        }
+    };
+    for line in manifest.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix(' ') {
+            if let Some((_, value)) = current.as_mut() {
+                value.push_str(rest);
+            }
+            continue;
+        }
+        finish(current.take());
+        current = line
+            .split_once(": ")
+            .map(|(k, v)| (k.to_string(), v.to_string()));
+    }
+    finish(current);
+    found
 }
 
 impl Entry {
@@ -346,6 +370,19 @@ mod tests {
             .unwrap()
             .read(name)
             .unwrap()
+    }
+
+    #[test]
+    fn manifest_main_attributes() {
+        let text = "Manifest-Version: 1.0\r\nAutomatic-Module-Name: foo.li\r\n b.x\r\n\r\nName: p/\r\nMulti-Release: true\r\n";
+        assert_eq!(
+            super::main_attribute(text, "Automatic-Module-Name").as_deref(),
+            Some("foo.lib.x")
+        );
+        assert_eq!(super::main_attribute(text, "Multi-Release"), None);
+        assert!(crate::modules::is_module_name("foo.lib.x"));
+        assert!(!crate::modules::is_module_name("1bad"));
+        assert!(!crate::modules::is_module_name("a.class"));
     }
 
     #[test]
