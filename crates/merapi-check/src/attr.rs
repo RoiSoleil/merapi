@@ -1,5 +1,7 @@
 use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, ClassInfo, Flags, Model, PrimitiveType, Type};
+
+use crate::generics::TypeOps;
 use merapi_span::{FileId, Span, Symbol, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::ast::{self, AstNode};
@@ -25,6 +27,8 @@ pub struct ClassCx<'a> {
     pub scope: TypeScope<'a>,
     pub ids: std::cell::Cell<u32>,
     pub uses_assert: std::cell::Cell<bool>,
+    pub this_type: Type,
+    pub class_suppress: u8,
 }
 
 impl ClassCx<'_> {
@@ -84,6 +88,8 @@ pub struct Attr<'a, 'c> {
     pub select_super: bool,
     pub in_prologue: bool,
     labeled_loop: bool,
+    pub suppress: u8,
+    pub scope: TypeScope<'a>,
 }
 
 fn labels_loop(l: &ast::LabeledStmt) -> bool {
@@ -159,6 +165,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             select_super: false,
             in_prologue: false,
             labeled_loop: false,
+            suppress: cx.class_suppress,
+            scope: {
+                let mut s = cx.scope.clone();
+                s.static_ctx = is_static;
+                s
+            },
         }
     }
 
@@ -272,7 +284,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn resolve_type_node(&mut self, ty: &ast::Type) -> Type {
         let mut diags = Vec::new();
-        let t = self.cx.scope.resolve_type(ty, &mut diags);
+        let t = self.scope.resolve_type(ty, &mut diags);
         if !self.constant_only {
             self.diags.extend(diags);
         }
@@ -609,10 +621,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
                 StmtKind::Return(None)
             }
-            (Some(e), Some(ty)) => {
-                let v = self.expr(&e);
-                StmtKind::Return(Some(self.assign_convert(v, &ty, e.syntax())))
-            }
+            (Some(e), Some(ty)) => StmtKind::Return(Some(self.expr_to(&e, &ty))),
             (None, Some(Type::Void)) | (None, Some(Type::Error)) => StmtKind::Return(None),
             (None, Some(ty)) => {
                 self.error(messages::MISSING_RETURN_VALUE, at, &[self.display(&ty)]);
@@ -636,12 +645,30 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => Expr::error(start(node)),
         };
         let pos = start(node);
+        let mut iterable_mode = false;
         let component = match &iterable.ty {
             Type::Array(c) => Some((**c).clone()),
             Type::Error => None,
-            _ => {
-                self.unsupported(node, "for-each over Iterable");
-                None
+            other => {
+                let types = self.types();
+                let iterable_class = self.model().find("java/lang/Iterable");
+                match iterable_class.and_then(|c| types.as_super(&types.upper_bound(other), c)) {
+                    Some(it) => {
+                        iterable_mode = true;
+                        Some(match it.as_class().and_then(|c| c.args.first()) {
+                            Some(a) => types.upper_bound(a),
+                            None => self.syms().object_type(),
+                        })
+                    }
+                    None => {
+                        if let Some(e) = f.iterable() {
+                            let at = self.span_of(e.syntax());
+                            let shown = self.display(other);
+                            self.error(messages::FOREACH_NOT_APPLICABLE, at, &[shown]);
+                        }
+                        None
+                    }
+                }
             }
         };
         let decl = f.variable();
@@ -663,15 +690,29 @@ impl<'a, 'c> Attr<'a, 'c> {
             .and_then(|d| d.modifiers())
             .is_some_and(|m| m.has(FINAL_KW));
         let array_ty = iterable.ty.clone();
-        let temps = [
-            self.synthetic_local("arr$", array_ty, pos),
-            self.synthetic_local("len$", Type::Primitive(PrimitiveType::Int), pos),
-            self.synthetic_local("i$", Type::Primitive(PrimitiveType::Int), pos),
-        ];
+        let iter_pos = f.iterable().map(|e| start(e.syntax())).unwrap_or(pos);
+        let iterator_class = self.model().find("java/util/Iterator");
+        let iter_temp = match (iterable_mode, iterator_class) {
+            (true, Some(c)) => Some(self.synthetic_local("i$", Type::class(c), iter_pos)),
+            _ => None,
+        };
+        let temps = if iterable_mode {
+            [LocalId(0); 3]
+        } else {
+            [
+                self.synthetic_local("arr$", array_ty, pos),
+                self.synthetic_local("len$", Type::Primitive(PrimitiveType::Int), pos),
+                self.synthetic_local("i$", Type::Primitive(PrimitiveType::Int), pos),
+            ]
+        };
         if let (Some(component), Some(tok)) = (&component, &name_tok) {
             let probe = Expr::new(ExprKind::Error, component.clone(), pos);
             if !matches!(declared, Type::Error) && !self.assignable(&probe, &declared) {
-                let at = node_span(self.cx.file, tok.text_range().start(), node);
+                let _ = tok;
+                let at = match f.iterable() {
+                    Some(e) => self.span_of(e.syntax()),
+                    None => node_span(self.cx.file, tok.text_range().start(), node),
+                };
                 self.error(
                     messages::INCOMPATIBLE_TYPES,
                     at,
@@ -702,6 +743,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         let body = Box::new(self.sub_stmt(f.body(), node));
         self.targets.pop();
         self.scopes.pop();
+        if let (Some(temp), Some(iter_class), Some(elem)) = (iter_temp, iterator_class, component) {
+            return self.lower_iterable_foreach(
+                target, var, iterable, temp, iter_class, elem, body, iter_pos,
+            );
+        }
         StmtKind::ForEachArray {
             target,
             var,
@@ -711,13 +757,106 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn lower_iterable_foreach(
+        &mut self,
+        target: TargetId,
+        var: LocalId,
+        iterable: Expr,
+        temp: LocalId,
+        iter_class: ClassId,
+        elem: Type,
+        body: Box<Stmt>,
+        pos: TextSize,
+    ) -> StmtKind {
+        let erased = self.types().erasure(&iterable.ty);
+        let Some(site) = erased.class_id() else {
+            return StmtKind::Empty;
+        };
+        let call = |this: &mut Self, recv: Expr, site: ClassId, name: &str, ret: Type| -> Expr {
+            let (cands, _) = this.method_candidates(&Type::class(site), site, name, None);
+            let Some(cand) = cands.into_iter().find(|c| c.params.is_empty()) else {
+                return Expr::error(pos);
+            };
+            let (kind, member) = this.invoke_kind(&cand, site, false);
+            Expr::new(
+                ExprKind::Invoke {
+                    kind,
+                    receiver: Some(Box::new(recv)),
+                    method: member,
+                    args: Vec::new(),
+                    thrown: cand.thrown.clone(),
+                    param_types: Box::new([]),
+                },
+                ret,
+                pos,
+            )
+        };
+        let iter_ty = Type::class(iter_class);
+        let init = call(self, iterable, site, "iterator", iter_ty.clone());
+        let local = |id: LocalId, ty: &Type| Expr::new(ExprKind::Local(id), ty.clone(), pos);
+        let cond = call(
+            self,
+            local(temp, &iter_ty),
+            iter_class,
+            "hasNext",
+            Type::Primitive(PrimitiveType::Boolean),
+        );
+        let next = call(self, local(temp, &iter_ty), iter_class, "next", elem);
+        let var_ty = self.locals[var.index()].ty.clone();
+        let value = if var_ty.is_primitive() || self.assignable(&next, &var_ty) {
+            self.coerce(next, &var_ty)
+        } else {
+            Expr::new(ExprKind::CheckCast(Box::new(next)), var_ty, pos)
+        };
+        let end = match &body.kind {
+            StmtKind::Block(b) => b.end,
+            _ => body.pos,
+        };
+        StmtKind::For {
+            target,
+            init: vec![Stmt {
+                kind: StmtKind::Local {
+                    local: temp,
+                    init: Some(init),
+                },
+                pos,
+            }],
+            cond: Some(cond),
+            update: Vec::new(),
+            body: Box::new(Stmt {
+                kind: StmtKind::Block(Block {
+                    stmts: vec![
+                        Stmt {
+                            kind: StmtKind::Local {
+                                local: var,
+                                init: Some(value),
+                            },
+                            pos,
+                        },
+                        *body,
+                    ],
+                    end,
+                }),
+                pos,
+            }),
+        }
+    }
+
     pub fn local_var_decl(&mut self, decl: &ast::LocalVarDecl, out: &mut Vec<Stmt>) {
         let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
         let ty_node = decl.ty();
         let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if is_var(c));
         let base = match (&ty_node, is_var_decl) {
             (Some(_), true) => None,
-            (Some(t), false) => Some(self.resolve_type_node(t)),
+            (Some(t), false) => {
+                let ty = self.resolve_type_node(t);
+                let saved = self.suppress;
+                self.suppress |= crate::lint::suppressions(decl.modifiers().as_ref());
+                self.validate_type(t, &ty, true);
+                self.suppress = saved;
+                Some(ty)
+            }
             (None, _) => Some(Type::Error),
         };
         for d in decl.declarators() {
@@ -808,8 +947,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let ast::Expr::ArrayInitializer(init) = e {
             return self.array_literal(init, ty);
         }
-        let v = self.expr(e);
-        self.assign_convert(v, ty, e.syntax())
+        self.expr_to(e, ty)
     }
 
     pub fn assignable(&self, e: &Expr, target: &Type) -> bool {
@@ -868,13 +1006,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 Some(messages::INCOMPATIBLE_TYPES)
             }
-            (s, Type::Primitive(b)) => match syms.unboxed(s) {
+            (s, Type::Primitive(b)) => match self.unboxed(s) {
                 Some(a) if prim_widens(a, *b) => None,
                 _ => Some(messages::INCOMPATIBLE_TYPES),
             },
             (Type::Void, _) => Some(messages::INCOMPATIBLE_TYPES),
             (s, t) => {
-                if types.is_subtype(s, t) {
+                if types.is_subtype_unchecked(s, t) != crate::generics::Conversion::No {
                     None
                 } else {
                     Some(messages::INCOMPATIBLE_TYPES)
@@ -883,12 +1021,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub fn is_unchecked_conversion(&self, s: &Type, t: &Type) -> bool {
+        s.is_reference()
+            && t.is_reference()
+            && self.types().is_subtype_unchecked(s, t) == crate::generics::Conversion::Unchecked
+    }
+
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
         if let Some(key) = self.conversion_error(&e, target) {
             let at = self.span_of(node);
             let args = [self.display(&e.ty), self.display(target)];
             self.error(key, at, &args);
             return Expr::new(e.kind, Type::Error, e.pos);
+        }
+        if self.is_unchecked_conversion(&e.ty, target) {
+            let at = self.span_of(node);
+            let args = [self.display(&e.ty), self.display(target)];
+            self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
         }
         self.coerce(e, target)
     }
@@ -919,7 +1068,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 )
             }
             (s, Type::Primitive(b)) => {
-                let (e, from) = match syms.unboxed(s) {
+                let (e, from) = match self.unboxed(s) {
                     Some(p) => (e, p),
                     None => {
                         let boxed = syms.boxed(*b);
@@ -938,7 +1087,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (Type::Null, _) => e,
             (s, t) => {
-                if self.types().is_subtype(s, t) {
+                if self.types().is_subtype_unchecked(s, t) != crate::generics::Conversion::No {
                     e
                 } else {
                     Expr::new(ExprKind::CheckCast(Box::new(e)), t.clone(), pos)
@@ -998,14 +1147,17 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
         info,
         header,
         file: file.file,
-        scope: TypeScope {
-            model,
-            sources,
-            file_index: class.file,
-            class: Some(class.id),
-        },
+        scope: sources.type_scope(model, index),
         ids: std::cell::Cell::new(0),
         uses_assert: std::cell::Cell::new(false),
+        this_type: crate::generics::TypeOps::this_type(&Types::new(model, &sources.syms), class.id),
+        class_suppress: crate::lint::suppressions(
+            sources
+                .decl(index)
+                .as_ref()
+                .and_then(crate::enter::decl_modifiers)
+                .as_ref(),
+        ),
     };
     let mut diagnostics = Vec::new();
     let decl = sources.decl(index)?;
@@ -1031,6 +1183,22 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
         diagnostics.push(d);
     }
     diagnostics.extend(cx.check_implementations());
+    {
+        let mut attr = Attr::new(&cx, false);
+        attr.validate_type_params(sources.decl_type_params(index));
+        let (extends, implements) = match &decl {
+            ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
+            ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
+            _ => (None, None),
+        };
+        for t in extends.iter().flat_map(|e| e.types()) {
+            attr.validate_node(&t, true);
+        }
+        for t in implements.iter().flat_map(|e| e.types()) {
+            attr.validate_node(&t, true);
+        }
+        diagnostics.extend(attr.diags);
+    }
     let mut fields = Vec::new();
     let mut initializers = Vec::new();
     let mut init_order = Vec::new();
@@ -1070,6 +1238,12 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
     for (member_index, member) in members.iter().enumerate() {
         match member {
             ast::Member::FieldDecl(f) => {
+                if let Some(t) = f.ty() {
+                    let mut attr = Attr::new(&cx, false);
+                    attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
+                    attr.validate_node(&t, true);
+                    diagnostics.extend(attr.diags);
+                }
                 for fi in field_of_member(member_index) {
                     let FieldSource { declarator, .. } = header.fields[fi];
                     let finfo = &info.fields[fi];
@@ -1093,6 +1267,7 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
                     {
                         let mut attr = Attr::new(&cx, is_static);
                         attr.in_ctor = true;
+                        attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
                         let value = attr.initializer(&init, &finfo.ty);
                         diagnostics.extend(attr.diags);
                         initializers.push(Initializer::Field {
@@ -1119,6 +1294,9 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
                         ty: finfo.ty.clone(),
                         has_init,
                         pos: field_pos,
+                        signature: finfo
+                            .generic_signature
+                            .then(|| Symbol::intern(&finfo.ty.signature(model))),
                     });
                     emitted_fields[fi] = true;
                 }
@@ -1189,6 +1367,9 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
         source_file: info
             .source_file
             .unwrap_or_else(|| Symbol::intern("Unknown.java")),
+        signature: info
+            .generic_signature
+            .then(|| Symbol::intern(&model.class_signature(info))),
     };
     diagnostics.extend(crate::check::cyclic_constructors(&unit));
     Some(Attributed { unit, diagnostics })

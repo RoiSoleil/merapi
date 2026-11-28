@@ -3,8 +3,9 @@ use std::sync::{Arc, OnceLock};
 
 use merapi_diag::{Diagnostic, messages as diag_messages};
 use merapi_model::{
-    ClassId, ClassInfo, ClassSource, Error, ErrorKind, FieldInfo, Flags, MethodInfo, Model,
-    ModuleId, Nesting, ParameterInfo, PrimitiveType, Result, SourceCompleter, Type,
+    ClassId, ClassInfo, ClassSource, Error, ErrorKind, FieldInfo, Flags, MethodId, MethodInfo,
+    Model, ModuleId, Nesting, ParameterInfo, PrimitiveType, Result, SourceCompleter, Type,
+    TypeContext, TypeVarId, TypeVarInfo, TypeVarOwner, Wildcard,
 };
 use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
@@ -83,6 +84,7 @@ pub struct SourceClass {
     supers: OnceLock<Supers>,
     header: OnceLock<Header>,
     constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
+    class_vars: OnceLock<Vec<(Symbol, TypeVarId)>>,
 }
 
 pub struct Sources {
@@ -410,6 +412,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 supers: OnceLock::new(),
                 header: OnceLock::new(),
                 constants: OnceLock::new(),
+                class_vars: OnceLock::new(),
             });
         }
         files.push(FileData {
@@ -503,6 +506,55 @@ impl Sources {
     pub fn decl(&self, index: usize) -> Option<ast::TypeDecl> {
         let class = &self.classes()[index];
         self.root(class.file).type_decls().nth(class.decl)
+    }
+
+    pub fn decl_type_params(&self, index: usize) -> Option<ast::TypeParameters> {
+        match self.decl(index)? {
+            ast::TypeDecl::ClassDecl(d) => d.type_parameters(),
+            ast::TypeDecl::InterfaceDecl(d) => d.type_parameters(),
+            _ => None,
+        }
+    }
+
+    pub fn class_vars(&self, index: usize) -> &[(Symbol, TypeVarId)] {
+        let class = &self.classes()[index];
+        class.class_vars.get_or_init(|| {
+            let Some(tps) = self.decl_type_params(index) else {
+                return Vec::new();
+            };
+            tps.params()
+                .enumerate()
+                .map(|(i, p)| {
+                    let name = p
+                        .name()
+                        .map(|t| Symbol::intern(&ast::token_name(&t)))
+                        .unwrap_or_else(|| Symbol::intern("?"));
+                    (
+                        name,
+                        TypeVarId {
+                            class: class.id,
+                            index: i as u32,
+                        },
+                    )
+                })
+                .collect()
+        })
+    }
+
+    pub fn type_scope<'a>(&'a self, model: &'a Model, index: usize) -> TypeScope<'a> {
+        let class = &self.classes()[index];
+        TypeScope {
+            model,
+            sources: self,
+            file_index: class.file,
+            class: Some(class.id),
+            vars: self
+                .class_vars(index)
+                .iter()
+                .map(|(n, v)| (*n, *v, true))
+                .collect(),
+            static_ctx: false,
+        }
     }
 
     pub fn body(&self, index: usize) -> Option<ast::ClassBody> {
@@ -704,12 +756,7 @@ impl Sources {
         let class = &self.classes()[index];
         let file = &self.files[class.file];
         let mut diagnostics = Vec::new();
-        let scope = TypeScope {
-            model,
-            sources: self,
-            file_index: class.file,
-            class: Some(class.id),
-        };
+        let scope = self.type_scope(model, index);
         let types = Types::new(model, &self.syms);
         let mut superclass = None;
         let mut interfaces = Vec::new();
@@ -719,17 +766,6 @@ impl Sources {
                 ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
                 _ => (None, None),
             };
-            if let Some(tp) = match &decl {
-                ast::TypeDecl::ClassDecl(d) => d.type_parameters(),
-                ast::TypeDecl::InterfaceDecl(d) => d.type_parameters(),
-                _ => None,
-            } {
-                diagnostics.push(not_implemented(
-                    file.file,
-                    tp.syntax(),
-                    "generic class declarations",
-                ));
-            }
             let check_super = |ty: &Type,
                                node: &SyntaxNode,
                                want_interface: bool,
@@ -856,12 +892,21 @@ impl Sources {
         }
         let mut diagnostics = Vec::new();
         let types = Types::new(model, &self.syms);
-        let scope = TypeScope {
-            model,
-            sources: self,
-            file_index: class.file,
-            class: Some(id),
+        let mut scope = self.type_scope(model, index);
+        let mut type_vars: Vec<TypeVarInfo> = Vec::new();
+        let class_params = match self.decl_type_params(index) {
+            Some(tps) => self.declare_type_params(
+                &mut scope,
+                &tps,
+                TypeVarOwner::Class(id),
+                &mut type_vars,
+                id,
+                false,
+                &mut diagnostics,
+            ),
+            None => Vec::new(),
         };
+        let scope = scope;
         let decl = self.decl(index);
         let mods = decl.as_ref().and_then(decl_modifiers);
         let mut flags = modifier_flags(mods.as_ref());
@@ -877,7 +922,27 @@ impl Sources {
         let mut field_sources = Vec::new();
         let mut methods: Vec<MethodInfo> = Vec::new();
         let mut method_sources = Vec::new();
-        let mut has_ctor = false;
+        let has_ctor = self.body(index).is_some_and(|b| {
+            b.members()
+                .any(|m| matches!(m, ast::Member::ConstructorDecl(c) if c.name().is_some()))
+        });
+        if !has_ctor && !class.is_interface {
+            let access = (class_flags & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0))
+                | class_strict;
+            methods.push(MethodInfo {
+                name: Symbol::intern("<init>"),
+                descriptor: Symbol::intern("()V"),
+                flags: Flags(access),
+                type_params: Box::new([]),
+                params: Box::new([]),
+                ret: Type::Void,
+                throws: Box::new([]),
+                parameters: Box::new([]),
+                generic_signature: false,
+                signature_throws: false,
+            });
+            method_sources.push(MethodSource::DefaultConstructor);
+        }
         if let Some(body) = self.body(index) {
             for (member_index, member) in body.members().enumerate() {
                 match member {
@@ -887,8 +952,10 @@ impl Sources {
                         if class.is_interface {
                             fflags |= Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0;
                         }
+                        let mut fscope = scope.clone();
+                        fscope.static_ctx = fflags & Flags::STATIC.0 != 0;
                         let base = match f.ty() {
-                            Some(t) => scope.resolve_type(&t, &mut diagnostics),
+                            Some(t) => fscope.resolve_type(&t, &mut diagnostics),
                             None => Type::Error,
                         };
                         for (declarator_index, d) in f.declarators().enumerate() {
@@ -923,12 +990,17 @@ impl Sources {
                                 );
                                 continue;
                             }
+                            let lcx = LocalCx {
+                                model,
+                                class: id,
+                                vars: &type_vars,
+                            };
                             fields.push(FieldInfo {
                                 name,
-                                descriptor: Symbol::intern(&ty.descriptor(model)),
+                                descriptor: Symbol::intern(&ty.descriptor(&lcx)),
                                 flags: Flags(fflags),
+                                generic_signature: needs_signature(&ty),
                                 ty,
-                                generic_signature: false,
                                 constant: None,
                             });
                             field_sources.push(FieldSource {
@@ -941,14 +1013,25 @@ impl Sources {
                         let Some(name_tok) = m.name() else {
                             continue;
                         };
-                        if let Some(tp) = m.type_parameters() {
-                            diagnostics.push(not_implemented(
-                                file.file,
-                                tp.syntax(),
-                                "generic method declarations",
-                            ));
-                        }
                         let raw_mflags = modifier_flags(m.modifiers().as_ref());
+                        let mut mscope = scope.clone();
+                        mscope.static_ctx = raw_mflags.contains(Flags::STATIC);
+                        let mtype_params = match m.type_parameters() {
+                            Some(tps) => self.declare_type_params(
+                                &mut mscope,
+                                &tps,
+                                TypeVarOwner::Method(MethodId {
+                                    class: id,
+                                    index: methods.len() as u32,
+                                }),
+                                &mut type_vars,
+                                id,
+                                true,
+                                &mut diagnostics,
+                            ),
+                            None => Vec::new(),
+                        };
+                        let scope = &mscope;
                         diagnostics.extend(strictfp_warning(
                             raw_mflags,
                             token_span(file.file, &name_tok),
@@ -988,21 +1071,31 @@ impl Sources {
                             ret = Type::array(ret);
                         }
                         let (params, parameters, varargs) =
-                            self.parameters(&scope, m.parameters(), &mut diagnostics);
+                            self.parameters(scope, m.parameters(), &mut diagnostics);
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
                         let throws = self.throws(
-                            &scope,
+                            scope,
                             &types,
+                            &LocalCx {
+                                model,
+                                class: id,
+                                vars: &type_vars,
+                            },
                             m.throws_clause(),
                             file.file,
                             &mut diagnostics,
                         );
                         let name = Symbol::intern(&ast::token_name(&name_tok));
+                        let lcx = LocalCx {
+                            model,
+                            class: id,
+                            vars: &type_vars,
+                        };
                         let descriptor =
-                            merapi_model::types::method_descriptor(&params, &ret, model);
-                        if self.duplicate_method(model, &methods, name, &params) {
+                            merapi_model::types::method_descriptor(&params, &ret, &lcx);
+                        if self.duplicate_method(&lcx, &methods, name, &params) {
                             diagnostics.push(
                                 Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
                                     .arg("method")
@@ -1017,17 +1110,22 @@ impl Sources {
                             );
                             continue;
                         }
+                        let signature_throws = throws.iter().any(has_type_var);
+                        let generic_signature = !mtype_params.is_empty()
+                            || signature_throws
+                            || needs_signature(&ret)
+                            || params.iter().any(needs_signature);
                         methods.push(MethodInfo {
                             name,
                             descriptor: Symbol::intern(&descriptor),
                             flags: Flags(mflags),
-                            type_params: Box::new([]),
+                            type_params: mtype_params.into_boxed_slice(),
                             params: params.into_boxed_slice(),
                             ret,
                             throws,
                             parameters: parameters.into_boxed_slice(),
-                            generic_signature: false,
-                            signature_throws: false,
+                            generic_signature,
+                            signature_throws,
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -1040,14 +1138,23 @@ impl Sources {
                         if class.is_interface {
                             continue;
                         }
-                        if let Some(tp) = c.type_parameters() {
-                            diagnostics.push(not_implemented(
-                                file.file,
-                                tp.syntax(),
-                                "generic constructor declarations",
-                            ));
-                        }
-                        has_ctor = true;
+                        let mut cscope = scope.clone();
+                        let ctype_params = match c.type_parameters() {
+                            Some(tps) => self.declare_type_params(
+                                &mut cscope,
+                                &tps,
+                                TypeVarOwner::Method(MethodId {
+                                    class: id,
+                                    index: methods.len() as u32,
+                                }),
+                                &mut type_vars,
+                                id,
+                                true,
+                                &mut diagnostics,
+                            ),
+                            None => Vec::new(),
+                        };
+                        let scope = &cscope;
                         if let Some(d) = check_flags(
                             ModTarget::Ctor,
                             modifier_flags(c.modifiers().as_ref()),
@@ -1059,19 +1166,29 @@ impl Sources {
                             & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
                         mflags |= class_strict;
                         let (params, parameters, varargs) =
-                            self.parameters(&scope, c.parameters(), &mut diagnostics);
+                            self.parameters(scope, c.parameters(), &mut diagnostics);
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
                         let throws = self.throws(
-                            &scope,
+                            scope,
                             &types,
+                            &LocalCx {
+                                model,
+                                class: id,
+                                vars: &type_vars,
+                            },
                             c.throws_clause(),
                             file.file,
                             &mut diagnostics,
                         );
                         let name = Symbol::intern("<init>");
-                        if self.duplicate_method(model, &methods, name, &params) {
+                        let lcx = LocalCx {
+                            model,
+                            class: id,
+                            vars: &type_vars,
+                        };
+                        if self.duplicate_method(&lcx, &methods, name, &params) {
                             diagnostics.push(
                                 Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
                                     .arg("constructor")
@@ -1091,18 +1208,22 @@ impl Sources {
                             continue;
                         }
                         let descriptor =
-                            merapi_model::types::method_descriptor(&params, &Type::Void, model);
+                            merapi_model::types::method_descriptor(&params, &Type::Void, &lcx);
+                        let signature_throws = throws.iter().any(has_type_var);
+                        let generic_signature = !ctype_params.is_empty()
+                            || signature_throws
+                            || params.iter().any(needs_signature);
                         methods.push(MethodInfo {
                             name,
                             descriptor: Symbol::intern(&descriptor),
                             flags: Flags(mflags),
-                            type_params: Box::new([]),
+                            type_params: ctype_params.into_boxed_slice(),
                             params: params.into_boxed_slice(),
                             ret: Type::Void,
                             throws,
                             parameters: parameters.into_boxed_slice(),
-                            generic_signature: false,
-                            signature_throws: false,
+                            generic_signature,
+                            signature_throws,
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -1130,26 +1251,10 @@ impl Sources {
                 }
             }
         }
-        if !has_ctor && !class.is_interface {
-            let access = (class_flags & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0))
-                | class_strict;
-            methods.insert(
-                0,
-                MethodInfo {
-                    name: Symbol::intern("<init>"),
-                    descriptor: Symbol::intern("()V"),
-                    flags: Flags(access),
-                    type_params: Box::new([]),
-                    params: Box::new([]),
-                    ret: Type::Void,
-                    throws: Box::new([]),
-                    parameters: Box::new([]),
-                    generic_signature: false,
-                    signature_throws: false,
-                },
-            );
-            method_sources.insert(0, MethodSource::DefaultConstructor);
-        }
+        self.check_cyclic_type_vars(&mut type_vars, id, &mut diagnostics);
+        let class_generic = !class_params.is_empty()
+            || supers.superclass.as_ref().is_some_and(needs_signature)
+            || supers.interfaces.iter().any(needs_signature);
         let _ = class.header.set(Header {
             methods: method_sources,
             fields: field_sources,
@@ -1166,9 +1271,9 @@ impl Sources {
             nesting: Nesting::TopLevel,
             superclass: supers.superclass.clone(),
             interfaces: supers.interfaces.clone().into_boxed_slice(),
-            type_params: Box::new([]),
-            type_vars: Box::new([]),
-            generic_signature: false,
+            type_params: class_params.into_boxed_slice(),
+            type_vars: type_vars.into_boxed_slice(),
+            generic_signature: class_generic,
             fields: fields.into_boxed_slice(),
             methods: methods.into_boxed_slice(),
             member_classes: Box::new([]),
@@ -1186,7 +1291,7 @@ impl Sources {
 
     fn duplicate_method(
         &self,
-        model: &Model,
+        cx: &dyn TypeContext,
         methods: &[MethodInfo],
         name: Symbol,
         params: &[Type],
@@ -1197,14 +1302,164 @@ impl Sources {
                 && m.params
                     .iter()
                     .zip(params)
-                    .all(|(a, b)| a.erasure(model) == b.erasure(model))
+                    .all(|(a, b)| a.erasure(cx) == b.erasure(cx))
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn declare_type_params(
+        &self,
+        scope: &mut TypeScope<'_>,
+        tps: &ast::TypeParameters,
+        owner: TypeVarOwner,
+        vars: &mut Vec<TypeVarInfo>,
+        class: ClassId,
+        push_names: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Vec<TypeVarId> {
+        let params: Vec<ast::TypeParameter> = tps.params().collect();
+        let start = vars.len();
+        let mut ids = Vec::with_capacity(params.len());
+        for (i, p) in params.iter().enumerate() {
+            let name = p
+                .name()
+                .map(|t| Symbol::intern(&ast::token_name(&t)))
+                .unwrap_or_else(|| Symbol::intern("?"));
+            let id = TypeVarId {
+                class,
+                index: (start + i) as u32,
+            };
+            vars.push(TypeVarInfo {
+                name,
+                owner,
+                class_bound: None,
+                interface_bounds: Box::new([]),
+            });
+            if push_names {
+                scope.vars.push((name, id, false));
+            }
+            ids.push(id);
+        }
+        let file = scope.file_id();
+        for (i, p) in params.iter().enumerate() {
+            let bounds = p.bounds();
+            let mut class_bound = None;
+            let mut interface_bounds = Vec::new();
+            if bounds.is_empty() {
+                class_bound = Some(self.syms.object_type());
+            }
+            for (j, b) in bounds.iter().enumerate() {
+                let ty = scope.resolve_type(b, diagnostics);
+                if matches!(ty, Type::Error) {
+                    if j == 0 {
+                        class_bound = Some(self.syms.object_type());
+                    }
+                    continue;
+                }
+                let at = node_span(file, crate::attr::start(b.syntax()), b.syntax());
+                if j == 0 {
+                    match &ty {
+                        Type::TypeVar(_) => {
+                            if bounds.len() > 1 {
+                                let second = &bounds[1];
+                                diagnostics.push(
+                                    Diagnostic::error(messages::TYPE_VAR_FOLLOWED_BY_BOUNDS).at(
+                                        node_span(
+                                            file,
+                                            crate::attr::start(second.syntax()),
+                                            second.syntax(),
+                                        ),
+                                    ),
+                                );
+                            }
+                            class_bound = Some(ty);
+                        }
+                        Type::Class(c) if self.source_flags(scope.model, c.class).0 => {
+                            interface_bounds.push(ty);
+                        }
+                        _ => class_bound = Some(ty),
+                    }
+                    if matches!(class_bound, Some(Type::TypeVar(_))) {
+                        break;
+                    }
+                    continue;
+                }
+                match &ty {
+                    Type::Class(c) if self.source_flags(scope.model, c.class).0 => {
+                        interface_bounds.push(ty)
+                    }
+                    _ => diagnostics.push(
+                        Diagnostic::error(messages::INTERFACE_EXPECTED)
+                            .arg(Types::new(scope.model, &self.syms).display(&ty))
+                            .arg("")
+                            .at(at),
+                    ),
+                }
+            }
+            let info = &mut vars[start + i];
+            info.class_bound = class_bound;
+            info.interface_bounds = interface_bounds.into_boxed_slice();
+        }
+        ids
+    }
+
+    fn check_cyclic_type_vars(
+        &self,
+        vars: &mut [TypeVarInfo],
+        class: ClassId,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        for i in 0..vars.len() {
+            let mut current = i;
+            let mut steps = 0;
+            let cyclic = loop {
+                match &vars[current].class_bound {
+                    Some(Type::TypeVar(v)) if v.class == class => {
+                        current = v.index as usize;
+                        steps += 1;
+                        if current == i {
+                            break true;
+                        }
+                        if steps > vars.len() {
+                            break false;
+                        }
+                    }
+                    _ => break false,
+                }
+            };
+            if cyclic {
+                let name = vars[i].name;
+                if let Some(at) = self.type_param_span(class, name) {
+                    diagnostics.push(
+                        Diagnostic::error(messages::CYCLIC_INHERITANCE)
+                            .arg(name.as_str())
+                            .at(at),
+                    );
+                }
+                vars[i].class_bound = Some(self.syms.object_type());
+            }
+        }
+    }
+
+    fn type_param_span(&self, class: ClassId, name: Symbol) -> Option<Span> {
+        let index = self.class_index(class)?;
+        let file = self.files[self.classes()[index].file].file;
+        let decl = self.decl(index)?;
+        decl.syntax()
+            .descendants()
+            .filter_map(ast::TypeParameter::cast)
+            .find(|p| {
+                p.name()
+                    .is_some_and(|t| ast::token_name(&t) == name.as_str())
+            })
+            .map(|p| node_span(file, crate::attr::start(p.syntax()), p.syntax()))
     }
 
     fn throws(
         &self,
         scope: &TypeScope<'_>,
         types: &Types<'_>,
+        cx: &dyn TypeContext,
         clause: Option<ast::ThrowsClause>,
         file: FileId,
         diagnostics: &mut Vec<Diagnostic>,
@@ -1219,7 +1474,11 @@ impl Sources {
             if matches!(ty, Type::Error) {
                 continue;
             }
-            if !types.is_subtype(&ty, &throwable) {
+            let erased = match &ty {
+                Type::TypeVar(_) => ty.erasure(cx),
+                _ => ty.clone(),
+            };
+            if !types.is_subtype(&erased, &throwable) {
                 diagnostics.push(
                     Diagnostic::error(messages::INCOMPATIBLE_TYPES)
                         .arg(types.display(&ty))
@@ -1307,11 +1566,60 @@ pub enum TypeOrPackage {
     Missing,
 }
 
+#[derive(Clone)]
 pub struct TypeScope<'a> {
     pub model: &'a Model,
     pub sources: &'a Sources,
     pub file_index: usize,
     pub class: Option<ClassId>,
+    pub vars: Vec<(Symbol, TypeVarId, bool)>,
+    pub static_ctx: bool,
+}
+
+struct LocalCx<'a> {
+    model: &'a Model,
+    class: ClassId,
+    vars: &'a [TypeVarInfo],
+}
+
+impl TypeContext for LocalCx<'_> {
+    fn class_name(&self, class: ClassId) -> Symbol {
+        self.model.class_name(class)
+    }
+
+    fn type_var(&self, var: TypeVarId) -> Option<&TypeVarInfo> {
+        if var.class == self.class {
+            self.vars.get(var.index as usize)
+        } else {
+            self.model.type_var_info(var)
+        }
+    }
+
+    fn object_class(&self) -> ClassId {
+        self.model.object_class()
+    }
+}
+
+pub fn needs_signature(ty: &Type) -> bool {
+    match ty {
+        Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(needs_signature),
+        Type::Array(c) => needs_signature(c),
+        Type::TypeVar(_) | Type::Wildcard(_) => true,
+        _ => false,
+    }
+}
+
+fn has_type_var(ty: &Type) -> bool {
+    match ty {
+        Type::TypeVar(_) => true,
+        Type::Class(c) => c.args.iter().any(has_type_var),
+        Type::Array(c) => has_type_var(c),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Unbounded => false,
+            Wildcard::Extends(b) | Wildcard::Super(b) => has_type_var(b),
+        },
+        _ => false,
+    }
 }
 
 pub enum Lookup {
@@ -1386,19 +1694,168 @@ impl TypeScope<'_> {
                 }
                 None => Type::Error,
             },
-            ast::Type::ClassType(c) => match self.resolve_class_type(c, diagnostics) {
-                Some(id) => Type::class(id),
-                None => Type::Error,
-            },
+            ast::Type::ClassType(c) => self.resolve_generic_class(c, diagnostics).0,
+            ast::Type::WildcardType(w) => self.wildcard(w, diagnostics),
             other => {
                 diagnostics.push(not_implemented(
                     self.file_id(),
                     other.syntax(),
-                    "wildcard, intersection and union types",
+                    "intersection and union types",
                 ));
                 Type::Error
             }
         }
+    }
+
+    pub fn find_type_var(&self, name: &str) -> Option<(TypeVarId, bool)> {
+        self.vars
+            .iter()
+            .rev()
+            .find(|(n, _, _)| n.as_str() == name)
+            .map(|(_, v, c)| (*v, *c))
+    }
+
+    pub fn param_count(&self, class: ClassId) -> usize {
+        match self.sources.class_index(class) {
+            Some(i) => self.sources.class_vars(i).len(),
+            None => self
+                .model
+                .complete(class)
+                .map(|i| i.type_params.len())
+                .unwrap_or(0),
+        }
+    }
+
+    fn wildcard(&self, w: &ast::WildcardType, diagnostics: &mut Vec<Diagnostic>) -> Type {
+        let Some(bound) = w.bound() else {
+            return Type::Wildcard(std::sync::Arc::new(Wildcard::Unbounded));
+        };
+        let ty = self.resolve_type(&bound, diagnostics);
+        if matches!(ty, Type::Error) {
+            return Type::Error;
+        }
+        if !ty.is_reference() {
+            diagnostics.push(self.type_found_req(&ty, "reference", w.syntax()));
+            return Type::Error;
+        }
+        Type::Wildcard(std::sync::Arc::new(match w.bound_kind() {
+            Some(SUPER_KW) => Wildcard::Super(ty),
+            _ => Wildcard::Extends(ty),
+        }))
+    }
+
+    pub fn type_found_req(&self, found: &Type, required: &str, node: &SyntaxNode) -> Diagnostic {
+        let types = Types::new(self.model, &self.sources.syms);
+        Diagnostic::error(messages::TYPE_FOUND_REQ)
+            .arg(types.display(found))
+            .arg(required)
+            .at(node_span(self.file_id(), crate::attr::start(node), node))
+    }
+
+    pub fn type_args(
+        &self,
+        args: &ast::TypeArguments,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Vec<Type>> {
+        let mut out = Vec::new();
+        let mut ok = true;
+        for a in args.args() {
+            let t = match &a {
+                ast::Type::WildcardType(w) => self.wildcard(w, diagnostics),
+                other => {
+                    let t = self.resolve_type(other, diagnostics);
+                    if !matches!(t, Type::Error) && !t.is_reference() {
+                        diagnostics.push(self.type_found_req(&t, "reference", other.syntax()));
+                        Type::Error
+                    } else {
+                        t
+                    }
+                }
+            };
+            if matches!(t, Type::Error) {
+                ok = false;
+            }
+            out.push(t);
+        }
+        ok.then_some(out)
+    }
+
+    pub fn resolve_generic_class(
+        &self,
+        ct: &ast::ClassType,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> (Type, bool) {
+        if ct.qualifier().is_none()
+            && let Some(tok) = ct.name().or_else(|| {
+                ct.syntax()
+                    .children()
+                    .find_map(ast::NameExpr::cast)
+                    .and_then(|n| n.name())
+            })
+            && let Some((var, is_class)) = self.find_type_var(&ast::token_name(&tok))
+        {
+            if is_class && self.static_ctx {
+                diagnostics.push(
+                    Diagnostic::error(messages::NON_STATIC_TYPE_VAR)
+                        .arg(ast::token_name(&tok).to_string())
+                        .at(token_span(self.file_id(), &tok)),
+                );
+                return (Type::Error, false);
+            }
+            if let Some(args) = ct.type_arguments() {
+                diagnostics.push(
+                    Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
+                        .arg(ast::token_name(&tok).to_string())
+                        .at(node_span(
+                            self.file_id(),
+                            args.syntax().text_range().start(),
+                            ct.syntax(),
+                        )),
+                );
+                return (Type::Error, false);
+            }
+            return (Type::TypeVar(var), false);
+        }
+        if let Some(q) = ct.qualifier()
+            && q.type_arguments().is_some()
+        {
+            diagnostics.push(not_implemented(
+                self.file_id(),
+                ct.syntax(),
+                "member types of parameterized types",
+            ));
+            return (Type::Error, false);
+        }
+        let class = match self.type_or_package(ct, diagnostics, false) {
+            TypeOrPackage::Type(c) => c,
+            _ => return (Type::Error, false),
+        };
+        let Some(args) = ct.type_arguments() else {
+            return (Type::class(class), false);
+        };
+        if args.is_diamond() {
+            return (Type::class(class), true);
+        }
+        let Some(actuals) = self.type_args(&args, diagnostics) else {
+            return (Type::Error, false);
+        };
+        let formals = self.param_count(class);
+        if actuals.len() != formals {
+            let at = node_span(
+                self.file_id(),
+                args.syntax().text_range().start(),
+                ct.syntax(),
+            );
+            let d = if formals != 0 {
+                Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS).arg(formals.to_string())
+            } else {
+                let types = Types::new(self.model, &self.sources.syms);
+                Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS).arg(types.simple_name(class))
+            };
+            diagnostics.push(d.at(at));
+            return (Type::Error, false);
+        }
+        (Type::parameterized(class, actuals, None), false)
     }
 
     pub fn resolve_class_type(
@@ -1406,18 +1863,7 @@ impl TypeScope<'_> {
         ct: &ast::ClassType,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<ClassId> {
-        if let Some(args) = ct.type_arguments() {
-            diagnostics.push(not_implemented(
-                self.file_id(),
-                args.syntax(),
-                "generic type arguments",
-            ));
-            return None;
-        }
-        match self.type_or_package(ct, diagnostics, false) {
-            TypeOrPackage::Type(c) => Some(c),
-            _ => None,
-        }
+        self.resolve_generic_class(ct, diagnostics).0.class_id()
     }
 
     fn type_or_package(

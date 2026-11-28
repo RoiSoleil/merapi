@@ -7,7 +7,7 @@ use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::{Attr, ClassCx, LocalInfo, start};
-use crate::enter::{Sources, TypeScope, node_span};
+use crate::enter::{Sources, node_span};
 use crate::ir::*;
 use crate::types::Types;
 
@@ -34,14 +34,17 @@ pub fn source_field_constant(
         info,
         header,
         file: sources.files[class.file].file,
-        scope: TypeScope {
-            model,
-            sources,
-            file_index: class.file,
-            class: Some(class.id),
-        },
+        scope: sources.type_scope(model, index),
         ids: std::cell::Cell::new(0),
         uses_assert: std::cell::Cell::new(false),
+        this_type: crate::generics::TypeOps::this_type(&Types::new(model, &sources.syms), class.id),
+        class_suppress: crate::lint::suppressions(
+            sources
+                .decl(index)
+                .as_ref()
+                .and_then(crate::enter::decl_modifiers)
+                .as_ref(),
+        ),
     };
     field_constant(&cx, field)
 }
@@ -141,6 +144,9 @@ pub fn default_constructor(
         body: Some(Block { stmts, end: pos }),
         pos,
         throws: minfo.throws.to_vec(),
+        signature: minfo
+            .generic_signature
+            .then(|| Symbol::intern(&cx.model.method_signature(minfo))),
     };
     (unit, attr.diags)
 }
@@ -155,8 +161,49 @@ pub fn method(
     let is_ctor = minfo.is_constructor();
     let mut attr = Attr::new(cx, is_static);
     attr.ret = Some(minfo.ret.clone());
+    for v in minfo.type_params.iter() {
+        if let Some(info) = cx.model.type_var_info(*v) {
+            attr.scope.vars.push((info.name, *v, false));
+        }
+    }
+    attr.suppress |= crate::lint::suppressions(
+        match member {
+            ast::Member::MethodDecl(m) => m.modifiers(),
+            ast::Member::ConstructorDecl(c) => c.modifiers(),
+            _ => None,
+        }
+        .as_ref(),
+    );
     attr.in_ctor = is_ctor;
     attr.owner_desc = method_owner_desc(cx, minfo.name.as_str(), &minfo.params);
+    match member {
+        ast::Member::MethodDecl(m) => {
+            attr.validate_type_params(m.type_parameters());
+            if let Some(t) = m.return_type() {
+                attr.validate_node(&t, true);
+            }
+            if let Some(list) = m.parameters() {
+                for p in list.params() {
+                    if let Some(t) = p.ty() {
+                        attr.validate_node(&t, true);
+                    }
+                }
+            }
+            attr.check_varargs_decl(minfo, m.parameters(), m.modifiers());
+        }
+        ast::Member::ConstructorDecl(c) => {
+            attr.validate_type_params(c.type_parameters());
+            if let Some(list) = c.parameters() {
+                for p in list.params() {
+                    if let Some(t) = p.ty() {
+                        attr.validate_node(&t, true);
+                    }
+                }
+            }
+            attr.check_varargs_decl(minfo, c.parameters(), c.modifiers());
+        }
+        _ => {}
+    }
     let (params_node, body_node, name_pos) = match member {
         ast::Member::MethodDecl(m) => (
             m.parameters(),
@@ -278,6 +325,9 @@ pub fn method(
         body,
         pos,
         throws: minfo.throws.to_vec(),
+        signature: minfo
+            .generic_signature
+            .then(|| Symbol::intern(&cx.model.method_signature(minfo))),
     };
     (unit, attr.diags)
 }

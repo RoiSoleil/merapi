@@ -5,6 +5,7 @@ use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::ClassCx;
 use crate::enter::{MethodSource, node_span};
+use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
 use rustc_hash::FxHashSet;
@@ -62,10 +63,10 @@ impl ClassCx<'_> {
         if m.owner == other.owner && std::ptr::eq(m.info, other.info) {
             return true;
         }
-        let same_params = self.erased(&m.info.params) == self.erased(&other.info.params);
         if self.overridable_in(other, m.owner) && self.types.is_subclass(m.owner, other.owner) {
-            return same_params;
+            return self.params_in(m, m.owner) == self.params_in(other, m.owner);
         }
+        let same_params = self.params_in(m, origin) == self.params_in(other, origin);
         !m.info.flags.contains(Flags::ABSTRACT)
             && other
                 .info
@@ -96,8 +97,20 @@ impl ClassCx<'_> {
         }
     }
 
+    fn params_in(&self, m: &Meth<'_>, site: ClassId) -> Vec<Type> {
+        m.info
+            .params
+            .iter()
+            .map(|p| self.types.member_erasure(site, m.owner, p))
+            .collect()
+    }
+
+    fn ret_in(&self, m: &Meth<'_>) -> Type {
+        self.types.member_erasure(self.class, m.owner, &m.info.ret)
+    }
+
     fn method_desc(&self, m: &Meth<'_>) -> String {
-        let params = self.erased(&m.info.params);
+        let params = m.info.params.to_vec();
         if m.info.is_constructor() {
             format!(
                 "{}({})",
@@ -202,8 +215,8 @@ impl ClassCx<'_> {
             );
             return;
         }
-        let mres = m.info.ret.erasure(self.model);
-        let ores = other.info.ret.erasure(self.model);
+        let mres = self.ret_in(m);
+        let ores = self.ret_in(other);
         if !self.return_substitutable(m, other) {
             let hide = mf.contains(Flags::STATIC) && of.contains(Flags::STATIC);
             let frag = self.cannot_override(m, other, hide);
@@ -461,8 +474,8 @@ impl ClassCx<'_> {
     }
 
     fn return_substitutable(&self, m: &Meth<'_>, other: &Meth<'_>) -> bool {
-        let mres = m.info.ret.erasure(self.model);
-        let ores = other.info.ret.erasure(self.model);
+        let mres = self.ret_in(m);
+        let ores = self.ret_in(other);
         mres == ores
             || (!mres.is_primitive()
                 && !ores.is_primitive()

@@ -5,6 +5,7 @@ use merapi_model::{ClassId, Flags, Model, Type};
 use merapi_span::{Symbol, TextSize};
 use rustc_hash::FxHashMap;
 
+use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::types::Types;
 
@@ -18,6 +19,8 @@ struct M {
     flags: Flags,
     throws: Vec<Type>,
     param_names: Vec<Option<Symbol>>,
+    gparams: Vec<Type>,
+    gret: Type,
 }
 
 struct Bridges<'a> {
@@ -55,6 +58,8 @@ impl Bridges<'_> {
                 flags: m.flags,
                 throws: m.throws.iter().map(|t| t.erasure(self.model)).collect(),
                 param_names: m.parameters.iter().map(|p| p.name).collect(),
+                gparams: m.params.to_vec(),
+                gret: m.ret.clone(),
             })
             .collect()
     }
@@ -131,7 +136,7 @@ impl Bridges<'_> {
         }
         if self.overridable_in(other, m.owner)
             && self.types.is_subclass(m.owner, other.owner)
-            && m.params == other.params
+            && self.params_in(m, m.owner) == self.params_in(other, m.owner)
         {
             return true;
         }
@@ -141,14 +146,47 @@ impl Bridges<'_> {
                 .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
             && self.overridable_in(other, origin)
             && self.is_member_of(m, origin)
-            && m.params == other.params
+            && self.params_in(m, origin) == self.params_in(other, origin)
     }
 
-    fn return_ok(&self, m: &M, other: &M) -> bool {
-        m.ret == other.ret
-            || (m.ret.is_reference()
-                && other.ret.is_reference()
-                && self.types.is_subtype(&m.ret, &other.ret))
+    fn params_in(&self, m: &M, site: ClassId) -> Vec<Type> {
+        if m.owner == site || self.types.type_params(m.owner).is_empty() {
+            return m.params.clone();
+        }
+        m.gparams
+            .iter()
+            .map(|p| self.types.member_erasure(site, m.owner, p))
+            .collect()
+    }
+
+    fn ret_in(&self, m: &M, site: ClassId) -> Type {
+        if m.owner == site || self.types.type_params(m.owner).is_empty() {
+            return m.ret.clone();
+        }
+        self.types.member_erasure(site, m.owner, &m.gret)
+    }
+
+    fn desc_in(&self, m: &M, site: ClassId) -> Symbol {
+        if m.owner == site || self.types.type_params(m.owner).is_empty() {
+            return m.descriptor;
+        }
+        Symbol::intern(&merapi_model::types::method_descriptor(
+            &self.params_in(m, site),
+            &self.ret_in(m, site),
+            self.model,
+        ))
+    }
+
+    fn bridge_needed(&self, meth: &M, imp: &M, origin: ClassId) -> bool {
+        self.desc_in(meth, origin) != meth.descriptor
+            || self.desc_in(imp, origin) != imp.descriptor
+            || imp.descriptor != meth.descriptor
+    }
+
+    fn return_ok(&self, m: &M, other: &M, origin: ClassId) -> bool {
+        let a = self.ret_in(m, origin);
+        let b = self.ret_in(other, origin);
+        a == b || (a.is_reference() && b.is_reference() && self.types.is_subtype(&a, &b))
     }
 
     fn implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)], depth: usize) -> Option<M> {
@@ -166,7 +204,7 @@ impl Bridges<'_> {
                 .iter()
                 .filter(|m| m.name == meth.name && !m.flags.intersects(Flags(Flags::SYNTHETIC.0)))
             {
-                if self.overrides(cand, meth, origin) && self.return_ok(cand, meth) {
+                if self.overrides(cand, meth, origin) && self.return_ok(cand, meth, origin) {
                     best = Some(cand.clone());
                     if !cand.flags.contains(Flags::ABSTRACT) {
                         break;
@@ -275,7 +313,7 @@ impl Bridges<'_> {
                     Some(i)
                         if !bridge.as_ref().is_some_and(|b| same(b, i))
                             && !same(i, &meth)
-                            && i.descriptor != meth.descriptor =>
+                            && self.bridge_needed(&meth, i, origin) =>
                     {
                         own.push((
                             self.make_bridge(&meth, i, origin_interface, origin),
@@ -320,6 +358,8 @@ impl Bridges<'_> {
             flags: Flags(flags),
             throws: meth.throws.clone(),
             param_names: imp.param_names.clone(),
+            gparams: meth.params.clone(),
+            gret: meth.ret.clone(),
         }
     }
 }
@@ -358,7 +398,7 @@ pub fn bridges(
                     name,
                     ty: p.clone(),
                     pos,
-                    synthetic: false,
+                    synthetic: true,
                     is_final: false,
                     kind: VarKind::Param,
                 });
@@ -394,6 +434,7 @@ pub fn bridges(
                     },
                     args,
                     thrown: Box::new([]),
+                    param_types: imp.params.clone().into(),
                 },
                 call_ty,
                 pos,
@@ -423,6 +464,7 @@ pub fn bridges(
                 }),
                 pos,
                 throws: m.throws.clone(),
+                signature: None,
             }
         })
         .collect()

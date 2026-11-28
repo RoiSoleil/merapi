@@ -1,0 +1,513 @@
+use merapi_diag::{Diagnostic, MessageKey};
+use merapi_model::{ClassId, Type};
+use merapi_span::Span;
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+
+use crate::attr::{Attr, start};
+use crate::generics::TypeOps;
+use crate::lint;
+use crate::messages;
+use crate::resolve::Cand;
+
+impl Attr<'_, '_> {
+    pub fn warn(&mut self, category: &'static str, key: MessageKey, at: Span, args: &[String]) {
+        if self.constant_only || self.suppress & lint::category_bit(category) != 0 {
+            return;
+        }
+        let mut d = Diagnostic::warning(key).lint(category).at(at);
+        d.args = args.to_vec();
+        self.diags.push(d);
+    }
+
+    pub fn needs_inference(&mut self, node: &SyntaxNode, what: &str) {
+        let at = self.span_at(crate::attr::pref(node), node);
+        self.needs_inference_at(at, what);
+    }
+
+    pub fn needs_inference_at(&mut self, at: Span, what: &str) {
+        self.error(
+            merapi_diag::messages::NOT_IMPLEMENTED,
+            at,
+            &[format!("type inference for {what}")],
+        );
+    }
+
+    pub fn method_desc(&self, cand: &Cand) -> (String, Vec<Type>) {
+        let model = self.model();
+        let params = model
+            .methods_named(cand.owner, cand.name.as_str())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| model.method(id))
+            .find(|m| m.descriptor == cand.descriptor)
+            .map(|m| m.params.to_vec())
+            .unwrap_or_else(|| cand.params.clone());
+        let declared = self.types().display_list(&params);
+        let name = if cand.name.as_str() == "<init>" {
+            self.types().simple_name(cand.owner)
+        } else {
+            cand.name.to_string()
+        };
+        (format!("{name}({declared})"), params)
+    }
+
+    pub fn infer_cand(
+        &self,
+        cand: &Cand,
+        site_ty: &Type,
+        args: &[crate::ir::Expr],
+    ) -> Option<Cand> {
+        let model = self.model();
+        let info = model
+            .methods_named(cand.owner, cand.name.as_str())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| model.method(id))
+            .find(|m| m.descriptor == cand.descriptor)?;
+        let identity: Vec<Type> = cand.type_params.iter().map(|v| Type::TypeVar(*v)).collect();
+        let formals = self
+            .member_cand(site_ty, cand.owner, info, Some(&identity))
+            .params;
+        let actuals: Vec<Type> = args.iter().map(|a| a.ty.clone()).collect();
+        let targs = self
+            .types()
+            .infer_type_args(&cand.type_params, &formals, &actuals, None)?;
+        Some(self.member_cand(site_ty, cand.owner, info, Some(&targs)))
+    }
+
+    pub fn warn_unchecked_call(&mut self, cand: &Cand, raw: &Type, at: Span) {
+        let (desc, params) = self.method_desc(cand);
+        let shown = format!("{}{}", self.display(raw), self.where_clause(&params));
+        self.warn(
+            "unchecked",
+            messages::UNCHECKED_CALL_MBR_OF_RAW_TYPE,
+            at,
+            &[desc, shown],
+        );
+    }
+
+    pub fn check_raw_call(&mut self, cand: &Cand, node: &SyntaxNode) {
+        if let Some(raw) = &cand.raw_site
+            && cand.erased_params_changed
+        {
+            let raw = raw.clone();
+            let at = self.span_at(crate::attr::pref(node), node);
+            self.warn_unchecked_call(cand, &raw, at);
+        }
+    }
+
+    pub fn check_call_args(
+        &mut self,
+        cand: &Cand,
+        phase: u8,
+        args: &[crate::ir::Expr],
+        nodes: Option<ast::ArgList>,
+        at: Span,
+    ) {
+        let nodes: Vec<ast::Expr> = nodes.map(|l| l.args().collect()).unwrap_or_default();
+        let mut unchecked = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let p = if phase < 3 {
+                cand.params.get(i).cloned().unwrap_or(Type::Error)
+            } else {
+                let n = cand.params.len();
+                if i + 1 < n {
+                    cand.params[i].clone()
+                } else {
+                    match cand.params.last() {
+                        Some(Type::Array(c)) => (**c).clone(),
+                        _ => Type::Error,
+                    }
+                }
+            };
+            if self.is_unchecked_conversion(&a.ty, &p) {
+                unchecked.push((i, a.ty.clone(), p));
+            }
+        }
+        if !unchecked.is_empty() {
+            let ctor = cand.name.as_str() == "<init>";
+            let name = if ctor {
+                self.types().simple_name(cand.owner)
+            } else {
+                cand.name.to_string()
+            };
+            let required = if cand.params.is_empty() {
+                "no arguments".to_string()
+            } else {
+                self.types().display_list(&cand.params)
+            };
+            let found = self.arg_list(args);
+            let kind = if ctor { "constructor" } else { "method" };
+            let owner_kind = self.types().kind_name(cand.owner).to_string();
+            let owner = self.types().simple_name(cand.owner);
+            self.warn(
+                "unchecked",
+                messages::UNCHECKED_METH_INVOCATION_APPLIED,
+                at,
+                &[kind.to_string(), name, owner_kind, owner, required, found],
+            );
+            for (i, s, t) in unchecked {
+                let at = match nodes.get(i) {
+                    Some(n) => self.span_of(n.syntax()),
+                    None => at,
+                };
+                let args = [self.display(&s), self.display(&t)];
+                self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
+            }
+        }
+        if phase == 3
+            && let Some(last) = cand.params.last()
+            && !self.types().is_reifiable(last)
+        {
+            let shown = self.display(last);
+            self.warn(
+                "unchecked",
+                messages::UNCHECKED_GENERIC_ARRAY_CREATION,
+                at,
+                &[shown],
+            );
+        }
+    }
+
+    pub fn check_varargs_decl(
+        &mut self,
+        minfo: &merapi_model::MethodInfo,
+        list: Option<ast::ParameterList>,
+        mods: Option<ast::Modifiers>,
+    ) {
+        if !minfo.is_varargs() {
+            return;
+        }
+        let Some(Type::Array(elem)) = minfo.params.last() else {
+            return;
+        };
+        if self.types().is_reifiable(elem) {
+            return;
+        }
+        let safe = mods.is_some_and(|m| {
+            m.annotations().any(|a| {
+                a.name().is_some_and(|n| {
+                    let t = n.text();
+                    t == "SafeVarargs" || t == "java.lang.SafeVarargs"
+                })
+            })
+        });
+        if safe {
+            return;
+        }
+        let Some(p) = list.and_then(|l| l.params().last()) else {
+            return;
+        };
+        let Some(tok) = p.name() else {
+            return;
+        };
+        let at = self.span_at(tok.text_range().start(), p.syntax());
+        let elem = (**elem).clone();
+        let shown = format!("{}{}", self.display(&elem), self.where_clause(&[elem]));
+        self.warn(
+            "unchecked",
+            messages::UNCHECKED_VARARGS_NON_REIFIABLE,
+            at,
+            &[shown],
+        );
+    }
+
+    pub fn erased_differs(&self, e: &crate::ir::Expr) -> bool {
+        use crate::ir::ExprKind;
+        let model = self.model();
+        let own = || self.types().erasure(&e.ty).descriptor(model);
+        match &e.kind {
+            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
+                field.descriptor.as_str() != own()
+            }
+            ExprKind::Invoke { method, .. } => {
+                let d = method.descriptor.as_str();
+                d.rsplit(')').next().unwrap_or(d) != own()
+            }
+            ExprKind::ArrayElement { array, .. } => self.erased_differs(array),
+            ExprKind::Seq { then, .. } => self.erased_differs(then),
+            _ => false,
+        }
+    }
+
+    pub fn reject_generic_lvalue(&mut self, target: &crate::ir::Expr, node: &SyntaxNode) -> bool {
+        if !self.erased_differs(target) {
+            return false;
+        }
+        self.unsupported(
+            node,
+            "compound assignment and increment of a variable whose type is a type variable",
+        );
+        true
+    }
+
+    pub fn check_deprecated(
+        &mut self,
+        flags: merapi_model::Flags,
+        owner: ClassId,
+        desc: String,
+        at: Span,
+    ) {
+        use merapi_model::Flags;
+        if owner == self.cx.class
+            || !flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
+        {
+            return;
+        }
+        let location = self.types().simple_name(owner);
+        if flags.contains(Flags::DEPRECATED_REMOVAL) {
+            self.warn(
+                "removal",
+                messages::HAS_BEEN_DEPRECATED_FOR_REMOVAL,
+                at,
+                &[desc, location],
+            );
+        } else {
+            self.warn(
+                "deprecation",
+                messages::HAS_BEEN_DEPRECATED,
+                at,
+                &[desc, location],
+            );
+        }
+    }
+
+    pub fn check_deprecated_cand(&mut self, cand: &Cand, at: Span) {
+        if cand.flags.intersects(merapi_model::Flags(
+            merapi_model::Flags::DEPRECATED.0 | merapi_model::Flags::DEPRECATED_REMOVAL.0,
+        )) {
+            let desc = self.method_desc(cand).0;
+            self.check_deprecated(cand.flags, cand.owner, desc, at);
+        }
+    }
+
+    pub fn check_raw_assign(&mut self, target: &crate::ir::Expr, node: &SyntaxNode) {
+        let crate::ir::ExprKind::Field {
+            receiver, field, ..
+        } = &target.kind
+        else {
+            return;
+        };
+        let model = self.model();
+        let Ok(merapi_model::FieldLookup::Found(id)) =
+            model.find_field(field.owner, field.name.as_str())
+        else {
+            return;
+        };
+        let Some(info) = model.field(id) else {
+            return;
+        };
+        if info.ty.erasure(model) == info.ty {
+            return;
+        }
+        let types = self.types();
+        let Some(base) = types.as_super(&types.upper_bound(&receiver.ty), id.class) else {
+            return;
+        };
+        if !types.is_raw(&base) {
+            return;
+        }
+        let at = self.span_of(node);
+        let shown = self.display(&base);
+        self.warn(
+            "unchecked",
+            messages::UNCHECKED_ASSIGN_TO_VAR,
+            at,
+            &[field.name.to_string(), shown],
+        );
+    }
+
+    pub fn check_raw_type(&mut self, ty: &Type, node: &SyntaxNode) {
+        let raw = match ty {
+            Type::Class(c) if c.args.is_empty() && self.types().is_generic(c.class) => c.class,
+            _ => return,
+        };
+        let at = self.span_at(start(node), node);
+        let generic = format!(
+            "{}{}",
+            self.generic_display(raw),
+            self.where_clause(&[self.types().this_type(raw)])
+        );
+        let shown = self.display(ty);
+        self.warn("rawtypes", messages::RAW_CLASS_USE, at, &[shown, generic]);
+    }
+
+    pub fn where_clause(&self, tys: &[Type]) -> String {
+        fn collect(t: &Type, out: &mut Vec<merapi_model::TypeVarId>) {
+            match t {
+                Type::TypeVar(v) => {
+                    if !out.contains(v) {
+                        out.push(*v);
+                    }
+                }
+                Type::Class(c) => c.args.iter().for_each(|a| collect(a, out)),
+                Type::Array(c) => collect(c, out),
+                Type::Wildcard(w) => match &**w {
+                    merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                        collect(b, out)
+                    }
+                    merapi_model::Wildcard::Unbounded => {}
+                },
+                _ => {}
+            }
+        }
+        let mut vars = Vec::new();
+        for t in tys {
+            collect(t, &mut vars);
+        }
+        if vars.is_empty() {
+            return String::new();
+        }
+        let model = self.model();
+        let types = self.types();
+        let names: Vec<String> = vars
+            .iter()
+            .map(|v| types.display(&Type::TypeVar(*v)))
+            .collect();
+        let mut out = if vars.len() == 1 {
+            format!("\n  where {} is a type-variable:", names[0])
+        } else {
+            format!("\n  where {} are type-variables:", names.join(","))
+        };
+        for (v, name) in vars.iter().zip(&names) {
+            let Some(info) = model.type_var_info(*v) else {
+                continue;
+            };
+            let bounds: Vec<Type> = info.bounds().cloned().collect();
+            let bounds = if bounds.is_empty() {
+                "Object".to_string()
+            } else {
+                types.display_list(&bounds)
+            };
+            let owner = match info.owner {
+                merapi_model::TypeVarOwner::Class(c) => types.location(c),
+                merapi_model::TypeVarOwner::Method(m) => match model.method(m) {
+                    Some(mi) => {
+                        let tvars: Vec<Type> =
+                            mi.type_params.iter().map(|v| Type::TypeVar(*v)).collect();
+                        let name = if mi.is_constructor() {
+                            types.simple_name(m.class)
+                        } else {
+                            mi.name.to_string()
+                        };
+                        let mut params = types.display_list(&mi.params);
+                        if mi.is_varargs() && params.ends_with("[]") {
+                            params.truncate(params.len() - 2);
+                            params.push_str("...");
+                        }
+                        format!(
+                            "{} <{}>{}({})",
+                            if mi.is_constructor() {
+                                "constructor"
+                            } else {
+                                "method"
+                            },
+                            types.display_list(&tvars),
+                            name,
+                            params
+                        )
+                    }
+                    None => String::new(),
+                },
+            };
+            out.push_str(&format!(
+                "\n    {name} extends {bounds} declared in {owner}"
+            ));
+        }
+        out
+    }
+
+    pub fn generic_display(&self, class: ClassId) -> String {
+        let types = self.types();
+        types.display(&types.this_type(class))
+    }
+
+    pub fn validate_node(&mut self, node: &ast::Type, check_raw: bool) {
+        let mut ignored = Vec::new();
+        let ty = self.scope.resolve_type(node, &mut ignored);
+        self.validate_type(node, &ty, check_raw);
+    }
+
+    pub fn validate_type_params(&mut self, tps: Option<ast::TypeParameters>) {
+        let Some(tps) = tps else {
+            return;
+        };
+        for p in tps.params() {
+            for b in p.bounds() {
+                self.validate_node(&b, true);
+            }
+        }
+    }
+
+    pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
+        match (node, ty) {
+            (ast::Type::ArrayType(a), Type::Array(c)) => {
+                if let Some(e) = a.element() {
+                    self.validate_type(&e, c, check_raw);
+                }
+            }
+            (ast::Type::ClassType(ct), Type::Class(c)) => {
+                if let Some(args) = ct.type_arguments() {
+                    let nodes: Vec<ast::Type> = args.args().collect();
+                    let params = self.types().type_params(c.class).to_vec();
+                    if nodes.len() == c.args.len() && params.len() == c.args.len() {
+                        let mut reported = false;
+                        for (i, (n, a)) in nodes.iter().zip(c.args.iter()).enumerate() {
+                            if !reported && !self.within_bounds(a, params[i], &params, &c.args) {
+                                reported = true;
+                                let at = self.span_at(start(n.syntax()), n.syntax());
+                                let shown = self.display(a);
+                                let var = format!(
+                                    "{}{}",
+                                    self.display(&Type::TypeVar(params[i])),
+                                    self.where_clause(&[Type::TypeVar(params[i])])
+                                );
+                                self.error(messages::NOT_WITHIN_BOUNDS, at, &[shown, var]);
+                            }
+                        }
+                        for (n, a) in nodes.iter().zip(c.args.iter()) {
+                            self.validate_type(n, a, true);
+                        }
+                    }
+                } else if check_raw {
+                    self.check_raw_type(ty, node.syntax());
+                }
+            }
+            (ast::Type::WildcardType(w), Type::Wildcard(wt)) => {
+                if let (
+                    Some(b),
+                    merapi_model::Wildcard::Extends(t) | merapi_model::Wildcard::Super(t),
+                ) = (w.bound(), &**wt)
+                {
+                    self.validate_type(&b, t, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn within_bounds(
+        &self,
+        arg: &Type,
+        var: merapi_model::TypeVarId,
+        params: &[merapi_model::TypeVarId],
+        args: &[Type],
+    ) -> bool {
+        let types = self.types();
+        let bounds = types.type_var_bounds(var);
+        bounds.iter().all(|b| {
+            let bound = types.subst(b, params, args);
+            match arg {
+                Type::Wildcard(w) => match &**w {
+                    merapi_model::Wildcard::Extends(u) => {
+                        types.is_castable(u, &types.erasure(&bound))
+                    }
+                    _ => true,
+                },
+                Type::Error => true,
+                other => types.is_subtype(other, &bound),
+            }
+        })
+    }
+}

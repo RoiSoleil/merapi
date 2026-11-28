@@ -8,6 +8,7 @@ use merapi_syntax::ast::{self, AstNode, LiteralValue};
 
 use crate::attr::{Attr, pref, start, token_of};
 use crate::constfold;
+use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
 use crate::resolve::{Resolved, Selection};
@@ -97,7 +98,7 @@ impl Attr<'_, '_> {
                         &["this".to_string()],
                     );
                 }
-                Expr::new(ExprKind::This, Type::class(self.cx.class), pos)
+                Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
             }
             ast::Expr::MethodCall(mc) => {
                 if mc.is_constructor_invocation() {
@@ -243,10 +244,21 @@ impl Attr<'_, '_> {
             return Expr::error(pos);
         };
         let name = ast::token_name(&name_tok).to_string();
-        if mc.type_arguments().is_some() {
-            self.unsupported(node, "explicit method type arguments");
-            return Expr::error(pos);
-        }
+        let targs = match mc.type_arguments() {
+            Some(ta) => {
+                let mut diags = Vec::new();
+                let resolved = self.scope.type_args(&ta, &mut diags);
+                self.diags.extend(diags);
+                match resolved {
+                    Some(t) => Some(t),
+                    None => {
+                        let _ = self.args(mc.args());
+                        return Expr::error(pos);
+                    }
+                }
+            }
+            None => None,
+        };
         let receiver_node = mc.receiver();
         let at = match &receiver_node {
             None => self.span_at(name_tok.text_range().start(), node),
@@ -263,8 +275,8 @@ impl Attr<'_, '_> {
             Type,
             Value(Expr),
         }
-        let (site_class, site) = match &receiver_node {
-            None => (self.cx.class, Site::Implicit),
+        let (site_class, site_ty, site) = match &receiver_node {
+            None => (self.cx.class, self.cx.this_type.clone(), Site::Implicit),
             Some(ast::Expr::SuperExpr(s)) => {
                 let qualified = match s.qualifier() {
                     Some(q) => match self.qualifier(&q, true, false) {
@@ -332,21 +344,41 @@ impl Attr<'_, '_> {
                         &["super".to_string()],
                     );
                 }
-                match qualified.or(self.cx.info.superclass_id()) {
-                    Some(c) => (c, Site::Super),
-                    None => return Expr::error(pos),
+                match qualified {
+                    Some(c) => {
+                        let ty = self
+                            .cx
+                            .info
+                            .interfaces
+                            .iter()
+                            .find(|t| t.class_id() == Some(c))
+                            .cloned()
+                            .unwrap_or_else(|| Type::class(c));
+                        (c, ty, Site::Super)
+                    }
+                    None => match self.cx.info.superclass.clone() {
+                        Some(ty) => match ty.class_id() {
+                            Some(c) => (c, ty, Site::Super),
+                            None => return Expr::error(pos),
+                        },
+                        None => return Expr::error(pos),
+                    },
                 }
             }
             Some(r) => match self.qualifier(r, true, false) {
-                Resolved::Type(c) => (c, Site::Type),
+                Resolved::Type(c) => (c, Type::class(c), Site::Type),
                 Resolved::Value(v) => match &v.ty {
-                    Type::Class(c) => (c.class, Site::Value(v)),
+                    Type::Class(c) => (c.class, v.ty.clone(), Site::Value(v)),
+                    Type::TypeVar(_) => match self.types().erasure(&v.ty).class_id() {
+                        Some(c) => (c, v.ty.clone(), Site::Value(v)),
+                        None => return Expr::error(pos),
+                    },
                     Type::Array(_) => {
                         if name == "clone" {
                             self.unsupported(node, "array clone");
                             return Expr::error(pos);
                         }
-                        (self.syms().object, Site::Value(v))
+                        (self.syms().object, v.ty.clone(), Site::Value(v))
                     }
                     Type::Primitive(p) => {
                         let args = [p.keyword().to_string(), format!("{name}()")];
@@ -366,9 +398,36 @@ impl Attr<'_, '_> {
         };
         let args = self.args(mc.args());
         let prev_super = std::mem::replace(&mut self.select_super, matches!(site, Site::Super));
-        let (mut cands, mut hidden) = self.method_candidates(site_class, &name);
+        let (mut cands, mut hidden) =
+            self.method_candidates(&site_ty, site_class, &name, targs.as_deref());
         self.select_super = prev_super;
         let mut site_class = site_class;
+        let mut site = site;
+        if cands.is_empty()
+            && let Site::Value(v) = &site
+            && let Type::TypeVar(var) = &v.ty
+        {
+            let bounds = self.types().type_var_bounds(*var);
+            for b in bounds.iter().skip(1) {
+                let Some(c) = self.types().erasure(b).class_id() else {
+                    continue;
+                };
+                let (found, _) = self.method_candidates(b, c, &name, targs.as_deref());
+                if !found.is_empty() {
+                    cands = found;
+                    site_class = c;
+                    if let Site::Value(v) = site {
+                        let vpos = v.pos;
+                        site = Site::Value(Expr::new(
+                            ExprKind::CheckCast(Box::new(v)),
+                            Type::class(c),
+                            vpos,
+                        ));
+                    }
+                    break;
+                }
+            }
+        }
         let mut via_static_import = false;
         if cands.is_empty() && matches!(site, Site::Implicit) {
             let scope = self
@@ -384,7 +443,8 @@ impl Attr<'_, '_> {
                 .chain(scope.static_on_demand.iter().copied())
                 .collect();
             for c in classes {
-                let (found, h) = self.method_candidates(c, &name);
+                let (found, h) =
+                    self.method_candidates(&Type::class(c), c, &name, targs.as_deref());
                 let found: Vec<_> = found.into_iter().filter(|m| m.is_static()).collect();
                 hidden = hidden.or(h);
                 if !found.is_empty() {
@@ -432,7 +492,24 @@ impl Attr<'_, '_> {
                 return Expr::error(pos);
             }
         };
-        let cand = cands[index].clone();
+        let mut cand = cands[index].clone();
+        if cand.infer {
+            match self.infer_cand(&cand, &site_ty, &args) {
+                Some(inferred) => cand = inferred,
+                None => {
+                    self.needs_inference(
+                        node,
+                        "generic method calls without explicit type arguments",
+                    );
+                    return Expr::error(pos);
+                }
+            }
+        }
+        self.check_raw_call(&cand, node);
+        self.check_deprecated_cand(&cand, at);
+        let call_at = self.span_at(pos, node);
+        self.check_call_args(&cand, phase, &args, mc.args(), call_at);
+        let param_types: Box<[Type]> = cand.params.clone().into();
         let args = self.convert_args(&cand, phase, args, pos);
         let super_call = matches!(site, Site::Super);
         if super_call && cand.flags.contains(Flags::ABSTRACT) {
@@ -446,7 +523,21 @@ impl Attr<'_, '_> {
             return Expr::error(pos);
         }
         let (kind, member) = self.invoke_kind(&cand, site_class, super_call);
-        let ret = cand.ret.clone();
+        let mut ret = self.types().upper_bound(&cand.ret);
+        if name == "getClass"
+            && cand.params.is_empty()
+            && cand.owner == self.syms().object
+            && !cand.is_static()
+        {
+            let erased = self.types().erasure(&site_ty);
+            ret = Type::parameterized(
+                self.syms().class,
+                vec![Type::Wildcard(Arc::new(merapi_model::Wildcard::Extends(
+                    erased,
+                )))],
+                None,
+            );
+        }
         let thrown = cand.thrown.clone();
         if cand.is_static()
             && matches!(site, Site::Value(_))
@@ -469,6 +560,7 @@ impl Attr<'_, '_> {
                     method: member,
                     args,
                     thrown,
+                    param_types,
                 },
                 ret.clone(),
                 pos,
@@ -499,7 +591,7 @@ impl Attr<'_, '_> {
                     let desc = format!("{}({})", name, self.types().display_list(&cand.params));
                     self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[desc]);
                 }
-                Expr::new(ExprKind::This, Type::class(self.cx.class), pos)
+                Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
             }
         };
         Expr::new(
@@ -509,6 +601,7 @@ impl Attr<'_, '_> {
                 method: member,
                 args,
                 thrown,
+                param_types,
             },
             ret,
             pos,
@@ -544,7 +637,26 @@ impl Attr<'_, '_> {
         pos: TextSize,
         at: Span,
     ) -> Expr {
-        let (cands, hidden) = self.ctor_candidates(site);
+        let site_ty = if site == self.cx.class {
+            self.cx.this_type.clone()
+        } else {
+            match &self.cx.info.superclass {
+                Some(t) if t.class_id() == Some(site) => t.clone(),
+                _ => Type::class(site),
+            }
+        };
+        self.resolve_ctor_call_typed(site, &site_ty, args, pos, at)
+    }
+
+    pub fn resolve_ctor_call_typed(
+        &mut self,
+        site: ClassId,
+        site_ty: &Type,
+        args: Vec<Expr>,
+        pos: TextSize,
+        at: Span,
+    ) -> Expr {
+        let (cands, hidden) = self.ctor_candidates(site_ty, site);
         let name = self.types().simple_name(site);
         if cands.is_empty() {
             if let Some(flags) = hidden {
@@ -555,7 +667,27 @@ impl Attr<'_, '_> {
         }
         match self.select(&cands, &args) {
             Selection::Found(i, phase) => {
-                let cand = cands[i].clone();
+                let mut cand = cands[i].clone();
+                if cand.infer
+                    && let Some(inferred) = self.infer_cand(&cand, site_ty, &args)
+                {
+                    cand = inferred;
+                }
+                if cand.infer {
+                    self.needs_inference_at(
+                        at,
+                        "generic constructor calls without explicit type arguments",
+                    );
+                    return Expr::error(pos);
+                }
+                if let Some(raw) = &cand.raw_site
+                    && cand.erased_params_changed
+                {
+                    self.warn_unchecked_call(&cand, raw, at);
+                }
+                let param_types: Box<[Type]> = cand.params.clone().into();
+                self.check_deprecated_cand(&cand, at);
+                self.check_call_args(&cand, phase, &args, None, at);
                 let args = self.convert_args(&cand, phase, args, pos);
                 let member = MemberRef {
                     owner: site,
@@ -568,12 +700,13 @@ impl Attr<'_, '_> {
                         kind: InvokeKind::Special,
                         receiver: Some(Box::new(Expr::new(
                             ExprKind::This,
-                            Type::class(self.cx.class),
+                            self.cx.this_type.clone(),
                             pos,
                         ))),
                         method: member,
                         args,
                         thrown: cand.thrown.clone(),
+                        param_types,
                     },
                     Type::Void,
                     pos,
@@ -609,13 +742,30 @@ impl Attr<'_, '_> {
             return Expr::error(pos);
         };
         let mut diags = Vec::new();
-        let class = self.cx.scope.resolve_class_type(&ct, &mut diags);
+        let (created, diamond) = self.scope.resolve_generic_class(&ct, &mut diags);
         self.diags.extend(diags);
         let args = self.args(n.args());
-        let Some(class) = class else {
+        let at = self.span_at(pos, node);
+        if let Type::TypeVar(_) = created {
+            let req = self.scope.type_found_req(&created, "class", ct.syntax());
+            self.diags.push(req);
+            return Expr::error(pos);
+        }
+        let Some(class) = created.class_id() else {
             return Expr::error(pos);
         };
-        let at = self.span_at(pos, node);
+        if diamond {
+            self.needs_inference(node, "diamond class instance creation");
+            return Expr::error(pos);
+        }
+        if node
+            .children()
+            .any(|c| ast::TypeArguments::can_cast(c.kind()))
+        {
+            self.unsupported(node, "explicit constructor type arguments");
+            return Expr::error(pos);
+        }
+        self.validate_type(&ast::Type::ClassType(ct.clone()), &created, true);
         let flags = self
             .model()
             .complete(class)
@@ -626,12 +776,13 @@ impl Attr<'_, '_> {
             self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
             return Expr::error(pos);
         }
-        let call = self.resolve_ctor_call(class, args, pos, at);
+        let call = self.resolve_ctor_call_typed(class, &created, args, pos, at);
         match call.kind {
             ExprKind::Invoke {
                 method,
                 args,
                 thrown,
+                param_types,
                 ..
             } => Expr::new(
                 ExprKind::New {
@@ -639,8 +790,9 @@ impl Attr<'_, '_> {
                     ctor: method,
                     args,
                     thrown,
+                    param_types,
                 },
-                Type::class(class),
+                created,
                 pos,
             ),
             _ => Expr::error(pos),
@@ -654,7 +806,7 @@ impl Attr<'_, '_> {
         }
         let prim = match &v.ty {
             Type::Primitive(p) => Some(*p),
-            other => self.syms().unboxed(other),
+            other => self.unboxed(other),
         };
         match prim {
             Some(p) if is_integral(p) && unary_promote(p) == PrimitiveType::Int => {
@@ -670,7 +822,14 @@ impl Attr<'_, '_> {
         let Some(elem) = a.element_type() else {
             return Expr::error(pos);
         };
-        let elem = self.resolve_type_node(&elem);
+        let elem_node = elem;
+        let elem = self.resolve_type_node(&elem_node);
+        self.validate_type(&elem_node, &elem, true);
+        if !matches!(elem, Type::Error) && !self.types().is_reifiable(&elem) {
+            let at = self.span_at(pos, node);
+            self.error(messages::GENERIC_ARRAY_CREATION, at, &[]);
+            return Expr::error(pos);
+        }
         let mut dims = Vec::new();
         for d in a.dim_exprs() {
             if let Some(e) = d.expr() {
@@ -746,6 +905,7 @@ impl Attr<'_, '_> {
             return Expr::error(pos);
         };
         let target = self.resolve_type_node(&ty);
+        self.validate_type(&ty, &target, false);
         let v = self.value(&inner);
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::error(pos);
@@ -756,17 +916,26 @@ impl Attr<'_, '_> {
                 (*a == PrimitiveType::Boolean) == (*b == PrimitiveType::Boolean)
             }
             (Type::Primitive(a), t) => self.types().is_subtype(&syms.boxed(*a), t),
-            (s, Type::Primitive(b)) => match syms.unboxed(s) {
+            (s, Type::Primitive(b)) => match self.unboxed(s) {
                 Some(a) => crate::types::prim_widens(a, *b),
                 None => self.types().is_castable(s, &syms.boxed(*b)),
             },
             (s, t) => self.types().is_castable(s, t),
         };
         if !ok {
-            let at = self.span_at(pos, node);
+            let at = self.span_of(inner.syntax());
             let args = [self.display(&v.ty), self.display(&target)];
             self.error(messages::INCONVERTIBLE_CAST, at, &args);
             return Expr::error(pos);
+        }
+        if v.ty.is_reference()
+            && target.is_reference()
+            && self.types().is_castable_conv(&v.ty, &target)
+                == crate::generics::Conversion::Unchecked
+        {
+            let at = self.span_of(inner.syntax());
+            let args = [self.display(&v.ty), self.display(&target)];
+            self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
         }
         match (&v.ty, &target) {
             (s, t) if s.is_reference() && t.is_reference() => {
@@ -798,7 +967,18 @@ impl Attr<'_, '_> {
         };
         let v = self.value(&e);
         let target = self.resolve_type_node(&ty);
+        self.validate_type(&ty, &target, false);
         if v.is_error() || matches!(target, Type::Error) {
+            return Expr::new(ExprKind::Error, bool_ty(), pos);
+        }
+        if v.ty.is_reference()
+            && !self.types().is_reifiable(&target)
+            && self.types().is_castable_conv(&v.ty, &target)
+                == crate::generics::Conversion::Unchecked
+        {
+            let at = self.span_of(e.syntax());
+            let args = [self.display(&v.ty), self.display(&target)];
+            self.error(messages::INSTANCEOF_REIFIABLE_NOT_SAFE, at, &args);
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if !v.ty.is_reference() || !self.types().is_castable(&v.ty, &target) {
@@ -821,14 +1001,14 @@ impl Attr<'_, '_> {
         match ty {
             Type::Primitive(p) if is_numeric(*p) => Some(*p),
             Type::Primitive(_) => None,
-            other => self.syms().unboxed(other).filter(|p| is_numeric(*p)),
+            other => self.unboxed(other).filter(|p| is_numeric(*p)),
         }
     }
 
     pub fn boolean_of(&self, ty: &Type) -> bool {
         match ty {
             Type::Primitive(p) => *p == PrimitiveType::Boolean,
-            other => self.syms().unboxed(other) == Some(PrimitiveType::Boolean),
+            other => self.unboxed(other) == Some(PrimitiveType::Boolean),
         }
     }
 
@@ -1024,6 +1204,9 @@ impl Attr<'_, '_> {
         let Some(target) = self.lvalue(target, operand.syntax()) else {
             return Expr::error(pos);
         };
+        if self.reject_generic_lvalue(&target, node) {
+            return Expr::error(pos);
+        }
         let ty = target.ty.clone();
         Expr::new(
             ExprKind::IncDec {
@@ -1254,6 +1437,85 @@ impl Attr<'_, '_> {
         Expr::new(ExprKind::StringConcat(parts), string, pos)
     }
 
+    pub fn expr_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
+        let mut inner = e.clone();
+        while let ast::Expr::ParenExpr(p) = &inner {
+            match p.expr() {
+                Some(x) => inner = x,
+                None => break,
+            }
+        }
+        if let ast::Expr::ConditionalExpr(c) = &inner
+            && target.is_reference()
+            && let Some(v) = self.conditional_to(c, target)
+        {
+            return v;
+        }
+        let v = self.expr(e);
+        self.assign_convert(v, target, e.syntax())
+    }
+
+    fn conditional_to(&mut self, c: &ast::ConditionalExpr, target: &Type) -> Option<Expr> {
+        let node = c.syntax();
+        let pos = pref(node);
+        let (Some(ce), Some(te), Some(ee)) = (c.condition(), c.then_expr(), c.else_expr()) else {
+            return None;
+        };
+        let cond = {
+            let v = self.value(&ce);
+            self.boolean_value(v, &ce)
+        };
+        let then = self.value(&te);
+        let otherwise = self.value(&ee);
+        if cond.is_error() || then.is_error() || otherwise.is_error() {
+            return Some(Expr::error(pos));
+        }
+        let standalone = (self.boolean_of(&then.ty) && self.boolean_of(&otherwise.ty))
+            || (self.numeric_of(&then.ty).is_some() && self.numeric_of(&otherwise.ty).is_some());
+        let ty = self.conditional_type(&then, &otherwise);
+        if standalone
+            || self
+                .conversion_error(&Expr::new(ExprKind::Error, ty.clone(), pos), target)
+                .is_none()
+        {
+            let then = self.coerce(then, &ty);
+            let otherwise = self.coerce(otherwise, &ty);
+            let constant = match (
+                cond.constant.as_ref().and_then(Const::as_bool),
+                &then.constant,
+                &otherwise.constant,
+            ) {
+                (Some(b), Some(t), Some(o)) => Some(if b { t.clone() } else { o.clone() }),
+                _ => None,
+            };
+            let mut e = Expr::new(
+                ExprKind::Conditional {
+                    cond: Box::new(cond),
+                    then: Box::new(then),
+                    otherwise: Box::new(otherwise),
+                },
+                ty,
+                pos,
+            );
+            e.constant = constant;
+            return Some(self.assign_convert(e, target, node));
+        }
+        let then = self.assign_convert(then, target, te.syntax());
+        let otherwise = self.assign_convert(otherwise, target, ee.syntax());
+        if then.is_error() || otherwise.is_error() {
+            return Some(Expr::error(pos));
+        }
+        Some(Expr::new(
+            ExprKind::Conditional {
+                cond: Box::new(cond),
+                then: Box::new(then),
+                otherwise: Box::new(otherwise),
+            },
+            target.clone(),
+            pos,
+        ))
+    }
+
     fn conditional(&mut self, c: &ast::ConditionalExpr) -> Expr {
         let node = c.syntax();
         let pos = pref(node);
@@ -1349,12 +1611,12 @@ impl Attr<'_, '_> {
         let target = self.expr(&l);
         if op == EQ {
             let target_ty = target.ty.clone();
+            self.check_raw_assign(&target, l.syntax());
             let value = if let ast::Expr::ArrayInitializer(_) = r {
                 let _ = self.value(&r);
                 Expr::error(pos)
             } else {
-                let v = self.expr(&r);
-                self.assign_convert(v, &target_ty, r.syntax())
+                self.expr_to(&r, &target_ty)
             };
             let Some(target) = self.lvalue(target, l.syntax()) else {
                 return Expr::error(pos);
@@ -1418,6 +1680,9 @@ impl Attr<'_, '_> {
         let Some(target) = self.lvalue(target, l.syntax()) else {
             return Expr::error(pos);
         };
+        if self.reject_generic_lvalue(&target, node) {
+            return Expr::error(pos);
+        }
         Expr::new(
             ExprKind::CompoundAssign {
                 op: bop,

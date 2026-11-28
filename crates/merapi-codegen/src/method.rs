@@ -127,6 +127,7 @@ struct OpenVar {
     start: Label,
     name: Symbol,
     descriptor: String,
+    signature: Option<String>,
 }
 
 pub struct MethodGen<'a, 'u> {
@@ -150,6 +151,7 @@ pub struct MethodGen<'a, 'u> {
     targets: FxHashMap<TargetId, JumpEnv>,
     scopes: Vec<Vec<OpenVar>>,
     lvt: Vec<Lvt>,
+    lvtt: Vec<Lvt>,
     ret: Type,
     class_name: Symbol,
     bound: rustc_hash::FxHashSet<Label>,
@@ -293,6 +295,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             targets: FxHashMap::default(),
             scopes: vec![Vec::new()],
             lvt: Vec::new(),
+            lvtt: Vec::new(),
             ret,
             class_name: unit.name,
             bound: rustc_hash::FxHashSet::default(),
@@ -319,6 +322,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     start,
                     name: Symbol::intern("this"),
                     descriptor: format!("L{};", unit.name),
+                    signature: model
+                        .complete(unit.class)
+                        .ok()
+                        .filter(|i| !i.type_params.is_empty())
+                        .map(|i| {
+                            Type::parameterized(
+                                unit.class,
+                                i.type_params.iter().map(|v| Type::TypeVar(*v)).collect(),
+                                None,
+                            )
+                            .signature(model)
+                        }),
                 });
             }
         }
@@ -372,6 +387,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.code.new_label()
             };
             let descriptor = var.ty.erasure(model).descriptor(model);
+            let signature = merapi_check::needs_signature(&var.ty).then(|| var.ty.signature(model));
             let name = var.name;
             if let Some(scope) = self.scopes.last_mut() {
                 scope.push(OpenVar {
@@ -379,6 +395,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     start,
                     name,
                     descriptor,
+                    signature,
                 });
             }
         }
@@ -420,6 +437,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         descriptor,
                         index: v.slot,
                     });
+                    if let Some(sig) = &v.signature {
+                        let descriptor = self.pool.utf8(sig);
+                        self.lvtt.push(Lvt {
+                            start: v.start,
+                            end,
+                            name,
+                            descriptor,
+                            index: v.slot,
+                        });
+                    }
                 }
             }
         }
@@ -457,6 +484,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         descriptor,
                         index: v.slot,
                     });
+                    if let Some(sig) = &v.signature {
+                        let descriptor = self.pool.utf8(sig);
+                        self.lvtt.push(Lvt {
+                            start: v.start,
+                            end,
+                            name,
+                            descriptor,
+                            index: v.slot,
+                        });
+                    }
                 }
             }
         }
@@ -485,6 +522,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let mut lvt = std::mem::take(&mut self.lvt);
             lvt.sort_by_key(|v| v.index);
             self.code.attributes.push(CodeAttr::LocalVariableTable(lvt));
+        }
+        if self.opts.vars && !self.lvtt.is_empty() {
+            let mut lvtt = std::mem::take(&mut self.lvtt);
+            lvtt.sort_by_key(|v| v.index);
+            self.code
+                .attributes
+                .push(CodeAttr::LocalVariableTypeTable(lvtt));
         }
         (self.code, self.uses_indy)
     }

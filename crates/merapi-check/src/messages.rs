@@ -713,3 +713,199 @@ pub const DIFFERENT_CASE_KINDS: MessageKey = MessageKey {
     javac: "different case kinds used in the switch",
     ecj: "Mixing of different kinds of case statements '->' and ':' is not allowed within a switch",
 };
+
+pub const WRONG_NUMBER_TYPE_ARGS: MessageKey = MessageKey {
+    code: "M2250",
+    merapi: "wrong number of type arguments: {0} required",
+    javac: "wrong number of type arguments; required {0}",
+    ecj: "Incorrect number of arguments for type {1}; it cannot be parameterized with arguments <{2}>",
+};
+
+pub const TYPE_DOESNT_TAKE_PARAMS: MessageKey = MessageKey {
+    code: "M2251",
+    merapi: "type `{0}` does not take type arguments",
+    javac: "type {0} does not take parameters",
+    ecj: "The type {0} is not generic; it cannot be parameterized with arguments <{1}>",
+};
+
+pub const TYPE_FOUND_REQ: MessageKey = MessageKey {
+    code: "M2252",
+    merapi: "unexpected type: {1} required, found `{0}`",
+    javac: "unexpected type\n  required: {1}\n  found:    {0}",
+    ecj: "Syntax error, insert \"Dimensions\" to complete ReferenceType",
+};
+
+pub const NOT_WITHIN_BOUNDS: MessageKey = MessageKey {
+    code: "M2253",
+    merapi: "type argument `{0}` is not within the bounds of type variable `{1}`",
+    javac: "type argument {0} is not within bounds of type-variable {1}",
+    ecj: "Bound mismatch: The type {0} is not a valid substitute for the bounded parameter <{1}>",
+};
+
+pub const GENERIC_ARRAY_CREATION: MessageKey = MessageKey {
+    code: "M2254",
+    merapi: "cannot create an array of a non-reifiable type",
+    javac: "generic array creation",
+    ecj: "Cannot create a generic array of {0}",
+};
+
+pub const NON_STATIC_TYPE_VAR: MessageKey = MessageKey {
+    code: "M2255",
+    merapi: "type variable `{0}` used in a static context",
+    javac: "non-static type variable {0} cannot be referenced from a static context",
+    ecj: "Cannot make a static reference to the non-static type {0}",
+};
+
+pub const TYPE_VAR_FOLLOWED_BY_BOUNDS: MessageKey = MessageKey {
+    code: "M2256",
+    merapi: "a type variable bound cannot be followed by other bounds",
+    javac: "a type variable may not be followed by other bounds",
+    ecj: "Cannot specify any additional bound {0} when first bound is a type parameter",
+};
+
+pub const INSTANCEOF_REIFIABLE_NOT_SAFE: MessageKey = MessageKey {
+    code: "M2257",
+    merapi: "`{0}` cannot be safely cast to `{1}`",
+    javac: "{0} cannot be safely cast to {1}",
+    ecj: "Cannot perform instanceof check against parameterized type {1}. Use the form {1} instead since further generic type information will be erased at runtime",
+};
+
+pub const CANT_DEREF_TYPE_VAR: MessageKey = MessageKey {
+    code: "M2259",
+    merapi: "cannot select from a type variable",
+    javac: "cannot select from a type variable",
+    ecj: "Illegal qualifier for {0}",
+};
+
+pub const EXPLICIT_PARAM_BOUNDS: MessageKey = MessageKey {
+    code: "M2260",
+    merapi: "explicit type argument `{5}` does not satisfy the bounds `{6}` of {0} `{1}`",
+    javac: "{0} {1} in {2} {3} cannot be applied to given types;\n  required: {4}\n  found:    {7}\n  reason: explicit type argument {5} does not conform to declared bound(s) {6}",
+    ecj: "Bound mismatch: The generic method {1}({4}) of type {3} is not applicable for the arguments ({7})",
+};
+
+pub const UNCHECKED_ASSIGN: MessageKey = MessageKey {
+    code: "W2001",
+    merapi: "unchecked conversion from `{0}` to `{1}`",
+    javac: "unchecked conversion\n  required: {1}\n  found:    {0}",
+    ecj: "Type safety: The expression of type {0} needs unchecked conversion to conform to {1}",
+};
+
+pub const UNCHECKED_CALL_MBR_OF_RAW_TYPE: MessageKey = MessageKey {
+    code: "W2002",
+    merapi: "unchecked call to `{0}` as a member of the raw type `{1}`",
+    javac: "unchecked call to {0} as a member of the raw type {1}",
+    ecj: "Type safety: The method {0} belongs to the raw type {1}. References to generic type {1} should be parameterized",
+};
+
+pub const UNCHECKED_ASSIGN_TO_VAR: MessageKey = MessageKey {
+    code: "W2003",
+    merapi: "unchecked assignment to `{0}` as a member of the raw type `{1}`",
+    javac: "unchecked assignment to variable {0} as member of raw type {1}",
+    ecj: "Type safety: The field {0} from the raw type {1} is assigned a value. References to generic type {1} should be parameterized",
+};
+
+pub const UNCHECKED_CAST_TO_TYPE: MessageKey = MessageKey {
+    code: "W2004",
+    merapi: "unchecked cast from `{0}` to `{1}`",
+    javac: "unchecked cast\n  required: {1}\n  found:    {0}",
+    ecj: "Type safety: Unchecked cast from {0} to {1}",
+};
+
+pub const UNCHECKED_GENERIC_ARRAY_CREATION: MessageKey = MessageKey {
+    code: "W2005",
+    merapi: "unchecked generic array creation for a varargs parameter of type `{0}`",
+    javac: "unchecked generic array creation for varargs parameter of type {0}",
+    ecj: "Type safety: A generic array of {0} is created for a varargs parameter",
+};
+
+pub const RAW_CLASS_USE: MessageKey = MessageKey {
+    code: "W2007",
+    merapi: "raw type `{0}`: missing type arguments for generic class `{1}`",
+    javac: "found raw type: {0}\n  missing type arguments for generic class {1}",
+    ecj: "{0} is a raw type. References to generic type {1} should be parameterized",
+};
+
+pub const UNCHECKED_FILENAME: MessageKey = MessageKey {
+    code: "N2001",
+    merapi: "{0} uses unchecked or unsafe operations.",
+    javac: "{0} uses unchecked or unsafe operations.",
+    ecj: "{0} uses unchecked or unsafe operations.",
+};
+
+pub const UNCHECKED_PLURAL: MessageKey = MessageKey {
+    code: "N2002",
+    merapi: "Some input files use unchecked or unsafe operations.",
+    javac: "Some input files use unchecked or unsafe operations.",
+    ecj: "Some input files use unchecked or unsafe operations.",
+};
+
+pub const UNCHECKED_RECOMPILE: MessageKey = MessageKey {
+    code: "N2003",
+    merapi: "Recompile with -Xlint:unchecked for details.",
+    javac: "Recompile with -Xlint:unchecked for details.",
+    ecj: "Recompile with -Xlint:unchecked for details.",
+};
+
+pub const DEPRECATED_FILENAME: MessageKey = MessageKey {
+    code: "N2004",
+    merapi: "{0} uses or overrides a deprecated API.",
+    javac: "{0} uses or overrides a deprecated API.",
+    ecj: "{0} uses or overrides a deprecated API.",
+};
+
+pub const DEPRECATED_PLURAL: MessageKey = MessageKey {
+    code: "N2005",
+    merapi: "Some input files use or override a deprecated API.",
+    javac: "Some input files use or override a deprecated API.",
+    ecj: "Some input files use or override a deprecated API.",
+};
+
+pub const DEPRECATED_RECOMPILE: MessageKey = MessageKey {
+    code: "N2006",
+    merapi: "Recompile with -Xlint:deprecation for details.",
+    javac: "Recompile with -Xlint:deprecation for details.",
+    ecj: "Recompile with -Xlint:deprecation for details.",
+};
+
+pub const HAS_BEEN_DEPRECATED: MessageKey = MessageKey {
+    code: "W2008",
+    merapi: "`{0}` in `{1}` has been deprecated",
+    javac: "{0} in {1} has been deprecated",
+    ecj: "The {0} from the type {1} is deprecated",
+};
+
+pub const UNCHECKED_METH_INVOCATION_APPLIED: MessageKey = MessageKey {
+    code: "W2006",
+    merapi: "unchecked invocation of {0} `{1}` in {2} `{3}`",
+    javac: "unchecked method invocation: {0} {1} in {2} {3} is applied to given types\n  required: {4}\n  found:    {5}",
+    ecj: "Type safety: Unchecked invocation {1}({5}) of the generic method {1}({4}) of type {3}",
+};
+
+pub const HAS_BEEN_DEPRECATED_FOR_REMOVAL: MessageKey = MessageKey {
+    code: "W2009",
+    merapi: "`{0}` in `{1}` has been deprecated and marked for removal",
+    javac: "{0} in {1} has been deprecated and marked for removal",
+    ecj: "The {0} from the type {1} has been deprecated and marked for removal",
+};
+
+pub const UNCHECKED_VARARGS_NON_REIFIABLE: MessageKey = MessageKey {
+    code: "W2010",
+    merapi: "possible heap pollution from the parameterized varargs type `{0}`",
+    javac: "Possible heap pollution from parameterized vararg type {0}",
+    ecj: "Type safety: Potential heap pollution via varargs parameter {0}",
+};
+
+pub const CANT_APPLY_REASON: MessageKey = MessageKey {
+    code: "M2262",
+    merapi: "{0} `{1}` of {2} `{3}` cannot be applied: {4}",
+    javac: "{0} {1} in {2} {3} cannot be applied to given types;\n  reason: {4}",
+    ecj: "The {0} {1} of type {3} is not applicable: {4}",
+};
+
+pub const FOREACH_NOT_APPLICABLE: MessageKey = MessageKey {
+    code: "M2261",
+    merapi: "for-each needs an array or a `java.lang.Iterable`, found `{0}`",
+    javac: "for-each not applicable to expression type\n  required: array or java.lang.Iterable\n  found:    {0}",
+    ecj: "Can only iterate over an array or an instance of java.lang.Iterable",
+};

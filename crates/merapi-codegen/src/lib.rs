@@ -53,6 +53,14 @@ pub fn generate(
         if let Some(c) = constant {
             fb.attributes.push(Attr::ConstantValue(c));
         }
+        if let Some(sig) = f.signature {
+            let i = cb.pool.utf8(sig.as_str());
+            cb.fields
+                .last_mut()
+                .expect("field just added")
+                .attributes
+                .push(Attr::Signature(i));
+        }
     }
     if unit.uses_assert {
         cb.add_field(0x1018, "$assertionsDisabled", "Z");
@@ -104,9 +112,10 @@ pub fn generate(
         let thrown: Vec<u16> = m
             .throws
             .iter()
-            .filter_map(Type::class_id)
+            .filter_map(|t| t.erasure(model).class_id())
             .map(|c| cb.pool.class(model.class_name(c).as_str()))
             .collect();
+        let signature = m.signature.map(|s| cb.pool.utf8(s.as_str()));
         let mb = cb.add_method(
             access(m.flags, method_mask),
             m.name.as_str(),
@@ -117,6 +126,9 @@ pub fn generate(
         }
         if !thrown.is_empty() {
             mb.attributes.push(Attr::Exceptions(thrown));
+        }
+        if let Some(i) = signature {
+            mb.attributes.push(Attr::Signature(i));
         }
     }
     if unit.uses_assert || unit.initializers.iter().any(Initializer::is_static) {
@@ -149,6 +161,10 @@ pub fn generate(
         uses_indy |= indy;
         let mb = cb.add_method(0x0008, "<clinit>", "()V");
         mb.set_code(code);
+    }
+    if let Some(sig) = unit.signature {
+        let i = cb.pool.utf8(sig.as_str());
+        cb.attributes.push(Attr::Signature(i));
     }
     if opts.source {
         let i = cb.pool.utf8(unit.source_file.as_str());

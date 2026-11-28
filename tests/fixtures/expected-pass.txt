@@ -12,9 +12,15 @@ basic/control-flow
 basic/debug-vars
 basic/deep-expressions
 basic/definite-assignment
+basic/deprecation-note
 basic/fields-compound
 basic/flow-targets
 basic/frames
+basic/generics-basic
+basic/generics-bridges
+basic/generics-hierarchy
+basic/generics-raw
+basic/generics-wildcards
 basic/hello
 basic/inheritance
 basic/interfaces
@@ -67,6 +73,8 @@ errors/final-fields-attr
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
+errors/generics-attr
+errors/generics-decl
 errors/header-errors
 errors/implicit-super
 errors/incompatible-types

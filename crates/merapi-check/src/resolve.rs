@@ -1,7 +1,10 @@
 use merapi_diag::MessageKey;
 use merapi_model::{
-    ClassId, ConstValue, FieldId, FieldLookup, Flags, ModuleId, PrimitiveType, Type,
+    ClassId, ConstValue, FieldId, FieldLookup, Flags, MethodInfo, ModuleId, PrimitiveType, Type,
+    TypeVarId,
 };
+
+use crate::generics::{Conversion, TypeOps};
 use merapi_span::{Span, Symbol, TextSize};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::SyntaxToken;
@@ -30,6 +33,11 @@ pub struct Cand {
     pub ret: Type,
     pub descriptor: Symbol,
     pub thrown: Box<[Type]>,
+    pub type_params: Vec<TypeVarId>,
+    pub infer: bool,
+    pub raw_site: Option<Type>,
+    pub erased_params_changed: bool,
+    pub bad_type_args: Option<String>,
 }
 
 pub fn thrown_types(info: &merapi_model::MethodInfo, model: &merapi_model::Model) -> Box<[Type]> {
@@ -89,7 +97,11 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
             if !m.flags.contains(Flags::ABSTRACT) || m.flags.contains(Flags::STATIC) {
                 continue;
             }
-            let erased: Vec<Type> = m.params.iter().map(|p| p.erasure(model)).collect();
+            let erased: Vec<Type> = m
+                .params
+                .iter()
+                .map(|p| cx.types.member_erasure(cx.class, s, p))
+                .collect();
             let implemented = supers.iter().any(|&c| {
                 model.complete(c).is_ok_and(|ci| {
                     ci.methods.iter().any(|o| {
@@ -97,15 +109,27 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
                             && !o.flags.contains(Flags::ABSTRACT)
                             && !o.flags.contains(Flags::STATIC)
                             && o.params.len() == erased.len()
-                            && o.params
+                            && (o
+                                .params
                                 .iter()
                                 .zip(&erased)
-                                .all(|(a, b)| a.erasure(model) == *b)
+                                .all(|(a, b)| cx.types.member_erasure(cx.class, c, a) == *b)
+                                || (c != cx.class
+                                    && cx.types.is_subclass(c, s)
+                                    && o.params.iter().zip(m.params.iter()).all(|(a, b)| {
+                                        cx.types.member_erasure(c, c, a)
+                                            == cx.types.member_erasure(c, s, b)
+                                    })))
                     })
                 })
             });
             if !implemented {
-                let desc = format!("{}({})", m.name, cx.types.display_list(&erased));
+                let shown: Vec<Type> = m
+                    .params
+                    .iter()
+                    .map(|p| cx.types.member_type(&cx.this_type, s, p))
+                    .collect();
+                let desc = format!("{}({})", m.name, cx.types.display_list(&shown));
                 return Some((desc, s));
             }
         }
@@ -183,14 +207,25 @@ impl Attr<'_, '_> {
         let Some(info) = model.field(field) else {
             return Expr::error(pos);
         };
-        let ty = info.ty.erasure(model);
         let name = info.name;
         let is_static = info.flags.contains(Flags::STATIC);
         let flags = info.flags;
-        let descriptor = Symbol::intern(&ty.descriptor(model));
-        let is_super = receiver.as_ref().is_some_and(|r| {
-            matches!(r.kind, ExprKind::This) && r.ty != Type::class(self.cx.class)
-        });
+        let descriptor = info.descriptor;
+        let declared = info.ty.clone();
+        let ty = if is_static {
+            declared.clone()
+        } else {
+            let site_ty = match &receiver {
+                Some(r) => r.ty.clone(),
+                None if site == self.cx.class => self.cx.this_type.clone(),
+                None => Type::class(site),
+            };
+            let types = self.types();
+            types.upper_bound(&types.member_type(&site_ty, field.class, &declared))
+        };
+        let is_super = receiver
+            .as_ref()
+            .is_some_and(|r| matches!(r.kind, ExprKind::This) && r.ty != self.cx.this_type);
         let prev = std::mem::replace(&mut self.select_super, is_super);
         let ok = self.accessible(field.class, flags, site);
         self.select_super = prev;
@@ -200,6 +235,7 @@ impl Attr<'_, '_> {
             self.error(key, at, &[name.to_string(), owner]);
             return Expr::error(pos);
         }
+        self.check_deprecated(flags, field.class, name.to_string(), at);
         let owner_is_interface = self.types().is_interface(site);
         let member = MemberRef {
             owner: site,
@@ -207,8 +243,8 @@ impl Attr<'_, '_> {
             descriptor,
             owner_is_interface,
         };
-        let constant = self.field_constant(field, &ty);
-        let this_type = Type::class(self.cx.class);
+        let constant = self.field_constant(field, &declared);
+        let this_type = self.cx.this_type.clone();
         let named = match &receiver {
             None => !explicit_type,
             Some(r) => matches!(r.kind, ExprKind::This) && r.ty == this_type,
@@ -253,7 +289,7 @@ impl Attr<'_, '_> {
                             &[name.to_string()],
                         );
                     }
-                    Expr::new(ExprKind::This, Type::class(self.cx.class), pos)
+                    Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
                 }
             };
             let mut e = Expr::new(
@@ -409,8 +445,10 @@ impl Attr<'_, '_> {
                         Type::Primitive(PrimitiveType::Int),
                         pos,
                     )),
-                    Type::Class(c) => {
-                        let class = c.class;
+                    t @ (Type::Class(_) | Type::TypeVar(_)) => {
+                        let Some(class) = self.types().erasure(t).class_id() else {
+                            return Resolved::Error;
+                        };
                         if let Ok(FieldLookup::Found(f)) = model.find_field(class, &name) {
                             return Resolved::Value(self.field_expr(
                                 class,
@@ -455,9 +493,115 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub fn method_candidates(&self, site: ClassId, name: &str) -> (Vec<Cand>, Option<Flags>) {
+    pub fn member_cand(
+        &self,
+        site_ty: &Type,
+        owner: ClassId,
+        info: &MethodInfo,
+        targs: Option<&[Type]>,
+    ) -> Cand {
+        let model = self.model();
+        let types = self.types();
+        let is_static = info.flags.contains(Flags::STATIC);
+        let mut params: Vec<Type> = info.params.to_vec();
+        let mut ret = if info.is_constructor() {
+            Type::Void
+        } else {
+            info.ret.clone()
+        };
+        let mut type_params = info.type_params.to_vec();
+        let mut thrown: Vec<Type> = info.throws.to_vec();
+        let mut raw_site = None;
+        let mut erased_params_changed = false;
+        if !is_static && types.is_generic(owner) {
+            let base = types.as_super(&types.upper_bound(site_ty), owner);
+            if let Some(base) = base.filter(|b| types.is_raw(b)) {
+                erased_params_changed = params.iter().any(|p| p.erasure(model) != *p);
+                params = params.iter().map(|p| p.erasure(model)).collect();
+                ret = ret.erasure(model);
+                thrown = thrown.iter().map(|t| t.erasure(model)).collect();
+                type_params.clear();
+                raw_site = Some(base);
+            } else {
+                params = params
+                    .iter()
+                    .map(|p| types.member_type(site_ty, owner, p))
+                    .collect();
+                ret = types.member_type(site_ty, owner, &ret);
+                thrown = thrown
+                    .iter()
+                    .map(|t| types.member_type(site_ty, owner, t))
+                    .collect();
+            }
+        }
+        let mut infer = false;
+        let mut bad_type_args = None;
+        if !type_params.is_empty() {
+            match targs {
+                Some(ta) if ta.len() == type_params.len() => {
+                    for (v, a) in type_params.iter().zip(ta) {
+                        for b in types.type_var_bounds(*v) {
+                            let bound = types.subst(&b, &type_params, ta);
+                            if !types.is_subtype(a, &bound) && bad_type_args.is_none() {
+                                bad_type_args = Some(format!(
+                                    "explicit type argument {} does not conform to declared bound(s) {}",
+                                    types.display(a),
+                                    types.display(&bound)
+                                ));
+                            }
+                        }
+                    }
+                    params = params
+                        .iter()
+                        .map(|p| types.subst(p, &type_params, ta))
+                        .collect();
+                    ret = types.subst(&ret, &type_params, ta);
+                    thrown = thrown
+                        .iter()
+                        .map(|t| types.subst(t, &type_params, ta))
+                        .collect();
+                }
+                Some(_) => {
+                    bad_type_args = Some(format!(
+                        "wrong number of type arguments; required {}",
+                        type_params.len()
+                    ));
+                }
+                None => {
+                    infer = true;
+                    params = params.iter().map(|p| p.erasure(model)).collect();
+                    ret = ret.erasure(model);
+                    thrown = thrown.iter().map(|t| t.erasure(model)).collect();
+                }
+            }
+        }
+        Cand {
+            owner,
+            name: info.name,
+            params,
+            varargs: info.is_varargs(),
+            flags: info.flags,
+            ret,
+            descriptor: info.descriptor,
+            thrown: thrown.into_boxed_slice(),
+            type_params,
+            infer,
+            raw_site,
+            erased_params_changed,
+            bad_type_args,
+        }
+    }
+
+    pub fn method_candidates(
+        &self,
+        site_ty: &Type,
+        site: ClassId,
+        name: &str,
+        targs: Option<&[Type]>,
+    ) -> (Vec<Cand>, Option<Flags>) {
         let model = self.model();
         let mut out: Vec<Cand> = Vec::new();
+        let mut keys: Vec<Vec<Type>> = Vec::new();
         let mut hidden = None;
         let mut ids = model.methods_named(site, name).unwrap_or_default();
         if self.types().is_interface(site) {
@@ -483,14 +627,34 @@ impl Attr<'_, '_> {
             {
                 continue;
             }
-            let params: Vec<Type> = info.params.iter().map(|p| p.erasure(model)).collect();
-            if let Some(i) = out
+            let key: Vec<Type> = info
+                .params
                 .iter()
-                .position(|c| c.params == params && c.name == info.name)
+                .map(|p| self.types().member_erasure(site, id.class, p))
+                .collect();
+            if let Some(i) = keys
+                .iter()
+                .zip(&out)
+                .position(|(k, c)| *k == key && c.name == info.name)
             {
                 if out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT) {
                     let other = thrown_types(info, model);
                     let merged = self.intersect_thrown(&out[i].thrown, &other);
+                    let candidate = self.member_cand(site_ty, id.class, info, targs);
+                    let types = self.types();
+                    let sub = |a: &[Type], b: &[Type]| {
+                        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| types.is_subtype(x, y))
+                    };
+                    let new_params = sub(&candidate.params, &out[i].params);
+                    let old_params = sub(&out[i].params, &candidate.params);
+                    let better = if new_params != old_params {
+                        new_params
+                    } else {
+                        self.more_specific_return(&candidate.ret, &out[i].ret)
+                    };
+                    if better && self.accessible(id.class, info.flags, site) {
+                        out[i] = candidate;
+                    }
                     out[i].thrown = merged.into_boxed_slice();
                 }
                 continue;
@@ -499,18 +663,25 @@ impl Attr<'_, '_> {
                 hidden = hidden.or(Some(info.flags));
                 continue;
             }
-            out.push(Cand {
-                owner: id.class,
-                name: info.name,
-                params,
-                varargs: info.is_varargs(),
-                flags: info.flags,
-                ret: info.ret.erasure(model),
-                descriptor: info.descriptor,
-                thrown: thrown_types(info, model),
-            });
+            keys.push(key);
+            out.push(self.member_cand(site_ty, id.class, info, targs));
         }
         (out, hidden)
+    }
+
+    fn more_specific_return(&self, new: &Type, old: &Type) -> bool {
+        let types = self.types();
+        if !new.is_reference() || !old.is_reference() || types.is_same_type(new, old) {
+            return false;
+        }
+        if types.is_subtype(new, old) {
+            return !types.is_subtype(old, new);
+        }
+        if types.is_subtype(old, new) {
+            return false;
+        }
+        let (en, eo) = (types.erasure(new), types.erasure(old));
+        en != eo && types.is_subtype(&en, &eo)
     }
 
     fn intersect_thrown(&self, a: &[Type], b: &[Type]) -> Vec<Type> {
@@ -528,7 +699,7 @@ impl Attr<'_, '_> {
         out
     }
 
-    pub fn ctor_candidates(&self, class: ClassId) -> (Vec<Cand>, Option<Flags>) {
+    pub fn ctor_candidates(&self, site_ty: &Type, class: ClassId) -> (Vec<Cand>, Option<Flags>) {
         let model = self.model();
         let mut out = Vec::new();
         let mut hidden = None;
@@ -543,18 +714,20 @@ impl Attr<'_, '_> {
                 hidden = hidden.or(Some(info.flags));
                 continue;
             }
-            out.push(Cand {
-                owner: class,
-                name: info.name,
-                params: info.params.iter().map(|p| p.erasure(model)).collect(),
-                varargs: info.is_varargs(),
-                flags: info.flags,
-                ret: Type::Void,
-                descriptor: info.descriptor,
-                thrown: thrown_types(info, model),
-            });
+            out.push(self.member_cand(site_ty, class, info, None));
         }
         (out, hidden)
+    }
+
+    pub fn unboxed(&self, ty: &Type) -> Option<PrimitiveType> {
+        match ty {
+            Type::Class(_) => self.syms().unboxed(ty),
+            Type::TypeVar(_) | Type::Wildcard(_) => {
+                let erased = self.types().erasure(&self.types().upper_bound(ty));
+                self.syms().unboxed(&erased)
+            }
+            _ => None,
+        }
     }
 
     pub fn compatible(&self, arg: &Expr, param: &Type, loose: bool) -> bool {
@@ -563,13 +736,16 @@ impl Attr<'_, '_> {
             (Type::Error, _) | (_, Type::Error) => true,
             (Type::Primitive(a), Type::Primitive(b)) => prim_widens(*a, *b),
             (Type::Primitive(a), t) => loose && self.types().is_subtype(&syms.boxed(*a), t),
-            (s, Type::Primitive(b)) => loose && syms.unboxed(s).is_some_and(|a| prim_widens(a, *b)),
+            (s, Type::Primitive(b)) => loose && self.unboxed(s).is_some_and(|a| prim_widens(a, *b)),
             (Type::Void, _) => false,
-            (s, t) => self.types().is_subtype(s, t),
+            (s, t) => self.types().is_subtype_unchecked(s, t) != Conversion::No,
         }
     }
 
     fn applicable(&self, c: &Cand, args: &[Expr], phase: u8) -> bool {
+        if c.bad_type_args.is_some() {
+            return false;
+        }
         match phase {
             1 | 2 => {
                 c.params.len() == args.len()
@@ -671,6 +847,9 @@ impl Attr<'_, '_> {
     }
 
     pub fn mismatch_reason(&self, c: &Cand, args: &[Expr]) -> String {
+        if let Some(reason) = &c.bad_type_args {
+            return reason.clone();
+        }
         let n = c.params.len();
         if c.varargs && args.len() + 1 >= n {
             for (i, a) in args.iter().enumerate() {
@@ -723,21 +902,37 @@ impl Attr<'_, '_> {
             } else {
                 self.types().display_list(&c.params)
             };
-            let reason = self.mismatch_reason(c, args);
+            let owner = c.owner;
+            let owner_ty = self.types().this_type(owner);
+            let reason = format!(
+                "{}{}",
+                self.mismatch_reason(c, args),
+                self.where_clause(std::slice::from_ref(&owner_ty))
+            );
+            let owner_shown = self.display(&owner_ty);
+            let kind = self.types().kind_name(owner).to_string();
+            if c.bad_type_args.is_some() {
+                let what = if ctor { "constructor" } else { "method" };
+                self.error(
+                    messages::CANT_APPLY_REASON,
+                    at,
+                    &[what.to_string(), shown, kind, owner_shown, reason],
+                );
+                return;
+            }
             let key = if ctor {
                 messages::CANT_APPLY_CTOR
             } else {
                 messages::CANT_APPLY_METHOD
             };
-            let owner = c.owner;
             self.error(
                 key,
                 at,
                 &[
                     shown,
                     String::new(),
-                    self.types().kind_name(owner).to_string(),
-                    self.types().simple_name(owner),
+                    kind,
+                    owner_shown,
                     required,
                     args_text,
                     reason,

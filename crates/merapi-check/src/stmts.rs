@@ -48,8 +48,8 @@ impl Attr<'_, '_> {
     }
 
     fn close_method(&mut self, ty: &Type) -> Option<(InvokeKind, MemberRef, Box<[Type]>)> {
-        let class = ty.class_id()?;
-        let (cands, _) = self.method_candidates(class, "close");
+        let class = self.types().erasure(ty).class_id()?;
+        let (cands, _) = self.method_candidates(ty, class, "close", None);
         match self.select(&cands, &[]) {
             Selection::Found(i, _) => {
                 let cand = cands[i].clone();
@@ -365,7 +365,17 @@ impl Attr<'_, '_> {
         if matches!(ty, Type::Error) {
             return Expr::error(pos);
         }
-        Expr::new(ExprKind::ClassLit(ty), Type::class(self.syms().class), pos)
+        let arg = match &ty {
+            Type::Primitive(p) => self.syms().boxed(*p),
+            Type::Void => self
+                .model()
+                .find("java/lang/Void")
+                .map(Type::class)
+                .unwrap_or(Type::Error),
+            other => self.types().erasure(other),
+        };
+        let lit_ty = Type::parameterized(self.syms().class, vec![arg], None);
+        Expr::new(ExprKind::ClassLit(ty), lit_ty, pos)
     }
 
     pub(crate) fn switch_stmt(&mut self, sw: &ast::SwitchStmt, node: &SyntaxNode) -> StmtKind {

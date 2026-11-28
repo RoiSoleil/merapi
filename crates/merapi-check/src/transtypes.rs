@@ -1,0 +1,468 @@
+use merapi_model::{ModuleId, PrimitiveType, Type};
+use merapi_span::Symbol;
+use rustc_hash::FxHashMap;
+
+use crate::ir::*;
+use crate::types::Types;
+
+pub struct TransTypes<'a, 'b> {
+    types: &'a Types<'a>,
+    locals: &'b [LocalVar],
+    ret: Type,
+    fields: FxHashMap<Symbol, Type>,
+    methods: FxHashMap<Symbol, (Vec<Type>, Type)>,
+}
+
+fn take(e: &mut Expr) -> Expr {
+    std::mem::replace(e, Expr::error(e.pos))
+}
+
+fn boxed_take(e: &mut Box<Expr>) -> Expr {
+    take(e)
+}
+
+impl<'a, 'b> TransTypes<'a, 'b> {
+    pub fn new(types: &'a Types<'a>, locals: &'b [LocalVar], ret: &Type) -> TransTypes<'a, 'b> {
+        TransTypes {
+            types,
+            locals,
+            ret: types.erasure(ret),
+            fields: FxHashMap::default(),
+            methods: FxHashMap::default(),
+        }
+    }
+
+    fn parse_one(&self, s: &str) -> (Type, usize) {
+        let bytes = s.as_bytes();
+        let mut dims = 0;
+        while bytes.get(dims) == Some(&b'[') {
+            dims += 1;
+        }
+        let (mut ty, len) = match bytes.get(dims) {
+            Some(b'L') => {
+                let end = s[dims..].find(';').map_or(s.len(), |e| e + dims);
+                let name = &s[dims + 1..end];
+                let class = self.types.model.enter_class(ModuleId::UNNAMED, name);
+                (Type::class(class), end + 1)
+            }
+            Some(b'V') => (Type::Void, dims + 1),
+            Some(&c) => (
+                PrimitiveType::from_descriptor(c).map_or(Type::Error, Type::Primitive),
+                dims + 1,
+            ),
+            None => (Type::Error, dims),
+        };
+        for _ in 0..dims {
+            ty = Type::array(ty);
+        }
+        (ty, len)
+    }
+
+    fn field_type(&mut self, desc: Symbol) -> Type {
+        if let Some(t) = self.fields.get(&desc) {
+            return t.clone();
+        }
+        let t = self.parse_one(desc.as_str()).0;
+        self.fields.insert(desc, t.clone());
+        t
+    }
+
+    fn method_type(&mut self, desc: Symbol) -> (Vec<Type>, Type) {
+        if let Some(t) = self.methods.get(&desc) {
+            return t.clone();
+        }
+        let s = desc.as_str();
+        let mut params = Vec::new();
+        let mut i = 1;
+        while i < s.len() && s.as_bytes()[i] != b')' {
+            let (t, len) = self.parse_one(&s[i..]);
+            if len == 0 {
+                break;
+            }
+            params.push(t);
+            i += len;
+        }
+        let ret = self.parse_one(s.get(i + 1..).unwrap_or("V")).0;
+        let out = (params, ret);
+        self.methods.insert(desc, out.clone());
+        out
+    }
+
+    fn erase(&self, t: &Type) -> Type {
+        match t {
+            Type::Primitive(_) | Type::Void | Type::Null | Type::Error => t.clone(),
+            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => t.clone(),
+            _ => self.types.erasure(t),
+        }
+    }
+
+    fn assignable(&self, s: &Type, t: &Type) -> bool {
+        s == t
+            || matches!(s, Type::Null | Type::Error)
+            || matches!(t, Type::Error)
+            || t.class_id() == Some(self.types.syms.object)
+            || self.types.is_subtype(s, t)
+    }
+
+    pub fn expr(&mut self, e: Expr, pt: Option<&Type>) -> Expr {
+        let orig = e.ty.clone();
+        let e = self.inner(e);
+        if e.ty.is_primitive() || matches!(e.ty, Type::Void | Type::Null | Type::Error) {
+            return e;
+        }
+        let target = match pt {
+            Some(p) if p.is_primitive() => self.erase(&orig),
+            Some(p) => p.clone(),
+            None => return e,
+        };
+        if target.is_primitive() || self.assignable(&e.ty, &target) {
+            return e;
+        }
+        let pos = e.pos;
+        Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos)
+    }
+
+    fn sub(&mut self, e: &mut Box<Expr>, pt: Option<&Type>) {
+        let v = boxed_take(e);
+        **e = self.expr(v, pt);
+    }
+
+    fn sub_erased(&mut self, e: &mut Box<Expr>) {
+        let pt = self.erase(&e.ty);
+        self.sub(e, Some(&pt));
+    }
+
+    fn lvalue(&mut self, mut e: Expr) -> Expr {
+        match &mut e.kind {
+            ExprKind::Local(id) => {
+                e.ty = self.erase(&self.locals[id.index()].ty);
+            }
+            ExprKind::Field {
+                receiver, field, ..
+            } => {
+                self.sub_erased(receiver);
+                e.ty = self.field_type(field.descriptor);
+            }
+            ExprKind::StaticField { field, .. } => {
+                e.ty = self.field_type(field.descriptor);
+            }
+            ExprKind::ArrayElement { array, index } => {
+                self.sub_erased(array);
+                self.sub(index, None);
+                e.ty = match &array.ty {
+                    Type::Array(c) => (**c).clone(),
+                    _ => self.erase(&e.ty),
+                };
+            }
+            ExprKind::Seq { first, then } => {
+                self.sub(first, None);
+                let t = boxed_take(then);
+                **then = self.lvalue(t);
+                e.ty = then.ty.clone();
+            }
+            _ => {
+                e = self.inner(e);
+            }
+        }
+        e
+    }
+
+    fn inner(&mut self, mut e: Expr) -> Expr {
+        let types = self.types;
+        match &mut e.kind {
+            ExprKind::Const
+            | ExprKind::Null
+            | ExprKind::This
+            | ExprKind::AssertionsDisabled
+            | ExprKind::Error => {
+                e.ty = self.erase(&e.ty);
+            }
+            ExprKind::ClassLit(t) => {
+                *t = self.erase(t);
+                e.ty = self.erase(&e.ty);
+            }
+            ExprKind::Local(_) | ExprKind::StaticField { .. } | ExprKind::Field { .. } => {
+                return self.lvalue(e);
+            }
+            ExprKind::ArrayElement { .. } => return self.lvalue(e),
+            ExprKind::ArrayLength(a) => self.sub_erased(a),
+            ExprKind::Invoke {
+                receiver,
+                method,
+                args,
+                param_types,
+                ..
+            } => {
+                if let Some(r) = receiver {
+                    self.sub_erased(r);
+                }
+                let (declared, ret) = self.method_type(method.descriptor);
+                let pts: Vec<Type> = if param_types.len() == args.len() {
+                    param_types.iter().map(|t| self.erase(t)).collect()
+                } else {
+                    declared
+                };
+                for (a, p) in args.iter_mut().zip(pts.iter()) {
+                    let v = take(a);
+                    *a = self.expr(v, Some(p));
+                }
+                e.ty = ret;
+            }
+            ExprKind::New {
+                args,
+                param_types,
+                ctor,
+                ..
+            } => {
+                let pts: Vec<Type> = if param_types.len() == args.len() {
+                    param_types.iter().map(|t| self.erase(t)).collect()
+                } else {
+                    self.method_type(ctor.descriptor).0
+                };
+                for (a, p) in args.iter_mut().zip(pts.iter()) {
+                    let v = take(a);
+                    *a = self.expr(v, Some(p));
+                }
+                e.ty = self.erase(&e.ty);
+            }
+            ExprKind::NewArray { dims } => {
+                for d in dims.iter_mut() {
+                    let v = take(d);
+                    *d = self.expr(v, None);
+                }
+                e.ty = self.erase(&e.ty);
+            }
+            ExprKind::ArrayLiteral { elements } => {
+                let ty = self.erase(&e.ty);
+                let component = match &ty {
+                    Type::Array(c) => Some((**c).clone()),
+                    _ => None,
+                };
+                for el in elements.iter_mut() {
+                    let v = take(el);
+                    *el = self.expr(v, component.as_ref());
+                }
+                e.ty = ty;
+            }
+            ExprKind::Unary { operand, .. } => self.sub(operand, None),
+            ExprKind::Not(x) => self.sub(x, None),
+            ExprKind::Convert { expr, .. } => self.sub(expr, None),
+            ExprKind::Box { expr, .. } => self.sub(expr, None),
+            ExprKind::Unbox { expr, prim } => {
+                let boxed = types.syms.boxed(*prim);
+                self.sub(expr, Some(&boxed));
+            }
+            ExprKind::Binary { lhs, rhs, .. }
+            | ExprKind::RefCompare { lhs, rhs, .. }
+            | ExprKind::CondAnd(lhs, rhs)
+            | ExprKind::CondOr(lhs, rhs) => {
+                self.sub(lhs, None);
+                self.sub(rhs, None);
+            }
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let ty = self.erase(&e.ty);
+                self.sub(cond, None);
+                self.sub(then, Some(&ty));
+                self.sub(otherwise, Some(&ty));
+                e.ty = ty;
+            }
+            ExprKind::InstanceOf { expr, test } => {
+                self.sub(expr, None);
+                *test = self.erase(test);
+            }
+            ExprKind::CheckCast(inner) => {
+                let target = self.erase(&e.ty);
+                let v = boxed_take(inner);
+                let mut v = self.expr(v, Some(&target));
+                if let ExprKind::CheckCast(x) = &mut v.kind
+                    && v.ty == target
+                {
+                    v = boxed_take(x);
+                }
+                if target.is_reference() && self.assignable(&v.ty, &target) && !v.ty.is_primitive()
+                {
+                    return v;
+                }
+                **inner = v;
+                e.ty = target;
+            }
+            ExprKind::StringConcat(parts) => {
+                let string = types.syms.string_type();
+                for p in parts.iter_mut() {
+                    let v = take(p);
+                    let pt = types.syms.is_string(&v.ty).then_some(&string);
+                    *p = self.expr(v, pt);
+                }
+                e.ty = string;
+            }
+            ExprKind::Seq { first, then } => {
+                self.sub(first, None);
+                let t = boxed_take(then);
+                **then = self.inner(t);
+                e.ty = then.ty.clone();
+            }
+            ExprKind::Assign { target, value } => {
+                let t = boxed_take(target);
+                **target = self.lvalue(t);
+                let pt = target.ty.clone();
+                self.sub(value, Some(&pt));
+                e.ty = pt;
+            }
+            ExprKind::CompoundAssign {
+                target,
+                value,
+                operand,
+                ..
+            } => {
+                let t = boxed_take(target);
+                **target = self.lvalue(t);
+                let string = types.syms.string_type();
+                let pt = (*operand == Operand::String && types.syms.is_string(&value.ty))
+                    .then_some(&string);
+                self.sub(value, pt);
+                e.ty = target.ty.clone();
+            }
+            ExprKind::IncDec { target, .. } => {
+                let t = boxed_take(target);
+                **target = self.lvalue(t);
+                e.ty = target.ty.clone();
+            }
+        }
+        e
+    }
+
+    pub fn block(&mut self, b: &mut Block) {
+        for s in b.stmts.iter_mut() {
+            self.stmt(s);
+        }
+    }
+
+    fn opt(&mut self, e: &mut Option<Expr>, pt: Option<&Type>) {
+        if let Some(x) = e.take() {
+            *e = Some(self.expr(x, pt));
+        }
+    }
+
+    fn at(&mut self, e: &mut Expr, pt: Option<&Type>) {
+        let v = take(e);
+        *e = self.expr(v, pt);
+    }
+
+    fn at_erased(&mut self, e: &mut Expr) {
+        let pt = self.erase(&e.ty);
+        self.at(e, Some(&pt));
+    }
+
+    pub fn stmt(&mut self, s: &mut Stmt) {
+        let boolean = Type::Primitive(PrimitiveType::Boolean);
+        match &mut s.kind {
+            StmtKind::Expr(e) => self.at(e, None),
+            StmtKind::Local { local, init } => {
+                let pt = self.erase(&self.locals[local.index()].ty);
+                self.opt(init, Some(&pt));
+            }
+            StmtKind::Block(b) => self.block(b),
+            StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.at(cond, Some(&boolean));
+                self.stmt(then);
+                if let Some(o) = otherwise {
+                    self.stmt(o);
+                }
+            }
+            StmtKind::While { cond, body, .. } | StmtKind::DoWhile { cond, body, .. } => {
+                self.at(cond, Some(&boolean));
+                self.stmt(body);
+            }
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+                ..
+            } => {
+                for i in init.iter_mut() {
+                    self.stmt(i);
+                }
+                self.opt(cond, Some(&boolean));
+                for u in update.iter_mut() {
+                    self.stmt(u);
+                }
+                self.stmt(body);
+            }
+            StmtKind::ForEachArray { array, body, .. } => {
+                self.at_erased(array);
+                self.stmt(body);
+            }
+            StmtKind::Labeled { body, .. } => self.stmt(body),
+            StmtKind::Return(e) => {
+                let ret = self.ret.clone();
+                self.opt(e, Some(&ret));
+            }
+            StmtKind::Throw(e) => self.at_erased(e),
+            StmtKind::Try(t) => {
+                for r in t.resources.iter_mut() {
+                    let pt = self.erase(&self.locals[r.var.index()].ty);
+                    self.at(&mut r.init, Some(&pt));
+                }
+                self.block(&mut t.body);
+                for c in t.catches.iter_mut() {
+                    self.block(&mut c.body);
+                }
+                if let Some(f) = &mut t.finalizer {
+                    self.block(f);
+                }
+            }
+            StmtKind::Switch(sw) => {
+                self.at_erased(&mut sw.selector);
+                for c in sw.cases.iter_mut() {
+                    for st in c.stmts.iter_mut() {
+                        self.stmt(st);
+                    }
+                }
+            }
+            StmtKind::Synchronized { lock, body, .. } => {
+                self.at_erased(lock);
+                self.block(body);
+            }
+            StmtKind::Assert { cond, detail, .. } => {
+                self.at(cond, Some(&boolean));
+                if let Some(d) = detail {
+                    self.at_erased(d);
+                }
+            }
+            StmtKind::Break(_) | StmtKind::Continue(_) | StmtKind::Empty => {}
+        }
+    }
+}
+
+pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) {
+    for m in unit.methods.iter_mut() {
+        let Some(body) = &mut m.body else {
+            continue;
+        };
+        let mut tt = TransTypes::new(types, &m.locals, &m.ret);
+        tt.block(body);
+    }
+    for init in unit.initializers.iter_mut() {
+        match init {
+            Initializer::Field { field, value, .. } => {
+                let mut tt = TransTypes::new(types, &[], &Type::Void);
+                let pt = tt.field_type(field.descriptor);
+                let v = take(value);
+                *value = tt.expr(v, Some(&pt));
+            }
+            Initializer::Block { locals, body, .. } => {
+                let mut tt = TransTypes::new(types, locals, &Type::Void);
+                tt.block(body);
+            }
+        }
+    }
+}

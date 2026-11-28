@@ -120,17 +120,79 @@ fn debug_info(options: &Options) -> DebugInfo {
     info
 }
 
+fn lint_options(options: &Options) -> u8 {
+    use merapi_check::lint::category_bit;
+    let mut enabled = category_bit("removal");
+    for flag in &options.flags {
+        if flag == "-Xlint" {
+            enabled = category_bit("all");
+        } else if flag == "-deprecation" {
+            enabled |= category_bit("deprecation");
+        } else if let Some(list) = flag.strip_prefix("-Xlint:") {
+            for item in list.split(',') {
+                match item {
+                    "none" => enabled = 0,
+                    _ => match item.strip_prefix('-') {
+                        Some(off) => enabled &= !category_bit(off),
+                        None => enabled |= category_bit(item),
+                    },
+                }
+            }
+        }
+    }
+    enabled
+}
+
+#[derive(Default)]
+struct Aggregator {
+    files: Vec<merapi_span::FileId>,
+    emitted: bool,
+    deferred: bool,
+}
+
 struct Reporter<'e, 'o, 'w> {
     emitter: &'e mut Emitter,
     out: &'o mut Output<'w>,
     sources: &'e SourceMap,
     nowarn: bool,
     reported: std::collections::HashSet<(merapi_span::FileId, u32)>,
+    lint: u8,
+    deprecation: Aggregator,
+    unchecked: Aggregator,
 }
 
 impl Reporter<'_, '_, '_> {
     fn emit(&mut self, diagnostics: &[Diagnostic]) {
         for d in diagnostics {
+            if d.severity == merapi_diag::Severity::Warning
+                && let Some(category) = d.lint
+            {
+                let bit = merapi_check::lint::category_bit(category);
+                if bit != 0 {
+                    let enabled = self.lint & bit != 0;
+                    let file = d.primary.as_ref().map(|l| l.span.file);
+                    let aggregator = match category {
+                        "unchecked" => Some(&mut self.unchecked),
+                        "deprecation" => Some(&mut self.deprecation),
+                        _ => None,
+                    };
+                    if let Some(agg) = aggregator {
+                        if let Some(file) = file
+                            && !agg.files.contains(&file)
+                        {
+                            agg.files.push(file);
+                        }
+                        if enabled {
+                            agg.emitted = true;
+                        } else {
+                            agg.deferred = true;
+                        }
+                    }
+                    if !enabled {
+                        continue;
+                    }
+                }
+            }
             if self.nowarn && d.severity == merapi_diag::Severity::Warning {
                 continue;
             }
@@ -147,7 +209,43 @@ impl Reporter<'_, '_, '_> {
         }
     }
 
+    fn notes(&mut self) {
+        let groups = [
+            (
+                std::mem::take(&mut self.deprecation),
+                merapi_check::messages::DEPRECATED_FILENAME,
+                merapi_check::messages::DEPRECATED_PLURAL,
+                merapi_check::messages::DEPRECATED_RECOMPILE,
+            ),
+            (
+                std::mem::take(&mut self.unchecked),
+                merapi_check::messages::UNCHECKED_FILENAME,
+                merapi_check::messages::UNCHECKED_PLURAL,
+                merapi_check::messages::UNCHECKED_RECOMPILE,
+            ),
+        ];
+        for (agg, single, plural, recompile) in groups {
+            if !agg.deferred {
+                continue;
+            }
+            let first = if agg.files.len() == 1 {
+                let path = self.sources.get(agg.files[0]).path().display().to_string();
+                Diagnostic::new(merapi_diag::Severity::Note, single).arg(path)
+            } else {
+                Diagnostic::new(merapi_diag::Severity::Note, plural)
+            };
+            let text = self.emitter.emit(&first, self.sources);
+            let _ = write!(self.out.stderr, "{text}");
+            if !agg.emitted {
+                let d = Diagnostic::new(merapi_diag::Severity::Note, recompile);
+                let text = self.emitter.emit(&d, self.sources);
+                let _ = write!(self.out.stderr, "{text}");
+            }
+        }
+    }
+
     fn finish(&mut self) -> ExitCode {
+        self.notes();
         let _ = write!(self.out.stderr, "{}", self.emitter.summary());
         if self.emitter.error_count() > 0 {
             ExitCode::Error
@@ -170,6 +268,9 @@ pub fn compile(
         sources,
         nowarn: options.flags.iter().any(|f| f == "-nowarn"),
         reported: std::collections::HashSet::new(),
+        lint: lint_options(options),
+        deprecation: Aggregator::default(),
+        unchecked: Aggregator::default(),
     };
     let java_home = find_java_home();
     if let (Some(value), Some(home)) = (options.release.as_deref(), java_home.as_deref())
@@ -282,7 +383,9 @@ pub fn compile(
             reporter.emit(&flow);
         }
         if reporter.emitter.error_count() == 0 {
-            todo.push(a.unit);
+            let mut unit = a.unit;
+            merapi_check::translate_class(&types, &mut unit);
+            todo.push(unit);
         }
     }
     if reporter.emitter.error_count() > 0 {

@@ -178,12 +178,14 @@ pub enum ExprKind {
         method: MemberRef,
         args: Vec<Expr>,
         thrown: Box<[Type]>,
+        param_types: Box<[Type]>,
     },
     New {
         class: ClassId,
         ctor: MemberRef,
         args: Vec<Expr>,
         thrown: Box<[Type]>,
+        param_types: Box<[Type]>,
     },
     ClassLit(Type),
     AssertionsDisabled,
@@ -433,6 +435,7 @@ pub struct MethodUnit {
     pub body: Option<Block>,
     pub pos: TextSize,
     pub throws: Vec<Type>,
+    pub signature: Option<Symbol>,
 }
 
 #[derive(Clone, Debug)]
@@ -444,6 +447,7 @@ pub struct FieldUnit {
     pub ty: Type,
     pub has_init: bool,
     pub pos: TextSize,
+    pub signature: Option<Symbol>,
 }
 
 #[derive(Clone, Debug)]
@@ -487,6 +491,7 @@ pub struct ClassUnit {
     pub decl_pos: TextSize,
     pub file: FileId,
     pub source_file: Symbol,
+    pub signature: Option<Symbol>,
 }
 
 #[derive(Clone, Copy, Debug)]

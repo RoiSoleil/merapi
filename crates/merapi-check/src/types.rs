@@ -201,30 +201,18 @@ impl<'a> Types<'a> {
     }
 
     pub fn is_subtype(&self, s: &Type, t: &Type) -> bool {
-        match (s, t) {
-            (Type::Error, _) | (_, Type::Error) => true,
-            (Type::Primitive(a), Type::Primitive(b)) => prim_widens(*a, *b),
-            (Type::Null, t) => t.is_reference(),
-            (Type::Class(a), Type::Class(b)) => self.is_subclass(a.class, b.class),
-            (Type::Array(_), Type::Class(b)) => {
-                b.class == self.syms.object
-                    || b.class == self.syms.cloneable
-                    || b.class == self.syms.serializable
-            }
-            (Type::Array(a), Type::Array(b)) => match (&**a, &**b) {
-                (Type::Primitive(x), Type::Primitive(y)) => x == y,
-                (x, y) if x.is_reference() && y.is_reference() => self.is_subtype(x, y),
-                (Type::Error, _) | (_, Type::Error) => true,
-                _ => false,
-            },
-            (Type::TypeVar(_), _) | (_, Type::TypeVar(_)) => {
-                self.is_subtype(&self.erasure(s), &self.erasure(t))
-            }
-            _ => s == t,
-        }
+        crate::generics::TypeOps::is_subtype(self, s, t)
+    }
+
+    pub fn is_castable_conv(&self, s: &Type, t: &Type) -> crate::generics::Conversion {
+        crate::generics::TypeOps::is_castable(self, s, t)
     }
 
     pub fn is_castable(&self, s: &Type, t: &Type) -> bool {
+        crate::generics::TypeOps::is_castable(self, s, t) != crate::generics::Conversion::No
+    }
+
+    pub fn is_castable_erased(&self, s: &Type, t: &Type) -> bool {
         match (s, t) {
             (Type::Error, _) | (_, Type::Error) => true,
             (Type::Primitive(a), Type::Primitive(b)) => {
@@ -244,7 +232,7 @@ impl<'a> Types<'a> {
             }
             (Type::Array(a), Type::Array(b)) => match (&**a, &**b) {
                 (Type::Primitive(x), Type::Primitive(y)) => x == y,
-                (x, y) if x.is_reference() && y.is_reference() => self.is_castable(x, y),
+                (x, y) if x.is_reference() && y.is_reference() => self.is_castable_erased(x, y),
                 _ => false,
             },
             _ => false,
@@ -258,14 +246,46 @@ impl<'a> Types<'a> {
     }
 
     pub fn display(&self, ty: &Type) -> String {
+        let mut out = String::new();
+        self.write_display(ty, &mut out);
+        out
+    }
+
+    fn write_display(&self, ty: &Type, out: &mut String) {
         match ty {
-            Type::Primitive(p) => p.keyword().to_string(),
-            Type::Void => "void".to_string(),
-            Type::Null => "<null>".to_string(),
-            Type::Error => "<any>".to_string(),
-            Type::Class(c) => self.simple_name(c.class),
-            Type::Array(component) => format!("{}[]", self.display(component)),
-            _ => ty.display(self.model),
+            Type::Primitive(p) => out.push_str(p.keyword()),
+            Type::Void => out.push_str("void"),
+            Type::Null => out.push_str("<null>"),
+            Type::Error => out.push_str("<any>"),
+            Type::Class(c) => {
+                out.push_str(&self.simple_name(c.class));
+                if !c.args.is_empty() {
+                    out.push('<');
+                    for (i, a) in c.args.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        self.write_display(a, out);
+                    }
+                    out.push('>');
+                }
+            }
+            Type::Array(component) => {
+                self.write_display(component, out);
+                out.push_str("[]");
+            }
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Unbounded => out.push('?'),
+                merapi_model::Wildcard::Extends(b) => {
+                    out.push_str("? extends ");
+                    self.write_display(b, out);
+                }
+                merapi_model::Wildcard::Super(b) => {
+                    out.push_str("? super ");
+                    self.write_display(b, out);
+                }
+            },
+            _ => out.push_str(&ty.display(self.model)),
         }
     }
 
