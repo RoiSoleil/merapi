@@ -363,6 +363,9 @@ impl Attr<'_, '_> {
         if matches!(ty, Type::Error) {
             return Expr::error(pos);
         }
+        if let Some(t) = c.class_type() {
+            self.deprecated_in(&t, &ty);
+        }
         let arg = match &ty {
             Type::Primitive(p) => self.syms().boxed(*p),
             Type::Void => self

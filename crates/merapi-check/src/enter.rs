@@ -1508,6 +1508,12 @@ impl Sources {
                 }
                 continue;
             };
+            if class_segments >= 2 && crate::lint::is_proprietary(model, class) {
+                scope.diagnostics.push(crate::lint::proprietary_warning(
+                    &texts[class_segments - 1],
+                    span(fid, dot_pos(class_segments - 2), import_end),
+                ));
+            }
             if import.is_static() {
                 if import.is_on_demand() {
                     scope.static_on_demand.push(class);
@@ -2143,7 +2149,8 @@ impl Sources {
                 match member {
                     ast::Member::FieldDecl(f) => {
                         let raw_fflags = modifier_flags(f.modifiers().as_ref());
-                        let mut fflags = raw_fflags.0 | deprecation_flags(f.modifiers().as_ref());
+                        let mut fflags =
+                            raw_fflags.0 | decl_deprecation(f.syntax(), f.modifiers().as_ref());
                         if class.is_interface {
                             fflags |= Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0;
                         }
@@ -2271,7 +2278,7 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
-                        mflags |= deprecation_flags(m.modifiers().as_ref());
+                        mflags |= decl_deprecation(m.syntax(), m.modifiers().as_ref());
                         if class.node.kind == ANNOTATION_TYPE_DECL && m.default_value().is_some() {
                             mflags |= Flags::ANNOTATION_DEFAULT.0;
                         }
@@ -2394,7 +2401,7 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
-                        mflags |= deprecation_flags(c.modifiers().as_ref());
+                        mflags |= decl_deprecation(c.syntax(), c.modifiers().as_ref());
                         if has_annotation(c.modifiers().as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
@@ -3132,6 +3139,42 @@ pub fn deprecation_flags(mods: Option<&ast::Modifiers>) -> u32 {
         }
     }
     out
+}
+
+pub fn decl_deprecation(decl: &SyntaxNode, mods: Option<&ast::Modifiers>) -> u32 {
+    let flags = deprecation_flags(mods);
+    if flags == 0 && javadoc_deprecated(decl) {
+        Flags::DEPRECATED.0
+    } else {
+        flags
+    }
+}
+
+pub fn javadoc_deprecated(decl: &SyntaxNode) -> bool {
+    for t in decl
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+    {
+        if !t.kind().is_trivia() {
+            break;
+        }
+        if t.kind() == DOC_COMMENT && doc_deprecated(t.text()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn doc_deprecated(text: &str) -> bool {
+    let Some(body) = text.strip_prefix("/**") else {
+        return false;
+    };
+    let body = body.strip_suffix("*/").unwrap_or(body);
+    body.split('\n').any(|line| {
+        let line = line.trim_start().trim_start_matches('*').trim_start();
+        line.strip_prefix("@deprecated")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    })
 }
 
 pub fn has_annotation(mods: Option<&ast::Modifiers>, simple: &str) -> bool {

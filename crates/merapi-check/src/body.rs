@@ -186,6 +186,17 @@ pub fn method(
     }
     attr.in_ctor = is_ctor;
     attr.owner_desc = method_owner_desc(cx, minfo.name.as_str(), &minfo.params);
+    if let ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) = member {
+        let node = member.syntax();
+        let mods = match member {
+            ast::Member::MethodDecl(m) => m.modifiers(),
+            ast::Member::ConstructorDecl(c) => c.modifiers(),
+            _ => None,
+        };
+        let at = attr.span_at(crate::lints::name_pos(node), node);
+        attr.lint_dep_ann(minfo.flags.contains(Flags::DEPRECATED), mods.as_ref(), at);
+    }
+    attr.signature_types = true;
     match member {
         ast::Member::MethodDecl(m) => {
             attr.validate_type_params(m.type_parameters());
@@ -214,6 +225,7 @@ pub fn method(
         }
         _ => {}
     }
+    attr.signature_types = false;
     let (params_node, body_node, name_pos) = match member {
         ast::Member::MethodDecl(m) => (
             m.parameters(),

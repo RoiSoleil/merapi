@@ -213,6 +213,15 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn qualifier(&mut self, e: &ast::Expr, allow_type: bool, allow_pkg: bool) -> Resolved {
+        let resolved = self.qualifier_inner(e, allow_type, allow_pkg);
+        if let Resolved::Type(c) = &resolved {
+            let node = e.syntax();
+            self.check_class_ref(*c, pref(node), node);
+        }
+        resolved
+    }
+
+    fn qualifier_inner(&mut self, e: &ast::Expr, allow_type: bool, allow_pkg: bool) -> Resolved {
         let node = e.syntax();
         match e {
             ast::Expr::NameExpr(n) => match n.name() {

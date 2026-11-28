@@ -109,6 +109,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) speculative: bool,
     labeled_loop: bool,
     pub suppress: crate::lint::LintSet,
+    pub signature_types: bool,
     pub scope: TypeScope<'a>,
     pub frame: u32,
     pub enum_params: Option<(LocalId, LocalId)>,
@@ -205,6 +206,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             speculative: false,
             labeled_loop: false,
             suppress: cx.class_suppress,
+            signature_types: false,
             frame: next_frame(),
             enum_params: None,
             in_compact: false,
@@ -1386,13 +1388,14 @@ impl<'a> ClassCx<'a> {
 }
 
 fn class_suppressions(sources: &Sources, index: usize) -> crate::lint::LintSet {
-    crate::lint::suppressions(
-        sources
-            .decl(index)
-            .as_ref()
-            .and_then(crate::enter::decl_modifiers)
-            .as_ref(),
-    )
+    let mods = sources
+        .decl(index)
+        .as_ref()
+        .and_then(crate::enter::decl_modifiers);
+    match sources.class_node(index) {
+        Some(node) => crate::lint::decl_suppressions(&node, mods.as_ref()),
+        None => crate::lint::suppressions(mods.as_ref()),
+    }
 }
 
 pub fn member_outers<'a>(
@@ -1487,6 +1490,15 @@ pub fn attribute_with<'a>(
     let class_node = sources.class_node(index)?;
     let members: Vec<ast::Member> = sources.members(index);
     let mut unit_flags = info.flags;
+    if crate::enter::decl_deprecation(
+        &class_node,
+        decl.as_ref()
+            .and_then(crate::enter::decl_modifiers)
+            .as_ref(),
+    ) != 0
+    {
+        unit_flags = Flags(unit_flags.0 | Flags::DEPRECATED.0);
+    }
     let own_abstract = if is_enum && !sources.specialized_enum(index) {
         info.methods
             .iter()
@@ -1589,6 +1601,10 @@ pub fn attribute_with<'a>(
         }
         diagnostics.extend(attr.diags);
     }
+    diagnostics.extend(crate::lints::signature_deprecations(
+        &cx,
+        &sources.members(index),
+    ));
     let mut member_units = Vec::new();
     let mut fields = Vec::new();
     let mut initializers = Vec::new();
@@ -1687,7 +1703,9 @@ pub fn attribute_with<'a>(
             ast::Member::FieldDecl(f) => {
                 if let Some(t) = f.ty() {
                     let mut attr = Attr::new(&cx, false);
-                    attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
+                    attr.signature_types = true;
+                    attr.suppress |=
+                        crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                     attr.validate_node(&t, true);
                     diagnostics.extend(attr.diags);
                 }
@@ -1704,6 +1722,17 @@ pub fn attribute_with<'a>(
                         .map(|t| t.text_range().start())
                         .unwrap_or_else(|| start(f.syntax()));
                     let has_init = init.is_some();
+                    {
+                        let mut attr = Attr::new(&cx, is_static);
+                        attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
+                        let at = attr.span_at(field_pos, f.syntax());
+                        attr.lint_dep_ann(
+                            finfo.flags.contains(Flags::DEPRECATED),
+                            f.modifiers().as_ref(),
+                            at,
+                        );
+                        diagnostics.extend(attr.diags);
+                    }
                     init_order.push(InitEntry {
                         is_static,
                         pos: field_pos,
@@ -1714,7 +1743,8 @@ pub fn attribute_with<'a>(
                     {
                         let mut attr = Attr::new(&cx, is_static);
                         attr.in_ctor = true;
-                        attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
+                        attr.suppress |=
+                            crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                         let value = attr.initializer(&init, &finfo.ty);
                         diagnostics.extend(attr.diags);
                         initializers.push(Initializer::Field {
@@ -1816,6 +1846,18 @@ pub fn attribute_with<'a>(
             }
             _ => {}
         }
+    }
+    {
+        let mut attr = Attr::new(&cx, false);
+        let mods = decl.as_ref().and_then(crate::enter::decl_modifiers);
+        let at = attr.span_at(decl_pos, &class_node);
+        attr.lint_dep_ann(
+            crate::enter::javadoc_deprecated(&class_node)
+                && crate::enter::deprecation_flags(mods.as_ref()) == 0,
+            mods.as_ref(),
+            at,
+        );
+        diagnostics.extend(attr.diags);
     }
     for (i, source) in header.methods.iter().enumerate() {
         if crate::records::is_generated(*source)

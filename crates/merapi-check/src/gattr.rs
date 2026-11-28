@@ -246,7 +246,7 @@ impl Attr<'_, '_> {
         out
     }
 
-    fn outermost(&self, class: ClassId) -> ClassId {
+    pub(crate) fn outermost(&self, class: ClassId) -> ClassId {
         let mut c = class;
         for _ in 0..64 {
             match self.model().complete(c).map(|i| i.nesting) {
@@ -467,6 +467,9 @@ impl Attr<'_, '_> {
                 }
             }
             (ast::Type::ClassType(ct), Type::Class(c)) => {
+                if !self.signature_types {
+                    self.lint_deprecated_type(c.class, ct.syntax());
+                }
                 if let Some(args) = ct.type_arguments() {
                     let nodes: Vec<ast::Type> = args.args().collect();
                     let params = self.types().type_params(c.class).to_vec();

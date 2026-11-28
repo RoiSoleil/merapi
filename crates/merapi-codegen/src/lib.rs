@@ -139,6 +139,9 @@ pub fn generate(
         if let Some(c) = constant {
             fb.attributes.push(Attr::ConstantValue(c));
         }
+        if f.flags.contains(Flags::DEPRECATED) {
+            fb.attributes.push(Attr::Deprecated);
+        }
         if let Some(sig) = f.signature {
             let i = cb.pool.utf8(sig.as_str());
             cb.fields
@@ -241,6 +244,9 @@ pub fn generate(
         if !thrown.is_empty() {
             mb.attributes.push(Attr::Exceptions(thrown));
         }
+        if m.flags.contains(Flags::DEPRECATED) {
+            mb.attributes.push(Attr::Deprecated);
+        }
         if let Some(params) = method_parameters {
             mb.attributes.push(Attr::MethodParameters(params));
         }
@@ -286,6 +292,9 @@ pub fn generate(
     if let Some(sig) = unit.signature {
         let i = cb.pool.utf8(sig.as_str());
         cb.attributes.push(Attr::Signature(i));
+    }
+    if unit.flags.contains(Flags::DEPRECATED) {
+        cb.attributes.push(Attr::Deprecated);
     }
     if opts.source {
         let i = cb.pool.utf8(unit.source_file.as_str());

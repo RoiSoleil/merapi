@@ -153,6 +153,17 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
     }
 }
 
+pub fn decl_suppressions(
+    decl: &merapi_syntax::SyntaxNode,
+    mods: Option<&ast::Modifiers>,
+) -> LintSet {
+    let mut out = suppressions(mods);
+    if crate::enter::javadoc_deprecated(decl) {
+        out |= DEPRECATION;
+    }
+    out
+}
+
 pub fn suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
     let Some(mods) = mods else {
         return 0;
@@ -185,17 +196,42 @@ pub fn suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
     out
 }
 
+pub fn is_proprietary(model: &merapi_model::Model, class: merapi_model::ClassId) -> bool {
+    model.module_name(model.class_module(class)).as_str() == "jdk.unsupported"
+}
+
+pub fn proprietary_warning(simple: &str, at: merapi_span::Span) -> Diagnostic {
+    Diagnostic::warning(crate::lint_messages::SUN_PROPRIETARY)
+        .arg(simple)
+        .at(at)
+}
+
 pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRange, LintSet)> {
     let root = merapi_syntax::SyntaxNode::new_root(green.clone());
     let mut out = Vec::new();
+    use merapi_syntax::SyntaxKind::*;
     for node in root.descendants() {
-        if node.kind() == merapi_syntax::SyntaxKind::MODIFIERS
+        if node.kind() == MODIFIERS
             && let Some(decl) = node.parent()
         {
             let set = suppressions(ast::Modifiers::cast(node).as_ref());
             if set != 0 {
                 out.push((decl.text_range(), set));
             }
+        } else if matches!(
+            node.kind(),
+            CLASS_DECL
+                | INTERFACE_DECL
+                | ENUM_DECL
+                | RECORD_DECL
+                | ANNOTATION_TYPE_DECL
+                | FIELD_DECL
+                | METHOD_DECL
+                | CONSTRUCTOR_DECL
+                | ENUM_CONSTANT
+        ) && crate::enter::javadoc_deprecated(&node)
+        {
+            out.push((node.text_range(), DEPRECATION));
         }
     }
     out
