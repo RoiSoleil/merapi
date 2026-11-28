@@ -23,6 +23,17 @@ struct M {
     gret: Type,
 }
 
+struct MembersWithOwn<'o> {
+    base: Rc<Vec<M>>,
+    own: &'o [(M, M)],
+}
+
+impl MembersWithOwn<'_> {
+    fn iter(&self) -> impl Iterator<Item = &M> {
+        self.base.iter().chain(self.own.iter().map(|(b, _)| b))
+    }
+}
+
 struct Bridges<'a> {
     model: &'a Model,
     types: &'a Types<'a>,
@@ -192,13 +203,7 @@ impl Bridges<'_> {
     fn implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)], depth: usize) -> Option<M> {
         let mut c = Some(origin);
         while let Some(id) = c {
-            let members: Rc<Vec<M>> = if id == origin {
-                let mut v = (*self.declared(id)).clone();
-                v.extend(own.iter().map(|(b, _)| b.clone()));
-                Rc::new(v)
-            } else {
-                self.members(id, depth)
-            };
+            let members = self.members_with_own(id, origin, own, depth);
             let mut best = None;
             for cand in members
                 .iter()
@@ -219,6 +224,26 @@ impl Bridges<'_> {
         None
     }
 
+    fn members_with_own<'o>(
+        &self,
+        id: ClassId,
+        origin: ClassId,
+        own: &'o [(M, M)],
+        depth: usize,
+    ) -> MembersWithOwn<'o> {
+        if id == origin {
+            MembersWithOwn {
+                base: self.declared(id),
+                own,
+            }
+        } else {
+            MembersWithOwn {
+                base: self.members(id, depth),
+                own: &[],
+            }
+        }
+    }
+
     fn binary_implementation(
         &self,
         meth: &M,
@@ -228,13 +253,7 @@ impl Bridges<'_> {
     ) -> Option<M> {
         let mut c = Some(origin);
         while let Some(id) = c {
-            let members: Rc<Vec<M>> = if id == origin {
-                let mut v = (*self.declared(id)).clone();
-                v.extend(own.iter().map(|(b, _)| b.clone()));
-                Rc::new(v)
-            } else {
-                self.members(id, depth)
-            };
+            let members = self.members_with_own(id, origin, own, depth);
             for cand in members.iter().filter(|m| m.name == meth.name) {
                 if cand.owner == meth.owner && cand.descriptor == meth.descriptor {
                     return Some(cand.clone());
