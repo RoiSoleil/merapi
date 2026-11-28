@@ -28,6 +28,7 @@ struct Ctx<'v> {
     table: &'v mut Vec<LocalVar>,
     owner: OwnerInfo,
     pending_var: Option<Symbol>,
+    proxies: Vec<(LocalId, Expr)>,
 }
 
 fn java_hash(s: &str) -> i32 {
@@ -305,6 +306,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 table: &mut table,
                 owner: cx.owner.clone(),
                 pending_var: cx.pending_var,
+                proxies: Vec::new(),
             };
             for s in body.stmts.iter_mut() {
                 self.stmt(s, &mut inner);
@@ -359,11 +361,18 @@ impl<'t, 'a> Lowering<'t, 'a> {
         }
         for &c in &captured {
             let v = &cx.table[c.index()];
-            args.push(Expr::new(
-                ExprKind::Local(c),
-                v.ty.erasure(self.model()),
-                pos,
-            ));
+            match cx.proxies.iter().find(|(l, _)| *l == c) {
+                Some((_, e)) => {
+                    let mut e = e.clone();
+                    e.pos = pos;
+                    args.push(e);
+                }
+                None => args.push(Expr::new(
+                    ExprKind::Local(c),
+                    v.ty.erasure(self.model()),
+                    pos,
+                )),
+            }
         }
         let implementation = MemberRef {
             owner: self.class,
@@ -511,6 +520,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         table: locals,
                         owner,
                         pending_var: Some(field.name),
+                        proxies: Vec::new(),
                     };
                     low.expr(value, &mut cx);
                 }
@@ -519,6 +529,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         table: locals,
                         owner,
                         pending_var: None,
+                        proxies: Vec::new(),
                     };
                     for s in body.stmts.iter_mut() {
                         low.stmt(s, &mut cx);
@@ -538,10 +549,18 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                 signature,
                 strict: m.flags.contains(Flags::STRICT) || class_strict,
             };
+            let proxies: Vec<(LocalId, Expr)> = unit
+                .nest
+                .lambda_proxies
+                .iter()
+                .filter(|(mi, _, _)| *mi == i)
+                .map(|(_, l, e)| (*l, e.clone()))
+                .collect();
             let mut cx = Ctx {
                 table: &mut m.locals,
                 owner,
                 pending_var: None,
+                proxies,
             };
             for s in body.stmts.iter_mut() {
                 low.stmt(s, &mut cx);

@@ -46,6 +46,7 @@ basic/m2-regressions
 basic/methodref-forms
 basic/multi-class-file
 basic/nested-generic
+basic/nested-lambdas
 basic/nested-local-anon
 basic/nested-member
 basic/no-debug

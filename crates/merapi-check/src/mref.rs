@@ -841,10 +841,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             return true;
         }
         if lookup.kind == Kind::Ctor
-            && self
-                .types()
-                .mt
-                .is_some_and(|mt| mt.outer_instance_class(m.class).is_some())
+            && (self.cx.sources.has_outer_instance(model, m.class)
+                || self.cx.sources.class_index(m.class).is_some_and(|i| {
+                    matches!(
+                        self.cx.sources.classes()[i].kind,
+                        crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
+                    )
+                }))
         {
             return true;
         }
@@ -1116,7 +1119,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if lookup.kind == Kind::Ctor {
             let class = lookup.site.class_id().unwrap_or(method.class);
             let created = self.mref_result_type(lookup, inst);
-            return Expr::new(
+            let mut e = Expr::new(
                 ExprKind::New {
                     class,
                     ctor: MemberRef {
@@ -1133,6 +1136,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 created,
                 pos,
             );
+            let sources = self.cx.sources;
+            if sources.has_outer_instance(model, class)
+                && let Some(o) = sources.outer_class(model, class)
+                && let Some(outer) = self.implicit_this(o, None, pos)
+            {
+                Self::insert_outer_arg(&mut e, outer);
+            }
+            return e;
         }
         let superref = lookup.kind == Kind::Super;
         let (kind, member) = self.invoke_kind(&cand, site_class, superref);

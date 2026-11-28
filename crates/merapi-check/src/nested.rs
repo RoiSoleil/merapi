@@ -77,6 +77,7 @@ impl Sources {
                 .map(|e| (e.class, e.method)),
             captured: Vec::new(),
             permitted: self.permitted(model, index),
+            lambda_proxies: Vec::new(),
             anon_ctor: class.kind == NestKind::Anonymous
                 && class.anon.get().is_some_and(|a| a.interfaces.is_empty()),
         }

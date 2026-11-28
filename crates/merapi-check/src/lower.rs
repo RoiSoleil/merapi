@@ -162,7 +162,18 @@ pub fn descriptor_types(model: &Model, desc: &str) -> (Vec<Type>, Type) {
     (params, ret)
 }
 
+struct Alias {
+    frame: u32,
+    local: LocalId,
+    name: Symbol,
+    ty: Type,
+    proxy: Expr,
+}
+
 struct Rewriter<'a> {
+    in_lambda: u32,
+    alias_base: u32,
+    aliases: Vec<Alias>,
     accesses: Vec<Access>,
     access_count: Vec<u32>,
     model: &'a Model,
@@ -372,11 +383,40 @@ impl Rewriter<'_> {
                 *e = r;
                 return;
             }
-            ExprKind::Captured { frame, local, .. } => {
+            ExprKind::Captured { frame, local, name } => {
                 if e.constant.is_some() {
                     return;
                 }
-                let (frame, local) = (*frame, *local);
+                let (frame, local, name) = (*frame, *local, *name);
+                if self.in_lambda > 0 && frame != ctx.frame {
+                    let k = match self
+                        .aliases
+                        .iter()
+                        .position(|a| a.frame == frame && a.local == local)
+                    {
+                        Some(k) => k,
+                        None => {
+                            let saved = self.in_lambda;
+                            self.in_lambda = 0;
+                            let proxy = self.captured(ctx, frame, local, &e.ty, e.pos);
+                            self.in_lambda = saved;
+                            self.aliases.push(Alias {
+                                frame,
+                                local,
+                                name,
+                                ty: e.ty.clone(),
+                                proxy,
+                            });
+                            self.aliases.len() - 1
+                        }
+                    };
+                    *e = Expr::new(
+                        ExprKind::Local(LocalId(self.alias_base + k as u32)),
+                        e.ty.clone(),
+                        e.pos,
+                    );
+                    return;
+                }
                 let constant = e.constant.take();
                 let mut r = self.captured(ctx, frame, local, &e.ty, e.pos);
                 r.constant = constant;
@@ -481,7 +521,11 @@ impl Rewriter<'_> {
                 self.expr(ctx, then);
                 self.expr(ctx, otherwise);
             }
-            ExprKind::Lambda(l) => self.stmts(ctx, &mut l.body.stmts),
+            ExprKind::Lambda(l) => {
+                self.in_lambda += 1;
+                self.stmts(ctx, &mut l.body.stmts);
+                self.in_lambda -= 1;
+            }
             ExprKind::MethodRef(m) => {
                 if let Some(r) = &mut m.receiver {
                     self.expr(ctx, r);
@@ -693,6 +737,9 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
         })
         .collect();
     let mut rw = Rewriter {
+        in_lambda: 0,
+        alias_base: 0,
+        aliases: Vec::new(),
         accesses: Vec::new(),
         access_count: vec![0; units.len()],
         model,
@@ -787,8 +834,22 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 outer_param,
                 captured_params: cps,
             };
+            rw.alias_base = m.locals.len() as u32;
+            rw.aliases.clear();
             if let Some(body) = &mut m.body {
                 rw.stmts(&ctx, &mut body.stmts);
+            }
+            for a in std::mem::take(&mut rw.aliases) {
+                let id = LocalId(m.locals.len() as u32);
+                m.locals.push(LocalVar {
+                    name: a.name,
+                    ty: a.ty,
+                    pos: m.pos,
+                    synthetic: true,
+                    is_final: true,
+                    kind: VarKind::Local,
+                });
+                unit.nest.lambda_proxies.push((mi, id, a.proxy));
             }
         }
     }

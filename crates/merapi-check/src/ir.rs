@@ -630,6 +630,7 @@ pub struct Nest {
     pub captured: Vec<CapturedVar>,
     pub anon_ctor: bool,
     pub permitted: Vec<ClassId>,
+    pub lambda_proxies: Vec<(usize, LocalId, Expr)>,
 }
 
 #[derive(Clone, Debug)]
