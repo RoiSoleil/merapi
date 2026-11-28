@@ -31,6 +31,7 @@ basic/generics-review
 basic/generics-review2
 basic/generics-wildcards
 basic/hello
+basic/iface-member-types
 basic/inference-calls
 basic/inference-diamond
 basic/inference-nested
@@ -139,6 +140,7 @@ errors/lambda-functional-anno
 errors/lambda-review-flow
 errors/lambda-review-functional
 errors/lossy
+errors/member-class-modifiers
 errors/methodref-errors
 errors/missing-return
 errors/missing-symbol

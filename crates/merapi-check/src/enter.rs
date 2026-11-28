@@ -278,6 +278,7 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModTarget {
     TopClass,
+    MemberClass { enumeration: bool, record: bool },
     Field { iface: bool },
     Ctor,
     Method { iface: bool },
@@ -335,6 +336,24 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
                 | Flags::STRICT.0
                 | Flags::INTERFACE.0
         }
+        ModTarget::MemberClass {
+            enumeration,
+            record,
+        } => {
+            let mut mask = access
+                | Flags::STATIC.0
+                | Flags::FINAL.0
+                | Flags::ABSTRACT.0
+                | Flags::STRICT.0
+                | Flags::INTERFACE.0;
+            if enumeration {
+                mask &= !(Flags::ABSTRACT.0 | Flags::FINAL.0);
+            }
+            if record {
+                mask &= !Flags::ABSTRACT.0;
+            }
+            mask
+        }
         ModTarget::Field { iface: false } => {
             access | Flags::FINAL.0 | Flags::STATIC.0 | Flags::VOLATILE.0 | Flags::TRANSIENT.0
         }
@@ -385,7 +404,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
         (Flags::FINAL.0, Flags::VOLATILE.0),
     ];
     for (i, (a, b)) in disjoint.iter().enumerate() {
-        if i == 0 && target == ModTarget::TopClass {
+        if i == 0 && matches!(target, ModTarget::TopClass | ModTarget::MemberClass { .. }) {
             continue;
         }
         if f & a != 0 && f & b != 0 {
@@ -397,7 +416,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
             );
         }
     }
-    if target != ModTarget::TopClass
+    if !matches!(target, ModTarget::TopClass | ModTarget::MemberClass { .. })
         && f & (Flags::ABSTRACT.0 | Flags::NATIVE.0) != 0
         && f & Flags::STRICT.0 != 0
     {
@@ -472,6 +491,21 @@ impl Discover<'_> {
         };
         let decl_span = node_span(self.file, pos, node);
         let is_interface = matches!(node.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL);
+        if kind == NestKind::Member && decl.is_some() {
+            let mut checked = flags.0;
+            if is_interface {
+                checked |= Flags::INTERFACE.0;
+            }
+            if outer_is_interface {
+                checked |= Flags::PUBLIC.0 | Flags::STATIC.0;
+            }
+            let target = ModTarget::MemberClass {
+                enumeration: node.kind() == ENUM_DECL,
+                record: node.kind() == RECORD_DECL,
+            };
+            self.diagnostics
+                .extend(check_flags(target, Flags(checked), decl_span));
+        }
         let has_outer_this = match kind {
             NestKind::Top => false,
             NestKind::Member => {
@@ -876,6 +910,11 @@ impl Sources {
             return true;
         }
         if let Some(i) = self.class_index(class) {
+            let c = &self.classes()[i];
+            if c.kind == NestKind::Member && c.outer.is_some_and(|o| self.classes()[o].is_interface)
+            {
+                return true;
+            }
             return self
                 .decl(i)
                 .and_then(|d| d.syntax().children().find_map(ast::Modifiers::cast))
