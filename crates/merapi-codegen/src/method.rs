@@ -687,13 +687,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.gen_scoped(then);
                     then_exit.extend(self.branch(Opcode::Goto));
                 }
-                if !else_chain.is_empty() {
-                    self.resolve(else_chain);
-                    if let Some(o) = otherwise {
+                match otherwise {
+                    Some(o) if !else_chain.is_empty() => {
+                        self.resolve(else_chain);
                         self.gen_scoped(o);
+                        self.resolve(then_exit);
+                    }
+                    _ => {
+                        then_exit.extend(else_chain);
+                        self.resolve(then_exit);
                     }
                 }
-                self.resolve(then_exit);
             }
             StmtKind::While { target, cond, body } => {
                 self.gen_loop(*target, body, Some(cond), &[], true);
@@ -1921,32 +1925,103 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.string_builder_end();
             return;
         }
-        let mut recipe: Vec<u16> = Vec::new();
-        let mut desc = String::from("(");
-        let mut pops = 0;
-        let model = self.model;
-        let push_arg = |ty: &Type, desc: &mut String, recipe: &mut Vec<u16>| {
-            recipe.push(1);
-            match ty {
-                Type::Null => desc.push_str("Ljava/lang/Object;"),
-                t => desc.push_str(&t.erasure(model).descriptor(model)),
-            }
-        };
-        if let Some(ty) = &first_on_stack {
-            push_arg(ty, &mut desc, &mut recipe);
-            pops += 1;
+        let mut args: Vec<ConcatArg<'_>> = Vec::new();
+        if let Some(ty) = first_on_stack {
+            args.push(ConcatArg::Stack(ty));
         }
-        for p in parts {
-            if let Some(c) = &p.constant {
-                let units = merapi_check_string(c, &p.ty);
-                if !units.iter().any(|u| *u == 1 || *u == 2) {
-                    recipe.extend(units);
-                    continue;
+        args.extend(parts.iter().map(ConcatArg::Expr));
+        let mut chunks: Vec<Vec<ConcatArg<'_>>> = Vec::new();
+        let mut current = Vec::new();
+        let mut slots = 0;
+        for arg in args {
+            let need = if is_wide(arg.ty()) { 2 } else { 1 };
+            if slots + need >= MAX_INDY_CONCAT_ARG_SLOTS {
+                chunks.push(std::mem::take(&mut current));
+                slots = 0;
+            }
+            current.push(arg);
+            slots += need;
+        }
+        if !current.is_empty() {
+            chunks.push(current);
+        }
+        let string = Type::class(
+            self.model
+                .enter_class(merapi_model::ModuleId::UNNAMED, "java/lang/String"),
+        );
+        let count = chunks.len();
+        for chunk in chunks {
+            let mut recipe: Vec<u16> = Vec::new();
+            let mut dynamic: Vec<Type> = Vec::new();
+            let mut statics: Vec<u16> = Vec::new();
+            for arg in chunk {
+                let ty = match arg {
+                    ConcatArg::Expr(p) => {
+                        if let Some(c) = &p.constant {
+                            let units = merapi_check_string(c, &p.ty);
+                            if units.is_empty() {
+                                continue;
+                            }
+                            if units.iter().any(|u| *u == TAG_ARG || *u == TAG_CONST) {
+                                recipe.push(TAG_CONST);
+                                statics.push(self.pool.string_utf16(&units));
+                            } else {
+                                recipe.extend(units);
+                            }
+                            continue;
+                        }
+                        if matches!(p.kind, ExprKind::Null) {
+                            recipe.extend("null".encode_utf16());
+                            continue;
+                        }
+                        self.gen_expr(p);
+                        p.ty.clone()
+                    }
+                    ConcatArg::Stack(ty) => ty,
+                };
+                recipe.push(TAG_ARG);
+                if self.convert_eagerly(&ty) {
+                    let i = self.pool.method_ref(
+                        "java/lang/String",
+                        "valueOf",
+                        "(Ljava/lang/Object;)Ljava/lang/String;",
+                    );
+                    self.op_const(
+                        Opcode::Invokestatic,
+                        i,
+                        1,
+                        Some(VT::Ref(Symbol::intern("java/lang/String"))),
+                    );
+                    dynamic.push(string.clone());
+                } else {
+                    dynamic.push(ty);
                 }
             }
-            self.gen_expr(p);
-            push_arg(&p.ty, &mut desc, &mut recipe);
-            pops += 1;
+            self.indy_concat(&recipe, &statics, &dynamic);
+        }
+        if count > 1 {
+            let recipe = vec![TAG_ARG; count];
+            let dynamic = vec![string; count];
+            self.indy_concat(&recipe, &[], &dynamic);
+        }
+    }
+
+    fn convert_eagerly(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Primitive(_) => false,
+            Type::Class(c) => {
+                self.model.class_name(c.class).as_str() != "java/lang/String"
+                    && self.unboxed(ty).is_none()
+            }
+            _ => true,
+        }
+    }
+
+    fn indy_concat(&mut self, recipe: &[u16], statics: &[u16], dynamic: &[Type]) {
+        let model = self.model;
+        let mut desc = String::from("(");
+        for t in dynamic {
+            desc.push_str(&t.erasure(model).descriptor(model));
         }
         desc.push_str(")Ljava/lang/String;");
         let factory = self.pool.method_ref(
@@ -1957,17 +2032,36 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let handle = self
             .pool
             .method_handle(method_handle_kind::INVOKE_STATIC, factory);
-        let recipe_index = self.pool.string_utf16(&recipe);
-        let bsm = self.pool.bootstrap_method(handle, &[recipe_index]);
+        let mut bsm_args = vec![self.pool.string_utf16(recipe)];
+        bsm_args.extend_from_slice(statics);
+        let bsm = self.pool.bootstrap_method(handle, &bsm_args);
         let indy = self
             .pool
             .invoke_dynamic(bsm, "makeConcatWithConstants", &desc);
         self.uses_indy = true;
         self.emit(
             Insn::InvokeDynamic(indy),
-            pops,
+            dynamic.len(),
             Some(VT::Ref(Symbol::intern("java/lang/String"))),
         );
+    }
+}
+
+const MAX_INDY_CONCAT_ARG_SLOTS: usize = 200;
+const TAG_ARG: u16 = 1;
+const TAG_CONST: u16 = 2;
+
+enum ConcatArg<'p> {
+    Stack(Type),
+    Expr(&'p Expr),
+}
+
+impl ConcatArg<'_> {
+    fn ty(&self) -> &Type {
+        match self {
+            ConcatArg::Stack(t) => t,
+            ConcatArg::Expr(e) => &e.ty,
+        }
     }
 }
 

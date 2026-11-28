@@ -363,3 +363,10 @@ pub const INC_NOT_VARIABLE: MessageKey = MessageKey {
     javac: "unexpected type\n  required: variable\n  found:    value",
     ecj: "Invalid argument to operation ++/--",
 };
+
+pub const INITIALIZER_MUST_COMPLETE: MessageKey = MessageKey {
+    code: "M2053",
+    merapi: "this initializer cannot complete normally",
+    javac: "initializer must be able to complete normally",
+    ecj: "Initializer does not complete normally",
+};

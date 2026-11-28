@@ -137,15 +137,38 @@ pub fn flow(unit: &ClassUnit, types: &Types<'_>) -> Vec<Diagnostic> {
         breaks: FxHashSet::default(),
         continues: FxHashSet::default(),
     };
-    for init in &unit.initializers {
-        if let Initializer::Block { body, .. } = init {
-            flow.stmts(&body.stmts, Liveness::Alive);
+    let mut alive = Liveness::Alive;
+    for statics in [true, false] {
+        for entry in unit.init_order.iter().filter(|e| e.is_static == statics) {
+            if alive == Liveness::Dead {
+                flow.diagnostics.push(
+                    Diagnostic::error(messages::UNREACHABLE)
+                        .at(Span::new(unit.file, TextRange::empty(entry.pos))),
+                );
+                alive = Liveness::Recovery;
+            }
+            let Some(Initializer::Block { body, .. }) =
+                entry.block.and_then(|i| unit.initializers.get(i))
+            else {
+                continue;
+            };
+            flow.breaks.clear();
+            flow.continues.clear();
+            alive = flow.stmts(&body.stmts, alive);
+            if alive == Liveness::Dead {
+                flow.diagnostics.push(
+                    Diagnostic::error(messages::INITIALIZER_MUST_COMPLETE)
+                        .at(Span::new(unit.file, TextRange::empty(entry.pos))),
+                );
+            }
         }
     }
     for m in &unit.methods {
         let Some(body) = &m.body else {
             continue;
         };
+        flow.breaks.clear();
+        flow.continues.clear();
         let alive = flow.stmts(&body.stmts, Liveness::Alive);
         let returns_value =
             !matches!(m.ret, Type::Void | Type::Error) && matches!(m.kind, MethodKind::Method);

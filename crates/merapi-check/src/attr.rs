@@ -52,6 +52,19 @@ pub struct Attr<'a, 'c> {
     pub(crate) next_target: u32,
     pub in_ctor: bool,
     pub constant_only: bool,
+    labeled_loop: bool,
+}
+
+fn labels_loop(l: &ast::LabeledStmt) -> bool {
+    matches!(
+        l.body(),
+        Some(
+            ast::Stmt::WhileStmt(_)
+                | ast::Stmt::DoStmt(_)
+                | ast::Stmt::ForStmt(_)
+                | ast::Stmt::ForeachStmt(_)
+        )
+    )
 }
 
 pub(crate) fn start(node: &SyntaxNode) -> TextSize {
@@ -113,6 +126,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             next_target: 0,
             in_ctor: false,
             constant_only: false,
+            labeled_loop: false,
         }
     }
 
@@ -423,7 +437,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     );
                 }
                 let target = self.new_target(label, false);
+                self.labeled_loop = labels_loop(l);
                 let body = Box::new(self.sub_stmt(l.body(), node));
+                self.labeled_loop = false;
                 self.targets.pop();
                 StmtKind::Labeled { target, body }
             }
@@ -479,12 +495,11 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn loop_target(&mut self) -> TargetId {
         let id = TargetId(self.next_target);
         self.next_target += 1;
-        if let Some(last) = self.targets.last_mut()
-            && !last.is_loop
-            && last.label.is_some()
-            && last.loop_target.is_none()
+        if std::mem::take(&mut self.labeled_loop)
+            && let Some(t) = self.targets.last_mut()
+            && !t.is_loop
         {
-            last.loop_target = Some(id);
+            t.loop_target = Some(id);
         }
         self.targets.push(Target {
             id,
@@ -948,6 +963,7 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
     }
     let mut fields = Vec::new();
     let mut initializers = Vec::new();
+    let mut init_order = Vec::new();
     let mut methods = Vec::new();
     let mut emitted_fields = vec![false; info.fields.len()];
     let mut emitted_methods = vec![false; info.methods.len()];
@@ -991,6 +1007,15 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
                     let constant = crate::body::field_constant(&cx, fi);
                     let init = d.as_ref().and_then(|d| d.initializer());
                     let is_static = finfo.flags.contains(Flags::STATIC);
+                    init_order.push(InitEntry {
+                        is_static,
+                        pos: d
+                            .as_ref()
+                            .and_then(|d| d.name())
+                            .map(|t| t.text_range().start())
+                            .unwrap_or_else(|| start(f.syntax())),
+                        block: None,
+                    });
                     if let Some(init) = init
                         && (!is_static || constant.is_none())
                     {
@@ -1049,10 +1074,16 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
                     None => Block::default(),
                 };
                 diagnostics.extend(attr.diags);
+                init_order.push(InitEntry {
+                    is_static,
+                    pos: start(init.syntax()),
+                    block: Some(initializers.len()),
+                });
                 initializers.push(Initializer::Block {
                     is_static,
                     locals: attr.locals,
                     body,
+                    pos: start(init.syntax()),
                 });
             }
             _ => {}
@@ -1070,6 +1101,7 @@ pub fn attribute(model: &Model, sources: &Sources, index: usize) -> Option<Attri
             fields,
             methods,
             initializers,
+            init_order,
             file: cx.file,
             source_file: info
                 .source_file

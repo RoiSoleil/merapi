@@ -367,6 +367,7 @@ pub enum Initializer {
         is_static: bool,
         locals: Vec<LocalVar>,
         body: Block,
+        pos: TextSize,
     },
 }
 
@@ -390,6 +391,14 @@ pub struct ClassUnit {
     pub fields: Vec<FieldUnit>,
     pub methods: Vec<MethodUnit>,
     pub initializers: Vec<Initializer>,
+    pub init_order: Vec<InitEntry>,
     pub file: FileId,
     pub source_file: Symbol,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct InitEntry {
+    pub is_static: bool,
+    pub pos: TextSize,
+    pub block: Option<usize>,
 }

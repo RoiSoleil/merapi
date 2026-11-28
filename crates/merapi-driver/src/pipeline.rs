@@ -64,6 +64,18 @@ fn parse_release(value: &str) -> Option<u32> {
     v.parse().ok()
 }
 
+fn release_supported(value: &str, home: &Path) -> bool {
+    let canonical = value.bytes().all(|b| b.is_ascii_digit()) && !value.starts_with('0');
+    let Some(release) = value.parse::<u32>().ok().filter(|_| canonical) else {
+        return false;
+    };
+    let jdk = jdk_feature(home).unwrap_or(JAVA_FEATURE).min(JAVA_FEATURE);
+    release == jdk
+        || Platform::supported_releases(home)
+            .map(|r| r.contains(&release))
+            .unwrap_or(false)
+}
+
 struct DebugInfo {
     lines: bool,
     vars: bool,
@@ -154,8 +166,17 @@ pub fn compile(
             .num_threads(jobs)
             .build_global();
     }
-    let java_home = std::thread::scope(|scope| {
-        let handle = scope.spawn(find_java_home);
+    let java_home = find_java_home();
+    if let (Some(value), Some(home)) = (options.release.as_deref(), java_home.as_deref())
+        && !release_supported(value, home)
+    {
+        reporter.emit(&[Diagnostic::error(messages::RELEASE_NOT_SUPPORTED)
+            .arg(value)
+            .arg(home.display().to_string())]);
+        let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
+        return ExitCode::CommandLine;
+    }
+    let parsed = {
         let parsed: Vec<_> = files
             .par_iter()
             .map(|&file| {
@@ -173,10 +194,9 @@ pub fn compile(
                     diagnostics,
                 )
             })
-            .collect();
-        (handle.join().ok().flatten(), parsed)
-    });
-    let (java_home, parsed) = java_home;
+            .collect::<Vec<_>>();
+        parsed
+    };
     let mut syntax_errors = false;
     let mut units = Vec::with_capacity(parsed.len());
     for (unit, diagnostics) in parsed {

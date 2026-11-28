@@ -111,3 +111,44 @@ fn string_concat_strategy_follows_target() {
     let cf = ClassFile::parse(&legacy[0]).unwrap();
     assert!(cf.attribute("BootstrapMethods").is_none());
 }
+
+fn method_code(bytes: &[u8], method: &str) -> Vec<u8> {
+    let cf = ClassFile::parse(bytes).unwrap();
+    let cp = &cf.constant_pool;
+    let m = cf
+        .methods
+        .iter()
+        .find(|m| m.name(cp).unwrap() == method)
+        .unwrap();
+    m.code(cp).unwrap().unwrap().code.to_vec()
+}
+
+#[test]
+fn if_without_else_has_no_goto() {
+    let Some(classes) = compile(
+        "class A { int f(int x) { int r = 0; if (x > 0) r = 1; if (x > 1) { r += 2; } return r; } }",
+        69,
+    ) else {
+        return;
+    };
+    let code = method_code(&classes[0], "f");
+    assert!(!code.contains(&0xa7), "{code:x?}");
+}
+
+#[test]
+fn indy_concat_splits_at_200_slots() {
+    let terms: Vec<String> = (0..150).map(|i| format!("l{}", i % 3)).collect();
+    let src = format!(
+        "class A {{ String f(long l0, long l1, long l2) {{ return \"\" + {}; }} }}",
+        terms.join(" + ")
+    );
+    let Some(classes) = compile(&src, 69) else {
+        return;
+    };
+    let code = method_code(&classes[0], "f");
+    let indy = code
+        .windows(5)
+        .filter(|w| w[0] == 0xba && w[3] == 0 && w[4] == 0)
+        .count();
+    assert_eq!(indy, 3, "{code:x?}");
+}

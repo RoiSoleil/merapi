@@ -74,7 +74,7 @@ fn version_text(mode: Mode) -> String {
     }
 }
 
-fn usage_text(mode: Mode) -> String {
+pub(crate) fn usage_text(mode: Mode) -> String {
     let program = match mode {
         Mode::Merapi => "merapi",
         Mode::Javac => "javac",
