@@ -60,8 +60,8 @@ fn module_info_of(entry: &Entry) -> Option<ModuleInfo> {
     crate::reader::read_module_info(&bytes).ok()
 }
 
-fn open_module(path: &Path) -> Option<Found> {
-    let entry = Entry::open(path).ok()??;
+fn open_module(path: &Path, release: Option<u32>) -> Option<Found> {
+    let entry = Entry::open(path, release).ok()??;
     if let Some(info) = module_info_of(&entry) {
         return Some(Found::Explicit { info, entry });
     }
@@ -76,7 +76,7 @@ fn open_module(path: &Path) -> Option<Found> {
     }
 }
 
-pub(crate) fn scan_module_path(paths: &[PathBuf]) -> Vec<Found> {
+pub(crate) fn scan_module_path(paths: &[PathBuf], release: Option<u32>) -> Vec<Found> {
     let mut out: Vec<Found> = Vec::new();
     let push = |found: Found, out: &mut Vec<Found>| {
         if !out.iter().any(|f| f.name() == found.name()) {
@@ -93,14 +93,14 @@ pub(crate) fn scan_module_path(paths: &[PathBuf]) -> Vec<Found> {
             for child in children {
                 let is_jar = child.extension().is_some_and(|e| e == "jar");
                 if (is_jar && child.is_file()) || child.join("module-info.class").is_file() {
-                    if let Some(found) = open_module(&child) {
+                    if let Some(found) = open_module(&child, release) {
                         push(found, &mut out);
                     }
                 }
             }
             continue;
         }
-        if let Some(found) = open_module(path) {
+        if let Some(found) = open_module(path, release) {
             push(found, &mut out);
         }
     }

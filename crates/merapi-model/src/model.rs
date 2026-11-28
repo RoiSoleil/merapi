@@ -67,6 +67,7 @@ pub struct ModelOptions {
     pub platform: Option<Platform>,
     pub class_path: Vec<PathBuf>,
     pub modules: ModuleOptions,
+    pub multi_release: Option<u32>,
 }
 
 struct ModuleEntry {
@@ -211,7 +212,7 @@ impl Model {
         let mut class_path = Vec::new();
         let mut bad_class_path = Vec::new();
         for path in &options.class_path {
-            match Entry::open(path) {
+            match Entry::open(path, options.multi_release) {
                 Ok(Some(entry)) => class_path.push(entry),
                 Ok(None) => {}
                 Err(e) => bad_class_path.push((path.clone(), e)),
@@ -222,7 +223,9 @@ impl Model {
         let mut binary_modules = Vec::new();
         let mut patches = Vec::new();
         if modular {
-            for found in modules::scan_module_path(&options.modules.module_path) {
+            for found in
+                modules::scan_module_path(&options.modules.module_path, options.multi_release)
+            {
                 let (name, info, entry) = match found {
                     Found::Explicit { info, entry } => (info.name, Some(info), entry),
                     Found::Automatic { name, entry } => (Symbol::intern(&name), None, entry),
@@ -237,7 +240,7 @@ impl Model {
             for (module, paths) in &options.modules.patch {
                 let mut entries = Vec::new();
                 for path in paths {
-                    if let Ok(Some(entry)) = Entry::open(path) {
+                    if let Ok(Some(entry)) = Entry::open(path, options.multi_release) {
                         entries.push(class_path.len() as u32);
                         class_path.push(entry);
                     }

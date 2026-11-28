@@ -1,0 +1,218 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use merapi_testkit::{Compiler, Fixture, Jdk, jdk, oracle};
+
+fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn run(command: &mut Command) {
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn libraries(jdk: &Jdk, root: &Path) {
+    let a_info = write(
+        root,
+        "lib-src/a/module-info.java",
+        "module a { exports a.api; }\n",
+    );
+    let a_api = write(
+        root,
+        "lib-src/a/a/api/Api.java",
+        "package a.api;\npublic class Api { public static int answer() { return 42; } }\n",
+    );
+    let a_internal = write(
+        root,
+        "lib-src/a/a/internal/Secret.java",
+        "package a.internal;\npublic class Secret { public static int value() { return 7; } }\n",
+    );
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(root.join("mods/a"))
+        .args([&a_info, &a_api, &a_internal]));
+    let automatic = write(
+        root,
+        "lib-src/foo/foo/Foo.java",
+        "package foo;\npublic class Foo { public static int f() { return 3; } }\n",
+    );
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(root.join("foo-classes"))
+        .arg(&automatic));
+    std::fs::create_dir_all(root.join("lib")).unwrap();
+    run(Command::new(jdk.tool("jar"))
+        .arg("--create")
+        .arg("--file")
+        .arg(root.join("lib/foo-lib-1.0.jar"))
+        .arg("-C")
+        .arg(root.join("foo-classes"))
+        .arg("."));
+    let base = write(
+        root,
+        "lib-src/mr8/mr/V.java",
+        "package mr;\npublic class V { public static final int X = 8; }\n",
+    );
+    let versioned = write(
+        root,
+        "lib-src/mr11/mr/V.java",
+        "package mr;\npublic class V { public static final int X = 11; }\n",
+    );
+    run(Command::new(jdk.javac())
+        .args(["--release", "11", "-d"])
+        .arg(root.join("mr8"))
+        .arg(&base));
+    run(Command::new(jdk.javac())
+        .args(["--release", "11", "-d"])
+        .arg(root.join("mr11"))
+        .arg(&versioned));
+    run(Command::new(jdk.tool("jar"))
+        .arg("--create")
+        .arg("--file")
+        .arg(root.join("lib-mr/mr.jar"))
+        .arg("-C")
+        .arg(root.join("mr8"))
+        .arg(".")
+        .args(["--release", "11", "-C"])
+        .arg(root.join("mr11"))
+        .arg("."));
+}
+
+fn fixture(root: &Path, name: &str, files: &[(&str, &str)], options: &[&str]) -> Fixture {
+    let dir = root.join(name);
+    let sources = files
+        .iter()
+        .map(|(relative, text)| write(&dir, relative, text))
+        .collect();
+    Fixture {
+        name: name.to_string(),
+        dir,
+        sources,
+        options: options.iter().map(|o| o.to_string()).collect(),
+        main: None,
+        program_args: Vec::new(),
+        min_jdk: None,
+    }
+}
+
+#[test]
+fn module_path_matches_javac() {
+    let Some(jdk) = jdk::latest() else {
+        eprintln!("no JDK found: module path tests skipped");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::create_dir_all(root.join("lib-mr")).unwrap();
+    libraries(&jdk, root);
+    let mods = format!(
+        "{}{}{}",
+        root.join("mods").display(),
+        if cfg!(windows) { ";" } else { ":" },
+        root.join("lib").display()
+    );
+    let mr = root.join("lib-mr/mr.jar").display().to_string();
+    let user = "public class U {\n    int f() {\n        return a.api.Api.answer() + foo.Foo.f();\n    }\n    int g() {\n        return a.internal.Secret.value();\n    }\n}\n";
+    let mut cases = vec![
+        fixture(
+            root,
+            "named",
+            &[
+                (
+                    "src/module-info.java",
+                    "module c {\n    requires a;\n    requires foo.lib;\n}\n",
+                ),
+                (
+                    "src/c/C.java",
+                    "package c;\npublic class C {\n    int f() {\n        return a.api.Api.answer() + foo.Foo.f();\n    }\n}\n",
+                ),
+            ],
+            &["--module-path", &mods],
+        ),
+        fixture(
+            root,
+            "named-internal",
+            &[
+                ("src/module-info.java", "module c {\n    requires a;\n}\n"),
+                (
+                    "src/c/C.java",
+                    "package c;\npublic class C {\n    int f() {\n        return a.internal.Secret.value() + foo.Foo.f();\n    }\n}\n",
+                ),
+            ],
+            &["--module-path", &mods],
+        ),
+        fixture(
+            root,
+            "unnamed",
+            &[("src/U.java", user)],
+            &["--module-path", &mods],
+        ),
+        fixture(
+            root,
+            "unnamed-all",
+            &[("src/U.java", user)],
+            &["--module-path", &mods, "--add-modules", "ALL-MODULE-PATH"],
+        ),
+        fixture(
+            root,
+            "unnamed-exports",
+            &[("src/U.java", user)],
+            &[
+                "--module-path",
+                &mods,
+                "--add-modules",
+                "a,foo.lib",
+                "--add-exports",
+                "a/a.internal=ALL-UNNAMED",
+            ],
+        ),
+        fixture(
+            root,
+            "requires-missing",
+            &[(
+                "src/module-info.java",
+                "module c {\n    requires b;\n    requires a;\n}\n",
+            )],
+            &["--module-path", &mods],
+        ),
+    ];
+    for release in ["8", "11", "17"] {
+        let mut case = fixture(
+            root,
+            &format!("multi-release-{release}"),
+            &[(
+                "src/M.java",
+                "public class M {\n    public static void main(String[] args) {\n        System.out.println(mr.V.X);\n    }\n}\n",
+            )],
+            &["--release", release, "-cp", &mr],
+        );
+        case.main = Some("M".to_string());
+        cases.push(case);
+    }
+    let javac = Compiler::Javac(jdk.clone());
+    let merapi = Compiler::Merapi {
+        exe: PathBuf::from(env!("CARGO_BIN_EXE_merapi")),
+        mode: "javac",
+    };
+    let mut failures = Vec::new();
+    for (i, case) in cases.iter().enumerate() {
+        let comparison =
+            oracle::compare(&jdk, &javac, &merapi, case, &root.join(format!("out{i}"))).unwrap();
+        if !comparison.passed() {
+            failures.push(format!(
+                "{}:\n{}",
+                case.name,
+                comparison.mismatches.join("\n")
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}

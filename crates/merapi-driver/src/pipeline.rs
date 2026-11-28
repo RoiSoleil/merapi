@@ -480,6 +480,7 @@ pub fn compile(
             platform: Some(platform),
             class_path,
             modules: setup.options.clone(),
+            multi_release: Some(levels.target),
         }) {
             Ok(m) => m,
             Err(e) => {

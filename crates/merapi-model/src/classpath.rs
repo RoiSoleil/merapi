@@ -18,6 +18,24 @@ pub(crate) struct Jar {
     archive: Mutex<ZipArchive<File>>,
     packages: FxHashMap<Box<str>, Vec<Box<str>>>,
     entries: FxHashSet<Box<str>>,
+    versioned: FxHashMap<Box<str>, Box<str>>,
+}
+
+const VERSIONS: &str = "META-INF/versions/";
+
+fn multi_release(archive: &mut ZipArchive<File>) -> bool {
+    let Ok(mut file) = archive.by_name("META-INF/MANIFEST.MF") else {
+        return false;
+    };
+    let mut text = String::new();
+    if file.read_to_string(&mut text).is_err() {
+        return false;
+    }
+    text.lines().any(|line| {
+        line.split_once(':').is_some_and(|(key, value)| {
+            key.trim() == "Multi-Release" && value.trim().eq_ignore_ascii_case("true")
+        })
+    })
 }
 
 const MAX_PREALLOCATION: u64 = 1 << 20;
@@ -47,7 +65,7 @@ impl Jar {
 }
 
 impl Entry {
-    pub(crate) fn open(path: &Path) -> Result<Option<Entry>> {
+    pub(crate) fn open(path: &Path, release: Option<u32>) -> Result<Option<Entry>> {
         if path.is_dir() {
             return Ok(Some(Entry::Directory(path.to_path_buf())));
         }
@@ -55,18 +73,44 @@ impl Entry {
             return Ok(None);
         }
         let file = File::open(path).map_err(|e| Error::io(format!("{}: {e}", path.display())))?;
-        let archive =
+        let mut archive =
             ZipArchive::new(file).map_err(|e| Error::io(format!("{}: {e}", path.display())))?;
         let mut packages: FxHashMap<Box<str>, Vec<Box<str>>> = FxHashMap::default();
         let mut entries: FxHashSet<Box<str>> = FxHashSet::default();
-        for name in archive.file_names() {
-            let Some(internal) = name.strip_suffix(".class") else {
+        let mut versioned: FxHashMap<Box<str>, (u32, Box<str>)> = FxHashMap::default();
+        let versions = release.filter(|&r| {
+            r >= 9
+                && archive.file_names().any(|n| n.starts_with(VERSIONS))
+                && multi_release(&mut archive)
+        });
+        let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+        for name in &names {
+            let Some(mut internal) = name.strip_suffix(".class") else {
                 continue;
             };
-            if internal.starts_with("META-INF/") {
+            if let Some(rest) = internal.strip_prefix(VERSIONS) {
+                let Some(max) = versions else {
+                    continue;
+                };
+                let Some((version, inner)) = rest.split_once('/') else {
+                    continue;
+                };
+                let Ok(version) = version.parse::<u32>() else {
+                    continue;
+                };
+                if version < 9 || version > max {
+                    continue;
+                }
+                if versioned.get(inner).is_none_or(|(v, _)| *v < version) {
+                    versioned.insert(inner.into(), (version, name.as_str().into()));
+                }
+                internal = inner;
+            } else if internal.starts_with("META-INF/") {
                 continue;
             }
-            entries.insert(internal.into());
+            if !entries.insert(internal.into()) {
+                continue;
+            }
             let (package, base) = split(internal);
             if !is_listed_class(base) {
                 continue;
@@ -84,6 +128,7 @@ impl Entry {
             archive: Mutex::new(archive),
             packages,
             entries,
+            versioned: versioned.into_iter().map(|(k, (_, v))| (k, v)).collect(),
         })))
     }
 
@@ -173,9 +218,10 @@ impl Entry {
                 }
             }
             Entry::Jar(jar) => {
-                let mut name = String::with_capacity(internal.len() + 6);
-                name.push_str(internal);
-                name.push_str(".class");
+                let name = match jar.versioned.get(internal) {
+                    Some(entry) => entry.to_string(),
+                    None => format!("{internal}.class"),
+                };
                 let mut archive = jar.archive.lock();
                 let mut file = match archive.by_name(&name) {
                     Ok(file) => file,
@@ -266,4 +312,82 @@ pub(crate) fn source_classes(root: &Path, package: &str) -> Vec<String> {
 
 fn class_path(root: &Path, internal: &str) -> PathBuf {
     root.join(format!("{internal}.class"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::Entry;
+
+    fn jar(dir: &std::path::Path, manifest: &str) -> std::path::PathBuf {
+        let path = dir.join("mr.jar");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, bytes) in [
+            ("META-INF/MANIFEST.MF", manifest.as_bytes()),
+            ("p/A.class", b"base".as_slice()),
+            ("META-INF/versions/11/p/A.class", b"v11".as_slice()),
+            ("META-INF/versions/17/p/A.class", b"v17".as_slice()),
+            ("META-INF/versions/17/p/B.class", b"b17".as_slice()),
+        ] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    fn read(path: &std::path::Path, release: Option<u32>, name: &str) -> Option<Vec<u8>> {
+        Entry::open(path, release)
+            .unwrap()
+            .unwrap()
+            .read(name)
+            .unwrap()
+    }
+
+    #[test]
+    fn multi_release_jars_follow_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = jar(
+            dir.path(),
+            "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n",
+        );
+        assert_eq!(
+            read(&path, None, "p/A").as_deref(),
+            Some(b"base".as_slice())
+        );
+        assert_eq!(
+            read(&path, Some(8), "p/A").as_deref(),
+            Some(b"base".as_slice())
+        );
+        assert_eq!(
+            read(&path, Some(11), "p/A").as_deref(),
+            Some(b"v11".as_slice())
+        );
+        assert_eq!(
+            read(&path, Some(16), "p/A").as_deref(),
+            Some(b"v11".as_slice())
+        );
+        assert_eq!(
+            read(&path, Some(21), "p/A").as_deref(),
+            Some(b"v17".as_slice())
+        );
+        let entry = Entry::open(&path, Some(21)).unwrap().unwrap();
+        assert_eq!(
+            entry.classes("p"),
+            vec!["p/A".to_string(), "p/B".to_string()]
+        );
+        let entry = Entry::open(&path, Some(11)).unwrap().unwrap();
+        assert_eq!(entry.classes("p"), vec!["p/A".to_string()]);
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let path = jar(&plain, "Manifest-Version: 1.0\r\n\r\n");
+        assert_eq!(
+            read(&path, Some(21), "p/A").as_deref(),
+            Some(b"base".as_slice())
+        );
+    }
 }
