@@ -107,16 +107,27 @@ fn find_layout(
     if eocd >= ZIP64_LOCATOR_SIZE
         && le32(&tail, eocd - ZIP64_LOCATOR_SIZE) == Some(ZIP64_LOCATOR_SIGNATURE)
     {
-        let record = le64(&tail, eocd - ZIP64_LOCATOR_SIZE + 8).unwrap_or(u64::MAX);
-        if record
-            .checked_add(ZIP64_EOCD_SIZE as u64)
-            .is_some_and(|end| end <= len)
-            && let Ok(bytes) = read(record, ZIP64_EOCD_SIZE)
-            && le32(&bytes, 0) == Some(ZIP64_EOCD_SIGNATURE)
-        {
-            size = le64(&bytes, 40).unwrap_or(0);
-            offset = le64(&bytes, 48).unwrap_or(0);
-            end_pos = record;
+        let recorded = le64(&tail, eocd - ZIP64_LOCATOR_SIZE + 8).unwrap_or(u64::MAX);
+        let adjacent = (tail_start + eocd as u64)
+            .checked_sub((ZIP64_LOCATOR_SIZE + ZIP64_EOCD_SIZE) as u64)
+            .unwrap_or(u64::MAX);
+        let mut found = false;
+        for record in [recorded, adjacent] {
+            if record
+                .checked_add(ZIP64_EOCD_SIZE as u64)
+                .is_some_and(|end| end <= len)
+                && let Ok(bytes) = read(record, ZIP64_EOCD_SIZE)
+                && le32(&bytes, 0) == Some(ZIP64_EOCD_SIGNATURE)
+            {
+                size = le64(&bytes, 40).unwrap_or(0);
+                offset = le64(&bytes, 48).unwrap_or(0);
+                end_pos = record;
+                found = true;
+                break;
+            }
+        }
+        if !found && (size == u64::from(u32::MAX) || offset == u64::from(u32::MAX)) {
+            return Err(corrupt("zip64 end of central directory record not found"));
         }
     }
     let central_pos = end_pos
