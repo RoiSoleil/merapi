@@ -360,20 +360,46 @@ pub fn compile(
         } else {
             vec![false; count]
         };
-        let attributed: Vec<_> = (0..count)
-            .into_par_iter()
-            .map(|i| {
-                if skipped[i] {
+        let attribute_one = |i: usize| {
+            if skipped[i] {
+                return None;
+            }
+            if let Some(only) = &discovery {
+                let file = sources_db.files[sources_db.classes()[i].file].file;
+                if !only.contains(&file) {
                     return None;
                 }
-                if let Some(only) = &discovery {
-                    let file = sources_db.files[sources_db.classes()[i].file].file;
-                    if !only.contains(&file) {
-                        return None;
-                    }
-                }
-                merapi_check::attribute(&model, Some(&mtypes), &sources_db, i).map(|a| (i, a))
+            }
+            merapi_check::attribute(&model, Some(&mtypes), &sources_db, i).map(|a| (i, a))
+        };
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_by_key(|&i| {
+            let class = &sources_db.classes()[i];
+            std::cmp::Reverse(if class.kind == merapi_check::NestKind::Top {
+                u32::from(class.node.range.len())
+            } else {
+                0
             })
+        });
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<std::sync::OnceLock<Option<(usize, merapi_check::Attributed)>>> =
+            (0..count).map(|_| std::sync::OnceLock::new()).collect();
+        rayon::scope(|scope| {
+            for _ in 0..rayon::current_num_threads().min(count) {
+                scope.spawn(|_| {
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&i) = order.get(k) else {
+                            break;
+                        };
+                        let _ = slots[i].set(attribute_one(i));
+                    }
+                });
+            }
+        });
+        let attributed: Vec<_> = slots
+            .into_iter()
+            .map(|slot| slot.into_inner().flatten())
             .collect();
         let mut added = std::collections::HashSet::new();
         let mut all_enter = true;
@@ -612,9 +638,21 @@ pub fn compile(
                     .arg(e.to_string())]),
             }
         }
-        return reporter.finish();
+        let code = reporter.finish();
+        if SKIP_TEARDOWN.load(std::sync::atomic::Ordering::Relaxed) {
+            std::mem::forget(todo);
+            std::mem::forget(mtypes);
+            std::mem::forget(entered);
+            std::mem::forget(sources_db);
+            std::mem::forget(model);
+            std::mem::forget(parsed_cache);
+        }
+        return code;
     }
 }
+
+pub(crate) static SKIP_TEARDOWN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 fn skipped_implicit(
     model: &Model,

@@ -423,6 +423,7 @@ fn compile(
 }
 
 pub fn main_with_std(program: &str, args: Vec<String>) -> i32 {
+    pipeline::SKIP_TEARDOWN.store(true, std::sync::atomic::Ordering::Relaxed);
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
     let stderr_is_terminal = stderr.is_terminal();
