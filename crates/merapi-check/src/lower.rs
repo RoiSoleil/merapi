@@ -311,6 +311,7 @@ impl Rewriter<'_> {
         } = &e.kind
             && method.name.as_str() != "<init>"
             && let ExprKind::OuterThis { class } = r.kind
+            && method.owner != class
             && let Some(&owner) = self.index.get(&class)
         {
             let target = *method;
@@ -1009,6 +1010,9 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
         }
     }
     let _ = rw.ctor_extra;
+    if major_version < 55 {
+        crate::access::private_access(model, units);
+    }
     for a in std::mem::take(&mut rw.accesses) {
         let unit = &mut units[a.owner];
         let pos = unit.decl_pos;

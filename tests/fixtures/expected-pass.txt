@@ -49,6 +49,7 @@ basic/nested-generic
 basic/nested-lambdas
 basic/nested-local-anon
 basic/nested-member
+basic/nested-release8
 basic/no-debug
 basic/null-pointer
 basic/objects
