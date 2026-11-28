@@ -226,7 +226,6 @@ const JAVAC_FLAG_PREFIXES: &[&str] = &[
     "-Xlint:",
     "-Xdoclint:",
     "-Werror:",
-    "-Xplugin:",
     "-Xdoclint/package:",
     "-Djava.ext.dirs=",
     "-Djava.endorsed.dirs=",
