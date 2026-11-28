@@ -129,6 +129,25 @@ The rungs are taken from ecj-non-regression-test's `projects.json`, so each one 
 | M9b ECJ mode | Annotation-based null analysis, resource leak analysis, ECJ command-line options, messages and warnings, JDT Core runner. | ECJ-specific test classes (`NullAnnotationTest`, `ResourceLeakTests`, `BatchCompilerTest`, ...) pass in `ecj` mode. |
 | M10 Completeness | Remaining jtreg and JDT failures, JDK modules, the whole ecj-non-regression-test corpus. | Rungs 11 and 12; jtreg langtools pass rate tracked toward parity; JDT Core compiler suite passes in `ecj` mode. |
 
+### Status (2026-11-28)
+
+| Milestone | Status | Measured |
+|---|---|---|
+| M0 | Done | CI green on Linux x86_64/aarch64, macOS, Windows, JDK 21 and 25. |
+| M1 | Done | Hello World and the basic fixtures run under `-Xverify:all`. |
+| M2 | Done | Oracle fixtures identical to `javac`. |
+| M3 | Done | Oracle fixtures identical to `javac`. |
+| M4 | Done | Oracle fixtures identical to `javac`. |
+| M5 | Done | jtreg positive runner (`tests/jtreg-positive.sh`): 885/923 (95%). |
+| M6 | Next | Source-level checks exist for the M5 features and records, sealed, `var` lambdas, private interface methods, anonymous diamond; module path and `ct.sym` symbol loading are not wired. |
+| M7-M10 | Not started | |
+
+The oracle compares 223 fixtures with `javac` 27 (and the 202 that run on JDK 21 with `javac` 21): acceptance, diagnostics lines, `javap` shapes, annotation attributes and runtime output; all are identical.
+
+A triage of 10 real projects (Apache Commons, Gson, Jsoup) found 3 silent miscompilations, all fixed, and 13 error families, most fixed. The ladder rungs have not yet been measured with the ecj-non-regression-test runner.
+
+Known gaps: type annotations inside method bodies are not emitted; private constructors are reached through relaxed access instead of access constructors below target 11; primitive patterns are not implemented; `var` below source 10 is not rejected the way `javac` does; module path (M6), annotation processing (M8) and `ecj` mode (M9b).
+
 Milestones overlap: once M1 lands, front-end, type system, codegen and test corpora progress in parallel worktrees.
 
 ## 7. Working mode
