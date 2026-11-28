@@ -19,6 +19,7 @@ struct Tp<'a, 't> {
     major: u16,
     last_pos: TextSize,
     next_target: u32,
+    lambdas: Vec<Vec<LocalId>>,
 }
 
 fn bool_ty() -> Type {
@@ -119,6 +120,9 @@ impl<'a, 't> Tp<'a, 't> {
 
     fn synthetic(&mut self, name: String, ty: Type, pos: TextSize, kind: VarKind) -> LocalId {
         let id = LocalId(self.locals.len() as u32);
+        for l in self.lambdas.iter_mut() {
+            l.push(id);
+        }
         self.locals.push(LocalVar {
             name: Symbol::intern(&name),
             ty,
@@ -369,7 +373,10 @@ impl<'a, 't> Tp<'a, 't> {
             ExprKind::Lambda(l) => {
                 let saved_ctx = std::mem::take(&mut self.ctx);
                 let saved_index = std::mem::replace(&mut self.index, 0);
+                self.lambdas.push(Vec::new());
                 self.catch_owner(&mut l.body, false);
+                let extra = self.lambdas.pop().unwrap_or_default();
+                l.extra.extend(extra);
                 self.ctx = saved_ctx;
                 self.index = saved_index;
             }
@@ -464,7 +471,18 @@ impl<'a, 't> Tp<'a, 't> {
         }
         let target = self.erase(&pattern.ty);
         let mut value = local(current, current_ty.clone(), pos);
-        if !self.subtype(current_ty, &target) {
+        if let (Type::Primitive(p), false) = (&target, current_ty.is_primitive()) {
+            let boxed = self.types.syms.boxed(*p);
+            let cast = Expr::new(ExprKind::CheckCast(Box::new(value)), boxed, pos);
+            value = Expr::new(
+                ExprKind::Unbox {
+                    expr: Box::new(cast),
+                    prim: *p,
+                },
+                target.clone(),
+                pos,
+            );
+        } else if !self.subtype(current_ty, &target) {
             value = Expr::new(ExprKind::CheckCast(Box::new(value)), target.clone(), pos);
         }
         let var_ty = self.erase(&self.locals[var.index()].ty.clone());
@@ -765,6 +783,21 @@ impl<'a, 't> Tp<'a, 't> {
             pos,
             VarKind::Local,
         );
+        let selector = match &selector.ty {
+            Type::Primitive(p) if !seltype.is_primitive() => {
+                let p = *p;
+                let boxed = self.types.syms.boxed(p);
+                Expr::new(
+                    ExprKind::Box {
+                        expr: Box::new(selector),
+                        prim: p,
+                    },
+                    boxed,
+                    pos,
+                )
+            }
+            _ => selector,
+        };
         let needs_null_check = !has_null && !seltype.is_primitive();
         let init = if needs_null_check {
             let ty = selector.ty.clone();
@@ -1257,6 +1290,9 @@ impl<'a, 't> Tp<'a, 't> {
                 } else {
                     principal
                 };
+                if let Type::Primitive(pr) = &t {
+                    return Some(BootstrapArg::PrimitiveClass(pr.descriptor()));
+                }
                 t.class_id().map(BootstrapArg::Class).or_else(|| match &t {
                     Type::Array(_) => Some(BootstrapArg::Class(self.types.model.enter_class(
                         merapi_model::ModuleId::UNNAMED,
@@ -1317,6 +1353,9 @@ fn needs_pass(unit: &ClassUnit) -> bool {
         if matches!(e.kind, ExprKind::PatternTest { .. } | ExprKind::Switch(_)) {
             return true;
         }
+        if let ExprKind::Lambda(l) = &e.kind {
+            return l.body.stmts.iter().any(stmt);
+        }
         let mut found = false;
         e.for_each_child(&mut |c| found |= expr(c));
         found
@@ -1358,6 +1397,7 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16) {
             major,
             last_pos: TextSize::from(0),
             next_target: 0,
+            lambdas: Vec::new(),
         };
         tp.catch_owner(body, false);
     }
@@ -1375,6 +1415,7 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16) {
                     major,
                     last_pos: TextSize::from(0),
                     next_target: 0,
+                    lambdas: Vec::new(),
                 };
                 tp.expr(value);
             }
@@ -1388,6 +1429,7 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16) {
                     major,
                     last_pos: TextSize::from(0),
                     next_target: 0,
+                    lambdas: Vec::new(),
                 };
                 tp.catch_owner(body, true);
             }

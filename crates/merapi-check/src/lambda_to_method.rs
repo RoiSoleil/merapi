@@ -42,6 +42,7 @@ fn java_hash(s: &str) -> i32 {
 pub(crate) struct Captures {
     first: u32,
     last: u32,
+    extra: Vec<LocalId>,
     pub locals: Vec<LocalId>,
     pub this: bool,
 }
@@ -51,6 +52,7 @@ impl Captures {
         let mut c = Captures {
             first: l.locals.0,
             last: l.locals.1,
+            extra: l.extra.clone(),
             locals: Vec::new(),
             this: false,
         };
@@ -65,6 +67,7 @@ impl Captures {
             ExprKind::Local(id) => {
                 if e.constant.is_none()
                     && (id.0 < self.first || id.0 >= self.last)
+                    && !self.extra.contains(id)
                     && !self.locals.contains(id)
                 {
                     self.locals.push(*id);
@@ -105,6 +108,9 @@ impl Remap<'_> {
             ExprKind::Lambda(l) => {
                 for p in l.params.iter_mut() {
                     self.id(p);
+                }
+                for e in l.extra.iter_mut() {
+                    self.id(e);
                 }
                 let (a, b) = l.locals;
                 if b > a {
@@ -289,10 +295,17 @@ impl<'t, 'a> Lowering<'t, 'a> {
         for i in first..last {
             table.push(cx.table[i as usize].clone());
         }
+        for e in &l.extra {
+            table.push(cx.table[e.index()].clone());
+        }
         let caps = captured.clone();
+        let extra = l.extra.clone();
+        let base = ncap + (last - first);
         let map = move |id: LocalId| -> LocalId {
             if id.0 >= first && id.0 < last {
                 LocalId(ncap + (id.0 - first))
+            } else if let Some(i) = extra.iter().position(|e| *e == id) {
+                LocalId(base + i as u32)
             } else {
                 match caps.iter().position(|c| *c == id) {
                     Some(i) => LocalId(i as u32),

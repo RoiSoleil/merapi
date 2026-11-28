@@ -169,7 +169,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         for &id in ids {
-            self.preserved.push(id);
+            self.preserved.push((id, self.scopes.len()));
             self.locals[id.index()].kind = VarKind::PreservedBinding;
         }
         if let Some(scope) = self.scopes.last_mut() {

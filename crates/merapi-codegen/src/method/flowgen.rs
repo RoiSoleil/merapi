@@ -667,6 +667,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         self.close_scope(limit);
         let breaks = std::mem::replace(&mut self.deferred_breaks, outer_deferred);
+        let bound = limit.0 as usize;
+        for l in &breaks {
+            if let Some((st, _)) = self.pending.get_mut(l) {
+                for slot in bound..st.defined.len() {
+                    st.defined[slot] = false;
+                }
+            }
+        }
         self.resolve(breaks);
         if self
             .switch_exprs
@@ -1014,6 +1022,19 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         all.extend_from_slice(args);
         let bsm = self.pool.bootstrap_method(bsm_handle, &all);
         self.pool.dynamic(bsm, "invoke", desc)
+    }
+
+    pub(super) fn primitive_class(&mut self, c: char) -> u16 {
+        let m = self.pool.method_ref(
+            "java/lang/invoke/ConstantBootstraps",
+            "primitiveClass",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Class;",
+        );
+        let handle = self
+            .pool
+            .method_handle(merapi_classfile::method_handle_kind::INVOKE_STATIC, m);
+        let bsm = self.pool.bootstrap_method(handle, &[]);
+        self.pool.dynamic(bsm, &c.to_string(), "Ljava/lang/Class;")
     }
 
     pub(super) fn enum_desc(&mut self, class: &str, name: &str) -> u16 {

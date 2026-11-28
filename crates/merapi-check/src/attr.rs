@@ -115,7 +115,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) bindings: crate::patterns::Bindings,
     pub(crate) pattern_bindings: Vec<LocalId>,
     pub(crate) clashes: Vec<LocalId>,
-    pub(crate) preserved: Vec<LocalId>,
+    pub(crate) preserved: Vec<(LocalId, usize)>,
     pub(crate) yields: Vec<crate::switch::YieldCx>,
     pub(crate) early_lhs: bool,
 }
@@ -587,9 +587,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 let target = self.new_target(label, false);
                 self.labeled_loop = labels_loop(l);
+                let mark = self.preserved.len();
+                let depth = self.scopes.len() + 1;
                 let body = Box::new(self.sub_stmt(l.body(), node));
                 self.labeled_loop = false;
                 self.targets.pop();
+                let escaped: Vec<LocalId> = self.preserved[mark..]
+                    .iter()
+                    .filter(|(_, d)| *d == depth)
+                    .map(|(id, _)| *id)
+                    .collect();
+                if !escaped.is_empty() && !crate::flow::breaks_to(self.cx.file, &body, target) {
+                    self.preserve_bindings(&escaped);
+                }
                 StmtKind::Labeled { target, body }
             }
             ast::Stmt::BreakStmt(b) => self.jump(b.label(), node, true),

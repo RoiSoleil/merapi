@@ -344,6 +344,7 @@ pub struct Lambda {
     pub can_complete_normally: bool,
     pub from_method_ref: bool,
     pub locals: (u32, u32),
+    pub extra: Vec<LocalId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -508,6 +509,7 @@ pub enum BootstrapArg {
     Float(u32),
     Double(u64),
     EnumDesc { class: Symbol, name: Symbol },
+    PrimitiveClass(char),
 }
 
 #[derive(Clone, Debug)]

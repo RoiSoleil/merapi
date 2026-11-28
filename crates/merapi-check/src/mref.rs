@@ -1089,6 +1089,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 can_complete_normally: true,
                 from_method_ref: true,
                 locals: (first, last_local),
+                extra: Vec::new(),
             })),
             info.target.clone(),
             pos,

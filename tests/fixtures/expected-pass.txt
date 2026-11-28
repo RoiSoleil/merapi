@@ -72,7 +72,9 @@ basic/objects
 basic/overloads
 basic/packages
 basic/patterns-basic
+basic/patterns-lambda
 basic/patterns-records
+basic/patterns-switch-kinds
 basic/poly-conditional-arg
 basic/private-access-subclass
 basic/private-access-subclass-release8

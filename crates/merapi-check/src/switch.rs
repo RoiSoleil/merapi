@@ -362,7 +362,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mut cases = Vec::new();
         let mut seen: Vec<Const> = Vec::new();
-        let mut seen_enums: Vec<Symbol> = Vec::new();
+        let mut seen_enums: Vec<(ClassId, Symbol)> = Vec::new();
         let mut has_default = false;
         let mut has_unconditional = false;
         let mut has_null = false;
@@ -605,8 +605,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.scopes.pop();
                 }
             }
-            let preserved_here: Vec<LocalId> = self.scopes.pop().unwrap_or_default();
-            let _ = preserved_here;
+            self.scopes.pop();
             if let Some(scope) = self.scopes.last_mut() {
                 for st in &stmts {
                     if let StmtKind::Local { local, .. } = st.kind {
@@ -738,7 +737,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         &mut self,
         e: &ast::Expr,
         enum_class: ClassId,
-        seen: &mut Vec<Symbol>,
+        seen: &mut Vec<(ClassId, Symbol)>,
         label_at: Span,
     ) -> Option<Symbol> {
         let at = self.span_of(e.syntax());
@@ -765,11 +764,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         };
         let sym = Symbol::intern(&name);
-        if seen.contains(&sym) {
+        if seen.contains(&(enum_class, sym)) {
             self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
             return None;
         }
-        seen.push(sym);
+        seen.push((enum_class, sym));
         Some(sym)
     }
 
@@ -781,7 +780,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         string_switch: bool,
         int_switch: bool,
         seen: &mut Vec<Const>,
-        seen_enums: &mut Vec<Symbol>,
+        seen_enums: &mut Vec<(ClassId, Symbol)>,
         pats: &mut Vec<(CaseLabel, TextSize)>,
         lpos: TextSize,
         lat: Span,
@@ -790,7 +789,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) {
         if let Some(c) = self.qualified_enum_constant(e) {
             let (class, name) = c;
-            if seen_enums.contains(&name) {
+            if seen_enums.contains(&(class, name)) {
                 self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
                 return;
             }
@@ -801,7 +800,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(messages::INCOMPATIBLE_TYPES, at, &args);
                 return;
             }
-            seen_enums.push(name);
+            seen_enums.push((class, name));
             pats.push((CaseLabel::Enum { class, name }, lpos));
             return;
         }
@@ -820,8 +819,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() {
             return;
         }
-        let v = if int_switch || string_switch {
+        let v = if string_switch {
             self.assign_convert(v, seltype, e.syntax())
+        } else if int_switch {
+            let prim = match seltype {
+                Type::Primitive(p) => Type::Primitive(*p),
+                t => self
+                    .syms()
+                    .unboxed(t)
+                    .map(Type::Primitive)
+                    .unwrap_or_else(|| t.clone()),
+            };
+            self.assign_convert(v, &prim, e.syntax())
         } else {
             v
         };

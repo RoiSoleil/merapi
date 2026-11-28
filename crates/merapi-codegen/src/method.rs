@@ -165,6 +165,7 @@ pub struct MethodGen<'a, 'u> {
     guarded: bool,
     fresh: Vec<Label>,
     fresh_dead: bool,
+    fresh_at: usize,
     restart_used: rustc_hash::FxHashSet<TargetId>,
     deferred_breaks: Vec<Label>,
     pm_catches: Vec<(State, Vec<CatchRange>)>,
@@ -328,6 +329,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             guarded: false,
             fresh: Vec::new(),
             fresh_dead: false,
+            fresh_at: 0,
             restart_used: rustc_hash::FxHashSet::default(),
             deferred_breaks: Vec::new(),
             pm_catches: Vec::new(),
@@ -462,6 +464,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .any(|slot| self.lvar[slot].is_some() && self.state.is_defined(slot));
         if initialized {
             let deferred = std::mem::take(&mut self.deferred_breaks);
+            for l in &deferred {
+                if let Some((st, _)) = self.pending.get_mut(l) {
+                    for slot in saved.0 as usize..st.defined.len() {
+                        st.defined[slot] = false;
+                    }
+                }
+            }
             self.resolve(deferred);
             self.fresh.clear();
             self.flush_goto();
@@ -501,6 +510,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if let Some((label, at)) = self.frames.last().map(|f| (f.0, f.1))
             && at == self.insns
             && self.alive
+            && self.pending_goto.is_none()
+            && self.fresh_at == self.insns
+            && self.fresh.contains(&label)
         {
             self.frame_here(label);
         }
@@ -679,6 +691,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         let label = self.code.new_label();
         self.flush_goto();
+        if self.fresh_at != self.insns {
+            self.fresh.clear();
+        }
         let threaded_only = op == Opcode::Goto && !self.fresh.is_empty() && self.fresh_dead;
         if !threaded_only {
             self.mark_line();
@@ -762,8 +777,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.code.bind(label);
         self.bound.insert(label);
         if count > 0 {
-            if self.fresh.is_empty() {
+            if self.fresh.is_empty() || self.fresh_at != self.insns {
+                self.fresh.clear();
                 self.fresh_dead = !self.alive;
+                self.fresh_at = self.insns;
             }
             self.fresh.push(label);
         }
@@ -1735,6 +1752,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         BootstrapArg::EnumDesc { class, name } => {
                             self.enum_desc(class.as_str(), name.as_str())
                         }
+                        BootstrapArg::PrimitiveClass(c) => self.primitive_class(*c),
                     };
                     bsm_args.push(i);
                 }

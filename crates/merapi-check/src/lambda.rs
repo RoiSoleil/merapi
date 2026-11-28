@@ -714,6 +714,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 can_complete_normally: body.can_complete,
                 from_method_ref: false,
                 locals: (first_local, last_local),
+                extra: Vec::new(),
             })),
             info.target,
             pos,
