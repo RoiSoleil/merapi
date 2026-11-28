@@ -57,6 +57,11 @@ pub fn generate(
     if unit.uses_assert {
         cb.add_field(0x1018, "$assertionsDisabled", "Z");
     }
+    let method_mask = if opts.major_version >= 61 {
+        0x1DFF & !Flags::STRICT.0
+    } else {
+        0x1DFF
+    };
     let mut uses_indy = false;
     for m in &unit.methods {
         let is_static = m.flags.contains(Flags::STATIC);
@@ -103,7 +108,7 @@ pub fn generate(
             .map(|c| cb.pool.class(model.class_name(c).as_str()))
             .collect();
         let mb = cb.add_method(
-            access(m.flags, 0x1DFF),
+            access(m.flags, method_mask),
             m.name.as_str(),
             m.descriptor.as_str(),
         );

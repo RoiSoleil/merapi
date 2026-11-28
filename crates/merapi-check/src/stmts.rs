@@ -454,6 +454,12 @@ impl Attr<'_, '_> {
                                 let Some(e) = cc.expr() else {
                                     continue;
                                 };
+                                if let ast::Expr::Literal(l) = strip_parens(&e)
+                                    && matches!(l.value(), ast::LiteralValue::Null)
+                                {
+                                    self.unsupported(cc.syntax(), "case null");
+                                    continue;
+                                }
                                 if let Some(c) =
                                     self.case_constant(&e, kind, &label_ty, &mut seen, cpos, &cnode)
                                 {

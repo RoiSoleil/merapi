@@ -204,13 +204,7 @@ impl ClassCx<'_> {
         }
         let mres = m.info.ret.erasure(self.model);
         let ores = other.info.ret.erasure(self.model);
-        let ok = mres == ores
-            || (!mres.is_primitive()
-                && !ores.is_primitive()
-                && !matches!(mres, Type::Void)
-                && !matches!(ores, Type::Void)
-                && self.types.is_subtype(&mres, &ores));
-        if !ok {
+        if !self.return_substitutable(m, other) {
             let hide = mf.contains(Flags::STATIC) && of.contains(Flags::STATIC);
             let frag = self.cannot_override(m, other, hide);
             self.override_error(
@@ -466,6 +460,17 @@ impl ClassCx<'_> {
         }
     }
 
+    fn return_substitutable(&self, m: &Meth<'_>, other: &Meth<'_>) -> bool {
+        let mres = m.info.ret.erasure(self.model);
+        let ores = other.info.ret.erasure(self.model);
+        mres == ores
+            || (!mres.is_primitive()
+                && !ores.is_primitive()
+                && !matches!(mres, Type::Void)
+                && !matches!(ores, Type::Void)
+                && self.types.is_subtype(&mres, &ores))
+    }
+
     fn is_overrider(&self, m: &Meth<'_>) -> bool {
         let Ok(mut closure) = self.model.self_and_supertypes(self.class) else {
             return false;
@@ -477,8 +482,15 @@ impl ClassCx<'_> {
             let Ok(info) = self.model.complete(c) else {
                 continue;
             };
-            for o in info.methods.iter().filter(|o| o.name == m.info.name) {
+            for o in info
+                .methods
+                .iter()
+                .filter(|o| o.name == m.info.name && !o.flags.contains(Flags::STATIC))
+            {
                 let other = Meth { owner: c, info: o };
+                if !self.return_substitutable(m, &other) {
+                    continue;
+                }
                 let ok = if c == self.syms.object && self.info.is_interface() {
                     o.flags.contains(Flags::PUBLIC)
                         && self.erased(&m.info.params) == self.erased(&o.params)

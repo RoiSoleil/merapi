@@ -182,3 +182,14 @@ fn not_applicable_and_ambiguous() {
         diags[1].args
     );
 }
+
+#[test]
+fn case_null_is_not_implemented() {
+    let Some((_, diags)) =
+        check("class A { void m(String s) { switch (s) { case null: break; default: } } }")
+    else {
+        return;
+    };
+    assert_eq!(codes(&diags), [merapi_diag::messages::NOT_IMPLEMENTED.code]);
+    assert_eq!(diags[0].args, ["case null"]);
+}

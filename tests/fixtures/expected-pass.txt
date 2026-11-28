@@ -32,6 +32,8 @@ basic/release8
 basic/sieve
 basic/stack-trace
 basic/static-init
+basic/strictfp
+basic/strictfp-release8
 basic/strings
 basic/switch-int
 basic/switch-string
@@ -79,6 +81,7 @@ errors/multi-class-order
 errors/non-static
 errors/not-applicable
 errors/not-loop-label
+errors/override-annotation
 errors/override-rules
 errors/package-missing
 errors/private-access
@@ -90,6 +93,7 @@ errors/static-context-ctor
 errors/switch-labels
 errors/syntax
 errors/try-attr
+errors/twr-effectively-final
 errors/unreachable
 errors/var-decl-not-allowed
 errors/void-value

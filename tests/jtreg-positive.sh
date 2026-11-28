@@ -50,11 +50,36 @@ worker() {
         fi
         return
     fi
-    main=$(grep -o '@run main[^ ]* [A-Za-z0-9_.]*' "$f" | head -1 | awk '{print $NF}')
-    if [ -n "$main" ] && [ -f "$d/j/$(echo "$main" | tr . /).class" ]; then
-        timeout 60 "$JDK/bin/java" -Xverify:all -cp "$d/j" "$main" > "$d/run.j" 2>&1
+    run=$(grep -m1 -o '@run main.*' "$f")
+    if [ -n "$run" ]; then
+        read -r -a words <<< "${run#@run }"
+        opts=()
+        main=""
+        args=()
+        i=1
+        while [ $i -lt ${#words[@]} ]; do
+            w=${words[$i]}
+            if [ -z "$main" ]; then
+                case "$w" in
+                    -cp|-classpath|--class-path|-p|--module-path|--add-modules|--add-opens|--add-exports|--add-reads|--limit-modules)
+                        opts+=("$w" "${words[$((i + 1))]:-}")
+                        i=$((i + 1))
+                        ;;
+                    -*) opts+=("$w") ;;
+                    *) main=$w ;;
+                esac
+            else
+                args+=("$w")
+            fi
+            i=$((i + 1))
+        done
+        if [ -z "$main" ] || [ ! -f "$d/j/$(echo "$main" | tr . /).class" ]; then
+            echo "unparsed $f"
+            return
+        fi
+        timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/j" "$main" "${args[@]}" > "$d/run.j" 2>&1
         jc=$?
-        timeout 60 "$JDK/bin/java" -Xverify:all -cp "$d/m" "$main" > "$d/run.m" 2>&1
+        timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/m" "$main" "${args[@]}" > "$d/run.m" 2>&1
         mc=$?
         if [ $jc -ne $mc ]; then
             echo "runfail $f"
@@ -69,11 +94,11 @@ export MERAPI JDK OUT
 
 candidates | xargs -P "$JOBS" -I{} bash -c 'worker "$1"' _ {} > "$OUT/results.txt"
 
-for k in pass reject runfail crash later negative; do
+for k in pass reject runfail crash unparsed later negative; do
     printf '%-9s %s\n' "$k" "$(grep -c "^$k " "$OUT/results.txt")"
 done
 pass=$(grep -c '^pass ' "$OUT/results.txt")
-fail=$(grep -c -e '^reject ' -e '^runfail ' -e '^crash ' "$OUT/results.txt")
+fail=$(grep -c -e '^reject ' -e '^runfail ' -e '^crash ' -e '^unparsed ' "$OUT/results.txt")
 total=$((pass + fail))
 [ $total -gt 0 ] && echo "M2 pass rate: $pass/$total ($((100 * pass / total))%)"
 echo "results: $OUT/results.txt"

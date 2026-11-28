@@ -70,6 +70,16 @@ pub(crate) fn is_false(e: &Expr) -> bool {
 #[derive(Default)]
 pub struct FlowFacts {
     pub finally_cannot_complete: FxHashSet<u32>,
+    pub not_effectively_final: FxHashSet<(usize, LocalId)>,
+}
+
+impl FlowFacts {
+    pub fn is_effectively_final(&self, table: &[LocalVar], local: LocalId) -> bool {
+        table[local.index()].is_final
+            || !self
+                .not_effectively_final
+                .contains(&(table.as_ptr() as usize, local))
+    }
 }
 
 struct Alive {
@@ -321,8 +331,11 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
 }
 
 pub fn flow(unit: &ClassUnit, types: &Types<'_>) -> Vec<Diagnostic> {
-    let (mut diagnostics, facts) = alive(unit, types);
-    diagnostics.extend(crate::assign::assign(unit, &facts));
+    let (mut diagnostics, mut facts) = alive(unit, types);
+    let (assign, not_effectively_final) = crate::assign::assign(unit, &facts);
+    diagnostics.extend(assign);
+    facts.not_effectively_final = not_effectively_final;
     diagnostics.extend(crate::exc::exceptions(unit, types, &facts));
+    diagnostics.extend(crate::capture::capture(unit, types, &facts));
     diagnostics
 }

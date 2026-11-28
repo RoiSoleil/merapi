@@ -553,6 +553,20 @@ pub const TRY_WITH_RESOURCES_EXPR_NEEDS_VAR: MessageKey = MessageKey {
     ecj: "The resource of a try-with-resources must be a variable declaration or a final or effectively final variable",
 };
 
+pub const TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR: MessageKey = MessageKey {
+    code: "M2149",
+    merapi: "variable `{0}` used as a try-with-resources resource is neither final nor effectively final",
+    javac: "variable {0} used as a try-with-resources resource neither final nor effectively final",
+    ecj: "Local variable {0} defined in an enclosing scope must be final or effectively final",
+};
+
+pub const STRICTFP: MessageKey = MessageKey {
+    code: "M2150",
+    merapi: "`strictfp` has no effect: since release 17 all floating-point expressions are strict",
+    javac: "as of release 17, all floating-point expressions are evaluated strictly and 'strictfp' is not required",
+    ecj: "Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.",
+};
+
 pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
     code: "M2119",
     merapi: "expected a reference type, found `{0}`",

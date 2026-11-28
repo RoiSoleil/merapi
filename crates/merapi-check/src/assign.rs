@@ -2,6 +2,8 @@ use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{Flags, PrimitiveType, Type};
 use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 
+use rustc_hash::FxHashSet;
+
 use crate::bits::Bits;
 use crate::flow::{FlowFacts, Jump, is_false, is_true};
 use crate::ir::*;
@@ -20,6 +22,7 @@ struct Var {
     kind: VarKind,
     field: Option<bool>,
     of: VarRef,
+    table: usize,
 }
 
 struct Exit {
@@ -57,6 +60,7 @@ struct Assign<'u> {
     flow_kind: FlowKind,
     is_ctor: bool,
     scanning_inits: bool,
+    not_effectively_final: FxHashSet<(usize, LocalId)>,
 }
 
 impl<'u> Assign<'u> {
@@ -111,6 +115,7 @@ impl<'u> Assign<'u> {
             kind: v.kind,
             field: None,
             of: VarRef::Local(id),
+            table: vars.as_ptr() as usize,
         };
         self.new_var(var)
     }
@@ -171,6 +176,8 @@ impl<'u> Assign<'u> {
             if !var.is_final {
                 if self.uninits.is_member(adr) {
                     self.uninit(adr);
+                } else if let VarRef::Local(id) = var.of {
+                    self.not_effectively_final.insert((var.table, id));
                 }
             } else if matches!(var.kind, VarKind::Param | VarKind::CatchParam) {
                 self.error(messages::FINAL_PARAMETER_MAY_NOT_BE_ASSIGNED, pos, name);
@@ -974,7 +981,10 @@ fn is_boolean(t: &Type) -> bool {
     matches!(t, Type::Primitive(PrimitiveType::Boolean))
 }
 
-pub fn assign(unit: &ClassUnit, facts: &FlowFacts) -> Vec<Diagnostic> {
+pub fn assign(
+    unit: &ClassUnit,
+    facts: &FlowFacts,
+) -> (Vec<Diagnostic>, FxHashSet<(usize, LocalId)>) {
     let mut a = Assign {
         unit,
         facts,
@@ -997,6 +1007,7 @@ pub fn assign(unit: &ClassUnit, facts: &FlowFacts) -> Vec<Diagnostic> {
         flow_kind: FlowKind::Normal,
         is_ctor: false,
         scanning_inits: false,
+        not_effectively_final: FxHashSet::default(),
     };
     let blank = |f: &FieldUnit| f.flags.contains(Flags::FINAL) && !f.has_init;
     for (i, f) in unit.fields.iter().enumerate() {
@@ -1008,6 +1019,7 @@ pub fn assign(unit: &ClassUnit, facts: &FlowFacts) -> Vec<Diagnostic> {
                 kind: VarKind::Local,
                 field: Some(true),
                 of: VarRef::Field(i),
+                table: 0,
             });
         }
     }
@@ -1030,11 +1042,12 @@ pub fn assign(unit: &ClassUnit, facts: &FlowFacts) -> Vec<Diagnostic> {
                 kind: VarKind::Local,
                 field: Some(false),
                 of: VarRef::Field(i),
+                table: 0,
             });
         }
     }
     for m in &unit.methods {
         a.method(m);
     }
-    a.diagnostics
+    (a.diagnostics, a.not_effectively_final)
 }

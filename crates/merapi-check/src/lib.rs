@@ -3,6 +3,7 @@ mod attr;
 mod bits;
 mod body;
 mod bridges;
+mod capture;
 mod check;
 mod constfold;
 mod enter;

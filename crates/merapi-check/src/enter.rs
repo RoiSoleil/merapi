@@ -233,6 +233,14 @@ fn first_flag(flags: u32) -> &'static str {
         .unwrap_or("")
 }
 
+pub fn strictfp_warning(flags: Flags, at: Span, major_version: u16) -> Option<Diagnostic> {
+    (flags.contains(Flags::STRICT) && major_version >= 61).then(|| {
+        Diagnostic::warning(messages::STRICTFP)
+            .lint("strictfp")
+            .at(at)
+    })
+}
+
 pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnostic> {
     let access = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
     let f = flags.0;
@@ -351,9 +359,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             if matches!(
                 decl,
                 ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
-            ) && let Some(d) = check_flags(ModTarget::TopClass, checked, decl_span)
-            {
-                diagnostics.push(d);
+            ) {
+                diagnostics.extend(strictfp_warning(flags, decl_span, options.major_version));
+                diagnostics.extend(check_flags(ModTarget::TopClass, checked, decl_span));
             }
             if flags.contains(Flags::PUBLIC) {
                 let stem = unit
@@ -857,6 +865,7 @@ impl Sources {
         let decl = self.decl(index);
         let mods = decl.as_ref().and_then(decl_modifiers);
         let mut flags = modifier_flags(mods.as_ref());
+        let class_strict = flags.0 & Flags::STRICT.0;
         let mut class_flags = flags.0 & (Flags::PUBLIC.0 | Flags::FINAL.0 | Flags::ABSTRACT.0);
         if class.is_interface {
             class_flags |= Flags::INTERFACE.0 | Flags::ABSTRACT.0;
@@ -940,6 +949,11 @@ impl Sources {
                             ));
                         }
                         let raw_mflags = modifier_flags(m.modifiers().as_ref());
+                        diagnostics.extend(strictfp_warning(
+                            raw_mflags,
+                            token_span(file.file, &name_tok),
+                            self.options.major_version,
+                        ));
                         if let Some(d) = check_flags(
                             ModTarget::Method {
                                 iface: class.is_interface,
@@ -960,6 +974,11 @@ impl Sources {
                             {
                                 mflags |= Flags::ABSTRACT.0;
                             }
+                        }
+                        if class_strict != 0
+                            && (mflags & Flags::ABSTRACT.0 == 0 || mflags & Flags::DEFAULT.0 != 0)
+                        {
+                            mflags |= Flags::STRICT.0;
                         }
                         let mut ret = match m.return_type() {
                             Some(t) => scope.resolve_type(&t, &mut diagnostics),
@@ -1038,6 +1057,7 @@ impl Sources {
                         }
                         let mut mflags = modifier_flags(c.modifiers().as_ref()).0
                             & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+                        mflags |= class_strict;
                         let (params, parameters, varargs) =
                             self.parameters(&scope, c.parameters(), &mut diagnostics);
                         if varargs {
@@ -1111,7 +1131,8 @@ impl Sources {
             }
         }
         if !has_ctor && !class.is_interface {
-            let access = class_flags & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0);
+            let access = (class_flags & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0))
+                | class_strict;
             methods.insert(
                 0,
                 MethodInfo {
