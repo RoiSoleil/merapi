@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use merapi_jimage::Platform;
 use merapi_span::Symbol;
 use parking_lot::RwLock;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::arena::AppendVec;
@@ -213,8 +214,13 @@ impl Model {
     pub fn new(options: ModelOptions) -> Result<Model> {
         let mut class_path = Vec::new();
         let mut bad_class_path = Vec::new();
-        for path in &options.class_path {
-            match Entry::open(path, options.multi_release) {
+        let opened: Vec<_> = options
+            .class_path
+            .par_iter()
+            .map(|path| Entry::open(path, options.multi_release))
+            .collect();
+        for (path, opened) in options.class_path.iter().zip(opened) {
+            match opened {
                 Ok(Some(entry)) => class_path.push(entry),
                 Ok(None) => {}
                 Err(e) => bad_class_path.push((path.clone(), e)),
