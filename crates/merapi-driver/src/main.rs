@@ -9,9 +9,10 @@ fn main() {
         match arg.into_string() {
             Ok(arg) => converted.push(arg),
             Err(arg) => {
-                eprintln!(
-                    "error: invalid argument encoding: {}",
-                    arg.to_string_lossy()
+                eprint!(
+                    "error: invalid argument encoding: {}{}",
+                    arg.to_string_lossy(),
+                    merapi_diag::LINE_SEPARATOR
                 );
                 let mode = merapi_driver::mode_from_program(&program);
                 std::process::exit(merapi_driver::ExitCode::CommandLine.code(mode));

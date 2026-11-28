@@ -269,7 +269,7 @@ pub fn compile(
                 let shown = options.release.clone().unwrap_or_default();
                 reporter.emit(&[Diagnostic::error(messages::RELEASE_NOT_SUPPORTED)
                     .arg(shown)
-                    .arg(java_home.display().to_string())]);
+                    .arg(merapi_diag::display_path(&java_home))]);
                 return reporter.finish();
             }
         };
@@ -303,7 +303,7 @@ pub fn compile(
             Ok(m) => m,
             Err(e) => {
                 reporter.emit(&[Diagnostic::error(messages::ERROR_READING_FILE)
-                    .arg(java_home.display().to_string())
+                    .arg(merapi_diag::display_path(&java_home))
                     .arg(e.message)]);
                 return reporter.finish();
             }
@@ -451,7 +451,7 @@ pub fn compile(
                 continue;
             }
             known.insert(key.clone(), None);
-            let shown = path.display().to_string();
+            let shown = merapi_diag::display_path(&path);
             let bytes = match std::fs::read(&path) {
                 Ok(bytes) => bytes,
                 Err(e) => {
@@ -517,7 +517,7 @@ pub fn compile(
             if !defined {
                 reporter.emit(&[Diagnostic::error(messages::BAD_SOURCE_FILE)
                     .arg(name.as_str().rsplit('/').next().unwrap_or_default())
-                    .arg(sources.get(*file).path().display().to_string())
+                    .arg(merapi_diag::display_path(sources.get(*file).path()))
                     .arg(name.as_str().replace('/', "."))]);
             }
         }
@@ -651,11 +651,12 @@ pub fn compile(
                     continue;
                 }
                 let text = crate::headers::header(&model, unit, &all);
-                let written =
-                    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text));
+                let written = std::fs::create_dir_all(&dir).and_then(|_| {
+                    std::fs::write(&path, merapi_diag::platform_lines(&text).as_bytes())
+                });
                 if let Err(e) = written {
                     reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
-                        .arg(path.display().to_string())
+                        .arg(merapi_diag::display_path(&path))
                         .arg(e.to_string())]);
                 }
             }
@@ -702,7 +703,7 @@ pub fn compile(
             match result {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
-                    .arg(path.display().to_string())
+                    .arg(merapi_diag::display_path(&path))
                     .arg(e.to_string())]),
                 Err(e) => reporter.emit(&[Diagnostic::error(messages::CODEGEN_FAILED)
                     .arg(name.as_str().replace('/', "."))

@@ -30,7 +30,7 @@ pub(crate) fn render(diagnostic: &Diagnostic, message: &str, sources: &SourceMap
             let _ = write!(
                 out,
                 "{}:{}: {}{}{}",
-                file.path().display(),
+                crate::platform::display_path(file.path()),
                 position.line,
                 prefix(diagnostic.severity),
                 lint,

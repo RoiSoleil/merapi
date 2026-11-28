@@ -381,7 +381,7 @@ pub fn graph_diagnostics(
     for jar in model.unnamed_module_jars() {
         out.push(
             Diagnostic::error(messages::CANT_GET_MODULE_NAME_FOR_JAR)
-                .arg(jar.display().to_string()),
+                .arg(merapi_diag::display_path(jar)),
         );
     }
     let graph = model.graph();

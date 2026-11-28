@@ -101,7 +101,7 @@ pub fn validate(options: &Options, jdk: u32, home: Option<&Path>) -> (Vec<Diagno
         match canonical_release(value).filter(|&r| release_supported(r, jdk, home)) {
             Some(r) => release = Some(r),
             None => {
-                let shown = home.map(|h| h.display().to_string()).unwrap_or_default();
+                let shown = home.map(merapi_diag::display_path).unwrap_or_default();
                 out.push(
                     Diagnostic::error(messages::RELEASE_NOT_SUPPORTED)
                         .arg(value)

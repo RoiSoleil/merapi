@@ -114,7 +114,9 @@ pub(crate) fn run(
         }
     };
     if !result.output.is_empty() {
-        let _ = write!(reporter.out.stderr, "{}", result.output);
+        let output =
+            merapi_diag::without_line_separator(&result.output, merapi_diag::LINE_SEPARATOR);
+        let _ = write!(reporter.out.stderr, "{output}");
     }
     let diagnostics: Vec<Diagnostic> = result
         .diagnostics

@@ -114,7 +114,7 @@ impl Aggregator {
         if self.single {
             let path = self
                 .source
-                .map(|f| sources.get(f).path().display().to_string())
+                .map(|f| merapi_diag::display_path(sources.get(f).path()))
                 .unwrap_or_default();
             note = note.arg(path);
         }
@@ -440,7 +440,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             return;
         }
         let first = if files.len() == 1 {
-            let path = self.sources.get(files[0]).path().display().to_string();
+            let path = merapi_diag::display_path(self.sources.get(files[0]).path());
             Diagnostic::new(Severity::Note, cm::PREVIEW_FILENAME)
                 .arg(path)
                 .arg(version.to_string())

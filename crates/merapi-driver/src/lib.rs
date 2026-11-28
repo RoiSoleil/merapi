@@ -61,6 +61,46 @@ pub struct Output<'a> {
     pub stderr_is_terminal: bool,
 }
 
+pub struct LineSeparated<W: Write> {
+    inner: W,
+    separator: &'static str,
+}
+
+impl<W: Write> LineSeparated<W> {
+    pub fn new(inner: W, separator: &'static str) -> LineSeparated<W> {
+        LineSeparated { inner, separator }
+    }
+
+    pub fn platform(inner: W) -> LineSeparated<W> {
+        LineSeparated::new(inner, merapi_diag::LINE_SEPARATOR)
+    }
+
+    pub fn into_inner(self) -> W {
+        self.inner
+    }
+}
+
+impl<W: Write> Write for LineSeparated<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.separator == "\n" {
+            return self.inner.write(buf);
+        }
+        let mut lines = buf.split(|&b| b == b'\n');
+        if let Some(first) = lines.next() {
+            self.inner.write_all(first)?;
+        }
+        for line in lines {
+            self.inner.write_all(self.separator.as_bytes())?;
+            self.inner.write_all(line)?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool) -> Format {
     let color = terminal && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
     match requested {
@@ -120,10 +160,10 @@ fn last_format(args: &[String]) -> DiagnosticsFormat {
 
 fn argfile_diagnostic(error: argfile::ArgfileError) -> Diagnostic {
     if error.error.kind() == std::io::ErrorKind::NotFound {
-        Diagnostic::error(messages::FILE_NOT_FOUND).arg(error.path)
+        Diagnostic::error(messages::FILE_NOT_FOUND).arg(merapi_diag::display_path_str(&error.path))
     } else {
         Diagnostic::error(messages::ERROR_READING_FILE)
-            .arg(error.path)
+            .arg(merapi_diag::display_path_str(&error.path))
             .arg(error.error.to_string())
     }
 }
@@ -315,7 +355,9 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
                     let files =
                         std::fs::File::create(&path).and_then(|f| f.try_clone().map(|g| (f, g)));
                     match files {
-                        Ok((mut out_file, mut err_file)) => {
+                        Ok((out_file, err_file)) => {
+                            let mut out_file = LineSeparated::platform(out_file);
+                            let mut err_file = LineSeparated::platform(err_file);
                             let mut redirected = Output {
                                 stdout: &mut out_file,
                                 stderr: &mut err_file,
@@ -392,7 +434,7 @@ fn compile(
     let mut status = ExitCode::Ok;
     let mut files = Vec::new();
     for path in &paths {
-        let shown = path.display().to_string();
+        let shown = merapi_diag::display_path(path);
         let diagnostic = match std::fs::read(path) {
             Ok(bytes) => match charset.decode(&bytes) {
                 Ok(text) => {
@@ -445,8 +487,8 @@ pub fn main_with_std(program: &str, args: Vec<String>) -> i32 {
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
     let stderr_is_terminal = stderr.is_terminal();
-    let mut stdout = stdout.lock();
-    let mut stderr = stderr.lock();
+    let mut stdout = LineSeparated::platform(stdout.lock());
+    let mut stderr = LineSeparated::platform(stderr.lock());
     let mut output = Output {
         stdout: &mut stdout,
         stderr: &mut stderr,
@@ -474,6 +516,21 @@ mod tests {
             &mut output,
         );
         (code, mode, String::from_utf8(stderr).unwrap())
+    }
+
+    #[test]
+    fn line_separated_output_translates_every_newline() {
+        let mut out = LineSeparated::new(Vec::new(), "\r\n");
+        out.write_all(b"p\\H.java:3: error: x\nclass A {}\n^\n")
+            .unwrap();
+        out.write_all(b"1 error\n").unwrap();
+        assert_eq!(
+            out.into_inner(),
+            b"p\\H.java:3: error: x\r\nclass A {}\r\n^\r\n1 error\r\n"
+        );
+        let mut out = LineSeparated::new(Vec::new(), "\n");
+        out.write_all(b"a\nb\n").unwrap();
+        assert_eq!(out.into_inner(), b"a\nb\n");
     }
 
     #[test]
