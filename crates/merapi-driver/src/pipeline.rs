@@ -318,9 +318,9 @@ pub fn compile(
     let explicit = files.len();
     let mut enter_phase: std::collections::HashSet<FileId> = std::collections::HashSet::new();
     let mut last_all_enter = true;
-    let mut known: std::collections::HashSet<PathBuf> = files
+    let mut known: std::collections::HashMap<PathBuf, Option<FileId>> = files
         .iter()
-        .map(|&f| canonical(sources.get(f).path()))
+        .map(|&f| (canonical(sources.get(f).path()), Some(f)))
         .collect();
     let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
         std::collections::HashMap::new();
@@ -330,6 +330,7 @@ pub fn compile(
     loop {
         reporter.buffer = Some(Vec::new());
         reporter.emit(&implicit_diagnostics);
+        let emitted_implicit = implicit_diagnostics.len();
         let missing: Vec<FileId> = files
             .iter()
             .copied()
@@ -462,17 +463,15 @@ pub fn compile(
         let mut all_enter = true;
         for (name, path) in model.requested_sources() {
             let key = canonical(&path);
-            if let Some(&file) = files
-                .iter()
-                .find(|&&f| canonical(sources.get(f).path()) == key)
-            {
-                if !requested_classes.contains(&(name, file)) {
+            if let Some(entry) = known.get(&key) {
+                if let Some(file) = *entry
+                    && !requested_classes.contains(&(name, file))
+                {
                     requested_classes.push((name, file));
                 }
-            }
-            if !known.insert(key.clone()) {
                 continue;
             }
+            known.insert(key.clone(), None);
             let shown = path.display().to_string();
             let bytes = match std::fs::read(&path) {
                 Ok(bytes) => bytes,
@@ -505,6 +504,7 @@ pub fn compile(
                 }
             };
             files.push(file);
+            known.insert(key.clone(), Some(file));
             requested_classes.push((name, file));
             if header_requests.contains(&key) && last_all_enter {
                 enter_phase.insert(file);
@@ -521,6 +521,7 @@ pub fn compile(
         if discovery.take().is_some() {
             continue;
         }
+        reporter.emit(&implicit_diagnostics[emitted_implicit..]);
         reporter.flush();
         for (name, file) in &requested_classes {
             let defined = model

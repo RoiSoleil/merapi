@@ -140,6 +140,7 @@ pub(crate) enum DeclKind {
     Method { void: bool },
     Constructor,
     Parameter,
+    VarParameter,
     Local { var: bool },
     Package,
     RecordComponent,
@@ -180,7 +181,7 @@ fn decl_applicable(target: &str, kind: DeclKind) -> bool {
         ),
         "RECORD_COMPONENT" => matches!(kind, DeclKind::RecordComponent),
         "METHOD" => matches!(kind, DeclKind::Method { .. }),
-        "PARAMETER" => matches!(kind, DeclKind::Parameter),
+        "PARAMETER" => matches!(kind, DeclKind::Parameter | DeclKind::VarParameter),
         "CONSTRUCTOR" => matches!(kind, DeclKind::Constructor),
         "ANNOTATION_TYPE" => matches!(kind, DeclKind::Type { annotation: true }),
         "PACKAGE" => matches!(kind, DeclKind::Package),
@@ -199,6 +200,7 @@ fn type_use_applicable(kind: DeclKind) -> bool {
         | DeclKind::Constructor => true,
         DeclKind::Method { void } => !void,
         DeclKind::Local { var } => !var,
+        DeclKind::VarParameter => false,
         DeclKind::Package => false,
     }
 }
@@ -1045,7 +1047,8 @@ impl Attr<'_, '_> {
             let mark = self.diags.len();
             let mut out = Vec::new();
             self.inner_type_annotations(t, &Type::Error, Vec::new(), &mut out);
-            let moved: Vec<Diagnostic> = self.diags.drain(mark..).collect();
+            let mut moved: Vec<Diagnostic> = self.diags.drain(mark..).collect();
+            moved.extend(VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut())));
             DEFERRED.with(|d| d.borrow_mut().extend(moved));
         }
     }

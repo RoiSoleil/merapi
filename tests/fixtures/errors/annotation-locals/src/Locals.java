@@ -23,5 +23,6 @@ class Locals {
         Function<String, String> h = (@OnlyMethod String s) -> s;
         Function<String, String> i = (@A("y") var s) -> s;
         @A(1) @TU int ok = 7;
+        java.util.List<@A String> k = null;
     }
 }

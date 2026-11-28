@@ -413,7 +413,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.body_annotations(
                     p.modifiers().as_ref(),
                     explicit.as_ref(),
-                    crate::annotate::DeclKind::Parameter,
+                    if var && p.ty().is_some() {
+                        crate::annotate::DeclKind::VarParameter
+                    } else {
+                        crate::annotate::DeclKind::Parameter
+                    },
                     &shown,
                 );
             }
