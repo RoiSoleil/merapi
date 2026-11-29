@@ -2079,6 +2079,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if functional {
             return v;
         }
+        let v = self.with_cached_capture(v, target);
         self.assign_convert(v, target, e.syntax())
     }
 
@@ -2168,6 +2169,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             e.constant = constant;
             return Some(self.assign_convert(e, target, node));
         }
+        let then = self.with_cached_capture(then, target);
+        let otherwise = self.with_cached_capture(otherwise, target);
         let then = self.assign_convert(then, target, te.syntax());
         let otherwise = self.assign_convert(otherwise, target, ee.syntax());
         if then.is_error() || otherwise.is_error() {
@@ -2182,6 +2185,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             target.clone(),
             pos,
         ))
+    }
+
+    fn with_cached_capture(&mut self, mut e: Expr, target: &Type) -> Expr {
+        if self.conversion_error(&e, target).is_none() {
+            return e;
+        }
+        let captured = self.arg_capture(&e);
+        if captured != e.ty {
+            let probe = Expr::new(ExprKind::Error, captured.clone(), e.pos);
+            if self.conversion_error(&probe, target).is_none() {
+                e.ty = captured;
+            }
+        }
+        e
     }
 
     fn conditional(&mut self, c: &ast::ConditionalExpr) -> Expr {

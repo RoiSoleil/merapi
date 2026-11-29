@@ -19,6 +19,7 @@ basic/compound-concat-reference
 basic/compound-type-variable
 basic/compound-type-variable-access
 basic/concat-split
+basic/conditional-arg-captured-branch
 basic/constants
 basic/control-flow
 basic/ctor-explicit-type-args
@@ -188,6 +189,7 @@ errors/compound-boxed-final
 errors/compound-boxed-narrowing
 errors/compound-concat-reference
 errors/condition-types
+errors/conditional-arg-captured-branch
 errors/ctor-explicit-type-args
 errors/ctor-explicit-type-args-anon
 errors/ctor-prologue
