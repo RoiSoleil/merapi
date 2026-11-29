@@ -244,7 +244,10 @@ pub fn compile(
                     let id = sources.add(path.clone(), text);
                     reporter.rewritten.insert(id, original);
                     let (_, unit, diagnostics) = parse_file(sources, id, source_level);
-                    if !diagnostics.is_empty() {
+                    if diagnostics
+                        .iter()
+                        .any(|d| d.severity == merapi_diag::Severity::Error)
+                    {
                         let reason = "the re-emitted text does not parse".to_string();
                         return crate::processing::javac_compile(
                             options,
@@ -302,7 +305,9 @@ pub fn compile(
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
             reporter.add_tree(*file, &unit.green);
-            syntax_errors |= !diagnostics.is_empty();
+            syntax_errors |= diagnostics
+                .iter()
+                .any(|d| d.severity == merapi_diag::Severity::Error);
             reporter.emit(diagnostics);
             units.push(ParsedFile {
                 file: unit.file,
