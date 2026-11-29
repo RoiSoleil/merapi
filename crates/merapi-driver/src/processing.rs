@@ -80,6 +80,7 @@ pub(crate) fn javac_compile(
     let config = VmConfig {
         java_home: java_home.to_path_buf(),
         options: vm_options(options, java_home),
+        dump_archive: shared_archive(java_home).filter(|a| !a.is_file()),
     };
     let request = HostRequest {
         options: options.fallback_options(),
@@ -384,10 +385,58 @@ pub(crate) fn host_needed(options: &Options, class_path: &[PathBuf]) -> bool {
     search.iter().any(|p| entry_lists_processors(p, &mut seen))
 }
 
+fn cache_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("MERAPI_CACHE_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join("Caches"))
+    } else {
+        std::env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+    };
+    base.map(|b| b.join("merapi"))
+}
+
+fn shared_archive(java_home: &Path) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let release = std::fs::read(java_home.join("release")).ok()?;
+    let mut hasher = std::hash::DefaultHasher::new();
+    crate::pipeline::canonical(java_home).hash(&mut hasher);
+    release.hash(&mut hasher);
+    crate::VERSION.hash(&mut hasher);
+    let dir = cache_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(format!("host-{:016x}.jsa", hasher.finish())))
+}
+
 fn vm_options(options: &Options, java_home: &Path) -> Vec<String> {
-    let mut out = vec![format!("-Dapplication.home={}", java_home.display())];
+    let mut out = vec![
+        format!("-Dapplication.home={}", java_home.display()),
+        "-Djava.class.path=".to_string(),
+    ];
     if let Some(cp) = std::env::var_os("CLASSPATH") {
         out.push(format!("-Denv.class.path={}", cp.to_string_lossy()));
+    }
+    if options.plugins.is_empty() {
+        out.push("-XX:TieredStopAtLevel=1".to_string());
+    }
+    match shared_archive(java_home) {
+        Some(archive) if archive.is_file() => {
+            out.push(format!("-XX:SharedArchiveFile={}", archive.display()));
+            out.push("-Xlog:disable".to_string());
+        }
+        Some(archive) => {
+            out.push(format!(
+                "-XX:ArchiveClassesAtExit={}",
+                merapi_jvm::archive_draft(&archive).display()
+            ));
+            out.push("-Xlog:disable".to_string());
+        }
+        None => {}
     }
     out.extend(options.vm_options());
     out
@@ -424,6 +473,7 @@ pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> m
     let config = VmConfig {
         java_home: java_home.to_path_buf(),
         options: vm_options(options, java_home),
+        dump_archive: shared_archive(java_home).filter(|a| !a.is_file()),
     };
     let request = HostRequest {
         options: host_options,

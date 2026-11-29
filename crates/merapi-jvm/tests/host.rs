@@ -35,6 +35,7 @@ fn processing_rounds_in_the_host() {
     let config = VmConfig {
         java_home: jdk.home.clone(),
         options: Vec::new(),
+        dump_archive: None,
     };
     let gen_dir = dir.path().join("gen");
     let out = dir.path().join("out");
@@ -127,6 +128,7 @@ fn processing_rounds_in_the_host() {
     let other = VmConfig {
         java_home: jdk.home.clone(),
         options: strings(&["-Xmx64m"]),
+        dump_archive: None,
     };
     let refused = merapi_jvm::process(&other, HostRequest::default());
     assert_eq!(refused.unwrap_err(), merapi_jvm::JvmError::Reconfigured);

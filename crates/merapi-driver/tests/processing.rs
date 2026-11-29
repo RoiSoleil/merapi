@@ -20,6 +20,7 @@ fn merapi(dir: &Path, jdk: &merapi_testkit::Jdk, args: &[&str]) -> Command {
     command
         .current_dir(dir)
         .env("JAVA_HOME", &jdk.home)
+        .env("MERAPI_CACHE_DIR", dir.join("cache"))
         .env_remove("CLASSPATH")
         .args(args);
     command
@@ -147,4 +148,33 @@ fn plugin_listener_exception() {
     );
     assert!(stderr.contains("listener failed"));
     assert!(!dir.path().join("out/p/B.class").exists());
+}
+
+#[test]
+fn shared_archive_of_the_host() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let run = || {
+        merapi(dir.path(), &jdk, &["--mode=javac", "-d", "out"])
+            .arg("-cp")
+            .arg(&processors)
+            .arg("-processorpath")
+            .arg(&processors)
+            .arg("src/p/A.java")
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    check(&first);
+    let archives = std::fs::read_dir(dir.path().join("cache"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsa"))
+        .count();
+    assert_eq!(archives, 1);
+    let second = run();
+    check(&second);
+    assert_eq!(text(&first.stderr), text(&second.stderr));
+    assert!(dir.path().join("out/p/AGen.class").is_file());
 }

@@ -52,8 +52,19 @@ The plan's decision row is updated accordingly.
   Merapi's worker stack size, like the `java` launcher which never runs the VM on the primordial
   thread. `-J<flag>` options become VM options (`-J-Xmx2g`, `-J--add-opens=...` that Error Prone
   needs), as the `javac` launcher does.
-- The VM is not destroyed: the process exits once compilation ends (`DestroyJavaVM` waits for
-  non-daemon threads that processors may leave behind).
+- The host is only started when a processor can be discovered (see §4), and it starts cheaply:
+  C1 only (`-XX:TieredStopAtLevel=1`, the host's work is short; plug-in runs keep C2) and a
+  dynamic CDS archive of the classes it loads (javac's, the JDK's), kept in Merapi's cache
+  directory (`MERAPI_CACHE_DIR`, else the platform cache directory) under a name keyed by the
+  JDK (path and `release` file) and Merapi's version. The first run records it with
+  `-XX:ArchiveClassesAtExit` into a per-process draft that is renamed into place after
+  `DestroyJavaVM`, so concurrent builds never read a partial archive; when a processor left a
+  non-daemon thread running, that run skips the archive rather than wait. Later runs map it
+  with `-XX:SharedArchiveFile`. JVM logging is disabled (`-Xlog:disable`) so CDS messages never
+  reach the compiler's output. On the campaign's Pf4j, VertxAuth and Markitdown builds this
+  takes the host invocations from 0.43-1.1 s to 0.25-0.75 s, below javac's own time.
+- Otherwise the VM is not destroyed: the process ends through `System.exit` with Merapi's exit
+  code, as the `javac` launcher does, so processors' shutdown hooks run.
 - Java support code lives in `java/merapi-bridge` (package `org.merapi.bridge`). The build script
   of `merapi-jvm` compiles it with the build JDK's `javac -source 21 -target 21` (with
   `--add-exports` for the `com.sun.tools.javac.tree` and `util` packages it extends, whose API
@@ -71,6 +82,17 @@ The plan's decision row is updated accordingly.
   immutable after header resolution and `Sync`; handles are indices into arenas, never pointers.
 
 ## 4. Annotation processing
+
+Before starting the host, Merapi discovers processors natively over the same search path as
+`JavacProcessingEnvironment.initProcessorLoader` (`-processorpath`, else the class path;
+`META-INF/services/javax.annotation.processing.Processor` in directories and jars, following
+manifest `Class-Path`); `-processor`, `--processor-module-path`, `-Xprint`, class names and
+`-Xplugin` always start it. With no processor javac does not process (`atLeastOneProcessor`), so
+Merapi compiles natively, and with `-proc:only` prints javac's
+`proc.proc-only.requested.no.procs` warning. Maven's compiler plug-in passes `-proc:full` on
+every compilation, which is why this matters. Attribution does not start before the rounds end:
+processors can generate types the sources use and edit trees, so only parsing overlaps with the
+host.
 
 Processing is enabled exactly when javac 23+ enables it (`JavaCompiler.explicitAnnotationProcessingRequested`):
 `-processor`, `-processorpath`/`--processor-path`, `--processor-module-path`, `-proc:only`,

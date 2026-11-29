@@ -26,5 +26,6 @@ fn main() {
         .ok()
         .and_then(|handle| handle.join().ok())
         .unwrap_or(4);
+    merapi_jvm::exit_process(code);
     std::process::exit(code);
 }

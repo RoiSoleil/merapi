@@ -51,6 +51,7 @@ impl std::fmt::Display for JvmError {
 pub struct VmConfig {
     pub java_home: PathBuf,
     pub options: Vec<String>,
+    pub dump_archive: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -429,6 +430,7 @@ fn host(config: &VmConfig) -> &'static Host {
                 };
                 let mut state = started.and_then(|vm| {
                     let vm: &'static JavaVM = Box::leak(Box::new(vm));
+                    let _ = VM.set(vm);
                     let mut env = vm
                         .attach_current_thread_permanently()
                         .map_err(|e| JvmError::Java(e.to_string()))?;
@@ -579,6 +581,57 @@ pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
     Pending {
         receiver,
         early: false,
+    }
+}
+
+static VM: OnceLock<&'static JavaVM> = OnceLock::new();
+
+pub fn archive_draft(archive: &Path) -> PathBuf {
+    let mut name = archive.as_os_str().to_owned();
+    name.push(format!(".{}.tmp", std::process::id()));
+    PathBuf::from(name)
+}
+
+fn alone(env: &mut JNIEnv, loader: &GlobalRef) -> bool {
+    let Ok(host) = load_class(env, loader, "org.merapi.bridge.Host") else {
+        return false;
+    };
+    let quiet = env
+        .call_static_method(host, "onlyDaemonThreads", "()Z", &[])
+        .and_then(|v| v.z());
+    let _ = env.exception_clear();
+    quiet.unwrap_or(false)
+}
+
+pub fn exit_process(code: i32) {
+    let Some(host) = HOST.get() else {
+        return;
+    };
+    let (done, wait) = channel::<()>();
+    let archive = host.config.dump_archive.clone();
+    let job: Job = Box::new(move |state| {
+        if let Ok((env, loader)) = state {
+            if let Some(archive) = archive
+                && alone(env, loader)
+                && let Some(vm) = VM.get()
+            {
+                let destroyed = unsafe { vm.destroy() };
+                let draft = archive_draft(&archive);
+                if destroyed.is_ok() && std::fs::rename(&draft, &archive).is_ok() {
+                    let _ = done.send(());
+                    return;
+                }
+                let _ = std::fs::remove_file(&draft);
+                let _ = done.send(());
+                return;
+            }
+            let _ =
+                env.call_static_method("java/lang/System", "exit", "(I)V", &[JValue::Int(code)]);
+        }
+        let _ = done.send(());
+    });
+    if host.jobs.lock().unwrap().send(job).is_ok() {
+        let _ = wait.recv();
     }
 }
 
