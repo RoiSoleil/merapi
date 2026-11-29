@@ -422,8 +422,18 @@ impl Attr<'_, '_> {
             }
         }
         if allow_type {
-            if let Lookup::Found(c) = self.scope.lookup_type(&name, node) {
-                return Resolved::Type(c);
+            match self.scope.lookup_type(&name, node) {
+                Lookup::Found(c) => return Resolved::Type(c),
+                Lookup::TypeVar(v, _) => {
+                    let bound = crate::generics::TypeOps::type_var_bounds(self.types(), v)
+                        .into_iter()
+                        .next()
+                        .map(|b| self.types().erasure(&b))
+                        .and_then(|b| b.class_id())
+                        .unwrap_or_else(|| self.syms().object);
+                    return Resolved::Type(bound);
+                }
+                _ => {}
             }
         }
         if allow_pkg {
