@@ -45,6 +45,11 @@ fn binary_op(kind: SyntaxKind) -> Option<BinaryOp> {
     })
 }
 
+pub(crate) enum QualifiedSuper {
+    Class(ClassId, Type),
+    Interface(ClassId, Type),
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub fn value(&mut self, e: &ast::Expr) -> Expr {
         let v = self.expr(e);
@@ -305,6 +310,75 @@ impl<'a, 'c> Attr<'a, 'c> {
         Expr::new(ExprKind::CheckCast(Box::new(call)), ty, pos)
     }
 
+    pub(crate) fn qualified_super(
+        &mut self,
+        c: ClassId,
+        s: &ast::SuperExpr,
+    ) -> Option<QualifiedSuper> {
+        let dot = token_of(s.syntax(), |k| k == DOT)
+            .map(|t| t.text_range().start())
+            .unwrap_or_else(|| start(s.syntax()));
+        let at = self.span_at(dot, s.syntax());
+        let shown = self.types().simple_name(c);
+        let super_arg = ["super".to_string()];
+        if !self.types().is_interface(c) {
+            if c == self.cx.class {
+                if self.is_static {
+                    let at = self.span_of(s.syntax());
+                    self.error(messages::NON_STATIC_THIS, at, &super_arg);
+                    return None;
+                }
+                if self.in_prologue {
+                    let at = self.span_of(s.syntax());
+                    self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &super_arg);
+                    return None;
+                }
+                return Some(QualifiedSuper::Class(c, self.cx.this_type.clone()));
+            }
+            if let Some((ty, available)) = self.outer_level_this(c) {
+                if !available {
+                    let at = self.this_at(s.syntax());
+                    self.error(messages::NON_STATIC_THIS, at, &super_arg);
+                    return None;
+                }
+                return Some(QualifiedSuper::Class(c, ty));
+            }
+        } else if !self.is_static
+            && let Some(iface) = self
+                .cx
+                .info
+                .interfaces
+                .iter()
+                .find(|t| t.class_id() == Some(c))
+                .cloned()
+        {
+            let redundant = self
+                .cx
+                .info
+                .superclass_id()
+                .into_iter()
+                .chain(self.cx.info.interfaces.iter().filter_map(Type::class_id))
+                .find(|&i| i != c && self.types().is_subclass(i, c));
+            if let Some(i) = redundant {
+                let other = self.types().simple_name(i);
+                self.error(
+                    messages::ILLEGAL_DEFAULT_SUPER_CALL_REDUNDANT,
+                    at,
+                    &[shown, other],
+                );
+                return None;
+            }
+            if self.in_prologue {
+                let at = self.span_of(s.syntax());
+                self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &super_arg);
+                return None;
+            }
+            return Some(QualifiedSuper::Interface(c, iface));
+        }
+        self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
+        None
+    }
+
     pub fn call(&mut self, mc: &ast::MethodCall) -> Expr {
         let node = mc.syntax();
         let pos = pref(node);
@@ -351,61 +425,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(ast::Expr::SuperExpr(s)) => {
                 let qualified = match s.qualifier() {
                     Some(q) => match self.qualifier(&q, true, false) {
-                        Resolved::Type(c) if c == self.cx.class => None,
-                        Resolved::Type(c) if self.outer_level_this(c).is_some() => {
-                            let (ty, available) =
-                                self.outer_level_this(c).unwrap_or((Type::Error, false));
-                            if !available {
-                                let at = self.this_at(s.syntax());
-                                self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                        Resolved::Type(c) => match self.qualified_super(c, s) {
+                            Some(QualifiedSuper::Class(c, ty)) => {
+                                outer_super = Some((c, ty));
+                                None
+                            }
+                            Some(QualifiedSuper::Interface(c, _)) => Some(c),
+                            None => {
                                 let _ = self.args(mc.args());
                                 return Expr::error(pos);
                             }
-                            outer_super = Some((c, ty));
-                            None
-                        }
-                        Resolved::Type(c) => {
-                            let interfaces: Vec<ClassId> = self
-                                .cx
-                                .info
-                                .interfaces
-                                .iter()
-                                .filter_map(|t| t.class_id())
-                                .collect();
-                            let direct = interfaces.contains(&c);
-                            let dot = token_of(s.syntax(), |k| k == DOT)
-                                .map(|t| t.text_range().start())
-                                .unwrap_or_else(|| start(s.syntax()));
-                            let at = self.span_at(dot, s.syntax());
-                            let shown = self.types().simple_name(c);
-                            if !(direct && self.types().is_interface(c) && !self.is_static) {
-                                self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
-                                let _ = self.args(mc.args());
-                                return Expr::error(pos);
-                            }
-                            let supertypes: Vec<ClassId> = self
-                                .cx
-                                .info
-                                .superclass_id()
-                                .into_iter()
-                                .chain(interfaces.iter().copied())
-                                .collect();
-                            let redundant = supertypes
-                                .iter()
-                                .copied()
-                                .find(|&i| i != c && self.types().is_subclass(i, c));
-                            if let Some(i) = redundant {
-                                let other = self.types().simple_name(i);
-                                self.error(
-                                    messages::ILLEGAL_DEFAULT_SUPER_CALL_REDUNDANT,
-                                    at,
-                                    &[shown, other],
-                                );
-                                let _ = self.args(mc.args());
-                                return Expr::error(pos);
-                            }
-                            Some(c)
-                        }
+                        },
                         Resolved::TypeVar(_) => {
                             let at = self.this_at(s.syntax());
                             self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
@@ -417,22 +447,24 @@ impl<'a, 'c> Attr<'a, 'c> {
                             return Expr::error(pos);
                         }
                     },
-                    None => None,
+                    None => {
+                        if self.is_static {
+                            let at = self.span_of(s.syntax());
+                            self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                            let _ = self.args(mc.args());
+                            return Expr::error(pos);
+                        }
+                        if self.in_prologue {
+                            let at = self.span_of(s.syntax());
+                            self.error(
+                                messages::CANT_REF_BEFORE_CTOR_CALLED,
+                                at,
+                                &["super".to_string()],
+                            );
+                        }
+                        None
+                    }
                 };
-                if self.is_static && outer_super.is_none() {
-                    let at = self.span_of(s.syntax());
-                    self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
-                    let _ = self.args(mc.args());
-                    return Expr::error(pos);
-                }
-                if self.in_prologue && outer_super.is_none() {
-                    let at = self.span_of(s.syntax());
-                    self.error(
-                        messages::CANT_REF_BEFORE_CTOR_CALLED,
-                        at,
-                        &["super".to_string()],
-                    );
-                }
                 match qualified {
                     Some(c) => {
                         let ty = self

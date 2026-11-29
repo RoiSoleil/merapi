@@ -315,30 +315,23 @@ impl Rewriter<'_> {
             && let Some(&owner) = self.index.get(&class)
         {
             let target = *method;
-            let name = match self
-                .accesses
-                .iter()
-                .find(|a| a.owner == owner && a.target == target)
-            {
-                Some(a) => a.name,
-                None => {
-                    let n = self.access_count[owner];
-                    self.access_count[owner] += 1;
-                    let name = Symbol::intern(&format!("access${n}01"));
-                    let (params, ret) = descriptor_types(self.model, target.descriptor.as_str());
-                    let d = target.descriptor.as_str();
-                    let descriptor =
-                        Symbol::intern(&format!("(L{};{}", self.model.class_name(class), &d[1..]));
-                    self.accesses.push(Access {
-                        owner,
-                        name,
-                        descriptor,
-                        target,
-                        params,
-                        ret,
-                    });
-                    name
-                }
+            let name = {
+                let n = self.access_count[owner];
+                self.access_count[owner] += 1;
+                let name = Symbol::intern(&format!("access${n}01"));
+                let (params, ret) = descriptor_types(self.model, target.descriptor.as_str());
+                let d = target.descriptor.as_str();
+                let descriptor =
+                    Symbol::intern(&format!("(L{};{}", self.model.class_name(class), &d[1..]));
+                self.accesses.push(Access {
+                    owner,
+                    name,
+                    descriptor,
+                    target,
+                    params,
+                    ret,
+                });
+                name
             };
             let descriptor = self
                 .accesses

@@ -113,6 +113,7 @@ basic/nested-review
 basic/no-debug
 basic/null-pointer
 basic/objects
+basic/outer-super-method-ref
 basic/overloads
 basic/override-generic-methods
 basic/override-method-var-bound
@@ -129,6 +130,7 @@ basic/protected-access-inner
 basic/protected-access-inner-release8
 basic/protected-constants-super
 basic/protected-constants-super-release8
+basic/qualified-super-method-ref
 basic/raw-explicit-type-arg
 basic/raw-overrider-hides-interface-method
 basic/record-accessor-override
@@ -276,6 +278,7 @@ errors/private-not-inherited
 errors/private-site-access
 errors/public-class-name
 errors/qualified-super
+errors/qualified-super-errors
 errors/record-accessor-override
 errors/record-compact-abrupt
 errors/record-errors
@@ -299,6 +302,7 @@ errors/static-context-ctor
 errors/static-import-ambiguous
 errors/static-intf-via-type-variable
 errors/static-via-type-variable
+errors/super-method-ref-prologue
 errors/switch-expr-attr
 errors/switch-expr-flow
 errors/switch-labels

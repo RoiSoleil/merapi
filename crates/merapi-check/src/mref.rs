@@ -18,13 +18,13 @@ use crate::resolve::{Cand, Resolved};
 pub(crate) enum Qual {
     Type(Type),
     Expr(Expr),
-    Super(Type),
+    Super(Type, Option<ClassId>),
 }
 
 impl Qual {
     fn ty(&self) -> &Type {
         match self {
-            Qual::Type(t) | Qual::Super(t) => t,
+            Qual::Type(t) | Qual::Super(t, _) => t,
             Qual::Expr(e) => &e.ty,
         }
     }
@@ -132,16 +132,49 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (!matches!(ty, Type::Error)).then_some(Qual::Type(ty))
             }
             ast::Expr::SuperExpr(s) => {
-                if s.qualifier().is_some() {
-                    self.unsupported(q.syntax(), "qualified super method references");
-                    return None;
+                if let Some(qual) = s.qualifier() {
+                    match self.qualifier(&qual, true, false) {
+                        Resolved::Type(c) => match self.qualified_super(c, s) {
+                            Some(crate::expr::QualifiedSuper::Class(c, _)) => {
+                                let sup = self
+                                    .model()
+                                    .complete(c)
+                                    .ok()
+                                    .and_then(|i| i.superclass.clone());
+                                return sup.map(|t| Qual::Super(t, Some(c)));
+                            }
+                            Some(crate::expr::QualifiedSuper::Interface(_, ty)) => {
+                                return Some(Qual::Super(ty, None));
+                            }
+                            None => return None,
+                        },
+                        Resolved::TypeVar(_) => {
+                            let at = self.this_at(s.syntax());
+                            self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
+                            return None;
+                        }
+                        _ => return None,
+                    }
                 }
                 if self.is_static {
                     let at = self.span_of(q.syntax());
                     self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
                     return None;
                 }
-                self.cx.info.superclass.clone().map(Qual::Super)
+                if self.in_prologue {
+                    let at = self.span_of(q.syntax());
+                    self.error(
+                        messages::CANT_REF_BEFORE_CTOR_CALLED,
+                        at,
+                        &["super".to_string()],
+                    );
+                    return None;
+                }
+                self.cx
+                    .info
+                    .superclass
+                    .clone()
+                    .map(|t| Qual::Super(t, None))
             }
             ast::Expr::NameExpr(n)
                 if n.name().is_some_and(|t| {
@@ -295,7 +328,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
             }
         }
-        let superref = matches!(q, Qual::Super(_));
+        let superref = matches!(q, Qual::Super(..));
         let bound = self.search(&site, &name, args, targs, static_sel, false, superref);
         let mut unbound = None;
         if static_sel {
@@ -1248,6 +1281,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (kind, member) = self.invoke_kind(&cand, site_class, superref);
         let receiver = if cand.is_static() {
             None
+        } else if let Qual::Super(_, Some(class)) = q {
+            let ty = if *class == self.cx.class {
+                self.cx.this_type.clone()
+            } else {
+                self.outer_level_this(*class)
+                    .map_or(Type::Error, |(t, _)| t)
+            };
+            Some(Box::new(Expr::new(
+                ExprKind::OuterThis { class: *class },
+                ty,
+                pos,
+            )))
         } else if superref {
             Some(Box::new(Expr::new(ExprKind::This, q.ty().clone(), pos)))
         } else {
@@ -1317,7 +1362,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if matches!(q, Qual::Type(_)) && mt.is_raw(&site) && !matches!(site, Type::Array(_)) {
             return None;
         }
-        let prev = std::mem::replace(&mut self.select_super, matches!(q, Qual::Super(_)));
+        let prev = std::mem::replace(&mut self.select_super, matches!(q, Qual::Super(..)));
         let (cands, _) = self.method_candidates(&site, class, &name, targs);
         self.select_super = prev;
         single_exact(&cands, mt)
