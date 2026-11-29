@@ -3439,11 +3439,15 @@ impl Sources {
                         .find(|(_, n)| **n == Some(name))
                         .map(|(c, _)| *c);
                     if let Some(c) = found
-                        && model.complete(c).is_ok_and(
-                            |i| matches!(i.nesting, Nesting::Member { outer } if outer == owner),
-                        )
+                        && let Ok(ci) = model.complete(c)
+                        && matches!(ci.nesting, Nesting::Member { outer } if outer == owner)
                     {
-                        return Some(c);
+                        let f = ci.flags;
+                        let accessible = visited.len() == 1
+                            || f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+                            || (!f.contains(Flags::PRIVATE)
+                                && model.class_package(c) == model.class_package(visited[0]));
+                        return accessible.then_some(c);
                     }
                 }
                 info.supertype_ids().collect()
