@@ -803,7 +803,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             other => {
                 let types = self.types();
                 let iterable_class = self.model().find("java/lang/Iterable");
-                match iterable_class.and_then(|c| types.as_super(&types.upper_bound(other), c)) {
+                let captured = match types.mt {
+                    Some(mt) => mt.capture(other),
+                    None => other.clone(),
+                };
+                match iterable_class.and_then(|c| types.as_super(&types.upper_bound(&captured), c))
+                {
                     Some(it) => {
                         iterable_mode = true;
                         Some(match it.as_class().and_then(|c| c.args.first()) {
@@ -826,7 +831,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let declarator = decl.as_ref().and_then(|d| d.declarators().next());
         let name_tok = declarator.as_ref().and_then(|d| d.name());
         let declared = match decl.as_ref().and_then(|d| d.ty()) {
-            Some(ast::Type::ClassType(c)) if is_var(&c) => component.clone().unwrap_or(Type::Error),
+            Some(ast::Type::ClassType(c)) if is_var(&c) => {
+                component.as_ref().map_or(Type::Error, |t| self.upward(t))
+            }
             Some(t) => {
                 let mut ty = self.resolve_type_node(&t);
                 for _ in 0..declarator.as_ref().map_or(0, |d| d.dims()) {

@@ -31,6 +31,7 @@ basic/explicit-type-arg-class-bound
 basic/fields-compound
 basic/flexible-ctor
 basic/flow-targets
+basic/foreach-captured-element
 basic/frames
 basic/generic-call-wildcard-arg
 basic/generic-ctor-arg
