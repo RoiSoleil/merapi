@@ -4,12 +4,14 @@ if [ $# -ne 3 ]; then
   echo "usage: $0 <merapi executable> <jdk home> <output directory>" >&2
   exit 2
 fi
-MERAPI="$(realpath "$1")"
-JDK="$(realpath "$2")"
-OUT="$(realpath -m "$3")"
+MERAPI="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+JDK="$(cd "$2" && pwd -P)"
 [ -x "$MERAPI" ] || { echo "no Merapi executable at $1" >&2; exit 1; }
 [ -x "$JDK/bin/java" ] || { echo "no JDK at $2" >&2; exit 1; }
-rm -rf "$OUT"
+[ ! -e "$3" ] || [ -L "$3/bin/javac" ] || [ -f "$3/bin/javac" ] || { echo "$3 exists and is not a Merapi JDK" >&2; exit 1; }
+rm -rf "$3"
+mkdir -p "$3"
+OUT="$(cd "$3" && pwd -P)"
 mkdir -p "$OUT/bin"
 for entry in "$JDK"/*; do
   [ "$(basename "$entry")" = bin ] || ln -s "$entry" "$OUT/$(basename "$entry")"

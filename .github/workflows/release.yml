@@ -19,8 +19,9 @@ jobs:
             target: linux-aarch64
           - os: macos-latest
             target: macos-aarch64
-          - os: macos-13
+          - os: macos-latest
             target: macos-x86_64
+            rust_target: x86_64-apple-darwin
           - os: windows-latest
             target: windows-x86_64
     runs-on: ${{ matrix.os }}
@@ -31,7 +32,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - run: cargo build --release -p merapi-driver
+      - if: matrix.rust_target
+        run: rustup target add ${{ matrix.rust_target }}
+      - shell: bash
+        run: |
+          if [ -n "${{ matrix.rust_target }}" ]; then
+            cargo build --release -p merapi-driver --target ${{ matrix.rust_target }}
+            mkdir -p target/release
+            cp target/${{ matrix.rust_target }}/release/merapi target/release/merapi
+          else
+            cargo build --release -p merapi-driver
+          fi
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
