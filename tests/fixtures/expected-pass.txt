@@ -204,6 +204,8 @@ errors/ctor-explicit-type-args
 errors/ctor-explicit-type-args-anon
 errors/ctor-prologue
 errors/cyclic
+errors/cyclic-inheritance
+errors/cyclic-packages
 errors/da-finals
 errors/da-locals
 errors/deprecation-for-removal

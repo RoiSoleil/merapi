@@ -10,6 +10,7 @@ mod bridges;
 mod capture;
 mod check;
 mod constfold;
+mod cycles;
 mod enter;
 mod enums;
 mod exc;

@@ -177,6 +177,7 @@ pub struct Sources {
     by_node: OnceLock<FxHashMap<(usize, TextSize, merapi_syntax::SyntaxKind), usize>>,
     by_id: OnceLock<FxHashMap<ClassId, usize>>,
     by_name: OnceLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
+    cycles: OnceLock<crate::cycles::Cycles>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub anon_next: FxHashMap<usize, u32>,
@@ -1049,6 +1050,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         by_node: OnceLock::new(),
         by_id: OnceLock::new(),
         by_name: OnceLock::new(),
+        cycles: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
@@ -1110,6 +1112,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         by_name.entry((file.module, full)).or_insert(c.id);
     }
     let _ = sources.by_name.set(by_name);
+    let _ = sources.cycles.set(sources.compute_cycles(model));
     Entered {
         sources,
         diagnostics,
@@ -1749,19 +1752,7 @@ impl Sources {
                 {
                     let ty = scope.resolve_type(&t, &mut diagnostics);
                     if check_super(&ty, t.syntax(), false, &mut diagnostics) {
-                        if self.extends_itself(model, ty.class_id(), class.id) {
-                            diagnostics.push(
-                                Diagnostic::error(messages::CYCLIC_INHERITANCE)
-                                    .arg(class.simple_name.as_str())
-                                    .at(node_span(
-                                        file.file,
-                                        decl_keyword_pos(&decl),
-                                        decl.syntax(),
-                                    )),
-                            );
-                        } else {
-                            superclass = Some(ty);
-                        }
+                        superclass = Some(ty);
                     }
                 }
                 if let Some(imp) = implements {
@@ -1773,6 +1764,19 @@ impl Sources {
                     }
                 }
             }
+        }
+        if let Some(cycles) = self.cycles.get() {
+            if cycles.cyclic.get(index).copied().unwrap_or(false) {
+                superclass = None;
+                interfaces.clear();
+            }
+            diagnostics.extend(
+                cycles
+                    .errors
+                    .iter()
+                    .filter(|(i, _)| *i == index)
+                    .map(|(_, d)| d.clone()),
+            );
         }
         if superclass.is_none()
             && class.node.kind == RECORD_DECL
@@ -1800,29 +1804,6 @@ impl Sources {
             interfaces,
             diagnostics,
         }
-    }
-
-    fn extends_itself(&self, model: &Model, mut current: Option<ClassId>, target: ClassId) -> bool {
-        let mut steps = 0;
-        while let Some(c) = current {
-            if c == target {
-                return true;
-            }
-            steps += 1;
-            if steps > 256 {
-                return true;
-            }
-            current = match self.class_index(c) {
-                Some(i) if SUPERS.with(|s| s.borrow().contains(&i)) => return false,
-                Some(i) => self
-                    .supers(model, i)
-                    .superclass
-                    .as_ref()
-                    .and_then(Type::class_id),
-                None => model.superclass(c).ok().flatten(),
-            };
-        }
-        false
     }
 
     fn nesting(&self, index: usize) -> Nesting {
