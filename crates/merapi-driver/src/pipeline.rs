@@ -16,7 +16,16 @@ fn is_jdk(home: &Path) -> bool {
     home.join("lib").join("modules").is_file() || home.join("lib").join("ct.sym").is_file()
 }
 
+thread_local! {
+    pub(crate) static JAVA_HOME_OVERRIDE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn find_java_home() -> Option<PathBuf> {
+    if let Some(home) = JAVA_HOME_OVERRIDE.with(|h| h.borrow().clone())
+        && is_jdk(&home)
+    {
+        return Some(home);
+    }
     if let Some(home) = std::env::var_os("JAVA_HOME") {
         let home = PathBuf::from(home);
         if is_jdk(&home) {

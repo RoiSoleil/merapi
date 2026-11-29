@@ -7,7 +7,7 @@ mod render;
 
 pub use catalog::{MessageKey, format_message};
 pub use diagnostic::{Diagnostic, Label, Severity};
-pub use emitter::{Emitter, Format, Mode};
+pub use emitter::{Collected, Emitter, Format, Mode};
 pub use platform::{
     LINE_SEPARATOR, display_path, display_path_str, platform_lines, windows_path_string,
     with_line_separator, without_line_separator,

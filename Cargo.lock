@@ -393,6 +393,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "merapi-jni"
+version = "0.1.0"
+dependencies = [
+ "jni",
+ "merapi-diag",
+ "merapi-driver",
+ "merapi-jvm",
+ "merapi-testkit",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "merapi-jvm"
 version = "0.1.0"
 dependencies = [

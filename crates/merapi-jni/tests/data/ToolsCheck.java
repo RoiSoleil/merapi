@@ -1,0 +1,84 @@
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.ServiceLoader;
+import javax.tools.Diagnostic;
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaCompiler;
+import javax.tools.JavaFileObject;
+import javax.tools.SimpleJavaFileObject;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.StandardLocation;
+import javax.tools.Tool;
+import javax.tools.ToolProvider;
+
+public class ToolsCheck {
+    static JavaCompiler merapi() {
+        for (JavaCompiler c : ServiceLoader.load(JavaCompiler.class)) {
+            if (c.name().equals("merapi")) {
+                return c;
+            }
+        }
+        throw new AssertionError("no merapi JavaCompiler");
+    }
+
+    static void check(String label, JavaCompiler compiler, Path root) throws Exception {
+        System.out.println("== " + label);
+        Path src = root.resolve("src");
+        Path out = root.resolve("out-" + label);
+        Files.createDirectories(out);
+        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+        try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+            fm.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(out));
+            Iterable<? extends JavaFileObject> ok = fm.getJavaFileObjects(src.resolve("p/Hello.java"));
+            boolean success = compiler.getTask(null, fm, diagnostics, List.of("-Xlint:all"), null, ok).call();
+            System.out.println("hello " + success + " " + Files.isRegularFile(out.resolve("p/Hello.class")));
+            Iterable<? extends JavaFileObject> bad = fm.getJavaFileObjects(src.resolve("p/Bad.java"));
+            success = compiler.getTask(null, fm, diagnostics, List.of(), null, bad).call();
+            System.out.println("bad " + success);
+        }
+        for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
+            String message = d.getMessage(null).lines().findFirst().orElse("");
+            String source = d.getSource() == null ? "-" : Path.of(d.getSource().toUri()).getFileName().toString();
+            System.out.println(d.getKind() + " " + source + " " + d.getLineNumber() + ":" + d.getColumnNumber()
+                    + " @" + d.getPosition() + " " + message);
+        }
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code = compiler.run(null, null, err, "-d", out.toString(), src.resolve("p/Bad.java").toString());
+        System.out.println("run " + code);
+        System.out.print(err.toString().replace(src.toString(), "SRC"));
+        JavaFileObject memory = new SimpleJavaFileObject(URI.create("string:///p/Mem.java"),
+                JavaFileObject.Kind.SOURCE) {
+            @Override
+            public CharSequence getCharContent(boolean ignore) {
+                return "package p; class Mem {}";
+            }
+        };
+        boolean memoryOk = compiler.getTask(null, null, null, List.of("-d", out.toString()), null, List.of(memory))
+                .call();
+        System.out.println("memory " + memoryOk + " " + Files.isRegularFile(out.resolve("p/Mem.class")));
+        try {
+            compiler.getTask(null, null, null, List.of("-bogus"), null,
+                    List.of(new SimpleJavaFileObject(src.resolve("p/Hello.java").toUri(), JavaFileObject.Kind.SOURCE) {
+                    })).call();
+            System.out.println("bogus accepted");
+        } catch (IllegalArgumentException e) {
+            System.out.println("bogus rejected");
+        }
+        System.out.println("versions " + compiler.getSourceVersions().equals(ToolProvider.getSystemJavaCompiler().getSourceVersions()));
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path root = Path.of(args[0]);
+        boolean tool = false;
+        for (Tool t : ServiceLoader.load(Tool.class)) {
+            tool |= t.name().equals("merapi");
+        }
+        System.out.println("tool " + tool);
+        check("merapi", merapi(), root);
+        check("javac", ToolProvider.getSystemJavaCompiler(), root);
+    }
+}

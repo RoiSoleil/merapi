@@ -312,6 +312,9 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     };
     let format = select_format(mode, options.diagnostics, early.out.stderr_is_terminal);
     let mut emitter = Emitter::new(mode, format);
+    if COLLECTING.with(|c| c.get()) {
+        emitter.collect();
+    }
     let code = match options.action {
         Action::Version => {
             let _ = write!(early.out.stdout, "{}", version_text(mode));
@@ -391,7 +394,50 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             }
         }
     };
+    if COLLECTING.with(|c| c.get()) {
+        COLLECTED.with(|c| *c.borrow_mut() = emitter.take_collected());
+    }
     (code, mode)
+}
+
+thread_local! {
+    static COLLECTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static COLLECTED: std::cell::RefCell<Vec<merapi_diag::Collected>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub struct ApiResult {
+    pub exit: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub diagnostics: Vec<merapi_diag::Collected>,
+}
+
+pub fn run_api(
+    program: &str,
+    args: Vec<String>,
+    java_home: Option<std::path::PathBuf>,
+) -> ApiResult {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    COLLECTING.with(|c| c.set(true));
+    COLLECTED.with(|c| c.borrow_mut().clear());
+    pipeline::JAVA_HOME_OVERRIDE.with(|h| *h.borrow_mut() = java_home);
+    let (code, mode) = {
+        let mut output = Output {
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            stderr_is_terminal: false,
+        };
+        run(program, args, &mut output)
+    };
+    COLLECTING.with(|c| c.set(false));
+    pipeline::JAVA_HOME_OVERRIDE.with(|h| *h.borrow_mut() = None);
+    ApiResult {
+        exit: code.code(mode),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        diagnostics: COLLECTED.with(|c| std::mem::take(&mut *c.borrow_mut())),
+    }
 }
 
 fn compile(

@@ -27,6 +27,7 @@ pub enum JvmError {
     NoBridge,
     Java(String),
     Reconfigured,
+    Embedded,
 }
 
 impl std::fmt::Display for JvmError {
@@ -38,6 +39,10 @@ impl std::fmt::Display for JvmError {
             JvmError::NoBridge => write!(f, "this Merapi binary was built without its Java bridge"),
             JvmError::Java(message) => write!(f, "{message}"),
             JvmError::Reconfigured => write!(f, "the JVM is already running with other options"),
+            JvmError::Embedded => write!(
+                f,
+                "Merapi runs inside a JVM: processors and plug-ins are run by javac there"
+            ),
         }
     }
 }
@@ -534,6 +539,12 @@ impl Pending {
     }
 }
 
+static EMBEDDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_embedded() {
+    EMBEDDED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
     let (reply, receiver) = channel();
     let job: Job = Box::new(move |state| {
@@ -548,6 +559,13 @@ pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
         EARLY.with(|slot| *slot.borrow_mut() = None);
         let _ = reply.send(Message::Done(result));
     });
+    if EMBEDDED.load(std::sync::atomic::Ordering::Relaxed) {
+        job(Err(JvmError::Embedded));
+        return Pending {
+            receiver,
+            early: false,
+        };
+    }
     let host = host(config);
     if host.config != *config {
         job(Err(JvmError::Reconfigured));

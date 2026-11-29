@@ -187,9 +187,27 @@ written against javac's `Symbol`/`Type`/`JCTree`, so this is the realistic path.
 
 ## 7. `javax.tools`
 
-`merapi-api.jar` provides `org.merapi.api.MerapiCompiler implements javax.tools.JavaCompiler`
-(also a `ServiceLoader` provider of `javax.tools.JavaCompiler` and `javax.tools.Tool`). It loads
-the `merapi` JNI library and runs the native driver on the task's options and files when they are
-plain files from a `StandardJavaFileManager`; for in-memory file objects, custom file managers,
-task listeners or processor instances passed through the API it delegates to the JDK's
-`JavacTool`, which keeps every client working.
+`merapi-api.jar` (Java sources in `java/merapi-api`, built by the `merapi-jni` build script with
+`javac --release 21`) provides `org.merapi.api.MerapiCompiler implements javax.tools.JavaCompiler`,
+registered as a `ServiceLoader` provider of `javax.tools.JavaCompiler` and `javax.tools.Tool`
+under the name `merapi`. The native side is the `merapi_jni` library (crate `merapi-jni`, a
+`cdylib` over `merapi-driver`), found through `-Dmerapi.library`, `MERAPI_LIBRARY`, next to the
+jar, or `java.library.path`.
+
+- `run(in, out, err, args)` and `getTask(...).call()` run Merapi's driver in `javac` mode in the
+  calling JVM, on a thread with Merapi's stack size, with `java.home` as the JDK.
+- `getTask` follows `JavacTool`: the file manager's locations (`CLASS_OUTPUT`, `SOURCE_OUTPUT`,
+  `NATIVE_HEADER_OUTPUT`, `CLASS_PATH`, `SOURCE_PATH`, `MODULE_PATH`) become options unless an
+  option sets them, the default class path is the JVM's `java.class.path` as in javac's
+  `Locations`, an invalid option throws `IllegalArgumentException`, and diagnostics go to the
+  `DiagnosticListener` (kind, source, UTF-16 positions, line, tab-expanded column like
+  `DiagnosticSource.getColumnNumber`) or, without one, to the writer.
+- It delegates to the JDK's `JavacTool` whenever Merapi cannot honour the request natively:
+  annotation processing or `-Xplugin` requested (one JVM per process: the host cannot be started
+  inside the caller's JVM, and javac there runs them exactly), processor instances given to
+  `setProcessors`, `addModules`, class names, a file manager that is not javac's standard one,
+  or compilation units that are not plain files. Clients that cast the task to `JavacTask` must
+  use `JavacTool` directly.
+- Divergence: `Diagnostic.getMessage` returns the message javac's command line prints (simple
+  type names, `RichDiagnosticFormatter`), where `JavacTool` returns the default formatter's fully
+  qualified names; `getCode` returns Merapi's diagnostic code.

@@ -46,7 +46,56 @@ impl Format {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Collected {
+    pub severity: Severity,
+    pub code: &'static str,
+    pub message: String,
+    pub path: Option<std::path::PathBuf>,
+    pub start: Option<u32>,
+    pub end: Option<u32>,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+}
+
+fn collected(diagnostic: &Diagnostic, message: &str, sources: &SourceMap) -> Collected {
+    let mut out = Collected {
+        severity: diagnostic.severity,
+        code: diagnostic.key.code,
+        message: message.to_string(),
+        path: None,
+        start: None,
+        end: None,
+        line: None,
+        column: None,
+    };
+    if let Some(label) = &diagnostic.primary {
+        let file = sources.get(label.span.file);
+        let text = file.text();
+        let start = u32::from(label.span.range.start()) as usize;
+        let end = u32::from(label.span.range.end()) as usize;
+        let units = |at: usize| text.get(..at).map_or(0, |t| t.encode_utf16().count()) as u32;
+        let position = file.line_col(label.span.range.start());
+        let line_start = u32::from(file.line_range(position.line as usize - 1).start()) as usize;
+        let mut column = 0u32;
+        for c in text.get(line_start..start).unwrap_or_default().chars() {
+            column = if c == '\t' {
+                column / 8 * 8 + 8
+            } else {
+                column + c.len_utf16() as u32
+            };
+        }
+        out.path = Some(file.path().to_path_buf());
+        out.start = Some(units(start));
+        out.end = Some(units(end));
+        out.line = Some(position.line);
+        out.column = Some(column + 1);
+    }
+    out
+}
+
 pub struct Emitter {
+    collected: Option<Vec<Collected>>,
     mode: Mode,
     format: Format,
     errors: usize,
@@ -59,6 +108,7 @@ pub struct Emitter {
 impl Emitter {
     pub fn new(mode: Mode, format: Format) -> Emitter {
         Emitter {
+            collected: None,
             mode,
             format,
             errors: 0,
@@ -67,6 +117,14 @@ impl Emitter {
             notes: 0,
             ecj_unit: None,
         }
+    }
+
+    pub fn collect(&mut self) {
+        self.collected = Some(Vec::new());
+    }
+
+    pub fn take_collected(&mut self) -> Vec<Collected> {
+        self.collected.take().unwrap_or_default()
     }
 
     pub fn mode(&self) -> Mode {
@@ -90,6 +148,9 @@ impl Emitter {
         }
         let message =
             crate::catalog::format_message(diagnostic.key.template(self.mode), &diagnostic.args);
+        if let Some(list) = &mut self.collected {
+            list.push(collected(diagnostic, &message, sources));
+        }
         match self.format {
             Format::Human { color } => render::human::render(diagnostic, &message, sources, color),
             Format::Javac => render::javac::render(diagnostic, &message, sources),
