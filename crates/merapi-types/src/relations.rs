@@ -371,7 +371,12 @@ impl Types<'_> {
                     Type::Class(sc) => {
                         tc.class == sc.class
                             && self.same_outer(&tc.outer, &sc.outer, ics)
-                            && self.contains_type_equivalent_list(&tc.args, &sc.args, ics)
+                            && self.contains_type_equivalent_list(
+                                &tc.args,
+                                &sc.args,
+                                self.own_type_params(tc.class),
+                                ics,
+                            )
                     }
                     Type::Error => true,
                     _ => false,
@@ -456,12 +461,20 @@ impl Types<'_> {
         tmap.is_empty()
     }
 
-    fn contains_type_equivalent_list(&self, ts: &[Type], ss: &[Type], ics: Ics) -> bool {
+    fn contains_type_equivalent_list(
+        &self,
+        ts: &[Type],
+        ss: &[Type],
+        formals: &[TypeVarId],
+        ics: Ics,
+    ) -> bool {
         ts.len() == ss.len()
-            && ts
-                .iter()
-                .zip(ss)
-                .all(|(a, b)| self.contains_type_equivalent(a, b, ics))
+            && ts.iter().zip(ss).enumerate().all(|(i, (a, b))| {
+                let formal = formals.get(i).copied();
+                self.is_same_type_in(a, b, ics)
+                    || (self.contains_type_formal(a, b, formal, ics)
+                        && self.contains_type_formal(b, a, formal, ics))
+            })
     }
 
     pub(crate) fn contains_type_equivalent(&self, t: &Type, s: &Type, ics: Ics) -> bool {
