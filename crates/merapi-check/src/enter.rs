@@ -3302,7 +3302,7 @@ impl Sources {
     pub fn instance_outer(&self, index: usize) -> Option<usize> {
         let class = &self.classes()[index];
         if class.early {
-            class.outer.and_then(|o| self.classes()[o].outer)
+            class.outer.and_then(|o| self.instance_outer(o))
         } else {
             class.outer
         }
@@ -4126,7 +4126,7 @@ impl TypeScope<'_> {
         {
             return None;
         }
-        let outer = sources.outer_class(self.model, class)?;
+        let outer = sources.instance_outer_class(self.model, class)?;
         let mut static_only = false;
         for anc in node.ancestors().skip(1) {
             if !is_class_level(&anc) {

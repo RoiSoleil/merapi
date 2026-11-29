@@ -658,6 +658,13 @@ pub const ABSTRACT_CANT_BE_ACCESSED_DIRECTLY: MessageKey = MessageKey {
     ecj: "Cannot directly invoke the abstract method {1} for the type {2}",
 };
 
+pub const NO_ENCL_INSTANCE_IN_SCOPE: MessageKey = MessageKey {
+    code: "M2642",
+    merapi: "no enclosing instance of type `{0}` is in scope",
+    javac: "no enclosing instance of type {0} is in scope",
+    ecj: "No enclosing instance of the type {0} is accessible in scope",
+};
+
 pub const CANT_REF_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
     code: "M2141",
     merapi: "cannot reference `{0}` before the superclass constructor has been called",

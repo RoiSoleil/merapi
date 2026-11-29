@@ -150,15 +150,29 @@ pub fn nest_info(cx: &ClassCx<'_>) -> Nest {
 }
 
 pub fn recompute_instances(sources: &Sources, inner: usize, outers: &mut [OuterLevel<'_>]) {
-    let mut instance = sources.classes()[inner].has_outer_this;
-    let early = sources.classes()[inner].early;
-    for (k, level) in outers.iter_mut().enumerate() {
-        if k == 0 && early {
-            level.instance = false;
-            continue;
+    let mut chain = Vec::new();
+    let mut current = inner;
+    while sources.classes()[current].has_outer_this {
+        let Some(o) = sources.instance_outer(current) else {
+            break;
+        };
+        chain.push(o);
+        current = o;
+    }
+    let mut blocked = Vec::new();
+    let mut lexical = Some(inner);
+    while let Some(c) = lexical {
+        let class = &sources.classes()[c];
+        if class.early
+            && let Some(o) = class.outer
+        {
+            blocked.push(o);
         }
-        level.instance = instance;
-        instance = instance && sources.classes()[level.index].has_outer_this;
+        lexical = class.outer;
+    }
+    for level in outers.iter_mut() {
+        level.instance = chain.contains(&level.index);
+        level.early = !level.instance && blocked.contains(&level.index);
     }
 }
 
@@ -220,7 +234,7 @@ pub fn anon_constructor(
                 ))
             } else {
                 cx.sources
-                    .outer_class(cx.model, sup)
+                    .instance_outer_class(cx.model, sup)
                     .and_then(|o| attr.implicit_this(o, None, pos))
             };
             if let Some(o) = outer {
@@ -622,6 +636,62 @@ impl<'a> Attr<'a, '_> {
             .map(|l| (l.this_type.clone(), l.instance && !self.is_static))
     }
 
+    pub fn outer_instance_of(
+        &mut self,
+        class: ClassId,
+        at: Option<Span>,
+        pos: TextSize,
+    ) -> Option<Expr> {
+        let sources = self.cx.sources;
+        if let Some(i) = sources.class_index(class)
+            && sources.classes()[i].early
+        {
+            return self.early_outer_instance(i, at, pos);
+        }
+        let o = sources.instance_outer_class(self.model(), class)?;
+        self.implicit_this(o, at, pos)
+    }
+
+    pub fn early_outer_instance(
+        &mut self,
+        index: usize,
+        at: Option<Span>,
+        pos: TextSize,
+    ) -> Option<Expr> {
+        let sources = self.cx.sources;
+        let target = sources
+            .instance_outer(index)
+            .map(|o| sources.classes()[o].id)?;
+        if sources.classes()[index]
+            .outer
+            .map(|o| sources.classes()[o].id)
+            == Some(self.cx.class)
+        {
+            let level = self.cx.outers.iter().find(|l| l.class == target);
+            return match level {
+                Some(l) if l.instance && !self.is_static => Some(Expr::new(
+                    ExprKind::OuterThis { class: l.class },
+                    l.this_type.clone(),
+                    pos,
+                )),
+                Some(_) => {
+                    if let Some(at) = at {
+                        self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+                    }
+                    None
+                }
+                None => {
+                    if let Some(at) = at {
+                        let shown = self.types().class_display(target);
+                        self.error(messages::ENCL_CLASS_REQUIRED, at, &[shown]);
+                    }
+                    None
+                }
+            };
+        }
+        self.implicit_this(target, at, pos)
+    }
+
     pub fn implicit_this(
         &mut self,
         target: ClassId,
@@ -699,6 +769,14 @@ impl<'a> Attr<'a, '_> {
                         at,
                         true,
                     )));
+                }
+                if level.early && !self.is_static {
+                    self.error(
+                        messages::CANT_REF_BEFORE_CTOR_CALLED,
+                        at,
+                        &[name.to_string()],
+                    );
+                    return Some(Resolved::Error);
                 }
                 if !level.instance || self.is_static {
                     self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
@@ -891,7 +969,7 @@ impl<'a> Attr<'a, '_> {
                 info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
                 if info.super_has_outer
                     && qualifier.is_none()
-                    && let Some(o) = self.cx.sources.outer_class(model, sup)
+                    && let Some(o) = self.cx.sources.instance_outer_class(model, sup)
                     && self.implicit_this(o, Some(at), pos).is_none()
                 {
                     return Expr::error(pos);
@@ -970,7 +1048,7 @@ impl<'a> Attr<'a, '_> {
             info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
             if info.super_has_outer
                 && qualifier.is_none()
-                && let Some(o) = self.cx.sources.outer_class(model, sup)
+                && let Some(o) = self.cx.sources.instance_outer_class(model, sup)
                 && self.implicit_this(o, Some(at), pos).is_none()
             {
                 return Expr::error(pos);
@@ -1022,12 +1100,8 @@ impl<'a> Attr<'a, '_> {
         );
         if self.cx.sources.classes()[index].has_outer_this {
             let outer = if self.cx.sources.classes()[index].early {
-                let o = self
-                    .cx
-                    .sources
-                    .instance_outer(index)
-                    .map(|o| self.cx.sources.classes()[o].id);
-                o.and_then(|o| self.implicit_this(o, None, pos))
+                let at = self.span_of(node);
+                self.early_outer_instance(index, Some(at), pos)
             } else {
                 Some(Expr::new(ExprKind::This, self.cx.this_type.clone(), pos))
             };

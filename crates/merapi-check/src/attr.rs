@@ -1349,6 +1349,7 @@ pub struct OuterLevel<'a> {
     pub this_type: Type,
     pub locals: Vec<OuterLocal>,
     pub instance: bool,
+    pub early: bool,
     pub suppress: crate::lint::LintSet,
 }
 
@@ -1403,6 +1404,7 @@ impl<'a> ClassCx<'a> {
             this_type: self.this_type.clone(),
             locals,
             instance: true,
+            early: false,
             suppress: self.class_suppress,
         }
     }
@@ -1439,11 +1441,13 @@ pub fn member_outers<'a>(
             this_type: sources.source_this_type(o),
             locals: Vec::new(),
             instance,
+            early: false,
             suppress: class_suppressions(sources, o),
         });
         instance = instance && c.has_outer_this;
         current = c.outer;
     }
+    crate::nested::recompute_instances(sources, index, &mut out);
     out
 }
 

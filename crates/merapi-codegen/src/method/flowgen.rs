@@ -799,12 +799,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.pending_line = saved;
             self.reload_stash(index);
             let true_jumps: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
+            for &l in &true_jumps {
+                self.exclude_exit(target, l);
+            }
             self.end_gaps(Some(target));
             self.resolve(false_jumps);
             self.unwind(Some(target));
             self.pending_line = saved;
             self.reload_stash(index);
             let false_jumps: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
+            for &l in &false_jumps {
+                self.exclude_exit(target, l);
+            }
             if let Some((t, f)) = self.switch_exprs[index].cond.as_mut() {
                 t.extend(true_jumps);
                 f.extend(false_jumps);

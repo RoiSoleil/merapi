@@ -834,6 +834,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some((c, ty)) = &outer_super {
                     Expr::new(ExprKind::OuterThis { class: *c }, ty.clone(), pos)
                 } else if let Some(level) = &outer_level {
+                    if level.early {
+                        let owner = self.types().class_display(level.class);
+                        self.error(messages::NO_ENCL_INSTANCE_IN_SCOPE, at, &[owner]);
+                        return Expr::error(pos);
+                    }
                     if !level.instance {
                         let params = self.types().display_list(&cand.params);
                         let owner = self.types().simple_name(site_class);
@@ -954,10 +959,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let outer = match qualifier {
             Some(q) => Some(q),
-            None => match sources.instance_outer_class(self.model(), site) {
-                Some(o) => self.implicit_this(o, Some(at), pos),
-                None => None,
-            },
+            None => self.outer_instance_of(site, Some(at), pos),
         };
         match outer {
             Some(o) => Self::insert_outer_arg(call, o),
@@ -1237,10 +1239,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let ty = q.ty.clone();
                     Some(Expr::new(ExprKind::NullCheck(Box::new(q)), ty, pos))
                 }
-                None => match sources.instance_outer_class(self.model(), class) {
-                    Some(o) => self.implicit_this(o, Some(at), pos),
-                    None => None,
-                },
+                None => self.outer_instance_of(class, Some(at), pos),
             };
             match outer {
                 Some(o) => Self::insert_outer_arg(&mut e, o),

@@ -851,8 +851,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn add_exit(&mut self, target: TargetId, label: Label, cont: bool) {
-        let Some(env) = self.targets.get_mut(&target) else {
+    fn exclude_exit(&mut self, target: TargetId, label: Label) {
+        let Some(env) = self.targets.get(&target) else {
             return;
         };
         if let Some((st, _)) = self.pending.get_mut(&label) {
@@ -860,6 +860,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 st.defined[slot] = false;
             }
         }
+    }
+
+    fn add_exit(&mut self, target: TargetId, label: Label, cont: bool) {
+        self.exclude_exit(target, label);
+        let Some(env) = self.targets.get_mut(&target) else {
+            return;
+        };
         if cont {
             env.conts.push(label);
         } else {

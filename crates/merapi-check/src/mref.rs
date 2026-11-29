@@ -1228,8 +1228,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             let sources = self.cx.sources;
             if sources.has_outer_instance(model, class)
-                && let Some(o) = sources.instance_outer_class(model, class)
-                && let Some(outer) = self.implicit_this(o, None, pos)
+                && let Some(outer) = self.outer_instance_of(class, None, pos)
             {
                 Self::insert_outer_arg(&mut e, outer);
             }

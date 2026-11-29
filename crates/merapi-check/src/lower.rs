@@ -647,15 +647,20 @@ impl Rewriter<'_> {
 
 type CtorParams = Vec<(usize, Option<LocalId>, Vec<(u32, LocalId, LocalId)>)>;
 
-fn outer_this_name(units: &[ClassUnit], outer: &[Option<usize>], c: usize) -> Symbol {
+fn outer_this_name(
+    units: &[ClassUnit],
+    instance_outer: &[Option<usize>],
+    lexical_outer: &[Option<usize>],
+    c: usize,
+) -> Symbol {
     let mut level = 0;
-    let mut cur = outer[c];
+    let mut cur = instance_outer[c];
     while let Some(o) = cur {
         if !units[o].nest.has_outer_this {
             break;
         }
         level += 1;
-        cur = outer[o];
+        cur = lexical_outer[o];
     }
     let mut name = format!("this${level}");
     while units[c].fields.iter().any(|f| f.name.as_str() == name) {
@@ -748,7 +753,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             if !units[c].nest.has_outer_this {
                 return None;
             }
-            let name = outer_this_name(units, &instance_outer, c);
+            let name = outer_this_name(units, &instance_outer, &outer, c);
             Some(MemberRef {
                 owner: units[c].class,
                 name,
