@@ -1182,6 +1182,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             erased_params_changed: false,
             bad_type_args: None,
             unchecked_targs: false,
+            unchecked_infer: false,
             method: Some(method),
             via: None,
         };

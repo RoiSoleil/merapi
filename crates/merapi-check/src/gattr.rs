@@ -105,6 +105,44 @@ impl Attr<'_, '_> {
                 unchecked.push((i, a.ty.clone(), p));
             }
         }
+        if unchecked.is_empty()
+            && !cand.unchecked_targs
+            && cand.unchecked_infer
+            && let Some(declared) = cand
+                .method
+                .and_then(|m| self.model().method(m))
+                .map(|m| m.params.to_vec())
+        {
+            let ctor = cand.name.as_str() == "<init>";
+            let name = if ctor {
+                self.types().simple_name(cand.owner)
+            } else {
+                cand.name.to_string()
+            };
+            let required = if declared.is_empty() {
+                "no arguments".to_string()
+            } else {
+                self.types().display_list(&declared)
+            };
+            let found = format!(
+                "{}{}",
+                if args.is_empty() {
+                    "no arguments".to_string()
+                } else {
+                    self.arg_list(args)
+                },
+                self.where_clause(&declared)
+            );
+            let kind = if ctor { "constructor" } else { "method" };
+            let owner_kind = self.types().kind_name(cand.owner).to_string();
+            let owner = self.types().simple_name(cand.owner);
+            self.warn(
+                "unchecked",
+                messages::UNCHECKED_METH_INVOCATION_APPLIED,
+                at,
+                &[kind.to_string(), name, owner_kind, owner, required, found],
+            );
+        }
         if !unchecked.is_empty() || cand.unchecked_targs {
             let ctor = cand.name.as_str() == "<init>";
             let name = if ctor {

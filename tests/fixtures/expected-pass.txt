@@ -200,6 +200,7 @@ errors/generics-captures
 errors/generics-decl
 errors/generics-supertype
 errors/guard-effectively-final
+errors/header-cant-resolve
 errors/header-errors
 errors/implicit-class-errors
 errors/implicit-super
@@ -283,6 +284,7 @@ errors/xdiags-verbose
 errors/xplugin-not-found
 errors/yield-call
 lints/cast-polymorphic
+lints/deprecated-override
 lints/deprecated-types
 lints/maxwarns
 lints/notes-plural
@@ -296,6 +298,7 @@ lints/suppress
 lints/try
 lints/try-initializers
 lints/try-nested-classes
+lints/unchecked-inference
 lints/varargs
 lints/werror-custom
 lints/werror-plain

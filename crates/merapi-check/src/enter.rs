@@ -1714,10 +1714,31 @@ impl Sources {
                 interfaces.push(Type::class(a));
             }
         }
+        self.header_locations(model, index, &mut diagnostics);
         Supers {
             superclass,
             interfaces,
             diagnostics,
+        }
+    }
+
+    fn header_locations(&self, model: &Model, index: usize, diagnostics: &mut [Diagnostic]) {
+        let class = &self.classes()[index];
+        let own = self.location(model, class.id);
+        let outer = class
+            .outer
+            .map(|o| self.location(model, self.classes()[o].id));
+        for d in diagnostics.iter_mut() {
+            if d.key != messages::CANT_RESOLVE_TYPE || d.args.get(1) != Some(&own) {
+                continue;
+            }
+            match &outer {
+                Some(location) => d.args[1] = location.clone(),
+                None => {
+                    d.key = messages::CANT_RESOLVE_TYPE_NO_LOCATION;
+                    d.args.truncate(1);
+                }
+            }
         }
     }
 
@@ -1807,6 +1828,7 @@ impl Sources {
             ),
             None => Vec::new(),
         };
+        self.header_locations(model, index, &mut diagnostics);
         let scope = scope;
         let decl = self.decl(index);
         let mods = decl.as_ref().and_then(decl_modifiers);

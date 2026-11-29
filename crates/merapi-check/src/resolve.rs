@@ -63,6 +63,7 @@ pub struct Cand {
     pub erased_params_changed: bool,
     pub bad_type_args: Option<String>,
     pub unchecked_targs: bool,
+    pub unchecked_infer: bool,
     pub method: Option<MethodId>,
     pub via: Option<ClassId>,
 }
@@ -724,6 +725,7 @@ impl Attr<'_, '_> {
             erased_params_changed,
             bad_type_args,
             unchecked_targs,
+            unchecked_infer: false,
             method: None,
             via: None,
         }

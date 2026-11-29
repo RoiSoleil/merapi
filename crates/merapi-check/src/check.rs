@@ -248,6 +248,97 @@ impl ClassCx<'_> {
                 frag,
                 vec![self.types.display(t)],
             );
+            return;
+        }
+        self.override_lints(out, pos, m, other);
+    }
+
+    fn override_lints(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        pos: TextSize,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+    ) {
+        let at = Span::new(self.file, TextRange::empty(pos));
+        let mf = m.info.flags;
+        let of = other.info.flags;
+        if mf.contains(Flags::VARARGS) != of.contains(Flags::VARARGS) {
+            let desc = |x: &Meth<'_>| {
+                let text = self.method_desc(x);
+                if x.info.flags.contains(Flags::VARARGS)
+                    && let Some(base) = text.strip_suffix("[])")
+                {
+                    format!("{base}...)")
+                } else {
+                    text
+                }
+            };
+            let frag = format!(
+                "{} in {} overrides {} in {}",
+                desc(m),
+                self.types.simple_name(m.owner),
+                desc(other),
+                self.types.simple_name(other.owner)
+            );
+            let key = if mf.contains(Flags::VARARGS) {
+                crate::lint_messages::OVERRIDE_VARARGS_MISSING
+            } else {
+                crate::lint_messages::OVERRIDE_VARARGS_EXTRA
+            };
+            out.push(Diagnostic::warning(key).arg(frag).lint("overrides").at(at));
+        }
+        let removal = of.contains(Flags::DEPRECATED_REMOVAL);
+        let deprecated = of.contains(Flags::DEPRECATED)
+            && !mf.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0));
+        if !(removal || deprecated)
+            || self.outermost_class(m.owner) == self.outermost_class(other.owner)
+            || self.deprecated_override_ignorable(other)
+        {
+            return;
+        }
+        let (key, category) = if removal {
+            (messages::HAS_BEEN_DEPRECATED_FOR_REMOVAL, "removal")
+        } else {
+            (messages::HAS_BEEN_DEPRECATED, "deprecation")
+        };
+        out.push(
+            Diagnostic::warning(key)
+                .arg(self.method_desc(other))
+                .arg(self.types.simple_name(other.owner))
+                .lint(category)
+                .at(at),
+        );
+    }
+
+    fn outermost_class(&self, class: ClassId) -> ClassId {
+        let mut c = class;
+        for _ in 0..64 {
+            match self.model.complete(c).map(|i| i.nesting) {
+                Ok(merapi_model::Nesting::Member { outer }) => c = outer,
+                Ok(
+                    merapi_model::Nesting::Local { enclosing }
+                    | merapi_model::Nesting::Anonymous { enclosing },
+                ) => c = enclosing,
+                _ => break,
+            }
+        }
+        c
+    }
+
+    fn deprecated_override_ignorable(&self, other: &Meth<'_>) -> bool {
+        let Some(st) = self.info.superclass_id() else {
+            return true;
+        };
+        let stimpl = self.implementation(other, st);
+        if self.is_interface_class(other.owner) {
+            if self.direct_interfaces(self.class).contains(&other.owner) {
+                false
+            } else {
+                stimpl.is_some()
+            }
+        } else {
+            !stimpl.is_some_and(|i| i.owner == other.owner && std::ptr::eq(i.info, other.info))
         }
     }
 
@@ -329,7 +420,7 @@ impl ClassCx<'_> {
             if !linfo.flags.contains(Flags::ABSTRACT) {
                 continue;
             }
-            for absm in linfo.methods.iter() {
+            for absm in linfo.methods.iter().rev() {
                 if !absm.flags.contains(Flags::ABSTRACT) || absm.flags.contains(Flags::STATIC) {
                     continue;
                 }

@@ -836,6 +836,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             Some(t) => {
                 let mut ty = self.resolve_type_node(&t);
+                if !self.speculative {
+                    let saved = self.suppress;
+                    self.suppress |= crate::lint::suppressions(
+                        decl.as_ref().and_then(|d| d.modifiers()).as_ref(),
+                    );
+                    self.validate_type(&t, &ty, true);
+                    self.suppress = saved;
+                }
                 for _ in 0..declarator.as_ref().map_or(0, |d| d.dims()) {
                     ty = Type::array(ty);
                 }

@@ -14,6 +14,13 @@ pub const CANT_RESOLVE_TYPE: MessageKey = MessageKey {
     ecj: "{0} cannot be resolved to a type",
 };
 
+pub const CANT_RESOLVE_TYPE_NO_LOCATION: MessageKey = MessageKey {
+    code: "M4100",
+    merapi: "cannot find class `{0}`",
+    javac: "cannot find symbol\n  symbol: class {0}",
+    ecj: "{0} cannot be resolved to a type",
+};
+
 pub const CANT_RESOLVE_METHOD: MessageKey = MessageKey {
     code: "M2003",
     merapi: "cannot find method `{0}({1})` in {2}",
