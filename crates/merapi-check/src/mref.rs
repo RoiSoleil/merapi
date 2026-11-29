@@ -117,6 +117,11 @@ impl Search {
     }
 }
 
+pub(crate) const CAPTURE_SITE: u32 = 0;
+pub(crate) const CAPTURE_RESULT: u32 = 1;
+pub(crate) const CAPTURE_ARG: u32 = 2;
+const CAPTURE_PARAM: u32 = 3;
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn mref_qualifier(&mut self, m: &ast::MethodRef) -> Option<Qual> {
         let q = m.qualifier()?;
@@ -663,24 +668,25 @@ impl<'a, 'c> Attr<'a, 'c> {
         let args: Vec<ArgType<'static>> = l
             .args
             .iter()
-            .map(|a| ArgType::Standalone(self.mref_capture(pos, false, a)))
+            .enumerate()
+            .map(|(i, a)| ArgType::Standalone(self.mref_capture(pos, CAPTURE_PARAM + i as u32, a)))
             .collect();
         let m = l.method?;
         let r = if l.diamond {
             let class = l.site.class_id()?;
             mt.check_diamond(class, None, m, &args, l.phase, target)
         } else {
-            let cap = self.mref_capture(pos, false, &l.site);
+            let cap = self.mref_capture(pos, CAPTURE_SITE, &l.site);
             mt.check_method(&cap, m, &args, targs, l.phase, target)
         };
         r.ok()
     }
 
-    pub(crate) fn mref_capture(&self, pos: TextSize, result: bool, t: &Type) -> Type {
+    pub(crate) fn mref_capture(&self, pos: TextSize, role: u32, t: &Type) -> Type {
         let Some(mt) = self.types().mt else {
             return t.clone();
         };
-        let key = (pos, result, t.clone());
+        let key = (pos, role, t.clone());
         if let Some(cap) = self.cx.mref_captures.borrow().get(&key) {
             return cap.clone();
         }
@@ -790,7 +796,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let res_ty = self.mref_result_type(&lookup, &inst);
         if !void {
             let mt = self.types().mt.expect("merapi-types");
-            let captured = self.mref_capture(pos, true, &res_ty);
+            let captured = self.mref_capture(pos, CAPTURE_RESULT, &res_ty);
             let mut w = Warner::new();
             let ok = !matches!(res_ty, Type::Void)
                 && (matches!(res_ty, Type::Error)
@@ -1406,7 +1412,7 @@ impl MethodRefArg<'_, '_> {
         let mtype = types.method_type(
             &self
                 .env
-                .mref_capture(TextSize::from(self.pos()), false, &site),
+                .mref_capture(TextSize::from(self.pos()), CAPTURE_SITE, &site),
             m,
         );
         let n = desc.params.len();
@@ -1445,7 +1451,7 @@ impl MethodRefArg<'_, '_> {
         }
         let captured = self
             .env
-            .mref_capture(TextSize::from(self.pos()), true, &ret);
+            .mref_capture(TextSize::from(self.pos()), CAPTURE_RESULT, &ret);
         if !cx.assignable(&captured, &desc.ret, None) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
@@ -1566,9 +1572,9 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         let desc = info.desc;
         if let Some(m) = self.exact {
             self.exact_check(cx, m, &desc)?;
-            let site = self
-                .env
-                .mref_capture(TextSize::from(self.pos()), false, self.qual.ty());
+            let site =
+                self.env
+                    .mref_capture(TextSize::from(self.pos()), CAPTURE_SITE, self.qual.ty());
             let thrown = cx.types.method_type(&site, m).throws;
             self.ex_constraints(cx, &thrown, &desc);
             return Ok(());
@@ -1628,7 +1634,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
-        let captured = env.mref_capture(TextSize::from(self.pos()), true, &ret);
+        let captured = env.mref_capture(TextSize::from(self.pos()), CAPTURE_RESULT, &ret);
         if !cx.assignable(&captured, &desc.ret, None) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }

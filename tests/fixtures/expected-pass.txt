@@ -43,6 +43,7 @@ basic/flow-targets
 basic/foreach-captured-element
 basic/frames
 basic/functional-thrown-nested-generic
+basic/functional-thrown-poly-arg
 basic/generic-call-wildcard-arg
 basic/generic-ctor-arg
 basic/generics-basic
@@ -207,6 +208,7 @@ errors/flexible-ctor-errors
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
+errors/functional-thrown-nested-generic
 errors/generics-attr
 errors/generics-captures
 errors/generics-decl
@@ -217,6 +219,7 @@ errors/header-errors
 errors/implicit-class-errors
 errors/implicit-super
 errors/incompatible-types
+errors/inference-campaign-negatives
 errors/inference-errors
 errors/initializer-complete
 errors/interface-rules

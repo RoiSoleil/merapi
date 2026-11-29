@@ -533,11 +533,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let ast::Expr::ConditionalExpr(c) = &inner
             && self.types().mt.is_some()
         {
+            let mark = self.diags.len();
             let v = self.expr(e);
             let nested_mark = self.cx.nested.borrow().len();
             let arg = self.conditional_arg(c);
             self.cx.nested.borrow_mut().truncate(nested_mark);
             if let Some(arg) = arg {
+                self.diags.truncate(mark);
                 return (v, arg);
             }
             let t = ArgType::Standalone(self.arg_capture(&v));
@@ -562,21 +564,29 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn lambda_return_value(&mut self, e: &ast::Expr, ret: &Type) -> Expr {
-        let v = self.expr_targeted(e, ret);
+        let mut v = self.expr_targeted(e, ret);
         if matches!(v.ty, Type::Error) || matches!(ret, Type::Error) {
             return v;
         }
         let key = if matches!(v.ty, Type::Void) {
             Some(messages::INCOMPATIBLE_TYPES)
         } else {
-            self.conversion_error(&v, ret).and_then(|key| {
-                if self.types().mt.is_none() {
-                    return Some(key);
+            match self.conversion_error(&v, ret) {
+                Some(key) => {
+                    let captured = self.arg_capture(&v);
+                    if captured == v.ty {
+                        Some(key)
+                    } else {
+                        let uncaptured = std::mem::replace(&mut v.ty, captured);
+                        let still = self.conversion_error(&v, ret);
+                        if still.is_some() {
+                            v.ty = uncaptured;
+                        }
+                        still.map(|_| key)
+                    }
                 }
-                let mut probe = Expr::new(ExprKind::Error, self.arg_capture(&v), v.pos);
-                probe.constant = v.constant.clone();
-                self.conversion_error(&probe, ret).map(|_| key)
-            })
+                None => None,
+            }
         };
         if let Some(key) = key {
             let found = self.display(&v.ty);
@@ -938,6 +948,11 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                         p,
                         "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)",
                     ));
+                }
+                if let Some(r) = r
+                    && let Some(ArgType::Call(p)) = &r.arg
+                {
+                    call_thrown.extend(cx.check_statement_call(p)?);
                 }
                 return Ok(call_thrown);
             }

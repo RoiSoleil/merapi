@@ -145,8 +145,27 @@ impl ArgCheck<'_, '_> {
             .check_poly_call(partial, req, false, self.ics, None, self.mode, self.warn)?;
         Ok(match record {
             PolyRecord::Propagated { partial, .. } => partial.thrown_types(self.types),
-            PolyRecord::Solved(i) => i.method_type.throws.to_vec(),
+            PolyRecord::Solved(i) => {
+                let mut out = Vec::new();
+                collect_instantiated_thrown(&i, &mut out);
+                out
+            }
         })
+    }
+
+    pub fn check_statement_call(
+        &mut self,
+        partial: &Rc<PartialCall<'_>>,
+    ) -> Result<Vec<Type>, MethodCheckDetail> {
+        let nested = partial.ic.duplicate();
+        self.types
+            .complete_deferred(&nested, partial.nodes.clone(), self.mode, self.warn)
+            .map_err(|e| e.into_detail(self.types))?;
+        let mut w = Warner::new();
+        nested
+            .solve(self.types, &mut w)
+            .map_err(MethodCheckDetail::Inference)?;
+        Ok(nested.as_inst_types(self.types, &partial.mt.throws))
     }
 
     pub fn origin(&self, t: &Type) -> Type {
@@ -386,6 +405,15 @@ pub enum MethodCheckError {
 }
 
 impl MethodCheckError {
+    fn into_detail(self, types: &Types) -> MethodCheckDetail {
+        match self {
+            MethodCheckError::ArgMismatch { detail, .. }
+            | MethodCheckError::VarargsMismatch { detail, .. } => detail,
+            MethodCheckError::Inference(i) => MethodCheckDetail::Inference(i),
+            other => MethodCheckDetail::Other(other.message(types)),
+        }
+    }
+
     pub fn key(&self) -> &'static str {
         match self {
             MethodCheckError::ArityMismatch { infer_vars: None } => {
@@ -1374,7 +1402,11 @@ impl Types<'_> {
                     mode,
                 };
                 let stuck = d.stuck(&cx, formal);
-                if !stuck.vars.is_empty() || mode == DeferredMode::Check || stuck.overload {
+                let queued = match mode {
+                    DeferredMode::Check => cx.is_free_any(std::slice::from_ref(formal)),
+                    DeferredMode::Speculative => stuck.overload,
+                };
+                if !stuck.vars.is_empty() || queued {
                     nodes.push(DeferredNode {
                         arg: Rc::clone(d),
                         formal: formal.clone(),
@@ -1409,6 +1441,10 @@ impl Types<'_> {
         let ics = [ic];
         if mode == DeferredMode::Speculative {
             for node in &nodes {
+                let stuck = node
+                    .stuck
+                    .iter()
+                    .any(|v| ic.owns(*v) && ic.instantiation(*v).is_none());
                 let mut cx = ArgCheck {
                     types: self,
                     ics: &ics,
@@ -1417,9 +1453,13 @@ impl Types<'_> {
                     warn,
                     mode,
                 };
-                node.arg
-                    .check_structural(&mut cx, &node.formal)
-                    .map_err(|d| fail(node, d))?;
+                let checked = if stuck || node.arg.stuck(&cx, &node.formal).overload {
+                    node.arg.check_structural(&mut cx, &node.formal)
+                } else {
+                    let formal = ic.as_inst_type(self, &node.formal);
+                    node.arg.check(&mut cx, &formal)
+                };
+                checked.map_err(|d| fail(node, d))?;
             }
             return Ok(());
         }
@@ -1538,12 +1578,7 @@ impl Types<'_> {
                         Some(n) => n.extend(partial.nodes.iter().cloned()),
                         None => self
                             .complete_deferred(o, partial.nodes.clone(), mode, warn)
-                            .map_err(|e| match e {
-                                MethodCheckError::ArgMismatch { detail, .. }
-                                | MethodCheckError::VarargsMismatch { detail, .. } => detail,
-                                MethodCheckError::Inference(i) => MethodCheckDetail::Inference(i),
-                                other => MethodCheckDetail::Other(other.message(self)),
-                            })?,
+                            .map_err(|e| e.into_detail(self))?,
                     }
                 }
                 return Ok(PolyRecord::Propagated {
@@ -1552,13 +1587,8 @@ impl Types<'_> {
                 });
             }
         }
-        self.complete_deferred(&nested, partial.nodes.clone(), DeferredMode::Check, warn)
-            .map_err(|e| match e {
-                MethodCheckError::ArgMismatch { detail, .. }
-                | MethodCheckError::VarargsMismatch { detail, .. } => detail,
-                MethodCheckError::Inference(i) => MethodCheckDetail::Inference(i),
-                other => MethodCheckDetail::Other(other.message(self)),
-            })?;
+        self.complete_deferred(&nested, partial.nodes.clone(), mode, warn)
+            .map_err(|e| e.into_detail(self))?;
         let mut nw = Warner::new();
         nested
             .solve(self, &mut nw)

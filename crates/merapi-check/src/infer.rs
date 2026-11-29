@@ -295,7 +295,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn arg_capture(&self, e: &Expr) -> Type {
         if matches!(e.ty, Type::Class(_)) {
-            self.mref_capture(e.pos, false, &e.ty)
+            self.mref_capture(e.pos, crate::mref::CAPTURE_ARG, &e.ty)
         } else {
             e.ty.clone()
         }
