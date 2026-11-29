@@ -1,6 +1,7 @@
 basic/access-constructor-release8
 basic/annotations
 basic/anon-init-exceptions
+basic/anonymous-inner-qualified-owner
 basic/arith-int
 basic/arith-wide
 basic/array-clone

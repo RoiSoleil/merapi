@@ -1069,7 +1069,19 @@ impl<'a> Attr<'a, '_> {
             );
             return (Type::Error, false);
         };
-        let outer = Some(q.ty.clone()).filter(crate::enter::needs_signature);
+        let declared = match self.model().complete(class).map(|i| i.nesting) {
+            Ok(merapi_model::Nesting::Member { outer }) => Some(outer),
+            _ => None,
+        };
+        let site = match declared {
+            Some(o) if Some(o) != q.ty.class_id() => {
+                let upper = crate::generics::TypeOps::upper_bound(self.types(), &q.ty);
+                crate::generics::TypeOps::as_super(self.types(), &upper, o)
+                    .unwrap_or_else(|| q.ty.clone())
+            }
+            _ => q.ty.clone(),
+        };
+        let outer = Some(site).filter(crate::enter::needs_signature);
         match ct.type_arguments() {
             Some(a) if a.is_diamond() => (Type::class(class), true),
             Some(a) => match self.scope.type_args(&a, diags) {
