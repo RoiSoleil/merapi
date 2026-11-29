@@ -23,6 +23,7 @@ pub struct SourceModule {
     pub source_dirs: Vec<PathBuf>,
     pub packages: Vec<String>,
     pub root: bool,
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -21,9 +21,9 @@ pub(crate) struct Jar {
 
 const VERSIONS: &str = "META-INF/versions/";
 
-fn manifest(zip: &Zip, offsets: &FxHashMap<Box<str>, u32>) -> Option<String> {
+fn manifest(zip: &Zip, offsets: &FxHashMap<Box<str>, u32>) -> Option<Vec<u8>> {
     let bytes = zip.read(*offsets.get("META-INF/MANIFEST.MF")?).ok()?;
-    String::from_utf8(bytes.into_owned()).ok()
+    Some(bytes.into_owned())
 }
 
 fn multi_release(zip: &Zip, offsets: &FxHashMap<Box<str>, u32>) -> bool {
@@ -51,32 +51,33 @@ impl Jar {
     }
 }
 
-pub(crate) fn main_attribute(manifest: &str, name: &str) -> Option<String> {
-    let mut current: Option<(String, String)> = None;
+pub(crate) fn main_attribute(manifest: &[u8], name: &str) -> Option<String> {
+    let mut current: Option<(Vec<u8>, Vec<u8>)> = None;
     let mut found = None;
-    let mut finish = |entry: Option<(String, String)>| {
+    let mut finish = |entry: Option<(Vec<u8>, Vec<u8>)>| {
         if let Some((key, value)) = entry
             && found.is_none()
-            && key.eq_ignore_ascii_case(name)
+            && key.eq_ignore_ascii_case(name.as_bytes())
         {
-            found = Some(value);
+            found = Some(String::from_utf8_lossy(&value).into_owned());
         }
     };
-    for line in manifest.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
+    for line in manifest.split(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
         if line.is_empty() {
             break;
         }
-        if let Some(rest) = line.strip_prefix(' ') {
+        if let Some(rest) = line.strip_prefix(b" ") {
             if let Some((_, value)) = current.as_mut() {
-                value.push_str(rest);
+                value.extend_from_slice(rest);
             }
             continue;
         }
         finish(current.take());
         current = line
-            .split_once(": ")
-            .map(|(k, v)| (k.to_string(), v.to_string()));
+            .windows(2)
+            .position(|w| w == b": ")
+            .map(|i| (line[..i].to_vec(), line[i + 2..].to_vec()));
     }
     finish(current);
     found
@@ -364,12 +365,21 @@ mod tests {
 
     #[test]
     fn manifest_main_attributes() {
-        let text = "Manifest-Version: 1.0\r\nAutomatic-Module-Name: foo.li\r\n b.x\r\n\r\nName: p/\r\nMulti-Release: true\r\n";
+        let text = b"Manifest-Version: 1.0\r\nAutomatic-Module-Name: foo.li\r\n b.x\r\n\r\nName: p/\r\nMulti-Release: true\r\n";
         assert_eq!(
             super::main_attribute(text, "Automatic-Module-Name").as_deref(),
             Some("foo.lib.x")
         );
         assert_eq!(super::main_attribute(text, "Multi-Release"), None);
+        let split: &[u8] = b"Bundle-Developers: name=\"Herv\xc3\r\n \xa9 B\"\r\nAutomatic-Module-Name: org.apache.maven.resolver\r\n";
+        assert_eq!(
+            super::main_attribute(split, "Automatic-Module-Name").as_deref(),
+            Some("org.apache.maven.resolver")
+        );
+        assert_eq!(
+            super::main_attribute(split, "Bundle-Developers").as_deref(),
+            Some("name=\"Herv\u{e9} B\"")
+        );
         assert!(crate::modules::is_module_name("foo.lib.x"));
         assert!(!crate::modules::is_module_name("1bad"));
         assert!(!crate::modules::is_module_name("a.class"));

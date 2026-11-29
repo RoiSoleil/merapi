@@ -230,6 +230,7 @@ fn package_in_module(cx: &ClassCx<'_>, module: ModuleId, package: &str) -> bool 
         .iter()
         .any(|f| f.module == module && f.package.as_str() == package && !f.classes.is_empty())
         || model.package_exists(model.package(module, package))
+        || model.package_has_resources(module, package)
 }
 
 fn check_service(
@@ -462,11 +463,12 @@ fn package_directive(
         return None;
     }
     if !package_in_module(cx, module, package.as_str()) {
-        diagnostics.push(
+        let d = if opens {
+            Diagnostic::warning(messages::PACKAGE_EMPTY_OR_NOT_FOUND).lint("opens")
+        } else {
             Diagnostic::error(messages::PACKAGE_EMPTY_OR_NOT_FOUND)
-                .arg(dotted)
-                .at(at),
-        );
+        };
+        diagnostics.push(d.arg(dotted).at(at));
     }
     let mut to = Vec::new();
     for t in targets {

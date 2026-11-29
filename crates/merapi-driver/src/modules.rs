@@ -311,6 +311,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
                 source_dirs,
                 packages,
                 root: is_root,
+                output: options.output_dir.as_ref().map(|d| d.join(name)),
             });
         }
         return Setup {
@@ -348,6 +349,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
                 source_dirs: options.source_path.clone().unwrap_or_default(),
                 packages,
                 root: true,
+                output: options.output_dir.clone(),
             });
             for module in file_modules.iter_mut() {
                 *module = Some(name.clone());

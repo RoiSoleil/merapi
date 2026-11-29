@@ -79,6 +79,7 @@ struct ModuleEntry {
     entry: Option<u32>,
     source_dirs: Vec<PathBuf>,
     patch: Vec<u32>,
+    output: Option<PathBuf>,
 }
 
 impl ModuleEntry {
@@ -91,6 +92,7 @@ impl ModuleEntry {
             entry: None,
             source_dirs: Vec::new(),
             patch: Vec::new(),
+            output: None,
         }
     }
 }
@@ -449,6 +451,7 @@ impl Model {
                 let mut entry = ModuleEntry::new(name, ModuleKind::Source);
                 let _ = entry.info.set(Ok(Some(source.info.clone())));
                 entry.source_dirs = source.source_dirs.clone();
+                entry.output = source.output.clone();
                 let mut packages: Vec<String> = source.packages.clone();
                 for dir in &source.source_dirs {
                     crate::classpath::collect_packages(dir, dir, "java", &mut packages);
@@ -918,6 +921,19 @@ impl Model {
             let id = self.canonical_class(m, name, self.package_sym(m, package));
             self.exists(id).then_some(id)
         })
+    }
+
+    pub fn package_has_resources(&self, module: ModuleId, package: &str) -> bool {
+        let entry = self.module_entry(module);
+        entry
+            .source_dirs
+            .iter()
+            .chain(entry.output.iter())
+            .any(|dir| {
+                std::fs::read_dir(dir.join(package)).is_ok_and(|mut files| {
+                    files.any(|f| f.is_ok_and(|f| f.file_type().is_ok_and(|t| t.is_file())))
+                })
+            })
     }
 
     pub fn package_access(&self, from: ModuleId, package: &str) -> Option<PackageAccess> {
