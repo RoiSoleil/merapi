@@ -20,6 +20,7 @@ pub(crate) enum Outcome {
         classes: bool,
         rewritten: Vec<(PathBuf, String)>,
         report: Report,
+        late: Option<merapi_jvm::Pending>,
     },
     Fallback(PathBuf, String),
     Stop(ExitCode),
@@ -53,6 +54,7 @@ fn status_exit(
             Some(ExitCode::CommandLine)
         }
         HostStatus::SysErr => Some(ExitCode::System),
+        HostStatus::Uncaught => Some(ExitCode::Error),
         HostStatus::Abnormal => Some(ExitCode::Abnormal),
         HostStatus::Unavailable => {
             reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE)
@@ -111,7 +113,10 @@ fn kept(d: &HostDiagnostic, proc_only: bool) -> bool {
     if d.code == "compiler.warn.proc.proc-only.requested.no.procs" {
         return proc_only;
     }
-    d.kind == DiagnosticKind::Error || d.code.contains(".proc.")
+    if !d.javac_key || d.code.contains(".proc.") {
+        return true;
+    }
+    !d.analysis && d.kind == DiagnosticKind::Error
 }
 
 fn utf16_to_byte(text: &str, position: u64) -> TextSize {
@@ -125,6 +130,7 @@ fn utf16_to_byte(text: &str, position: u64) -> TextSize {
     TextSize::of(text)
 }
 
+#[derive(Clone)]
 pub(crate) struct Files<'s> {
     sources: &'s SourceMap,
     known: std::collections::HashMap<PathBuf, FileId>,
@@ -316,8 +322,16 @@ fn convert(d: &HostDiagnostic, files: &mut Files<'_>) -> Diagnostic {
 
 pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> merapi_jvm::Pending {
     let mut host_options = options.host_options();
-    host_options.push("-proc:only".into());
+    if options.plugins.is_empty() || options.proc_mode_is("only") {
+        host_options.push("-proc:only".into());
+    } else {
+        if !options.processing_enabled() {
+            host_options.push("-proc:none".into());
+        }
+        host_options.push("-XDshould-stop.ifNoError=FLOW".into());
+    }
     host_options.push("-implicit:none".into());
+    host_options.extend(["-Xmaxerrs", "2147483647", "-Xmaxwarns", "2147483647"].map(String::from));
     let config = VmConfig {
         java_home: java_home.to_path_buf(),
         options: vm_options(options, java_home),
@@ -333,12 +347,12 @@ pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> m
 pub(crate) fn finish(
     options: &Options,
     java_home: &Path,
-    pending: merapi_jvm::Pending,
+    mut pending: merapi_jvm::Pending,
     files: &mut Files<'_>,
     reporter: &mut Reporter<'_, '_, '_>,
 ) -> Outcome {
     let proc_only = options.proc_mode_is("only");
-    let result = match pending.wait() {
+    let result = match pending.wait_front() {
         Ok(result) => result,
         Err(error) => {
             reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE).arg(error.to_string())]);
@@ -374,6 +388,45 @@ pub(crate) fn finish(
         classes: !result.classes.is_empty(),
         rewritten: result.rewritten,
         report,
+        late: pending.has_rest().then_some(pending),
+    }
+}
+
+pub(crate) fn late(pending: merapi_jvm::Pending, mut files: Files<'_>) -> crate::report::Late {
+    match pending.wait_rest() {
+        Ok(result) => {
+            let exit = match result.status {
+                HostStatus::SysErr => Some(ExitCode::System),
+                HostStatus::Uncaught => Some(ExitCode::Error),
+                HostStatus::Abnormal => Some(ExitCode::Abnormal),
+                _ => None,
+            };
+            crate::report::Late {
+                stdout: merapi_diag::without_line_separator(
+                    &result.stdout,
+                    merapi_diag::LINE_SEPARATOR,
+                )
+                .into_owned(),
+                output: merapi_diag::without_line_separator(
+                    &result.output,
+                    merapi_diag::LINE_SEPARATOR,
+                )
+                .into_owned(),
+                diagnostics: result
+                    .diagnostics
+                    .iter()
+                    .filter(|d| kept(d, false))
+                    .map(|d| convert(d, &mut files))
+                    .collect(),
+                exit,
+            }
+        }
+        Err(error) => crate::report::Late {
+            stdout: String::new(),
+            output: String::new(),
+            diagnostics: vec![Diagnostic::error(messages::JVM_UNAVAILABLE).arg(error.to_string())],
+            exit: None,
+        },
     }
 }
 
@@ -419,6 +472,8 @@ mod tests {
             line: None,
             column: None,
             message: String::new(),
+            analysis: false,
+            javac_key: true,
         };
         assert!(kept(
             &d(DiagnosticKind::Note, "compiler.note.proc.messager"),
@@ -435,5 +490,16 @@ mod tests {
         let none = "compiler.warn.proc.proc-only.requested.no.procs";
         assert!(!kept(&d(DiagnosticKind::Warning, none), false));
         assert!(kept(&d(DiagnosticKind::Warning, none), true));
+        let plugin = HostDiagnostic {
+            analysis: true,
+            javac_key: false,
+            ..d(DiagnosticKind::Warning, "compiler.warn.error.prone")
+        };
+        assert!(kept(&plugin, false));
+        let attr = HostDiagnostic {
+            analysis: true,
+            ..d(DiagnosticKind::Error, "compiler.err.cant.resolve")
+        };
+        assert!(!kept(&attr, false));
     }
 }

@@ -290,3 +290,8 @@ processing/edit-trees-errors
 processing/edit-trees-cr
 processing/edit-trees-fallback
 processing/edit-trees-groups
+plugins/attr-error
+plugins/both
+plugins/error
+plugins/warning
+plugins/with-processor

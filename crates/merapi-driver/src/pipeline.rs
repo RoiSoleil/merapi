@@ -169,15 +169,6 @@ pub fn compile(
         }
         crate::release::Outcome::Fail => return ExitCode::CommandLine,
     };
-    if !options.plugins.is_empty() {
-        let missing: Vec<Diagnostic> = options
-            .plugins
-            .iter()
-            .map(|p| Diagnostic::error(messages::PLUGIN_NOT_FOUND).arg(p[0].clone()))
-            .collect();
-        reporter.emit(&missing);
-        return reporter.finish();
-    }
     let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
     if let Some(jobs) = options.jobs {
         pool = pool.num_threads(jobs);
@@ -190,7 +181,7 @@ pub fn compile(
     let source_level = levels.source;
     let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
         std::collections::HashMap::new();
-    if options.processing_enabled() {
+    if options.processing_enabled() || !options.plugins.is_empty() {
         let Some(home) = java_home.as_deref() else {
             reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
             return reporter.finish();
@@ -225,7 +216,12 @@ pub fn compile(
                 classes,
                 rewritten,
                 report,
+                late,
             } => {
+                if let Some(pending) = late {
+                    let files = known.clone();
+                    reporter.late = Some(Box::new(move || crate::processing::late(pending, files)));
+                }
                 generated_classes = classes;
                 for path in generated {
                     if let Some(id) = known.load(&path)
@@ -631,6 +627,7 @@ pub fn compile(
                 }
             }
         }
+        reporter.drain_late();
         if reporter.error_count() > 0 {
             return reporter.finish();
         }

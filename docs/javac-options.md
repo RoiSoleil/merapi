@@ -63,7 +63,7 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 | `-Xlint:<key>(,<key>)*` | done | Set semantics of `Options.getLintCategoriesOf`, `all`, `none`, `-key`, aliases. |
 | `-Xmaxerrs`, `-Xmaxwarns` | done | Non-positive values mean unlimited, ill-formed numbers are ignored, `count.*.recompile` lines. |
 | `-Xpkginfo:{always,legacy,nonempty}` | done | |
-| `-Xplugin:` | accepted | M8 (`plug-in not found`). |
+| `-Xplugin:` | done | Plug-ins run in the javac host up to `FLOW`, in parallel with the native compilation (`docs/jvm-bridge.md`). |
 | `-Xprefer:{source,newer}` | partial | `source` is honoured. |
 | `-Xprint`, `-XprintRounds`, `-XprintProcessorInfo` | partial | Run by the javac host; their output goes to stderr. |
 | `-Xstdout <file>` | done | Diagnostics go to the file. |

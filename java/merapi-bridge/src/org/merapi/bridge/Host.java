@@ -9,6 +9,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import com.sun.source.util.JavacTask;
+import com.sun.source.util.TaskEvent;
+import com.sun.source.util.TaskListener;
+import java.util.Set;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaCompiler;
@@ -20,8 +23,32 @@ public final class Host {
     private Host() {
     }
 
-    static final class Collector implements DiagnosticListener<JavaFileObject> {
+    static final class Collector implements DiagnosticListener<JavaFileObject>, TaskListener {
         final List<String> fields = new ArrayList<>();
+        final Set<String> javacKeys = javacKeys();
+        boolean analysis;
+        int frontErrors;
+        Runnable onAnalysis;
+
+        private static Set<String> javacKeys() {
+            try {
+                Object bundle = Class.forName("com.sun.tools.javac.resources.compiler")
+                        .getConstructor().newInstance();
+                return ((java.util.ResourceBundle) bundle).keySet();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return Set.of();
+            }
+        }
+
+        @Override
+        public void started(TaskEvent e) {
+            if (e.getKind() == TaskEvent.Kind.ANALYZE && !analysis) {
+                analysis = true;
+                if (onAnalysis != null) {
+                    onAnalysis.run();
+                }
+            }
+        }
 
         @Override
         public void report(Diagnostic<? extends JavaFileObject> d) {
@@ -38,6 +65,12 @@ public final class Host {
             fields.add(Long.toString(d.getLineNumber()));
             fields.add(Long.toString(d.getColumnNumber()));
             fields.add(d.getMessage(null));
+            fields.add(analysis ? "analysis" : "front");
+            String code = d.getCode();
+            fields.add(code != null && javacKeys.contains(code) ? "javac" : "other");
+            if (!analysis && d.getKind() == Diagnostic.Kind.ERROR) {
+                frontErrors++;
+            }
         }
     }
 
@@ -50,6 +83,33 @@ public final class Host {
         writer.flush();
     }
 
+    private static native void early(Object[] partial);
+
+    private static void pairs(Map<String, String> map, List<String> out) {
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            out.add(e.getKey());
+            out.add(e.getValue());
+        }
+    }
+
+    private static Object[] result(String status, List<String> fields, RecordingFileManager fileManager,
+            List<String> rewritten, List<String> failures, String out, String stdout) {
+        List<String> sources = fileManager == null ? List.of() : fileManager.sources;
+        List<String> classes = fileManager == null ? List.of() : fileManager.classes;
+        List<String> resources = fileManager == null ? List.of() : fileManager.resources;
+        return new Object[] {
+            status,
+            fields.toArray(new String[0]),
+            sources.toArray(new String[0]),
+            classes.toArray(new String[0]),
+            resources.toArray(new String[0]),
+            out,
+            stdout,
+            rewritten.toArray(new String[0]),
+            failures.toArray(new String[0])
+        };
+    }
+
     public static Object[] process(String[] options, String[] files, String[] classNames) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         Collector collector = new Collector();
@@ -59,6 +119,8 @@ public final class Host {
                 new String[0], new String[0]};
         }
         String status;
+        boolean[] sent = {false};
+        int[] marks = new int[3];
         List<String> rewritten = new ArrayList<>();
         List<String> failures = new ArrayList<>();
         RecordingFileManager fileManager = null;
@@ -73,6 +135,7 @@ public final class Host {
                     Arrays.asList(options), classNames.length == 0 ? null : Arrays.asList(classNames), units);
             Reemitter reemitter = null;
             if (task instanceof JavacTask javacTask) {
+                javacTask.addTaskListener(collector);
                 reemitter = new Reemitter(javacTask);
                 if (reemitter.available()) {
                     javacTask.addTaskListener(reemitter);
@@ -80,16 +143,31 @@ public final class Host {
                     reemitter = null;
                 }
             }
-            status = task.call() ? "ok" : "error";
-            if (reemitter != null && status.equals("ok")) {
-                for (Map.Entry<String, String> unit : reemitter.reemit().entrySet()) {
-                    rewritten.add(unit.getKey());
-                    rewritten.add(unit.getValue());
+            Reemitter edits = reemitter;
+            RecordingFileManager recorded = fileManager;
+            collector.onAnalysis = () -> {
+                if (collector.frontErrors > 0) {
+                    return;
                 }
-                for (Map.Entry<String, String> failure : reemitter.failures.entrySet()) {
-                    failures.add(failure.getKey());
-                    failures.add(failure.getValue());
+                List<String> done = new ArrayList<>();
+                List<String> failed = new ArrayList<>();
+                if (edits != null) {
+                    pairs(edits.results(), done);
+                    pairs(edits.failures, failed);
                 }
+                System.out.flush();
+                early(result("ok", new ArrayList<>(collector.fields), recorded, done, failed, out.toString(),
+                        stdout.toString()));
+                sent[0] = true;
+                marks[0] = collector.fields.size();
+                marks[1] = out.getBuffer().length();
+                marks[2] = stdout.size();
+            };
+            boolean success = task.call();
+            status = success || (collector.analysis && collector.frontErrors == 0) ? "ok" : "error";
+            if (reemitter != null && status.equals("ok") && !sent[0]) {
+                pairs(reemitter.results(), rewritten);
+                pairs(reemitter.failures, failures);
             }
         } catch (IllegalArgumentException e) {
             out.write(e.getMessage() == null ? e.toString() : e.getMessage());
@@ -109,8 +187,8 @@ public final class Host {
                         + "Consult the following stack trace for details." + NL, e.getCause());
                 status = "syserr";
             } else {
-                trace(out, "", e);
-                status = "abnormal";
+                trace(out, "Exception in thread \"main\" ", e);
+                status = "uncaught";
             }
         } catch (OutOfMemoryError | StackOverflowError e) {
             trace(out, NL + NL + "The system is out of resources." + NL
@@ -130,19 +208,12 @@ public final class Host {
                 }
             }
         }
-        List<String> sources = fileManager == null ? List.of() : fileManager.sources;
-        List<String> classes = fileManager == null ? List.of() : fileManager.classes;
-        List<String> resources = fileManager == null ? List.of() : fileManager.resources;
-        return new Object[] {
-            status,
-            collector.fields.toArray(new String[0]),
-            sources.toArray(new String[0]),
-            classes.toArray(new String[0]),
-            resources.toArray(new String[0]),
-            out.toString(),
-            stdout.toString(),
-            rewritten.toArray(new String[0]),
-            failures.toArray(new String[0])
-        };
+        if (sent[0]) {
+            byte[] bytes = stdout.toByteArray();
+            return result(status, collector.fields.subList(marks[0], collector.fields.size()), null, List.of(),
+                    List.of(), out.getBuffer().substring(marks[1]),
+                    new String(bytes, marks[2], bytes.length - marks[2]));
+        }
+        return result(status, collector.fields, fileManager, rewritten, failures, out.toString(), stdout.toString());
     }
 }

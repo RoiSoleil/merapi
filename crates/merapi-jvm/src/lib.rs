@@ -13,6 +13,7 @@ mod bridge {
 const VM_OPTIONS: &[&str] = &[
     "--add-opens=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
     "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.resources=ALL-UNNAMED",
 ];
 
 const LOADER: &str = "org.merapi.bridge.BridgeLoader";
@@ -59,6 +60,7 @@ pub enum HostStatus {
     Error,
     Usage,
     SysErr,
+    Uncaught,
     Abnormal,
     Unavailable,
 }
@@ -81,6 +83,8 @@ pub struct HostDiagnostic {
     pub line: Option<u64>,
     pub column: Option<u64>,
     pub message: String,
+    pub analysis: bool,
+    pub javac_key: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -302,7 +306,7 @@ fn number(text: &str) -> Option<u64> {
 
 fn diagnostics(fields: Vec<String>) -> Vec<HostDiagnostic> {
     fields
-        .chunks_exact(7)
+        .chunks_exact(9)
         .map(|c| HostDiagnostic {
             kind: parse_kind(&c[0]),
             code: c[1].clone(),
@@ -311,6 +315,8 @@ fn diagnostics(fields: Vec<String>) -> Vec<HostDiagnostic> {
             line: number(&c[4]).filter(|&n| n > 0),
             column: number(&c[5]).filter(|&n| n > 0),
             message: c[6].clone(),
+            analysis: c[7] == "analysis",
+            javac_key: c[8] == "javac",
         })
         .collect()
 }
@@ -336,7 +342,10 @@ fn run_process(
             ],
         )?
         .l()?;
-    let result = JObjectArray::from(result);
+    decode(env, JObjectArray::from(result))
+}
+
+fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostResult> {
     let mut parts = Vec::new();
     for i in 0..9 {
         parts.push(env.get_object_array_element(&result, i)?);
@@ -348,6 +357,7 @@ fn run_process(
         "error" => HostStatus::Error,
         "usage" => HostStatus::Usage,
         "syserr" => HostStatus::SysErr,
+        "uncaught" => HostStatus::Uncaught,
         "unavailable" => HostStatus::Unavailable,
         _ => HostStatus::Abnormal,
     };
@@ -417,6 +427,7 @@ fn host(config: &VmConfig) -> &'static Host {
                         .attach_current_thread_permanently()
                         .map_err(|e| JvmError::Java(e.to_string()))?;
                     let loader = define_bridge(&mut env).map_err(|e| java_error(&mut env, e))?;
+                    register_callbacks(&mut env, &loader).map_err(|e| java_error(&mut env, e))?;
                     Ok((env, loader))
                 });
                 for job in receiver {
@@ -438,21 +449,94 @@ fn host(config: &VmConfig) -> &'static Host {
     })
 }
 
+enum Message {
+    Early(HostResult),
+    Done(Result<HostResult, JvmError>),
+}
+
+thread_local! {
+    static EARLY: std::cell::RefCell<Option<Sender<Message>>> = const { std::cell::RefCell::new(None) };
+}
+
+extern "system" fn early_callback<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    partial: JObjectArray<'l>,
+) {
+    if let Ok(result) = decode(&mut env, partial) {
+        EARLY.with(|slot| {
+            if let Some(sender) = slot.borrow().as_ref() {
+                let _ = sender.send(Message::Early(result));
+            }
+        });
+    }
+}
+
+fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Result<()> {
+    let host = load_class(env, loader, "org.merapi.bridge.Host")?;
+    env.register_native_methods(
+        host,
+        &[jni::NativeMethod {
+            name: "early".into(),
+            sig: "([Ljava/lang/Object;)V".into(),
+            fn_ptr: early_callback as *mut c_void,
+        }],
+    )
+}
+
 pub struct Pending {
-    receiver: std::sync::mpsc::Receiver<Result<HostResult, JvmError>>,
+    receiver: std::sync::mpsc::Receiver<Message>,
+    early: bool,
+}
+
+fn stopped() -> JvmError {
+    JvmError::Java("the JVM thread stopped".into())
 }
 
 impl Pending {
-    pub fn wait(self) -> Result<HostResult, JvmError> {
-        self.receiver
-            .recv()
-            .unwrap_or_else(|_| Err(JvmError::Java("the JVM thread stopped".into())))
+    pub fn wait_front(&mut self) -> Result<HostResult, JvmError> {
+        match self.receiver.recv() {
+            Ok(Message::Early(result)) => {
+                self.early = true;
+                Ok(result)
+            }
+            Ok(Message::Done(result)) => result,
+            Err(_) => Err(stopped()),
+        }
+    }
+
+    pub fn has_rest(&self) -> bool {
+        self.early
+    }
+
+    pub fn wait_rest(self) -> Result<HostResult, JvmError> {
+        loop {
+            match self.receiver.recv() {
+                Ok(Message::Done(result)) => return result,
+                Ok(Message::Early(_)) => continue,
+                Err(_) => return Err(stopped()),
+            }
+        }
+    }
+
+    pub fn wait(mut self) -> Result<HostResult, JvmError> {
+        let mut front = self.wait_front()?;
+        if !self.early {
+            return Ok(front);
+        }
+        let rest = self.wait_rest()?;
+        front.status = rest.status;
+        front.diagnostics.extend(rest.diagnostics);
+        front.output.push_str(&rest.output);
+        front.stdout.push_str(&rest.stdout);
+        Ok(front)
     }
 }
 
 pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
     let (reply, receiver) = channel();
     let job: Job = Box::new(move |state| {
+        EARLY.with(|slot| *slot.borrow_mut() = Some(reply.clone()));
         let result = state.and_then(|(env, loader)| {
             env.with_local_frame(64, |env| {
                 Ok::<_, jni::errors::Error>(run_process(env, loader, &request))
@@ -460,7 +544,8 @@ pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
             .map_err(|e| JvmError::Java(e.to_string()))
             .and_then(|r| r.map_err(|e| java_error(env, e)))
         });
-        let _ = reply.send(result);
+        EARLY.with(|slot| *slot.borrow_mut() = None);
+        let _ = reply.send(Message::Done(result));
     });
     let host = host(config);
     if host.config != *config {
@@ -468,7 +553,10 @@ pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
     } else {
         let _ = host.jobs.lock().unwrap().send(job);
     }
-    Pending { receiver }
+    Pending {
+        receiver,
+        early: false,
+    }
 }
 
 pub fn process(config: &VmConfig, request: HostRequest) -> Result<HostResult, JvmError> {
@@ -505,6 +593,8 @@ mod tests {
             "2",
             "5",
             "boom",
+            "analysis",
+            "other",
             "NOTE",
             "compiler.note.proc.messager",
             "",
@@ -512,6 +602,8 @@ mod tests {
             "-1",
             "-1",
             "hello",
+            "front",
+            "javac",
         ]
         .iter()
         .map(|s| s.to_string())

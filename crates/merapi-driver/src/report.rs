@@ -171,6 +171,15 @@ pub(crate) fn source_level_key(d: &Diagnostic) -> Option<String> {
     .then(|| d.args.first().cloned().unwrap_or_default())
 }
 
+pub struct Late {
+    pub stdout: String,
+    pub output: String,
+    pub diagnostics: Vec<Diagnostic>,
+    pub exit: Option<ExitCode>,
+}
+
+type LateHost<'e> = Box<dyn FnOnce() -> Late + 'e>;
+
 pub struct Reporter<'e, 'o, 'w> {
     pub emitter: &'e mut Emitter,
     pub out: &'o mut Output<'w>,
@@ -195,6 +204,8 @@ pub struct Reporter<'e, 'o, 'w> {
     pub preview: (Vec<FileId>, u32),
     pub buffer: Option<Vec<Diagnostic>>,
     pub rewritten: std::collections::HashMap<FileId, FileId>,
+    pub late: Option<LateHost<'e>>,
+    late_exit: Option<ExitCode>,
 }
 
 impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
@@ -228,6 +239,8 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             preview: (Vec::new(), 0),
             buffer: None,
             rewritten: std::collections::HashMap::new(),
+            late: None,
+            late_exit: None,
         }
     }
 
@@ -460,7 +473,27 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         self.write(&Diagnostic::new(Severity::Note, cm::PREVIEW_RECOMPILE));
     }
 
+    pub fn drain_late(&mut self) {
+        let Some(late) = self.late.take() else {
+            return;
+        };
+        let late = late();
+        if !late.stdout.is_empty() {
+            let _ = write!(self.out.stdout, "{}", late.stdout);
+        }
+        if !late.output.is_empty() {
+            let _ = write!(self.out.stderr, "{}", late.output);
+        }
+        self.emit(&late.diagnostics);
+        self.late_exit = late.exit;
+    }
+
     pub fn finish(&mut self) -> ExitCode {
+        self.drain_late();
+        if let Some(exit) = self.late_exit {
+            self.flush();
+            return exit;
+        }
         self.flush();
         for decl in &mut self.decls {
             decl.2 = true;

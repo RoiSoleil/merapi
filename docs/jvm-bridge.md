@@ -145,15 +145,34 @@ JDK fail exactly as with javac (Lombok 1.18.46 on JDK 27).
 
 ## 6. Plug-ins and `com.sun.source`
 
-`-Xplugin:` is handled by the host too: `BasicJavacTask.initPlugins` loads them through the
-processor class loader, and `TaskListener`s registered by them receive javac's own events and
-trees. A plug-in needs attributed trees, so with plug-ins the host runs up to `FLOW`
-(`--should-stop=ifNoError=FLOW`) instead of `-proc:only`, in parallel with Merapi's native
-compilation of the same sources; the host's diagnostics are merged in. Error Prone therefore runs
-unchanged, at the cost of javac's attribution in the host; this is the realistic path, since its
-checks are written against javac's `Symbol`/`Type`/`JCTree`. Plug-ins with `autoStart()` are only
-looked for when `-Xplugin` or processing starts the host (a divergence: javac also loads them
-from the class path without any option).
+`-Xplugin:` is handled by the host: `BasicJavacTask.initPlugins` loads the plug-ins through the
+processor class loader (`JavacProcessingEnvironment.getServiceLoader`), so the `plug-in not found`
+error and the plug-in's own option errors are javac's, and the `TaskListener`s they register
+receive javac's own events and trees (`com.sun.source.util.Trees`, `TreePath`, `JCTree`). Error
+Prone, NullAway and the Checker Framework's javac plug-in therefore run unchanged; their checks are
+written against javac's `Symbol`/`Type`/`JCTree`, so this is the realistic path.
+
+- With plug-ins the host does not add `-proc:only` (processing, when enabled, happens in the same
+  task, otherwise `-proc:none`), keeps the user's `--should-stop`/`-XDshould-stop.*` and
+  `-XDcompilePolicy` options, and adds `-XDshould-stop.ifNoError=FLOW`: javac attributes and
+  analyses (`ANALYZE` events fire in `JavaCompiler.flow`) but does not desugar or write classes.
+- When the first `ANALYZE` event starts (processing is over), the host calls back into Rust over
+  JNI (`Host.early`, a native method registered with `RegisterNatives`) with the processing
+  results: generated files, re-emitted units, diagnostics so far. Merapi then compiles natively
+  while javac attributes in the host; the rest of the host's diagnostics is collected before
+  Merapi generates code, so a plug-in error stops class generation as in javac
+  (`shouldStop(GENERATE)`), and at the end of the compilation in every other case.
+- Diagnostics: before `ANALYZE`, as for processing; after it, only those whose key is not one of
+  javac's (`com.sun.tools.javac.resources.compiler`), plus `compiler.*.proc.*` (what
+  `Trees.printMessage` reports): javac's own attribution errors and lints are Merapi's to report.
+  The host's `-Xmaxerrs`/`-Xmaxwarns` are lifted so that Merapi applies the user's limits to the
+  merged diagnostics, as javac's `Log` does.
+- An exception from a plug-in's `init` propagates out of `JavacTask.call` like out of
+  `javac.Main` (`PropagatedException`): Merapi prints it as an uncaught exception and exits with 1.
+- Wall time with Error Prone is javac's: the host's attribution and checks dominate, Merapi's
+  compilation runs in parallel with it.
+- Plug-ins with `autoStart()` are only looked for when `-Xplugin` or processing starts the host
+  (a divergence: javac also loads them from the class path without any option).
 
 ## 7. `javax.tools`
 

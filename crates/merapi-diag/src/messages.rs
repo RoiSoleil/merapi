@@ -343,13 +343,6 @@ pub const CANT_GET_MODULE_NAME_FOR_JAR: MessageKey = MessageKey {
     ecj: "cannot determine module name for {0}",
 };
 
-pub const PLUGIN_NOT_FOUND: MessageKey = MessageKey {
-    code: "M0132",
-    merapi: "plug-in `{0}` not found (plug-ins are not supported yet)",
-    javac: "plug-in not found: {0}",
-    ecj: "plug-in not found: {0}",
-};
-
 pub const HOST_MESSAGE: MessageKey = MessageKey {
     code: "M0133",
     merapi: "{0}",

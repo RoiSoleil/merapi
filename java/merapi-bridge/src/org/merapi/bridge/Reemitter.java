@@ -192,8 +192,18 @@ final class Reemitter implements TaskListener {
     public void started(TaskEvent e) {
     }
 
+    private Map<String, String> results;
+
+    Map<String, String> results() {
+        return results != null ? results : reemit();
+    }
+
     @Override
     public void finished(TaskEvent e) {
+        if (e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING) {
+            results = reemit();
+            return;
+        }
         if (e.getKind() != TaskEvent.Kind.ENTER || e.getCompilationUnit() == null) {
             return;
         }

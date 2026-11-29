@@ -531,7 +531,7 @@ impl Options {
         let mut out = Vec::new();
         let mut args = self.args.iter();
         while let Some(arg) = args.next() {
-            if arg == "-Xstdout" || arg == "--should-stop" {
+            if arg == "-Xstdout" || (arg == "--should-stop" && self.plugins.is_empty()) {
                 args.next();
                 continue;
             }
@@ -569,8 +569,8 @@ impl Options {
                 || arg == "-Werror"
                 || arg.starts_with("-Werror:")
                 || arg == "-verbose"
-                || arg.starts_with("--should-stop=")
-                || arg.starts_with("-XDshould-stop.");
+                || (self.plugins.is_empty()
+                    && (arg.starts_with("--should-stop=") || arg.starts_with("-XDshould-stop.")));
             if dropped || self.sources.iter().any(|s| s.as_os_str() == arg.as_str()) {
                 continue;
             }
