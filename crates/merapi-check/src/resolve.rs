@@ -827,7 +827,13 @@ impl Attr<'_, '_> {
                 .map(|p| self.types().member_erasure(site, id.class, p))
                 .collect();
             let key = (key, info.name);
-            if let Some(&i) = keys.get(&key) {
+            let same_key = keys.get(&key).copied().filter(|&i| {
+                let (Some(mt), Some(old)) = (self.types().mt, out[i].method) else {
+                    return true;
+                };
+                mt.override_equivalent(&mt.method_type(site_ty, id), &mt.method_type(site_ty, old))
+            });
+            if let Some(i) = same_key {
                 let both_abstract =
                     out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT);
                 if both_abstract && id.class != out[i].owner {

@@ -135,5 +135,8 @@ public class Main {
         };
         Phrases<List<Boolean>> p = e;
         System.out.println(e.<String>with(List.of("x")) + " " + p.with(List.of(true)));
+        List<Boolean> flags = List.of(false);
+        boolean picked = e.with(flags);
+        System.out.println(picked + " " + p.with(flags));
     }
 }
