@@ -33,7 +33,16 @@ fn merapi_through_javax_tools() {
         !merapi_jni::API_JAR.is_empty(),
         "built without merapi-api.jar"
     );
-    let library = library().expect("the merapi_jni library next to the test binary");
+    let library = library()
+        .or_else(|| {
+            let status = Command::new(env!("CARGO"))
+                .args(["build", "-p", "merapi-jni", "--lib"])
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .status()
+                .ok()?;
+            status.success().then(library).flatten()
+        })
+        .expect("the merapi_jni library next to the test binary");
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src").join("p");
     std::fs::create_dir_all(&src).unwrap();
