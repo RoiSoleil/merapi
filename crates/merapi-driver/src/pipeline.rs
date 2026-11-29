@@ -368,6 +368,9 @@ pub fn compile(
                 return reporter.finish();
             }
         };
+        if source_level < 9 {
+            model.disable_modules();
+        }
         model.set_source_path(
             options.source_path.clone(),
             options.flags.iter().any(|f| f == "-Xprefer:source"),

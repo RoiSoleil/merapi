@@ -198,6 +198,7 @@ pub fn suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
 
 pub fn is_proprietary(model: &merapi_model::Model, class: merapi_model::ClassId) -> bool {
     model.module_name(model.class_module(class)).as_str() == "jdk.unsupported"
+        || model.is_internal_platform_package(model.package_name(model.class_package(class)))
 }
 
 pub fn proprietary_warning(simple: &str, at: merapi_span::Span) -> Diagnostic {

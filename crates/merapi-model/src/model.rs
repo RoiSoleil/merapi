@@ -192,6 +192,7 @@ pub struct Model {
     package_ids: RwLock<FxHashMap<(ModuleId, Symbol), PackageId>>,
     visible: RwLock<FxHashMap<(ModuleId, Symbol), PackageId>>,
     package_modules: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
+    hidden_packages: RwLock<FxHashMap<Symbol, bool>>,
     platform_packages: OnceLock<Box<[Symbol]>>,
     classes: AppendVec<ClassEntry>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
@@ -281,6 +282,7 @@ impl Model {
             package_ids: RwLock::new(FxHashMap::default()),
             visible: RwLock::new(FxHashMap::default()),
             package_modules: RwLock::new(FxHashMap::default()),
+            hidden_packages: RwLock::new(FxHashMap::default()),
             platform_packages: OnceLock::new(),
             classes: AppendVec::new(),
             class_ids: RwLock::new(FxHashMap::default()),
@@ -290,6 +292,41 @@ impl Model {
             prefer_source: false,
             requested_sources: parking_lot::Mutex::new(Vec::new()),
         })
+    }
+
+    pub fn disable_modules(&mut self) {
+        self.modular = false;
+    }
+
+    pub fn is_internal_platform_package(&self, package: Symbol) -> bool {
+        if self.modular {
+            return false;
+        }
+        let Some(platform) = self.platform.as_ref().filter(|p| p.is_modular()) else {
+            return false;
+        };
+        if let Some(&hidden) = self.hidden_packages.read().get(&package) {
+            return hidden;
+        }
+        let modules = platform
+            .package_modules(package.as_str())
+            .unwrap_or_default();
+        let hidden = modules.first().is_some_and(|m| {
+            m == "jdk.unsupported"
+                || platform
+                    .module_info(m)
+                    .ok()
+                    .flatten()
+                    .and_then(|bytes| reader::read_module_info(&bytes).ok())
+                    .is_some_and(|info| {
+                        !info
+                            .exports
+                            .iter()
+                            .any(|e| e.package == package && e.to.is_empty())
+                    })
+        });
+        self.hidden_packages.write().insert(package, hidden);
+        hidden
     }
 
     pub fn set_source_path(&mut self, source_path: Option<Vec<PathBuf>>, prefer_source: bool) {

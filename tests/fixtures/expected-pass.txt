@@ -260,6 +260,7 @@ lints/notes-plural
 lints/nowarn
 lints/options-disabled
 lints/serial-overrides
+lints/source8-internal-api
 lints/sun-proprietary
 lints/sun-proprietary-release
 lints/suppress
