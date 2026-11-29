@@ -28,6 +28,7 @@ basic/fields-compound
 basic/flexible-ctor
 basic/flow-targets
 basic/frames
+basic/generic-call-wildcard-arg
 basic/generic-ctor-arg
 basic/generics-basic
 basic/generics-bridges

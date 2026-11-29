@@ -486,7 +486,10 @@ pub struct PartialCall<'d> {
     varargs: bool,
     poly: Vec<Option<PolyRecord<'d>>>,
     nodes: Vec<DeferredNode<'d>>,
+    captured_ret: CaptureCache,
 }
+
+type CaptureCache = std::cell::RefCell<Option<(Type, Type)>>;
 
 impl PartialCall<'_> {
     pub fn return_type(&self, types: &Types) -> Type {
@@ -882,6 +885,7 @@ impl Types<'_> {
                     varargs: phase.varargs() && sig.varargs,
                     poly,
                     nodes: std::mem::take(&mut nodes),
+                    captured_ret: Default::default(),
                 })));
             }
             Ri::Applicability => {}
@@ -891,7 +895,7 @@ impl Types<'_> {
                 if !warn.has_non_silent_unchecked() {
                     let should_propagate = self.should_propagate(&mt.ret, &ri, &ic);
                     let new_ret = self
-                        .generate_return_constraints(&ri, &mt, &ic)
+                        .generate_return_constraints(&ri, &mt, &ic, None)
                         .map_err(MethodCheckError::Inference)?;
                     mt.ret = new_ret;
                     if should_propagate {
@@ -989,6 +993,7 @@ impl Types<'_> {
         ri: &Ri,
         mt: &MethodType,
         ic: &InferenceContext,
+        cache: Option<&CaptureCache>,
     ) -> Result<Type, InferenceError> {
         let outer = ri.outer();
         let mut from = mt.ret.clone();
@@ -1029,8 +1034,10 @@ impl Types<'_> {
                     self.object_type()
                 }
             }
-            Ri::Assign(pt) => self.return_target(&mut qtype, &from, pt, ri, ic)?,
-            Ri::Arg { formal, .. } => self.return_target(&mut qtype, &from, formal, ri, ic)?,
+            Ri::Assign(pt) => self.return_target(&mut qtype, &from, pt, ri, ic, cache)?,
+            Ri::Arg { formal, .. } => {
+                self.return_target(&mut qtype, &from, formal, ri, ic, cache)?
+            }
         };
         let mut ics: Vec<&InferenceContext> = vec![ic];
         ics.extend(outer.iter().copied());
@@ -1070,6 +1077,7 @@ impl Types<'_> {
         pt: &Type,
         ri: &Ri,
         ic: &InferenceContext,
+        cache: Option<&CaptureCache>,
     ) -> Result<Type, InferenceError> {
         if let Type::Infer(v) = qtype
             && ic.owns(*v)
@@ -1081,9 +1089,25 @@ impl Types<'_> {
             return Ok(pt.clone());
         }
         if ri.outer().iter().any(|o| o.free(pt)) {
-            *qtype = self.capture(from);
+            *qtype = self.cached_capture(cache, from);
         }
         Ok(pt.clone())
+    }
+
+    fn cached_capture(&self, cache: Option<&CaptureCache>, t: &Type) -> Type {
+        if let Some(c) = cache
+            && let Some((f, captured)) = c.borrow().as_ref()
+            && f == t
+        {
+            return captured.clone();
+        }
+        let captured = self.capture(t);
+        if let Some(c) = cache
+            && &captured != t
+        {
+            *c.borrow_mut() = Some((t.clone(), captured.clone()));
+        }
+        captured
     }
 
     fn reference_to_target_constraint(
@@ -1489,7 +1513,7 @@ impl Types<'_> {
         if !partial.unchecked {
             let should_propagate = self.should_propagate(&mt.ret, &ri, &nested);
             let new_ret = self
-                .generate_return_constraints(&ri, &mt, &nested)
+                .generate_return_constraints(&ri, &mt, &nested, Some(&partial.captured_ret))
                 .map_err(MethodCheckDetail::Inference)?;
             mt.ret = new_ret;
             if should_propagate {
@@ -1530,6 +1554,7 @@ impl Types<'_> {
         } else {
             inferred_ret.clone()
         };
+        let ret = self.cached_capture(Some(&partial.captured_ret), &ret);
         self.check_type(&ret, formal, strict, warn, outer)?;
         let inferred = MethodType {
             tvars: Box::new([]),
@@ -1641,6 +1666,7 @@ impl Types<'_> {
                 varargs: phase.varargs() && sig.varargs,
                 poly,
                 nodes,
+                captured_ret: Default::default(),
             })),
         }
     }

@@ -666,16 +666,23 @@ impl<'a, 'c> Attr<'a, 'c> {
             let class = l.site.class_id()?;
             mt.check_diamond(class, None, m, &args, l.phase, target)
         } else {
-            let key = (pos, l.site.clone());
-            let cached = self.cx.mref_captures.borrow().get(&key).cloned();
-            let cap = cached.unwrap_or_else(|| {
-                let cap = mt.capture(&l.site);
-                self.cx.mref_captures.borrow_mut().insert(key, cap.clone());
-                cap
-            });
+            let cap = self.mref_capture(pos, &l.site);
             mt.check_method(&cap, m, &args, targs, l.phase, target)
         };
         r.ok()
+    }
+
+    pub(crate) fn mref_capture(&self, pos: TextSize, t: &Type) -> Type {
+        let Some(mt) = self.types().mt else {
+            return t.clone();
+        };
+        let key = (pos, t.clone());
+        if let Some(cap) = self.cx.mref_captures.borrow().get(&key) {
+            return cap.clone();
+        }
+        let cap = mt.capture(t);
+        self.cx.mref_captures.borrow_mut().insert(key, cap.clone());
+        cap
     }
 
     pub(crate) fn mref_result_type(&self, l: &Lookup, inst: &MethodType) -> Type {
@@ -779,7 +786,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let res_ty = self.mref_result_type(&lookup, &inst);
         if !void {
             let mt = self.types().mt.expect("merapi-types");
-            let captured = mt.capture(&res_ty);
+            let captured = self.mref_capture(pos, &res_ty);
             let mut w = Warner::new();
             let ok = !matches!(res_ty, Type::Void)
                 && (matches!(res_ty, Type::Error)
@@ -1609,7 +1616,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
-        let captured = cx.types.capture(&ret);
+        let captured = env.mref_capture(TextSize::from(self.pos()), &ret);
         if !cx.assignable(&captured, &desc.ret, None) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
