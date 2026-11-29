@@ -1399,7 +1399,12 @@ impl MethodRefArg<'_, '_> {
         let site = self.qual.ty().clone();
         let info = types.model().method(m).ok_or_else(|| self.fail(""))?;
         let ctor = info.is_constructor();
-        let mtype = types.method_type(&types.capture(&site), m);
+        let mtype = types.method_type(
+            &self
+                .env
+                .mref_capture(TextSize::from(self.pos()), false, &site),
+            m,
+        );
         let n = desc.params.len();
         let k = mtype.params.len();
         let static_sel = matches!(self.qual, Qual::Type(_));
@@ -1434,7 +1439,9 @@ impl MethodRefArg<'_, '_> {
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
-        let captured = types.capture(&ret);
+        let captured = self
+            .env
+            .mref_capture(TextSize::from(self.pos()), true, &ret);
         if !cx.assignable(&captured, &desc.ret, None) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
@@ -1555,7 +1562,9 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         let desc = info.desc;
         if let Some(m) = self.exact {
             self.exact_check(cx, m, &desc)?;
-            let site = cx.types.capture(self.qual.ty());
+            let site = self
+                .env
+                .mref_capture(TextSize::from(self.pos()), false, self.qual.ty());
             let thrown = cx.types.method_type(&site, m).throws;
             self.ex_constraints(cx, &thrown, &desc);
             return Ok(());
