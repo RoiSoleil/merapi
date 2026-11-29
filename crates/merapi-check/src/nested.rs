@@ -764,11 +764,22 @@ impl<'a> Attr<'a, '_> {
             self.diamond_source_error(&ct, &created, feature.fragment(level));
         }
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
+        let explicit = node
+            .children()
+            .any(|c| ast::TypeArguments::can_cast(c.kind()));
+        if diamond && explicit {
+            self.diamond_explicit_params_error(&ct, &created);
+            let _ = self.call_args(n.args());
+            return Expr::error(pos);
+        }
         let Some(sup) = created.class_id() else {
             let _ = self.call_args(n.args());
             return Expr::error(pos);
         };
         let cargs = self.call_args(n.args());
+        let Ok(targs) = self.ctor_type_args(node) else {
+            return Expr::error(pos);
+        };
         let model = self.model();
         let sup_info = match model.complete(sup) {
             Ok(i) => i,
@@ -908,8 +919,16 @@ impl<'a> Attr<'a, '_> {
                 forced: None,
             };
             let prev = std::mem::replace(&mut self.select_super, true);
-            let (call, _) =
-                self.resolve_ctor_call_typed(sup, &created, cargs, ctx, false, None, pos, at);
+            let (call, _) = self.resolve_ctor_call_typed(
+                sup,
+                &created,
+                cargs,
+                ctx,
+                false,
+                targs.as_deref(),
+                pos,
+                at,
+            );
             self.select_super = prev;
             let ExprKind::Invoke {
                 method,
@@ -922,7 +941,18 @@ impl<'a> Attr<'a, '_> {
                 return Expr::error(pos);
             };
             info.superclass = Some(created.clone());
-            info.ctor_params = param_types.to_vec();
+            info.ctor_params = match sup_info.methods.iter().find(|m| {
+                m.name == method.name
+                    && m.descriptor == method.descriptor
+                    && !m.type_params.is_empty()
+            }) {
+                Some(m) => m
+                    .params
+                    .iter()
+                    .map(|p| crate::generics::TypeOps::member_type(self.types(), &created, sup, p))
+                    .collect(),
+                None => param_types.to_vec(),
+            };
             info.ctor_throws = thrown.to_vec();
             info.varargs = sup_info.methods.iter().any(|m| {
                 m.name == method.name

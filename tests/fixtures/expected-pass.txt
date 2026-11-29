@@ -19,6 +19,7 @@ basic/concat-split
 basic/constants
 basic/control-flow
 basic/ctor-explicit-type-args
+basic/ctor-explicit-type-args-anon
 basic/ctor-ref-type-qualifier
 basic/debug-vars
 basic/deep-expressions
@@ -168,6 +169,7 @@ errors/casts
 errors/compound-concat-reference
 errors/condition-types
 errors/ctor-explicit-type-args
+errors/ctor-explicit-type-args-anon
 errors/ctor-prologue
 errors/cyclic
 errors/da-finals
