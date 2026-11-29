@@ -593,6 +593,7 @@ impl Attr<'_, '_> {
         let mut thrown: Vec<Type> = info.throws.to_vec();
         let mut raw_site = None;
         let mut erased_params_changed = false;
+        let mut site_members = false;
         if !is_static && types.is_generic(owner) {
             let base = types.as_super(&types.upper_bound(site_ty), owner);
             if let Some(base) = base.filter(|b| types.is_raw(b)) {
@@ -603,6 +604,7 @@ impl Attr<'_, '_> {
                 type_params.clear();
                 raw_site = Some(base);
             } else {
+                site_members = true;
                 params = params
                     .iter()
                     .map(|p| types.member_type(site_ty, owner, p))
@@ -622,6 +624,11 @@ impl Attr<'_, '_> {
                 Some(ta) if ta.len() == type_params.len() => {
                     for (v, a) in type_params.iter().zip(ta) {
                         for b in types.type_var_bounds(*v) {
+                            let b = if site_members {
+                                types.member_type(site_ty, owner, &b)
+                            } else {
+                                b
+                            };
                             let bound = types.subst(&b, &type_params, ta);
                             let conv = types.is_subtype_unchecked(a, &bound);
                             unchecked_targs |= conv == Conversion::Unchecked;

@@ -23,6 +23,7 @@ basic/diamond-anonymous
 basic/enum-basic
 basic/enum-features
 basic/enum-switch
+basic/explicit-type-arg-class-bound
 basic/fields-compound
 basic/flexible-ctor
 basic/flow-targets
