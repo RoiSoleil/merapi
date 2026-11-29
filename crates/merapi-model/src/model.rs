@@ -930,7 +930,7 @@ impl Model {
             .iter()
             .chain(entry.output.iter())
             .any(|dir| {
-                std::fs::read_dir(dir.join(package)).is_ok_and(|mut files| {
+                std::fs::read_dir(dir.join(package.replace('.', "/"))).is_ok_and(|mut files| {
                     files.any(|f| f.is_ok_and(|f| f.file_type().is_ok_and(|t| t.is_file())))
                 })
             })
