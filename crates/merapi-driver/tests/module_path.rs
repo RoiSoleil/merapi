@@ -116,6 +116,52 @@ fn libraries(jdk: &Jdk, root: &Path) {
         .arg("-d")
         .arg(root.join("patched/m"))
         .args([&m_info, &m_p]));
+    let y_info = write(
+        root,
+        "lib-src/y/module-info.java",
+        "module y { exports y; }\n",
+    );
+    let y_c = write(
+        root,
+        "lib-src/y/y/Y.java",
+        "package y;\npublic class Y { }\n",
+    );
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(root.join("graph/y"))
+        .args([&y_info, &y_c]));
+    let x_info = write(
+        root,
+        "lib-src/x/module-info.java",
+        "module x { requires static y; exports x; }\n",
+    );
+    let x_c = write(
+        root,
+        "lib-src/x/x/X.java",
+        "package x;\npublic class X { }\n",
+    );
+    run(Command::new(jdk.javac())
+        .arg("-p")
+        .arg(root.join("graph"))
+        .arg("-d")
+        .arg(root.join("graph/x"))
+        .args([&x_info, &x_c]));
+    let g_info = write(
+        root,
+        "lib-src/g/module-info.java",
+        "module g { requires static x; exports g; }\n",
+    );
+    let g_c = write(
+        root,
+        "lib-src/g/g/G.java",
+        "package g;\npublic class G { }\n",
+    );
+    run(Command::new(jdk.javac())
+        .arg("-p")
+        .arg(root.join("graph"))
+        .arg("-d")
+        .arg(root.join("graph/g"))
+        .args([&g_info, &g_c]));
     let lib = write(
         root,
         "lib-src/q/q/Lib.java",
@@ -163,6 +209,8 @@ fn module_path_matches_javac() {
     );
     let indirect = root.join("indirect").display().to_string();
     let patched = root.join("patched").display().to_string();
+    let graph = root.join("graph").display().to_string();
+    let graph_test = "package g;\npublic class GTest {\n    x.X x;\n    y.Y y;\n    G g;\n}\n";
     let unnamed_lib = root.join("unnamed-lib").display().to_string();
     let patched_test = "package p;\npublic class PTest {\n    q.Lib lib;\n    P p;\n}\n";
     let mr = root.join("lib-mr/mr.jar").display().to_string();
@@ -274,6 +322,25 @@ fn module_path_matches_javac() {
                 "--patch-module",
                 "m=test",
             ],
+        ),
+        fixture(
+            root,
+            "patch-reads-whole-graph",
+            &[("test/g/GTest.java", graph_test)],
+            &[
+                "--module-path",
+                &graph,
+                "--patch-module",
+                "g=test",
+                "--add-reads",
+                "g=ALL-UNNAMED",
+            ],
+        ),
+        fixture(
+            root,
+            "patch-reads-requires-only",
+            &[("test/g/GTest.java", graph_test)],
+            &["--module-path", &graph, "--patch-module", "g=test"],
         ),
         fixture(
             root,

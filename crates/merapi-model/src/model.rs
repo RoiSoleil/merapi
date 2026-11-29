@@ -604,6 +604,14 @@ impl Model {
                     }
                 }
             }
+            if entry.kind != ModuleKind::Unnamed && out.contains(&ModuleId::UNNAMED) {
+                let graph = &self.graph().modules;
+                for m in self.modules() {
+                    if m != module && graph.contains(&m) && !out.contains(&m) {
+                        out.push(m);
+                    }
+                }
+            }
             out.sort();
             out.into_boxed_slice()
         })
