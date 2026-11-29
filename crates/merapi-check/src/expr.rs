@@ -2410,6 +2410,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 },
             }
         };
+        let target = self.lvalue(target, l.syntax());
         if let Operand::Prim(p) = operand
             && ty.is_reference()
         {
@@ -2420,7 +2421,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         }
-        let Some(target) = self.lvalue(target, l.syntax()) else {
+        let Some(target) = target else {
             return Expr::error(pos);
         };
         if let Operand::Prim(p) = operand {

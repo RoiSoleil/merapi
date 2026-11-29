@@ -68,6 +68,27 @@ fn compound_code(op: BinaryOp, operand: Operand, long_count: bool) -> u32 {
     (base + offset - 96) * 2 + FIRSTASGOP
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Same,
+    Boxed(PrimitiveType),
+    Erased(Option<PrimitiveType>),
+}
+
+fn view_of(model: &Model, ty: &Type, descriptor: Symbol) -> View {
+    if let Some(p) = boxed_prim(descriptor) {
+        return View::Boxed(p);
+    }
+    if !ty.is_reference() || matches!(ty, Type::Null | Type::Error) {
+        return View::Same;
+    }
+    let own = Symbol::intern(&ty.descriptor(model));
+    if own == descriptor {
+        return View::Same;
+    }
+    View::Erased(boxed_prim(own))
+}
+
 fn boxed_prim(descriptor: Symbol) -> Option<PrimitiveType> {
     Some(match descriptor.as_str() {
         "Ljava/lang/Boolean;" => PrimitiveType::Boolean,
@@ -361,7 +382,12 @@ impl Scan<'_> {
                 operand,
             } => {
                 if let Some(k) = self.target_key(target) {
-                    if boxed_prim(k.member.descriptor).is_some() && *operand != Operand::String {
+                    let view = view_of(self.env.model, &e.ty, k.member.descriptor);
+                    let split = match view {
+                        View::Same | View::Erased(None) => false,
+                        View::Boxed(_) | View::Erased(Some(_)) => *operand != Operand::String,
+                    };
+                    if split {
                         self.found
                             .push((e.pos, k.at(e.pos, 0), ASSIGN, Extra::None));
                         self.found.push((e.pos, k.at(e.pos, 1), DEREF, Extra::None));
@@ -391,7 +417,7 @@ impl Scan<'_> {
                         (false, true) => POSTINC,
                         (false, false) => POSTDEC,
                     };
-                    if boxed_prim(k.member.descriptor).is_some() {
+                    if view_of(self.env.model, &e.ty, k.member.descriptor) != View::Same {
                         if *prefix {
                             self.found
                                 .push((e.pos, k.at(e.pos, 0), ASSIGN, Extra::None));
@@ -453,6 +479,11 @@ struct Rewrite<'a> {
     temps: std::cell::RefCell<Vec<LocalVar>>,
     current: ClassId,
     names: &'a FxHashMap<(Key, u32), (Symbol, Symbol)>,
+}
+
+fn cast(e: Expr, ty: Type) -> Expr {
+    let pos = e.pos;
+    Expr::new(ExprKind::CheckCast(Box::new(e)), ty, pos)
 }
 
 fn assign(target: Expr, value: Expr) -> Expr {
@@ -528,14 +559,13 @@ impl Rewrite<'_> {
 
     fn boxed_op(
         &self,
-        k: Key,
+        field_prim: PrimitiveType,
         read: Expr,
         op: BinaryOp,
         p: PrimitiveType,
         value: Expr,
         pos: TextSize,
     ) -> Expr {
-        let field_prim = boxed_prim(k.member.descriptor).unwrap_or(p);
         let unboxed = Expr::new(
             ExprKind::Unbox {
                 expr: Box::new(read),
@@ -782,22 +812,32 @@ impl Rewrite<'_> {
                 value,
             } => {
                 let (k, recv, fty, target) = self.split(*target);
+                let view = k.map_or(View::Same, |k| {
+                    view_of(self.model, &ty, k.member.descriptor)
+                });
                 match k {
                     Some(k)
-                        if boxed_prim(k.member.descriptor).is_some()
+                        if matches!(view, View::Boxed(_) | View::Erased(Some(_)))
                             && operand != Operand::String =>
                     {
                         let Operand::Prim(p) = operand else {
                             return Expr::error(pos);
                         };
+                        let field_prim = match view {
+                            View::Boxed(f) | View::Erased(Some(f)) => f,
+                            _ => p,
+                        };
+                        let erased = matches!(view, View::Erased(_));
                         let (store, recv) = self.once(recv);
                         let mut v = *value;
                         self.expr(&mut v);
                         let read = self.invoke(k.at(pos, 1), DEREF, recv.clone(), fty.clone(), pos);
-                        let combined = self.boxed_op(k, read, op, p, v, pos);
+                        let read = if erased { cast(read, ty.clone()) } else { read };
+                        let combined = self.boxed_op(field_prim, read, op, p, v, pos);
                         let mut args = recv;
                         args.push(combined);
-                        seq(store, self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos))
+                        let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos);
+                        seq(store, if erased { cast(update, ty) } else { update })
                     }
                     Some(k) => {
                         let mut args = recv;
@@ -851,8 +891,17 @@ impl Rewrite<'_> {
                 operand,
             } => {
                 let (k, recv, fty, target) = self.split(*target);
+                let view = k.map_or(View::Same, |k| {
+                    view_of(self.model, &ty, k.member.descriptor)
+                });
                 match k {
-                    Some(k) if boxed_prim(k.member.descriptor).is_some() => {
+                    Some(k) if matches!(view, View::Boxed(_) | View::Erased(Some(_))) => {
+                        let erased = matches!(view, View::Erased(_));
+                        let field_prim = match view {
+                            View::Boxed(f) | View::Erased(Some(f)) => f,
+                            _ => operand,
+                        };
+                        let as_view = |e: Expr| if erased { cast(e, ty.clone()) } else { e };
                         let (store, recv) = self.once(recv);
                         let one =
                             Expr::constant(Const::Int(1), Type::Primitive(PrimitiveType::Int), pos);
@@ -864,18 +913,30 @@ impl Rewrite<'_> {
                         let p = crate::types::binary_promote(operand, PrimitiveType::Int);
                         let one = crate::attr::convert_prim(one, PrimitiveType::Int, p);
                         let (update_at, read_at) = if prefix { (0, 1) } else { (1, 2) };
-                        let read =
-                            self.invoke(k.at(pos, read_at), DEREF, recv.clone(), fty.clone(), pos);
-                        let combined = self.boxed_op(k, read, op, p, one, pos);
+                        let read = as_view(self.invoke(
+                            k.at(pos, read_at),
+                            DEREF,
+                            recv.clone(),
+                            fty.clone(),
+                            pos,
+                        ));
+                        let combined = self.boxed_op(field_prim, read, op, p, one, pos);
                         let mut args = recv.clone();
                         args.push(combined);
-                        let update =
-                            self.invoke(k.at(pos, update_at), ASSIGN, args, fty.clone(), pos);
+                        let update = as_view(self.invoke(
+                            k.at(pos, update_at),
+                            ASSIGN,
+                            args,
+                            fty.clone(),
+                            pos,
+                        ));
                         if prefix {
                             seq(store, update)
                         } else {
-                            let old = self.temp(fty.clone(), pos);
-                            let read = self.invoke(k.at(pos, 0), DEREF, recv, fty.clone(), pos);
+                            let old_ty = if erased { ty.clone() } else { fty.clone() };
+                            let old = self.temp(old_ty, pos);
+                            let read =
+                                as_view(self.invoke(k.at(pos, 0), DEREF, recv, fty.clone(), pos));
                             let rest = seq(Some(update), old.clone());
                             seq(store, seq(Some(assign(old, read)), rest))
                         }

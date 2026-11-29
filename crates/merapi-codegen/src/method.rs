@@ -2353,7 +2353,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         {
             return stored.clone();
         }
-        e.ty.clone()
+        let erased = e.ty.erasure(self.model);
+        debug_assert!(
+            erased == e.ty,
+            "compound assignment view type {:?} is not erased",
+            e.ty
+        );
+        erased
     }
 
     fn lv_load_as(&mut self, lv: &Lv, view: &Type) {
