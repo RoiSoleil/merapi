@@ -803,7 +803,7 @@ impl Attr<'_, '_> {
         } else {
             ids.sort_by_key(|m| self.types().is_interface(m.class));
         }
-        let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), usize> =
+        let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), Vec<usize>> =
             rustc_hash::FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
         for id in ids {
             let Some(info) = model.method(id) else {
@@ -827,11 +827,16 @@ impl Attr<'_, '_> {
                 .map(|p| self.types().member_erasure(site, id.class, p))
                 .collect();
             let key = (key, info.name);
-            let same_key = keys.get(&key).copied().filter(|&i| {
-                let (Some(mt), Some(old)) = (self.types().mt, out[i].method) else {
-                    return true;
-                };
-                mt.override_equivalent(&mt.method_type(site_ty, id), &mt.method_type(site_ty, old))
+            let same_key = keys.get(&key).and_then(|indices| {
+                indices.iter().copied().find(|&i| {
+                    let (Some(mt), Some(old)) = (self.types().mt, out[i].method) else {
+                        return true;
+                    };
+                    mt.override_equivalent(
+                        &mt.method_type(site_ty, id),
+                        &mt.method_type(site_ty, old),
+                    )
+                })
             });
             if let Some(i) = same_key {
                 let both_abstract =
@@ -889,7 +894,7 @@ impl Attr<'_, '_> {
                 hidden = hidden.or(Some(info.flags));
                 continue;
             }
-            keys.insert(key, out.len());
+            keys.entry(key).or_default().push(out.len());
             let mut cand = self.member_cand(site_ty, id.class, info, targs);
             cand.method = Some(id);
             out.push(cand);

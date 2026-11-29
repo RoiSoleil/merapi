@@ -28,6 +28,7 @@ basic/ctor-explicit-type-args-anon
 basic/ctor-ref-type-qualifier
 basic/debug-vars
 basic/deep-expressions
+basic/default-over-private-method
 basic/default-overrides-inherited-abstract
 basic/definite-assignment
 basic/deprecation-note
@@ -259,6 +260,7 @@ errors/not-loop-label
 errors/override-annotation
 errors/override-generic-methods
 errors/override-local-names
+errors/override-package-access
 errors/override-rules
 errors/overrider-hides-interface-method
 errors/package-missing
@@ -320,6 +322,7 @@ lints/notes-plural
 lints/nowarn
 lints/options-disabled
 lints/override-interfaces
+lints/override-unchecked-ret
 lints/serial-overrides
 lints/source8-internal-api
 lints/sun-proprietary

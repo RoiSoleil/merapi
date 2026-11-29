@@ -252,7 +252,30 @@ impl ClassCx<'_> {
             );
             return;
         }
-        let (ok, mres, ores) = self.result_check(m, other);
+        let (ok, unchecked, mres, ores) = self.result_check_warned(m, other);
+        if ok && unchecked {
+            let verb = if !self.is_interface_class(other.owner) || self.is_interface_class(m.owner)
+            {
+                "overrides"
+            } else {
+                "implements"
+            };
+            let frag = format!(
+                "{} in {} {verb} {} in {}",
+                self.method_desc(m),
+                self.types.simple_name(m.owner),
+                self.method_desc(other),
+                self.types.simple_name(other.owner)
+            );
+            out.push(
+                Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_RET)
+                    .arg(frag)
+                    .arg(self.types.display(&mres))
+                    .arg(self.types.display(&ores))
+                    .lint("unchecked")
+                    .at(Span::new(self.file, TextRange::empty(pos))),
+            );
+        }
         if !ok {
             let hide = mf.contains(Flags::STATIC) && of.contains(Flags::STATIC);
             let frag = self.cannot_override(m, other, hide);
@@ -541,7 +564,9 @@ impl ClassCx<'_> {
                     index,
                     info: m,
                 };
-                if !mt.override_equivalent(&mt.method_type(&site, cand.id()), &abs_type) {
+                if !mt.is_inherited_in(cand.id(), self.class)
+                    || !mt.override_equivalent(&mt.method_type(&site, cand.id()), &abs_type)
+                {
                     continue;
                 }
                 if !origin_interface && !self.is_interface_class(c) {
@@ -765,9 +790,15 @@ impl ClassCx<'_> {
     }
 
     fn result_check(&self, m: &Meth<'_>, other: &Meth<'_>) -> (bool, Type, Type) {
+        let (ok, _, mres, ores) = self.result_check_warned(m, other);
+        (ok, mres, ores)
+    }
+
+    fn result_check_warned(&self, m: &Meth<'_>, other: &Meth<'_>) -> (bool, bool, Type, Type) {
         let Some(mt) = self.types.mt else {
             return (
                 self.return_substitutable(m, other),
+                false,
                 self.ret_in(m),
                 self.ret_in(other),
             );
@@ -776,8 +807,9 @@ impl ClassCx<'_> {
         let mty = mt.method_type(&site, m.id());
         let oty = mt.method_type(&site, other.id());
         let otres = mt.subst(&oty.ret, &oty.tvar_types(), &mty.tvar_types());
-        let ok = mt.return_type_substitutable_with(&mty, &oty, &otres, &mut Warner::new());
-        (ok, mty.ret, otres)
+        let mut warn = Warner::new();
+        let ok = mt.return_type_substitutable_with(&mty, &oty, &otres, &mut warn);
+        (ok, warn.has_non_silent_unchecked(), mty.ret, otres)
     }
 
     fn return_substitutable(&self, m: &Meth<'_>, other: &Meth<'_>) -> bool {

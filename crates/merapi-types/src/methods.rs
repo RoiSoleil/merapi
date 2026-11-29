@@ -330,8 +330,36 @@ impl Types<'_> {
     }
 
     pub fn is_member_of(&self, m: MethodId, class: ClassId) -> bool {
-        m.class == class
-            || (self.is_subclass(class, m.class) && !self.method_flags(m).contains(Flags::PRIVATE))
+        m.class == class || (self.is_subclass(class, m.class) && self.is_inherited_in(m, class))
+    }
+
+    pub fn is_inherited_in(&self, m: MethodId, class: ClassId) -> bool {
+        let flags = self.method_flags(m);
+        if flags.contains(Flags::PUBLIC) {
+            return !self.is_interface(m.class)
+                || class == m.class
+                || !flags.contains(Flags::STATIC);
+        }
+        if flags.contains(Flags::PRIVATE) {
+            return m.class == class;
+        }
+        if flags.contains(Flags::PROTECTED) {
+            return !self.is_interface(class);
+        }
+        let package = self.model.class_package(m.class);
+        let mut sup = Some(class);
+        let mut depth = 0;
+        while let Some(c) = sup
+            && c != m.class
+            && depth < 256
+        {
+            if self.model.class_package(c) != package {
+                return false;
+            }
+            sup = self.model.complete(c).ok().and_then(|i| i.superclass_id());
+            depth += 1;
+        }
+        !self.is_interface(class)
     }
 
     pub fn display_method_type(&self, mt: &MethodType) -> String {

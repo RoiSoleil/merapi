@@ -286,3 +286,10 @@ pub const UNCHECKED_PLURAL_ADDITIONAL: MessageKey = MessageKey {
     javac: "Some input files additionally use unchecked or unsafe operations.",
     ecj: "Some input files additionally use unchecked or unsafe operations.",
 };
+
+pub const OVERRIDE_UNCHECKED_RET: MessageKey = MessageKey {
+    code: "W4033",
+    merapi: "{0}: return type requires an unchecked conversion from `{1}` to `{2}`",
+    javac: "{0}\n  return type requires unchecked conversion from {1} to {2}",
+    ecj: "Type safety: The return type {1} for {0} needs unchecked conversion to conform to {2}",
+};
