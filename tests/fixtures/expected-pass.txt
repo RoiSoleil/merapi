@@ -54,6 +54,7 @@ basic/lambda-control
 basic/lambda-debug
 basic/lambda-inference
 basic/lambda-misc
+basic/lambda-most-specific-generic
 basic/lambda-review
 basic/lambda-streams
 basic/logic

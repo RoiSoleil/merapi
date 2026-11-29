@@ -49,11 +49,26 @@ pub trait DeferredArg {
 
     fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail>;
 
-    fn more_specific(&self, _types: &Types, _s: &Type, _t: &Type) -> Option<bool> {
+    fn more_specific(&self, _cx: &SpecificCx<'_, '_>, _s: &Type, _t: &Type) -> Option<bool> {
         None
     }
 
     fn display(&self) -> String;
+}
+
+pub struct SpecificCx<'a, 't> {
+    pub types: &'a Types<'t>,
+    ics: crate::relations::Ics<'a>,
+}
+
+impl SpecificCx<'_, '_> {
+    pub fn is_same_type(&self, t: &Type, s: &Type) -> bool {
+        self.types.is_same_type_in(t, s, self.ics)
+    }
+
+    pub fn is_subtype(&self, t: &Type, s: &Type) -> bool {
+        self.types.is_subtype_in(t, s, false, self.ics)
+    }
 }
 
 #[derive(Clone)]
@@ -1169,7 +1184,14 @@ impl Types<'_> {
                         continue;
                     }
                     let functional = match actuals.get(k) {
-                        Some(ArgType::Deferred(d)) => d.more_specific(self, f1, f2),
+                        Some(ArgType::Deferred(d)) => d.more_specific(
+                            &SpecificCx {
+                                types: self,
+                                ics: &ics,
+                            },
+                            f1,
+                            f2,
+                        ),
                         _ => None,
                     };
                     let ok = match functional {

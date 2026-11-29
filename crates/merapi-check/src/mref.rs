@@ -1617,7 +1617,13 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         Ok(())
     }
 
-    fn more_specific(&self, types: &merapi_types::Types, s: &Type, t: &Type) -> Option<bool> {
+    fn more_specific(
+        &self,
+        cx: &merapi_types::SpecificCx<'_, '_>,
+        s: &Type,
+        t: &Type,
+    ) -> Option<bool> {
+        let types = cx.types;
         let m = self.exact?;
         let (sc, tc) = (s.class_id()?, t.class_id()?);
         if !types.is_functional_interface(sc) || !types.is_functional_interface(tc) {
@@ -1633,7 +1639,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
                 .params
                 .iter()
                 .zip(dt.params.iter())
-                .all(|(a, b)| types.is_same_type(a, b))
+                .all(|(a, b)| cx.is_same_type(a, b))
         {
             return Some(false);
         }
@@ -1644,7 +1650,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         if matches!(rs, Type::Void) {
             return Some(false);
         }
-        if types.is_subtype(rs, rt) {
+        if cx.is_subtype(rs, rt) {
             return Some(true);
         }
         let info = types.model().method(m)?;
