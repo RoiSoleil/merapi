@@ -130,6 +130,24 @@ pub fn outermost_class(model: &merapi_model::Model, class: ClassId) -> ClassId {
 
 pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
     let model = cx.model;
+    if let Some(found) = cx.first_unimplemented_abstract() {
+        let (id, s) = found?;
+        let m = model.method(id)?;
+        let shown: Vec<Type> = m
+            .params
+            .iter()
+            .map(|p| cx.types.member_type(&cx.this_type, s, p))
+            .collect();
+        return Some((
+            format!(
+                "{}{}({})",
+                crate::check::type_params_prefix(&cx.types, &m.type_params),
+                m.name,
+                cx.types.display_list(&shown)
+            ),
+            s,
+        ));
+    }
     let supers = model.self_and_supertypes(cx.class).ok()?;
     for &s in supers.iter().skip(1) {
         let Ok(info) = model.complete(s) else {

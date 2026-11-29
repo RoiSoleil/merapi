@@ -112,6 +112,7 @@ basic/no-debug
 basic/null-pointer
 basic/objects
 basic/overloads
+basic/override-generic-methods
 basic/override-method-var-bound
 basic/packages
 basic/parameters
@@ -256,6 +257,7 @@ errors/non-static
 errors/not-applicable
 errors/not-loop-label
 errors/override-annotation
+errors/override-generic-methods
 errors/override-local-names
 errors/override-rules
 errors/overrider-hides-interface-method

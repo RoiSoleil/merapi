@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use merapi_model::{ClassId, Flags, Model, Type};
+use merapi_model::{ClassId, Flags, MethodId, Model, Type};
 use merapi_span::{Symbol, TextSize};
 use rustc_hash::FxHashMap;
 
@@ -12,6 +12,7 @@ use crate::types::Types;
 #[derive(Clone, Debug)]
 struct M {
     owner: ClassId,
+    id: Option<MethodId>,
     name: Symbol,
     descriptor: Symbol,
     params: Vec<Type>,
@@ -61,8 +62,13 @@ impl Bridges<'_> {
         };
         info.methods
             .iter()
-            .map(|m| M {
+            .enumerate()
+            .map(|(index, m)| M {
                 owner: c,
+                id: Some(MethodId {
+                    class: c,
+                    index: index as u32,
+                }),
                 name: m.name,
                 descriptor: m.descriptor,
                 params: m.params.iter().map(|p| p.erasure(self.model)).collect(),
@@ -147,6 +153,9 @@ impl Bridges<'_> {
         if m.owner == other.owner && m.descriptor == other.descriptor {
             return true;
         }
+        if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id) {
+            return mt.overrides(a, b, origin, false);
+        }
         if self.overridable_in(other, m.owner)
             && self.types.is_subclass(m.owner, other.owner)
             && self.params_in(m, m.owner) == self.params_in(other, m.owner)
@@ -197,6 +206,16 @@ impl Bridges<'_> {
             || imp.descriptor != meth.descriptor
     }
 
+    fn overrides_checked(&self, m: &M, other: &M, origin: ClassId) -> bool {
+        if m.name != other.name || m.name.as_str() == "<init>" {
+            return false;
+        }
+        if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id) {
+            return a == b || mt.overrides(a, b, origin, true);
+        }
+        self.overrides(m, other, origin) && self.return_ok(m, other, origin)
+    }
+
     fn return_ok(&self, m: &M, other: &M, origin: ClassId) -> bool {
         let a = self.ret_in(m, origin);
         let b = self.ret_in(other, origin);
@@ -212,7 +231,7 @@ impl Bridges<'_> {
                 .iter()
                 .filter(|m| m.name == meth.name && !m.flags.intersects(Flags(Flags::SYNTHETIC.0)))
             {
-                if self.overrides(cand, meth, origin) && self.return_ok(cand, meth, origin) {
+                if self.overrides_checked(cand, meth, origin) {
                     best = Some(cand.clone());
                     if !cand.flags.contains(Flags::ABSTRACT) {
                         break;
@@ -373,6 +392,7 @@ impl Bridges<'_> {
         }
         M {
             owner: origin,
+            id: None,
             name: meth.name,
             descriptor: meth.descriptor,
             params: meth.params.clone(),

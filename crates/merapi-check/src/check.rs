@@ -1,5 +1,5 @@
 use merapi_diag::{Diagnostic, MessageKey};
-use merapi_model::{ClassId, Flags, MethodInfo, Type};
+use merapi_model::{ClassId, Flags, MethodId, MethodInfo, Type, TypeVarId};
 use merapi_span::{Span, Symbol, TextRange, TextSize};
 use merapi_syntax::ast::{self, AstNode};
 
@@ -8,11 +8,22 @@ use crate::enter::{MethodSource, node_span};
 use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
+use merapi_types::Warner;
 use rustc_hash::FxHashSet;
 
 struct Meth<'m> {
     owner: ClassId,
+    index: usize,
     info: &'m MethodInfo,
+}
+
+impl Meth<'_> {
+    fn id(&self) -> MethodId {
+        MethodId {
+            class: self.owner,
+            index: self.index as u32,
+        }
+    }
 }
 
 fn protection(flags: Flags) -> u8 {
@@ -25,6 +36,14 @@ fn protection(flags: Flags) -> u8 {
     } else {
         2
     }
+}
+
+pub(crate) fn type_params_prefix(types: &crate::types::Types<'_>, tvars: &[TypeVarId]) -> String {
+    if tvars.is_empty() {
+        return String::new();
+    }
+    let tvars: Vec<Type> = tvars.iter().map(|&v| Type::TypeVar(v)).collect();
+    format!("<{}>", types.display_list(&tvars))
 }
 
 impl ClassCx<'_> {
@@ -52,6 +71,16 @@ impl ClassCx<'_> {
     }
 
     fn overrides(&self, m: &Meth<'_>, other: &Meth<'_>, origin: ClassId) -> bool {
+        self.overrides_checked(m, other, origin, false)
+    }
+
+    fn overrides_checked(
+        &self,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+        origin: ClassId,
+        check_result: bool,
+    ) -> bool {
         if m.info.name != other.info.name
             || m.info.is_constructor()
             || other.info.is_constructor()
@@ -62,6 +91,9 @@ impl ClassCx<'_> {
         }
         if m.owner == other.owner && std::ptr::eq(m.info, other.info) {
             return true;
+        }
+        if let Some(mt) = self.types.mt {
+            return mt.overrides(m.id(), other.id(), origin, check_result);
         }
         if self.overridable_in(other, m.owner) && self.types.is_subclass(m.owner, other.owner) {
             return self.params_in(m, m.owner) == self.params_in(other, m.owner);
@@ -111,14 +143,19 @@ impl ClassCx<'_> {
 
     fn method_desc(&self, m: &Meth<'_>) -> String {
         let params = m.info.params.to_vec();
+        let tvars = type_params_prefix(&self.types, &m.info.type_params);
         if m.info.is_constructor() {
             format!(
-                "{}({})",
+                "{tvars}{}({})",
                 self.types.simple_name(m.owner),
                 self.types.display_list(&params)
             )
         } else {
-            format!("{}({})", m.info.name, self.types.display_list(&params))
+            format!(
+                "{tvars}{}({})",
+                m.info.name,
+                self.types.display_list(&params)
+            )
         }
     }
 
@@ -215,9 +252,8 @@ impl ClassCx<'_> {
             );
             return;
         }
-        let mres = self.ret_in(m);
-        let ores = self.ret_in(other);
-        if !self.return_substitutable(m, other) {
+        let (ok, mres, ores) = self.result_check(m, other);
+        if !ok {
             let hide = mf.contains(Flags::STATIC) && of.contains(Flags::STATIC);
             let frag = self.cannot_override(m, other, hide);
             self.override_error(
@@ -385,19 +421,32 @@ impl ClassCx<'_> {
     }
 
     fn implementation<'m>(&'m self, abs: &Meth<'_>, origin: ClassId) -> Option<Meth<'m>> {
+        self.implementation_checked(abs, origin, false)
+    }
+
+    fn implementation_checked<'m>(
+        &'m self,
+        abs: &Meth<'_>,
+        origin: ClassId,
+        check_result: bool,
+    ) -> Option<Meth<'m>> {
         for c in self.superclass_chain(origin) {
             let Ok(info) = self.model.complete(c) else {
                 continue;
             };
             let mut best = None;
-            for m in info.methods.iter() {
+            for (index, m) in info.methods.iter().enumerate() {
                 if m.flags
                     .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
                 {
                     continue;
                 }
-                let cand = Meth { owner: c, info: m };
-                if self.overrides(&cand, abs, origin) {
+                let cand = Meth {
+                    owner: c,
+                    index,
+                    info: m,
+                };
+                if self.overrides_checked(&cand, abs, origin, check_result) {
                     let concrete = !m.flags.contains(Flags::ABSTRACT);
                     best = Some(cand);
                     if concrete {
@@ -410,6 +459,105 @@ impl ClassCx<'_> {
             }
         }
         None
+    }
+
+    pub fn first_unimplemented_abstract(&self) -> Option<Option<(MethodId, ClassId)>> {
+        let mt = self.types.mt?;
+        let mut seen = FxHashSet::default();
+        Some(self.unimplemented_in(mt, self.class, &mut seen))
+    }
+
+    fn unimplemented_in(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        c: ClassId,
+        seen: &mut FxHashSet<ClassId>,
+    ) -> Option<(MethodId, ClassId)> {
+        if !seen.insert(c) {
+            return None;
+        }
+        let info = self.model.complete(c).ok()?;
+        if c != self.class
+            && !info
+                .flags
+                .intersects(Flags(Flags::ABSTRACT.0 | Flags::INTERFACE.0))
+        {
+            return None;
+        }
+        let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0 | Flags::PRIVATE.0);
+        for (index, m) in info.methods.iter().enumerate() {
+            if m.flags.0 & kinds.0 != Flags::ABSTRACT.0 || m.flags.contains(Flags::STATIC) {
+                continue;
+            }
+            let abs = Meth {
+                owner: c,
+                index,
+                info: m,
+            };
+            let implemented = self
+                .implementation_checked(&abs, self.class, true)
+                .is_some_and(|i| i.id() != abs.id())
+                || self.default_provides(mt, &abs);
+            if !implemented {
+                return Some((abs.id(), c));
+            }
+        }
+        if let Some(sup) = info.superclass_id()
+            && let Some(found) = self.unimplemented_in(mt, sup, seen)
+        {
+            return Some(found);
+        }
+        for iface in info.interfaces.iter().filter_map(Type::class_id) {
+            if let Some(found) = self.unimplemented_in(mt, iface, seen) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn default_provides(&self, mt: &merapi_types::Types<'_>, abs: &Meth<'_>) -> bool {
+        let Ok(closure) = self.model.self_and_supertypes(self.class) else {
+            return false;
+        };
+        let site = mt.declared_type(self.class);
+        let abs_type = mt.method_type(&site, abs.id());
+        let origin_interface = self.is_interface_class(self.class);
+        let mut candidates = Vec::new();
+        for c in closure {
+            let Ok(info) = self.model.complete(c) else {
+                continue;
+            };
+            for (index, m) in info.methods.iter().enumerate() {
+                if m.name != abs.info.name
+                    || m.is_constructor()
+                    || m.flags.intersects(Flags(
+                        Flags::SYNTHETIC.0 | Flags::BRIDGE.0 | Flags::STATIC.0,
+                    ))
+                {
+                    continue;
+                }
+                let cand = Meth {
+                    owner: c,
+                    index,
+                    info: m,
+                };
+                if !mt.override_equivalent(&mt.method_type(&site, cand.id()), &abs_type) {
+                    continue;
+                }
+                if !origin_interface && !self.is_interface_class(c) {
+                    return !m.flags.contains(Flags::ABSTRACT)
+                        && self.overrides_checked(&cand, abs, self.class, true);
+                }
+                candidates.push(cand);
+            }
+        }
+        candidates.iter().any(|cand| {
+            !cand.info.flags.contains(Flags::ABSTRACT)
+                && !candidates
+                    .iter()
+                    .any(|o| o.owner != cand.owner && self.types.is_subclass(o.owner, cand.owner))
+                && self.overrides_checked(cand, abs, self.class, true)
+        })
     }
 
     pub fn check_implementations(&self) -> Vec<Diagnostic> {
@@ -426,12 +574,13 @@ impl ClassCx<'_> {
             if !linfo.flags.contains(Flags::ABSTRACT) {
                 continue;
             }
-            for absm in linfo.methods.iter().rev() {
+            for (index, absm) in linfo.methods.iter().enumerate().rev() {
                 if !absm.flags.contains(Flags::ABSTRACT) || absm.flags.contains(Flags::STATIC) {
                     continue;
                 }
                 let abs = Meth {
                     owner: lc,
+                    index,
                     info: absm,
                 };
                 let Some(imp) = self.implementation(&abs, origin) else {
@@ -489,6 +638,7 @@ impl ClassCx<'_> {
         }
         let m = Meth {
             owner: self.class,
+            index,
             info: minfo,
         };
         let pos = self.method_pos(index).unwrap_or_else(|| self.class_pos());
@@ -503,9 +653,13 @@ impl ClassCx<'_> {
             let Ok(sinfo) = self.model.complete(site) else {
                 continue;
             };
-            for other in sinfo.methods.iter().filter(|o| o.name == minfo.name) {
+            for (oindex, other) in sinfo.methods.iter().enumerate() {
+                if other.name != minfo.name {
+                    continue;
+                }
                 let other = Meth {
                     owner: site,
+                    index: oindex,
                     info: other,
                 };
                 if self.overrides(&m, &other, self.class)
@@ -555,18 +709,21 @@ impl ClassCx<'_> {
             self.header,
             Some(member.syntax().text_range()),
         ));
-        self.body_checks(minfo, member, pos, &mut out);
+        self.body_checks(index, member, pos, &mut out);
         out
     }
 
     fn body_checks(
         &self,
-        minfo: &MethodInfo,
+        index: usize,
         member: &ast::Member,
         pos: TextSize,
         out: &mut Vec<Diagnostic>,
     ) {
         let ast::Member::MethodDecl(decl) = member else {
+            return;
+        };
+        let Some(minfo) = self.info.methods.get(index) else {
             return;
         };
         let at = Span::new(self.file, TextRange::empty(pos));
@@ -578,6 +735,7 @@ impl ClassCx<'_> {
                 {
                     let m = Meth {
                         owner: self.class,
+                        index,
                         info: minfo,
                     };
                     out.push(
@@ -606,6 +764,22 @@ impl ClassCx<'_> {
         }
     }
 
+    fn result_check(&self, m: &Meth<'_>, other: &Meth<'_>) -> (bool, Type, Type) {
+        let Some(mt) = self.types.mt else {
+            return (
+                self.return_substitutable(m, other),
+                self.ret_in(m),
+                self.ret_in(other),
+            );
+        };
+        let site = mt.declared_type(self.class);
+        let mty = mt.method_type(&site, m.id());
+        let oty = mt.method_type(&site, other.id());
+        let otres = mt.subst(&oty.ret, &oty.tvar_types(), &mty.tvar_types());
+        let ok = mt.return_type_substitutable_with(&mty, &oty, &otres, &mut Warner::new());
+        (ok, mty.ret, otres)
+    }
+
     fn return_substitutable(&self, m: &Meth<'_>, other: &Meth<'_>) -> bool {
         let mres = self.ret_in(m);
         let ores = self.ret_in(other);
@@ -628,18 +802,23 @@ impl ClassCx<'_> {
             let Ok(info) = self.model.complete(c) else {
                 continue;
             };
-            for o in info
-                .methods
-                .iter()
-                .filter(|o| o.name == m.info.name && !o.flags.contains(Flags::STATIC))
-            {
-                let other = Meth { owner: c, info: o };
-                if !self.return_substitutable(m, &other) {
+            for (index, o) in info.methods.iter().enumerate() {
+                if o.name != m.info.name || o.flags.contains(Flags::STATIC) {
+                    continue;
+                }
+                let other = Meth {
+                    owner: c,
+                    index,
+                    info: o,
+                };
+                if !self.result_check(m, &other).0 {
                     continue;
                 }
                 let ok = if c == self.syms.object && self.info.is_interface() {
                     o.flags.contains(Flags::PUBLIC)
                         && self.erased(&m.info.params) == self.erased(&o.params)
+                } else if self.types.mt.is_some() {
+                    self.overrides_checked(m, &other, self.class, true)
                 } else {
                     self.overrides(m, &other, self.class)
                 };
