@@ -417,7 +417,10 @@ impl Scan<'_> {
                         (false, true) => POSTINC,
                         (false, false) => POSTDEC,
                     };
-                    if view_of(self.env.model, &e.ty, k.member.descriptor) != View::Same {
+                    if matches!(
+                        view_of(self.env.model, &e.ty, k.member.descriptor),
+                        View::Boxed(_) | View::Erased(Some(_))
+                    ) {
                         if *prefix {
                             self.found
                                 .push((e.pos, k.at(e.pos, 0), ASSIGN, Extra::None));
