@@ -37,10 +37,6 @@ public class E {
         }
     }
 
-    static <T extends I> int viaInterface() {
-        return T.si();
-    }
-
     static <T extends Base> int privates() {
         return T.secret + T.hidden();
     }

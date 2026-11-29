@@ -256,6 +256,7 @@ errors/source-removed
 errors/source-target-conflict
 errors/static-context-ctor
 errors/static-import-ambiguous
+errors/static-intf-via-type-variable
 errors/static-via-type-variable
 errors/switch-expr-attr
 errors/switch-expr-flow
