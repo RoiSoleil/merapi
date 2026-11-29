@@ -117,7 +117,11 @@ fn kept(d: &HostDiagnostic, proc_only: bool, native: bool) -> bool {
     if !d.javac_key || d.code.contains(".proc.") || (d.analysis && !native) {
         return true;
     }
-    !d.analysis && d.kind == DiagnosticKind::Error
+    !d.analysis
+        && matches!(
+            d.kind,
+            DiagnosticKind::Error | DiagnosticKind::Warning | DiagnosticKind::MandatoryWarning
+        )
 }
 
 fn utf16_to_byte(text: &str, position: u64) -> TextSize {
@@ -706,8 +710,13 @@ mod tests {
             false,
             true
         ));
+        assert!(kept(
+            &d(DiagnosticKind::Warning, "compiler.warn.sun.proprietary"),
+            false,
+            true
+        ));
         assert!(!kept(
-            &d(DiagnosticKind::Warning, "compiler.warn.has.been.deprecated"),
+            &d(DiagnosticKind::Note, "compiler.note.deprecated.filename"),
             false,
             true
         ));

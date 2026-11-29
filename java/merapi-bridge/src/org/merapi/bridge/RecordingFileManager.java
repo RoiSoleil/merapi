@@ -1,24 +1,20 @@
 package org.merapi.bridge;
 
-import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import javax.tools.FileObject;
-import javax.tools.ForwardingJavaFileManager;
-import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
-import javax.tools.StandardJavaFileManager;
 
-final class RecordingFileManager extends ForwardingJavaFileManager<StandardJavaFileManager> {
+final class RecordingFileManager {
     final List<String> sources = new ArrayList<>();
     final List<String> classes = new ArrayList<>();
     final List<String> resources = new ArrayList<>();
-
-    RecordingFileManager(StandardJavaFileManager delegate) {
-        super(delegate);
-    }
+    private final Set<String> seen = new LinkedHashSet<>();
 
     private static String path(FileObject file) {
         URI uri = file.toUri();
@@ -28,40 +24,34 @@ final class RecordingFileManager extends ForwardingJavaFileManager<StandardJavaF
         return uri.toString();
     }
 
-    private <F extends FileObject> F record(JavaFileObject.Kind kind, F file) {
-        String path = path(file);
-        switch (kind) {
-            case SOURCE -> sources.add(path);
-            case CLASS -> classes.add(path);
-            default -> resources.add(path);
+    void scan(com.sun.tools.javac.util.Context context) {
+        if (context == null) {
+            return;
         }
-        return file;
-    }
-
-    @Override
-    public JavaFileObject getJavaFileForOutput(JavaFileManager.Location location, String className,
-            JavaFileObject.Kind kind, FileObject sibling) throws IOException {
-        return record(kind, super.getJavaFileForOutput(location, className, kind, sibling));
-    }
-
-    @Override
-    public JavaFileObject getJavaFileForOutputForOriginatingFiles(JavaFileManager.Location location,
-            String className, JavaFileObject.Kind kind, FileObject... originatingFiles) throws IOException {
-        return record(kind, super.getJavaFileForOutputForOriginatingFiles(location, className, kind,
-                originatingFiles));
-    }
-
-    @Override
-    public FileObject getFileForOutput(JavaFileManager.Location location, String packageName,
-            String relativeName, FileObject sibling) throws IOException {
-        return record(JavaFileObject.Kind.OTHER,
-                super.getFileForOutput(location, packageName, relativeName, sibling));
-    }
-
-    @Override
-    public FileObject getFileForOutputForOriginatingFiles(JavaFileManager.Location location,
-            String packageName, String relativeName, FileObject... originatingFiles) throws IOException {
-        return record(JavaFileObject.Kind.OTHER, super.getFileForOutputForOriginatingFiles(location,
-                packageName, relativeName, originatingFiles));
+        try {
+            Object filer = com.sun.tools.javac.processing.JavacProcessingEnvironment.instance(context).getFiler();
+            Field history = filer.getClass().getDeclaredField("fileObjectHistory");
+            history.setAccessible(true);
+            Set<?> files = (Set<?>) history.get(filer);
+            List<Object> copy;
+            synchronized (files) {
+                copy = new ArrayList<>(files);
+            }
+            for (Object o : copy) {
+                FileObject file = (FileObject) o;
+                String path = path(file);
+                if (!seen.add(path)) {
+                    continue;
+                }
+                JavaFileObject.Kind kind = file instanceof JavaFileObject j ? j.getKind() : JavaFileObject.Kind.OTHER;
+                switch (kind) {
+                    case SOURCE -> sources.add(path);
+                    case CLASS -> classes.add(path);
+                    default -> resources.add(path);
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return;
+        }
     }
 }

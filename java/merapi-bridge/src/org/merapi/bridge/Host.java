@@ -31,6 +31,15 @@ public final class Host {
         boolean analysis;
         int frontErrors;
         Runnable onAnalysis;
+        RecordingFileManager outputs;
+
+        @Override
+        public void finished(TaskEvent e) {
+            if (outputs != null && (e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING_ROUND
+                    || e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING)) {
+                outputs.scan(context);
+            }
+        }
         com.sun.tools.javac.util.Context context;
 
         String message(Diagnostic<? extends JavaFileObject> d) {
@@ -155,15 +164,16 @@ public final class Host {
         int[] marks = new int[3];
         List<String> rewritten = new ArrayList<>();
         List<String> failures = new ArrayList<>();
-        RecordingFileManager fileManager = null;
+        RecordingFileManager fileManager = new RecordingFileManager();
+        StandardJavaFileManager standard = null;
         PrintStream savedOut = System.out;
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
         System.setOut(new PrintStream(stdout, true));
         try {
-            StandardJavaFileManager standard = compiler.getStandardFileManager(collector, null, null);
-            fileManager = new RecordingFileManager(standard);
+            standard = compiler.getStandardFileManager(collector, null, null);
+            collector.outputs = fileManager;
             Iterable<? extends JavaFileObject> units = standard.getJavaFileObjects(files);
-            JavaCompiler.CompilationTask task = compiler.getTask(out, fileManager, collector,
+            JavaCompiler.CompilationTask task = compiler.getTask(out, standard, collector,
                     Arrays.asList(options), classNames.length == 0 ? null : Arrays.asList(classNames), units);
             Reemitter reemitter = null;
             if (task instanceof com.sun.tools.javac.api.BasicJavacTask basic) {
@@ -240,9 +250,9 @@ public final class Host {
         } finally {
             System.out.flush();
             System.setOut(savedOut);
-            if (fileManager != null) {
+            if (standard != null) {
                 try {
-                    fileManager.close();
+                    standard.close();
                 } catch (java.io.IOException e) {
                     out.write(e.toString());
                 }
