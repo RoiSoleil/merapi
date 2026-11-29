@@ -344,6 +344,7 @@ fn decode_url(entry: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'%'
             && let Some(hex) = path.get(i + 1..i + 3)
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
             && let Ok(value) = u8::from_str_radix(hex, 16)
         {
             out.push(value);
