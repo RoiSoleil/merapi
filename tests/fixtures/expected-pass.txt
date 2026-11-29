@@ -37,6 +37,7 @@ basic/enum-basic
 basic/enum-features
 basic/enum-switch
 basic/explicit-type-arg-class-bound
+basic/fbounded-uninferred-vars
 basic/fields-compound
 basic/flexible-ctor
 basic/flow-targets
@@ -204,6 +205,7 @@ errors/enum-errors
 errors/exceptions
 errors/exceptions-ctors
 errors/exceptions-init
+errors/fbounded-uninferred-vars
 errors/final-assign
 errors/final-fields-attr
 errors/flexible-ctor-errors

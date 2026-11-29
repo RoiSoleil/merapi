@@ -1041,7 +1041,23 @@ impl InferenceContext {
                 self.set_inst(v, types.object_type());
             }
         }
-        for (v, fresh) in todo {
+        let mut ordered = Vec::with_capacity(todo.len());
+        while !todo.is_empty() {
+            let pending: Vec<Type> = todo.iter().map(|(v, _)| Type::Infer(*v)).collect();
+            let ready = todo.iter().position(|(v, _)| {
+                let others: Vec<Type> = pending
+                    .iter()
+                    .filter(|t| **t != Type::Infer(*v))
+                    .cloned()
+                    .collect();
+                !self
+                    .bounds_of(*v, BoundKind::Upper)
+                    .iter()
+                    .any(|u| crate::types::contains_any(u, &others))
+            });
+            ordered.push(todo.remove(ready.unwrap_or(0)));
+        }
+        for (v, fresh) in ordered {
             let bounds = self.bounds_of(v, BoundKind::Upper);
             let inst_bounds = self.as_inst_types(types, &bounds);
             let upper = types.glb_all(&inst_bounds);
