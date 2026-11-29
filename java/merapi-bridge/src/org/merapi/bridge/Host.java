@@ -185,7 +185,7 @@ public final class Host {
                 List<String> done = new ArrayList<>();
                 List<String> failed = new ArrayList<>();
                 if (edits != null) {
-                    pairs(edits.reemit(), done);
+                    pairs(edits.results(), done);
                     pairs(edits.failures, failed);
                 }
                 System.out.flush();
