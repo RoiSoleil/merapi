@@ -103,15 +103,7 @@ public final class Host {
 
     private static native void early(Object[] partial);
 
-    public static boolean onlyDaemonThreads() {
-        Thread current = Thread.currentThread();
-        for (Thread thread : Thread.getAllStackTraces().keySet()) {
-            if (thread != current && thread.isAlive() && !thread.isDaemon()) {
-                return false;
-            }
-        }
-        return true;
-    }
+
 
     private static boolean fromProcessor(Throwable t) {
         for (StackTraceElement frame : t.getStackTrace()) {

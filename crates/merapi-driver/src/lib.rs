@@ -118,17 +118,29 @@ fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool) -> Fo
     }
 }
 
+fn jdk_release(key: &str) -> Option<String> {
+    pipeline::find_java_home().and_then(|home| pipeline::release_value(&home, key))
+}
+
 fn version_text(mode: Mode) -> String {
     match mode {
         Mode::Merapi => format!("merapi {VERSION}\n"),
-        Mode::Javac => format!("javac {JAVA_FEATURE}\n"),
+        Mode::Javac => format!(
+            "javac {}\n",
+            jdk_release("JAVA_VERSION").unwrap_or_else(|| JAVA_FEATURE.to_string())
+        ),
         Mode::Ecj => format!("Eclipse Compiler for Java(TM) (Merapi {VERSION})\n"),
     }
 }
 
 fn full_version_text(mode: Mode) -> String {
     match mode {
-        Mode::Javac => format!("javac full version \"{JAVA_FEATURE}\"\n"),
+        Mode::Javac => format!(
+            "javac full version \"{}\"\n",
+            jdk_release("JAVA_RUNTIME_VERSION")
+                .or_else(|| jdk_release("JAVA_VERSION"))
+                .unwrap_or_else(|| JAVA_FEATURE.to_string())
+        ),
         _ => version_text(mode),
     }
 }

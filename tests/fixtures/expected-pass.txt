@@ -338,3 +338,5 @@ processing/no-processors-full
 processing/no-processors-only
 processing/implicit-discovery
 processing/implicit-discovery-quiet
+processing/no-processors-only-header
+processing/no-processors-only-syntax

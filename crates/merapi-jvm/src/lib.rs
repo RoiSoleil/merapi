@@ -592,17 +592,6 @@ pub fn archive_draft(archive: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn alone(env: &mut JNIEnv, loader: &GlobalRef) -> bool {
-    let Ok(host) = load_class(env, loader, "org.merapi.bridge.Host") else {
-        return false;
-    };
-    let quiet = env
-        .call_static_method(host, "onlyDaemonThreads", "()Z", &[])
-        .and_then(|v| v.z());
-    let _ = env.exception_clear();
-    quiet.unwrap_or(false)
-}
-
 pub fn exit_process(code: i32) {
     let Some(host) = HOST.get() else {
         return;
@@ -610,9 +599,8 @@ pub fn exit_process(code: i32) {
     let (done, wait) = channel::<()>();
     let archive = host.config.dump_archive.clone();
     let job: Job = Box::new(move |state| {
-        if let Ok((env, loader)) = state {
+        if let Ok((env, _)) = state {
             if let Some(archive) = archive
-                && alone(env, loader)
                 && let Some(vm) = VM.get()
             {
                 let destroyed = unsafe { vm.destroy() };
@@ -631,7 +619,7 @@ pub fn exit_process(code: i32) {
         let _ = done.send(());
     });
     if host.jobs.lock().unwrap().send(job).is_ok() {
-        let _ = wait.recv();
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
     }
 }
 

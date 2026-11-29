@@ -80,7 +80,7 @@ pub(crate) fn javac_compile(
     let config = VmConfig {
         java_home: java_home.to_path_buf(),
         options: vm_options(options, java_home),
-        dump_archive: shared_archive(java_home).filter(|a| !a.is_file()),
+        dump_archive: shared_archive(java_home).and_then(|(a, ready)| (!ready).then_some(a)),
     };
     let request = HostRequest {
         options: options.fallback_options(),
@@ -319,9 +319,41 @@ fn manifest_class_path(manifest: &str) -> Vec<String> {
     }
     joined
         .iter()
-        .find_map(|l| l.strip_prefix("Class-Path:"))
-        .map(|v| v.split_whitespace().map(str::to_string).collect())
+        .find_map(|l| {
+            let (name, value) = l.split_once(':')?;
+            name.eq_ignore_ascii_case("Class-Path").then_some(value)
+        })
+        .map(|v| v.split_whitespace().map(decode_url).collect())
         .unwrap_or_default()
+}
+
+fn decode_url(entry: &str) -> String {
+    let path = match entry.get(..5) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("file:") => {
+            let rest = &entry[5..];
+            match rest.strip_prefix("//") {
+                Some(after) => after.find('/').map_or("", |i| &after[i..]),
+                None => rest,
+            }
+        }
+        _ => entry,
+    };
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some(hex) = path.get(i + 1..i + 3)
+            && let Ok(value) = u8::from_str_radix(hex, 16)
+        {
+            out.push(value);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn entry_lists_processors(path: &Path, seen: &mut std::collections::HashSet<PathBuf>) -> bool {
@@ -358,10 +390,8 @@ fn entry_lists_processors(path: &Path, seen: &mut std::collections::HashSet<Path
         .any(|entry| entry_lists_processors(&base.join(entry), seen))
 }
 
-pub(crate) fn host_needed(options: &Options, class_path: &[PathBuf]) -> bool {
-    !options.plugins.is_empty()
-        || !options.class_names.is_empty()
-        || processors_found(options, class_path)
+pub(crate) fn host_forced(options: &Options) -> bool {
+    !options.plugins.is_empty() || !options.class_names.is_empty()
 }
 
 pub(crate) fn processors_found(options: &Options, class_path: &[PathBuf]) -> bool {
@@ -404,16 +434,51 @@ fn cache_dir() -> Option<PathBuf> {
     base.map(|b| b.join("merapi"))
 }
 
-fn shared_archive(java_home: &Path) -> Option<PathBuf> {
+fn archive_path(java_home: &Path) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
     let release = std::fs::read(java_home.join("release")).ok()?;
+    let modules = std::fs::metadata(java_home.join("lib").join("modules")).ok()?;
     let mut hasher = std::hash::DefaultHasher::new();
     crate::pipeline::canonical(java_home).hash(&mut hasher);
     release.hash(&mut hasher);
+    modules.len().hash(&mut hasher);
+    modules.modified().ok().hash(&mut hasher);
     crate::VERSION.hash(&mut hasher);
     let dir = cache_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
+    remove_stale_drafts(&dir);
     Some(dir.join(format!("host-{:016x}.jsa", hasher.finish())))
+}
+
+fn remove_stale_drafts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let draft = path.extension().is_some_and(|e| e == "tmp")
+            && path
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("host-"));
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if draft && old {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+static ARCHIVE: std::sync::OnceLock<Option<(PathBuf, bool)>> = std::sync::OnceLock::new();
+
+fn shared_archive(java_home: &Path) -> Option<(PathBuf, bool)> {
+    ARCHIVE
+        .get_or_init(|| archive_path(java_home).map(|p| (p.clone(), p.is_file())))
+        .clone()
 }
 
 fn vm_options(options: &Options, java_home: &Path) -> Vec<String> {
@@ -428,11 +493,11 @@ fn vm_options(options: &Options, java_home: &Path) -> Vec<String> {
         out.push("-XX:TieredStopAtLevel=1".to_string());
     }
     match shared_archive(java_home) {
-        Some(archive) if archive.is_file() => {
+        Some((archive, true)) => {
             out.push(format!("-XX:SharedArchiveFile={}", archive.display()));
             out.push("-Xlog:disable".to_string());
         }
-        Some(archive) => {
+        Some((archive, false)) => {
             out.push(format!(
                 "-XX:ArchiveClassesAtExit={}",
                 merapi_jvm::archive_draft(&archive).display()
@@ -476,7 +541,7 @@ pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> m
     let config = VmConfig {
         java_home: java_home.to_path_buf(),
         options: vm_options(options, java_home),
-        dump_archive: shared_archive(java_home).filter(|a| !a.is_file()),
+        dump_archive: shared_archive(java_home).and_then(|(a, ready)| (!ready).then_some(a)),
     };
     let request = HostRequest {
         options: host_options,
@@ -601,6 +666,11 @@ mod tests {
     fn manifest_entries() {
         let text = "Manifest-Version: 1.0\r\nClass-Path: a.jar lib/b\r\n .jar\r\nMain-Class: X\r\n";
         assert_eq!(manifest_class_path(text), vec!["a.jar", "lib/b.jar"]);
+        let text = "class-path: my%20lib.jar file:/opt/x.jar file:///opt/y%2B.jar\n";
+        assert_eq!(
+            manifest_class_path(text),
+            vec!["my lib.jar", "/opt/x.jar", "/opt/y+.jar"]
+        );
         assert!(lists_providers(b"# none\n  p.Q # c\n"));
         assert!(!lists_providers(b"# none\n\n"));
     }

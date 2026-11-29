@@ -58,9 +58,12 @@ The plan's decision row is updated accordingly.
   directory (`MERAPI_CACHE_DIR`, else the platform cache directory) under a name keyed by the
   JDK (path and `release` file) and Merapi's version. The first run records it with
   `-XX:ArchiveClassesAtExit` into a per-process draft that is renamed into place after
-  `DestroyJavaVM`, so concurrent builds never read a partial archive; when a processor left a
-  non-daemon thread running, that run skips the archive rather than wait. Later runs map it
-  with `-XX:SharedArchiveFile`. JVM logging is disabled (`-Xlog:disable`) so CDS messages never
+  `DestroyJavaVM`, so concurrent builds never read a partial archive; if a processor keeps a
+  non-daemon thread running, Merapi stops waiting after 5 s and exits without the archive, and
+  drafts older than an hour are removed. The archive state is decided once per process, and
+  the key includes the size and time of `lib/modules`, so a JDK reinstalled in place gets a new
+  archive. Later runs map it with `-XX:SharedArchiveFile`. `-J` options come after Merapi's, so
+  `-J-XX:TieredStopAtLevel=4` (or any other VM option) wins. JVM logging is disabled (`-Xlog:disable`) so CDS messages never
   reach the compiler's output. On the campaign's Pf4j, VertxAuth and Markitdown builds this
   takes the host invocations from 0.43-1.1 s to 0.25-0.75 s, below javac's own time.
 - Otherwise the VM is not destroyed: the process ends through `System.exit` with Merapi's exit

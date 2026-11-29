@@ -50,6 +50,13 @@ pub fn find_java_home() -> Option<PathBuf> {
     None
 }
 
+pub(crate) fn release_value(home: &Path, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(home.join("release")).ok()?;
+    let prefix = format!("{key}=");
+    let value = text.lines().find_map(|l| l.strip_prefix(prefix.as_str()))?;
+    Some(value.trim().trim_matches('"').to_string())
+}
+
 fn jdk_feature(home: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(home.join("release")).ok()?;
     let version = text
@@ -204,23 +211,20 @@ pub fn compile(
             options.class_path.clone()
         }
     };
-    let host = requested && crate::processing::host_needed(options, &search_path());
-    if host
+    let found = requested && crate::processing::processors_found(options, &search_path());
+    let host = requested && (found || crate::processing::host_forced(options));
+    if found
         && implicit
         && !reporter
             .lint
             .is_disabled(merapi_check::lint::category_bit("options"))
-        && crate::processing::processors_found(options, &search_path())
     {
         reporter.emit(&[Diagnostic::new(
             merapi_diag::Severity::Note,
             messages::IMPLICIT_PROCESSING,
         )]);
     }
-    if requested && !host && options.proc_mode_is("only") {
-        reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
-        return reporter.finish();
-    }
+    let enter_only = requested && !host && options.proc_mode_is("only");
     if host {
         if merapi_jvm::is_embedded() {
             return ExitCode::Delegate;
@@ -350,6 +354,9 @@ pub fn compile(
             });
         }
         if syntax_errors && options.should_stop.should_stop(CompileState::Enter, true) {
+            if enter_only {
+                reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
+            }
             return reporter.finish();
         }
         let Some(java_home) = java_home.clone() else {
@@ -483,6 +490,10 @@ pub fn compile(
         reporter.emit(&entered.diagnostics);
         let header_diags = sources_db.complete_all(&model);
         reporter.emit(&header_diags);
+        if enter_only {
+            reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
+            return reporter.finish();
+        }
         let header_requests: std::collections::HashSet<PathBuf> = model
             .requested_sources()
             .into_iter()
