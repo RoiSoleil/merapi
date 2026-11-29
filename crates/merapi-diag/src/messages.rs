@@ -364,6 +364,13 @@ pub const JVM_UNAVAILABLE: MessageKey = MessageKey {
     ecj: "cannot run annotation processors or plug-ins: {0}",
 };
 
+pub const JAVAC_FALLBACK: MessageKey = MessageKey {
+    code: "M0135",
+    merapi: "the changes annotation processors made to `{0}` cannot be compiled by Merapi ({1}); javac compiles the sources instead",
+    javac: "the changes annotation processors made to {0} cannot be compiled by Merapi ({1}); javac compiles the sources instead",
+    ecj: "the changes annotation processors made to {0} cannot be compiled by Merapi ({1}); javac compiles the sources instead",
+};
+
 pub const ERROR_WRITING_FILE: MessageKey = MessageKey {
     code: "M0404",
     merapi: "cannot write `{0}`: {1}",

@@ -112,16 +112,19 @@ place of the original file (a delombok inside the host, `org.merapi.bridge.Reemi
 - A `TaskListener` records each unit at `ENTER` finished (after `TypeEnter`, so the flags that
   `Enter.visitClassDef` writes back and the default constructors javac adds are part of the
   baseline): per class its modifiers, members and their source ranges, and a fingerprint of each
-  member. Units that import or use `lombok` get a fingerprint of the whole member tree (node
-  identities, flags, names, literals); the others a shallow one (the member, its modifier flags
-  and annotation list, its body statement list, parameter, type and initializer nodes), which is
-  what non-Lombok tree editors change and keeps the cost near zero.
+  member. Units that import `lombok` or use a `lombok.` annotation on a type, member or parameter
+  get a fingerprint of the whole member tree (node identities, flags, names, literals); the others
+  a shallow one (the member, its modifier flags and annotation list, its body statement list,
+  parameter, type and initializer nodes), which keeps the cost near zero. A processor other than
+  Lombok that replaces a node deeper inside a method body, without touching its statement list,
+  is not detected in such units: the edit is then missing from Merapi's compilation.
 - After the rounds, members whose fingerprint changed are printed with javac's `Pretty`
   (`sourceOutput`) through a subclass that starts every statement, expression, `.` selector,
   binary operator and closing brace of a block on the line of the original node, and pads to the
   original last line. Line numbers inside the rewritten members, and so the `LineNumberTable` and
   stack traces, are the original ones.
-- New members are printed on one line just before the next original member (javac's member order,
+- New members are printed on one line just before the next original member and its doc
+  comment (javac's member order,
   so the class file's field and method order is javac's), or before the closing brace. They have
   the line of that insertion point, while javac gives Lombok's members the line of their
   annotation or field: the only line-number divergence, unavoidable without reordering members.
@@ -131,6 +134,11 @@ place of the original file (a delombok inside the host, `org.merapi.bridge.Reemi
 - Diagnostics in a rewritten unit are mapped back to the original file: same line, and the column
   of the same token on the original line, so javac-format output (source line and caret) is the
   one javac prints.
+- Line ends are `\r\n`, `\r` or `\n`, as for javac's `Log` line map.
+- Fallback: if a unit cannot be re-emitted (an exception while printing) or Merapi cannot parse
+  the re-emitted text, javac compiles the whole program in the host with the user's command line
+  (processors and plug-ins run again there), so the result is javac's; in `merapi` mode a note
+  says which unit caused it.
 
 `lombok.config` is honoured by Lombok itself. Lombok releases that do not support the running
 JDK fail exactly as with javac (Lombok 1.18.46 on JDK 27).

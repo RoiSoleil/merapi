@@ -56,10 +56,11 @@ public final class Host {
         StringWriter out = new StringWriter();
         if (compiler == null) {
             return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", "",
-                new String[0]};
+                new String[0], new String[0]};
         }
         String status;
         List<String> rewritten = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
         RecordingFileManager fileManager = null;
         PrintStream savedOut = System.out;
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
@@ -84,6 +85,10 @@ public final class Host {
                 for (Map.Entry<String, String> unit : reemitter.reemit().entrySet()) {
                     rewritten.add(unit.getKey());
                     rewritten.add(unit.getValue());
+                }
+                for (Map.Entry<String, String> failure : reemitter.failures.entrySet()) {
+                    failures.add(failure.getKey());
+                    failures.add(failure.getValue());
                 }
             }
         } catch (IllegalArgumentException e) {
@@ -136,7 +141,8 @@ public final class Host {
             resources.toArray(new String[0]),
             out.toString(),
             stdout.toString(),
-            rewritten.toArray(new String[0])
+            rewritten.toArray(new String[0]),
+            failures.toArray(new String[0])
         };
     }
 }

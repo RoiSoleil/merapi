@@ -8,13 +8,103 @@ use crate::ExitCode;
 use crate::options::Options;
 use crate::report::Reporter;
 
+pub(crate) struct Report {
+    stdout: String,
+    output: String,
+    diagnostics: Vec<Diagnostic>,
+}
+
 pub(crate) enum Outcome {
     Continue {
         sources: Vec<PathBuf>,
         classes: bool,
         rewritten: Vec<(PathBuf, String)>,
+        report: Report,
     },
+    Fallback(PathBuf, String),
     Stop(ExitCode),
+}
+
+pub(crate) fn emit_report(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
+    if !report.stdout.is_empty() {
+        let stdout =
+            merapi_diag::without_line_separator(&report.stdout, merapi_diag::LINE_SEPARATOR);
+        let _ = write!(reporter.out.stdout, "{stdout}");
+    }
+    if !report.output.is_empty() {
+        let output =
+            merapi_diag::without_line_separator(&report.output, merapi_diag::LINE_SEPARATOR);
+        let _ = write!(reporter.out.stderr, "{output}");
+    }
+    reporter.emit(&report.diagnostics);
+}
+
+fn status_exit(
+    status: HostStatus,
+    options: &Options,
+    java_home: &Path,
+    reporter: &mut Reporter<'_, '_, '_>,
+) -> Option<ExitCode> {
+    match status {
+        HostStatus::Ok => None,
+        HostStatus::Error => Some(reporter.finish()),
+        HostStatus::Usage => {
+            let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
+            Some(ExitCode::CommandLine)
+        }
+        HostStatus::SysErr => Some(ExitCode::System),
+        HostStatus::Abnormal => Some(ExitCode::Abnormal),
+        HostStatus::Unavailable => {
+            reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE)
+                .arg(format!("{} has no Java compiler", java_home.display()))]);
+            Some(reporter.finish())
+        }
+    }
+}
+
+pub(crate) fn javac_compile(
+    options: &Options,
+    java_home: &Path,
+    paths: &[PathBuf],
+    reason: (PathBuf, String),
+    files: &mut Files<'_>,
+    reporter: &mut Reporter<'_, '_, '_>,
+) -> ExitCode {
+    if options.mode == merapi_diag::Mode::Merapi {
+        reporter.emit(&[Diagnostic::new(Severity::Note, messages::JAVAC_FALLBACK)
+            .arg(merapi_diag::display_path(&reason.0))
+            .arg(reason.1)]);
+    }
+    let config = VmConfig {
+        java_home: java_home.to_path_buf(),
+        options: vm_options(options, java_home),
+    };
+    let request = HostRequest {
+        options: options.fallback_options(),
+        files: paths.iter().map(|p| p.display().to_string()).collect(),
+        class_names: options.class_names.clone(),
+    };
+    let result = match merapi_jvm::process(&config, request) {
+        Ok(result) => result,
+        Err(error) => {
+            reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE).arg(error.to_string())]);
+            return reporter.finish();
+        }
+    };
+    let diagnostics = result
+        .diagnostics
+        .iter()
+        .map(|d| convert(d, files))
+        .collect();
+    emit_report(
+        Report {
+            stdout: result.stdout,
+            output: result.output,
+            diagnostics,
+        },
+        reporter,
+    );
+    status_exit(result.status, options, java_home, reporter).unwrap_or_else(|| reporter.finish())
 }
 
 fn kept(d: &HostDiagnostic, proc_only: bool) -> bool {
@@ -96,30 +186,74 @@ fn token_at(text: &str, offset: usize) -> &str {
     &rest[..end]
 }
 
-fn line_start(text: &str, line: usize) -> Option<usize> {
-    if line == 0 {
-        return Some(0);
+fn lines(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
+                out.push((start, i));
+                i += 2;
+                start = i;
+            }
+            b'\r' | b'\n' => {
+                out.push((start, i));
+                i += 1;
+                start = i;
+            }
+            _ => i += 1,
+        }
     }
-    text.match_indices('\n').nth(line - 1).map(|(i, _)| i + 1)
+    out.push((start, bytes.len()));
+    out
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+fn occurrences(line: &str, token: &str) -> Vec<usize> {
+    let word = token.chars().next().is_some_and(is_word);
+    line.match_indices(token)
+        .map(|(i, _)| i)
+        .filter(|&i| {
+            !word
+                || (!line[..i].chars().next_back().is_some_and(is_word)
+                    && !line[i + token.len()..].chars().next().is_some_and(is_word))
+        })
+        .collect()
+}
+
+fn context_score(a: &str, b: &str) -> usize {
+    let a = a.chars().filter(|c| !c.is_whitespace());
+    let b = b.chars().filter(|c| !c.is_whitespace());
+    a.zip(b).take(80).take_while(|(x, y)| x == y).count()
 }
 
 fn map_offset(rewritten: &str, original: &str, offset: usize) -> Option<usize> {
-    let line = rewritten[..offset].matches('\n').count();
-    let from = line_start(rewritten, line)?;
-    let to = line_start(original, line)?;
-    let original_line = original[to..].split('\n').next().unwrap_or_default();
-    let rewritten_line = rewritten[from..].split('\n').next().unwrap_or_default();
-    let token = token_at(rewritten, offset);
+    let new_lines = lines(rewritten);
+    let line = new_lines.partition_point(|&(start, _)| start <= offset) - 1;
+    let (from, from_end) = new_lines[line];
+    let (to, to_end) = *lines(original).get(line)?;
+    let original_line = &original[to..to_end];
+    let token = token_at(&rewritten[..from_end.max(offset)], offset);
     let indent = original_line.len() - original_line.trim_start().len();
     if token.trim().is_empty() {
         return Some(to + indent);
     }
-    let ordinal = rewritten_line[..offset - from].matches(token).count();
-    let found: Vec<usize> = original_line.match_indices(token).map(|(i, _)| i).collect();
-    let at = found
-        .get(ordinal)
-        .or(found.last())
+    let candidates = occurrences(original_line, token);
+    let after = &rewritten[offset..from_end.max(offset)];
+    let before: String = rewritten[from..offset].chars().rev().collect();
+    let at = candidates
+        .iter()
         .copied()
+        .max_by_key(|&c| {
+            let ahead = context_score(after, &original_line[c..]);
+            let behind: String = original_line[..c].chars().rev().collect();
+            (ahead, context_score(&before, &behind))
+        })
         .unwrap_or(indent);
     Some(to + at)
 }
@@ -211,15 +345,11 @@ pub(crate) fn finish(
             return Outcome::Stop(reporter.finish());
         }
     };
-    if !result.stdout.is_empty() {
-        let stdout =
-            merapi_diag::without_line_separator(&result.stdout, merapi_diag::LINE_SEPARATOR);
-        let _ = write!(reporter.out.stdout, "{stdout}");
-    }
-    if !result.output.is_empty() {
-        let output =
-            merapi_diag::without_line_separator(&result.output, merapi_diag::LINE_SEPARATOR);
-        let _ = write!(reporter.out.stderr, "{output}");
+    if result.status == HostStatus::Ok
+        && !proc_only
+        && let Some((path, reason)) = result.failures.into_iter().next()
+    {
+        return Outcome::Fallback(path, reason);
     }
     let diagnostics: Vec<Diagnostic> = result
         .diagnostics
@@ -227,29 +357,23 @@ pub(crate) fn finish(
         .filter(|d| kept(d, proc_only))
         .map(|d| convert(d, files))
         .collect();
-    reporter.emit(&diagnostics);
-    match result.status {
-        HostStatus::Ok => {}
-        HostStatus::Error => return Outcome::Stop(reporter.finish()),
-        HostStatus::Usage => {
-            let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
-            return Outcome::Stop(ExitCode::CommandLine);
-        }
-        HostStatus::SysErr => return Outcome::Stop(ExitCode::System),
-        HostStatus::Abnormal => return Outcome::Stop(ExitCode::Abnormal),
-        HostStatus::Unavailable => {
-            reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE)
-                .arg(format!("{} has no Java compiler", java_home.display()))]);
-            return Outcome::Stop(reporter.finish());
-        }
-    }
-    if proc_only {
-        return Outcome::Stop(reporter.finish());
+    let report = Report {
+        stdout: result.stdout,
+        output: result.output,
+        diagnostics,
+    };
+    if result.status != HostStatus::Ok || proc_only {
+        emit_report(report, reporter);
+        return Outcome::Stop(
+            status_exit(result.status, options, java_home, reporter)
+                .unwrap_or_else(|| reporter.finish()),
+        );
     }
     Outcome::Continue {
         sources: result.sources,
         classes: !result.classes.is_empty(),
         rewritten: result.rewritten,
+        report,
     }
 }
 
@@ -270,6 +394,11 @@ mod tests {
             "g("
         );
         assert_eq!(token_at("foo.bar", 0), "foo");
+        let original = "class A {\r    int n;\r    int f(int n) { return in + n; }\r}\r";
+        let rewritten = "class A {\r    int n;\r    int f(int n) { if (n == 0) throw null; return in + n; }\r}\r";
+        let at = rewritten.rfind("n;").unwrap();
+        let mapped = map_offset(rewritten, original, at).unwrap();
+        assert_eq!(mapped, original.rfind("n;").unwrap());
         assert_eq!(token_at("\"a\\\"b\" +", 0), "\"a\\\"b\"");
     }
 

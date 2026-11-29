@@ -131,12 +131,42 @@ final class Reemitter implements TaskListener {
             }
         }
         for (Tree type : cu.getTypeDecls()) {
-            if (type instanceof ClassTree c) {
-                for (Tree annotation : c.getModifiers().getAnnotations()) {
-                    if (annotation.toString().startsWith("@lombok.")) {
+            if (type instanceof ClassTree c && usesLombok(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean lombokAnnotation(ModifiersTree mods) {
+        for (Tree annotation : mods.getAnnotations()) {
+            if (((JCTree.JCAnnotation) annotation).annotationType.toString().startsWith("lombok.")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean usesLombok(ClassTree c) {
+        if (lombokAnnotation(c.getModifiers())) {
+            return true;
+        }
+        for (Tree member : c.getMembers()) {
+            if (member instanceof ClassTree nested) {
+                if (usesLombok(nested)) {
+                    return true;
+                }
+            } else if (member instanceof MethodTree m) {
+                if (lombokAnnotation(m.getModifiers())) {
+                    return true;
+                }
+                for (VariableTree p : m.getParameters()) {
+                    if (lombokAnnotation(p.getModifiers())) {
                         return true;
                     }
                 }
+            } else if (member instanceof VariableTree v && lombokAnnotation(v.getModifiers())) {
+                return true;
             }
         }
         return false;
@@ -208,9 +238,9 @@ final class Reemitter implements TaskListener {
         }
     }
 
-    private static final long[] KEYWORD_FLAGS = {1, 4, 2, 0x400, 8, 0x10, 0x800};
-    private static final String[] KEYWORDS = {"public", "protected", "private", "abstract", "static", "final",
-        "strictfp"};
+    private static final long[] KEYWORD_FLAGS = {1, 4, 2, 0x400, 8, 1L << 48, 1L << 63, 0x10, 0x800};
+    private static final String[] KEYWORDS = {"public", "protected", "private", "abstract", "static", "sealed",
+        "non-sealed", "final", "strictfp"};
 
     private String header(CompilationUnitTree cu, Unit unit, ClassTree c) throws IOException {
         JCTree.JCModifiers mods = (JCTree.JCModifiers) c.getModifiers();
@@ -231,7 +261,14 @@ final class Reemitter implements TaskListener {
                     keywords.replace(from, to, " ");
                 }
             }
-            out.append(flat(keywords.toString())).append(' ');
+            String kept = flat(keywords.toString());
+            long cleared = unit.flags.getOrDefault(c, 0L) & ~mods.flags;
+            for (int i = 0; i < KEYWORD_FLAGS.length; i++) {
+                if ((cleared & KEYWORD_FLAGS[i]) != 0) {
+                    kept = kept.replaceAll("(?<![\\w-])" + java.util.regex.Pattern.quote(KEYWORDS[i]) + "(?![\\w-])", " ");
+                }
+            }
+            out.append(kept).append(' ');
         }
         long added = mods.flags & ~unit.flags.getOrDefault(c, 0L);
         for (int i = 0; i < KEYWORD_FLAGS.length; i++) {
@@ -263,12 +300,34 @@ final class Reemitter implements TaskListener {
     private static String newlines(String text, long start, long end) {
         StringBuilder out = new StringBuilder();
         for (int i = (int) start; i < end && i < text.length(); i++) {
-            if (text.charAt(i) == '\n') {
+            char ch = text.charAt(i);
+            if (ch == '\n' || (ch == '\r' && (i + 1 >= text.length() || text.charAt(i + 1) != '\n'))) {
                 out.append('\n');
             }
         }
         return out.toString();
     }
+
+    private static int leadingStart(String text, int start) {
+        int at = start;
+        while (true) {
+            int i = at;
+            while (i > 0 && Character.isWhitespace(text.charAt(i - 1))) {
+                i--;
+            }
+            if (i >= 2 && text.charAt(i - 1) == '/' && text.charAt(i - 2) == '*') {
+                int open = text.lastIndexOf("/*", i - 3);
+                if (open < 0) {
+                    return at;
+                }
+                at = open;
+                continue;
+            }
+            return at;
+        }
+    }
+
+    final Map<String, String> failures = new LinkedHashMap<>();
 
     Map<String, String> reemit() {
         Map<String, String> out = new LinkedHashMap<>();
@@ -283,8 +342,8 @@ final class Reemitter implements TaskListener {
                 if (!edits.isEmpty()) {
                     out.put(e.getValue().path, apply(e.getValue().text, edits));
                 }
-            } catch (IOException ex) {
-                continue;
+            } catch (IOException | RuntimeException ex) {
+                failures.put(e.getValue().path, ex.toString());
             }
         }
         return out;
@@ -322,7 +381,9 @@ final class Reemitter implements TaskListener {
             }
             long at = member instanceof ClassTree ? unit.classStarts.get(member) : before.start();
             if (added.length() > 0 && at >= 0 && (flags(member) & ENUM) == 0) {
-                edits.add(new Edit((int) at, (int) at, added.toString().strip() + " "));
+                unit.load();
+                int before0 = leadingStart(unit.text, (int) at);
+                edits.add(new Edit(before0, before0, added.toString().strip() + " "));
                 added.setLength(0);
             }
             if (member instanceof ClassTree nested) {
@@ -359,6 +420,10 @@ final class Reemitter implements TaskListener {
                     byStart.get(before.start()).add(other);
                 }
             }
+        }
+        List<Tree> order = unit.members.get(c);
+        for (List<Tree> group : byStart.values()) {
+            group.sort((a, b) -> Integer.compare(order.indexOf(a), order.indexOf(b)));
         }
         List<Long> starts = new ArrayList<>(byStart.keySet());
         Collections.sort(starts);

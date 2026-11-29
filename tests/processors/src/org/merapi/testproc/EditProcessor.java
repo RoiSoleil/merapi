@@ -53,6 +53,11 @@ public final class EditProcessor extends AbstractProcessor {
                 JCTree.JCStatement trace = make.Exec(make.Apply(List.nil(), println,
                         List.of(make.Literal("enter " + method.name))));
                 method.body.stats = method.body.stats.prepend(trace);
+                if (method.name.toString().equals("unprintable")) {
+                    JCTree.JCStatement odd = make.VarDef(make.Modifiers(0), names.fromString("not valid"),
+                            make.TypeIdent(com.sun.tools.javac.code.TypeTag.INT), make.Literal(0));
+                    method.body.stats = method.body.stats.prepend(odd);
+                }
                 continue;
             }
             JCTree.JCClassDecl type = (JCTree.JCClassDecl) trees.getTree(element);
@@ -71,6 +76,12 @@ public final class EditProcessor extends AbstractProcessor {
             JCTree.JCVariableDecl marker = make.VarDef(make.Modifiers(Flags.PUBLIC | Flags.STATIC | Flags.FINAL),
                     names.fromString("EDITED"), make.Ident(names.fromString("String")),
                     make.Literal(type.name.toString()));
+            for (JCTree def : type.defs) {
+                if (def instanceof JCTree.JCVariableDecl field && field.init != null
+                        && field.name.toString().startsWith("twice")) {
+                    field.init = make.Binary(JCTree.Tag.MUL, field.init, make.Literal(2));
+                }
+            }
             type.defs = type.defs.prepend(marker).appendList(getters);
             type.mods.flags |= Flags.FINAL;
             String name = ((TypeElement) element).getQualifiedName() + "Edited";

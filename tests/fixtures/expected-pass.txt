@@ -287,3 +287,6 @@ processing/rounds
 processing/werror
 processing/edit-trees
 processing/edit-trees-errors
+processing/edit-trees-cr
+processing/edit-trees-fallback
+processing/edit-trees-groups

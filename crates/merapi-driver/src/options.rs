@@ -582,6 +582,35 @@ impl Options {
         out
     }
 
+    pub fn fallback_options(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut args = self.args.iter();
+        while let Some(arg) = args.next() {
+            if arg == "-Xstdout" {
+                args.next();
+                continue;
+            }
+            if JAVAC_VALUE_OPTIONS.contains(&arg.as_str()) {
+                if let Some(value) = args.next() {
+                    out.push(arg.clone());
+                    out.push(value.clone());
+                }
+                continue;
+            }
+            let merapi_only = ["--mode=", "--diagnostics=", "--jobs=", "-J"]
+                .iter()
+                .any(|p| arg.starts_with(p));
+            if merapi_only
+                || self.sources.iter().any(|s| s.as_os_str() == arg.as_str())
+                || self.class_names.contains(arg)
+            {
+                continue;
+            }
+            out.push(arg.clone());
+        }
+        out
+    }
+
     pub fn vm_options(&self) -> Vec<String> {
         self.flags
             .iter()

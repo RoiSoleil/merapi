@@ -93,6 +93,7 @@ pub struct HostResult {
     pub output: String,
     pub stdout: String,
     pub rewritten: Vec<(PathBuf, String)>,
+    pub failures: Vec<(PathBuf, String)>,
 }
 
 pub fn bridge_available() -> bool {
@@ -337,7 +338,7 @@ fn run_process(
         .l()?;
     let result = JObjectArray::from(result);
     let mut parts = Vec::new();
-    for i in 0..8 {
+    for i in 0..9 {
         parts.push(env.get_object_array_element(&result, i)?);
     }
     let mut parts = parts.into_iter();
@@ -361,6 +362,10 @@ fn run_process(
         .chunks_exact(2)
         .map(|pair| (PathBuf::from(&pair[0]), pair[1].clone()))
         .collect();
+    let failures = read_strings(env, next())?
+        .chunks_exact(2)
+        .map(|pair| (PathBuf::from(&pair[0]), pair[1].clone()))
+        .collect();
     Ok(HostResult {
         status,
         diagnostics: diagnostics(fields),
@@ -370,6 +375,7 @@ fn run_process(
         output,
         stdout,
         rewritten,
+        failures,
     })
 }
 

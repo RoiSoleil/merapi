@@ -1,0 +1,1 @@
+package p;import org.merapi.testproc.Edit;@Editpublic class Cr {    private final int v = 3;    @Edit    int twice() {        int w = v            * 2;        return w + missing;    }}

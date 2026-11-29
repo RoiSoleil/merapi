@@ -185,6 +185,8 @@ pub fn compile(
     let _ = pool.build_global();
     let mut files: Vec<FileId> = files.to_vec();
     let mut generated_classes = false;
+    let mut implicit_rewritten: std::collections::HashMap<PathBuf, FileId> =
+        std::collections::HashMap::new();
     let source_level = levels.source;
     let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
         std::collections::HashMap::new();
@@ -208,10 +210,21 @@ pub fn compile(
         let mut known = crate::processing::Files::new(sources, &files, charset);
         match crate::processing::finish(options, home, pending, &mut known, &mut reporter) {
             crate::processing::Outcome::Stop(code) => return code,
+            crate::processing::Outcome::Fallback(path, reason) => {
+                return crate::processing::javac_compile(
+                    options,
+                    home,
+                    &paths,
+                    (path, reason),
+                    &mut known,
+                    &mut reporter,
+                );
+            }
             crate::processing::Outcome::Continue {
                 sources: generated,
                 classes,
                 rewritten,
+                report,
             } => {
                 generated_classes = classes;
                 for path in generated {
@@ -225,11 +238,30 @@ pub fn compile(
                     let Some(original) = known.load(&path) else {
                         continue;
                     };
-                    if let Some(slot) = files.iter_mut().find(|f| **f == original) {
-                        *slot = sources.add(sources.get(original).path().to_path_buf(), text);
-                        reporter.rewritten.insert(*slot, original);
+                    let path = sources.get(original).path().to_path_buf();
+                    let id = sources.add(path.clone(), text);
+                    reporter.rewritten.insert(id, original);
+                    let (_, unit, diagnostics) = parse_file(sources, id, source_level);
+                    if !diagnostics.is_empty() {
+                        let reason = "the re-emitted text does not parse".to_string();
+                        return crate::processing::javac_compile(
+                            options,
+                            home,
+                            &paths,
+                            (path, reason),
+                            &mut known,
+                            &mut reporter,
+                        );
+                    }
+                    parsed_cache.insert(id, (unit, diagnostics));
+                    match files.iter_mut().find(|f| **f == original) {
+                        Some(slot) => *slot = id,
+                        None => {
+                            implicit_rewritten.insert(canonical(&path), id);
+                        }
                     }
                 }
+                crate::processing::emit_report(report, &mut reporter);
             }
         }
     }
@@ -474,34 +506,39 @@ pub fn compile(
             }
             known.insert(key.clone(), None);
             let shown = merapi_diag::display_path(&path);
-            let bytes = match std::fs::read(&path) {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    implicit_diagnostics.push(
-                        Diagnostic::error(messages::ERROR_READING_FILE)
-                            .arg(shown)
-                            .arg(e.to_string()),
-                    );
-                    continue;
-                }
-            };
-            let file = match charset.decode(&bytes) {
-                Ok(text) => sources.add(path.clone(), text),
-                Err(unmappable) => {
-                    let valid = charset
-                        .decode(&bytes[..unmappable.offset])
-                        .unwrap_or_default();
-                    let offset = merapi_span::TextSize::of(valid.as_str());
-                    let file = sources.add(path.clone(), charset.decode_lossy(&bytes));
-                    let span = merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
-                    implicit_diagnostics.push(
-                        Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
-                            .arg(format!("{:X}", unmappable.byte))
-                            .arg(charset.name())
-                            .arg(shown)
-                            .at(span),
-                    );
-                    file
+            let file = if let Some(&file) = implicit_rewritten.get(&key) {
+                file
+            } else {
+                let bytes = match std::fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        implicit_diagnostics.push(
+                            Diagnostic::error(messages::ERROR_READING_FILE)
+                                .arg(shown)
+                                .arg(e.to_string()),
+                        );
+                        continue;
+                    }
+                };
+                match charset.decode(&bytes) {
+                    Ok(text) => sources.add(path.clone(), text),
+                    Err(unmappable) => {
+                        let valid = charset
+                            .decode(&bytes[..unmappable.offset])
+                            .unwrap_or_default();
+                        let offset = merapi_span::TextSize::of(valid.as_str());
+                        let file = sources.add(path.clone(), charset.decode_lossy(&bytes));
+                        let span =
+                            merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
+                        implicit_diagnostics.push(
+                            Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
+                                .arg(format!("{:X}", unmappable.byte))
+                                .arg(charset.name())
+                                .arg(shown)
+                                .at(span),
+                        );
+                        file
+                    }
                 }
             };
             files.push(file);
