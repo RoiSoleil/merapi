@@ -350,6 +350,13 @@ pub const HOST_MESSAGE: MessageKey = MessageKey {
     ecj: "{0}",
 };
 
+pub const IMPLICIT_PROCESSING: MessageKey = MessageKey {
+    code: "M0137",
+    merapi: "annotation processing is enabled because one or more processors were found on the class path\n  (JDK 21 and 22 default; use -proc:full to keep it, -proc:none to disable it,\n  -Xlint:-options to silence this note)",
+    javac: "Annotation processing is enabled because one or more processors were found\n  on the class path. A future release of javac may disable annotation processing\n  unless at least one processor is specified by name (-processor), or a search\n  path is specified (--processor-path, --processor-module-path), or annotation\n  processing is enabled explicitly (-proc:only, -proc:full).\n  Use -Xlint:-options to suppress this message.\n  Use -proc:none to disable annotation processing.",
+    ecj: "Annotation processing is enabled because one or more processors were found\n  on the class path. A future release of javac may disable annotation processing\n  unless at least one processor is specified by name (-processor), or a search\n  path is specified (--processor-path, --processor-module-path), or annotation\n  processing is enabled explicitly (-proc:only, -proc:full).\n  Use -Xlint:-options to suppress this message.\n  Use -proc:none to disable annotation processing.",
+};
+
 pub const PROC_ONLY_NO_PROCESSORS: MessageKey = MessageKey {
     code: "M0136",
     merapi: "annotation processing without compilation requested (`-proc:only`) but no processors were found",

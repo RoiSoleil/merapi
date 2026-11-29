@@ -94,10 +94,15 @@ every compilation, which is why this matters. Attribution does not start before 
 processors can generate types the sources use and edit trees, so only parsing overlaps with the
 host.
 
-Processing is enabled exactly when javac 23+ enables it (`JavaCompiler.explicitAnnotationProcessingRequested`):
-`-processor`, `-processorpath`/`--processor-path`, `--processor-module-path`, `-proc:only`,
-`-proc:full`, `-A...` or `-Xprint`; never with `-proc:none`. Implicit discovery on the class path
-(the default up to JDK 22) is not done: this is the javac 23+ default that Merapi follows.
+Processing follows the default of the JDK Merapi runs on, as a drop-in `javac` must. With JDK 23
+and later it is enabled exactly when javac enables it
+(`JavaCompiler.explicitAnnotationProcessingRequested`): `-processor`,
+`-processorpath`/`--processor-path`, `--processor-module-path`, `-proc:only`, `-proc:full`,
+`-A...` or `-Xprint`; never with `-proc:none`. With JDK 21 and 22 processors found on the class
+path also run without any option, and javac then prints its `implicit.annotation.processing`
+note (an `options` lint note, silenced by `-Xlint:-options` or `-nowarn`), which Merapi prints
+too before the host's diagnostics. Lombok projects built on JDK 21 with Lombok only on the class
+path rely on this.
 
 The host runs `javac` with the user's command line, with `-proc:only` and `-implicit:none` added
 and the Merapi-only options removed, so the rest is javac's own logic:

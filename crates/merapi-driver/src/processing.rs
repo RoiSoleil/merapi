@@ -359,9 +359,12 @@ fn entry_lists_processors(path: &Path, seen: &mut std::collections::HashSet<Path
 }
 
 pub(crate) fn host_needed(options: &Options, class_path: &[PathBuf]) -> bool {
-    if !options.plugins.is_empty() || !options.class_names.is_empty() {
-        return true;
-    }
+    !options.plugins.is_empty()
+        || !options.class_names.is_empty()
+        || processors_found(options, class_path)
+}
+
+pub(crate) fn processors_found(options: &Options, class_path: &[PathBuf]) -> bool {
     let mut processor_path = None;
     let mut flags = options.flags.iter();
     while let Some(flag) = flags.next() {
