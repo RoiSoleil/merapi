@@ -359,17 +359,19 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 ..
             } => {
                 let t = boxed_take(target);
+                let view = self.erase(&t.ty);
                 **target = self.lvalue(t);
                 let string = types.syms.string_type();
                 let pt = (*operand == Operand::String && types.syms.is_string(&value.ty))
                     .then_some(&string);
                 self.sub(value, pt);
-                e.ty = target.ty.clone();
+                e.ty = view;
             }
             ExprKind::IncDec { target, .. } => {
                 let t = boxed_take(target);
+                let view = self.erase(&t.ty);
                 **target = self.lvalue(t);
-                e.ty = target.ty.clone();
+                e.ty = view;
             }
             ExprKind::Lambda(l) => {
                 let ret = self.erase(&l.func.desc_ret);

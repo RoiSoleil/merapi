@@ -1789,9 +1789,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(target) = self.lvalue(target, operand.syntax()) else {
             return Expr::error(pos);
         };
-        if self.reject_generic_lvalue(&target, node) {
-            return Expr::error(pos);
-        }
         let ty = target.ty.clone();
         Expr::new(
             ExprKind::IncDec {
@@ -2413,12 +2410,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 },
             }
         };
+        if let Operand::Prim(p) = operand
+            && ty.is_reference()
+        {
+            let result = Type::Primitive(p);
+            if !self.types().is_castable(&result, &ty) {
+                let args = [self.display(&result), self.display(&ty)];
+                self.error(messages::INCOMPATIBLE_TYPES, value_at, &args);
+                return Expr::error(pos);
+            }
+        }
         let Some(target) = self.lvalue(target, l.syntax()) else {
             return Expr::error(pos);
         };
-        if self.reject_generic_lvalue(&target, node) {
-            return Expr::error(pos);
-        }
         if let Operand::Prim(p) = operand {
             self.lint_compound(bop, p, &value_ty, value_constant.as_ref(), &ty, value_at);
         }

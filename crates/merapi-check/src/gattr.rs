@@ -216,35 +216,6 @@ impl Attr<'_, '_> {
         );
     }
 
-    pub fn erased_differs(&self, e: &crate::ir::Expr) -> bool {
-        use crate::ir::ExprKind;
-        let model = self.model();
-        let own = || self.types().erasure(&e.ty).descriptor(model);
-        match &e.kind {
-            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
-                field.descriptor.as_str() != own()
-            }
-            ExprKind::Invoke { method, .. } => {
-                let d = method.descriptor.as_str();
-                d.rsplit(')').next().unwrap_or(d) != own()
-            }
-            ExprKind::ArrayElement { array, .. } => self.erased_differs(array),
-            ExprKind::Seq { then, .. } => self.erased_differs(then),
-            _ => false,
-        }
-    }
-
-    pub fn reject_generic_lvalue(&mut self, target: &crate::ir::Expr, node: &SyntaxNode) -> bool {
-        if !self.erased_differs(target) {
-            return false;
-        }
-        self.unsupported(
-            node,
-            "compound assignment and increment of a variable whose type is a type variable",
-        );
-        true
-    }
-
     pub fn receiver_components(&self, ty: &Type) -> Vec<Type> {
         let mut out = Vec::new();
         let mut work = vec![ty.clone()];

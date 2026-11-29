@@ -2344,6 +2344,27 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    fn view_type(&self, e: &Expr, lv: &Lv) -> Type {
+        let stored = lv.ty();
+        if e.ty.is_primitive()
+            || stored.is_primitive()
+            || matches!(e.ty, Type::Error | Type::Null | Type::Void)
+            || e.ty == *stored
+        {
+            return stored.clone();
+        }
+        e.ty.clone()
+    }
+
+    fn lv_load_as(&mut self, lv: &Lv, view: &Type) {
+        self.lv_load(lv);
+        if view != lv.ty() {
+            let c = self.class_ref(view);
+            let vt = self.vt(view);
+            self.op_const(Opcode::Checkcast, c, 1, Some(vt));
+        }
+    }
+
     fn gen_assign(&mut self, e: &'u Expr, need: bool) {
         match &e.kind {
             ExprKind::Assign { target, value } => {
@@ -2363,7 +2384,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 if *operand == Operand::String && self.opts.major_version < 53 {
                     self.string_builder_start();
                     let lv = self.lv_prepare(target);
-                    let ty = lv.ty().clone();
+                    let ty = self.view_type(e, &lv);
                     match lv.receiver_entries() {
                         1 => self.dup_under(1),
                         2 => {
@@ -2378,7 +2399,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         }
                         _ => {}
                     }
-                    self.lv_load(&lv);
+                    self.lv_load_as(&lv, &ty);
                     self.append(&ty);
                     self.gen_expr(value);
                     self.append(&value.ty);
@@ -2390,7 +2411,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     return;
                 }
                 let lv = self.lv_prepare(target);
-                let ty = lv.ty().clone();
+                let ty = self.view_type(e, &lv);
                 if let (
                     Lv::Local(slot, Type::Primitive(PrimitiveType::Int)),
                     Some(Const::Int(v)),
@@ -2425,11 +2446,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.lv_dup_receiver(&lv);
                 match operand {
                     Operand::String => {
-                        self.lv_load(&lv);
+                        self.lv_load_as(&lv, &ty);
                         self.concat(std::slice::from_ref(value), Some(ty.clone()));
                     }
                     Operand::Prim(p) => {
-                        self.lv_load(&lv);
+                        self.lv_load_as(&lv, &ty);
                         let pt = Type::Primitive(*p);
                         self.coerce_value(&ty, &pt);
                         self.gen_expr(value);
@@ -2450,7 +2471,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 operand,
             } => {
                 let lv = self.lv_prepare(target);
-                let ty = lv.ty().clone();
+                let ty = self.view_type(e, &lv);
                 if let Lv::Local(slot, Type::Primitive(PrimitiveType::Int)) = &lv {
                     let slot = *slot;
                     let delta = if *increment { 1 } else { -1 };
@@ -2472,7 +2493,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     return;
                 }
                 self.lv_dup_receiver(&lv);
-                self.lv_load(&lv);
+                self.lv_load_as(&lv, &ty);
                 let depth = lv.receiver_entries();
                 if need && !*prefix {
                     self.dup_under(depth);
