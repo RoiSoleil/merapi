@@ -320,7 +320,8 @@ impl Attr<'_, '_> {
             poly: false,
             forced: None,
         };
-        let (call, _) = self.resolve_ctor_call_typed(class, &this_ty, cargs, ctx, false, pos, at);
+        let (call, _) =
+            self.resolve_ctor_call_typed(class, &this_ty, cargs, ctx, false, None, pos, at);
         let ExprKind::Invoke {
             method,
             args,

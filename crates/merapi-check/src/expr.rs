@@ -847,8 +847,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::CALL_TO_SUPER_NOT_ALLOWED_IN_ENUM_CTOR, at, &[]);
             return (Expr::error(pos), is_this);
         }
+        let Ok(targs) = self.ctor_type_args(node) else {
+            self.select_super = prev;
+            self.in_prologue = prologue;
+            return (Expr::error(pos), is_this);
+        };
         let mut call = self
-            .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, pos, at)
+            .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, targs.as_deref(), pos, at)
             .0;
         if is_this && !call.is_error() {
             self.prepend_enum_args(&mut call, pos);
@@ -867,6 +872,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         self.in_prologue = prologue;
         (call, is_this)
+    }
+
+    fn ctor_type_args(&mut self, node: &SyntaxNode) -> Result<Option<Vec<Type>>, ()> {
+        let Some(ta) = node.children().find_map(ast::TypeArguments::cast) else {
+            return Ok(None);
+        };
+        let mut diags = Vec::new();
+        let resolved = self.scope.type_args(&ta, &mut diags);
+        self.diags.extend(diags);
+        resolved.map(Some).ok_or(())
     }
 
     pub fn add_ctor_outer(
@@ -926,7 +941,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             forced: None,
         };
         let mut call = self
-            .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, pos, at)
+            .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, None, pos, at)
             .0;
         if !call.is_error() {
             self.add_ctor_outer(&mut call, site, None, at, pos);
@@ -942,14 +957,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         mut cargs: crate::infer::CallArgs<'c>,
         ctx: crate::infer::CallContext,
         diamond: bool,
+        targs: Option<&[Type]>,
         pos: TextSize,
         at: Span,
     ) -> (Expr, Type) {
         let (cands, hidden) = if diamond && self.types().is_interface(site) {
             let object = self.syms().object;
-            self.ctor_candidates(&self.syms().object_type(), object)
+            self.ctor_candidates(&self.syms().object_type(), object, targs)
         } else {
-            self.ctor_candidates(site_ty, site)
+            self.ctor_candidates(site_ty, site, targs)
         };
         let name = self.types().simple_name(site);
         if cands.is_empty() {
@@ -967,7 +983,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 site_ty,
                 &cands,
                 &mut cargs,
-                None,
+                targs,
                 ctx,
                 diamond.then_some(site),
                 "<init>",
@@ -1084,6 +1100,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         self.diags.extend(diags);
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
+        if diamond
+            && node
+                .children()
+                .any(|c| ast::TypeArguments::can_cast(c.kind()))
+        {
+            self.diamond_explicit_params_error(&ct, &created);
+            let _ = self.call_args(n.args());
+            return Expr::error(pos);
+        }
         let cargs = self.call_args(n.args());
         let at = self.span_at(pos, node);
         if let Type::TypeVar(_) = created {
@@ -1094,13 +1119,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(class) = created.class_id() else {
             return Expr::error(pos);
         };
-        if node
-            .children()
-            .any(|c| ast::TypeArguments::can_cast(c.kind()))
-        {
-            self.unsupported(node, "explicit constructor type arguments");
+        let Ok(targs) = self.ctor_type_args(node) else {
             return Expr::error(pos);
-        }
+        };
         if !diamond {
             self.validate_type(&ast::Type::ClassType(ct.clone()), &created, true);
         }
@@ -1122,8 +1143,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             created
         };
-        let (call, created) =
-            self.resolve_ctor_call_typed(class, &site_ty, cargs, ctx, diamond, pos, at);
+        let (call, created) = self.resolve_ctor_call_typed(
+            class,
+            &site_ty,
+            cargs,
+            ctx,
+            diamond,
+            targs.as_deref(),
+            pos,
+            at,
+        );
         if matches!(call.kind, ExprKind::Error) && !call.is_error() {
             return call;
         }

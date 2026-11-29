@@ -828,7 +828,12 @@ impl Attr<'_, '_> {
         out
     }
 
-    pub fn ctor_candidates(&self, site_ty: &Type, class: ClassId) -> (Vec<Cand>, Option<Flags>) {
+    pub fn ctor_candidates(
+        &self,
+        site_ty: &Type,
+        class: ClassId,
+        targs: Option<&[Type]>,
+    ) -> (Vec<Cand>, Option<Flags>) {
         let model = self.model();
         let mut out = Vec::new();
         let mut hidden = None;
@@ -843,7 +848,7 @@ impl Attr<'_, '_> {
                 hidden = hidden.or(Some(info.flags));
                 continue;
             }
-            let mut cand = self.member_cand(site_ty, class, info, None);
+            let mut cand = self.member_cand(site_ty, class, info, targs);
             cand.method = Some(id);
             out.push(cand);
         }

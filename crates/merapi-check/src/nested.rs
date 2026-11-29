@@ -806,7 +806,7 @@ impl<'a> Attr<'a, '_> {
             let site_ty = crate::generics::TypeOps::this_type(self.types(), sup);
             let prev = std::mem::replace(&mut self.select_super, true);
             let (call, inferred) =
-                self.resolve_ctor_call_typed(sup, &site_ty, cargs, ctx, true, pos, at);
+                self.resolve_ctor_call_typed(sup, &site_ty, cargs, ctx, true, None, pos, at);
             self.select_super = prev;
             if matches!(call.kind, ExprKind::Error) && !call.is_error() {
                 return call;
@@ -908,7 +908,8 @@ impl<'a> Attr<'a, '_> {
                 forced: None,
             };
             let prev = std::mem::replace(&mut self.select_super, true);
-            let (call, _) = self.resolve_ctor_call_typed(sup, &created, cargs, ctx, false, pos, at);
+            let (call, _) =
+                self.resolve_ctor_call_typed(sup, &created, cargs, ctx, false, None, pos, at);
             self.select_super = prev;
             let ExprKind::Invoke {
                 method,
@@ -1020,6 +1021,24 @@ impl<'a> Attr<'a, '_> {
         let reason = format!("{fragment}{}", self.where_clause(&vars));
         let at = self.diamond_span(ct);
         self.error(messages::CANT_APPLY_DIAMOND_SOURCE, at, &[shown, reason]);
+    }
+
+    pub fn diamond_explicit_params_error(&mut self, ct: &ast::ClassType, created: &Type) {
+        let Some(class) = created.class_id() else {
+            return;
+        };
+        let generic = crate::generics::TypeOps::this_type(self.types(), class);
+        let shown = self.display(&generic);
+        let vars: Vec<Type> = match &generic {
+            Type::Class(c) => c.args.to_vec(),
+            _ => Vec::new(),
+        };
+        let reason = format!(
+            "cannot use '<>' with explicit type parameters for constructor{}",
+            self.where_clause(&vars)
+        );
+        let at = self.diamond_span(ct);
+        self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
     }
 
     pub fn check_diamond_generic(&mut self, ct: &ast::ClassType, created: &Type) -> bool {

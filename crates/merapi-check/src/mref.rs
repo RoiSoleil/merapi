@@ -437,7 +437,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             });
         };
         let raw = mt.is_raw(site) && !mt.own_type_params(class).is_empty();
-        let (cands, _) = self.ctor_candidates(site, class);
+        let (cands, _) = self.ctor_candidates(site, class, None);
         let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
         let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
         let res = if raw {
@@ -1296,7 +1296,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             if mt.is_raw(&site) && !mt.own_type_params(class).is_empty() {
                 return None;
             }
-            let (cands, _) = self.ctor_candidates(&site, class);
+            let (cands, _) = self.ctor_candidates(&site, class, None);
             return single_exact(&cands, mt);
         }
         let name = Self::mref_name(m)?;
