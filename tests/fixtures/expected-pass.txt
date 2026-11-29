@@ -271,6 +271,7 @@ errors/xplugin-not-found
 errors/xdiags-compact
 errors/xdiags-verbose
 errors/yield-call
+lints/cast-polymorphic
 lints/deprecated-types
 lints/maxwarns
 lints/notes-plural

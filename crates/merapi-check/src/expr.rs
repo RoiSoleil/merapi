@@ -1418,7 +1418,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let args = [self.display(&v.ty), self.display(&target)];
             self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
         }
-        self.lint_redundant_cast(&v.ty, &target, &ty, node);
+        self.lint_redundant_cast(&v, &target, &ty, node);
         match (&v.ty, &target) {
             (s, t) if s.is_reference() && t.is_reference() && components.len() > 1 => {
                 let source = s.clone();

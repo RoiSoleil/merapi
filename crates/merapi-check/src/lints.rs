@@ -689,11 +689,24 @@ impl Attr<'_, '_> {
 
     pub(crate) fn lint_redundant_cast(
         &mut self,
-        found: &Type,
+        value: &crate::ir::Expr,
         target: &Type,
         clazz: &ast::Type,
         node: &SyntaxNode,
     ) {
+        let found = &value.ty;
+        if let crate::ir::ExprKind::Invoke { method, .. } = &value.kind {
+            let model = self.model();
+            let polymorphic = model
+                .methods_named(method.owner, method.name.as_str())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|id| model.method(id))
+                .any(|m| m.flags.contains(merapi_model::Flags::SIGNATURE_POLYMORPHIC));
+            if polymorphic {
+                return;
+            }
+        }
         let captured = match found {
             Type::Class(c) => c.args.iter().any(|a| matches!(a, Type::Wildcard(_))),
             _ => false,
@@ -709,7 +722,11 @@ impl Attr<'_, '_> {
             return;
         }
         let at = self.span_at(start(node), node);
-        let args = [self.display(target)];
+        let args = [format!(
+            "{}{}",
+            self.display(target),
+            self.where_clause(std::slice::from_ref(target))
+        )];
         self.warn("cast", lm::REDUNDANT_CAST, at, &args);
     }
 
