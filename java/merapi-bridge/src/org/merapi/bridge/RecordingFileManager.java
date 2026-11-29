@@ -15,6 +15,7 @@ final class RecordingFileManager {
     final List<String> classes = new ArrayList<>();
     final List<String> resources = new ArrayList<>();
     private final Set<String> seen = new LinkedHashSet<>();
+    String error;
 
     private static String path(FileObject file) {
         URI uri = file.toUri();
@@ -51,7 +52,7 @@ final class RecordingFileManager {
                 }
             }
         } catch (ReflectiveOperationException | RuntimeException e) {
-            return;
+            error = e.toString();
         }
     }
 }

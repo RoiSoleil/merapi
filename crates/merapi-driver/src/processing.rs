@@ -117,6 +117,9 @@ fn kept(d: &HostDiagnostic, proc_only: bool, native: bool) -> bool {
     if !d.javac_key || d.code.contains(".proc.") || (d.analysis && !native) {
         return true;
     }
+    if d.options_phase && d.kind != DiagnosticKind::Error {
+        return false;
+    }
     !d.analysis
         && matches!(
             d.kind,
@@ -698,6 +701,7 @@ mod tests {
             column: None,
             message: String::new(),
             analysis: false,
+            options_phase: false,
             javac_key: true,
         };
         assert!(kept(

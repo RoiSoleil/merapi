@@ -98,6 +98,7 @@ pub struct HostDiagnostic {
     pub column: Option<u64>,
     pub message: String,
     pub analysis: bool,
+    pub options_phase: bool,
     pub javac_key: bool,
 }
 
@@ -330,6 +331,7 @@ fn diagnostics(fields: Vec<String>) -> Vec<HostDiagnostic> {
             column: number(&c[5]).filter(|&n| n > 0),
             message: c[6].clone(),
             analysis: c[7] == "analysis",
+            options_phase: c[7] == "options",
             javac_key: c[8] == "javac",
         })
         .collect()

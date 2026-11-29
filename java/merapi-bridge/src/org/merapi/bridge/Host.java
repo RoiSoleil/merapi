@@ -31,6 +31,8 @@ public final class Host {
         boolean analysis;
         int frontErrors;
         Runnable onAnalysis;
+        boolean begun;
+        String scanError;
         RecordingFileManager outputs;
 
         @Override
@@ -69,6 +71,7 @@ public final class Host {
 
         @Override
         public void started(TaskEvent e) {
+            begun = true;
             if (e.getKind() == TaskEvent.Kind.ANALYZE && !analysis) {
                 analysis = true;
                 if (onAnalysis != null) {
@@ -92,7 +95,7 @@ public final class Host {
             fields.add(Long.toString(d.getLineNumber()));
             fields.add(Long.toString(d.getColumnNumber()));
             fields.add(message(d));
-            fields.add(analysis ? "analysis" : "front");
+            fields.add(analysis ? "analysis" : begun ? "front" : "options");
             String code = d.getCode();
             fields.add(code != null && javacKeys.contains(code) ? "javac" : "other");
             if (!analysis && d.getKind() == Diagnostic.Kind.ERROR) {
@@ -209,6 +212,10 @@ public final class Host {
                 marks[2] = stdout.size();
             };
             boolean success = task.call();
+            if (fileManager.error != null) {
+                throw new IllegalStateException("Merapi cannot read the files written by the Filer: "
+                        + fileManager.error);
+            }
             boolean parallel = Arrays.asList(options).contains("-XDshould-stop.ifNoError=FLOW");
             status = success || (parallel && collector.analysis && collector.frontErrors == 0) ? "ok" : "error";
             if (keysError != null) {
@@ -230,6 +237,7 @@ public final class Host {
             status = resource || fatal ? "syserr" : "abnormal";
             if (cause == null) {
                 trace(out, "", e);
+                status = "abnormal";
             }
         } catch (RuntimeException e) {
             if (e.getClass() == RuntimeException.class && e.getCause() != null && fromProcessor(e.getCause())) {

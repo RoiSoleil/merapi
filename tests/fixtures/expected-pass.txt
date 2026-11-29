@@ -367,7 +367,8 @@ processing/no-processors-only-syntax
 processing/proc-none
 processing/proc-only
 processing/processor-error
-processing/rounds
-processing/werror
 processing/round-warnings
 processing/round-warnings-only
+processing/round-warnings-source8
+processing/rounds
+processing/werror
