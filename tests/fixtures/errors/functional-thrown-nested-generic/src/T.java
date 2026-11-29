@@ -46,6 +46,20 @@ class T {
     String s = run(() -> wrap(readG()));
   }
 
+  static <X extends Exception> String th2(Class<X> c) throws X {
+    return "";
+  }
+
+  interface Act<E extends Exception> {
+    void run() throws E;
+  }
+
+  static <E extends Exception> void go(Act<E> a) throws E {}
+
+  void viaVoidNestedPoly() {
+    go(() -> wrap(th2(IOException.class)));
+  }
+
   void viaVoidBody() {
     Runnable r = () -> wrap(readG());
   }

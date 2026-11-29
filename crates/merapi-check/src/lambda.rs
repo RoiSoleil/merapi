@@ -564,7 +564,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn lambda_return_value(&mut self, e: &ast::Expr, ret: &Type) -> Expr {
-        let mut v = self.expr_targeted(e, ret);
+        let v = self.expr_targeted(e, ret);
         if matches!(v.ty, Type::Error) || matches!(ret, Type::Error) {
             return v;
         }
@@ -577,12 +577,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if captured == v.ty {
                         Some(key)
                     } else {
-                        let uncaptured = std::mem::replace(&mut v.ty, captured);
-                        let still = self.conversion_error(&v, ret);
-                        if still.is_some() {
-                            v.ty = uncaptured;
-                        }
-                        still.map(|_| key)
+                        let mut probe = Expr::new(ExprKind::Error, captured, v.pos);
+                        probe.constant = v.constant.clone();
+                        self.conversion_error(&probe, ret).map(|_| key)
                     }
                 }
                 None => None,

@@ -165,7 +165,8 @@ impl ArgCheck<'_, '_> {
         nested
             .solve(self.types, &mut w)
             .map_err(MethodCheckDetail::Inference)?;
-        Ok(nested.as_inst_types(self.types, &partial.mt.throws))
+        let thrown = partial.thrown_types(self.types);
+        Ok(nested.as_inst_types(self.types, &thrown))
     }
 
     pub fn origin(&self, t: &Type) -> Type {
@@ -1441,10 +1442,7 @@ impl Types<'_> {
         let ics = [ic];
         if mode == DeferredMode::Speculative {
             for node in &nodes {
-                let stuck = node
-                    .stuck
-                    .iter()
-                    .any(|v| ic.owns(*v) && ic.instantiation(*v).is_none());
+                let stuck = node.stuck.iter().any(|v| ic.instantiation(*v).is_none());
                 let mut cx = ArgCheck {
                     types: self,
                     ics: &ics,
@@ -1453,10 +1451,14 @@ impl Types<'_> {
                     warn,
                     mode,
                 };
-                let checked = if stuck || node.arg.stuck(&cx, &node.formal).overload {
+                let formal = ic.as_inst_type(self, &node.formal);
+                let foreign = crate::types::mentions(
+                    &formal,
+                    &mut |x| matches!(x, Type::Infer(v) if !ic.owns(*v)),
+                );
+                let checked = if stuck || foreign || node.arg.stuck(&cx, &node.formal).overload {
                     node.arg.check_structural(&mut cx, &node.formal)
                 } else {
-                    let formal = ic.as_inst_type(self, &node.formal);
                     node.arg.check(&mut cx, &formal)
                 };
                 checked.map_err(|d| fail(node, d))?;
@@ -1587,7 +1589,7 @@ impl Types<'_> {
                 });
             }
         }
-        self.complete_deferred(&nested, partial.nodes.clone(), mode, warn)
+        self.complete_deferred(&nested, partial.nodes.clone(), DeferredMode::Check, warn)
             .map_err(|e| e.into_detail(self))?;
         let mut nw = Warner::new();
         nested

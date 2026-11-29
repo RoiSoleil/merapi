@@ -162,6 +162,7 @@ basic/type-annotations
 basic/unnamed-vars
 basic/var-locals
 basic/var-projection
+basic/void-lambda-nested-call-thrown
 basic/wildcard-formal-bound
 basic/wildcard-implicit-bound
 errors/abstract
