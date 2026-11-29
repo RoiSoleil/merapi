@@ -86,6 +86,16 @@ impl Lv {
 struct JumpEnv {
     breaks: Vec<Label>,
     conts: Vec<Label>,
+    limit: usize,
+}
+
+impl JumpEnv {
+    fn at(limit: u16) -> JumpEnv {
+        JumpEnv {
+            limit: limit as usize,
+            ..JumpEnv::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -841,6 +851,22 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    fn add_exit(&mut self, target: TargetId, label: Label, cont: bool) {
+        let Some(env) = self.targets.get_mut(&target) else {
+            return;
+        };
+        if let Some((st, _)) = self.pending.get_mut(&label) {
+            for slot in env.limit..st.defined.len() {
+                st.defined[slot] = false;
+            }
+        }
+        if cont {
+            env.conts.push(label);
+        } else {
+            env.breaks.push(label);
+        }
+    }
+
     fn entry_point(&mut self) -> Label {
         let label = self.here();
         self.entry_labels.insert(label);
@@ -968,7 +994,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 body,
             } => self.gen_foreach(*target, *var, array, temps, body),
             StmtKind::Labeled { target, body } => {
-                self.targets.insert(*target, JumpEnv::default());
+                self.targets.insert(*target, JumpEnv::at(self.next_reg));
                 self.envs.push(Env::Target(*target));
                 self.gen_scoped(body);
                 self.envs.pop();
@@ -979,10 +1005,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let saved = self.pending_line;
                 self.unwind(Some(*t));
                 self.pending_line = saved;
-                if let Some(l) = self.branch(Opcode::Goto)
-                    && let Some(env) = self.targets.get_mut(t)
-                {
-                    env.breaks.push(l);
+                if let Some(l) = self.branch(Opcode::Goto) {
+                    self.add_exit(*t, l, false);
                 }
                 self.end_gaps(Some(*t));
             }
@@ -995,10 +1019,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         self.restart_used.insert(*t);
                     }
                     self.branch_to(Opcode::Goto, start);
-                } else if let Some(l) = self.branch(Opcode::Goto)
-                    && let Some(env) = self.targets.get_mut(t)
-                {
-                    env.conts.push(l);
+                } else if let Some(l) = self.branch(Opcode::Goto) {
+                    self.add_exit(*t, l, true);
                 }
                 self.end_gaps(Some(*t));
             }
@@ -1073,7 +1095,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         step: &'u [Stmt],
         test_first: bool,
     ) {
-        self.targets.insert(target, JumpEnv::default());
+        self.targets.insert(target, JumpEnv::at(self.next_reg));
         self.envs.push(Env::Target(target));
         let start = self.entry_point();
         if test_first {
@@ -1145,7 +1167,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let idx = self.declare(temps[2], false);
         self.op(Opcode::Iconst0, 0, Some(VT::Int));
         self.store_local(idx, &int);
-        self.targets.insert(target, JumpEnv::default());
+        self.targets.insert(target, JumpEnv::at(self.next_reg));
         self.envs.push(Env::Target(target));
         let start = self.entry_point();
         self.load_local(idx, &int);

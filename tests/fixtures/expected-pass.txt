@@ -9,6 +9,7 @@ basic/arrays
 basic/assert-classlit
 basic/assert-interface
 basic/boxing
+basic/break-out-of-scope-frame
 basic/bridge-inherited-annotations
 basic/bridges
 basic/cast-array-creation

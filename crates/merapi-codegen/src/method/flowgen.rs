@@ -601,7 +601,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn gen_cases(&mut self, target: TargetId, cases: &'u [Case], keys: &[(i32, usize)]) {
         let (labels, default, state_switch) = self.emit_switch(keys, cases.len());
-        self.targets.insert(target, JumpEnv::default());
+        self.targets.insert(target, JumpEnv::at(self.next_reg));
         self.envs.push(Env::Target(target));
         let mut default_bound = false;
         for (i, c) in cases.iter().enumerate() {
@@ -632,9 +632,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             if c.rule
                 && self.alive
                 && let Some(l) = self.branch(Opcode::Goto)
-                && let Some(env) = self.targets.get_mut(&target)
             {
-                env.breaks.push(l);
+                self.add_exit(target, l, false);
             }
         }
         self.envs.pop();
@@ -830,10 +829,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             if let Some((slot, t)) = &result {
                 self.load_local(*slot, t);
             }
-            if let Some(l) = self.branch(Opcode::Goto)
-                && let Some(env) = self.targets.get_mut(&target)
-            {
-                env.breaks.push(l);
+            if let Some(l) = self.branch(Opcode::Goto) {
+                self.add_exit(target, l, false);
             }
         }
         self.end_gaps(Some(target));
