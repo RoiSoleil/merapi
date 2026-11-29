@@ -3598,7 +3598,7 @@ impl TypeScope<'_> {
                         continue;
                     };
                     let class = &sources.classes()[idx];
-                    let in_base = !matches!(prev.kind(), CLASS_BODY | ENUM_BODY)
+                    let in_base = !matches!(prev.kind(), CLASS_BODY | ENUM_BODY | RECORD_HEADER)
                         && !matches!(anc.kind(), CLASS_BODY | COMPILATION_UNIT);
                     let tyvar = sources
                         .class_vars(idx)
