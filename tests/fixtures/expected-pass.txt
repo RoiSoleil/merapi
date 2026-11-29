@@ -32,6 +32,7 @@ basic/deprecation-note
 basic/diamond-anonymous
 basic/early-construction-classes
 basic/early-construction-nested
+basic/early-construction-type-vars
 basic/enum-basic
 basic/enum-features
 basic/enum-switch
@@ -189,6 +190,7 @@ errors/diamond-anonymous
 errors/duplicate-class
 errors/early-construction-method
 errors/early-construction-refs
+errors/early-construction-this
 errors/enum-errors
 errors/exceptions
 errors/exceptions-ctors

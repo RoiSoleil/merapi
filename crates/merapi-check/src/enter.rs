@@ -566,6 +566,11 @@ impl Discover<'_> {
             NestKind::Local => !static_ctx && !implicitly_static(node.kind()) && early_outer,
             NestKind::Anonymous => !static_ctx && early_outer,
         };
+        let in_static_ctx = match kind {
+            NestKind::Local => static_ctx || implicitly_static(node.kind()),
+            NestKind::Anonymous => static_ctx,
+            NestKind::Top | NestKind::Member => !has_outer_this,
+        };
         let local_annotation = node.kind() == ANNOTATION_TYPE_DECL
             && (kind == NestKind::Local || self.inside_local(outer));
         if local_annotation && kind != NestKind::Local {
@@ -599,7 +604,7 @@ impl Discover<'_> {
             outer,
             members: Vec::new(),
             enclosing_member,
-            static_ctx: !has_outer_this,
+            static_ctx: in_static_ctx,
             has_outer_this,
             early,
             anon: parking_lot::RwLock::new(None),
@@ -3725,7 +3730,7 @@ impl TypeScope<'_> {
                         return Lookup::Found(c);
                     }
                     crossed = true;
-                    if !class.has_outer_this {
+                    if class.static_ctx {
                         static_only = true;
                     }
                 }

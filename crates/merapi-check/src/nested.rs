@@ -628,6 +628,28 @@ impl<'a> Attr<'a, '_> {
         StmtKind::LocalClass { refs }
     }
 
+    pub fn this_unavailable(&mut self, early: bool, at: Span) {
+        if early {
+            self.error(
+                messages::CANT_REF_BEFORE_CTOR_CALLED,
+                at,
+                &["this".to_string()],
+            );
+        } else {
+            self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+        }
+    }
+
+    pub fn outer_level_early(&self, class: ClassId) -> bool {
+        !self.is_static
+            && self
+                .cx
+                .outers
+                .iter()
+                .find(|l| l.class == class)
+                .is_some_and(|l| l.early)
+    }
+
     pub fn outer_level_this(&self, class: ClassId) -> Option<(Type, bool)> {
         self.cx
             .outers
@@ -674,9 +696,10 @@ impl<'a> Attr<'a, '_> {
                     l.this_type.clone(),
                     pos,
                 )),
-                Some(_) => {
+                Some(l) => {
+                    let early = l.early && !self.is_static;
                     if let Some(at) = at {
-                        self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+                        self.this_unavailable(early, at);
                     }
                     None
                 }
@@ -708,7 +731,7 @@ impl<'a> Attr<'a, '_> {
             }
             return Some(Expr::new(ExprKind::This, self.cx.this_type.clone(), pos));
         }
-        let mut blocked = false;
+        let mut blocked = None;
         for level in &self.cx.outers {
             if types.is_subclass(level.class, target) {
                 if level.instance && !self.is_static {
@@ -718,13 +741,13 @@ impl<'a> Attr<'a, '_> {
                         pos,
                     ));
                 }
-                blocked = true;
+                blocked = Some(level.early && !self.is_static);
                 break;
             }
         }
         if let Some(at) = at {
-            if blocked {
-                self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+            if let Some(early) = blocked {
+                self.this_unavailable(early, at);
             } else {
                 let shown = self.types().class_display(target);
                 self.error(messages::ENCL_CLASS_REQUIRED, at, &[shown]);

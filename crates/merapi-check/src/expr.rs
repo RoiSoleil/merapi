@@ -97,7 +97,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 self.outer_level_this(c).unwrap_or((Type::Error, false));
                             if !available {
                                 let at = self.this_at(node);
-                                self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+                                let early = self.outer_level_early(c);
+                                self.this_unavailable(early, at);
                                 return Expr::error(pos);
                             }
                             return Expr::new(ExprKind::OuterThis { class: c }, ty, pos);
