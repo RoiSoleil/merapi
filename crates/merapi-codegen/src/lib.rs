@@ -679,6 +679,7 @@ fn inner_classes(
     }
     names.extend(bootstrap);
     let mut entered: Vec<merapi_model::ClassId> = Vec::new();
+    let module = model.class_module(unit.class);
     for n in names {
         if !n.contains(&b'$') {
             continue;
@@ -686,7 +687,7 @@ fn inner_classes(
         let Ok(name) = std::str::from_utf8(&n) else {
             continue;
         };
-        if let Some(c) = model.find(name) {
+        if let Some(c) = model.find_class(module, name) {
             enter_inner(model, c, &mut entered);
         }
     }

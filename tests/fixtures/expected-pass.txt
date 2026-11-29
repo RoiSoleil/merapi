@@ -305,6 +305,7 @@ modules/msp-illegal
 modules/multi
 modules/multi-braces
 modules/multi-errors
+modules/named-inner-classes
 modules/patch-module
 modules/patch-sources-uses
 modules/single
