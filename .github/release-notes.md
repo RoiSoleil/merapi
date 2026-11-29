@@ -1,0 +1,10 @@
+**Preview release, not a final release.** Merapi is a Java compiler written in Rust that aims to be a drop-in `javac` replacement.
+
+See the [README](https://github.com/RoiSoleil/merapi#readme) for installation, Maven and Gradle setup, and the known limitations. Keep a `javac` build to compare with, and report what fails.
+
+Archives:
+
+- `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64` (`.tar.gz`) and `windows-x86_64` (`.zip`);
+- each contains `merapi`, the `javac` alias, the README and the license; Linux and macOS archives also contain `merapi-jdk.sh` for Gradle.
+
+A JDK (21 or later for annotation processing) must be installed: Merapi uses `JAVA_HOME` or the JDK on `PATH`.
