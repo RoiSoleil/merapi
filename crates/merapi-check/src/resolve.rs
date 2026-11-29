@@ -811,8 +811,11 @@ impl Attr<'_, '_> {
                     if types.is_subclass(id.class, out[i].owner)
                         && self.accessible(id.class, info.flags, site)
                     {
+                        let merged =
+                            self.intersect_thrown(&out[i].thrown, &thrown_types(info, model));
                         let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                         candidate.method = Some(id);
+                        candidate.thrown = merged.into_boxed_slice();
                         out[i] = candidate;
                         continue;
                     }

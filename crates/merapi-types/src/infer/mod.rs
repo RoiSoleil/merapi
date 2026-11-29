@@ -1057,17 +1057,32 @@ impl InferenceContext {
             });
             ordered.push(todo.remove(ready.unwrap_or(0)));
         }
-        for (v, fresh) in ordered {
-            let bounds = self.bounds_of(v, BoundKind::Upper);
-            let inst_bounds = self.as_inst_types(types, &bounds);
+        for (i, (v, fresh)) in ordered.iter().enumerate() {
+            let bounds = self.bounds_of(*v, BoundKind::Upper);
+            let inst_bounds: Vec<Type> = self
+                .as_inst_types(types, &bounds)
+                .into_iter()
+                .filter(|b| {
+                    !ordered[i + 1..]
+                        .iter()
+                        .any(|(w, f)| w != v && mentions_fresh(b, f))
+                })
+                .collect();
             let upper = types.glb_all(&inst_bounds);
             fresh.set_upper(upper.clone());
             if matches!(upper, Type::Error) {
-                return Err(self.bound_error(types, v, BoundKind::Upper));
+                return Err(self.bound_error(types, *v, BoundKind::Upper));
             }
         }
         Ok(())
     }
+}
+
+fn mentions_fresh(t: &Type, fresh: &Arc<CapturedType>) -> bool {
+    crate::types::mentions(
+        t,
+        &mut |x| matches!(x, Type::Captured(c) if Arc::ptr_eq(c, fresh)),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

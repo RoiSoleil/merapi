@@ -1,3 +1,4 @@
+basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/annotations
 basic/anon-init-exceptions
@@ -169,6 +170,7 @@ basic/void-lambda-nested-call-thrown
 basic/wildcard-formal-bound
 basic/wildcard-implicit-bound
 errors/abstract
+errors/abstract-overrider-thrown-intersection
 errors/access-class
 errors/access-protected
 errors/already-defined

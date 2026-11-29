@@ -568,6 +568,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if matches!(v.ty, Type::Error) || matches!(ret, Type::Error) {
             return v;
         }
+        let mut via_capture = None;
         let key = if matches!(v.ty, Type::Void) {
             Some(messages::INCOMPATIBLE_TYPES)
         } else {
@@ -577,9 +578,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if captured == v.ty {
                         Some(key)
                     } else {
-                        let mut probe = Expr::new(ExprKind::Error, captured, v.pos);
+                        let mut probe = Expr::new(ExprKind::Error, captured.clone(), v.pos);
                         probe.constant = v.constant.clone();
-                        self.conversion_error(&probe, ret).map(|_| key)
+                        let still = self.conversion_error(&probe, ret).map(|_| key);
+                        if still.is_none() {
+                            via_capture = Some(captured);
+                        }
+                        still
                     }
                 }
                 None => None,
@@ -600,6 +605,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &format!("Type mismatch: cannot convert from {found} to {req}"),
             );
             return Expr::new(v.kind, Type::Error, v.pos);
+        }
+        let mut v = v;
+        if let Some(captured) = via_capture {
+            v.ty = captured;
         }
         if self.is_unchecked_conversion(&v.ty, ret) {
             let at = self.span_of(e.syntax());
