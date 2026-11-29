@@ -77,6 +77,7 @@ basic/no-debug
 basic/null-pointer
 basic/objects
 basic/overloads
+basic/override-method-var-bound
 basic/packages
 basic/parameters
 basic/patterns-basic

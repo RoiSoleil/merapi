@@ -28,6 +28,32 @@ pub trait TypeOps {
     fn is_reifiable(&self, t: &Type) -> bool;
     fn type_var_bounds(&self, v: TypeVarId) -> Vec<Type>;
     fn member_erasure(&self, origin: ClassId, owner: ClassId, t: &Type) -> Type;
+
+    fn method_member_erasures(
+        &self,
+        origin: ClassId,
+        owner: ClassId,
+        tvars: &[TypeVarId],
+        members: &[&Type],
+    ) -> Vec<Type> {
+        if origin == owner || tvars.is_empty() {
+            return members
+                .iter()
+                .map(|m| self.member_erasure(origin, owner, m))
+                .collect();
+        }
+        let to: Vec<Type> = tvars
+            .iter()
+            .map(|&v| match self.type_var_bounds(v).first() {
+                Some(b) => self.member_erasure(origin, owner, b),
+                None => self.member_erasure(origin, owner, &Type::TypeVar(v)),
+            })
+            .collect();
+        members
+            .iter()
+            .map(|m| self.member_erasure(origin, owner, &self.subst(m, tvars, &to)))
+            .collect()
+    }
 }
 
 fn mentions(t: &Type, vars: &[TypeVarId]) -> bool {

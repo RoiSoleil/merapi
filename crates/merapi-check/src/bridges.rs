@@ -21,6 +21,7 @@ struct M {
     param_names: Vec<Option<Symbol>>,
     gparams: Vec<Type>,
     gret: Type,
+    tvars: Vec<merapi_model::TypeVarId>,
 }
 
 struct MembersWithOwn<'o> {
@@ -71,6 +72,7 @@ impl Bridges<'_> {
                 param_names: m.parameters.iter().map(|p| p.name).collect(),
                 gparams: m.params.to_vec(),
                 gret: m.ret.clone(),
+                tvars: m.type_params.to_vec(),
             })
             .collect()
     }
@@ -164,17 +166,18 @@ impl Bridges<'_> {
         if m.owner == site || self.types.type_params(m.owner).is_empty() {
             return m.params.clone();
         }
-        m.gparams
-            .iter()
-            .map(|p| self.types.member_erasure(site, m.owner, p))
-            .collect()
+        let params: Vec<&Type> = m.gparams.iter().collect();
+        self.types
+            .method_member_erasures(site, m.owner, &m.tvars, &params)
     }
 
     fn ret_in(&self, m: &M, site: ClassId) -> Type {
         if m.owner == site || self.types.type_params(m.owner).is_empty() {
             return m.ret.clone();
         }
-        self.types.member_erasure(site, m.owner, &m.gret)
+        self.types
+            .method_member_erasures(site, m.owner, &m.tvars, &[&m.gret])
+            .remove(0)
     }
 
     fn desc_in(&self, m: &M, site: ClassId) -> Symbol {
@@ -379,6 +382,7 @@ impl Bridges<'_> {
             param_names: imp.param_names.clone(),
             gparams: meth.params.clone(),
             gret: meth.ret.clone(),
+            tvars: Vec::new(),
         }
     }
 }

@@ -98,15 +98,15 @@ impl ClassCx<'_> {
     }
 
     fn params_in(&self, m: &Meth<'_>, site: ClassId) -> Vec<Type> {
-        m.info
-            .params
-            .iter()
-            .map(|p| self.types.member_erasure(site, m.owner, p))
-            .collect()
+        let params: Vec<&Type> = m.info.params.iter().collect();
+        self.types
+            .method_member_erasures(site, m.owner, &m.info.type_params, &params)
     }
 
     fn ret_in(&self, m: &Meth<'_>) -> Type {
-        self.types.member_erasure(self.class, m.owner, &m.info.ret)
+        self.types
+            .method_member_erasures(self.class, m.owner, &m.info.type_params, &[&m.info.ret])
+            .remove(0)
     }
 
     fn method_desc(&self, m: &Meth<'_>) -> String {
