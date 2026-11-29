@@ -20,7 +20,7 @@ A JDK must be installed: Merapi reads the platform classes (and `ct.sym` for `--
 
 ## Install
 
-Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it. It contains:
+Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a preview (`v0.1.0-preview.N`) or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. It contains:
 
 - `merapi` (`merapi.exe`): the compiler;
 - `javac` (`javac.exe`): the same compiler under the name `javac`, which makes it behave exactly like `javac` (messages, exit codes);
