@@ -100,12 +100,14 @@ impl Parse {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParseOptions {
     pub module_info: bool,
+    pub no_yield_statements: bool,
 }
 
 impl ParseOptions {
     pub fn for_path(path: &std::path::Path) -> ParseOptions {
         ParseOptions {
             module_info: path.file_name().is_some_and(|n| n == "module-info.java"),
+            no_yield_statements: false,
         }
     }
 }
@@ -120,6 +122,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
     let (events, parse_errors) = {
         let mut p = parser::Parser::new(&input, &lexed);
         p.module_info = options.module_info;
+        p.no_yield_statements = options.no_yield_statements;
         grammar::compilation_unit(&mut p);
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };

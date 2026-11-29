@@ -135,7 +135,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             return Some(m.complete(p, ERROR).kind());
         }
         IDENT => {
-            if p.at_ckw(YIELD_KW) && is_yield_statement(p) {
+            if !p.no_yield_statements && p.at_ckw(YIELD_KW) && is_yield_statement(p) {
                 let m = p.start();
                 p.bump_remap(YIELD_KW);
                 exprs::expr(p, Ctx::default());

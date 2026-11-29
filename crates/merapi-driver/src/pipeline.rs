@@ -72,7 +72,11 @@ fn parse_file(
     source_level: u32,
 ) -> (FileId, ParsedFile, Vec<Diagnostic>) {
     let source = sources.get(file);
-    let parse = merapi_syntax::parse_with(source.text(), ParseOptions::for_path(source.path()));
+    let options = ParseOptions {
+        no_yield_statements: source_level < 14,
+        ..ParseOptions::for_path(source.path())
+    };
+    let parse = merapi_syntax::parse_with(source.text(), options);
     let mut diagnostics = parse.diagnostics(file);
     let (green, _, _) = parse.into_parts();
     let root = merapi_syntax::SyntaxNode::new_root(green.clone());

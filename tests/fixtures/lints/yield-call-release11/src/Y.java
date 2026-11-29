@@ -9,6 +9,8 @@ public class Y extends Thread {
     }
 
     int use() {
+        yield(3);
+        yield(1 + 2);
         return yield(1) + Y.yield(2);
     }
 }

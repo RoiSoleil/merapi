@@ -754,9 +754,21 @@ fn syntax_errors_mirror_javac() {
         errors("module m { foo a; }"),
         vec![(11, messages::INVALID_MODULE_DIRECTIVE.code)]
     );
-    let parse = parse_with("class A {}", ParseOptions { module_info: true });
+    let parse = parse_with(
+        "class A {}",
+        ParseOptions {
+            module_info: true,
+            no_yield_statements: false,
+        },
+    );
     assert!(!parse.has_errors());
-    let parse = parse_with("foo;", ParseOptions { module_info: true });
+    let parse = parse_with(
+        "foo;",
+        ParseOptions {
+            module_info: true,
+            no_yield_statements: false,
+        },
+    );
     assert_eq!(parse.errors()[0].key, messages::EXPECTED_MODULE_OR_OPEN);
     assert_eq!(
         errors("class T { String s = \"abc; }"),
