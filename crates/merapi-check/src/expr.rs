@@ -539,22 +539,34 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .sources
                 .scope(self.model(), self.cx.scope.file_index);
             let sym = merapi_span::Symbol::intern(&name);
-            let classes: Vec<ClassId> = scope
+            let single: Vec<ClassId> = scope
                 .static_single
                 .iter()
                 .filter(|(_, n)| *n == sym)
                 .map(|(c, _)| *c)
-                .chain(scope.static_on_demand.iter().copied())
                 .collect();
-            for c in classes {
-                let (found, h) =
-                    self.method_candidates(&Type::class(c), c, &name, targs.as_deref());
-                let found: Vec<_> = found.into_iter().filter(|m| m.is_static()).collect();
-                hidden = hidden.or(h);
-                if !found.is_empty() {
-                    cands = found;
-                    site_class = c;
-                    via_static_import = true;
+            for classes in [single, scope.static_on_demand.clone()] {
+                for c in classes {
+                    let (found, h) =
+                        self.method_candidates(&Type::class(c), c, &name, targs.as_deref());
+                    hidden = hidden.or(h);
+                    for mut f in found {
+                        if !f.is_static()
+                            || cands.iter().any(|x: &crate::resolve::Cand| {
+                                x.method.is_some() && x.method == f.method
+                            })
+                        {
+                            continue;
+                        }
+                        if !via_static_import {
+                            site_class = c;
+                            via_static_import = true;
+                        }
+                        f.via = Some(c);
+                        cands.push(f);
+                    }
+                }
+                if via_static_import {
                     break;
                 }
             }

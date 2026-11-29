@@ -935,11 +935,19 @@ impl Attr<'_, '_> {
                 .iter()
                 .all(|&i| cands[i].params == cands[maximal[0]].params);
             if same {
-                let chosen = maximal
+                let concrete: Vec<usize> = maximal
                     .iter()
                     .copied()
-                    .find(|&i| !cands[i].flags.contains(Flags::ABSTRACT))
-                    .unwrap_or(maximal[0]);
+                    .filter(|&i| !cands[i].flags.contains(Flags::ABSTRACT))
+                    .collect();
+                let types = self.types();
+                if let [a, b, ..] = concrete[..]
+                    && !types.is_subclass(cands[a].owner, cands[b].owner)
+                    && !types.is_subclass(cands[b].owner, cands[a].owner)
+                {
+                    return Selection::Ambiguous(b, a);
+                }
+                let chosen = concrete.first().copied().unwrap_or(maximal[0]);
                 return Selection::Found(chosen, phase);
             }
             return Selection::Ambiguous(maximal[0], maximal[1]);
