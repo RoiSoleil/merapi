@@ -935,20 +935,28 @@ impl Attr<'_, '_> {
                 .iter()
                 .all(|&i| cands[i].params == cands[maximal[0]].params);
             if same {
-                let concrete: Vec<usize> = maximal
-                    .iter()
-                    .copied()
-                    .filter(|&i| !cands[i].flags.contains(Flags::ABSTRACT))
-                    .collect();
                 let types = self.types();
-                if let [a, b, ..] = concrete[..]
-                    && !types.is_subclass(cands[a].owner, cands[b].owner)
-                    && !types.is_subclass(cands[b].owner, cands[a].owner)
-                {
-                    return Selection::Ambiguous(b, a);
+                let mut best = maximal[0];
+                for &other in &maximal[1..] {
+                    let (b, o) = (&cands[best], &cands[other]);
+                    if b.owner != o.owner {
+                        if types.is_subclass(o.owner, b.owner) {
+                            best = other;
+                            continue;
+                        }
+                        if types.is_subclass(b.owner, o.owner) {
+                            continue;
+                        }
+                    }
+                    let b_abstract = b.flags.contains(Flags::ABSTRACT);
+                    let o_abstract = o.flags.contains(Flags::ABSTRACT);
+                    if b_abstract && !o_abstract {
+                        best = other;
+                    } else if !b_abstract && !o_abstract {
+                        return Selection::Ambiguous(other, best);
+                    }
                 }
-                let chosen = concrete.first().copied().unwrap_or(maximal[0]);
-                return Selection::Found(chosen, phase);
+                return Selection::Found(best, phase);
             }
             return Selection::Ambiguous(maximal[0], maximal[1]);
         }

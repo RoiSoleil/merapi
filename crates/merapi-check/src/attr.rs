@@ -36,7 +36,8 @@ pub struct ClassCx<'a> {
     pub preview: bool,
     pub uses_preview: std::cell::Cell<bool>,
     pub(crate) candidates: std::cell::RefCell<crate::resolve::CandidateCache>,
-    pub(crate) mref_captures: std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, Type), Type>>,
+    pub(crate) mref_captures:
+        std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, bool, Type), Type>>,
 }
 
 impl ClassCx<'_> {

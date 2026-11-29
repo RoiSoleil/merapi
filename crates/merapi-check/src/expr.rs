@@ -1298,7 +1298,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let ret = match outer {
             Some(p) if p.kind() == CAST_EXPR => match ast::CastExpr::cast(p).and_then(|c| c.ty()) {
                 Some(t) => {
-                    let t = self.resolve_type_node(&t);
+                    let t = self.scope.resolve_type(&t, &mut Vec::new());
                     self.types().erasure(&t)
                 }
                 None => Type::class(self.syms().object),

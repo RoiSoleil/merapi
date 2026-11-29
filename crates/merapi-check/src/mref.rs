@@ -666,17 +666,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             let class = l.site.class_id()?;
             mt.check_diamond(class, None, m, &args, l.phase, target)
         } else {
-            let cap = self.mref_capture(pos, &l.site);
+            let cap = self.mref_capture(pos, false, &l.site);
             mt.check_method(&cap, m, &args, targs, l.phase, target)
         };
         r.ok()
     }
 
-    pub(crate) fn mref_capture(&self, pos: TextSize, t: &Type) -> Type {
+    pub(crate) fn mref_capture(&self, pos: TextSize, result: bool, t: &Type) -> Type {
         let Some(mt) = self.types().mt else {
             return t.clone();
         };
-        let key = (pos, t.clone());
+        let key = (pos, result, t.clone());
         if let Some(cap) = self.cx.mref_captures.borrow().get(&key) {
             return cap.clone();
         }
@@ -786,7 +786,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let res_ty = self.mref_result_type(&lookup, &inst);
         if !void {
             let mt = self.types().mt.expect("merapi-types");
-            let captured = self.mref_capture(pos, &res_ty);
+            let captured = self.mref_capture(pos, true, &res_ty);
             let mut w = Warner::new();
             let ok = !matches!(res_ty, Type::Void)
                 && (matches!(res_ty, Type::Error)
@@ -1616,7 +1616,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
-        let captured = env.mref_capture(TextSize::from(self.pos()), &ret);
+        let captured = env.mref_capture(TextSize::from(self.pos()), true, &ret);
         if !cx.assignable(&captured, &desc.ret, None) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }

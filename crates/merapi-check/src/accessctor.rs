@@ -337,7 +337,14 @@ pub fn access_constructors(model: &Model, units: &mut Vec<ClassUnit>, major_vers
         access.insert(*m, a);
         if let Some(u) = units.iter_mut().find(|u| u.class == m.owner) {
             let pos = u.decl_pos;
-            let body = access_body(model, u.class, m, &a, pos);
+            let throws = u
+                .methods
+                .iter()
+                .find(|x| x.name == m.name && x.descriptor == m.descriptor)
+                .map(|x| x.throws.clone())
+                .unwrap_or_default();
+            let mut body = access_body(model, u.class, m, &a, pos);
+            body.throws = throws;
             u.methods.push(body);
         }
     }

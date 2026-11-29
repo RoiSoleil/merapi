@@ -8,6 +8,8 @@ import static p.Firsts.find;
 import static p.Iters.find;
 import static p.Iters.*;
 import static p.Statics.*;
+import static p.Statics.hidden;
+import static p.Statics.Sub.hidden;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -46,5 +48,6 @@ public class Main {
     sort(ints);
     System.out.println(ints[0] + " " + ints[2]);
     System.out.println(size(l) + " " + size("abc"));
+    System.out.println(hidden("x"));
   }
 }

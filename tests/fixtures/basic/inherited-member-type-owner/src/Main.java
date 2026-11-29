@@ -24,9 +24,11 @@ public class Main {
   }
 
   public static void main(String[] args) throws Exception {
-    for (Method m : Main.class.getDeclaredMethods()) {
-      if (m.getName().equals("shop") || m.getName().equals("to")) {
-        System.out.println(m.getName() + " " + m.toGenericString());
+    for (String name : new String[] {"shop", "to"}) {
+      for (Method m : Main.class.getDeclaredMethods()) {
+        if (m.getName().equals(name)) {
+          System.out.println(name + " " + m.toGenericString());
+        }
       }
     }
     Method shop = Main.class.getDeclaredMethod("shop", Mall.Retailer.class);

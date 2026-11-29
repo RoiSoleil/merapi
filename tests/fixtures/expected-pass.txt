@@ -231,6 +231,7 @@ errors/release10-api
 errors/release8-api
 errors/returns
 errors/sealed-errors
+errors/signature-polymorphic-cast
 errors/source-level-10
 errors/source-level-13
 errors/source-level-20

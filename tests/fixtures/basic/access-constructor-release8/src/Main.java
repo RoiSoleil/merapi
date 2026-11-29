@@ -26,6 +26,18 @@ public class Main {
     }
   }
 
+  static class Thrower {
+    private Thrower() throws java.io.IOException {}
+  }
+
+  static Object thrower() {
+    try {
+      return new Thrower();
+    } catch (java.io.IOException e) {
+      return null;
+    }
+  }
+
   class Sub extends Inner {
     Sub() {
       super(7);
@@ -65,7 +77,7 @@ public class Main {
       for (Class<?> p : k.getParameterTypes()) {
         sb.append(p.getName().replace(Main.class.getName(), "M")).append(' ');
       }
-      lines.add(sb.append(") ").append(Modifier.toString(k.getModifiers())).append(' ').append(k.isSynthetic()).toString());
+      lines.add(sb.append(") ").append(Modifier.toString(k.getModifiers())).append(' ').append(k.isSynthetic()).append(' ').append(java.util.Arrays.toString(k.getExceptionTypes())).toString());
     }
     java.util.Collections.sort(lines);
     for (String l : lines) {
@@ -83,5 +95,6 @@ public class Main {
     show(Kind.class);
     show(Kind.A.getClass());
     show(local().getClass());
+    show(thrower().getClass());
   }
 }
