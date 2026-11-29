@@ -948,17 +948,23 @@ impl Attr<'_, '_> {
 
     fn more_specific(&self, m1: &Cand, m2: &Cand, phase: u8, k: usize) -> bool {
         let types = self.types();
+        let lower = |mut t: Type| {
+            while let Type::Captured(c) = &t {
+                t = c.lower.clone();
+            }
+            t
+        };
         if phase < 3 {
             return m1.params.len() == m2.params.len()
                 && m1
                     .params
                     .iter()
                     .zip(&m2.params)
-                    .all(|(a, b)| types.is_subtype(a, b));
+                    .all(|(a, b)| types.is_subtype(&lower(a.clone()), b));
         }
-        let ok = (0..k).all(|i| types.is_subtype(&m1.vararg_param(i), &m2.vararg_param(i)));
+        let ok = (0..k).all(|i| types.is_subtype(&lower(m1.vararg_param(i)), &m2.vararg_param(i)));
         if m2.params.len() == k + 1 {
-            ok && types.is_subtype(&m1.vararg_param(k), &m2.vararg_param(k))
+            ok && types.is_subtype(&lower(m1.vararg_param(k)), &m2.vararg_param(k))
         } else {
             ok
         }
