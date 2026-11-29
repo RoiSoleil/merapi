@@ -936,7 +936,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mark = self.diags.len();
         let r = self.qualifier(e, true, false);
         self.diags.truncate(mark);
-        matches!(r, Resolved::Type(_))
+        matches!(r, Resolved::Type(_) | Resolved::TypeVar(_))
     }
 
     fn check_case_structure(

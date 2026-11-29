@@ -108,6 +108,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
                             return Expr::error(pos);
                         }
+                        Resolved::TypeVar(_) => {
+                            let at = self.this_at(node);
+                            self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
+                            return Expr::error(pos);
+                        }
                         _ => return Expr::error(pos),
                     }
                 }
@@ -339,6 +344,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Value(Expr),
         }
         let mut outer_super: Option<(ClassId, Type)> = None;
+        let mut via_type_var = false;
         let (site_class, mut site_ty, site) = match &receiver_node {
             None => (self.cx.class, self.cx.this_type.clone(), Site::Implicit),
             Some(ast::Expr::SuperExpr(s)) => {
@@ -399,6 +405,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                             }
                             Some(c)
                         }
+                        Resolved::TypeVar(_) => {
+                            let at = self.this_at(s.syntax());
+                            self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
+                            let _ = self.args(mc.args());
+                            return Expr::error(pos);
+                        }
                         _ => {
                             let _ = self.args(mc.args());
                             return Expr::error(pos);
@@ -453,6 +465,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             Some(r) => match self.qualifier(r, true, false) {
                 Resolved::Type(c) => (c, Type::class(c), Site::Type),
+                Resolved::TypeVar(v) => {
+                    via_type_var = true;
+                    let bounds = self.type_var_bound_classes(v);
+                    let c = bounds
+                        .iter()
+                        .copied()
+                        .find(|&b| {
+                            self.model()
+                                .methods_named(b, &name)
+                                .is_ok_and(|m| !m.is_empty())
+                        })
+                        .unwrap_or(bounds[0]);
+                    (c, Type::class(c), Site::Type)
+                }
                 Resolved::Value(v) => match &v.ty {
                     Type::Class(c) => (c.class, v.ty.clone(), Site::Value(v)),
                     Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => {
@@ -656,6 +682,26 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (cand, phase, args)
         };
+        if via_type_var
+            && (cand.flags.contains(Flags::PRIVATE)
+                || cand.is_static() && self.types().is_interface(cand.owner))
+        {
+            let args_text = self.arg_list(&args);
+            if cand.flags.contains(Flags::PRIVATE) {
+                let desc = format!("{name}({})", self.types().display_list(&cand.params));
+                let owner = self.types().simple_name(cand.owner);
+                self.error(messages::PRIVATE_ACCESS, at, &[desc, owner]);
+            } else {
+                let location = self.types().location(site_class);
+                let simple = self.types().simple_name(site_class);
+                self.error(
+                    messages::CANT_RESOLVE_METHOD,
+                    at,
+                    &[name, args_text, location, simple],
+                );
+            }
+            return Expr::error(pos);
+        }
         self.check_raw_call(&cand, node);
         if let Site::Value(v) = &site
             && let ExprKind::Local(id) = v.kind
@@ -874,7 +920,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         (call, is_this)
     }
 
-    fn ctor_type_args(&mut self, node: &SyntaxNode) -> Result<Option<Vec<Type>>, ()> {
+    pub(crate) fn ctor_type_args(&mut self, node: &SyntaxNode) -> Result<Option<Vec<Type>>, ()> {
         let Some(ta) = node.children().find_map(ast::TypeArguments::cast) else {
             return Ok(None);
         };

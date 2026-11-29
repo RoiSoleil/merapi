@@ -1,6 +1,7 @@
 use merapi_diag::MessageKey;
 use merapi_model::{
     ClassId, ConstValue, FieldId, FieldLookup, Flags, MethodId, MethodInfo, PrimitiveType, Type,
+    TypeVarId,
 };
 
 use crate::generics::{Conversion, TypeOps};
@@ -18,6 +19,7 @@ use crate::types::prim_widens;
 pub enum Resolved {
     Value(Expr),
     Type(ClassId),
+    TypeVar(TypeVarId),
     Package(String),
     Error,
 }
@@ -205,6 +207,17 @@ impl Attr<'_, '_> {
                     && !interface(c)
                     && (flags.contains(Flags::STATIC) || self.types().is_subclass(site, c))
             })
+    }
+
+    pub fn type_var_bound_classes(&self, v: TypeVarId) -> Vec<ClassId> {
+        let mut out: Vec<ClassId> = TypeOps::type_var_bounds(self.types(), v)
+            .iter()
+            .filter_map(|b| self.types().erasure(b).class_id())
+            .collect();
+        if out.is_empty() {
+            out.push(self.syms().object);
+        }
+        out
     }
 
     pub fn access_error_key(flags: Flags) -> MessageKey {
@@ -424,15 +437,11 @@ impl Attr<'_, '_> {
         if allow_type {
             match self.scope.lookup_type(&name, node) {
                 Lookup::Found(c) => return Resolved::Type(c),
-                Lookup::TypeVar(v, _) => {
-                    let bound = crate::generics::TypeOps::type_var_bounds(self.types(), v)
-                        .into_iter()
-                        .next()
-                        .map(|b| self.types().erasure(&b))
-                        .and_then(|b| b.class_id())
-                        .unwrap_or_else(|| self.syms().object);
-                    return Resolved::Type(bound);
+                Lookup::TypeVar(_, true) => {
+                    self.error(messages::NON_STATIC_TYPE_VAR, at, &[name]);
+                    return Resolved::Error;
                 }
+                Lookup::TypeVar(v, false) => return Resolved::TypeVar(v),
                 _ => {}
             }
         }
@@ -513,6 +522,32 @@ impl Attr<'_, '_> {
                     return Resolved::Type(m);
                 }
                 let location = self.types().location(c);
+                self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
+                Resolved::Error
+            }
+            Resolved::TypeVar(v) => {
+                let bounds = self.type_var_bound_classes(v);
+                for &c in &bounds {
+                    if let Ok(FieldLookup::Found(f)) = model.find_field(c, &name) {
+                        if model
+                            .field(f)
+                            .is_some_and(|i| i.flags.contains(Flags::PRIVATE))
+                        {
+                            let owner = self.types().simple_name(f.class);
+                            self.error(messages::PRIVATE_ACCESS, at, &[name, owner]);
+                            return Resolved::Error;
+                        }
+                        return Resolved::Value(self.field_expr(c, f, None, pos, at, true));
+                    }
+                }
+                if allow_type
+                    && let Some(m) = bounds
+                        .iter()
+                        .find_map(|&c| self.cx.scope.member_type(c, &name))
+                {
+                    return Resolved::Type(m);
+                }
+                let location = self.types().location(bounds[0]);
                 self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
                 Resolved::Error
             }
