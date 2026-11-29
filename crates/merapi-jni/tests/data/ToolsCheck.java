@@ -61,13 +61,48 @@ public class ToolsCheck {
                 .call();
         System.out.println("memory " + memoryOk + " " + Files.isRegularFile(out.resolve("p/Mem.class")));
         try {
-            compiler.getTask(null, null, null, List.of("-bogus"), null,
+            JavaCompiler.CompilationTask task = compiler.getTask(null, null, null, List.of("-bogus"), null,
                     List.of(new SimpleJavaFileObject(src.resolve("p/Hello.java").toUri(), JavaFileObject.Kind.SOURCE) {
-                    })).call();
-            System.out.println("bogus accepted");
+                    }));
+            System.out.println("bogus accepted by getTask");
+            task.call();
         } catch (IllegalArgumentException e) {
             System.out.println("bogus rejected");
         }
+        Path lib = root.resolve("lib");
+        Path empty = root.resolve("empty-" + label);
+        Files.createDirectories(empty);
+        DiagnosticCollector<JavaFileObject> more = new DiagnosticCollector<>();
+        try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.ISO_8859_1)) {
+            fm.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(out));
+            fm.setLocationFromPaths(StandardLocation.CLASS_PATH, List.of(empty));
+            boolean use = compiler.getTask(null, fm, more, List.of("--class-path=" + lib), null,
+                    fm.getJavaFileObjects(src.resolve("p/Use.java"))).call();
+            System.out.println("use " + use);
+            boolean enc = compiler.getTask(null, fm, more, List.of(), null,
+                    fm.getJavaFileObjects(src.resolve("p/Enc.java"))).call();
+            System.out.println("enc " + enc);
+            boolean rem = compiler.getTask(null, fm, more, List.of(), null,
+                    fm.getJavaFileObjects(src.resolve("p/Rem.java"))).call();
+            System.out.println("rem " + rem);
+            boolean lint = compiler.getTask(null, fm, more, List.of("-Xlint:deprecation"), null,
+                    fm.getJavaFileObjects(src.resolve("p/Rem.java"))).call();
+            System.out.println("lint " + lint);
+            java.io.StringWriter text = new java.io.StringWriter();
+            boolean written = compiler.getTask(text, fm, null, List.of(), null,
+                    fm.getJavaFileObjects(src.resolve("p/Bad.java"))).call();
+            System.out.println("writer " + written);
+            System.out.print(text.toString().replace(src.toString(), "SRC"));
+        }
+        for (Diagnostic<? extends JavaFileObject> d : more.getDiagnostics()) {
+            String source = d.getSource() == null ? "-" : Path.of(d.getSource().toUri()).getFileName().toString();
+            System.out.println(d.getKind() + " " + source + " " + d.getLineNumber() + ":" + d.getColumnNumber());
+        }
+        Path argfile = root.resolve("args-" + label);
+        Files.writeString(argfile, "-proc:full\n-d\n" + out + "\n");
+        ByteArrayOutputStream perr = new ByteArrayOutputStream();
+        int pcode = compiler.run(null, null, perr, "@" + argfile, src.resolve("p/Hello.java").toString());
+        System.out.println("argfile proc " + pcode + " " + perr.size());
         System.out.println("versions " + compiler.getSourceVersions().equals(ToolProvider.getSystemJavaCompiler().getSourceVersions()));
     }
 

@@ -20,6 +20,10 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 
+[profile.release-jni]
+inherits = "release"
+panic = "unwind"
+
 [profile.bench]
 inherits = "release"
 debug = true

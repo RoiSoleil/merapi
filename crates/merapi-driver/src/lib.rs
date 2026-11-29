@@ -30,6 +30,7 @@ pub enum ExitCode {
     CommandLine,
     System,
     Abnormal,
+    Delegate,
 }
 
 impl ExitCode {
@@ -41,6 +42,7 @@ impl ExitCode {
             (_, ExitCode::CommandLine) => 2,
             (_, ExitCode::System) => 3,
             (_, ExitCode::Abnormal) => 4,
+            (_, ExitCode::Delegate) => DELEGATE_TO_JAVAC,
         }
     }
 }
@@ -312,8 +314,8 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     };
     let format = select_format(mode, options.diagnostics, early.out.stderr_is_terminal);
     let mut emitter = Emitter::new(mode, format);
-    if COLLECTING.with(|c| c.get()) {
-        emitter.collect();
+    if let Some(listener) = COLLECTING.with(|c| c.get()) {
+        emitter.collect(listener);
     }
     let code = match options.action {
         Action::Version => {
@@ -394,14 +396,14 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             }
         }
     };
-    if COLLECTING.with(|c| c.get()) {
+    if COLLECTING.with(|c| c.get()).is_some() {
         COLLECTED.with(|c| *c.borrow_mut() = emitter.take_collected());
     }
     (code, mode)
 }
 
 thread_local! {
-    static COLLECTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static COLLECTING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     static COLLECTED: std::cell::RefCell<Vec<merapi_diag::Collected>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -412,14 +414,33 @@ pub struct ApiResult {
     pub diagnostics: Vec<merapi_diag::Collected>,
 }
 
+pub const DELEGATE_TO_JAVAC: i32 = 99;
+
+pub fn check_options(args: Vec<String>) -> Option<String> {
+    let expanded = match argfile::expand(args) {
+        Ok(expanded) => expanded,
+        Err(error) => {
+            let mut emitter = Emitter::new(Mode::Javac, Format::Javac);
+            return Some(emitter.emit(&argfile_diagnostic(error), &SourceMap::new()));
+        }
+    };
+    options::parse(Mode::Javac, expanded)
+        .err()
+        .map(|diagnostic| {
+            let mut emitter = Emitter::new(Mode::Javac, Format::Javac);
+            emitter.emit(&diagnostic, &SourceMap::new())
+        })
+}
+
 pub fn run_api(
     program: &str,
     args: Vec<String>,
     java_home: Option<std::path::PathBuf>,
+    listener: bool,
 ) -> ApiResult {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    COLLECTING.with(|c| c.set(true));
+    COLLECTING.with(|c| c.set(Some(listener)));
     COLLECTED.with(|c| c.borrow_mut().clear());
     pipeline::JAVA_HOME_OVERRIDE.with(|h| *h.borrow_mut() = java_home);
     let (code, mode) = {
@@ -430,7 +451,7 @@ pub fn run_api(
         };
         run(program, args, &mut output)
     };
-    COLLECTING.with(|c| c.set(false));
+    COLLECTING.with(|c| c.set(None));
     pipeline::JAVA_HOME_OVERRIDE.with(|h| *h.borrow_mut() = None);
     ApiResult {
         exit: code.code(mode),

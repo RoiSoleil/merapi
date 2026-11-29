@@ -118,9 +118,16 @@ impl Aggregator {
                 .unwrap_or_default();
             note = note.arg(path);
         }
+        let mut recompile = Diagnostic::new(Severity::Note, keys.recompile);
+        if self.single
+            && let Some(file) = self.source
+        {
+            note = note.in_file(file);
+            recompile = recompile.in_file(file);
+        }
         let mut out = vec![note];
         if !self.any_emitted {
-            out.push(Diagnostic::new(Severity::Note, keys.recompile));
+            out.push(recompile);
         }
         out
     }
@@ -521,7 +528,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 messages::COUNT_WARN_RECOMPILE,
             ),
         ] {
-            if suppressed > 0 {
+            if suppressed > 0 && !self.emitter.listener() {
                 let text = merapi_diag::format_message(
                     key.template(self.emitter.mode()),
                     &[shown.to_string(), (shown + suppressed).to_string()],

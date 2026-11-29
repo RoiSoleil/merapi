@@ -49,6 +49,7 @@ impl Format {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collected {
     pub severity: Severity,
+    pub mandatory: bool,
     pub code: &'static str,
     pub message: String,
     pub path: Option<std::path::PathBuf>,
@@ -59,8 +60,14 @@ pub struct Collected {
 }
 
 fn collected(diagnostic: &Diagnostic, message: &str, sources: &SourceMap) -> Collected {
+    let mandatory = diagnostic.severity == Severity::Warning
+        && matches!(
+            diagnostic.lint,
+            Some("deprecation" | "removal" | "unchecked" | "preview")
+        );
     let mut out = Collected {
         severity: diagnostic.severity,
+        mandatory,
         code: diagnostic.key.code,
         message: message.to_string(),
         path: None,
@@ -69,6 +76,11 @@ fn collected(diagnostic: &Diagnostic, message: &str, sources: &SourceMap) -> Col
         line: None,
         column: None,
     };
+    if diagnostic.primary.is_none()
+        && let Some(file) = diagnostic.file
+    {
+        out.path = Some(sources.get(file).path().to_path_buf());
+    }
     if let Some(label) = &diagnostic.primary {
         let file = sources.get(label.span.file);
         let text = file.text();
@@ -96,6 +108,7 @@ fn collected(diagnostic: &Diagnostic, message: &str, sources: &SourceMap) -> Col
 
 pub struct Emitter {
     collected: Option<Vec<Collected>>,
+    listener: bool,
     mode: Mode,
     format: Format,
     errors: usize,
@@ -109,6 +122,7 @@ impl Emitter {
     pub fn new(mode: Mode, format: Format) -> Emitter {
         Emitter {
             collected: None,
+            listener: false,
             mode,
             format,
             errors: 0,
@@ -119,8 +133,13 @@ impl Emitter {
         }
     }
 
-    pub fn collect(&mut self) {
+    pub fn collect(&mut self, listener: bool) {
         self.collected = Some(Vec::new());
+        self.listener = listener;
+    }
+
+    pub fn listener(&self) -> bool {
+        self.listener
     }
 
     pub fn take_collected(&mut self) -> Vec<Collected> {
@@ -150,6 +169,9 @@ impl Emitter {
             crate::catalog::format_message(diagnostic.key.template(self.mode), &diagnostic.args);
         if let Some(list) = &mut self.collected {
             list.push(collected(diagnostic, &message, sources));
+            if self.listener {
+                return String::new();
+            }
         }
         match self.format {
             Format::Human { color } => render::human::render(diagnostic, &message, sources, color),
@@ -165,6 +187,9 @@ impl Emitter {
     }
 
     pub fn summary(&self) -> String {
+        if self.listener {
+            return String::new();
+        }
         match self.format {
             Format::Human { color } => render::human::summary(self.errors, self.warnings, color),
             Format::Javac => render::javac::summary(self.errors, self.warnings),

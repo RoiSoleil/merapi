@@ -26,6 +26,7 @@ pub struct Diagnostic {
     pub notes: Vec<String>,
     pub help: Vec<String>,
     pub lint: Option<&'static str>,
+    pub file: Option<merapi_span::FileId>,
 }
 
 impl Diagnostic {
@@ -39,6 +40,7 @@ impl Diagnostic {
             notes: Vec::new(),
             help: Vec::new(),
             lint: None,
+            file: None,
         }
     }
 
@@ -86,6 +88,11 @@ impl Diagnostic {
 
     pub fn help(mut self, help: impl Into<String>) -> Diagnostic {
         self.help.push(help.into());
+        self
+    }
+
+    pub fn in_file(mut self, file: merapi_span::FileId) -> Diagnostic {
+        self.file = Some(file);
         self
     }
 

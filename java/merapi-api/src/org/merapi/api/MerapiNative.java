@@ -11,7 +11,9 @@ final class MerapiNative {
     private MerapiNative() {
     }
 
-    static native Object[] compile(String[] args, String javaHome);
+    static native Object[] compile(String[] args, String javaHome, boolean listener);
+
+    static native String checkOptions(String[] args);
 
     private static Path besideJar() {
         try {

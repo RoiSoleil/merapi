@@ -541,6 +541,10 @@ impl Pending {
 
 static EMBEDDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+pub fn is_embedded() -> bool {
+    EMBEDDED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn set_embedded() {
     EMBEDDED.store(true, std::sync::atomic::Ordering::Relaxed);
 }

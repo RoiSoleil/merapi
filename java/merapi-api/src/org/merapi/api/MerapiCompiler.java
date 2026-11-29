@@ -10,11 +10,13 @@ import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import javax.annotation.processing.Processor;
 import javax.lang.model.SourceVersion;
 import javax.tools.Diagnostic;
@@ -28,8 +30,10 @@ import javax.tools.ToolProvider;
 
 public final class MerapiCompiler implements JavaCompiler {
     private static final String NL = System.lineSeparator();
+    private static final int DELEGATE = 99;
 
     private final JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
+    private final Map<JavaFileManager, Charset> charsets = Collections.synchronizedMap(new WeakHashMap<>());
 
     @Override
     public String name() {
@@ -49,26 +53,11 @@ public final class MerapiCompiler implements JavaCompiler {
     @Override
     public StandardJavaFileManager getStandardFileManager(DiagnosticListener<? super JavaFileObject> listener,
             Locale locale, Charset charset) {
-        return javac.getStandardFileManager(listener, locale, charset);
-    }
-
-    static boolean needsJavac(List<String> options) {
-        boolean processing = false;
-        boolean none = false;
-        for (String o : options) {
-            if (o.startsWith("-Xplugin:")) {
-                return true;
-            }
-            if (o.equals("-processor") || o.equals("-processorpath") || o.equals("--processor-path")
-                    || o.equals("--processor-module-path") || o.equals("-proc:only") || o.equals("-proc:full")
-                    || o.startsWith("-A") || o.equals("-Xprint")) {
-                processing = true;
-            }
-            if (o.startsWith("-proc:")) {
-                none = o.equals("-proc:none");
-            }
+        StandardJavaFileManager fileManager = javac.getStandardFileManager(listener, locale, charset);
+        if (charset != null) {
+            charsets.put(fileManager, charset);
         }
-        return processing && !none;
+        return fileManager;
     }
 
     static final class Result {
@@ -78,9 +67,10 @@ public final class MerapiCompiler implements JavaCompiler {
         String[] fields;
     }
 
-    static Result compile(List<String> args) {
+    static Result compile(List<String> args, boolean listener) {
         MerapiNative.load();
-        Object[] raw = MerapiNative.compile(args.toArray(new String[0]), System.getProperty("java.home"));
+        Object[] raw = MerapiNative.compile(args.toArray(new String[0]), System.getProperty("java.home"),
+                listener);
         Result result = new Result();
         result.exit = Integer.parseInt((String) raw[0]);
         result.stdout = ((String) raw[1]).replace("\n", NL);
@@ -100,21 +90,82 @@ public final class MerapiCompiler implements JavaCompiler {
 
     @Override
     public int run(InputStream in, OutputStream out, OutputStream err, String... arguments) {
-        List<String> args = Arrays.asList(arguments);
-        if (needsJavac(args)) {
+        Result result = compile(Arrays.asList(arguments), false);
+        if (result.exit == DELEGATE) {
             return javac.run(in, out, err, arguments);
         }
-        Result result = compile(args);
         write(out, System.out, result.stdout);
         write(err, System.err, result.stderr);
         return result.exit;
+    }
+
+    private static boolean standard(JavaFileManager fileManager) {
+        return fileManager == null
+                || fileManager.getClass().getName().equals("com.sun.tools.javac.file.JavacFileManager");
+    }
+
+    private static boolean same(Iterable<? extends Path> paths, Path expected) {
+        if (paths == null) {
+            return true;
+        }
+        List<Path> list = new ArrayList<>();
+        paths.forEach(list::add);
+        return list.size() == 1 && list.get(0).toAbsolutePath().normalize().equals(expected);
+    }
+
+    private static boolean nativeLocations(JavaFileManager fileManager) {
+        if (fileManager == null) {
+            return true;
+        }
+        for (StandardLocation location : new StandardLocation[] {StandardLocation.ANNOTATION_PROCESSOR_PATH,
+            StandardLocation.ANNOTATION_PROCESSOR_MODULE_PATH, StandardLocation.MODULE_SOURCE_PATH,
+            StandardLocation.UPGRADE_MODULE_PATH, StandardLocation.PATCH_MODULE_PATH}) {
+            if (fileManager.hasLocation(location)) {
+                return false;
+            }
+        }
+        if (fileManager instanceof StandardJavaFileManager standard) {
+            Path home = Path.of(System.getProperty("java.home")).toAbsolutePath().normalize();
+            return same(standard.getLocationAsPaths(StandardLocation.PLATFORM_CLASS_PATH),
+                    home.resolve("lib").resolve("modules"))
+                    && same(standard.getLocationAsPaths(StandardLocation.SYSTEM_MODULES), home);
+        }
+        return true;
+    }
+
+    private static boolean fileUnits(Iterable<? extends JavaFileObject> units) {
+        if (units == null) {
+            return true;
+        }
+        for (JavaFileObject unit : units) {
+            if (!"file".equals(unit.toUri().getScheme())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
     public CompilationTask getTask(Writer out, JavaFileManager fileManager,
             DiagnosticListener<? super JavaFileObject> listener, Iterable<String> options, Iterable<String> classes,
             Iterable<? extends JavaFileObject> units) {
-        return new Task(out, fileManager, listener, options, classes, units);
+        List<String> optionList = new ArrayList<>();
+        if (options != null) {
+            options.forEach(optionList::add);
+        }
+        List<String> classList = new ArrayList<>();
+        if (classes != null) {
+            classes.forEach(classList::add);
+        }
+        if (!classList.isEmpty() || !standard(fileManager) || !nativeLocations(fileManager) || !fileUnits(units)) {
+            return javac.getTask(out, fileManager, listener, options, classes, units);
+        }
+        MerapiNative.load();
+        String error = MerapiNative.checkOptions(optionList.toArray(new String[0]));
+        if (error != null) {
+            throw new IllegalArgumentException(error.strip().replaceFirst("^error: ", ""));
+        }
+        return new Task(out, fileManager, listener, optionList, units);
     }
 
     private static final Object[][] LOCATIONS = {
@@ -126,12 +177,22 @@ public final class MerapiCompiler implements JavaCompiler {
         {StandardLocation.MODULE_PATH, new String[] {"--module-path", "-p"}},
     };
 
+    private static boolean hasOption(List<String> options, String... flags) {
+        for (String option : options) {
+            for (String flag : flags) {
+                if (option.equals(flag) || option.startsWith(flag + "=")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     final class Task implements CompilationTask {
         private final Writer out;
         private final JavaFileManager fileManager;
         private final DiagnosticListener<? super JavaFileObject> listener;
-        private final List<String> options = new ArrayList<>();
-        private final List<String> classes = new ArrayList<>();
+        private final List<String> options;
         private final List<JavaFileObject> units = new ArrayList<>();
         private final List<String> modules = new ArrayList<>();
         private Iterable<? extends Processor> processors;
@@ -139,16 +200,11 @@ public final class MerapiCompiler implements JavaCompiler {
         private boolean used;
 
         Task(Writer out, JavaFileManager fileManager, DiagnosticListener<? super JavaFileObject> listener,
-                Iterable<String> options, Iterable<String> classes, Iterable<? extends JavaFileObject> units) {
+                List<String> options, Iterable<? extends JavaFileObject> units) {
             this.out = out;
             this.fileManager = fileManager;
             this.listener = listener;
-            if (options != null) {
-                options.forEach(this.options::add);
-            }
-            if (classes != null) {
-                classes.forEach(this.classes::add);
-            }
+            this.options = options;
             if (units != null) {
                 for (JavaFileObject unit : units) {
                     if (unit.getKind() != JavaFileObject.Kind.SOURCE) {
@@ -174,32 +230,8 @@ public final class MerapiCompiler implements JavaCompiler {
             this.locale = locale;
         }
 
-        private boolean standard() {
-            return fileManager == null
-                    || fileManager.getClass().getName().equals("com.sun.tools.javac.file.JavacFileManager");
-        }
-
-        private boolean native_() {
-            if (processors != null || !classes.isEmpty() || !modules.isEmpty() || needsJavac(options)
-                    || !standard()) {
-                return false;
-            }
-            if (fileManager != null && (fileManager.hasLocation(StandardLocation.ANNOTATION_PROCESSOR_PATH)
-                    || fileManager.hasLocation(StandardLocation.ANNOTATION_PROCESSOR_MODULE_PATH)
-                    || fileManager.hasLocation(StandardLocation.MODULE_SOURCE_PATH))) {
-                return false;
-            }
-            for (JavaFileObject unit : units) {
-                if (!"file".equals(unit.toUri().getScheme())) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
         private Boolean delegate() {
-            CompilationTask task = javac.getTask(out, fileManager, listener, options,
-                    classes.isEmpty() ? null : classes, units);
+            CompilationTask task = javac.getTask(out, fileManager, listener, options, null, units);
             if (processors != null) {
                 task.setProcessors(processors);
             }
@@ -212,20 +244,19 @@ public final class MerapiCompiler implements JavaCompiler {
             return task.call();
         }
 
-        private List<String> arguments(Map<String, JavaFileObject> byPath) {
+        private List<String> arguments(StandardJavaFileManager locations, Map<String, JavaFileObject> byPath) {
             List<String> args = new ArrayList<>(options);
+            Charset charset = fileManager == null ? null : charsets.get(fileManager);
+            if (charset != null && !hasOption(options, "-encoding")) {
+                args.add("-encoding");
+                args.add(charset.name());
+            }
             for (Object[] entry : LOCATIONS) {
                 String[] flags = (String[]) entry[1];
-                if (Arrays.stream(flags).anyMatch(options::contains)) {
+                if (hasOption(options, flags)) {
                     continue;
                 }
-                Iterable<? extends Path> paths = null;
-                if (fileManager instanceof StandardJavaFileManager standard) {
-                    paths = standard.getLocationAsPaths((JavaFileManager.Location) entry[0]);
-                } else if (entry[0] == StandardLocation.CLASS_PATH) {
-                    paths = Arrays.stream(System.getProperty("java.class.path", ".").split(File.pathSeparator))
-                            .map(Path::of).toList();
-                }
+                Iterable<? extends Path> paths = locations.getLocationAsPaths((JavaFileManager.Location) entry[0]);
                 if (paths == null) {
                     continue;
                 }
@@ -245,7 +276,8 @@ public final class MerapiCompiler implements JavaCompiler {
             return args;
         }
 
-        private JavaFileObject source(String path, Map<String, JavaFileObject> byPath) {
+        private JavaFileObject source(String path, Map<String, JavaFileObject> byPath,
+                StandardJavaFileManager locations) {
             if (path.isEmpty()) {
                 return null;
             }
@@ -253,12 +285,21 @@ public final class MerapiCompiler implements JavaCompiler {
             if (known == null) {
                 known = byPath.get(Path.of(path).toAbsolutePath().normalize().toString());
             }
-            if (known == null && fileManager instanceof StandardJavaFileManager standard) {
-                for (JavaFileObject file : standard.getJavaFileObjects(path)) {
+            if (known == null) {
+                for (JavaFileObject file : locations.getJavaFileObjects(path)) {
                     known = file;
                 }
             }
             return known;
+        }
+
+        private static Diagnostic.Kind kind(String name) {
+            return switch (name) {
+                case "error" -> Diagnostic.Kind.ERROR;
+                case "mandatory_warning" -> Diagnostic.Kind.MANDATORY_WARNING;
+                case "warning" -> Diagnostic.Kind.WARNING;
+                default -> Diagnostic.Kind.NOTE;
+            };
         }
 
         @Override
@@ -267,39 +308,46 @@ public final class MerapiCompiler implements JavaCompiler {
                 throw new IllegalStateException("multiple calls to method 'call'");
             }
             used = true;
-            if (!native_()) {
+            if (processors != null || !modules.isEmpty()) {
                 return delegate();
             }
-            Map<String, JavaFileObject> byPath = new HashMap<>();
-            Result result = compile(arguments(byPath));
-            if (result.exit == 2) {
-                throw new IllegalArgumentException(result.stderr.strip());
-            }
-            if (listener != null) {
-                String[] f = result.fields;
-                for (int i = 0; i + 7 < f.length; i += 8) {
-                    Diagnostic.Kind kind = switch (f[i]) {
-                        case "error" -> Diagnostic.Kind.ERROR;
-                        case "warning" -> Diagnostic.Kind.WARNING;
-                        default -> Diagnostic.Kind.NOTE;
-                    };
-                    listener.report(new MerapiDiagnostic(kind, f[i + 1], f[i + 2], source(f[i + 3], byPath),
-                            Long.parseLong(f[i + 4]), Long.parseLong(f[i + 5]), Long.parseLong(f[i + 6]),
-                            Long.parseLong(f[i + 7])));
+            StandardJavaFileManager owned = fileManager == null ? javac.getStandardFileManager(null, null, null)
+                    : null;
+            StandardJavaFileManager locations = owned != null ? owned : (StandardJavaFileManager) fileManager;
+            try {
+                Map<String, JavaFileObject> byPath = new HashMap<>();
+                Result result = compile(arguments(locations, byPath), listener != null);
+                if (result.exit == DELEGATE) {
+                    return delegate();
                 }
-            } else {
+                if (result.exit == 2) {
+                    throw new IllegalArgumentException(result.stderr.strip().replaceFirst("^error: ", ""));
+                }
+                if (listener != null) {
+                    String[] f = result.fields;
+                    for (int i = 0; i + 7 < f.length; i += 8) {
+                        listener.report(new MerapiDiagnostic(kind(f[i]), f[i + 1], f[i + 2],
+                                source(f[i + 3], byPath, locations), Long.parseLong(f[i + 4]),
+                                Long.parseLong(f[i + 5]), Long.parseLong(f[i + 6]), Long.parseLong(f[i + 7])));
+                    }
+                }
                 PrintWriter writer = out == null ? new PrintWriter(System.err, true) : new PrintWriter(out, true);
+                writer.print(result.stdout);
                 writer.print(result.stderr);
                 writer.flush();
+                if (result.exit > 2) {
+                    throw new IllegalStateException(result.stderr.strip());
+                }
+                return result.exit == 0;
+            } finally {
+                if (owned != null) {
+                    try {
+                        owned.close();
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }
             }
-            if (!result.stdout.isEmpty()) {
-                System.out.print(result.stdout);
-                System.out.flush();
-            }
-            if (result.exit > 2) {
-                throw new IllegalStateException(result.stderr.strip());
-            }
-            return result.exit == 0;
         }
     }
 }

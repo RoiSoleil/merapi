@@ -21,10 +21,8 @@ thread_local! {
 }
 
 pub fn find_java_home() -> Option<PathBuf> {
-    if let Some(home) = JAVA_HOME_OVERRIDE.with(|h| h.borrow().clone())
-        && is_jdk(&home)
-    {
-        return Some(home);
+    if let Some(home) = JAVA_HOME_OVERRIDE.with(|h| h.borrow().clone()) {
+        return is_jdk(&home).then_some(home);
     }
     if let Some(home) = std::env::var_os("JAVA_HOME") {
         let home = PathBuf::from(home);
@@ -191,6 +189,9 @@ pub fn compile(
     let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
         std::collections::HashMap::new();
     if options.processing_enabled() || !options.plugins.is_empty() {
+        if merapi_jvm::is_embedded() {
+            return ExitCode::Delegate;
+        }
         let Some(home) = java_home.as_deref() else {
             reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
             return reporter.finish();

@@ -5,9 +5,10 @@ use merapi_diag::{Collected, Severity};
 
 pub const API_JAR: &str = env!("MERAPI_API_JAR");
 
-fn severity(s: Severity) -> &'static str {
-    match s {
+fn severity(d: &Collected) -> &'static str {
+    match d.severity {
         Severity::Error => "error",
+        Severity::Warning if d.mandatory => "mandatory_warning",
         Severity::Warning => "warning",
         Severity::Info | Severity::Note => "note",
     }
@@ -20,7 +21,7 @@ fn number(n: Option<u32>) -> String {
 pub fn fields(diagnostics: &[Collected]) -> Vec<String> {
     let mut out = Vec::with_capacity(diagnostics.len() * 8);
     for d in diagnostics {
-        out.push(severity(d.severity).to_string());
+        out.push(severity(d).to_string());
         out.push(d.code.to_string());
         out.push(d.message.clone());
         out.push(
@@ -37,21 +38,30 @@ pub fn fields(diagnostics: &[Collected]) -> Vec<String> {
     out
 }
 
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_string())
+}
+
 pub fn compile(
     args: Vec<String>,
     java_home: Option<std::path::PathBuf>,
+    listener: bool,
 ) -> merapi_driver::ApiResult {
     merapi_jvm::set_embedded();
     let run = std::thread::Builder::new()
         .name("merapi".to_string())
         .stack_size(merapi_driver::MAIN_STACK_SIZE)
-        .spawn(move || merapi_driver::run_api("javac", args, java_home))
-        .ok()
-        .and_then(|handle| handle.join().ok());
-    run.unwrap_or_else(|| merapi_driver::ApiResult {
+        .spawn(move || merapi_driver::run_api("javac", args, java_home, listener))
+        .map_err(|e| e.to_string())
+        .and_then(|handle| handle.join().map_err(|p| panic_text(&*p)));
+    run.unwrap_or_else(|reason| merapi_driver::ApiResult {
         exit: 4,
         stdout: String::new(),
-        stderr: "error: Merapi stopped unexpectedly\n".to_string(),
+        stderr: format!("error: Merapi stopped unexpectedly: {reason}\n"),
         diagnostics: Vec::new(),
     })
 }
@@ -84,6 +94,7 @@ fn call(
     env: &mut JNIEnv,
     args: &JObjectArray,
     java_home: &JString,
+    listener: bool,
 ) -> jni::errors::Result<jobjectArray> {
     let args = strings(env, args)?;
     let home = if java_home.is_null() {
@@ -93,7 +104,7 @@ fn call(
             env.get_string(java_home)?,
         )))
     };
-    let result = compile(args, home);
+    let result = compile(args, home, listener);
     let out = env.new_object_array(4, "java/lang/Object", JObject::null())?;
     let exit = env.new_string(result.exit.to_string())?;
     env.set_object_array_element(&out, 0, &exit)?;
@@ -106,20 +117,52 @@ fn call(
     Ok(out.into_raw())
 }
 
+fn boundary<T>(
+    env: &mut JNIEnv,
+    body: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>,
+    none: T,
+) -> T {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(env)));
+    let message = match outcome {
+        Ok(Ok(value)) => return value,
+        Ok(Err(jni::errors::Error::JavaException)) => return none,
+        Ok(Err(error)) => error.to_string(),
+        Err(payload) => format!("Merapi stopped unexpectedly: {}", panic_text(&*payload)),
+    };
+    let _ = env.throw_new("java/lang/IllegalStateException", message);
+    none
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_merapi_api_MerapiNative_compile<'l>(
     mut env: JNIEnv<'l>,
     _class: JClass<'l>,
     args: JObjectArray<'l>,
     java_home: JString<'l>,
+    listener: jni::sys::jboolean,
 ) -> jobjectArray {
-    match call(&mut env, &args, &java_home) {
-        Ok(array) => array,
-        Err(error) => {
-            if !matches!(error, jni::errors::Error::JavaException) {
-                let _ = env.throw_new("java/lang/IllegalStateException", error.to_string());
+    boundary(
+        &mut env,
+        |env| call(env, &args, &java_home, listener != 0),
+        std::ptr::null_mut(),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_merapi_api_MerapiNative_checkOptions<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    args: JObjectArray<'l>,
+) -> jni::sys::jstring {
+    boundary(
+        &mut env,
+        |env| {
+            let args = strings(env, &args)?;
+            match merapi_driver::check_options(args) {
+                Some(error) => Ok(env.new_string(error)?.into_raw()),
+                None => Ok(std::ptr::null_mut()),
             }
-            std::ptr::null_mut()
-        }
-    }
+        },
+        std::ptr::null_mut(),
+    )
 }

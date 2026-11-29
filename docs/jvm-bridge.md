@@ -192,22 +192,39 @@ written against javac's `Symbol`/`Type`/`JCTree`, so this is the realistic path.
 registered as a `ServiceLoader` provider of `javax.tools.JavaCompiler` and `javax.tools.Tool`
 under the name `merapi`. The native side is the `merapi_jni` library (crate `merapi-jni`, a
 `cdylib` over `merapi-driver`), found through `-Dmerapi.library`, `MERAPI_LIBRARY`, next to the
-jar, or `java.library.path`.
+jar, or `java.library.path`. It is built with `cargo build --profile release-jni -p merapi-jni`:
+that profile unwinds on panic (the CLI's `release` profile aborts), so a Merapi panic, including
+one on a rayon worker, becomes an `IllegalStateException` or exit code 4 instead of killing the
+JVM (Maven, a Gradle daemon, an IDE).
 
 - `run(in, out, err, args)` and `getTask(...).call()` run Merapi's driver in `javac` mode in the
-  calling JVM, on a thread with Merapi's stack size, with `java.home` as the JDK.
-- `getTask` follows `JavacTool`: the file manager's locations (`CLASS_OUTPUT`, `SOURCE_OUTPUT`,
+  calling JVM, on a thread with Merapi's stack size, with `java.home` as the JDK (an invalid one
+  is an error, not a fallback to `JAVA_HOME`).
+- `getTask` follows `JavacTool`: options are checked at `getTask` (`IllegalArgumentException` for
+  invalid options only), the file manager's locations (`CLASS_OUTPUT`, `SOURCE_OUTPUT`,
   `NATIVE_HEADER_OUTPUT`, `CLASS_PATH`, `SOURCE_PATH`, `MODULE_PATH`) become options unless an
-  option sets them, the default class path is the JVM's `java.class.path` as in javac's
-  `Locations`, an invalid option throws `IllegalArgumentException`, and diagnostics go to the
-  `DiagnosticListener` (kind, source, UTF-16 positions, line, tab-expanded column like
-  `DiagnosticSource.getColumnNumber`) or, without one, to the writer.
-- It delegates to the JDK's `JavacTool` whenever Merapi cannot honour the request natively:
-  annotation processing or `-Xplugin` requested (one JVM per process: the host cannot be started
-  inside the caller's JVM, and javac there runs them exactly), processor instances given to
-  `setProcessors`, `addModules`, class names, a file manager that is not javac's standard one,
-  or compilation units that are not plain files. Clients that cast the task to `JavacTask` must
-  use `JavacTool` directly.
+  option sets them (also as `--flag=value`), the charset given to `getStandardFileManager`
+  becomes `-encoding`, a `null` file manager means javac's default one (class path from
+  `java.class.path`).
+- Output follows javac's `Log` writers in API mode: everything goes to the task's writer (or
+  `System.err`); with a `DiagnosticListener` the diagnostics go to the listener only and the
+  error/warning counts are not printed, as `JavaCompiler.printCount` skips them when a listener
+  is set.
+- Diagnostics: kind (`MANDATORY_WARNING` for the deprecation, removal, unchecked and preview
+  lints, as javac's `MandatoryWarningHandler`), source (also for the aggregated notes about one
+  file, which have no position, like `logMandatoryNote`), UTF-16 offsets, line, and the column
+  with tabs expanded every 8 (`DiagnosticSource.getColumnNumber(pos, true)`). `getPosition` and
+  `getStartPosition` are both the start of Merapi's label, which is javac's preferred position
+  (the caret); `getEndPosition` is its end.
+- The compilation is handed to the JDK's `JavacTool` whenever Merapi cannot honour it natively:
+  the driver itself reports that annotation processing or `-Xplugin` is requested (also from
+  `@argfiles` and every option form), since one JVM per process means the host cannot start
+  inside the caller's JVM and javac there runs them exactly; and, before that, processor
+  instances (`setProcessors`), `addModules`, class names, a file manager that is not javac's
+  standard one, non-file compilation units, and file manager locations Merapi does not map
+  (processor paths, module source path, upgrade module path, patch module path, a platform
+  class path or system modules other than those of `java.home`). Clients that cast the task to
+  `JavacTask` must use `JavacTool` directly.
 - Divergence: `Diagnostic.getMessage` returns the message javac's command line prints (simple
   type names, `RichDiagnosticFormatter`), where `JavacTool` returns the default formatter's fully
   qualified names; `getCode` returns Merapi's diagnostic code.
