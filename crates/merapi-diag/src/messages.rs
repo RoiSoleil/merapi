@@ -350,6 +350,13 @@ pub const HOST_MESSAGE: MessageKey = MessageKey {
     ecj: "{0}",
 };
 
+pub const PROC_ONLY_NO_PROCESSORS: MessageKey = MessageKey {
+    code: "M0136",
+    merapi: "annotation processing without compilation requested (`-proc:only`) but no processors were found",
+    javac: "Annotation processing without compilation requested but no processors were found.",
+    ecj: "Annotation processing without compilation requested but no processors were found.",
+};
+
 pub const JVM_UNAVAILABLE: MessageKey = MessageKey {
     code: "M0134",
     merapi: "cannot run annotation processors or plug-ins: {0}",

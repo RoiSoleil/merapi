@@ -295,6 +295,95 @@ pub(crate) fn to_original(
     mapped
 }
 
+const PROCESSOR_SERVICE: &str = "META-INF/services/javax.annotation.processing.Processor";
+
+fn lists_providers(text: &[u8]) -> bool {
+    String::from_utf8_lossy(text).lines().any(|line| {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        !line.is_empty()
+    })
+}
+
+fn manifest_class_path(manifest: &str) -> Vec<String> {
+    let mut joined: Vec<String> = Vec::new();
+    for line in manifest.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some(rest) = line.strip_prefix(' ')
+            && let Some(last) = joined.last_mut()
+        {
+            last.push_str(rest);
+        } else {
+            joined.push(line.to_string());
+        }
+    }
+    joined
+        .iter()
+        .find_map(|l| l.strip_prefix("Class-Path:"))
+        .map(|v| v.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn entry_lists_processors(path: &Path, seen: &mut std::collections::HashSet<PathBuf>) -> bool {
+    if !seen.insert(path.to_path_buf()) {
+        return false;
+    }
+    if path.is_dir() {
+        return std::fs::read(path.join(PROCESSOR_SERVICE)).is_ok_and(|t| lists_providers(&t));
+    }
+    let Ok(zip) = merapi_jimage::Zip::open(path) else {
+        return false;
+    };
+    let mut service = None;
+    let mut manifest = None;
+    let _ = zip.scan_names(|offset, name| {
+        if name == PROCESSOR_SERVICE.as_bytes() {
+            service = Some(offset);
+        } else if name.eq_ignore_ascii_case(b"META-INF/MANIFEST.MF") {
+            manifest = Some(offset);
+        }
+    });
+    if service
+        .and_then(|o| zip.read(o).ok())
+        .is_some_and(|t| lists_providers(&t))
+    {
+        return true;
+    }
+    let Some(text) = manifest.and_then(|o| zip.read(o).ok()) else {
+        return false;
+    };
+    let base = path.parent().unwrap_or(Path::new("."));
+    manifest_class_path(&String::from_utf8_lossy(&text))
+        .iter()
+        .any(|entry| entry_lists_processors(&base.join(entry), seen))
+}
+
+pub(crate) fn host_needed(options: &Options, class_path: &[PathBuf]) -> bool {
+    if !options.plugins.is_empty() || !options.class_names.is_empty() {
+        return true;
+    }
+    let mut processor_path = None;
+    let mut flags = options.flags.iter();
+    while let Some(flag) = flags.next() {
+        match flag.as_str() {
+            "-processor" | "--processor-module-path" | "-Xprint" => return true,
+            "-processorpath" | "--processor-path" => {
+                processor_path = flags
+                    .next()
+                    .map(|v| std::env::split_paths(v).collect::<Vec<_>>());
+            }
+            other if other.starts_with("--processor-module-path=") => return true,
+            other => {
+                if let Some(v) = other.strip_prefix("--processor-path=") {
+                    processor_path = Some(std::env::split_paths(v).collect());
+                }
+            }
+        }
+    }
+    let search = processor_path.unwrap_or_else(|| class_path.to_vec());
+    let mut seen = std::collections::HashSet::new();
+    search.iter().any(|p| entry_lists_processors(p, &mut seen))
+}
+
 fn vm_options(options: &Options, java_home: &Path) -> Vec<String> {
     let mut out = vec![format!("-Dapplication.home={}", java_home.display())];
     if let Some(cp) = std::env::var_os("CLASSPATH") {
@@ -453,6 +542,14 @@ mod tests {
         let mapped = map_offset(rewritten, original, at).unwrap();
         assert_eq!(mapped, original.rfind("n;").unwrap());
         assert_eq!(token_at("\"a\\\"b\" +", 0), "\"a\\\"b\"");
+    }
+
+    #[test]
+    fn manifest_entries() {
+        let text = "Manifest-Version: 1.0\r\nClass-Path: a.jar lib/b\r\n .jar\r\nMain-Class: X\r\n";
+        assert_eq!(manifest_class_path(text), vec!["a.jar", "lib/b.jar"]);
+        assert!(lists_providers(b"# none\n  p.Q # c\n"));
+        assert!(!lists_providers(b"# none\n\n"));
     }
 
     #[test]

@@ -329,3 +329,5 @@ plugins/with-processor
 plugins/fallback
 plugins/front-error
 processing/edit-trees-fallback-error
+processing/no-processors-full
+processing/no-processors-only

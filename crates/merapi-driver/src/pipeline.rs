@@ -188,7 +188,23 @@ pub fn compile(
     let source_level = levels.source;
     let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
         std::collections::HashMap::new();
-    if options.processing_enabled() || !options.plugins.is_empty() {
+    let requested = options.processing_enabled() || !options.plugins.is_empty();
+    let host = requested && {
+        let class_path = if options.class_path.is_empty() {
+            match std::env::var_os("CLASSPATH") {
+                Some(cp) => std::env::split_paths(&cp).collect(),
+                None => vec![PathBuf::from(".")],
+            }
+        } else {
+            options.class_path.clone()
+        };
+        crate::processing::host_needed(options, &class_path)
+    };
+    if requested && !host && options.proc_mode_is("only") {
+        reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
+        return reporter.finish();
+    }
+    if host {
         if merapi_jvm::is_embedded() {
             return ExitCode::Delegate;
         }
