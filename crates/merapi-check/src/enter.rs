@@ -3905,6 +3905,17 @@ impl TypeScope<'_> {
                 match self.member_type(owner, &name) {
                     Some(c) => {
                         if self.sources.has_outer_instance(self.model, c) {
+                            let declared = match self.model.complete(c).map(|i| i.nesting) {
+                                Ok(merapi_model::Nesting::Member { outer }) => Some(outer),
+                                _ => None,
+                            };
+                            let qt = match declared {
+                                Some(o) if Some(o) != qt.class_id() => {
+                                    let types = Types::new(self.model, &self.sources.syms);
+                                    crate::generics::TypeOps::as_super(&types, &qt, o).unwrap_or(qt)
+                                }
+                                _ => qt,
+                            };
                             explicit_outer = Some(qt);
                         } else {
                             diagnostics.push(
