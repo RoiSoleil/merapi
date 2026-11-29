@@ -274,8 +274,14 @@ impl ClassCx<'_> {
                     text
                 }
             };
+            let verb = if self.is_interface_class(other.owner) && !self.is_interface_class(m.owner)
+            {
+                "implements"
+            } else {
+                "overrides"
+            };
             let frag = format!(
-                "{} in {} overrides {} in {}",
+                "{} in {} {verb} {} in {}",
                 desc(m),
                 self.types.simple_name(m.owner),
                 desc(other),
@@ -456,10 +462,14 @@ impl ClassCx<'_> {
     fn sites_for_override(&self) -> Vec<ClassId> {
         let mut sites = Vec::new();
         for (i, t) in self.superclass_chain(self.class).into_iter().enumerate() {
-            if i > 0 {
+            if i > 0 && !sites.contains(&t) {
                 sites.push(t);
             }
-            sites.extend(self.direct_interfaces(t));
+            for d in self.direct_interfaces(t) {
+                if !sites.contains(&d) {
+                    sites.push(d);
+                }
+            }
         }
         sites
     }

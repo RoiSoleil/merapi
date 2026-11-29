@@ -131,7 +131,13 @@ impl Attr<'_, '_> {
                 } else {
                     self.arg_list(args)
                 },
-                self.where_clause(&declared)
+                self.where_clause(
+                    &declared
+                        .iter()
+                        .cloned()
+                        .chain(args.iter().map(|a| a.ty.clone()))
+                        .collect::<Vec<_>>()
+                )
             );
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();

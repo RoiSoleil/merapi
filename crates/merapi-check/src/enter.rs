@@ -1184,6 +1184,7 @@ impl Sources {
                 .map(|(n, v)| (*n, *v, true))
                 .collect(),
             static_ctx: false,
+            header: false,
         }
     }
 
@@ -1544,8 +1545,22 @@ impl Sources {
         match self.class_index(class) {
             Some(i) => {
                 let c = &self.classes()[i];
-                let kind = if c.is_interface { "interface" } else { "class" };
-                format!("{kind} {}", c.simple_name)
+                let kind = if c.node.kind == ANNOTATION_TYPE_DECL {
+                    "@interface"
+                } else if c.is_interface {
+                    "interface"
+                } else {
+                    "class"
+                };
+                let mut name = c.simple_name.to_string();
+                let mut current = c;
+                while current.kind == NestKind::Member
+                    && let Some(o) = current.outer
+                {
+                    current = &self.classes()[o];
+                    name = format!("{}.{name}", current.simple_name);
+                }
+                format!("{kind} {name}")
             }
             None => types.location(class),
         }
@@ -1599,7 +1614,9 @@ impl Sources {
         }
         let file = &self.files[class.file];
         let mut diagnostics = Vec::new();
-        let scope = self.type_scope(model, index);
+        let mut scope = self.type_scope(model, index);
+        scope.header = true;
+        let scope = scope;
         let types = Types::new(model, &self.syms);
         let mut superclass = None;
         let mut interfaces = Vec::new();
@@ -1714,31 +1731,10 @@ impl Sources {
                 interfaces.push(Type::class(a));
             }
         }
-        self.header_locations(model, index, &mut diagnostics);
         Supers {
             superclass,
             interfaces,
             diagnostics,
-        }
-    }
-
-    fn header_locations(&self, model: &Model, index: usize, diagnostics: &mut [Diagnostic]) {
-        let class = &self.classes()[index];
-        let own = self.location(model, class.id);
-        let outer = class
-            .outer
-            .map(|o| self.location(model, self.classes()[o].id));
-        for d in diagnostics.iter_mut() {
-            if d.key != messages::CANT_RESOLVE_TYPE || d.args.get(1) != Some(&own) {
-                continue;
-            }
-            match &outer {
-                Some(location) => d.args[1] = location.clone(),
-                None => {
-                    d.key = messages::CANT_RESOLVE_TYPE_NO_LOCATION;
-                    d.args.truncate(1);
-                }
-            }
         }
     }
 
@@ -1815,6 +1811,7 @@ impl Sources {
         let mut throws_pending = Vec::new();
         let types = Types::new(model, &self.syms);
         let mut scope = self.type_scope(model, index);
+        scope.header = true;
         let mut type_vars: Vec<TypeVarInfo> = Vec::new();
         let class_params = match self.decl_type_params(index) {
             Some(tps) => self.declare_type_params(
@@ -1828,7 +1825,7 @@ impl Sources {
             ),
             None => Vec::new(),
         };
-        self.header_locations(model, index, &mut diagnostics);
+        scope.header = false;
         let scope = scope;
         let decl = self.decl(index);
         let mods = decl.as_ref().and_then(decl_modifiers);
@@ -3062,6 +3059,7 @@ pub struct TypeScope<'a> {
     pub class: Option<ClassId>,
     pub vars: Vec<(Symbol, TypeVarId, bool)>,
     pub static_ctx: bool,
+    pub header: bool,
 }
 
 struct LocalCx<'a> {
@@ -3729,6 +3727,32 @@ impl TypeScope<'_> {
         self.sources.find_member_type(self.model, owner, name)
     }
 
+    fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
+        if self.header {
+            let outer = self
+                .class
+                .and_then(|c| self.sources.class_index(c))
+                .and_then(|i| self.sources.classes()[i].outer)
+                .map(|o| {
+                    self.sources
+                        .location(self.model, self.sources.classes()[o].id)
+                });
+            return match outer {
+                Some(location) => Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                    .arg(name)
+                    .arg(location)
+                    .at(at),
+                None => Diagnostic::error(messages::CANT_RESOLVE_TYPE_NO_LOCATION)
+                    .arg(name)
+                    .at(at),
+            };
+        }
+        Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+            .arg(name)
+            .arg(self.location())
+            .at(at)
+    }
+
     fn location(&self) -> String {
         match self.class {
             Some(c) => self.sources.location(self.model, c),
@@ -4101,12 +4125,8 @@ impl TypeScope<'_> {
                     TypeOrPackage::Package(name)
                 }
                 _ => {
-                    diagnostics.push(
-                        Diagnostic::error(messages::CANT_RESOLVE_TYPE)
-                            .arg(name)
-                            .arg(self.location())
-                            .at(token_span(file, &name_tok)),
-                    );
+                    diagnostics
+                        .push(self.cant_resolve_unqualified(name, token_span(file, &name_tok)));
                     TypeOrPackage::Missing
                 }
             },

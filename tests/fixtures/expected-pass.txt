@@ -290,6 +290,7 @@ lints/maxwarns
 lints/notes-plural
 lints/nowarn
 lints/options-disabled
+lints/override-interfaces
 lints/serial-overrides
 lints/source8-internal-api
 lints/sun-proprietary

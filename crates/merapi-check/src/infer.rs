@@ -370,6 +370,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.params = i.method_type.params.to_vec();
             cand.ret = i.method_type.ret.clone();
             cand.thrown = i.method_type.throws.clone();
+            cand.unchecked_infer = i.unchecked;
             cand.infer = false;
             cand.bad_type_args = None;
             let phase = if i.varargs { 3 } else { 2 };
