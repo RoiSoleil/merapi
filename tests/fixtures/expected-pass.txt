@@ -18,6 +18,7 @@ basic/control-flow
 basic/ctor-ref-type-qualifier
 basic/debug-vars
 basic/deep-expressions
+basic/default-overrides-inherited-abstract
 basic/definite-assignment
 basic/deprecation-note
 basic/diamond-anonymous

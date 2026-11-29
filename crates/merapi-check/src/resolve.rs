@@ -774,6 +774,15 @@ impl Attr<'_, '_> {
                         out[i] = candidate;
                     }
                     out[i].thrown = merged.into_boxed_slice();
+                } else if out[i].flags.contains(Flags::ABSTRACT)
+                    && !info.flags.contains(Flags::ABSTRACT)
+                    && id.class != out[i].owner
+                    && self.types().is_subclass(id.class, out[i].owner)
+                    && self.accessible(id.class, info.flags, site)
+                {
+                    let mut candidate = self.member_cand(site_ty, id.class, info, targs);
+                    candidate.method = Some(id);
+                    out[i] = candidate;
                 }
                 continue;
             }
