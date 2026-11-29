@@ -82,6 +82,7 @@ basic/most-specific-capture-bounds
 basic/most-specific-capture-lower
 basic/mref-capture-return
 basic/mref-exact-wildcard-return
+basic/mref-generic-wildcard-param
 basic/multi-class-file
 basic/nested-access
 basic/nested-access-boxed

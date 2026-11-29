@@ -660,7 +660,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         pos: TextSize,
     ) -> Option<Instantiation<'static>> {
         let mt = self.types().mt?;
-        let args: Vec<ArgType<'static>> = l.args.iter().cloned().map(ArgType::Standalone).collect();
+        let args: Vec<ArgType<'static>> = l
+            .args
+            .iter()
+            .map(|a| ArgType::Standalone(self.mref_capture(pos, false, a)))
+            .collect();
         let m = l.method?;
         let r = if l.diamond {
             let class = l.site.class_id()?;
