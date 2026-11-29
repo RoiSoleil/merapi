@@ -593,7 +593,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
-        let (cand, phase, args) = if use_infer {
+        let (mut cand, phase, args) = if use_infer {
             match self.resolve_inferred(
                 &site_ty,
                 &cands,
@@ -676,8 +676,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.check_deprecated_cand(&cand, at);
         let call_at = self.span_at(pos, node);
         self.check_call_args(&cand, phase, &args, mc.args(), call_at);
-        let param_types: Box<[Type]> = cand.params.clone().into();
-        let args = self.convert_args(&cand, phase, args, pos);
+        let polymorphic = cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC);
+        let mut param_types: Box<[Type]> = cand.params.clone().into();
+        let args = if polymorphic {
+            let (params, ret) = self.polymorphic_signature(&cand, &args, node);
+            param_types = params.into();
+            cand.ret = ret;
+            args
+        } else {
+            self.convert_args(&cand, phase, args, pos)
+        };
         let super_call = matches!(site, Site::Super);
         if super_call && cand.flags.contains(Flags::ABSTRACT) {
             let desc = format!("{}({})", name, self.types().display_list(&cand.params));
@@ -700,7 +708,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ));
             }
         }
-        let (kind, member) = self.invoke_kind(&cand, site_class, super_call);
+        let (kind, mut member) = self.invoke_kind(&cand, site_class, super_call);
+        if polymorphic {
+            member.descriptor = merapi_span::Symbol::intern(
+                &merapi_model::types::method_descriptor(&param_types, &cand.ret, self.model()),
+            );
+        }
         let mut ret = self.types().upper_bound(&cand.ret);
         if name == "getClass"
             && cand.params.is_empty()
@@ -1255,6 +1268,45 @@ impl<'a, 'c> Attr<'a, 'c> {
             component,
             pos,
         )
+    }
+
+    fn polymorphic_signature(
+        &mut self,
+        cand: &crate::resolve::Cand,
+        args: &[Expr],
+        node: &SyntaxNode,
+    ) -> (Vec<Type>, Type) {
+        let params: Vec<Type> = args
+            .iter()
+            .map(|a| match &a.ty {
+                Type::Null => Type::class(
+                    self.model()
+                        .find("java/lang/Void")
+                        .unwrap_or(self.syms().object),
+                ),
+                t => self.types().erasure(t),
+            })
+            .collect();
+        if cand.ret != Type::class(self.syms().object) {
+            return (params, cand.ret.clone());
+        }
+        let mut outer = node.parent();
+        while let Some(p) = outer.as_ref().filter(|p| p.kind() == PAREN_EXPR) {
+            outer = p.parent();
+        }
+        let direct = node.parent();
+        let ret = match outer {
+            Some(p) if p.kind() == CAST_EXPR => match ast::CastExpr::cast(p).and_then(|c| c.ty()) {
+                Some(t) => {
+                    let t = self.resolve_type_node(&t);
+                    self.types().erasure(&t)
+                }
+                None => Type::class(self.syms().object),
+            },
+            _ if direct.is_some_and(|p| p.kind() == EXPR_STMT) => Type::Void,
+            _ => Type::class(self.syms().object),
+        };
+        (params, ret)
     }
 
     fn cast(&mut self, c: &ast::CastExpr) -> Expr {

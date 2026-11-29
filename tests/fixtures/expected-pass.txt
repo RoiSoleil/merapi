@@ -106,6 +106,7 @@ basic/release8
 basic/release8-run
 basic/sealed-classes
 basic/sieve
+basic/signature-polymorphic
 basic/source8-target8
 basic/sourcepath-from-classpath
 basic/sourcepath-implicit
