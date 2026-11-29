@@ -657,6 +657,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         l: &Lookup,
         targs: Option<&[Type]>,
         target: Target<'_>,
+        pos: TextSize,
     ) -> Option<Instantiation<'static>> {
         let mt = self.types().mt?;
         let args: Vec<ArgType<'static>> = l.args.iter().cloned().map(ArgType::Standalone).collect();
@@ -665,7 +666,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             let class = l.site.class_id()?;
             mt.check_diamond(class, None, m, &args, l.phase, target)
         } else {
-            let cap = mt.capture(&l.site);
+            let key = (pos, l.site.clone());
+            let cached = self.cx.mref_captures.borrow().get(&key).cloned();
+            let cap = cached.unwrap_or_else(|| {
+                let cap = mt.capture(&l.site);
+                self.cx.mref_captures.borrow_mut().insert(key, cap.clone());
+                cap
+            });
             mt.check_method(&cap, m, &args, targs, l.phase, target)
         };
         r.ok()
@@ -756,7 +763,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Vec::new(),
             ),
             Kind::ArrayClone => MethodType::new(Vec::new(), lookup.site.clone(), Vec::new()),
-            _ => match self.mref_instantiate(&lookup, targs.as_deref(), target) {
+            _ => match self.mref_instantiate(&lookup, targs.as_deref(), target, pos) {
                 Some(Instantiation::Done(i)) => i.method_type.clone(),
                 Some(Instantiation::Partial(p)) => {
                     let mt = self.types().mt.expect("merapi-types");
@@ -1556,7 +1563,12 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             Kind::ArrayCtor | Kind::ArrayClone => None,
             _ => {
                 let target = if void { Target::None } else { Target::AnyPoly };
-                match env.mref_instantiate(&lookup, self.targs.as_deref(), target) {
+                match env.mref_instantiate(
+                    &lookup,
+                    self.targs.as_deref(),
+                    target,
+                    TextSize::from(self.pos()),
+                ) {
                     None if !void => return Err(self.fail("")),
                     i => i,
                 }

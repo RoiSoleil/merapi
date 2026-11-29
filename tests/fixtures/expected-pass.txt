@@ -60,6 +60,7 @@ basic/logic
 basic/m2-regressions
 basic/methodref-forms
 basic/module-import
+basic/mref-capture-return
 basic/multi-class-file
 basic/nested-access
 basic/nested-access-boxed

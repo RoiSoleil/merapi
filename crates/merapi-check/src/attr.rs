@@ -36,6 +36,7 @@ pub struct ClassCx<'a> {
     pub preview: bool,
     pub uses_preview: std::cell::Cell<bool>,
     pub(crate) candidates: std::cell::RefCell<crate::resolve::CandidateCache>,
+    pub(crate) mref_captures: std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, Type), Type>>,
 }
 
 impl ClassCx<'_> {
@@ -1373,6 +1374,7 @@ impl<'a> ClassCx<'a> {
             preview: sources.options.preview,
             uses_preview: std::cell::Cell::new(false),
             candidates: Default::default(),
+            mref_captures: Default::default(),
         })
     }
 
