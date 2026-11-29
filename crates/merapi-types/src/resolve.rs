@@ -135,6 +135,20 @@ impl ArgCheck<'_, '_> {
         }
     }
 
+    pub fn check_nested_call_thrown(
+        &mut self,
+        partial: &Rc<PartialCall<'_>>,
+        req: &Type,
+    ) -> Result<Vec<Type>, MethodCheckDetail> {
+        let record = self
+            .types
+            .check_poly_call(partial, req, false, self.ics, None, self.mode, self.warn)?;
+        Ok(match record {
+            PolyRecord::Propagated { partial, .. } => partial.thrown_types(self.types),
+            PolyRecord::Solved(i) => i.method_type.throws.to_vec(),
+        })
+    }
+
     pub fn origin(&self, t: &Type) -> Type {
         let mut t = t.clone();
         for ic in self.ics {

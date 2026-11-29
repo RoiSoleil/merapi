@@ -42,6 +42,7 @@ basic/flexible-ctor
 basic/flow-targets
 basic/foreach-captured-element
 basic/frames
+basic/functional-thrown-nested-generic
 basic/generic-call-wildcard-arg
 basic/generic-ctor-arg
 basic/generics-basic

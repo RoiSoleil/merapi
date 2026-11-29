@@ -926,7 +926,8 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         body: &LambdaBody<'_>,
         ret: &Type,
         pos: u32,
-    ) -> Result<(), MethodCheckDetail> {
+    ) -> Result<Vec<Type>, MethodCheckDetail> {
+        let mut call_thrown = Vec::new();
         let void = matches!(ret, Type::Void);
         if body.expression {
             let r = body.returns.first();
@@ -938,15 +939,15 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                         "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)",
                     ));
                 }
-                return Ok(());
+                return Ok(call_thrown);
             }
             if let Some(r) = r
                 && let Some(arg) = &r.arg
             {
-                cx.check_nested(arg, ret)
+                self.check_return_arg(cx, arg, ret, &mut call_thrown)
                     .map_err(|d| self.wrap_return(r.pos, d))?;
             }
-            return Ok(());
+            return Ok(call_thrown);
         }
         for r in &body.returns {
             match (&r.arg, void) {
@@ -963,7 +964,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                     ));
                 }
                 (Some(arg), false) => {
-                    cx.check_nested(arg, ret)
+                    self.check_return_arg(cx, arg, ret, &mut call_thrown)
                         .map_err(|d| self.wrap_return(r.pos, d))?;
                 }
                 (None, true) => {}
@@ -975,7 +976,23 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 MethodCheckDetail::functional(pos, "missing return value"),
             ));
         }
-        Ok(())
+        Ok(call_thrown)
+    }
+
+    fn check_return_arg(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        arg: &ArgType<'_>,
+        ret: &Type,
+        thrown: &mut Vec<Type>,
+    ) -> Result<(), MethodCheckDetail> {
+        match arg {
+            ArgType::Call(p) => {
+                thrown.extend(cx.check_nested_call_thrown(p, ret)?);
+                Ok(())
+            }
+            other => cx.check_nested(other, ret),
+        }
     }
 }
 
@@ -1161,15 +1178,11 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
                 &fresh
             }
         };
-        self.check_returns(cx, body, &ret, pos)?;
+        let call_thrown = self.check_returns(cx, body, &ret, pos)?;
         if cx.mode == DeferredMode::Check && cx.is_free_any(&desc.throws) {
             let mut thrown =
                 crate::exc::lambda_thrown(self.env.cx.file, self.env.types(), &body.body);
-            for r in &body.returns {
-                if let Some(ArgType::Call(p)) = &r.arg {
-                    thrown.extend(p.thrown_types(cx.types));
-                }
-            }
+            thrown.extend(call_thrown);
             cx.check_ex_constraints(&thrown, &desc.throws);
         }
         Ok(())

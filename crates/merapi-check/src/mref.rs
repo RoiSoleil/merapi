@@ -1612,8 +1612,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
                 if lookup.kind == Kind::Ctor && !lookup.diamond {
                     lookup.site.clone()
                 } else {
-                    let thrown = p.thrown_types(cx.types);
-                    cx.check_nested(&ArgType::Call(p), &desc.ret).map_err(|d| {
+                    let thrown = cx.check_nested_call_thrown(&p, &desc.ret).map_err(|d| {
                         MethodCheckDetail::functional_with(
                             self.pos(),
                             "bad return type in method reference",
