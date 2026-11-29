@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
