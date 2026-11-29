@@ -71,6 +71,7 @@ basic/lambda-debug
 basic/lambda-inference
 basic/lambda-misc
 basic/lambda-most-specific-generic
+basic/lambda-return-captured-wildcard
 basic/lambda-review
 basic/lambda-streams
 basic/lambda-wildcard-arg-reattributed

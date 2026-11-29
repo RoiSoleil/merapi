@@ -540,11 +540,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.diags.truncate(mark);
                 return (v, ArgType::Call(p));
             }
-            let t = ArgType::Standalone(v.ty.clone());
+            let t = ArgType::Standalone(self.arg_capture(&v));
             return (v, t);
         }
         let v = self.expr(e);
-        let t = ArgType::Standalone(v.ty.clone());
+        let t = ArgType::Standalone(self.arg_capture(&v));
         (v, t)
     }
 
@@ -556,7 +556,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         let key = if matches!(v.ty, Type::Void) {
             Some(messages::INCOMPATIBLE_TYPES)
         } else {
-            self.conversion_error(&v, ret)
+            self.conversion_error(&v, ret).and_then(|key| {
+                if self.types().mt.is_none() {
+                    return Some(key);
+                }
+                let mut probe = Expr::new(ExprKind::Error, self.arg_capture(&v), v.pos);
+                probe.constant = v.constant.clone();
+                self.conversion_error(&probe, ret).map(|_| key)
+            })
         };
         if let Some(key) = key {
             let found = self.display(&v.ty);

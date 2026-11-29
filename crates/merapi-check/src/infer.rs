@@ -293,7 +293,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         (e, t, None)
     }
 
-    fn arg_capture(&self, e: &Expr) -> Type {
+    pub(crate) fn arg_capture(&self, e: &Expr) -> Type {
         if matches!(e.ty, Type::Class(_)) {
             self.mref_capture(e.pos, false, &e.ty)
         } else {
