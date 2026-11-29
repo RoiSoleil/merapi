@@ -647,15 +647,15 @@ impl Rewriter<'_> {
 
 type CtorParams = Vec<(usize, Option<LocalId>, Vec<(u32, LocalId, LocalId)>)>;
 
-fn outer_this_name(units: &[ClassUnit], nest: &Nest, c: usize) -> Symbol {
+fn outer_this_name(units: &[ClassUnit], outer: &[Option<usize>], c: usize) -> Symbol {
     let mut level = 0;
-    let mut cur = nest.outer[c];
+    let mut cur = outer[c];
     while let Some(o) = cur {
         if !units[o].nest.has_outer_this {
             break;
         }
         level += 1;
-        cur = nest.outer[o];
+        cur = outer[o];
     }
     let mut name = format!("this${level}");
     while units[c].fields.iter().any(|f| f.name.as_str() == name) {
@@ -679,6 +679,10 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
     let outer: Vec<Option<usize>> = units
         .iter()
         .map(|u| u.nest.outer.and_then(|o| index.get(&o).copied()))
+        .collect();
+    let instance_outer: Vec<Option<usize>> = units
+        .iter()
+        .map(|u| u.nest.instance_outer.and_then(|o| index.get(&o).copied()))
         .collect();
     let mut frame_owner = FxHashMap::default();
     for (i, u) in units.iter().enumerate() {
@@ -740,11 +744,11 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
     }
     let outer_this: Vec<Option<MemberRef>> = (0..units.len())
         .map(|c| {
-            let o = outer[c]?;
+            let o = instance_outer[c]?;
             if !units[c].nest.has_outer_this {
                 return None;
             }
-            let name = outer_this_name(units, &nest, c);
+            let name = outer_this_name(units, &instance_outer, c);
             Some(MemberRef {
                 owner: units[c].class,
                 name,
@@ -761,7 +765,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
         access_count: vec![0; units.len()],
         model,
         index,
-        outer: outer.clone(),
+        outer: instance_outer.clone(),
         classes: units.iter().map(|u| u.class).collect(),
         outer_this,
         used: vec![false; units.len()],
@@ -778,7 +782,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 continue;
             }
             let outer_param = if has_outer {
-                let o = outer[c]
+                let o = instance_outer[c]
                     .map(|o| Type::class(rw.classes[o]))
                     .unwrap_or(Type::Error);
                 let id = LocalId(m.locals.len() as u32);
@@ -909,7 +913,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 descriptor: f.descriptor,
                 flags: Flags(Flags::FINAL.0 | Flags::SYNTHETIC.0),
                 constant: None,
-                ty: Type::class(rw.classes[outer[c].unwrap_or(c)]),
+                ty: Type::class(rw.classes[instance_outer[c].unwrap_or(c)]),
                 has_init: false,
                 pos: unit.decl_pos,
                 signature: None,
@@ -989,7 +993,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 });
             }
             if let (Some(p), Some(f)) = (outer_param, outer_field) {
-                let oty = Type::class(rw.classes[outer[c].unwrap_or(c)]);
+                let oty = Type::class(rw.classes[instance_outer[c].unwrap_or(c)]);
                 let mut value = Expr::new(ExprKind::Local(p), oty.clone(), pos);
                 if null_check {
                     value = Expr::new(ExprKind::NullCheck(Box::new(value)), oty.clone(), pos);

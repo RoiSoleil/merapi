@@ -727,6 +727,7 @@ pub struct AnonThrow {
 #[derive(Clone, Debug, Default)]
 pub struct Nest {
     pub outer: Option<ClassId>,
+    pub instance_outer: Option<ClassId>,
     pub has_outer_this: bool,
     pub outer_this: Option<MemberRef>,
     pub outer_this_used: bool,

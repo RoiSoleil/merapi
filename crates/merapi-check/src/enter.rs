@@ -162,6 +162,7 @@ pub struct SourceClass {
     pub enclosing_member: Option<usize>,
     pub static_ctx: bool,
     pub has_outer_this: bool,
+    pub early: bool,
     anon: parking_lot::RwLock<Option<AnonInfo>>,
     permitted: OnceLock<Vec<ClassId>>,
     supers: OnceLock<Supers>,
@@ -486,6 +487,7 @@ struct Discover<'a> {
     module: ModuleId,
     counters: FxHashMap<(Symbol, Symbol), u32>,
     diagnostics: &'a mut Vec<Diagnostic>,
+    early: bool,
 }
 
 pub fn class_decl_kind(kind: merapi_syntax::SyntaxKind) -> bool {
@@ -548,6 +550,12 @@ impl Discover<'_> {
             self.diagnostics
                 .extend(check_flags(target, Flags(checked), decl_span));
         }
+        let early = self.early && matches!(kind, NestKind::Local | NestKind::Anonymous);
+        let early_outer = !early
+            || outer
+                .and_then(|o| o.checked_sub(self.base))
+                .and_then(|o| self.classes.get(o))
+                .is_some_and(|c| c.has_outer_this);
         let has_outer_this = match kind {
             NestKind::Top => false,
             NestKind::Member => {
@@ -555,8 +563,8 @@ impl Discover<'_> {
                     && !implicitly_static(node.kind())
                     && !outer_is_interface
             }
-            NestKind::Local => !static_ctx && !implicitly_static(node.kind()),
-            NestKind::Anonymous => !static_ctx,
+            NestKind::Local => !static_ctx && !implicitly_static(node.kind()) && early_outer,
+            NestKind::Anonymous => !static_ctx && early_outer,
         };
         let local_annotation = node.kind() == ANNOTATION_TYPE_DECL
             && (kind == NestKind::Local || self.inside_local(outer));
@@ -593,6 +601,7 @@ impl Discover<'_> {
             enclosing_member,
             static_ctx: !has_outer_this,
             has_outer_this,
+            early,
             anon: parking_lot::RwLock::new(None),
             permitted: OnceLock::new(),
             supers: OnceLock::new(),
@@ -621,6 +630,20 @@ impl Discover<'_> {
         let Some(body) = body else {
             return index;
         };
+        let saved_early = std::mem::replace(&mut self.early, false);
+        self.walk_members(&body, index, &internal, is_interface);
+        self.early = saved_early;
+        index
+    }
+
+    fn walk_members(
+        &mut self,
+        body: &SyntaxNode,
+        index: usize,
+        internal: &str,
+        is_interface: bool,
+    ) {
+        let internal = internal.to_string();
         let mut member_index = 0usize;
         for child in body.children() {
             if child.kind() == ENUM_CONSTANT {
@@ -667,7 +690,7 @@ impl Discover<'_> {
                 self.classes[index - self.base].members.push(child_index);
                 continue;
             }
-            let member_static = match member {
+            let member_static = match &member {
                 ast::Member::FieldDecl(f) => {
                     is_interface || f.modifiers().is_some_and(|m| m.has(STATIC_KW))
                 }
@@ -675,9 +698,44 @@ impl Discover<'_> {
                 ast::Member::Initializer(i) => i.is_static(),
                 _ => false,
             };
+            if let ast::Member::ConstructorDecl(c) = &member {
+                self.constructor(c, index, &internal, this_member);
+                continue;
+            }
             self.code(&child, index, &internal, Some(this_member), member_static);
         }
-        index
+    }
+
+    fn constructor(
+        &mut self,
+        c: &ast::ConstructorDecl,
+        index: usize,
+        internal: &str,
+        member: usize,
+    ) {
+        let body = c.syntax().children().find(|n| n.kind() == BLOCK);
+        let prologue_end = body.as_ref().and_then(|b| {
+            b.children().position(|n| {
+                matches!(
+                    ast::Stmt::cast(n),
+                    Some(ast::Stmt::ExprStmt(es)) if matches!(
+                        es.expr(),
+                        Some(ast::Expr::MethodCall(mc)) if mc.is_constructor_invocation()
+                    )
+                )
+            })
+        });
+        for child in c.syntax().children() {
+            if Some(&child) != body.as_ref() {
+                self.code_node(&child, index, internal, Some(member), false);
+                continue;
+            }
+            for (i, stmt) in child.children().enumerate() {
+                self.early = prologue_end.is_some_and(|end| i <= end);
+                self.code_node(&stmt, index, internal, Some(member), false);
+            }
+            self.early = false;
+        }
     }
 
     fn inside_local(&self, mut outer: Option<usize>) -> bool {
@@ -799,6 +857,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             module: unit.module,
             counters: FxHashMap::default(),
             diagnostics: &mut diagnostics,
+            early: false,
         };
         let is_package_info = unit
             .path
@@ -1867,8 +1926,7 @@ impl Sources {
         }
         flags = Flags(class_flags);
         let outer_desc = if class.has_outer_this {
-            class
-                .outer
+            self.instance_outer(index)
                 .map(|o| format!("L{};", model.class_name(self.classes()[o].id)))
                 .unwrap_or_default()
         } else {
@@ -3241,6 +3299,22 @@ impl Sources {
         }
     }
 
+    pub fn instance_outer(&self, index: usize) -> Option<usize> {
+        let class = &self.classes()[index];
+        if class.early {
+            class.outer.and_then(|o| self.classes()[o].outer)
+        } else {
+            class.outer
+        }
+    }
+
+    pub fn instance_outer_class(&self, model: &Model, class: ClassId) -> Option<ClassId> {
+        match self.class_index(class) {
+            Some(i) => self.instance_outer(i).map(|o| self.classes()[o].id),
+            None => self.outer_class(model, class),
+        }
+    }
+
     pub fn outer_class(&self, model: &Model, class: ClassId) -> Option<ClassId> {
         match self.class_index(class) {
             Some(i) => self.classes()[i].outer.map(|o| self.classes()[o].id),
@@ -3260,8 +3334,7 @@ impl Sources {
             .map(|(_, v)| Type::TypeVar(*v))
             .collect();
         let outer = if class.has_outer_this {
-            class
-                .outer
+            self.instance_outer(index)
                 .map(|o| self.source_this_type(o))
                 .filter(needs_signature)
         } else {

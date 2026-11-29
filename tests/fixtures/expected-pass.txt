@@ -30,6 +30,7 @@ basic/default-overrides-inherited-abstract
 basic/definite-assignment
 basic/deprecation-note
 basic/diamond-anonymous
+basic/early-construction-classes
 basic/enum-basic
 basic/enum-features
 basic/enum-switch

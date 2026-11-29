@@ -29,7 +29,7 @@ impl Sources {
         params.extend(anon.ctor_params.iter().cloned());
         let mut d = String::from("(");
         if class.has_outer_this
-            && let Some(o) = class.outer
+            && let Some(o) = self.instance_outer(index)
         {
             d.push_str(&format!("L{};", model.class_name(self.classes()[o].id)));
         }
@@ -91,6 +91,7 @@ impl Sources {
         }
         Nest {
             outer,
+            instance_outer: self.instance_outer(index).map(|o| self.classes()[o].id),
             has_outer_this: class.has_outer_this,
             outer_this: None,
             outer_this_used: false,
@@ -150,7 +151,12 @@ pub fn nest_info(cx: &ClassCx<'_>) -> Nest {
 
 pub fn recompute_instances(sources: &Sources, inner: usize, outers: &mut [OuterLevel<'_>]) {
     let mut instance = sources.classes()[inner].has_outer_this;
-    for level in outers.iter_mut() {
+    let early = sources.classes()[inner].early;
+    for (k, level) in outers.iter_mut().enumerate() {
+        if k == 0 && early {
+            level.instance = false;
+            continue;
+        }
         level.instance = instance;
         instance = instance && sources.classes()[level.index].has_outer_this;
     }
@@ -1015,8 +1021,20 @@ impl<'a> Attr<'a, '_> {
             pos,
         );
         if self.cx.sources.classes()[index].has_outer_this {
-            let this = Expr::new(ExprKind::This, self.cx.this_type.clone(), pos);
-            Self::insert_outer_arg(&mut e, this);
+            let outer = if self.cx.sources.classes()[index].early {
+                let o = self
+                    .cx
+                    .sources
+                    .instance_outer(index)
+                    .map(|o| self.cx.sources.classes()[o].id);
+                o.and_then(|o| self.implicit_this(o, None, pos))
+            } else {
+                Some(Expr::new(ExprKind::This, self.cx.this_type.clone(), pos))
+            };
+            match outer {
+                Some(o) => Self::insert_outer_arg(&mut e, o),
+                None => return Expr::error(pos),
+            }
         }
         e
     }

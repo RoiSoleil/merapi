@@ -954,7 +954,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let outer = match qualifier {
             Some(q) => Some(q),
-            None => match sources.outer_class(self.model(), site) {
+            None => match sources.instance_outer_class(self.model(), site) {
                 Some(o) => self.implicit_this(o, Some(at), pos),
                 None => None,
             },
@@ -1237,7 +1237,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let ty = q.ty.clone();
                     Some(Expr::new(ExprKind::NullCheck(Box::new(q)), ty, pos))
                 }
-                None => match sources.outer_class(self.model(), class) {
+                None => match sources.instance_outer_class(self.model(), class) {
                     Some(o) => self.implicit_this(o, Some(at), pos),
                     None => None,
                 },
