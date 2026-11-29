@@ -148,7 +148,7 @@ The oracle compares 244 fixtures with `javac` 27 (and the 223 that run on JDK 21
 
 A triage of 10 real projects (Apache Commons, Gson, Jsoup) found 3 silent miscompilations, all fixed, and 13 error families, most fixed. The ladder rungs have not yet been measured with the ecj-non-regression-test runner.
 
-Known gaps: type annotations inside method bodies are not emitted; private constructors are reached through relaxed access instead of access constructors below target 11; primitive patterns are not implemented; `var` below source 10 is not rejected the way `javac` does; final locals with a constant initializer are stored like other locals (javac `Gen.visitVarDef` emits no store without `-g:vars`); `ecj` mode (M9b).
+Known gaps: type annotations inside method bodies are not emitted; primitive patterns are not implemented; `var` below source 10 is not rejected the way `javac` does; final locals with a constant initializer are stored like other locals (javac `Gen.visitVarDef` emits no store without `-g:vars`); `ecj` mode (M9b).
 
 Milestones overlap: once M1 lands, front-end, type system, codegen and test corpora progress in parallel worktrees.
 

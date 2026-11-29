@@ -1098,56 +1098,10 @@ fn unit_exprs<'u>(unit: &'u ClassUnit, f: &mut dyn FnMut(&'u Stmt), g: &mut dyn 
     }
 }
 
-fn relax_constructors(units: &mut [ClassUnit]) {
-    let mut used: Vec<MemberRef> = Vec::new();
-    for u in units.iter() {
-        let current = u.class;
-        let mut visit = |e: &Expr| {
-            let m = match &e.kind {
-                ExprKind::New { ctor, .. } => Some(*ctor),
-                ExprKind::Invoke { method, .. } if method.name.as_str() == "<init>" => {
-                    Some(*method)
-                }
-                _ => None,
-            };
-            if let Some(m) = m
-                && m.owner != current
-            {
-                used.push(m);
-            }
-        };
-        for m in &u.methods {
-            if let Some(b) = &m.body {
-                crate::nested::walk_stmts(&b.stmts, &mut |e, _| visit(e));
-            }
-        }
-        for init in &u.initializers {
-            match init {
-                Initializer::Field { value, .. } => {
-                    crate::nested::walk_expr(value, false, &mut |e, _| visit(e))
-                }
-                Initializer::Block { body, .. } => {
-                    crate::nested::walk_stmts(&body.stmts, &mut |e, _| visit(e))
-                }
-            }
-        }
-    }
-    for u in units.iter_mut() {
-        for m in u.methods.iter_mut() {
-            if m.flags.contains(Flags::PRIVATE)
-                && used
-                    .iter()
-                    .any(|r| r.owner == u.class && r.name == m.name && r.descriptor == m.descriptor)
-            {
-                m.flags = Flags(m.flags.0 & !Flags::PRIVATE.0);
-            }
-        }
-    }
-}
-
-pub fn private_access(model: &Model, units: &mut [ClassUnit], private: bool) {
+pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: u16) {
+    let private = major_version < 55;
     if private {
-        relax_constructors(units);
+        crate::accessctor::access_constructors(model, units, major_version);
     }
     let nest: Vec<ClassId> = units.iter().map(|u| u.class).collect();
     let env = Env {
