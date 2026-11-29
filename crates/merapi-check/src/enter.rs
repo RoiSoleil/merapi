@@ -4009,26 +4009,41 @@ impl TypeScope<'_> {
                         })) =>
             {
                 let (qt, _) = self.resolve_generic_class(&q, diagnostics);
+                let Some(tok) = name_tok.clone() else {
+                    return (Type::Error, false);
+                };
+                let name = ast::token_name(&tok).to_string();
+                let via_type_var = matches!(qt, Type::TypeVar(_));
                 let qt = match &qt {
-                    Type::TypeVar(v) => self
-                        .model
-                        .type_var_info(*v)
-                        .and_then(|i| {
-                            i.class_bound
-                                .clone()
-                                .or_else(|| i.interface_bounds.first().cloned())
-                        })
-                        .unwrap_or(Type::Error),
+                    Type::TypeVar(v) => {
+                        let bounds: Vec<Type> = self
+                            .model
+                            .type_var_info(*v)
+                            .map(|i| {
+                                i.class_bound
+                                    .iter()
+                                    .chain(i.interface_bounds.iter())
+                                    .cloned()
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        bounds
+                            .iter()
+                            .find(|b| {
+                                b.class_id()
+                                    .is_some_and(|c| self.member_type(c, &name).is_some())
+                            })
+                            .or(bounds.first())
+                            .cloned()
+                            .unwrap_or(Type::Error)
+                    }
                     _ => qt,
                 };
                 let Some(owner) = qt.class_id() else {
                     return (Type::Error, false);
                 };
-                let Some(tok) = name_tok.clone() else {
-                    return (Type::Error, false);
-                };
-                let name = ast::token_name(&tok).to_string();
                 match self.member_type(owner, &name) {
+                    Some(c) if via_type_var && !self.sources.has_outer_instance(self.model, c) => c,
                     Some(c) => {
                         if self.sources.has_outer_instance(self.model, c) {
                             let declared = match self.model.complete(c).map(|i| i.nesting) {

@@ -86,6 +86,7 @@ basic/lambda-streams
 basic/lambda-wildcard-arg-reattributed
 basic/logic
 basic/m2-regressions
+basic/member-type-via-type-variable
 basic/methodref-forms
 basic/module-import
 basic/most-specific-capture-bounds
