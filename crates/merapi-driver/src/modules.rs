@@ -356,8 +356,15 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
     } else if !patch_dirs.is_empty() {
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
-            if let Some((name, _)) = patch_dirs.iter().find(|(_, d)| path.starts_with(d)) {
-                file_modules[i] = Some(name.clone());
+            match patch_dirs.iter().find(|(_, d)| path.starts_with(d)) {
+                Some((name, _)) => {
+                    file_modules[i] = Some(name.clone());
+                    if i < explicit && !out.patch_roots.contains(name) {
+                        out.patch_roots.push(name.clone());
+                    }
+                }
+                None if i < explicit => out.unnamed_root = true,
+                None => {}
             }
         }
     }

@@ -12,6 +12,8 @@ pub struct ModuleOptions {
     pub add_exports: Vec<AddExports>,
     pub add_reads: Vec<AddReads>,
     pub patch: Vec<(String, Vec<PathBuf>)>,
+    pub patch_roots: Vec<String>,
+    pub unnamed_root: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -102,6 +102,29 @@ fn libraries(jdk: &Jdk, root: &Path) {
             .arg(&source));
     }
     std::fs::remove_dir_all(root.join("indirect/e")).unwrap();
+    let m_info = write(
+        root,
+        "lib-src/m/module-info.java",
+        "module m { exports p; }\n",
+    );
+    let m_p = write(
+        root,
+        "lib-src/m/p/P.java",
+        "package p;\npublic class P { }\n",
+    );
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(root.join("patched/m"))
+        .args([&m_info, &m_p]));
+    let lib = write(
+        root,
+        "lib-src/q/q/Lib.java",
+        "package q;\npublic class Lib { }\n",
+    );
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(root.join("unnamed-lib"))
+        .arg(&lib));
 }
 
 fn fixture(root: &Path, name: &str, files: &[(&str, &str)], options: &[&str]) -> Fixture {
@@ -139,6 +162,9 @@ fn module_path_matches_javac() {
         root.join("lib").display()
     );
     let indirect = root.join("indirect").display().to_string();
+    let patched = root.join("patched").display().to_string();
+    let unnamed_lib = root.join("unnamed-lib").display().to_string();
+    let patched_test = "package p;\npublic class PTest {\n    q.Lib lib;\n    P p;\n}\n";
     let mr = root.join("lib-mr/mr.jar").display().to_string();
     let user = "public class U {\n    int f() {\n        return a.api.Api.answer() + foo.Foo.f();\n    }\n    int g() {\n        return a.internal.Secret.value();\n    }\n}\n";
     let mut cases = vec![
@@ -220,6 +246,46 @@ fn module_path_matches_javac() {
                 "module c {\n    requires transitive t;\n}\n",
             )],
             &["--module-path", &indirect],
+        ),
+        fixture(
+            root,
+            "patch-add-reads",
+            &[("test/p/PTest.java", patched_test)],
+            &[
+                "--module-path",
+                &patched,
+                "-classpath",
+                &unnamed_lib,
+                "--patch-module",
+                "m=test",
+                "--add-reads",
+                "m=ALL-UNNAMED",
+            ],
+        ),
+        fixture(
+            root,
+            "patch-without-add-reads",
+            &[("test/p/PTest.java", patched_test)],
+            &[
+                "--module-path",
+                &patched,
+                "-classpath",
+                &unnamed_lib,
+                "--patch-module",
+                "m=test",
+            ],
+        ),
+        fixture(
+            root,
+            "patch-and-unnamed",
+            &[
+                (
+                    "test/p/PTest.java",
+                    "package p;\npublic class PTest { P p; }\n",
+                ),
+                ("other/O.java", "public class O { p.P p; }\n"),
+            ],
+            &["--module-path", &patched, "--patch-module", "m=test"],
         ),
     ];
     for release in ["8", "11", "17"] {

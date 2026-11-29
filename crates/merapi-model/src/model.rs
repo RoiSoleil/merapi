@@ -680,10 +680,14 @@ impl Model {
             .source_modules
             .iter()
             .filter(|m| m.root)
-            .filter_map(|m| self.module(&m.name))
+            .map(|m| m.name.as_str())
+            .chain(self.module_options.patch_roots.iter().map(String::as_str))
+            .filter_map(|m| self.module(m))
             .collect();
         let roots: Vec<ModuleId> = if sources.is_empty() {
             vec![ModuleId::UNNAMED]
+        } else if self.module_options.unnamed_root {
+            sources.into_iter().chain([ModuleId::UNNAMED]).collect()
         } else {
             sources
         };
@@ -1035,6 +1039,12 @@ impl Model {
             .iter()
             .copied()
             .find(|&m| reads.contains(&m) && self.in_graph(m) && self.exports(m, package, from))
+            .or_else(|| {
+                (from != ModuleId::UNNAMED
+                    && reads.contains(&ModuleId::UNNAMED)
+                    && self.package_exists(self.package_sym(ModuleId::UNNAMED, package)))
+                .then_some(ModuleId::UNNAMED)
+            })
     }
 
     pub fn package_classes(&self, package: PackageId) -> &[Symbol] {
