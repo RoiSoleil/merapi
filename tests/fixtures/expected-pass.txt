@@ -337,6 +337,7 @@ modules/multi-errors
 modules/named-inner-classes
 modules/patch-module
 modules/patch-sources-uses
+modules/resource-package
 modules/single
 modules/structure-errors
 modules/switch-map-name
