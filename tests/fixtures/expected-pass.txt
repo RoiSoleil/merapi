@@ -64,6 +64,7 @@ basic/lambda-misc
 basic/lambda-most-specific-generic
 basic/lambda-review
 basic/lambda-streams
+basic/lambda-wildcard-arg-reattributed
 basic/logic
 basic/m2-regressions
 basic/methodref-forms

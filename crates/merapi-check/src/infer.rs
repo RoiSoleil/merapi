@@ -285,12 +285,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.poly_args.insert(key, (e.clone(), p.clone()));
                 return (e, ArgType::Call(p), Some(a.clone()));
             }
-            let t = ArgType::Standalone(e.ty.clone());
+            let t = ArgType::Standalone(self.arg_capture(&e));
             return (e, t, None);
         }
         let e = self.value(a);
-        let t = ArgType::Standalone(e.ty.clone());
+        let t = ArgType::Standalone(self.arg_capture(&e));
         (e, t, None)
+    }
+
+    fn arg_capture(&self, e: &Expr) -> Type {
+        if matches!(e.ty, Type::Class(_)) {
+            self.mref_capture(e.pos, false, &e.ty)
+        } else {
+            e.ty.clone()
+        }
     }
 
     fn compressed_functional(&mut self, e: &MethodCheckError) -> bool {
