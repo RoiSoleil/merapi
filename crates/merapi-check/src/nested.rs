@@ -553,6 +553,7 @@ impl<'a> Attr<'a, '_> {
                     ty: var.ty.clone(),
                     constant: info.constant.clone(),
                     is_final: info.is_final,
+                    resource: info.kind == crate::ir::VarKind::Resource,
                 });
             }
         }

@@ -295,6 +295,7 @@ lints/sun-proprietary-release
 lints/suppress
 lints/try
 lints/try-initializers
+lints/try-nested-classes
 lints/varargs
 lints/werror-custom
 lints/werror-plain

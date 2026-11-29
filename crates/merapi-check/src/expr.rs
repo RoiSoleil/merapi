@@ -703,12 +703,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         self.check_raw_call(&cand, node);
-        if let Site::Value(v) = &site
-            && let ExprKind::Local(id) = v.kind
-            && self.info[id.index()].kind == VarKind::Resource
-            && name == "close"
-            && cand.params.is_empty()
-        {
+        let resource_site = match &site {
+            Site::Value(v) => match v.kind {
+                ExprKind::Local(id) => self.info[id.index()].kind == VarKind::Resource,
+                ExprKind::Captured { frame, local, .. } => self.cx.outers.iter().any(|l| {
+                    l.locals
+                        .iter()
+                        .any(|o| o.frame == frame && o.local == local && o.resource)
+                }),
+                _ => false,
+            },
+            _ => false,
+        };
+        if resource_site && name == "close" && cand.params.is_empty() {
             self.warn(
                 "try",
                 crate::lint_messages::TRY_EXPLICIT_CLOSE_CALL,

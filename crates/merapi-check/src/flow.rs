@@ -87,6 +87,7 @@ fn expr_refers(e: &Expr, var: LocalId) -> bool {
     match &e.kind {
         ExprKind::Local(id) => *id == var,
         ExprKind::Lambda(l) => l.body.stmts.iter().any(|s| stmt_refers(s, var)),
+        ExprKind::New { refs, .. } if refs.iter().any(|r| r.local == var) => true,
         _ => {
             let mut found = false;
             e.for_each_child(&mut |c| found = found || expr_refers(c, var));
@@ -96,6 +97,11 @@ fn expr_refers(e: &Expr, var: LocalId) -> bool {
 }
 
 fn stmt_refers(s: &Stmt, var: LocalId) -> bool {
+    if let StmtKind::LocalClass { refs } = &s.kind
+        && refs.iter().any(|r| r.local == var)
+    {
+        return true;
+    }
     let mut found = false;
     for part in s.parts() {
         found = found

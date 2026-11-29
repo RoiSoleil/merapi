@@ -1330,6 +1330,7 @@ pub struct OuterLocal {
     pub ty: Type,
     pub constant: Option<Const>,
     pub is_final: bool,
+    pub resource: bool,
 }
 
 #[derive(Clone)]
