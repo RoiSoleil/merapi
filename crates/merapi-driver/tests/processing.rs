@@ -178,3 +178,28 @@ fn shared_archive_of_the_host() {
     assert_eq!(text(&first.stderr), text(&second.stderr));
     assert!(dir.path().join("out/p/AGen.class").is_file());
 }
+
+#[test]
+fn plugins_reach_javac_internals() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    std::fs::write(dir.path().join("src/p/B.java"), "package p;\nclass B {}\n").unwrap();
+    let output = merapi(
+        dir.path(),
+        &jdk,
+        &["--mode=javac", "-Xplugin:Internal", "-d", "out"],
+    )
+    .arg("-processorpath")
+    .arg(&processors)
+    .arg("src/p/B.java")
+    .output()
+    .unwrap();
+    check(&output);
+    assert!(
+        text(&output.stderr).contains("Note: internal FLOW"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(dir.path().join("out/p/B.class").is_file());
+}
