@@ -61,6 +61,7 @@ basic/hello
 basic/iface-member-types
 basic/iface-object-methods
 basic/implicit-class
+basic/inaccessible-field-shadows-type
 basic/inference-calls
 basic/inference-diamond
 basic/inference-nested

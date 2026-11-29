@@ -517,6 +517,15 @@ impl Attr<'_, '_> {
             }
             Resolved::Type(c) => {
                 if let Ok(FieldLookup::Found(f)) = model.find_field(c, &name) {
+                    let accessible = model
+                        .field(f)
+                        .is_some_and(|i| self.accessible(f.class, i.flags, c));
+                    if !accessible
+                        && allow_type
+                        && let Some(m) = self.cx.scope.member_type(c, &name)
+                    {
+                        return Resolved::Type(m);
+                    }
                     return Resolved::Value(self.field_expr(c, f, None, pos, at, true));
                 }
                 if allow_type && let Some(m) = self.cx.scope.member_type(c, &name) {
