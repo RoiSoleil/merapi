@@ -206,6 +206,7 @@ errors/ctor-prologue
 errors/cyclic
 errors/cyclic-inheritance
 errors/cyclic-packages
+errors/cyclic-path
 errors/da-finals
 errors/da-locals
 errors/deprecation-for-removal

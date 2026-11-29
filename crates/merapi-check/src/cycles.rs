@@ -1,9 +1,9 @@
 use merapi_diag::Diagnostic;
-use merapi_model::Model;
-use merapi_span::{Span, Symbol, TextRange};
+use merapi_model::{ClassId, Model};
+use merapi_span::Symbol;
 use merapi_syntax::ast::{self, AstNode};
 
-use crate::enter::{NestKind, Sources, decl_keyword_pos};
+use crate::enter::{NestKind, Sources, decl_keyword_pos, node_span};
 use crate::messages;
 
 #[derive(Default)]
@@ -15,6 +15,7 @@ pub struct Cycles {
 #[derive(Clone)]
 enum Res {
     Class(usize),
+    Binary(ClassId),
     Package(String),
     Other,
 }
@@ -25,6 +26,7 @@ struct Checker<'a> {
     acyclic: Vec<bool>,
     state: Vec<u8>,
     seen: Vec<usize>,
+    binaries: Vec<ClassId>,
     error_found: bool,
     out: Cycles,
 }
@@ -56,6 +58,14 @@ fn class_type_name(ct: &ast::ClassType) -> Option<String> {
         .map(|t| ast::token_name(&t).to_string())
 }
 
+fn class_type(ty: &ast::Type) -> Option<ast::ClassType> {
+    match ty {
+        ast::Type::ClassType(ct) => Some(ct.clone()),
+        ast::Type::ArrayType(a) => a.element().as_ref().and_then(class_type),
+        _ => None,
+    }
+}
+
 impl Checker<'_> {
     fn display(&self, index: usize) -> String {
         let classes = self.sources.classes();
@@ -70,9 +80,12 @@ impl Checker<'_> {
         name
     }
 
-    fn source(&self, id: Option<merapi_model::ClassId>) -> Res {
-        match id.and_then(|c| self.sources.class_index(c)) {
-            Some(i) => Res::Class(i),
+    fn of(&self, id: Option<ClassId>) -> Res {
+        match id {
+            Some(c) => match self.sources.class_index(c) {
+                Some(i) => Res::Class(i),
+                None => Res::Binary(c),
+            },
             None => Res::Other,
         }
     }
@@ -81,13 +94,6 @@ impl Checker<'_> {
         let file_index = self.sources.classes()[ctx].file;
         let file = &self.sources.files[file_index];
         let package = file.package.as_str();
-        let qualified = |n: &str| {
-            if package.is_empty() {
-                n.to_string()
-            } else {
-                format!("{package}/{n}")
-            }
-        };
         let root = self.sources.root(file_index);
         for import in root.imports() {
             if import.is_static() || import.is_module() || import.is_on_demand() {
@@ -108,16 +114,21 @@ impl Checker<'_> {
                     .sources
                     .find(self.model, file_index, &texts[..k].join("/"))
                 {
-                    let mut res = self.source(Some(c));
+                    let mut res = self.of(Some(c));
                     for seg in &texts[k..] {
-                        res = self.member(&res, seg, ctx);
+                        res = self.member(&res, seg, ctx, &mut Vec::new());
                     }
                     return res;
                 }
             }
         }
-        if let Some(c) = self.sources.find(self.model, file_index, &qualified(name)) {
-            return self.source(Some(c));
+        let internal = if package.is_empty() {
+            name.to_string()
+        } else {
+            format!("{package}/{name}")
+        };
+        if let Some(c) = self.sources.find(self.model, file_index, &internal) {
+            return self.of(Some(c));
         }
         for import in root.imports() {
             if import.is_static() || import.is_module() || !import.is_on_demand() {
@@ -132,15 +143,14 @@ impl Checker<'_> {
                 .collect();
             let internal = format!("{}/{name}", texts.join("/"));
             if let Some(c) = self.sources.find(self.model, file_index, &internal) {
-                return self.source(Some(c));
+                return self.of(Some(c));
             }
         }
-        if self
+        if let Some(c) = self
             .sources
             .find(self.model, file_index, &format!("java/lang/{name}"))
-            .is_some()
         {
-            return Res::Other;
+            return self.of(Some(c));
         }
         Res::Package(name.to_string())
     }
@@ -178,28 +188,111 @@ impl Checker<'_> {
             if classes[o].simple_name == sym {
                 return Res::Class(o);
             }
-            if let Some(m) = self.sources.member_classes_named(o, sym) {
-                return self.source(Some(m));
+            if let Some(found) = self.inherited(&Res::Class(o), name, &mut Vec::new()) {
+                return found;
+            }
+            if self.sources.class_vars(o).iter().any(|(n, _)| *n == sym) {
+                return Res::Other;
             }
             current = classes[o].outer;
         }
         self.global(ctx, name)
     }
 
-    fn member(&self, owner: &Res, name: &str, ctx: usize) -> Res {
+    fn resolve(&self, ct: &ast::ClassType, ctx: usize, visited: &mut Vec<Res>) -> Res {
+        let Some(name) = class_type_name(ct) else {
+            return Res::Other;
+        };
+        match ct.qualifier() {
+            Some(q) => {
+                let owner = self.resolve(&q, ctx, visited);
+                self.member(&owner, &name, ctx, visited)
+            }
+            None => self.simple(ctx, &name),
+        }
+    }
+
+    fn supertypes(&self, owner: &Res, visited: &mut Vec<Res>) -> Vec<Res> {
         match owner {
-            Res::Class(i) => {
-                self.source(self.sources.member_classes_named(*i, Symbol::intern(name)))
+            Res::Class(i) => supertype_nodes(self.sources, *i)
+                .iter()
+                .filter_map(class_type)
+                .map(|ct| self.resolve(&ct, *i, visited))
+                .collect(),
+            Res::Binary(c) => match self.model.complete(*c) {
+                Ok(info) => info
+                    .superclass_id()
+                    .into_iter()
+                    .chain(
+                        info.interfaces
+                            .iter()
+                            .filter_map(merapi_model::Type::class_id),
+                    )
+                    .map(|c| self.of(Some(c)))
+                    .collect(),
+                Err(_) => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    fn inherited(&self, owner: &Res, name: &str, visited: &mut Vec<Res>) -> Option<Res> {
+        if !matches!(owner, Res::Class(_) | Res::Binary(_)) {
+            return None;
+        }
+        let same = |v: &Res| match (v, owner) {
+            (Res::Class(a), Res::Class(b)) => a == b,
+            (Res::Binary(a), Res::Binary(b)) => a == b,
+            _ => false,
+        };
+        if visited.len() > 256 || visited.iter().any(same) {
+            return None;
+        }
+        visited.push(owner.clone());
+        let declared = match owner {
+            Res::Class(i) => self
+                .sources
+                .member_classes_named(*i, Symbol::intern(name))
+                .map(|c| self.of(Some(c))),
+            Res::Binary(c) => {
+                let internal = format!("{}${name}", self.model.class_name(*c));
+                self.model.find(&internal).map(|c| self.of(Some(c)))
+            }
+            _ => None,
+        };
+        if declared.is_some() {
+            return declared;
+        }
+        for sup in self.supertypes(owner, visited) {
+            if let Some(found) = self.inherited(&sup, name, visited) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn member(&self, owner: &Res, name: &str, ctx: usize, visited: &mut Vec<Res>) -> Res {
+        match owner {
+            Res::Class(_) | Res::Binary(_) => {
+                self.inherited(owner, name, visited).unwrap_or(Res::Other)
             }
             Res::Package(p) => {
                 let file_index = self.sources.classes()[ctx].file;
                 let internal = format!("{}/{name}", p.replace('.', "/"));
                 match self.sources.find(self.model, file_index, &internal) {
-                    Some(c) => self.source(Some(c)),
+                    Some(c) => self.of(Some(c)),
                     None => Res::Package(format!("{p}.{name}")),
                 }
             }
             Res::Other => Res::Other,
+        }
+    }
+
+    fn check_symbol(&mut self, res: &Res) {
+        match res {
+            Res::Class(i) => self.check_class(*i),
+            Res::Binary(c) => self.check_binary(*c),
+            _ => {}
         }
     }
 
@@ -210,55 +303,54 @@ impl Checker<'_> {
         let res = match ct.qualifier() {
             Some(q) => {
                 let owner = self.scan_class_type(&q, ctx);
-                self.member(&owner, &name, ctx)
+                self.member(&owner, &name, ctx, &mut Vec::new())
             }
             None => self.simple(ctx, &name),
         };
-        if let Res::Class(i) = res {
-            self.check_class(i);
-        }
+        self.check_symbol(&res);
         res
     }
 
-    fn scan_type(&mut self, ty: &ast::Type, ctx: usize) {
-        match ty {
-            ast::Type::ClassType(ct) => {
-                self.scan_class_type(ct, ctx);
-            }
-            ast::Type::ArrayType(a) => {
-                if let Some(e) = a.element() {
-                    self.scan_type(&e, ctx);
-                }
-            }
-            _ => {}
+    fn check_binary(&mut self, c: ClassId) {
+        if self.binaries.contains(&c) || self.binaries.len() > 256 {
+            return;
         }
+        self.binaries.push(c);
+        for sup in self.supertypes(&Res::Binary(c), &mut Vec::new()) {
+            self.check_symbol(&sup);
+        }
+        self.binaries.pop();
     }
 
     fn check_class(&mut self, c: usize) {
         if self.acyclic[c] {
             return;
         }
-        if self.seen.contains(&c) {
+        if let Some(start) = self.seen.iter().position(|&s| s == c) {
             self.error_found = true;
             let class = &self.sources.classes()[c];
             if let Some(decl) = self.sources.decl(c) {
                 let file = self.sources.files[class.file].file;
-                let at = Span::new(file, TextRange::empty(decl_keyword_pos(&decl)));
+                let at = node_span(file, decl_keyword_pos(&decl), decl.syntax());
                 let d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
                     .arg(self.display(c))
                     .at(at);
                 self.out.errors.push((c, d));
             }
-            for &s in &self.seen {
+            for &s in &self.seen[start..] {
                 self.out.cyclic[s] = true;
                 self.acyclic[s] = true;
             }
             return;
         }
         self.seen.push(c);
+        let binaries = std::mem::take(&mut self.binaries);
         for t in supertype_nodes(self.sources, c) {
-            self.scan_type(&t, c);
+            if let Some(ct) = class_type(&t) {
+                self.scan_class_type(&ct, c);
+            }
         }
+        self.binaries = binaries;
         let class = &self.sources.classes()[c];
         if class.kind == NestKind::Member
             && let Some(o) = class.outer
@@ -271,7 +363,7 @@ impl Checker<'_> {
     fn qualifier_classes(&self, c: usize) -> Vec<usize> {
         let mut out = Vec::new();
         for t in supertype_nodes(self.sources, c) {
-            let ast::Type::ClassType(ct) = t else {
+            let Some(ct) = class_type(&t) else {
                 continue;
             };
             let mut q = ct.qualifier();
@@ -301,6 +393,7 @@ impl Checker<'_> {
         if !self.acyclic[c] {
             self.error_found = false;
             self.seen.clear();
+            self.binaries.clear();
             self.check_class(c);
             if !self.error_found {
                 self.acyclic[c] = true;
@@ -319,6 +412,7 @@ impl Sources {
             acyclic: vec![false; n],
             state: vec![0; n],
             seen: Vec::new(),
+            binaries: Vec::new(),
             error_found: false,
             out: Cycles {
                 cyclic: vec![false; n],
