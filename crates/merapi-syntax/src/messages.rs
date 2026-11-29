@@ -493,7 +493,7 @@ pub const ENUM_CANT_BE_GENERIC: MessageKey = MessageKey {
 pub const INVALID_YIELD: MessageKey = MessageKey {
     code: "M1148",
     merapi: "`yield` is a restricted identifier; qualify the method call with a receiver or a type name",
-    javac: "invalid use of a restricted identifier 'yield'\n(to invoke a method called yield, qualify the yield with a receiver or type name)",
+    javac: "invalid use of a restricted identifier 'yield'\n  (to invoke a method called yield, qualify the yield with a receiver or type name)",
     ecj: "restricted identifier yield not allowed here - method calls need to be qualified",
 };
 

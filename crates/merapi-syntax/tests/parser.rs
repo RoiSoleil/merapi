@@ -302,10 +302,7 @@ fn yield_statements() {
             .count(),
         0
     );
-    assert_eq!(
-        errors(&in_method("yield(1, 2);")),
-        vec![(21, messages::INVALID_YIELD.code)]
-    );
+    assert_eq!(errors(&in_method("yield(1, 2);")), vec![]);
 }
 
 #[test]

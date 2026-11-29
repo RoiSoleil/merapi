@@ -183,6 +183,20 @@ impl Scan {
                     self.report(Feature::RecordPatterns, t.text_range().start());
                 }
             }
+            METHOD_CALL => {
+                if let Some(call) = ast::MethodCall::cast(n.clone())
+                    && call.receiver().is_none()
+                    && let Some(name) = call.name().filter(|t| t.text() == "yield")
+                {
+                    let at = Span::new(self.file, name.text_range());
+                    self.out
+                        .push(if Feature::SwitchExpressions.allowed_in(self.source) {
+                            Diagnostic::error(merapi_syntax::messages::INVALID_YIELD).at(at)
+                        } else {
+                            Diagnostic::warning(messages::INVALID_YIELD_FUTURE).at(at)
+                        });
+                }
+            }
             CASE_PATTERN => self.report(Feature::PatternSwitch, first_token_pos(n)),
             RECORD_DECL => {
                 if let Some(t) = child_token(n, RECORD_KW) {

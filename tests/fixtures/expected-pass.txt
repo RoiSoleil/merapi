@@ -265,6 +265,7 @@ errors/wildcard-implicit-bound
 errors/xplugin-not-found
 errors/xdiags-compact
 errors/xdiags-verbose
+errors/yield-call
 lints/deprecated-types
 lints/maxwarns
 lints/notes-plural
@@ -282,6 +283,7 @@ lints/werror-custom
 lints/werror-plain
 lints/xlint-basic
 lints/xlint-shifts
+lints/yield-call-release11
 modules/add-exports
 modules/add-exports-release
 modules/add-modules-missing

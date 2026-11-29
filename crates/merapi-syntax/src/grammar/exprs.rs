@@ -427,10 +427,6 @@ fn retag_types(p: &mut Parser<'_>, chain: &mut [CompletedMarker]) {
 
 fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
     let m = p.start();
-    if p.at_ckw(YIELD_KW) && p.nth_at(1, L_PAREN) {
-        let range = p.current_range();
-        p.push_error_force(range, messages::INVALID_YIELD);
-    }
     ident_or_error(p);
     let mut cm = m.complete(p, NAME_EXPR);
     let mut chain: Vec<CompletedMarker> = Vec::new();

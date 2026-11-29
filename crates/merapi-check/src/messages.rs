@@ -1729,6 +1729,13 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW: MessageKey = MessageKey {
     ecj: "'{0}' is not a valid type name",
 };
 
+pub const INVALID_YIELD_FUTURE: MessageKey = MessageKey {
+    code: "N2014",
+    merapi: "`yield` may become a restricted identifier in a future release; qualify the method call with a receiver or a type name",
+    javac: "'yield' may become a restricted identifier in a future release\n  (to invoke a method called yield, qualify the yield with a receiver or type name)",
+    ecj: "restricted identifier yield not allowed here - method calls need to be qualified",
+};
+
 pub const CANT_APPLY_DIAMOND_SOURCE: MessageKey = MessageKey {
     code: "M2342",
     merapi: "cannot infer the type arguments of `{0}`: {1}",
