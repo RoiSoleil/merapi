@@ -73,6 +73,7 @@ basic/lambda-misc
 basic/lambda-most-specific-generic
 basic/lambda-nested-poly-after-target
 basic/lambda-return-captured-wildcard
+basic/lambda-return-poly-conditional
 basic/lambda-review
 basic/lambda-streams
 basic/lambda-wildcard-arg-reattributed

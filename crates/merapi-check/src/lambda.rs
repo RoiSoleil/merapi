@@ -530,6 +530,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             let (v, arg, _) = self.arg_of(e);
             return (v, arg);
         }
+        if let ast::Expr::ConditionalExpr(c) = &inner
+            && self.types().mt.is_some()
+        {
+            let v = self.expr(e);
+            let nested_mark = self.cx.nested.borrow().len();
+            let arg = self.conditional_arg(c);
+            self.cx.nested.borrow_mut().truncate(nested_mark);
+            if let Some(arg) = arg {
+                return (v, arg);
+            }
+            let t = ArgType::Standalone(self.arg_capture(&v));
+            return (v, t);
+        }
         if crate::infer::is_poly_call(&inner) && self.types().mt.is_some() {
             let mark = self.diags.len();
             self.poly_mode = true;
