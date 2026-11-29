@@ -2293,7 +2293,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         let value_ty = value.ty.clone();
         let value_constant = value.constant.clone();
         let value_at = self.span_of(r.syntax());
-        let (operand, value) = if bop == BinaryOp::Add && syms.is_string(&ty) {
+        let string_target = syms.is_string(&ty)
+            || (syms.is_string(&value.ty)
+                && ty.is_reference()
+                && self.types().is_castable(&Type::class(syms.string), &ty));
+        if bop == BinaryOp::Add && !string_target && syms.is_string(&value.ty) {
+            let args = [self.display(&value.ty), self.display(&ty)];
+            self.error(messages::INCONVERTIBLE_CAST, value_at, &args);
+            return Expr::error(pos);
+        }
+        let (operand, value) = if bop == BinaryOp::Add && string_target {
             (Operand::String, value)
         } else {
             let ln = self.numeric_of(&ty);

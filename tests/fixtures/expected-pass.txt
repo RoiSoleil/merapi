@@ -13,6 +13,7 @@ basic/bridges
 basic/cast-array-creation
 basic/chars
 basic/class-rules
+basic/compound-concat-reference
 basic/concat-split
 basic/constants
 basic/control-flow
@@ -158,6 +159,7 @@ errors/cant-resolve-method-args
 errors/cant-resolve-type
 errors/cant-resolve-var
 errors/casts
+errors/compound-concat-reference
 errors/condition-types
 errors/ctor-prologue
 errors/cyclic
