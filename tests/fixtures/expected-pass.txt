@@ -121,6 +121,7 @@ basic/protected-access-inner-release8
 basic/protected-constants-super
 basic/protected-constants-super-release8
 basic/raw-explicit-type-arg
+basic/raw-overrider-hides-interface-method
 basic/record-accessor-override
 basic/record-basic
 basic/record-compact-abrupt
@@ -248,6 +249,7 @@ errors/not-loop-label
 errors/override-annotation
 errors/override-local-names
 errors/override-rules
+errors/overrider-hides-interface-method
 errors/package-missing
 errors/patterns-attr
 errors/patterns-flow

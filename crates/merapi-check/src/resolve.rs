@@ -801,7 +801,23 @@ impl Attr<'_, '_> {
                 .collect();
             let key = (key, info.name);
             if let Some(&i) = keys.get(&key) {
-                if out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT) {
+                let both_abstract =
+                    out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT);
+                if both_abstract && id.class != out[i].owner {
+                    let types = self.types();
+                    if types.is_subclass(out[i].owner, id.class) {
+                        continue;
+                    }
+                    if types.is_subclass(id.class, out[i].owner)
+                        && self.accessible(id.class, info.flags, site)
+                    {
+                        let mut candidate = self.member_cand(site_ty, id.class, info, targs);
+                        candidate.method = Some(id);
+                        out[i] = candidate;
+                        continue;
+                    }
+                }
+                if both_abstract {
                     let other = thrown_types(info, model);
                     let merged = self.intersect_thrown(&out[i].thrown, &other);
                     let mut candidate = self.member_cand(site_ty, id.class, info, targs);
