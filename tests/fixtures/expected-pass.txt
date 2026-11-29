@@ -345,6 +345,7 @@ modules/multi
 modules/multi-braces
 modules/multi-errors
 modules/named-inner-classes
+modules/opens-resources
 modules/patch-module
 modules/patch-sources-uses
 modules/resource-package
