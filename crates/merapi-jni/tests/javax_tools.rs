@@ -1,20 +1,42 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn library() -> Option<PathBuf> {
-    let name = if cfg!(windows) {
+fn library_name() -> &'static str {
+    if cfg!(windows) {
         "merapi_jni.dll"
     } else if cfg!(target_os = "macos") {
         "libmerapi_jni.dylib"
     } else {
         "libmerapi_jni.so"
-    };
+    }
+}
+
+fn library() -> Option<PathBuf> {
+    let name = library_name();
     let exe = std::env::current_exe().ok()?;
     let deps = exe.parent()?;
     [deps.join(name), deps.parent()?.join(name)]
         .into_iter()
         .filter(|p| p.is_file())
         .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+}
+
+fn build_library() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("jni");
+    let output = Command::new(env!("CARGO"))
+        .args(["build", "-p", "merapi-jni", "--lib", "--target-dir"])
+        .arg(&dir)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cargo runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let path = dir.join("debug").join(library_name());
+    assert!(path.is_file(), "{} is missing", path.display());
+    path
 }
 
 fn section<'a>(output: &'a str, label: &str) -> &'a str {
@@ -33,16 +55,7 @@ fn merapi_through_javax_tools() {
         !merapi_jni::API_JAR.is_empty(),
         "built without merapi-api.jar"
     );
-    let library = library()
-        .or_else(|| {
-            let status = Command::new(env!("CARGO"))
-                .args(["build", "-p", "merapi-jni", "--lib"])
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .status()
-                .ok()?;
-            status.success().then(library).flatten()
-        })
-        .expect("the merapi_jni library next to the test binary");
+    let library = library().unwrap_or_else(build_library);
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src").join("p");
     std::fs::create_dir_all(&src).unwrap();
