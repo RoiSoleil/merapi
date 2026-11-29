@@ -3393,6 +3393,38 @@ impl Sources {
         self.member_type_in(model, owner, Symbol::intern(name), &mut visited, true)
     }
 
+    fn superclass_of(&self, model: &Model, c: ClassId) -> Option<ClassId> {
+        match self.class_index(c) {
+            Some(i) => {
+                if SUPERS.with(|s| s.borrow().contains(&i)) {
+                    return None;
+                }
+                self.supers(model, i)
+                    .superclass
+                    .as_ref()
+                    .and_then(Type::class_id)
+            }
+            None => model.complete(c).ok()?.superclass_id(),
+        }
+    }
+
+    fn package_member_inherited(&self, model: &Model, from: ClassId, owner: ClassId) -> bool {
+        let package = model.class_package(owner);
+        let mut sup = Some(from);
+        let mut depth = 0;
+        while let Some(c) = sup
+            && c != owner
+            && depth < 64
+        {
+            if model.class_package(c) != package {
+                return false;
+            }
+            sup = self.superclass_of(model, c);
+            depth += 1;
+        }
+        true
+    }
+
     fn member_type_in(
         &self,
         model: &Model,
@@ -3408,14 +3440,29 @@ impl Sources {
         let supers: Vec<ClassId> = match self.class_index(owner) {
             Some(i) => {
                 if immediate && let Some(c) = self.member_classes_named(i, name) {
-                    let private = visited.len() > 1
-                        && self
-                            .class_index(c)
-                            .and_then(|m| self.decl(m))
-                            .as_ref()
-                            .and_then(decl_modifiers)
-                            .is_some_and(|m| m.has(PRIVATE_KW));
-                    return (!private).then_some(c);
+                    if visited.len() == 1 {
+                        return Some(c);
+                    }
+                    let mods = self
+                        .class_index(c)
+                        .and_then(|m| self.decl(m))
+                        .as_ref()
+                        .and_then(decl_modifiers);
+                    let has = |kw| mods.as_ref().is_some_and(|m| m.has(kw));
+                    let in_interface = matches!(
+                        self.decl(i),
+                        Some(
+                            ast::TypeDecl::InterfaceDecl(_) | ast::TypeDecl::AnnotationTypeDecl(_)
+                        )
+                    );
+                    let inherited = if has(PRIVATE_KW) {
+                        false
+                    } else if in_interface || has(PUBLIC_KW) || has(PROTECTED_KW) {
+                        true
+                    } else {
+                        self.package_member_inherited(model, visited[0], owner)
+                    };
+                    return inherited.then_some(c);
                 }
                 if SUPERS.with(|s| s.borrow().contains(&i)) {
                     return None;
@@ -3446,7 +3493,7 @@ impl Sources {
                         let accessible = visited.len() == 1
                             || f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
                             || (!f.contains(Flags::PRIVATE)
-                                && model.class_package(c) == model.class_package(visited[0]));
+                                && self.package_member_inherited(model, visited[0], owner));
                         return accessible.then_some(c);
                     }
                 }

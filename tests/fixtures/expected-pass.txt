@@ -89,6 +89,7 @@ basic/lambda-wildcard-arg-reattributed
 basic/logic
 basic/m2-regressions
 basic/member-type-via-type-variable
+basic/member-type-package-chain
 basic/methodref-forms
 basic/module-import
 basic/most-specific-capture-bounds
@@ -244,6 +245,7 @@ errors/lambda-review-flow
 errors/lambda-review-functional
 errors/lossy
 errors/member-class-modifiers
+errors/member-type-package-chain
 errors/methodref-errors
 errors/missing-return
 errors/missing-symbol

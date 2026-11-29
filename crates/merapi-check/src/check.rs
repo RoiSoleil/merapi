@@ -272,6 +272,10 @@ impl ClassCx<'_> {
                     .arg(frag)
                     .arg(self.types.display(&mres))
                     .arg(self.types.display(&ores))
+                    .arg(m.info.name.to_string())
+                    .arg(self.types.display_list(&m.info.params))
+                    .arg(self.types.simple_name(m.owner))
+                    .arg(self.types.simple_name(other.owner))
                     .lint("unchecked")
                     .at(Span::new(self.file, TextRange::empty(pos))),
             );
