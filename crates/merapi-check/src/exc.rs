@@ -97,7 +97,7 @@ impl<'u, 't> Exc<'u, 't> {
     fn is_unchecked(&self, t: &Type) -> bool {
         let syms = self.types.syms;
         match t {
-            Type::Class(_) => {
+            Type::Class(_) | Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => {
                 self.sub(t, &Type::class(syms.runtime_exception))
                     || self.sub(t, &Type::class(syms.error))
             }

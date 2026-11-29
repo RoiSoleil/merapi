@@ -121,6 +121,7 @@ basic/switch-int
 basic/switch-map-name
 basic/switch-string
 basic/synchronized
+basic/throw-captured-unchecked
 basic/thrown-inference
 basic/throws-own-class
 basic/try-catch
@@ -238,6 +239,7 @@ errors/switch-expr-attr
 errors/switch-expr-flow
 errors/switch-labels
 errors/syntax
+errors/throw-type-var-checked
 errors/thrown-inference
 errors/throws-not-throwable
 errors/try-attr
