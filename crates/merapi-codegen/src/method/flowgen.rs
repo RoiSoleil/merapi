@@ -479,7 +479,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         let i = self
             .pool
-            .field_ref(self.class_name.as_str(), "$assertionsDisabled", "Z");
+            .field_ref(self.assertions_owner.as_str(), "$assertionsDisabled", "Z");
         self.op_const(Opcode::Getstatic, i, 0, Some(VT::Int));
         let first = Cond::new(CondOp::Op(Opcode::Ifne)).negate();
         let c = if cond.constant.as_ref().and_then(Const::as_bool) == Some(false) {
@@ -517,10 +517,22 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.resolve(else_chain);
     }
 
-    pub fn gen_assertions_init(&mut self, pos: TextSize) {
+    pub fn gen_assertions_probe(&mut self, pos: TextSize) {
+        self.stat_begin(pos);
+        let i = self
+            .pool
+            .field_ref(self.assertions_owner.as_str(), "$assertionsDisabled", "Z");
+        self.op_const(Opcode::Getstatic, i, 0, Some(VT::Int));
+        let c = Cond::new(CondOp::Op(Opcode::Ifne));
+        let else_chain = self.jump_false(&c);
+        self.resolve(c.true_jumps);
+        self.resolve(else_chain);
+    }
+
+    pub fn gen_assertions_init(&mut self, pos: TextSize, status_class: Symbol) {
         self.stat_begin(pos);
         let name = self.class_name;
-        let c = self.pool.class(name.as_str());
+        let c = self.pool.class(status_class.as_str());
         self.emit(
             Insn::Ldc {
                 index: c,

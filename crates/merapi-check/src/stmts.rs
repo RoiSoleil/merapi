@@ -323,14 +323,17 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn assert_stmt(&mut self, a: &ast::AssertStmt, node: &SyntaxNode) -> StmtKind {
-        if self.cx.info.is_interface() {
-            self.unsupported(node, "assert statements in interfaces");
-            return StmtKind::Empty;
-        }
         let cond = self.condition(a.condition(), node);
         let detail = a.detail().map(|d| self.value(&d));
-        self.cx.uses_assert.set(true);
         let pos = start(node);
+        if self.cx.info.is_interface() {
+            let top = self.cx.sources.outermost(self.cx.index);
+            self.cx
+                .sources
+                .register_interface_assert(self.cx.model, top, self.cx.class, pos);
+        } else {
+            self.cx.uses_assert.set(true);
+        }
         let at = self.span_at(pos, node);
         let args: Vec<Expr> = detail.iter().cloned().collect();
         let call = if args.iter().any(Expr::is_error) {

@@ -1475,6 +1475,21 @@ pub fn attribute<'a>(
         }
         a.units.push(map);
     }
+    if let Some((holder, users, probe)) = sources.assertions_users(index) {
+        for unit in a.units.iter_mut().filter(|u| users.contains(&u.class)) {
+            unit.assertions = Some(InterfaceAssertions {
+                flag: crate::assertions::assertions_disabled(holder),
+                probe: unit.class == probe,
+            });
+        }
+        if let Some(unit) = sources.assertions_holder_unit(model, index) {
+            if let Some(top) = a.units.first_mut() {
+                top.nest.nest_members.insert(0, unit.class);
+                top.nest.members.push(unit.class);
+            }
+            a.units.push(unit);
+        }
+    }
     Some(a)
 }
 
@@ -1946,6 +1961,7 @@ pub fn attribute_with<'a>(
         initializers,
         init_order,
         uses_assert: cx.uses_assert.get(),
+        assertions: None,
         preview: cx.uses_preview.get(),
         decl_pos,
         file: cx.file,

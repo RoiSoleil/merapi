@@ -7,6 +7,7 @@ basic/arith-wide
 basic/array-clone
 basic/arrays
 basic/assert-classlit
+basic/assert-interface
 basic/boxing
 basic/bridge-inherited-annotations
 basic/bridges

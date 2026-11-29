@@ -153,6 +153,7 @@ pub struct MethodGen<'a, 'u> {
     lvtt: Vec<Lvt>,
     ret: Type,
     class_name: Symbol,
+    assertions_owner: Symbol,
     bound: rustc_hash::FxHashSet<Label>,
     envs: Vec<Env>,
     fins: Vec<FinData<'u>>,
@@ -323,6 +324,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             lvtt: Vec::new(),
             ret,
             class_name: unit.name,
+            assertions_owner: unit
+                .assertions
+                .as_ref()
+                .map_or(unit.name, |a| model.class_name(a.flag.owner)),
             bound: rustc_hash::FxHashSet::default(),
             envs: Vec::new(),
             fins: Vec::new(),
@@ -1741,9 +1746,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
             ExprKind::AssertionsDisabled => {
-                let i = self
-                    .pool
-                    .field_ref(self.class_name.as_str(), "$assertionsDisabled", "Z");
+                let i =
+                    self.pool
+                        .field_ref(self.assertions_owner.as_str(), "$assertionsDisabled", "Z");
                 self.op_const(Opcode::Getstatic, i, 0, Some(VT::Int));
             }
             ExprKind::Null => self.op(Opcode::AconstNull, 0, Some(VT::Null)),

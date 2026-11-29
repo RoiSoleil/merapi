@@ -1,6 +1,7 @@
 mod access;
 mod accessctor;
 pub mod annotate;
+mod assertions;
 mod assign;
 mod attr;
 mod bits;
@@ -52,5 +53,6 @@ pub use enter::{
 };
 pub use flow::flow_nest;
 pub use lower::lower_nest;
+pub use resolve::outermost_class;
 pub use transtypes::translate_class;
 pub use types::{Symtab, Types};

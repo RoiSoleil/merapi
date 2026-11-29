@@ -318,7 +318,8 @@ pub fn generate(
         }
         mb.attributes.extend(method_annos);
     }
-    if unit.uses_assert || unit.initializers.iter().any(Initializer::is_static) {
+    let probe = unit.assertions.as_ref().is_some_and(|a| a.probe);
+    if unit.uses_assert || probe || unit.initializers.iter().any(Initializer::is_static) {
         let mut g = MethodGen::new(
             model,
             unit,
@@ -330,7 +331,11 @@ pub fn generate(
             Type::Void,
         );
         if unit.uses_assert {
-            g.gen_assertions_init(unit.decl_pos);
+            let top = merapi_check::outermost_class(model, unit.class);
+            g.gen_assertions_init(unit.decl_pos, model.class_name(top));
+        }
+        if probe {
+            g.gen_assertions_probe(unit.decl_pos);
         }
         gen_initializers(&mut g, unit, true);
         let end = unit

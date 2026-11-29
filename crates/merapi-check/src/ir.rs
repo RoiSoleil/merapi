@@ -688,6 +688,7 @@ pub struct ClassUnit {
     pub initializers: Vec<Initializer>,
     pub init_order: Vec<InitEntry>,
     pub uses_assert: bool,
+    pub assertions: Option<InterfaceAssertions>,
     pub preview: bool,
     pub decl_pos: TextSize,
     pub file: FileId,
@@ -696,6 +697,12 @@ pub struct ClassUnit {
     pub nest: Nest,
     pub annotations: crate::annotate::ClassAnnotations,
     pub module: Option<Box<ModuleDirectives>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct InterfaceAssertions {
+    pub flag: MemberRef,
+    pub probe: bool,
 }
 
 #[derive(Clone, Debug)]

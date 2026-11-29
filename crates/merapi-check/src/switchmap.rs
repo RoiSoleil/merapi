@@ -63,6 +63,33 @@ pub fn map_field_name(model: &Model, e: ClassId) -> Symbol {
 }
 
 impl Sources {
+    pub(crate) fn define_synthetic_class(&self, model: &Model, top: usize) -> ClassId {
+        let top_class = &self.classes()[top];
+        let base = model.class_name(top_class.id).to_string();
+        let module = model.class_module(top_class.id);
+        let mut i = self.anon_next.get(&top).copied().unwrap_or(1);
+        loop {
+            let name = format!("{base}${i}");
+            i += 1;
+            if model.is_defined(module, &name) {
+                continue;
+            }
+            let completer = MapCompleter {
+                enclosing: top_class.id,
+                major_version: self.options.major_version,
+                source_file: self.files[top_class.file]
+                    .path
+                    .file_name()
+                    .map(|n| Symbol::intern(&n.to_string_lossy())),
+            };
+            if let Ok(id) =
+                model.define_class(module, &name, ClassSource::Source(Arc::new(completer)))
+            {
+                return id;
+            }
+        }
+    }
+
     pub fn switch_map_label(
         &self,
         model: &Model,
@@ -75,30 +102,7 @@ impl Sources {
         let class = match entry.class {
             Some(c) => c,
             None => {
-                let top_class = &self.classes()[top];
-                let base = model.class_name(top_class.id).to_string();
-                let module = model.class_module(top_class.id);
-                let mut i = self.anon_next.get(&top).copied().unwrap_or(1);
-                let id = loop {
-                    let name = format!("{base}${i}");
-                    i += 1;
-                    if model.is_defined(module, &name) {
-                        continue;
-                    }
-                    let completer = MapCompleter {
-                        enclosing: top_class.id,
-                        major_version: self.options.major_version,
-                        source_file: self.files[top_class.file]
-                            .path
-                            .file_name()
-                            .map(|n| Symbol::intern(&n.to_string_lossy())),
-                    };
-                    if let Ok(id) =
-                        model.define_class(module, &name, ClassSource::Source(Arc::new(completer)))
-                    {
-                        break id;
-                    }
-                };
+                let id = self.define_synthetic_class(model, top);
                 entry.class = Some(id);
                 id
             }
@@ -318,6 +322,7 @@ impl Sources {
                 block: Some(0),
             }],
             uses_assert: false,
+            assertions: None,
             preview: false,
             decl_pos: pos,
             file: self.files[top_class.file].file,
