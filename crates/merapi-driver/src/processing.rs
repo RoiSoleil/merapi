@@ -109,11 +109,11 @@ pub(crate) fn javac_compile(
     status_exit(result.status, options, java_home, reporter).unwrap_or_else(|| reporter.finish())
 }
 
-fn kept(d: &HostDiagnostic, proc_only: bool) -> bool {
+fn kept(d: &HostDiagnostic, proc_only: bool, native: bool) -> bool {
     if d.code == "compiler.warn.proc.proc-only.requested.no.procs" {
         return proc_only;
     }
-    if !d.javac_key || d.code.contains(".proc.") {
+    if !d.javac_key || d.code.contains(".proc.") || (d.analysis && !native) {
         return true;
     }
     !d.analysis && d.kind == DiagnosticKind::Error
@@ -368,7 +368,7 @@ pub(crate) fn finish(
     let diagnostics: Vec<Diagnostic> = result
         .diagnostics
         .iter()
-        .filter(|d| kept(d, proc_only))
+        .filter(|d| kept(d, proc_only, result.status == HostStatus::Ok))
         .map(|d| convert(d, files))
         .collect();
     let report = Report {
@@ -415,7 +415,7 @@ pub(crate) fn late(pending: merapi_jvm::Pending, mut files: Files<'_>) -> crate:
                 diagnostics: result
                     .diagnostics
                     .iter()
-                    .filter(|d| kept(d, false))
+                    .filter(|d| kept(d, false, true))
                     .map(|d| convert(d, &mut files))
                     .collect(),
                 exit,
@@ -477,29 +477,33 @@ mod tests {
         };
         assert!(kept(
             &d(DiagnosticKind::Note, "compiler.note.proc.messager"),
-            false
+            false,
+            true
         ));
         assert!(kept(
             &d(DiagnosticKind::Error, "compiler.err.cant.resolve"),
-            false
+            false,
+            true
         ));
         assert!(!kept(
             &d(DiagnosticKind::Warning, "compiler.warn.has.been.deprecated"),
-            false
+            false,
+            true
         ));
         let none = "compiler.warn.proc.proc-only.requested.no.procs";
-        assert!(!kept(&d(DiagnosticKind::Warning, none), false));
-        assert!(kept(&d(DiagnosticKind::Warning, none), true));
+        assert!(!kept(&d(DiagnosticKind::Warning, none), false, true));
+        assert!(kept(&d(DiagnosticKind::Warning, none), true, true));
         let plugin = HostDiagnostic {
             analysis: true,
             javac_key: false,
             ..d(DiagnosticKind::Warning, "compiler.warn.error.prone")
         };
-        assert!(kept(&plugin, false));
+        assert!(kept(&plugin, false, true));
         let attr = HostDiagnostic {
             analysis: true,
             ..d(DiagnosticKind::Error, "compiler.err.cant.resolve")
         };
-        assert!(!kept(&attr, false));
+        assert!(!kept(&attr, false, true));
+        assert!(kept(&attr, false, false));
     }
 }

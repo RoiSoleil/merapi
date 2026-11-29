@@ -295,3 +295,6 @@ plugins/both
 plugins/error
 plugins/warning
 plugins/with-processor
+plugins/fallback
+plugins/front-error
+processing/edit-trees-fallback-error

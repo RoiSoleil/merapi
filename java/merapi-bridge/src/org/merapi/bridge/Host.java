@@ -23,12 +23,29 @@ public final class Host {
     private Host() {
     }
 
+    static String keysError;
+
     static final class Collector implements DiagnosticListener<JavaFileObject>, TaskListener {
         final List<String> fields = new ArrayList<>();
         final Set<String> javacKeys = javacKeys();
         boolean analysis;
         int frontErrors;
         Runnable onAnalysis;
+        com.sun.tools.javac.util.Context context;
+
+        String message(Diagnostic<? extends JavaFileObject> d) {
+            com.sun.tools.javac.util.JCDiagnostic jc = null;
+            if (d instanceof com.sun.tools.javac.api.ClientCodeWrapper.DiagnosticSourceUnwrapper u) {
+                jc = u.d;
+            } else if (d instanceof com.sun.tools.javac.util.JCDiagnostic j) {
+                jc = j;
+            }
+            if (jc != null && context != null) {
+                return com.sun.tools.javac.util.Log.instance(context).getDiagnosticFormatter()
+                        .formatMessage(jc, java.util.Locale.getDefault());
+            }
+            return d.getMessage(null);
+        }
 
         private static Set<String> javacKeys() {
             try {
@@ -36,6 +53,7 @@ public final class Host {
                         .getConstructor().newInstance();
                 return ((java.util.ResourceBundle) bundle).keySet();
             } catch (ReflectiveOperationException | RuntimeException e) {
+                keysError = e.toString();
                 return Set.of();
             }
         }
@@ -64,7 +82,7 @@ public final class Host {
             fields.add(Long.toString(d.getPosition()));
             fields.add(Long.toString(d.getLineNumber()));
             fields.add(Long.toString(d.getColumnNumber()));
-            fields.add(d.getMessage(null));
+            fields.add(message(d));
             fields.add(analysis ? "analysis" : "front");
             String code = d.getCode();
             fields.add(code != null && javacKeys.contains(code) ? "javac" : "other");
@@ -84,6 +102,18 @@ public final class Host {
     }
 
     private static native void early(Object[] partial);
+
+    private static boolean fromProcessor(Throwable t) {
+        for (StackTraceElement frame : t.getStackTrace()) {
+            String type = frame.getClassName();
+            if (type.startsWith("com.sun.tools.javac.processing.JavacProcessingEnvironment")
+                    && (frame.getMethodName().equals("callProcessor") || type.endsWith("$ProcessorState")
+                    || frame.getMethodName().equals("discoverAndRunProcs"))) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static void pairs(Map<String, String> map, List<String> out) {
         for (Map.Entry<String, String> e : map.entrySet()) {
@@ -134,6 +164,9 @@ public final class Host {
             JavaCompiler.CompilationTask task = compiler.getTask(out, fileManager, collector,
                     Arrays.asList(options), classNames.length == 0 ? null : Arrays.asList(classNames), units);
             Reemitter reemitter = null;
+            if (task instanceof com.sun.tools.javac.api.BasicJavacTask basic) {
+                collector.context = basic.getContext();
+            }
             if (task instanceof JavacTask javacTask) {
                 javacTask.addTaskListener(collector);
                 reemitter = new Reemitter(javacTask);
@@ -152,7 +185,7 @@ public final class Host {
                 List<String> done = new ArrayList<>();
                 List<String> failed = new ArrayList<>();
                 if (edits != null) {
-                    pairs(edits.results(), done);
+                    pairs(edits.reemit(), done);
                     pairs(edits.failures, failed);
                 }
                 System.out.flush();
@@ -164,7 +197,12 @@ public final class Host {
                 marks[2] = stdout.size();
             };
             boolean success = task.call();
-            status = success || (collector.analysis && collector.frontErrors == 0) ? "ok" : "error";
+            boolean parallel = Arrays.asList(options).contains("-XDshould-stop.ifNoError=FLOW");
+            status = success || (parallel && collector.analysis && collector.frontErrors == 0) ? "ok" : "error";
+            if (keysError != null) {
+                out.write("warning: Merapi cannot read javac's diagnostic keys (" + keysError
+                        + "); javac's diagnostics from the host may be reported twice" + NL);
+            }
             if (reemitter != null && status.equals("ok") && !sent[0]) {
                 pairs(reemitter.results(), rewritten);
                 pairs(reemitter.failures, failures);
@@ -182,7 +220,7 @@ public final class Host {
                 trace(out, "", e);
             }
         } catch (RuntimeException e) {
-            if (e.getClass() == RuntimeException.class && e.getCause() != null) {
+            if (e.getClass() == RuntimeException.class && e.getCause() != null && fromProcessor(e.getCause())) {
                 trace(out, NL + NL + "An annotation processor threw an uncaught exception." + NL
                         + "Consult the following stack trace for details." + NL, e.getCause());
                 status = "syserr";

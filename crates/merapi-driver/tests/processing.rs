@@ -122,3 +122,29 @@ fn processor_exception_exit_code() {
     assert_eq!(output.status.code(), Some(3));
     assert!(text(&output.stderr).contains("An annotation processor threw an uncaught exception."));
 }
+
+#[test]
+fn plugin_listener_exception() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    std::fs::write(dir.path().join("src/p/B.java"), "package p;\nclass B {}\n").unwrap();
+    let output = merapi(
+        dir.path(),
+        &jdk,
+        &["--mode=javac", "-Xplugin:Throw", "-d", "out"],
+    )
+    .arg("-processorpath")
+    .arg(&processors)
+    .arg("src/p/B.java")
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("Exception in thread \"main\" java.lang.RuntimeException"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("listener failed"));
+    assert!(!dir.path().join("out/p/B.class").exists());
+}

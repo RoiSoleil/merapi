@@ -218,10 +218,6 @@ pub fn compile(
                 report,
                 late,
             } => {
-                if let Some(pending) = late {
-                    let files = known.clone();
-                    reporter.late = Some(Box::new(move || crate::processing::late(pending, files)));
-                }
                 generated_classes = classes;
                 for path in generated {
                     if let Some(id) = known.load(&path)
@@ -258,6 +254,10 @@ pub fn compile(
                     }
                 }
                 crate::processing::emit_report(report, &mut reporter);
+                if let Some(pending) = late {
+                    let files = known.clone();
+                    reporter.late = Some(Box::new(move || crate::processing::late(pending, files)));
+                }
             }
         }
     }
@@ -628,7 +628,7 @@ pub fn compile(
             }
         }
         reporter.drain_late();
-        if reporter.error_count() > 0 {
+        if reporter.error_count() > 0 || reporter.late_failed() {
             return reporter.finish();
         }
         todo.par_iter_mut().for_each(|unit| {

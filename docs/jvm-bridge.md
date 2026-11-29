@@ -167,8 +167,19 @@ written against javac's `Symbol`/`Type`/`JCTree`, so this is the realistic path.
   `Trees.printMessage` reports): javac's own attribution errors and lints are Merapi's to report.
   The host's `-Xmaxerrs`/`-Xmaxwarns` are lifted so that Merapi applies the user's limits to the
   merged diagnostics, as javac's `Log` does.
-- An exception from a plug-in's `init` propagates out of `JavacTask.call` like out of
-  `javac.Main` (`PropagatedException`): Merapi prints it as an uncaught exception and exits with 1.
+- An exception from a plug-in's `init` or from a `TaskListener` propagates out of
+  `JavacTask.call` like out of `javac.Main` (`PropagatedException`, `ClientCodeException`): Merapi
+  prints it as an uncaught exception, exits with 1 and writes no class file. Only exceptions
+  thrown from `JavacProcessingEnvironment.callProcessor` or a processor's initialization get the
+  annotation processor message and exit code 3.
+- Units are re-emitted from the trees as they are when the first `ANALYZE` event starts, so
+  edits a plug-in makes up to then (at `PARSE` or `ENTER`) are compiled; edits made during or
+  after attribution are not.
+- When the host stops before the native compilation (an error before `ANALYZE`), all of its
+  diagnostics are reported, javac's own attribution errors included.
+- Messages are formatted with the task's `Log` formatter (`RichDiagnosticFormatter`, installed by
+  `JavaCompiler`), not with `Diagnostic.getMessage`, so type names are the simple names javac
+  prints.
 - Wall time with Error Prone is javac's: the host's attribution and checks dominate, Merapi's
   compilation runs in parallel with it.
 - Plug-ins with `autoStart()` are only looked for when `-Xplugin` or processing starts the host

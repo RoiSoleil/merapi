@@ -1,2 +1,3 @@
 org.merapi.testproc.CountPlugin
 org.merapi.testproc.StrictPlugin
+org.merapi.testproc.ThrowPlugin

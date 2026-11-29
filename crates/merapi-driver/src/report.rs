@@ -473,6 +473,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         self.write(&Diagnostic::new(Severity::Note, cm::PREVIEW_RECOMPILE));
     }
 
+    pub fn late_failed(&self) -> bool {
+        self.late_exit.is_some()
+    }
+
     pub fn drain_late(&mut self) {
         let Some(late) = self.late.take() else {
             return;
