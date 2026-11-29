@@ -71,6 +71,7 @@ basic/lambda-debug
 basic/lambda-inference
 basic/lambda-misc
 basic/lambda-most-specific-generic
+basic/lambda-nested-poly-after-target
 basic/lambda-return-captured-wildcard
 basic/lambda-review
 basic/lambda-streams

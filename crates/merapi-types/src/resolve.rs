@@ -114,7 +114,7 @@ impl ArgCheck<'_, '_> {
             }
             ArgType::Call(partial) => self
                 .types
-                .check_poly_call(partial, req, false, self.ics, None, self.warn)
+                .check_poly_call(partial, req, false, self.ics, None, self.mode, self.warn)
                 .map(|_| ()),
             ArgType::Deferred(d) => {
                 let formal = self.as_inst_type(req);
@@ -1348,7 +1348,7 @@ impl Types<'_> {
                 Ok(None)
             }
             ArgType::Call(partial) => self
-                .check_poly_call(partial, formal, strict, &ics, Some(nodes), warn)
+                .check_poly_call(partial, formal, strict, &ics, Some(nodes), mode, warn)
                 .map(Some),
             ArgType::Deferred(d) => {
                 let mut cx = ArgCheck {
@@ -1360,7 +1360,7 @@ impl Types<'_> {
                     mode,
                 };
                 let stuck = d.stuck(&cx, formal);
-                if !stuck.vars.is_empty() || (mode == DeferredMode::Speculative && stuck.overload) {
+                if !stuck.vars.is_empty() || mode == DeferredMode::Check || stuck.overload {
                     nodes.push(DeferredNode {
                         arg: Rc::clone(d),
                         formal: formal.clone(),
@@ -1501,6 +1501,7 @@ impl Types<'_> {
         strict: bool,
         outer: &[&InferenceContext],
         nodes: Option<&mut Vec<DeferredNode<'d>>>,
+        mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
         let nested = partial.ic.duplicate();
@@ -1522,7 +1523,7 @@ impl Types<'_> {
                     match nodes {
                         Some(n) => n.extend(partial.nodes.iter().cloned()),
                         None => self
-                            .complete_deferred(o, partial.nodes.clone(), DeferredMode::Check, warn)
+                            .complete_deferred(o, partial.nodes.clone(), mode, warn)
                             .map_err(|e| match e {
                                 MethodCheckError::ArgMismatch { detail, .. }
                                 | MethodCheckError::VarargsMismatch { detail, .. } => detail,
