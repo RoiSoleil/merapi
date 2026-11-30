@@ -386,6 +386,8 @@ errors/super-method-ref-prologue
 errors/switch-expr-attr
 errors/switch-expr-flow
 errors/switch-labels
+errors/switch-lambda-result-errors
+errors/switch-lambda-result-exhaustive
 errors/switch-lambda-thrown
 errors/syntax
 errors/throw-type-var-checked
