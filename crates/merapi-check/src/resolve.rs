@@ -1073,7 +1073,57 @@ impl Attr<'_, '_> {
             cand.method = Some(id);
             out.push(cand);
         }
+        self.merge_intersection_thrown(site_ty, site, name, &mut out);
         (out, hidden)
+    }
+
+    fn merge_intersection_thrown(
+        &self,
+        site_ty: &Type,
+        site: ClassId,
+        name: &str,
+        out: &mut [Cand],
+    ) {
+        let components: Vec<ClassId> = match site_ty {
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .filter_map(|t| self.types().erasure(t).class_id())
+                .collect(),
+            Type::TypeVar(v) => self.type_var_bound_classes(*v),
+            _ => return,
+        };
+        let model = self.model();
+        for c in components.into_iter().filter(|&c| c != site) {
+            for id in model.methods_named(c, name).unwrap_or_default() {
+                let Some(info) = model.method(id) else {
+                    continue;
+                };
+                if !info.flags.contains(Flags::ABSTRACT) {
+                    continue;
+                }
+                let erased: Vec<Type> = info
+                    .params
+                    .iter()
+                    .map(|p| self.types().member_erasure(c, id.class, p))
+                    .collect();
+                for cand in out.iter_mut() {
+                    let same = cand.flags.contains(Flags::ABSTRACT)
+                        && cand.name == info.name
+                        && cand.params.len() == erased.len()
+                        && cand
+                            .params
+                            .iter()
+                            .zip(&erased)
+                            .all(|(a, b)| self.types().erasure(a) == *b);
+                    if same {
+                        let merged =
+                            self.intersect_thrown(&cand.thrown, &thrown_types(info, model));
+                        cand.thrown = merged.into_boxed_slice();
+                    }
+                }
+            }
+        }
     }
 
     fn more_specific_return(&self, new: &Type, old: &Type) -> bool {

@@ -86,6 +86,7 @@ basic/inherited-member-type-access
 basic/inherited-member-type-owner
 basic/inner-class-outer-while-entering
 basic/interfaces
+basic/intersection-bound-thrown
 basic/jump-threading
 basic/lambda-basic
 basic/lambda-conditional
@@ -300,6 +301,7 @@ errors/inference-errors
 errors/inference-family-negatives
 errors/initializer-complete
 errors/interface-rules
+errors/intersection-bound-thrown
 errors/jumps
 errors/lambda-errors
 errors/lambda-flow
