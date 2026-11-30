@@ -1,3 +1,6 @@
+import java.util.Optional;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 
 class N {
@@ -25,5 +28,18 @@ class N {
   void fbounded() {
     Object o = new Out<>("text");
     Out<Codec, ?, ?> p = new Out<>(new Object());
+  }
+
+  static <T> T id(T t) {
+    return t;
+  }
+
+  static int inc(int i) {
+    return i;
+  }
+
+  void looseParams() {
+    Optional<BiFunction<String, String, Integer>> r = Optional.of(Integer::sum);
+    Function<Long, Integer> g = id(N::inc);
   }
 }

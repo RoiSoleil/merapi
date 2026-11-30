@@ -118,6 +118,7 @@ basic/most-specific-lambda-primitive
 basic/most-specific-mref-loose-params
 basic/most-specific-mref-static-kind
 basic/mref-capture-return
+basic/mref-exact-loose-params
 basic/mref-exact-wildcard-return
 basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
