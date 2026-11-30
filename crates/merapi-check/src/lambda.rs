@@ -92,7 +92,7 @@ pub(crate) fn render_detail(attr: &Attr<'_, '_>, d: &MethodCheckDetail, base: us
     }
 }
 
-fn pretty(node: &ast::Expr) -> String {
+pub(crate) fn pretty(node: &ast::Expr) -> String {
     let raw = match node {
         ast::Expr::LambdaExpr(l) => {
             let params: Vec<String> = l
@@ -530,6 +530,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             let (v, arg, _) = self.arg_of(e);
             return (v, arg);
         }
+        if let ast::Expr::SwitchExpr(sw) = &inner
+            && self.types().mt.is_some()
+        {
+            let mark = self.diags.len();
+            let v = self.expr(e);
+            let nested_mark = self.cx.nested.borrow().len();
+            let arg = self.switch_arg(sw);
+            self.cx.nested.borrow_mut().truncate(nested_mark);
+            if let Some(arg) = arg {
+                self.diags.truncate(mark);
+                return (v, arg);
+            }
+            let t = ArgType::Standalone(self.arg_capture(&v));
+            return (v, t);
+        }
         if let ast::Expr::ConditionalExpr(c) = &inner
             && self.types().mt.is_some()
         {
@@ -793,7 +808,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let x = strip_parens(x);
             is_functional_expr(&x)
                 || crate::infer::is_poly_call(&x)
-                || matches!(x, ast::Expr::ConditionalExpr(_))
+                || matches!(x, ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_))
         };
         if !poly_branch(&t) && !poly_branch(&e) {
             return None;
@@ -1082,6 +1097,11 @@ pub(crate) fn stuck_vars_of(
             }
             if let Some(t) = c.else_expr() {
                 stuck_vars_of(cx, &t, pt, out);
+            }
+        }
+        ast::Expr::SwitchExpr(sw) => {
+            for r in crate::switch::switch_results(&sw) {
+                stuck_vars_of(cx, &r, pt, out);
             }
         }
         ast::Expr::LambdaExpr(l) => {

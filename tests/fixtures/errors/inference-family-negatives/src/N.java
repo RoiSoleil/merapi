@@ -1,7 +1,10 @@
+import java.util.List;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 class N {
   static <A> A[] toArray(IntFunction<A[]> g) {
@@ -41,5 +44,26 @@ class N {
   void looseParams() {
     Optional<BiFunction<String, String, Integer>> r = Optional.of(Integer::sum);
     Function<Long, Integer> g = id(N::inc);
+  }
+
+  static <T> T get(Supplier<T> s) {
+    return s.get();
+  }
+
+  void switches(List<String> xs, int k) {
+    List<Integer> a = xs.stream().flatMap(e -> switch (e.length()) {
+      case 0 -> Stream.of(e);
+      default -> Stream.empty();
+    }).toList();
+    Optional<Boolean> b = Optional.of("x").flatMap(v -> switch (v) {
+      case "A" -> Optional.of(1);
+      default -> Optional.empty();
+    });
+    Integer c = get(() -> switch (k) {
+      case 0 -> {
+        yield "a";
+      }
+      default -> 2;
+    });
   }
 }

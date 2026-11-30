@@ -201,6 +201,7 @@ basic/strings
 basic/super-call-concrete
 basic/switch-expr-basic
 basic/switch-expr-stack
+basic/switch-expression-poly-args
 basic/switch-int
 basic/switch-map-name
 basic/switch-string

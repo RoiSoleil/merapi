@@ -5,6 +5,7 @@ use merapi_span::{Span, Symbol, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_types::ArgType;
 
 use crate::attr::{Attr, pref, start};
 use crate::generics::TypeOps;
@@ -13,10 +14,11 @@ use crate::messages;
 use crate::patterns::Bindings;
 use crate::resolve::Resolved;
 
-pub(crate) struct YieldCx {
+pub(crate) struct YieldCx<'c> {
     pub target: TargetId,
     pub expected: Option<Type>,
     pub found: Vec<(TextSize, Type, Option<Const>)>,
+    pub args: Option<Vec<ArgType<'c>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,41 @@ fn case_label_of(case: &ast::SwitchCase) -> Option<ast::SwitchLabel> {
     }
 }
 
+pub(crate) fn switch_results(sw: &ast::SwitchExpr) -> Vec<ast::Expr> {
+    fn scan(node: &SyntaxNode, out: &mut Vec<ast::Expr>) {
+        for child in node.children() {
+            match child.kind() {
+                LAMBDA_EXPR | CLASS_BODY | SWITCH_EXPR => {}
+                YIELD_STMT => {
+                    if let Some(e) = ast::YieldStmt::cast(child).and_then(|y| y.expr()) {
+                        out.push(e);
+                    }
+                }
+                _ => scan(&child, out),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let Some(block) = sw.block() else {
+        return out;
+    };
+    for case in block.cases() {
+        match case {
+            ast::SwitchCase::SwitchRule(r) => match r.body() {
+                Some(ast::Stmt::ExprStmt(es)) => out.extend(es.expr()),
+                Some(b) => scan(b.syntax(), &mut out),
+                None => {}
+            },
+            ast::SwitchCase::SwitchGroup(g) => {
+                for st in g.statements() {
+                    scan(st.syntax(), &mut out);
+                }
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn pattern_has_bindings(p: &Pattern) -> bool {
     match &p.kind {
         PatternKind::Binding(v) => v.is_some(),
@@ -66,6 +103,29 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn switch_expr(&mut self, sw: &ast::SwitchExpr, target: Option<Type>) -> Expr {
+        self.switch_expr_with(sw, target, None).0
+    }
+
+    pub(crate) fn switch_arg(&mut self, sw: &ast::SwitchExpr) -> Option<ArgType<'c>> {
+        self.types().mt?;
+        let mark = self.diags.len();
+        let (_, args) = self.switch_expr_with(sw, None, Some(Vec::new()));
+        self.diags.truncate(mark);
+        let branches = args.filter(|a| !a.is_empty())?;
+        Some(ArgType::Deferred(std::rc::Rc::new(
+            crate::lambda::ConditionalArg {
+                branches,
+                display: crate::lambda::pretty(&ast::Expr::SwitchExpr(sw.clone())),
+            },
+        )))
+    }
+
+    fn switch_expr_with(
+        &mut self,
+        sw: &ast::SwitchExpr,
+        target: Option<Type>,
+        args: Option<Vec<ArgType<'c>>>,
+    ) -> (Expr, Option<Vec<ArgType<'c>>>) {
         let node = sw.syntax();
         let pos = start(node);
         let target = target.filter(|t| !matches!(t, Type::Error));
@@ -73,12 +133,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             target: TargetId(u32::MAX),
             expected: target.clone(),
             found: Vec::new(),
+            args,
         });
         let mut s = self.switch_common(sw.selector(), sw.block(), node, true);
         let cx = self.yields.pop().unwrap_or(YieldCx {
             target: s.target,
             expected: None,
             found: Vec::new(),
+            args: None,
         });
         let at = self.span_at(pos, node);
         if s.cases.is_empty() {
@@ -99,10 +161,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ty
             }
         };
-        if s.selector.is_error() {
-            return Expr::new(ExprKind::Switch(Box::new(s)), ty, pos);
-        }
-        Expr::new(ExprKind::Switch(Box::new(s)), ty, pos)
+        (Expr::new(ExprKind::Switch(Box::new(s)), ty, pos), cx.args)
     }
 
     fn coerce_yields(&self, s: &mut Stmt, target: TargetId, ty: &Type) {
@@ -210,16 +269,32 @@ impl<'a, 'c> Attr<'a, 'c> {
             return StmtKind::Empty;
         };
         let target = cx.target;
+        let value = self.yield_value(&e);
+        StmtKind::Yield { target, value }
+    }
+
+    fn yield_value(&mut self, e: &ast::Expr) -> Expr {
+        let Some(cx) = self.yields.last() else {
+            return self.value(e);
+        };
         let expected = cx.expected.clone();
+        let collect = cx.args.is_some();
         let value = match &expected {
-            Some(t) => self.yield_to(&e, t),
-            None => self.value(&e),
+            Some(t) => self.yield_to(e, t),
+            None if collect => {
+                let (v, arg, _) = self.arg_of(e);
+                if let Some(args) = self.yields.last_mut().and_then(|cx| cx.args.as_mut()) {
+                    args.push(arg);
+                }
+                v
+            }
+            None => self.value(e),
         };
         if let Some(cx) = self.yields.last_mut() {
             cx.found
                 .push((pref(e.syntax()), value.ty.clone(), value.constant.clone()));
         }
-        StmtKind::Yield { target, value }
+        value
     }
 
     fn yield_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
@@ -730,15 +805,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return StmtKind::Expr(self.expr(e));
         };
         let target = cx.target;
-        let expected = cx.expected.clone();
-        let value = match &expected {
-            Some(t) => self.yield_to(e, t),
-            None => self.value(e),
-        };
-        if let Some(cx) = self.yields.last_mut() {
-            cx.found
-                .push((pref(e.syntax()), value.ty.clone(), value.constant.clone()));
-        }
+        let value = self.yield_value(e);
         StmtKind::Yield { target, value }
     }
 

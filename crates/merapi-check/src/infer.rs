@@ -256,6 +256,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                         return (placeholder, t, Some(a.clone()));
                     }
                 }
+                ast::Expr::SwitchExpr(sw) => {
+                    if let Some(t) = self.switch_arg(&sw) {
+                        let pos = crate::attr::start(a.syntax());
+                        let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
+                        return (placeholder, t, Some(a.clone()));
+                    }
+                }
                 ast::Expr::MethodRef(m) => {
                     let pos = crate::attr::start(a.syntax());
                     let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);

@@ -123,7 +123,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) pattern_bindings: Vec<LocalId>,
     pub(crate) clashes: Vec<LocalId>,
     pub(crate) preserved: Vec<(LocalId, usize)>,
-    pub(crate) yields: Vec<crate::switch::YieldCx>,
+    pub(crate) yields: Vec<crate::switch::YieldCx<'c>>,
     pub(crate) early_lhs: bool,
 }
 
