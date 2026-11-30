@@ -92,6 +92,7 @@ basic/inherited-inner-class-header
 basic/inherited-inner-class-outer
 basic/inherited-member-shadows-enclosing
 basic/inherited-member-type-access
+basic/inherited-member-type-outer
 basic/inherited-member-type-owner
 basic/inner-class-outer-while-entering
 basic/interfaces
