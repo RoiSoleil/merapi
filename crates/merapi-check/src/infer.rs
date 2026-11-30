@@ -324,28 +324,75 @@ impl<'a, 'c> Attr<'a, 'c> {
         true
     }
 
-    fn recover_unchecked_refs<'x>(
-        &mut self,
-        cands: impl Iterator<Item = &'x Cand>,
-        cargs: &CallArgs,
-    ) {
+    fn finish_failed_call(&mut self, recover: Option<&Cand>, cargs: &CallArgs) {
         if self.speculative {
             return;
         }
-        let Some(mt) = self.types().mt else {
-            return;
-        };
-        let n = cargs.types.len();
-        let fitting: Vec<&Cand> = cands.filter(|c| c.params.len() == n).collect();
-        let [c] = fitting[..] else {
-            return;
-        };
-        for (arg, formal) in cargs.types.iter().zip(c.params.iter()) {
-            if let ArgType::Deferred(d) = arg {
-                let mut warn = merapi_types::Warner::new();
-                let mut cx = merapi_types::ArgCheck::recovery(mt, &mut warn);
-                let _ = d.check(&mut cx, formal);
+        let ranges: Vec<merapi_span::TextRange> = cargs
+            .poly
+            .iter()
+            .flatten()
+            .map(|a| a.syntax().text_range())
+            .collect();
+        for r in &ranges {
+            self.clear_pending_unchecked_refs(*r);
+        }
+        if let (Some(c), Some(mt)) = (recover, self.types().mt) {
+            let formals = self.recovery_formals(c, cargs.types.len());
+            for (arg, formal) in cargs.types.iter().zip(formals.iter()) {
+                if let ArgType::Deferred(d) = arg {
+                    let mut warn = merapi_types::Warner::new();
+                    let mut cx = merapi_types::ArgCheck::recovery(mt, &mut warn);
+                    let _ = d.check(&mut cx, formal);
+                }
             }
+        }
+        for r in ranges {
+            self.warn_pending_unchecked_refs(r);
+        }
+    }
+
+    fn recovery_formals(&self, c: &Cand, n: usize) -> Vec<Type> {
+        let tvars = self.method_tvars(c.method);
+        let erased: Vec<Type> = tvars.iter().map(|v| self.types().erasure(v)).collect();
+        let erase = |t: &Type| match self.types().mt {
+            Some(mt) if !tvars.is_empty() => mt.subst(t, &tvars, &erased),
+            _ => t.clone(),
+        };
+        let declared: Option<Vec<Type>> = c
+            .infer
+            .then(|| {
+                c.method
+                    .and_then(|m| self.model().method(m))
+                    .map(|i| i.params.to_vec())
+            })
+            .flatten();
+        let params = declared.as_deref().unwrap_or(&c.params);
+        let k = params.len();
+        let varargs = c.flags.contains(merapi_model::Flags::VARARGS);
+        (0..n)
+            .map(|i| match params.get(i) {
+                Some(p) if i + 1 < k || !varargs || n == k => erase(p),
+                _ => match params.last() {
+                    Some(Type::Array(e)) if varargs => erase(e),
+                    _ => Type::Error,
+                },
+            })
+            .collect()
+    }
+
+    fn recovery_candidate(failing: &[(Cand, MethodCheckError)], n: usize) -> Option<&Cand> {
+        let kept: Vec<&Cand> = failing
+            .iter()
+            .map(|(c, _)| c)
+            .filter(|c| {
+                let k = c.params.len();
+                n == k || (c.flags.contains(merapi_model::Flags::VARARGS) && n + 1 >= k)
+            })
+            .collect();
+        match kept[..] {
+            [c] => Some(c),
+            _ => None,
         }
     }
 
@@ -447,15 +494,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Outcome::Partial(ret)
                     }
                     Err(e) => {
-                        self.recover_unchecked_refs(std::iter::once(&cand), cargs);
                         if self.compressed_functional(&e) {
+                            self.finish_failed_call(Some(&cand), cargs);
                             return Outcome::Failed;
                         }
                         if !self.cx.sources.options.compact_diags
                             && matches!(e, MethodCheckError::ArgMismatch { .. })
                         {
                             self.report_inferred_inapplicable(
-                                &[(cand, e)],
+                                &[(cand.clone(), e)],
                                 cargs,
                                 name,
                                 site_class,
@@ -463,6 +510,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 diamond.is_some() || name == "<init>",
                                 diamond.is_some(),
                             );
+                            self.finish_failed_call(Some(&cand), cargs);
                             return Outcome::Failed;
                         }
                         let msg = format!(
@@ -471,6 +519,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.where_clause(&self.method_tvars(Some(m)))
                         );
                         self.error(messages::PROB_FOUND_REQ, call_at, &[msg]);
+                        self.finish_failed_call(Some(&cand), cargs);
                         Outcome::Failed
                     }
                 }
@@ -494,7 +543,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some((cand_of(*m)?, err))
                     })
                     .collect();
-                self.recover_unchecked_refs(failing.iter().map(|(c, _)| c), cargs);
                 self.report_inferred_inapplicable(
                     &failing,
                     cargs,
@@ -504,6 +552,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     diamond.is_some() || name == "<init>",
                     diamond.is_some(),
                 );
+                let recover = Self::recovery_candidate(&failing, cargs.types.len()).cloned();
+                self.finish_failed_call(recover.as_ref(), cargs);
                 Outcome::Failed
             }
             Selection::Ambiguous(_) if cargs.has_error() => Outcome::Failed,
@@ -514,6 +564,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ) {
                     self.report_ambiguous(&a, &b, name, at);
                 }
+                self.finish_failed_call(None, cargs);
                 Outcome::Failed
             }
             Selection::NotFound => Outcome::Failed,

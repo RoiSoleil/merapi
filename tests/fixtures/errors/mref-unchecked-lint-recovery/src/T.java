@@ -39,6 +39,16 @@ class T {
     String s = pickInt(this::names, 1);
   }
 
+  enum Kind {
+    A(T::staticNames);
+
+    Kind(Function<Class, Integer> f) {}
+  }
+
+  static List<String> staticNames(Class<Base> c) {
+    return null;
+  }
+
   void successfulVoidTarget() {
     Consumer<Class> c = this::consume;
   }

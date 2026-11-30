@@ -31,6 +31,7 @@ pub enum DeferredMode {
     Speculative,
     Check,
     CheckEager,
+    Recovery,
 }
 
 impl DeferredMode {
@@ -125,7 +126,7 @@ impl<'a, 'm> ArgCheck<'a, 'm> {
             strict: false,
             phase: Phase::Box,
             warn,
-            mode: DeferredMode::Check,
+            mode: DeferredMode::Recovery,
         }
     }
 }
@@ -1498,7 +1499,7 @@ impl Types<'_> {
                 };
                 let stuck = d.stuck(&cx, formal);
                 let queued = match mode {
-                    DeferredMode::Check | DeferredMode::CheckEager => {
+                    DeferredMode::Check | DeferredMode::CheckEager | DeferredMode::Recovery => {
                         cx.is_free_any(std::slice::from_ref(formal))
                     }
                     DeferredMode::Speculative => stuck.overload,

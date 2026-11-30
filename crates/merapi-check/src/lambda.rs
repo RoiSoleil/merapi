@@ -865,6 +865,12 @@ impl DeferredArg for ConditionalArg<'_> {
     }
 
     fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
+        if cx.mode != DeferredMode::Recovery {
+            for b in &self.branches {
+                cx.check_nested(b, formal)?;
+            }
+            return Ok(());
+        }
         let mut first = Ok(());
         for b in &self.branches {
             let checked = cx.check_nested(b, formal);

@@ -906,6 +906,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn clear_pending_unchecked_refs(&mut self, range: merapi_span::TextRange) {
+        let mut table = self.cx.mref_unchecked.borrow_mut();
+        let keys: Vec<u32> = table
+            .range(u32::from(range.start())..u32::from(range.end()))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in keys {
+            table.remove(&k);
+        }
+    }
+
     pub(crate) fn warn_pending_unchecked_refs(&mut self, range: merapi_span::TextRange) {
         if self.speculative {
             return;
@@ -1731,8 +1742,9 @@ impl MethodRefArg<'_, '_> {
                 .cx
                 .mref_unchecked
                 .borrow_mut()
-                .entry(self.pos())
-                .or_insert((m, args));
+                .insert(self.pos(), (m, args));
+        } else {
+            self.env.cx.mref_unchecked.borrow_mut().remove(&self.pos());
         }
         if matches!(desc.ret, Type::Void) {
             return Ok(());
