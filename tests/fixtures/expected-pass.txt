@@ -98,6 +98,7 @@ basic/mref-capture-return
 basic/mref-exact-wildcard-return
 basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
+basic/mref-unchecked-erased-return
 basic/multi-class-file
 basic/nested-access
 basic/nested-access-boxed
@@ -259,6 +260,7 @@ errors/missing-return
 errors/missing-symbol
 errors/modifiers
 errors/mref-get-class-receiver
+errors/mref-unchecked-erased-return
 errors/multi-class-order
 errors/names-and-throws
 errors/nested-attr

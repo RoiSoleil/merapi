@@ -196,6 +196,15 @@ impl ArgCheck<'_, '_> {
         }
     }
 
+    pub fn compatible_with(&self, found: &Type, req: &Type, warn: &mut Warner) -> bool {
+        if self.strict {
+            self.types
+                .is_subtype_unchecked_in(found, req, warn, self.ics)
+        } else {
+            self.types.is_convertible_in(found, req, warn, self.ics)
+        }
+    }
+
     pub fn is_free(&self, t: &Type) -> bool {
         self.ics.iter().any(|ic| ic.free(t))
     }

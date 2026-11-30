@@ -831,6 +831,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             Target::Assign(&desc.ret)
         };
+        let mut unchecked = false;
         let inst = match lookup.kind {
             Kind::ArrayCtor => MethodType::new(
                 vec![Type::Primitive(PrimitiveType::Int)],
@@ -839,7 +840,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             ),
             Kind::ArrayClone => MethodType::new(Vec::new(), lookup.site.clone(), Vec::new()),
             _ => match self.mref_instantiate(&lookup, targs.as_deref(), target, pos) {
-                Some(Instantiation::Done(i)) => i.method_type.clone(),
+                Some(Instantiation::Done(i)) => {
+                    unchecked = i.unchecked;
+                    i.method_type.clone()
+                }
                 Some(Instantiation::Partial(p)) => {
                     let mt = self.types().mt.expect("merapi-types");
                     MethodType::new(lookup.args.clone(), p.return_type(mt), Vec::new())
@@ -876,9 +880,45 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         }
+        if unchecked {
+            self.warn_unchecked_mref(&lookup, at);
+        }
         self.check_mref_thrown(&inst, &desc, at);
         self.check_mref_deprecated(&lookup, at);
         self.build_mref(q, lookup, inst, &info, pos)
+    }
+
+    fn warn_unchecked_mref(&mut self, lookup: &Lookup, at: merapi_span::Span) {
+        let Some(m) = lookup.method else {
+            return;
+        };
+        let Some(info) = self.model().method(m) else {
+            return;
+        };
+        let ctor = info.is_constructor();
+        let name = if ctor {
+            self.types().simple_name(m.class)
+        } else {
+            info.name.to_string()
+        };
+        let list = |a: &Self, ts: &[Type]| {
+            if ts.is_empty() {
+                "no arguments".to_string()
+            } else {
+                a.types().display_list(ts)
+            }
+        };
+        let required = list(self, &info.params);
+        let found = list(self, &lookup.args);
+        let kind = if ctor { "constructor" } else { "method" };
+        let owner_kind = self.types().kind_name(m.class).to_string();
+        let owner = self.types().simple_name(m.class);
+        self.warn(
+            "unchecked",
+            messages::UNCHECKED_METH_INVOCATION_APPLIED,
+            at,
+            &[kind.to_string(), name, owner_kind, owner, required, found],
+        );
     }
 
     fn check_mref_deprecated(&mut self, lookup: &Lookup, at: merapi_span::Span) {
@@ -1487,6 +1527,7 @@ impl MethodRefArg<'_, '_> {
         );
         let n = desc.params.len();
         let k = mtype.params.len();
+        let mut unchecked = Warner::new();
         let static_sel = matches!(self.qual, Qual::Type(_));
         let unbound = static_sel && !ctor && n == k + 1 && !info.flags.contains(Flags::STATIC);
         if unbound {
@@ -1494,7 +1535,7 @@ impl MethodRefArg<'_, '_> {
                 return Err(self.fail("incompatible parameter types in method reference"));
             }
             for (p, f) in desc.params[1..].iter().zip(mtype.params.iter()) {
-                if !cx.compatible(p, f) {
+                if !cx.compatible_with(p, f, &mut unchecked) {
                     return Err(self.fail("incompatible parameter types in method reference"));
                 }
             }
@@ -1503,7 +1544,7 @@ impl MethodRefArg<'_, '_> {
                 return Err(self.fail("incompatible parameter types in method reference"));
             }
             for (p, f) in desc.params.iter().zip(mtype.params.iter()) {
-                if !cx.compatible(p, f) {
+                if !cx.compatible_with(p, f, &mut unchecked) {
                     return Err(self.fail("incompatible parameter types in method reference"));
                 }
             }
@@ -1513,6 +1554,8 @@ impl MethodRefArg<'_, '_> {
         }
         let ret = if ctor {
             site.clone()
+        } else if unchecked.has_non_silent_unchecked() {
+            types.erasure(&mtype.ret)
         } else {
             self.env.get_class_result(m, &site, &mtype.ret)
         };
