@@ -995,14 +995,19 @@ impl Types<'_> {
                             continue;
                         }
                         let before = POSTPONED_NESTED.with(|c| c.get());
+                        let saved = ic.save();
+                        let mut eager_warn = Warner::new();
                         self.complete_deferred(
                             &ic,
                             vec![node.clone()],
                             DeferredMode::CheckEager,
-                            warn,
+                            &mut eager_warn,
                         )?;
                         if POSTPONED_NESTED.with(|c| c.get()) != before {
+                            ic.rollback(saved);
                             later.push(node);
+                        } else {
+                            warn.merge(&eager_warn);
                         }
                     }
                     nodes = later;
