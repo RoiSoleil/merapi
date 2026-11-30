@@ -857,9 +857,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let mut res_ty = self.mref_result_type(&lookup, &inst);
         if unchecked {
-            res_ty = self.types().erasure(&res_ty);
+            if !(lookup.kind == Kind::Ctor && !lookup.diamond) {
+                res_ty = self.types().erasure(&res_ty);
+            }
             self.warn_unchecked_mref(&lookup, at);
         }
+        self.cx.mref_unchecked.borrow_mut().remove(&u32::from(pos));
         if !void {
             let mt = self.types().mt.expect("merapi-types");
             let captured = self.mref_capture(pos, CAPTURE_RESULT, &res_ty);
@@ -899,12 +902,28 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn warn_unchecked_ref_at(&mut self, pos: u32) {
+        let pending = self.cx.mref_unchecked.borrow_mut().remove(&pos);
+        if let Some((m, args)) = pending {
+            let at = merapi_span::Span::new(
+                self.cx.file,
+                merapi_span::TextRange::empty(TextSize::from(pos)),
+            );
+            self.warn_unchecked_ref(m, &args, at);
+        }
+    }
+
     pub(crate) fn warn_unchecked_ref(&mut self, m: MethodId, args: &[Type], at: merapi_span::Span) {
         let Some(info) = self.model().method(m) else {
             return;
         };
         let ctor = info.is_constructor();
-        let name = info.name.to_string();
+        let javac_name = info.name.to_string();
+        let name = if ctor {
+            self.types().simple_name(m.class)
+        } else {
+            javac_name.clone()
+        };
         let list = |a: &Self, ts: &[Type]| {
             if ts.is_empty() {
                 "no arguments".to_string()
@@ -922,7 +941,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             "unchecked",
             messages::UNCHECKED_METH_INVOCATION_APPLIED,
             at,
-            &[kind.to_string(), name, owner_kind, owner, required, found],
+            &[
+                kind.to_string(),
+                name,
+                owner_kind,
+                owner,
+                required,
+                found,
+                javac_name,
+            ],
         );
     }
 
@@ -1562,18 +1589,26 @@ impl MethodRefArg<'_, '_> {
             self.env.get_class_result(m, &site, &mtype.ret)
         };
         let ret = if unchecked.has_non_silent_unchecked() {
-            let args = if unbound {
-                desc.params[1..].to_vec()
+            let args: Vec<Type> = if unbound {
+                &desc.params[1..]
             } else {
-                desc.params.to_vec()
-            };
+                &desc.params[..]
+            }
+            .iter()
+            .map(|a| cx.origin(&cx.as_inst_type(a)))
+            .collect();
             self.env
                 .cx
                 .mref_unchecked
                 .borrow_mut()
                 .insert(self.pos(), (m, args));
-            types.erasure(&ret)
+            if ctor && !types.is_raw(&site) {
+                ret
+            } else {
+                types.erasure(&ret)
+            }
         } else {
+            self.env.cx.mref_unchecked.borrow_mut().remove(&self.pos());
             ret
         };
         if matches!(ret, Type::Void) {

@@ -321,11 +321,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             merapi_span::TextRange::empty(merapi_span::TextSize::from(pos)),
         );
         self.error(messages::COMPRESSED_PROB, at, &[frag.clone(), frag]);
-        let unchecked = self.cx.mref_unchecked.borrow().get(&pos).cloned();
-        if let Some((m, args)) = unchecked {
-            self.warn_unchecked_ref(m, &args, at);
-        }
+        self.warn_unchecked_ref_at(pos);
         true
+    }
+
+    fn warn_unchecked_ref_args(&mut self, cargs: &CallArgs) {
+        let positions: Vec<u32> = cargs
+            .poly
+            .iter()
+            .flatten()
+            .filter(|a| matches!(crate::lambda::strip_parens(a), ast::Expr::MethodRef(_)))
+            .map(|a| u32::from(crate::attr::start(a.syntax())))
+            .collect();
+        for pos in positions {
+            self.warn_unchecked_ref_at(pos);
+        }
     }
 
     pub fn take_call_context(&mut self) -> CallContext {
@@ -546,6 +556,21 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     #[allow(clippy::too_many_arguments)]
     fn report_inferred_inapplicable(
+        &mut self,
+        failing: &[(Cand, MethodCheckError)],
+        cargs: &CallArgs,
+        name: &str,
+        site: ClassId,
+        at: Span,
+        ctor: bool,
+        diamond: bool,
+    ) {
+        self.report_inferred_inapplicable_errors(failing, cargs, name, site, at, ctor, diamond);
+        self.warn_unchecked_ref_args(cargs);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_inferred_inapplicable_errors(
         &mut self,
         failing: &[(Cand, MethodCheckError)],
         cargs: &CallArgs,

@@ -42,6 +42,23 @@ impl DeferredMode {
     }
 }
 
+thread_local! {
+    static POSTPONED_NESTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn complete_nested(
+    types: &Types,
+    ic: &InferenceContext,
+    nodes: Vec<DeferredNode<'_>>,
+    mode: DeferredMode,
+    warn: &mut Warner,
+) -> Result<(), MethodCheckError> {
+    if mode == DeferredMode::CheckEager && !nodes.is_empty() {
+        POSTPONED_NESTED.with(|c| c.set(c.get() + 1));
+    }
+    types.complete_deferred(ic, nodes, mode.nested(), warn)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Stuck {
     pub vars: Vec<InferVar>,
@@ -173,14 +190,14 @@ impl ArgCheck<'_, '_> {
         partial: &Rc<PartialCall<'_>>,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
         let nested = partial.ic.duplicate();
-        self.types
-            .complete_deferred(
-                &nested,
-                partial.nodes.clone(),
-                self.mode.nested(),
-                self.warn,
-            )
-            .map_err(|e| e.into_detail(self.types))?;
+        complete_nested(
+            self.types,
+            &nested,
+            partial.nodes.clone(),
+            self.mode,
+            self.warn,
+        )
+        .map_err(|e| e.into_detail(self.types))?;
         let mut w = Warner::new();
         nested
             .solve(self.types, &mut w)
@@ -967,16 +984,28 @@ impl Types<'_> {
             Ri::Applicability => {}
             _ => {
                 if mode == DeferredMode::Check {
-                    let ready: Vec<DeferredNode<'_>> = nodes
-                        .iter()
-                        .filter(|n| {
-                            n.stuck
-                                .iter()
-                                .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some())
-                        })
-                        .cloned()
-                        .collect();
-                    self.complete_deferred(&ic, ready, DeferredMode::CheckEager, warn)?;
+                    let mut later = Vec::with_capacity(nodes.len());
+                    for node in std::mem::take(&mut nodes) {
+                        let ready = node
+                            .stuck
+                            .iter()
+                            .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some());
+                        if !ready {
+                            later.push(node);
+                            continue;
+                        }
+                        let before = POSTPONED_NESTED.with(|c| c.get());
+                        self.complete_deferred(
+                            &ic,
+                            vec![node.clone()],
+                            DeferredMode::CheckEager,
+                            warn,
+                        )?;
+                        if POSTPONED_NESTED.with(|c| c.get()) != before {
+                            later.push(node);
+                        }
+                    }
+                    nodes = later;
                 }
                 ic.do_incorporation(self, warn)
                     .map_err(MethodCheckError::Inference)?;
@@ -1625,8 +1654,7 @@ impl Types<'_> {
                     nested.dup_to(o);
                     match nodes {
                         Some(n) => n.extend(partial.nodes.iter().cloned()),
-                        None => self
-                            .complete_deferred(o, partial.nodes.clone(), mode.nested(), warn)
+                        None => complete_nested(self, o, partial.nodes.clone(), mode, warn)
                             .map_err(|e| e.into_detail(self))?,
                     }
                 }

@@ -1172,6 +1172,21 @@ impl Attr<'_, '_> {
         at: Span,
         ctor: bool,
     ) {
+        self.report_inapplicable_errors(cands, args, name, site, at, ctor);
+        for a in args {
+            self.warn_unchecked_ref_at(u32::from(a.pos));
+        }
+    }
+
+    fn report_inapplicable_errors(
+        &mut self,
+        cands: &[Cand],
+        args: &[Expr],
+        name: &str,
+        site: ClassId,
+        at: Span,
+        ctor: bool,
+    ) {
         let kind = if ctor { "constructor" } else { "method" };
         let shown = if ctor {
             self.types().simple_name(site)

@@ -39,6 +39,10 @@ public class Main {
     System.out.println(f.apply(Base.class).size());
     Function<Class, Box<String>> g = Box::new;
     System.out.println(g.apply(Base.class).name);
+    Function<Class, Box<String>> explicit = Box<String>::new;
+    System.out.println(explicit.apply(Base.class).name);
+    Box<String> picked = pick(Box<String>::new);
+    System.out.println(picked.name);
     BiFunction<Class<String>, List, String> h = Main::ident;
     System.out.println(h.apply(String.class, Arrays.asList("first")));
     List<String> y = pick(Main::raw);

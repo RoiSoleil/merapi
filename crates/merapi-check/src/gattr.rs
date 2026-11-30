@@ -114,6 +114,7 @@ impl Attr<'_, '_> {
                 .map(|m| m.params.to_vec())
         {
             let ctor = cand.name.as_str() == "<init>";
+            let javac_name = cand.name.to_string();
             let name = if ctor {
                 self.types().simple_name(cand.owner)
             } else {
@@ -146,11 +147,20 @@ impl Attr<'_, '_> {
                 "unchecked",
                 messages::UNCHECKED_METH_INVOCATION_APPLIED,
                 at,
-                &[kind.to_string(), name, owner_kind, owner, required, found],
+                &[
+                    kind.to_string(),
+                    name,
+                    owner_kind,
+                    owner,
+                    required,
+                    found,
+                    javac_name.clone(),
+                ],
             );
         }
         if !unchecked.is_empty() || cand.unchecked_targs {
             let ctor = cand.name.as_str() == "<init>";
+            let javac_name = cand.name.to_string();
             let name = if ctor {
                 self.types().simple_name(cand.owner)
             } else {
@@ -173,7 +183,15 @@ impl Attr<'_, '_> {
                 "unchecked",
                 messages::UNCHECKED_METH_INVOCATION_APPLIED,
                 at,
-                &[kind.to_string(), name, owner_kind, owner, required, found],
+                &[
+                    kind.to_string(),
+                    name,
+                    owner_kind,
+                    owner,
+                    required,
+                    found,
+                    javac_name.clone(),
+                ],
             );
             for (i, s, t) in unchecked {
                 let at = match nodes.get(i) {

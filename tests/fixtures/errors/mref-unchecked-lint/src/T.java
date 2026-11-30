@@ -12,10 +12,21 @@ class T {
     return null;
   }
 
+  static class Box<V> {
+    Box(Class<Base> c) {}
+  }
+
   static void takesIntFn(Function<Class, Integer> f) {}
+
+  static void takeBox(Function<Class, Box<Integer>> f) {}
 
   void assigned() {
     Function<Class, Integer> g = this::names;
+  }
+
+  void explicitConstructor() {
+    Function<Class, Box<Integer>> g = Box<String>::new;
+    takeBox(Box<String>::new);
   }
 
   void argument() {

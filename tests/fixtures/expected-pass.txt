@@ -263,6 +263,7 @@ errors/modifiers
 errors/mref-get-class-receiver
 errors/mref-unchecked-erased-return
 errors/mref-unchecked-lint
+errors/mref-unchecked-lint-verbose
 errors/multi-class-order
 errors/names-and-throws
 errors/nested-attr
