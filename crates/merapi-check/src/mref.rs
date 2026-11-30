@@ -41,6 +41,8 @@ pub(crate) enum Kind {
     ArrayClone,
 }
 
+const LEGACY_MREF_LAMBDA_BEFORE: u32 = 24;
+
 #[derive(Clone)]
 pub(crate) struct Lookup {
     pub method: Option<MethodId>,
@@ -1138,6 +1140,37 @@ impl<'a, 'c> Attr<'a, 'c> {
         )
     }
 
+    fn erased_sam_params(&self, target: &Type) -> Vec<Type> {
+        let model = self.model();
+        let Some(mt) = self.types().mt else {
+            return Vec::new();
+        };
+        let comps: Vec<Type> = match target {
+            Type::Intersection(i) => i.explicit_components().to_vec(),
+            other => vec![other.clone()],
+        };
+        comps
+            .iter()
+            .filter_map(|c| c.class_id())
+            .find_map(|c| mt.find_descriptor_symbol(c).ok())
+            .and_then(|m| model.method(m))
+            .map(|info| info.params.iter().map(|p| p.erasure(model)).collect())
+            .unwrap_or_default()
+    }
+
+    fn legacy_receiver_type(&self, qualifier: &Type, lookup: &Lookup) -> Type {
+        let model = self.model();
+        let skipped = match (qualifier, self.types().mt) {
+            (Type::TypeVar(_) | Type::Captured(_), Some(mt)) => mt.upper_bound(qualifier),
+            _ => qualifier.clone(),
+        };
+        let owner = lookup.method.map(|m| Type::class(m.class));
+        match (&skipped, owner) {
+            (Type::Intersection(_), Some(owner)) => owner,
+            _ => skipped.erasure(model),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn mref_to_lambda(
         &mut self,
@@ -1149,15 +1182,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         pos: TextSize,
     ) -> Expr {
         let desc = &info.desc;
+        let legacy = self.cx.sources.options.javac < LEGACY_MREF_LAMBDA_BEFORE;
         let mut prefix = None;
         if let (Kind::Bound | Kind::ArrayClone, Qual::Expr(e)) = (&lookup.kind, &q) {
-            let rec = self.synthetic_local("rec$", e.ty.clone(), pos);
-            let ty = e.ty.clone();
-            let checked = if matches!(e.kind, ExprKind::This | ExprKind::New { .. }) {
+            let ty = if legacy {
+                self.legacy_receiver_type(&e.ty, &lookup)
+            } else {
+                e.ty.clone()
+            };
+            let rec = self.synthetic_local("rec$", ty.clone(), pos);
+            let mut checked = if matches!(e.kind, ExprKind::This | ExprKind::New { .. }) {
                 e.clone()
             } else {
-                Expr::new(ExprKind::NullCheck(Box::new(e.clone())), ty.clone(), pos)
+                Expr::new(ExprKind::NullCheck(Box::new(e.clone())), e.ty.clone(), pos)
             };
+            if legacy && !self.types().is_subtype(&checked.ty, &ty) {
+                checked = Expr::new(ExprKind::CheckCast(Box::new(checked)), ty.clone(), pos);
+            }
             prefix = Some((rec, checked, ty));
         }
         let first = self.locals.len() as u32;
@@ -1170,13 +1211,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut params = Vec::new();
         let mut desc_params = desc.params.iter();
         let mut receiver = None;
+        let sam_params = if legacy {
+            self.erased_sam_params(&info.target)
+        } else {
+            Vec::new()
+        };
+        let mut sam_index = 0;
         if (lookup.kind == Kind::Unbound
             || (lookup.kind == Kind::ArrayClone && matches!(q, Qual::Type(_))))
             && let Some(p) = desc_params.next()
         {
+            let ty = match sam_params.first() {
+                Some(t) if legacy => t.clone(),
+                _ => p.clone(),
+            };
+            sam_index = 1;
             let id = self.declare_local(
                 Symbol::intern("rec$"),
-                p.clone(),
+                ty.clone(),
                 pos,
                 None,
                 info_param.clone(),
@@ -1185,9 +1237,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 l.synthetic = true;
             }
             params.push(id);
-            receiver = Some(Expr::new(ExprKind::Local(id), p.clone(), pos));
+            receiver = Some(Expr::new(ExprKind::Local(id), ty, pos));
         }
-        let remaining: Vec<Type> = desc_params.cloned().collect();
+        let mut remaining: Vec<Type> = desc_params.cloned().collect();
         let model = self.model();
         let minfo = lookup.method.and_then(|id| model.method(id));
         let varargs_conv = lookup.phase == Phase::Varargs
@@ -1198,6 +1250,29 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             impl_size
         };
+        if legacy {
+            let declared: Vec<Type> = match lookup.kind {
+                Kind::ArrayCtor => vec![Type::Primitive(PrimitiveType::Int)],
+                _ => minfo.map(|m| m.params.to_vec()).unwrap_or_default(),
+            };
+            let check_intersection = varargs_conv || declared.len() == remaining.len();
+            let mt = self.types().mt;
+            for (i, p) in remaining.iter_mut().enumerate().take(last) {
+                let Some(d) = declared.get(i) else {
+                    break;
+                };
+                let intersection = check_intersection
+                    && mt.is_some_and(|mt| {
+                        matches!(p, Type::Intersection(_))
+                            || (matches!(p, Type::TypeVar(_))
+                                && matches!(mt.upper_bound(p), Type::Intersection(_)))
+                    });
+                *p = match sam_params.get(sam_index + i) {
+                    Some(s) if intersection => s.clone(),
+                    _ => d.clone(),
+                };
+            }
+        }
         let mut arg_exprs = Vec::new();
         for (i, p) in remaining.iter().enumerate() {
             let name = if i < last {

@@ -27,18 +27,43 @@ fn java_hash(s: &str) -> i32 {
     h
 }
 
-fn hash_map_order(keys: &[Symbol]) -> Vec<usize> {
+fn hash_map_order(calls: &[Symbol], compute_if_absent: bool) -> Vec<Symbol> {
+    let bucket = |k: Symbol, cap: usize| {
+        let h = java_hash(k.as_str()) as u32;
+        ((h ^ (h >> 16)) as usize) & (cap - 1)
+    };
     let mut cap = 16usize;
-    while keys.len() > cap * 3 / 4 {
-        cap *= 2;
+    let mut buckets: Vec<Vec<Symbol>> = vec![Vec::new(); cap];
+    let mut size = 0usize;
+    let resize = |buckets: &mut Vec<Vec<Symbol>>, cap: &mut usize| {
+        *cap *= 2;
+        let mut grown: Vec<Vec<Symbol>> = vec![Vec::new(); *cap];
+        for list in buckets.iter() {
+            for &k in list {
+                grown[bucket(k, *cap)].push(k);
+            }
+        }
+        *buckets = grown;
+    };
+    for &key in calls {
+        if compute_if_absent && size > cap * 3 / 4 {
+            resize(&mut buckets, &mut cap);
+        }
+        let b = bucket(key, cap);
+        if buckets[b].contains(&key) {
+            continue;
+        }
+        if compute_if_absent {
+            buckets[b].insert(0, key);
+        } else {
+            buckets[b].push(key);
+        }
+        size += 1;
+        if !compute_if_absent && size > cap * 3 / 4 {
+            resize(&mut buckets, &mut cap);
+        }
     }
-    let mut order: Vec<usize> = (0..keys.len()).collect();
-    order.sort_by_key(|&i| {
-        let h = java_hash(keys[i].as_str()) as u32;
-        let spread = h ^ (h >> 16);
-        ((spread as usize) & (cap - 1), std::cmp::Reverse(i))
-    });
-    order
+    buckets.into_iter().flatten().collect()
 }
 
 struct Builder<'t, 'a> {
@@ -184,6 +209,12 @@ impl Builder<'_, '_> {
     }
 
     fn case_method(&self, name: Symbol, cases: &[&Case]) -> MethodUnit {
+        let mut stmts = self.case_tests(cases, true);
+        stmts.push(self.throw_invalid());
+        self.method(name, vec![self.param()], stmts)
+    }
+
+    fn case_tests(&self, cases: &[&Case], instantiated: bool) -> Vec<Stmt> {
         let pos = self.pos;
         let param = LocalId(0);
         let mut stmts = Vec::new();
@@ -216,8 +247,13 @@ impl Builder<'_, '_> {
                 ("getImplMethodSignature", c.impl_desc.as_str()),
                 ("getInstantiatedMethodType", c.inst_desc.as_str()),
             ];
+            let checked = if instantiated {
+                tests.len()
+            } else {
+                tests.len() - 1
+            };
             let mut cond = kind;
-            for (getter, lit) in tests {
+            for (getter, lit) in tests.into_iter().take(checked) {
                 cond = Expr::new(
                     ExprKind::CondAnd(Box::new(cond), Box::new(self.equals(param, getter, lit))),
                     Type::Primitive(PrimitiveType::Boolean),
@@ -253,8 +289,7 @@ impl Builder<'_, '_> {
                 pos,
             });
         }
-        stmts.push(self.throw_invalid());
-        self.method(name, vec![self.param()], stmts)
+        stmts
     }
 
     fn method(&self, name: Symbol, locals: Vec<LocalVar>, stmts: Vec<Stmt>) -> MethodUnit {
@@ -288,11 +323,15 @@ fn case_method_name(impl_name: Symbol) -> Symbol {
     }
 }
 
+const NAME_HELPERS_SINCE: u32 = 27;
+
 pub(crate) fn deserialize_methods(
     types: &Types<'_>,
     unit: &ClassUnit,
     cases: Vec<Case>,
+    javac: u32,
 ) -> Vec<MethodUnit> {
+    let helpers = javac >= NAME_HELPERS_SINCE;
     let builder = Builder {
         types,
         pos: unit.decl_pos,
@@ -300,19 +339,33 @@ pub(crate) fn deserialize_methods(
             .model
             .enter_class(ModuleId::UNNAMED, "java/lang/invoke/SerializedLambda"),
     };
-    let mut keys: Vec<Symbol> = Vec::new();
-    for c in &cases {
-        if !keys.contains(&c.impl_name) {
-            keys.push(c.impl_name);
-        }
-    }
-    let order = hash_map_order(&keys);
+    let calls: Vec<Symbol> = cases.iter().map(|c| c.impl_name).collect();
+    let order = hash_map_order(&calls, helpers);
     let mut out = Vec::new();
     let mut switch_cases = Vec::new();
     let pos = unit.decl_pos;
-    for &k in &order {
-        let key = keys[k];
+    let target = TargetId(u32::MAX);
+    for key in order {
         let group: Vec<&Case> = cases.iter().filter(|c| c.impl_name == key).collect();
+        if !helpers {
+            let mut stmts = builder.case_tests(&group, false);
+            stmts.push(Stmt {
+                kind: StmtKind::Break(target),
+                pos,
+            });
+            switch_cases.push(crate::ir::Case {
+                labels: vec![(Const::string(key.as_str()), pos)],
+                is_default: false,
+                rule: false,
+                stmts,
+                pos,
+                end: pos,
+                pats: Vec::new(),
+                guard: None,
+                completes: false,
+            });
+            continue;
+        }
         let name = case_method_name(key);
         out.push(builder.case_method(name, &group));
         let call = Expr::new(
@@ -378,7 +431,7 @@ pub(crate) fn deserialize_methods(
     );
     let switch = Stmt {
         kind: StmtKind::Switch(Box::new(SwitchStmt {
-            target: TargetId(u32::MAX),
+            target,
             selector,
             kind: SwitchKind::String,
             cases: switch_cases,

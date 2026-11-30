@@ -30,6 +30,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             preview: false,
             source: 27,
             compact_diags: true,
+            javac: 27,
         },
     );
     assert!(entered.diagnostics.is_empty());

@@ -35,6 +35,7 @@ pub struct CheckOptions {
     pub preview: bool,
     pub source: u32,
     pub compact_diags: bool,
+    pub javac: u32,
 }
 
 pub struct FileData {

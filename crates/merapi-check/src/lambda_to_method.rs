@@ -22,6 +22,8 @@ struct Lowering<'t, 'a> {
     names: FxHashMap<String, u32>,
     added: Vec<MethodUnit>,
     deserialize: Vec<crate::lambda_serial::Case>,
+    javac: u32,
+    lambda_count: u32,
 }
 
 struct Ctx<'v> {
@@ -290,7 +292,8 @@ impl<'t, 'a> Lowering<'t, 'a> {
         let caps = Captures::of(&l);
         let captured = caps.locals;
         let this = caps.this;
-        let name = self.lambda_name(&l, cx, &captured);
+        let post_order = self.javac < POST_ORDER_NAMES_BEFORE;
+        let early_name = (!post_order).then(|| self.lambda_name(&l.func, cx, &captured));
         let (first, last) = l.locals;
         let ncap = captured.len() as u32;
         let mut table: Vec<LocalVar> = Vec::new();
@@ -341,7 +344,11 @@ impl<'t, 'a> Lowering<'t, 'a> {
             .iter()
             .map(|c| cx.table[c.index()].ty.clone())
             .collect();
-        param_types.extend(l.func.desc_params.iter().cloned());
+        if l.from_method_ref {
+            param_types.extend(l.params.iter().map(|p| table[p.index()].ty.clone()));
+        } else {
+            param_types.extend(l.func.desc_params.iter().cloned());
+        }
         let descriptor = self.descriptor(&param_types, &l.func.desc_ret);
         let mut flags = Flags(Flags::PRIVATE.0 | Flags::SYNTHETIC.0);
         if !this {
@@ -355,7 +362,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
             let mut inner = Ctx {
                 table: &mut table,
                 owner: cx.owner.clone(),
-                pending_var: cx.pending_var,
+                pending_var: if post_order { None } else { cx.pending_var },
                 proxies: Vec::new(),
                 source_types,
             };
@@ -363,6 +370,10 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 self.stmt(s, &mut inner);
             }
         }
+        let name = match early_name {
+            Some(name) => name,
+            None => self.lambda_name(&l.func, cx, &captured),
+        };
         if l.can_complete_normally
             && !l.expression
             && self
@@ -474,13 +485,13 @@ impl<'t, 'a> Lowering<'t, 'a> {
         });
     }
 
-    fn lambda_name(&mut self, l: &Lambda, cx: &Ctx<'_>, captured: &[LocalId]) -> Symbol {
+    fn lambda_name(&mut self, func: &Functional, cx: &Ctx<'_>, captured: &[LocalId]) -> Symbol {
         let component = if cx.owner.component.is_empty() {
             cx.owner.name.to_string()
         } else {
             cx.owner.component.to_string()
         };
-        if l.func.serializable {
+        if func.serializable {
             let mut disam = String::new();
             disam.push_str(&cx.owner.signature);
             disam.push(':');
@@ -489,7 +500,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 .types
                 .mt
                 .and_then(|mt| {
-                    let class = match &l.func.target {
+                    let class = match &func.target {
                         Type::Intersection(i) => i
                             .explicit_components()
                             .iter()
@@ -518,12 +529,19 @@ impl<'t, 'a> Lowering<'t, 'a> {
             return Symbol::intern(&format!("{prefix}{n}"));
         }
         let prefix = format!("lambda${component}$");
-        let n = self.next_index(&prefix, 0);
+        let n = if self.javac < POST_ORDER_NAMES_BEFORE {
+            self.lambda_count += 1;
+            self.lambda_count - 1
+        } else {
+            self.next_index(&prefix, 0)
+        };
         Symbol::intern(&format!("{prefix}{n}"))
     }
 }
 
-pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: u16) {
+const POST_ORDER_NAMES_BEFORE: u32 = 24;
+
+pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: u16, javac: u32) {
     crate::types::clear_captures();
     if !unit_has_functional(unit) {
         return;
@@ -537,6 +555,8 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
         names: FxHashMap::default(),
         added: Vec::new(),
         deserialize: Vec::new(),
+        javac,
+        lambda_count: 0,
     };
     let class_strict = unit.flags.contains(Flags::STRICT);
     let mut order: Vec<(TextSize, bool, usize)> = Vec::new();
@@ -633,11 +653,21 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
     if !low.deserialize.is_empty() {
         let cases = std::mem::take(&mut low.deserialize);
         added.extend(crate::lambda_serial::deserialize_methods(
-            types, unit, cases,
+            types, unit, cases, javac,
         ));
     }
     added.reverse();
-    unit.methods.extend(added);
+    let at = if javac < POST_ORDER_NAMES_BEFORE {
+        unit.methods
+            .iter()
+            .position(|m| {
+                m.name.as_str().starts_with("access$") && m.flags.contains(Flags::SYNTHETIC)
+            })
+            .unwrap_or(unit.methods.len())
+    } else {
+        unit.methods.len()
+    };
+    unit.methods.splice(at..at, added);
 }
 
 fn unit_has_functional(unit: &ClassUnit) -> bool {

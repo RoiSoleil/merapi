@@ -470,6 +470,7 @@ pub fn compile(
                 preview,
                 source,
                 compact_diags: compact_diags(options),
+                javac: jdk,
             },
         );
         let sources_db = entered.sources.clone();
@@ -725,7 +726,7 @@ pub fn compile(
             .for_each(|units| merapi_check::lower_nest(&model, units, major_version));
         nests.par_iter_mut().for_each(|units| {
             for unit in units.iter_mut() {
-                merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version);
+                merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version, jdk);
             }
         });
         nests

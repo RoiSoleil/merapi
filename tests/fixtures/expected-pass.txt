@@ -160,6 +160,7 @@ basic/release17
 basic/release8
 basic/release8-run
 basic/sealed-classes
+basic/serializable-lambda-many
 basic/serializable-lambda-nested
 basic/serializable-lambda-roundtrip
 basic/sieve
