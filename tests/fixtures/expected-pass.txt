@@ -259,6 +259,7 @@ errors/eager-deferred-check-scope
 errors/early-construction-method
 errors/early-construction-refs
 errors/early-construction-this
+errors/enum-constant-body-position
 errors/enum-errors
 errors/exceptions
 errors/exceptions-ctors
@@ -387,6 +388,7 @@ errors/xdiags-compact
 errors/xdiags-verbose
 errors/xplugin-not-found
 errors/yield-call
+lints/anonymous-class-positions
 lints/cast-polymorphic
 lints/deprecated-override
 lints/deprecated-types
@@ -396,6 +398,7 @@ lints/nowarn
 lints/options-disabled
 lints/override-interfaces
 lints/override-unchecked-ret
+lints/rawtypes-class-argument
 lints/serial-overrides
 lints/source8-internal-api
 lints/sun-proprietary
@@ -407,6 +410,7 @@ lints/try-nested-classes
 lints/unchecked-inference
 lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed
+lints/unchecked-override-where
 lints/varargs
 lints/werror-custom
 lints/werror-plain

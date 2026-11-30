@@ -173,6 +173,69 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    static TVAR_NAMES: std::cell::RefCell<Vec<(merapi_model::TypeVarId, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn collect_type_vars(t: &Type, out: &mut Vec<merapi_model::TypeVarId>) {
+    match t {
+        Type::TypeVar(v) => {
+            if !out.contains(v) {
+                out.push(*v);
+            }
+        }
+        Type::Class(c) => {
+            if let Some(o) = &c.outer {
+                collect_type_vars(o, out);
+            }
+            c.args.iter().for_each(|a| collect_type_vars(a, out));
+        }
+        Type::Array(c) => collect_type_vars(c, out),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                collect_type_vars(b, out)
+            }
+            merapi_model::Wildcard::Unbounded => {}
+        },
+        Type::Intersection(i) => i.components.iter().for_each(|c| collect_type_vars(c, out)),
+        _ => {}
+    }
+}
+
+impl Types<'_> {
+    pub fn with_distinct_type_vars<R>(&self, tys: &[Type], f: impl FnOnce() -> R) -> R {
+        let mut vars = Vec::new();
+        for t in tys {
+            collect_type_vars(t, &mut vars);
+        }
+        let base: Vec<String> = vars
+            .iter()
+            .map(|v| Type::TypeVar(*v).display(self.model))
+            .collect();
+        let mut names = Vec::new();
+        for (i, v) in vars.iter().enumerate() {
+            if base.iter().filter(|b| **b == base[i]).count() > 1 {
+                let n = base[..=i].iter().filter(|b| **b == base[i]).count();
+                names.push((*v, format!("{}#{n}", base[i])));
+            }
+        }
+        let saved = TVAR_NAMES.with(|t| std::mem::replace(&mut *t.borrow_mut(), names));
+        let result = f();
+        TVAR_NAMES.with(|t| *t.borrow_mut() = saved);
+        result
+    }
+}
+
+fn renamed(v: merapi_model::TypeVarId) -> Option<String> {
+    TVAR_NAMES.with(|t| {
+        t.borrow()
+            .iter()
+            .find(|(id, _)| *id == v)
+            .map(|(_, n)| n.clone())
+    })
+}
+
 pub fn clear_captures() {
     CAPTURES.with(|c| c.borrow_mut().clear());
 }
@@ -384,6 +447,7 @@ impl<'a> Types<'a> {
                     self.write_display(c, out);
                 }
             }
+            Type::TypeVar(v) if let Some(name) = renamed(*v) => out.push_str(&name),
             _ => out.push_str(&ty.display(self.model)),
         }
     }

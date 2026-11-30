@@ -290,6 +290,6 @@ pub const UNCHECKED_PLURAL_ADDITIONAL: MessageKey = MessageKey {
 pub const OVERRIDE_UNCHECKED_RET: MessageKey = MessageKey {
     code: "W4033",
     merapi: "{0}: return type requires an unchecked conversion from `{1}` to `{2}`",
-    javac: "{0}\n  return type requires unchecked conversion from {1} to {2}",
+    javac: "{0}\n  return type requires unchecked conversion from {1} to {2}{7}",
     ecj: "Type safety: The return type {1} for {3}({4}) from the type {5} needs unchecked conversion to conform to {2} from the type {6}",
 };

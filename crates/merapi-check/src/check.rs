@@ -260,31 +260,44 @@ impl ClassCx<'_> {
             } else {
                 "implements"
             };
-            let frag = format!(
-                "{} in {} {verb} {} in {}",
-                self.method_desc(m),
-                self.owner_name(m.owner),
-                self.method_desc(other),
-                self.owner_name(other.owner)
-            );
-            let where_types: Vec<Type> = m
-                .info
-                .params
-                .iter()
-                .chain(other.info.params.iter())
-                .cloned()
-                .chain([ores.clone()])
-                .collect();
-            let where_clause = crate::attr::Attr::new(self, false).where_clause(&where_types);
+            let signature = |x: &Meth<'_>| {
+                x.info
+                    .type_params
+                    .iter()
+                    .map(|v| Type::TypeVar(*v))
+                    .chain(x.info.params.iter().cloned())
+                    .chain([x.info.ret.clone()])
+                    .collect::<Vec<Type>>()
+            };
+            let mut where_types = signature(m);
+            where_types.extend(signature(other));
+            where_types.push(mres.clone());
+            where_types.push(ores.clone());
+            let (frag, shown_mres, shown_ores, where_clause) =
+                self.types.with_distinct_type_vars(&where_types, || {
+                    (
+                        format!(
+                            "{} in {} {verb} {} in {}",
+                            self.method_desc(m),
+                            self.owner_name(m.owner),
+                            self.method_desc(other),
+                            self.owner_name(other.owner)
+                        ),
+                        self.types.display(&mres),
+                        self.types.display(&ores),
+                        crate::attr::Attr::new(self, false).where_clause(&where_types),
+                    )
+                });
             out.push(
                 Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_RET)
                     .arg(frag)
-                    .arg(self.types.display(&mres))
-                    .arg(format!("{}{where_clause}", self.types.display(&ores)))
+                    .arg(shown_mres)
+                    .arg(shown_ores)
                     .arg(m.info.name.to_string())
                     .arg(self.types.display_list(&m.info.params))
-                    .arg(self.types.simple_name(m.owner))
-                    .arg(self.types.simple_name(other.owner))
+                    .arg(self.owner_name(m.owner))
+                    .arg(self.owner_name(other.owner))
+                    .arg(where_clause)
                     .lint("unchecked")
                     .at(Span::new(self.file, TextRange::empty(pos))),
             );

@@ -515,10 +515,14 @@ impl Attr<'_, '_> {
     }
 
     pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
+        self.validate_type_in(node, ty, check_raw, true);
+    }
+
+    fn validate_type_in(&mut self, node: &ast::Type, ty: &Type, check_raw: bool, is_outer: bool) {
         match (node, ty) {
             (ast::Type::ArrayType(a), Type::Array(c)) => {
                 if let Some(e) = a.element() {
-                    self.validate_type(&e, c, check_raw);
+                    self.validate_type_in(&e, c, check_raw, is_outer);
                 }
             }
             (ast::Type::ClassType(ct), Type::Class(c)) => {
@@ -526,6 +530,8 @@ impl Attr<'_, '_> {
                     self.lint_deprecated_type(c.class, ct.syntax());
                 }
                 if let Some(args) = ct.type_arguments() {
+                    let args_raw = !(is_outer
+                        && self.model().class_name(c.class).as_str() == "java/lang/Class");
                     let nodes: Vec<ast::Type> = args.args().collect();
                     let params = self.types().type_params(c.class).to_vec();
                     if nodes.len() == c.args.len() && params.len() == c.args.len() {
@@ -559,7 +565,7 @@ impl Attr<'_, '_> {
                             }
                         }
                         for (n, a) in nodes.iter().zip(c.args.iter()) {
-                            self.validate_type(n, a, true);
+                            self.validate_type_in(n, a, args_raw, false);
                         }
                     }
                 } else if check_raw {
@@ -572,7 +578,7 @@ impl Attr<'_, '_> {
                     merapi_model::Wildcard::Extends(t) | merapi_model::Wildcard::Super(t),
                 ) = (w.bound(), &**wt)
                 {
-                    self.validate_type(&b, t, true);
+                    self.validate_type_in(&b, t, true, is_outer);
                 }
             }
             _ => {}

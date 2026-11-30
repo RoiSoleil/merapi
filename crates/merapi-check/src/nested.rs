@@ -69,15 +69,12 @@ impl Sources {
             return crate::enter::decl_keyword_pos(&decl);
         }
         match self.class_node(index) {
-            Some(node) => match node.parent() {
-                Some(parent) if parent.kind() == merapi_syntax::SyntaxKind::ENUM_CONSTANT => parent
-                    .children_with_tokens()
-                    .filter_map(|e| e.into_token())
-                    .find(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
-                    .map(|t| t.text_range().start())
-                    .unwrap_or_else(|| start(&node)),
-                _ => start(&node),
-            },
+            Some(node) => node
+                .parent()
+                .and_then(merapi_syntax::ast::EnumConstant::cast)
+                .and_then(|c| c.name())
+                .map(|t| t.text_range().start())
+                .unwrap_or_else(|| start(&node)),
             None => TextSize::from(0),
         }
     }
