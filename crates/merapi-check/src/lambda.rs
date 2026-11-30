@@ -800,22 +800,26 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mark = self.diags.len();
         let nested_mark = self.cx.nested.borrow().len();
-        let cb = match c.condition() {
+        let (a, b) = match c.condition() {
             Some(ce)
                 if ce.syntax().descendants().any(|n| {
                     ast::InstanceofExpr::cast(n).is_some_and(|i| i.pattern().is_some())
                 }) =>
             {
-                let saved = self.take_bindings();
-                let _ = self.value(&ce);
-                let cb = self.take_bindings();
-                self.bindings = saved;
-                cb
+                let mut fork = self.fork();
+                let _ = fork.value(&ce);
+                self.cx.nested.borrow_mut().truncate(nested_mark);
+                let cb = fork.take_bindings();
+                let (_, a, _) = fork.in_bindings(&cb.when_true, |s| s.arg_of(&t));
+                let (_, b, _) = fork.in_bindings(&cb.when_false, |s| s.arg_of(&e));
+                (a, b)
             }
-            _ => Default::default(),
+            _ => {
+                let (_, a, _) = self.arg_of(&t);
+                let (_, b, _) = self.arg_of(&e);
+                (a, b)
+            }
         };
-        let (_, a, _) = self.in_bindings(&cb.when_true, |s| s.arg_of(&t));
-        let (_, b, _) = self.in_bindings(&cb.when_false, |s| s.arg_of(&e));
         self.diags.truncate(mark);
         if self.boolean_or_numeric_arg(&a) && self.boolean_or_numeric_arg(&b) {
             self.cx.nested.borrow_mut().truncate(nested_mark);
@@ -893,6 +897,23 @@ impl DeferredArg for ConditionalArg<'_> {
             }
         }
         first
+    }
+
+    fn more_specific(
+        &self,
+        cx: &merapi_types::SpecificCx<'_, '_>,
+        s: &Type,
+        t: &Type,
+    ) -> Option<bool> {
+        let mut result = true;
+        for b in &self.branches {
+            let branch = match b {
+                ArgType::Deferred(d) => d.more_specific(cx, s, t)?,
+                _ => false,
+            };
+            result &= branch;
+        }
+        Some(result)
     }
 
     fn display(&self) -> String {

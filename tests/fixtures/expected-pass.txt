@@ -231,6 +231,7 @@ errors/bad-operands
 errors/cant-resolve-method-args
 errors/cant-resolve-type
 errors/cant-resolve-var
+errors/capture-distinct-receivers
 errors/casts
 errors/compound-boxed-final
 errors/compound-boxed-narrowing

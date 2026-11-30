@@ -69,6 +69,22 @@ public class Main {
     return "toInt";
   }
 
+  interface IntMaker {
+    ToIntFunction<String> make();
+  }
+
+  interface BoxMaker {
+    Function<String, Integer> make();
+  }
+
+  static String nest(IntMaker m) {
+    return "int maker " + m.make().applyAsInt("abc");
+  }
+
+  static String nest(BoxMaker m) {
+    return "box maker";
+  }
+
   static long size() {
     return 3L;
   }
@@ -97,5 +113,8 @@ public class Main {
     System.out.println(e);
     System.out.println(apply((String s) -> s.length()));
     System.out.println(apply(Main::length));
+    System.out.println(apply(e ? (String s) -> s.length() : Main::length));
+    System.out.println(nest(() -> e ? (String s) -> s.length() : (Main::length)));
+    System.out.println(nest(() -> (String s) -> 7));
   }
 }

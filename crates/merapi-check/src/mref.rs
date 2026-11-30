@@ -1740,6 +1740,43 @@ impl MethodRefArg<'_, '_> {
         }
     }
 
+    fn array_ctor_check(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        desc: &MethodType,
+    ) -> Result<(), MethodCheckDetail> {
+        let types = cx.types;
+        let int = Type::Primitive(PrimitiveType::Int);
+        if desc.params.len() != 1 {
+            let found = if desc.params.is_empty() {
+                "no arguments".to_string()
+            } else {
+                cx.display_list(&desc.params)
+            };
+            return Err(self.fail(format!(
+                "constructor Array in class Array cannot be applied to given types\n  required: int\n  found:    {found}\n  reason: actual and formal argument lists differ in length"
+            )));
+        }
+        let strict = std::mem::replace(&mut cx.strict, false);
+        let mut w = Warner::new();
+        let ok = cx.compatible_with(&desc.params[0], &int, &mut w);
+        cx.strict = strict;
+        if !ok {
+            return Err(self.fail(format!(
+                "incompatible types: {} cannot be converted to int",
+                types.display(&cx.origin(&desc.params[0]))
+            )));
+        }
+        if matches!(desc.ret, Type::Void) {
+            return Ok(());
+        }
+        let site = self.qual.ty().clone();
+        if !cx.assignable(&site, &desc.ret, None) {
+            return Err(self.bad_return(cx, &site, &desc.ret));
+        }
+        Ok(())
+    }
+
     fn exact_check(
         &self,
         cx: &mut ArgCheck<'_, '_>,
@@ -1956,6 +1993,9 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             let thrown = cx.types.method_type(&site, m).throws;
             self.ex_constraints(cx, &thrown, &desc);
             return Ok(());
+        }
+        if self.array_ctor {
+            return self.array_ctor_check(cx, &desc);
         }
         let params: Vec<Type> = desc.params.iter().map(|p| cx.as_inst_type(p)).collect();
         let mut env = self.env.fork();

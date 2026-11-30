@@ -2062,7 +2062,8 @@ impl Types<'_> {
         let mut prev = Best::Absent;
         let mut prev_phase = Phase::Basic;
         for phase in Phase::ALL {
-            let mut best = Best::Absent;
+            let mut inapplicable = 0usize;
+            let mut applicable = Vec::new();
             for (i, &m) in candidates.iter().enumerate() {
                 let Some(sig) = &sigs[i] else {
                     continue;
@@ -2085,11 +2086,7 @@ impl Types<'_> {
                             method: m,
                             outcome: CandidateOutcome::Inapplicable(e),
                         });
-                        best = match best {
-                            Best::Absent => Best::WrongMth,
-                            Best::WrongMth => Best::WrongMths,
-                            other => other,
-                        };
+                        inapplicable += 1;
                     }
                     Ok(raw) => {
                         let mt = match raw {
@@ -2102,13 +2099,21 @@ impl Types<'_> {
                             method: m,
                             outcome: CandidateOutcome::Applicable(mt),
                         });
-                        best = if best.is_error() {
-                            Best::Found(m)
-                        } else {
-                            self.most_specific(args, m, &best, site, sigs, candidates, phase)
-                        };
+                        applicable.push(m);
                     }
                 }
+            }
+            let mut best = match inapplicable {
+                0 => Best::Absent,
+                1 => Best::WrongMth,
+                _ => Best::WrongMths,
+            };
+            for m in scope_order(&applicable) {
+                best = if best.is_error() {
+                    Best::Found(m)
+                } else {
+                    self.most_specific(args, m, &best, site, sigs, candidates, phase)
+                };
             }
             let merged = if phase.varargs() {
                 if !best.is_error() {
@@ -2152,7 +2157,7 @@ impl Types<'_> {
         };
         let selection = match prev {
             Best::Found(m) => Selection::Found(m),
-            Best::Ambiguous(v) => Selection::Ambiguous(v),
+            Best::Ambiguous(v) => Selection::Ambiguous(v.into_iter().rev().collect()),
             Best::Absent => Selection::NotFound,
             Best::WrongMth | Best::WrongMths => Selection::Inapplicable(failing),
         };
@@ -2191,7 +2196,7 @@ impl Types<'_> {
                 }
                 let mut list = list.clone();
                 if !all_more && !list.contains(&m1) {
-                    list.push(m1);
+                    list.insert(0, m1);
                 }
                 Best::Ambiguous(list)
             }
@@ -2338,6 +2343,21 @@ impl Types<'_> {
             _ => t.clone(),
         }
     }
+}
+
+fn scope_order(methods: &[MethodId]) -> Vec<MethodId> {
+    let mut out = Vec::with_capacity(methods.len());
+    let mut start = 0;
+    while start < methods.len() {
+        let class = methods[start].class;
+        let end = methods[start..]
+            .iter()
+            .position(|m| m.class != class)
+            .map_or(methods.len(), |n| start + n);
+        out.extend(methods[start..end].iter().rev());
+        start = end;
+    }
+    out
 }
 
 fn is_numeric(t: &Type) -> bool {

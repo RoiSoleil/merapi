@@ -29,6 +29,18 @@ pub(crate) type CandidateCache = rustc_hash::FxHashMap<
     (Vec<Cand>, Option<Flags>),
 >;
 
+const RECEIVER_CAPTURE: u32 = 1 << 30;
+
+fn has_wildcard_args(t: &Type) -> bool {
+    match t {
+        Type::Class(c) => {
+            c.args.iter().any(|a| matches!(a, Type::Wildcard(_)))
+                || c.outer.as_ref().is_some_and(has_wildcard_args)
+        }
+        _ => false,
+    }
+}
+
 fn mentions_inference_state(t: &Type) -> bool {
     match t {
         Type::Infer(_) | Type::Captured(_) => true,
@@ -806,6 +818,9 @@ impl Attr<'_, '_> {
         name: &str,
         targs: Option<&[Type]>,
     ) -> (Vec<Cand>, Option<Flags>) {
+        if let Some(captured) = self.capture_member_site(site_ty) {
+            return self.method_candidates_uncached(&captured, site, name, targs);
+        }
         if mentions_inference_state(site_ty) {
             return self.method_candidates_uncached(site_ty, site, name, targs);
         }
@@ -819,23 +834,31 @@ impl Attr<'_, '_> {
         if let Some(found) = self.cx.candidates.borrow().get(&key) {
             return found.clone();
         }
-        let found = match self.capture_member_site(site_ty) {
-            Some(captured) => self.method_candidates_uncached(&captured, site, name, targs),
-            None => self.method_candidates_uncached(site_ty, site, name, targs),
-        };
+        let found = self.method_candidates_uncached(site_ty, site, name, targs);
         self.cx.candidates.borrow_mut().insert(key, found.clone());
         found
     }
 
-    fn capture_member_site(&self, site_ty: &Type) -> Option<Type> {
+    fn member_site_base(&self, site_ty: &Type) -> Option<Type> {
         let mt = self.types().mt?;
         let base = match site_ty {
             Type::TypeVar(_) | Type::Captured(_) => mt.upper_bound(site_ty),
             Type::Class(_) => site_ty.clone(),
             _ => return None,
         };
-        let captured = mt.capture(&base);
-        (captured != base).then_some(captured)
+        has_wildcard_args(&base).then_some(base)
+    }
+
+    fn capture_member_site(&self, site_ty: &Type) -> Option<Type> {
+        let base = self.member_site_base(site_ty)?;
+        Some(self.types().mt?.capture(&base))
+    }
+
+    pub(crate) fn receiver_capture(&self, pos: TextSize, index: u32, site_ty: &Type) -> Type {
+        match self.member_site_base(site_ty) {
+            Some(base) => self.mref_capture(pos, RECEIVER_CAPTURE + index, &base),
+            None => site_ty.clone(),
+        }
     }
 
     fn method_candidates_uncached(

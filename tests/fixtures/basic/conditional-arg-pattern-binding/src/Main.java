@@ -32,6 +32,13 @@ public class Main {
     for (Object rel : rels) {
       System.out.println(check(rel instanceof Edge edge ? edge.type() : null));
       System.out.println(check(!(rel instanceof Edge e) ? rel.toString().length() : e.type().length()));
+      System.out.println(check(rel instanceof Edge f && new Predicate<String>() {
+        public boolean test(String t) {
+          return !t.isEmpty();
+        }
+      }.test(f.type()) ? f.type().toLowerCase() : null));
+      Predicate<Object> isEdge = x -> x instanceof Edge;
+      System.out.println(check(isEdge.and(x -> x != null).test(rel) && rel instanceof Edge g ? g.type() : rel.toString()));
     }
   }
 }

@@ -300,9 +300,7 @@ impl Env {
     pub fn candidates_of(&self, c: ClassId, name: &str) -> Vec<MethodId> {
         let mut all = Vec::new();
         for k in self.model.self_and_supertypes(c).unwrap() {
-            let mut own = self.model.declared_methods(k, name).unwrap();
-            own.reverse();
-            all.extend(own);
+            all.extend(self.model.declared_methods(k, name).unwrap());
         }
         let usable: Vec<MethodId> = all
             .into_iter()
