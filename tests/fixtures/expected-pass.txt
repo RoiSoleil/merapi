@@ -80,6 +80,7 @@ basic/import-package-named-like-member
 basic/inaccessible-field-enclosing
 basic/inaccessible-field-shadows-type
 basic/inaccessible-inherited-field
+basic/infer-mutual-fbound-fresh
 basic/inference-calls
 basic/inference-diamond
 basic/inference-nested
@@ -343,6 +344,7 @@ errors/jumps
 errors/lambda-errors
 errors/lambda-flow
 errors/lambda-functional-anno
+errors/lambda-receiver-capture
 errors/lambda-review-flow
 errors/lambda-review-functional
 errors/lossy
