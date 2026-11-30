@@ -1753,25 +1753,38 @@ impl MethodRefArg<'_, '_> {
         let k = mtype.params.len();
         let mut unchecked = Warner::new();
         let static_sel = matches!(self.qual, Qual::Type(_));
-        let unbound = static_sel && !ctor && n == k + 1 && !info.flags.contains(Flags::STATIC);
-        if unbound {
-            if !cx.is_subtype(&desc.params[0], &site) {
-                return Err(self.fail("incompatible parameter types in method reference"));
-            }
-            for (p, f) in desc.params[1..].iter().zip(mtype.params.iter()) {
-                if !cx.compatible_with(p, f, &mut unchecked) {
-                    return Err(self.fail("incompatible parameter types in method reference"));
-                }
-            }
+        let is_static = info.flags.contains(Flags::STATIC);
+        let unbound = static_sel && !ctor && n == k + 1;
+        let bad_kind = if static_sel && !unbound {
+            !is_static
         } else {
-            if n != k {
-                return Err(self.fail("incompatible parameter types in method reference"));
-            }
-            for (p, f) in desc.params.iter().zip(mtype.params.iter()) {
-                if !cx.compatible_with(p, f, &mut unchecked) {
-                    return Err(self.fail("incompatible parameter types in method reference"));
-                }
-            }
+            is_static
+        };
+        if !ctor && (n == k || unbound) && bad_kind {
+            let sig = format!("{}({})", info.name, types.display_list(&info.params));
+            return Err(self.fail(if !static_sel {
+                format!("unexpected static method {sig} found in bound lookup")
+            } else if is_static {
+                format!("unexpected static method {sig} found in unbound lookup")
+            } else {
+                format!("unexpected instance method {sig} found in unbound lookup")
+            }));
+        }
+        if !unbound && n != k {
+            return Err(self.fail("incompatible parameter types in method reference"));
+        }
+        if unbound && !cx.is_subtype(&desc.params[0], &site) {
+            return Err(self.fail("incompatible parameter types in method reference"));
+        }
+        let strict = std::mem::replace(&mut cx.strict, false);
+        let skip = usize::from(unbound);
+        let params_ok = desc.params[skip..]
+            .iter()
+            .zip(mtype.params.iter())
+            .all(|(p, f)| cx.compatible_with(p, f, &mut unchecked));
+        cx.strict = strict;
+        if !params_ok {
+            return Err(self.fail("incompatible parameter types in method reference"));
         }
         let is_unchecked = unchecked.has_non_silent_unchecked();
         if is_unchecked {

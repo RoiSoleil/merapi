@@ -106,6 +106,8 @@ basic/methodref-protected-intersection
 basic/module-import
 basic/most-specific-capture-bounds
 basic/most-specific-capture-lower
+basic/most-specific-mref-loose-params
+basic/most-specific-mref-static-kind
 basic/mref-capture-return
 basic/mref-exact-wildcard-return
 basic/mref-generic-wildcard-param
@@ -289,6 +291,7 @@ errors/missing-return
 errors/missing-symbol
 errors/modifiers
 errors/mref-get-class-receiver
+errors/mref-static-kind
 errors/mref-unchecked-erased-return
 errors/mref-unchecked-lint
 errors/mref-unchecked-lint-arity
