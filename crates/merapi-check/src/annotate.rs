@@ -266,9 +266,8 @@ impl Attr<'_, '_> {
         }
         let first = tokens.first()?;
         let file = self.cx.file;
-        if segments.len() == 1
-            && let crate::enter::Lookup::Ambiguous(c1, c2) =
-                self.scope.lookup_type(&segments[0], a.syntax())
+        if let crate::enter::Lookup::Ambiguous(c1, c2) =
+            self.scope.lookup_type(&segments[0], a.syntax())
         {
             let at = node_span(file, first.text_range().start(), name.syntax());
             let args = self

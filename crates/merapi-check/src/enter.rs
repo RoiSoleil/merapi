@@ -1602,7 +1602,7 @@ impl Sources {
                         .static_single
                         .push((class, Symbol::intern(&texts[texts.len() - 1])));
                     let start = import.syntax().text_range().start();
-                    scope.static_single_at.push(span(fid, start, start));
+                    scope.static_single_at.push(span(fid, start, import_end));
                 }
             } else {
                 let simple = Symbol::intern(&texts[texts.len() - 1]);
@@ -1688,6 +1688,17 @@ impl Sources {
         package: Symbol,
         module: ModuleId,
     ) -> bool {
+        self.import_access(model, class, package, module)
+            .unwrap_or(true)
+    }
+
+    pub fn import_access(
+        &self,
+        model: &Model,
+        class: ClassId,
+        package: Symbol,
+        module: ModuleId,
+    ) -> Option<bool> {
         let flags = match self.class_index(class) {
             Some(i) => {
                 let c = &self.classes()[i];
@@ -1701,16 +1712,16 @@ impl Sources {
             }
             None => match model.complete(class) {
                 Ok(info) => info.flags,
-                Err(_) => return true,
+                Err(_) => return None,
             },
         };
         if flags.contains(Flags::PUBLIC) {
-            return true;
+            return Some(true);
         }
         if flags.contains(Flags::PRIVATE) {
-            return false;
+            return Some(false);
         }
-        model.class_package(class) == model.lookup_package(module, package.as_str())
+        Some(model.class_package(class) == model.lookup_package(module, package.as_str()))
     }
 
     pub fn static_member_type(&self, model: &Model, class: ClassId) -> bool {
@@ -1810,34 +1821,49 @@ impl Sources {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn static_importable(
         &self,
         model: &Model,
         origin: ClassId,
+        current: ClassId,
         name: Symbol,
-        package: merapi_model::PackageId,
+        package: Symbol,
+        module: ModuleId,
         visited: &mut Vec<ClassId>,
     ) -> bool {
-        if visited.contains(&origin) || visited.len() > 256 {
+        if visited.contains(&current) || visited.len() > 256 {
             return false;
         }
-        visited.push(origin);
-        let Ok(info) = model.complete(origin) else {
+        visited.push(current);
+        let Ok(info) = model.complete(current) else {
             return true;
+        };
+        let importing = model.lookup_package(module, package.as_str());
+        let member = |flags: Flags, method: bool| {
+            current == origin
+                || !flags.contains(Flags::PRIVATE)
+                    && !(method && info.is_interface())
+                    && (flags.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+                        || info.is_interface()
+                        || model.class_package(current) == model.class_package(origin))
         };
         let accessible = |flags: Flags| {
             flags.contains(Flags::PUBLIC)
-                || !flags.contains(Flags::PRIVATE) && model.class_package(origin) == package
+                || !flags.contains(Flags::PRIVATE) && model.class_package(current) == importing
         };
-        let fields = info
-            .fields
-            .iter()
-            .any(|f| f.name == name && f.flags.contains(Flags::STATIC) && accessible(f.flags));
-        let methods = info
-            .methods
-            .iter()
-            .any(|m| m.name == name && m.flags.contains(Flags::STATIC) && accessible(m.flags));
-        let module = model.class_module(origin);
+        let fields = info.fields.iter().any(|f| {
+            f.name == name
+                && f.flags.contains(Flags::STATIC)
+                && accessible(f.flags)
+                && member(f.flags, false)
+        });
+        let methods = info.methods.iter().any(|m| {
+            m.name == name
+                && m.flags.contains(Flags::STATIC)
+                && accessible(m.flags)
+                && member(m.flags, true)
+        });
         let types = info
             .member_classes
             .iter()
@@ -1845,7 +1871,9 @@ impl Sources {
             .filter(|(_, n)| **n == Some(name))
             .any(|(c, _)| {
                 self.static_member_type(model, *c)
-                    && self.import_accessible(model, *c, model.package_name(package), module)
+                    && self.import_accessible(model, *c, package, module)
+                    && (current == origin
+                        || model.complete(*c).is_ok_and(|i| member(i.flags, false)))
             });
         if fields || methods || types {
             return true;
@@ -1853,25 +1881,56 @@ impl Sources {
         let supers: Vec<ClassId> = info.supertype_ids().collect();
         supers
             .into_iter()
-            .any(|s| self.static_importable(model, s, name, package, visited))
+            .any(|s| self.static_importable(model, origin, s, name, package, module, visited))
     }
 
     pub fn static_import_diagnostics(&self, model: &Model, file: usize) -> Vec<Diagnostic> {
         let scope = self.scope(model, file);
         let data = &self.files[file];
-        let package = model.lookup_package(data.module, data.package.as_str());
         let mut out = Vec::new();
         for ((class, name), at) in scope.static_single.iter().zip(&scope.static_single_at) {
-            if !self.static_importable(model, *class, *name, package, &mut Vec::new()) {
+            if !self.static_importable(
+                model,
+                *class,
+                *class,
+                *name,
+                data.package,
+                data.module,
+                &mut Vec::new(),
+            ) {
                 out.push(
                     Diagnostic::error(messages::CANT_RESOLVE_STATIC_IMPORT)
                         .arg(name.as_str())
                         .arg(self.location(model, *class))
+                        .arg(format!(
+                            "{}.{}",
+                            self.canonical_name(model, *class),
+                            name.as_str()
+                        ))
                         .at(*at),
                 );
             }
         }
         out
+    }
+
+    pub fn static_import_valid(
+        &self,
+        model: &Model,
+        file: usize,
+        class: ClassId,
+        name: Symbol,
+    ) -> bool {
+        let data = &self.files[file];
+        self.static_importable(
+            model,
+            class,
+            class,
+            name,
+            data.package,
+            data.module,
+            &mut Vec::new(),
+        )
     }
 
     pub fn ambiguity_args(&self, model: &Model, name: &str, a: ClassId, b: ClassId) -> Vec<String> {
@@ -3364,9 +3423,10 @@ impl Sources {
 
     pub fn complete_all(&self, model: &Model) -> Vec<Diagnostic> {
         let mut out = Vec::new();
+        let mut import_slots = Vec::new();
         for file in 0..self.files.len() {
             out.extend(self.scope(model, file).diagnostics.iter().cloned());
-            out.extend(self.static_import_diagnostics(model, file));
+            import_slots.push((out.len(), file));
         }
         let eager =
             |c: &SourceClass| c.supported && matches!(c.kind, NestKind::Top | NestKind::Member);
@@ -3378,6 +3438,10 @@ impl Sources {
             if let Some(header) = self.header(model, index) {
                 out.extend(header.diagnostics.iter().cloned());
             }
+        }
+        for (slot, file) in import_slots.into_iter().rev() {
+            let found = self.static_import_diagnostics(model, file);
+            out.splice(slot..slot, found);
         }
         for index in 0..self.classes().len() {
             let class = &self.classes()[index];
@@ -4165,6 +4229,13 @@ impl TypeScope<'_> {
         for (owner, n) in &scope.static_single {
             if *n == sym
                 && let Some(c) = self.sources.find_member_type(self.model, *owner, name)
+                && self.sources.static_member_type(self.model, c)
+                && self.sources.import_accessible(
+                    self.model,
+                    c,
+                    self.sources.files[self.file_index].package,
+                    self.sources.files[self.file_index].module,
+                )
             {
                 return Lookup::Found(c);
             }
@@ -4196,8 +4267,15 @@ impl TypeScope<'_> {
                     Some(owner) => self.sources.find_member_type(self.model, owner, name),
                     None => find(&format!("{p}/{name}")),
                 }
-            }
-            .filter(importable);
+            };
+            let candidate = match candidate {
+                Some(c) => match self.sources.import_access(self.model, c, package, module) {
+                    None => return Lookup::Found(c),
+                    Some(true) => Some(c),
+                    Some(false) => None,
+                },
+                None => None,
+            };
             if let Some(c) = candidate {
                 match found {
                     Some(prev) if prev != c => return Lookup::Ambiguous(c, prev),

@@ -458,6 +458,13 @@ impl Attr<'_, '_> {
                         && model.class_package(f.class) == importing)
             {
                 if !on_demand {
+                    if !self
+                        .cx
+                        .sources
+                        .static_import_valid(model, self.cx.scope.file_index, c, sym)
+                    {
+                        continue;
+                    }
                     let e = self.field_expr(c, f, None, pos, at, true);
                     return Resolved::Value(e);
                 }

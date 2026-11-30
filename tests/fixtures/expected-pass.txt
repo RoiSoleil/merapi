@@ -346,6 +346,7 @@ errors/source-removed
 errors/source-target-conflict
 errors/static-context-ctor
 errors/static-import-ambiguous
+errors/static-import-member-of
 errors/static-import-single-checks
 errors/static-intf-via-type-variable
 errors/static-ondemand-field-ambiguous

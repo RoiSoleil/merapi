@@ -403,7 +403,7 @@ pub const CANT_RESOLVE_STATIC_IMPORT: MessageKey = MessageKey {
     code: "M3032",
     merapi: "cannot find static member `{0}` in {1}",
     javac: "cannot find symbol\n  symbol:   static {0}\n  location: {1}",
-    ecj: "The import {0} cannot be resolved",
+    ecj: "The import {2} cannot be resolved",
 };
 
 pub const IMPORT_CANT_RESOLVE: MessageKey = MessageKey {

@@ -610,6 +610,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .lookup_package(file.module, file.package.as_str());
             for (on_demand, classes) in [(false, single), (true, scope.static_on_demand.clone())] {
                 for c in classes {
+                    if !on_demand
+                        && !self.cx.sources.static_import_valid(
+                            self.model(),
+                            self.cx.scope.file_index,
+                            c,
+                            sym,
+                        )
+                    {
+                        continue;
+                    }
                     let (found, h) =
                         self.method_candidates(&Type::class(c), c, &name, targs.as_deref());
                     if !on_demand {
