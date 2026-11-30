@@ -155,6 +155,7 @@ basic/nested-access
 basic/nested-access-boxed
 basic/nested-access-boxed-release8
 basic/nested-access-release8
+basic/nested-call-eager-capture-once
 basic/nested-field-lambdas
 basic/nested-field-lambdas-release8
 basic/nested-generic
@@ -371,6 +372,7 @@ errors/mref-unchecked-lint-verbose
 errors/multi-class-order
 errors/names-and-throws
 errors/nested-attr
+errors/nested-call-eager-capture-once
 errors/nested-capture-lambda
 errors/nested-flow
 errors/nested-static-anon
