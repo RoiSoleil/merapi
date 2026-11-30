@@ -692,6 +692,16 @@ impl PartialCall<'_> {
         self.unchecked
     }
 
+    pub fn seed_return_capture(&self, capture: impl FnOnce(&Type) -> Type) {
+        if self.unchecked || self.ic.free(&self.mt.ret) {
+            return;
+        }
+        let captured = capture(&self.mt.ret);
+        if captured != self.mt.ret {
+            *self.captured_ret.borrow_mut() = Some((self.mt.ret.clone(), captured));
+        }
+    }
+
     pub fn thrown_types(&self, types: &Types) -> Vec<Type> {
         let mut out = Vec::new();
         self.collect_thrown(types, &mut out);

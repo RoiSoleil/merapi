@@ -98,6 +98,7 @@ basic/lambda-nested-poly-eager-rollback
 basic/lambda-poly-campaign-shapes
 basic/lambda-return-captured-wildcard
 basic/lambda-return-poly-conditional
+basic/lambda-return-wildcard-call
 basic/lambda-review
 basic/lambda-streams
 basic/lambda-wildcard-arg-reattributed

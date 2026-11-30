@@ -4,6 +4,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 class N {
@@ -65,5 +66,15 @@ class N {
       }
       default -> 2;
     });
+  }
+
+  interface Msg<T> {}
+
+  void wildcardReturns(List<String> ids, List<Msg<?>> msgs) {
+    List<Msg<String>> a = ids.stream()
+        .map(id -> msgs.stream().findFirst().orElseThrow(() -> new IllegalStateException(id)))
+        .collect(Collectors.toList());
+    Msg<String> b = msgs.stream().findFirst().orElseThrow(IllegalStateException::new);
+    List<Msg<?>> c = ids.stream().map(id -> msgs.stream().findFirst().orElse(null)).collect(Collectors.toList());
   }
 }

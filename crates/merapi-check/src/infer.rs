@@ -501,6 +501,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Some(c) => mt.check_diamond(c, None, m, &cargs.types, res.phase, target),
                     None => mt.check_method(&site, m, &cargs.types, targs, res.phase, target),
                 };
+                let inst = match (inst, &expected) {
+                    (Err(e), Some(t)) if !poly && diamond.is_none() => {
+                        let call = call_at.range.start();
+                        match self
+                            .captured_return_instance(&site, m, cargs, targs, res.phase, t, call)
+                        {
+                            Some(i) => Ok(Instantiation::Done(i)),
+                            None => Err(e),
+                        }
+                    }
+                    (inst, _) => inst,
+                };
                 match inst {
                     Ok(Instantiation::Done(i)) => {
                         cand.params = i.method_type.params.to_vec();
@@ -515,6 +527,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Ok(Instantiation::Partial(p)) => {
                         let ret = p.return_type(mt);
+                        if diamond.is_none() {
+                            let call = call_at.range.start();
+                            p.seed_return_capture(|t| {
+                                self.mref_capture(call, crate::mref::CAPTURE_ARG, t)
+                            });
+                        }
                         self.last_partial = Some(Rc::clone(&p));
                         Outcome::Partial(ret)
                     }
@@ -604,6 +622,30 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Outcome::Failed
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn captured_return_instance(
+        &self,
+        site: &Type,
+        m: merapi_model::MethodId,
+        cargs: &CallArgs<'c>,
+        targs: Option<&[Type]>,
+        phase: merapi_types::Phase,
+        target: &Type,
+        call: merapi_span::TextSize,
+    ) -> Option<Box<merapi_types::Instantiated>> {
+        let mt = self.types().mt?;
+        let Ok(Instantiation::Done(i)) =
+            mt.check_method(site, m, &cargs.types, targs, phase, Target::None)
+        else {
+            return None;
+        };
+        let key = (call, crate::mref::CAPTURE_ARG, i.method_type.ret.clone());
+        let captured = self.cx.mref_captures.borrow().get(&key).cloned()?;
+        let mut w = merapi_types::Warner::new();
+        mt.is_assignable(&captured, target, None, &mut w)
+            .then_some(i)
     }
 
     fn reattribute_poly(
