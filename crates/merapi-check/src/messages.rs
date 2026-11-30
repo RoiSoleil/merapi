@@ -941,7 +941,7 @@ pub const DEPRECATED_RECOMPILE: MessageKey = MessageKey {
 pub const HAS_BEEN_DEPRECATED: MessageKey = MessageKey {
     code: "W2008",
     merapi: "`{0}` in `{1}` has been deprecated",
-    javac: "{0} in {1} has been deprecated",
+    javac: "{0} in {1} has been deprecated{2}",
     ecj: "The {0} from the type {1} is deprecated",
 };
 
@@ -955,7 +955,7 @@ pub const UNCHECKED_METH_INVOCATION_APPLIED: MessageKey = MessageKey {
 pub const HAS_BEEN_DEPRECATED_FOR_REMOVAL: MessageKey = MessageKey {
     code: "W2009",
     merapi: "`{0}` in `{1}` has been deprecated and marked for removal",
-    javac: "{0} in {1} has been deprecated and marked for removal",
+    javac: "{0} in {1} has been deprecated and marked for removal{2}",
     ecj: "The {0} from the type {1} has been deprecated and marked for removal",
 };
 

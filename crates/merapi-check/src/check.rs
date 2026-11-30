@@ -298,6 +298,8 @@ impl ClassCx<'_> {
                     .arg(self.ecj_owner_name(m.owner))
                     .arg(self.ecj_owner_name(other.owner))
                     .arg(where_clause)
+                    .arg(self.types.display(&m.info.ret))
+                    .arg(self.types.display(&other.info.ret))
                     .lint("unchecked")
                     .at(Span::new(self.file, TextRange::empty(pos))),
             );
@@ -463,10 +465,37 @@ impl ClassCx<'_> {
                     .interfaces
                     .first()
                     .or(info.superclass.as_ref())
-                    .and_then(Type::class_id)
-                    .map(|c| self.types.simple_name(c))
+                    .map(|t| self.types.display(t))
                     .unwrap_or_default();
                 format!("new {base}(){{}}")
+            }
+            Ok(info)
+                if matches!(info.nesting, merapi_model::Nesting::Member { .. })
+                    && info
+                        .flags
+                        .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0)) =>
+            {
+                let merapi_model::Nesting::Member { outer } = info.nesting else {
+                    return String::new();
+                };
+                format!(
+                    "{}.{}",
+                    self.ecj_raw_name(outer),
+                    self.types.display(&self.types.this_type(class))
+                )
+            }
+            _ => self.types.display(&self.types.this_type(class)),
+        }
+    }
+
+    fn ecj_raw_name(&self, class: ClassId) -> String {
+        match self.model.complete(class).map(|i| i.nesting) {
+            Ok(merapi_model::Nesting::Member { outer }) => {
+                format!(
+                    "{}.{}",
+                    self.ecj_raw_name(outer),
+                    self.types.simple_name(class)
+                )
             }
             _ => self.types.simple_name(class),
         }

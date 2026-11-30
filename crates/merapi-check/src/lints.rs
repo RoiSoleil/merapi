@@ -723,11 +723,13 @@ impl Attr<'_, '_> {
             return;
         }
         let at = self.span_at(start(node), node);
-        let args = [format!(
-            "{}{}",
-            self.display(target),
-            self.where_clause(std::slice::from_ref(target))
-        )];
+        let args = [self.numbered(std::slice::from_ref(target), || {
+            format!(
+                "{}{}",
+                self.display(target),
+                self.where_clause(std::slice::from_ref(target))
+            )
+        })];
         self.warn("cast", lm::REDUNDANT_CAST, at, &args);
     }
 

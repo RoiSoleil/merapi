@@ -1412,19 +1412,23 @@ impl Attr<'_, '_> {
         }
         if cands.len() == 1 {
             let c = &cands[0];
-            let required = if c.params.is_empty() {
-                "no arguments".to_string()
-            } else {
-                self.types().display_list(&c.params)
-            };
             let owner = c.owner;
             let owner_ty = self.types().this_type(owner);
-            let reason = format!(
-                "{}{}",
-                self.mismatch_reason(c, args),
-                self.where_clause(std::slice::from_ref(&owner_ty))
-            );
-            let owner_shown = self.display(&owner_ty);
+            let mut numbered_tys = c.params.clone();
+            numbered_tys.push(owner_ty.clone());
+            let (required, reason, owner_shown) = self.numbered(&numbered_tys, || {
+                let required = if c.params.is_empty() {
+                    "no arguments".to_string()
+                } else {
+                    self.types().display_list(&c.params)
+                };
+                let reason = format!(
+                    "{}{}",
+                    self.mismatch_reason(c, args),
+                    self.where_clause(std::slice::from_ref(&owner_ty))
+                );
+                (required, reason, self.display(&owner_ty))
+            });
             let kind = self.types().kind_name(owner).to_string();
             if c.bad_type_args.is_some() {
                 let what = if ctor { "constructor" } else { "method" };

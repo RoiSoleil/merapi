@@ -990,9 +990,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 a.types().display_list(ts)
             }
         };
-        let required = list(self, &info.params);
         let mentioned: Vec<Type> = info.params.iter().chain(args.iter()).cloned().collect();
-        let found = format!("{}{}", list(self, args), self.where_clause(&mentioned));
+        let (required, found) = self.numbered(&mentioned, || {
+            (
+                list(self, &info.params),
+                format!("{}{}", list(self, args), self.where_clause(&mentioned)),
+            )
+        });
         let kind = if ctor { "constructor" } else { "method" };
         let owner_kind = self.types().kind_name(m.class).to_string();
         let owner = self.types().simple_name(m.class);

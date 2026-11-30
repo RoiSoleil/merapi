@@ -198,16 +198,16 @@ impl Types<'_> {
                 let Some(info) = self.model.type_var_info(*v) else {
                     return;
                 };
-                if let merapi_model::TypeVarOwner::Method(m) = info.owner
-                    && let Some(method) = self.model.method(m)
-                {
-                    for p in method.type_params.iter() {
-                        self.collect_type_vars(&Type::TypeVar(*p), out);
+                if let merapi_model::TypeVarOwner::Method(m) = info.owner {
+                    if let Some(method) = self.model.method(m) {
+                        for p in method.type_params.iter() {
+                            self.collect_type_vars(&Type::TypeVar(*p), out);
+                        }
+                        for p in method.params.iter() {
+                            self.collect_type_vars(p, out);
+                        }
+                        self.collect_type_vars(&method.ret, out);
                     }
-                    for p in method.params.iter() {
-                        self.collect_type_vars(p, out);
-                    }
-                    self.collect_type_vars(&method.ret, out);
                 }
                 let bounds: Vec<Type> = info.bounds().cloned().collect();
                 for b in &bounds {
@@ -215,12 +215,27 @@ impl Types<'_> {
                 }
             }
             Type::Class(c) => {
+                if let Ok(info) = self.model.complete(c.class) {
+                    if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) {
+                        if let Some(sup) = info.interfaces.first().or(info.superclass.as_ref()) {
+                            self.collect_type_vars(sup, out);
+                        }
+                    }
+                }
                 for a in c.args.iter() {
                     self.collect_type_vars(a, out);
                 }
                 if let Some(o) = &c.outer {
                     self.collect_type_vars(o, out);
                 }
+            }
+            Type::Captured(c) => {
+                self.collect_type_vars(
+                    &Type::Wildcard(std::sync::Arc::new(c.wildcard.clone())),
+                    out,
+                );
+                self.collect_type_vars(&c.lower, out);
+                self.collect_type_vars(c.upper(), out);
             }
             Type::Array(c) => self.collect_type_vars(c, out),
             Type::Wildcard(w) => match &**w {

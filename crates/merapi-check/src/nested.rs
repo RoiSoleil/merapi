@@ -967,7 +967,9 @@ impl<'a> Attr<'a, '_> {
                         "type argument {list} inferred for {shown} is not allowed in this context\n    inferred argument is not expressible in the Signature attribute"
                     )
                 };
-                let reason = format!("{reason}{}", self.where_clause(&invalid));
+                let reason = self.numbered(&invalid, || {
+                    format!("{reason}{}", self.where_clause(&invalid))
+                });
                 let at = self.diamond_span(&ct);
                 self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
                 return Expr::error(pos);
@@ -1169,7 +1171,7 @@ impl<'a> Attr<'a, '_> {
             Type::Class(c) => c.args.to_vec(),
             _ => Vec::new(),
         };
-        let reason = format!("{fragment}{}", self.where_clause(&vars));
+        let reason = self.numbered(&vars, || format!("{fragment}{}", self.where_clause(&vars)));
         let at = self.diamond_span(ct);
         self.error(messages::CANT_APPLY_DIAMOND_SOURCE, at, &[shown, reason]);
     }
@@ -1184,10 +1186,12 @@ impl<'a> Attr<'a, '_> {
             Type::Class(c) => c.args.to_vec(),
             _ => Vec::new(),
         };
-        let reason = format!(
-            "cannot use '<>' with explicit type parameters for constructor{}",
-            self.where_clause(&vars)
-        );
+        let reason = self.numbered(&vars, || {
+            format!(
+                "cannot use '<>' with explicit type parameters for constructor{}",
+                self.where_clause(&vars)
+            )
+        });
         let at = self.diamond_span(ct);
         self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
     }

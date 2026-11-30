@@ -531,11 +531,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.finish_failed_call(Some(&cand), true, cargs);
                             return Outcome::Failed;
                         }
-                        let msg = format!(
-                            "{}{}",
-                            self.check_error_message(&e),
-                            self.where_clause(&self.method_tvars(Some(m)))
-                        );
+                        let tvars = self.method_tvars(Some(m));
+                        let msg = self.numbered(&tvars, || {
+                            format!(
+                                "{}{}",
+                                self.check_error_message(&e),
+                                self.where_clause(&tvars)
+                            )
+                        });
                         self.error(messages::PROB_FOUND_REQ, call_at, &[msg]);
                         self.finish_failed_call(Some(&cand), true, cargs);
                         Outcome::Failed
@@ -658,18 +661,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             let shown = format!("{}<>", self.types().simple_name(site));
             match failing {
                 [(c, e)] => {
-                    let reason = format!(
-                        "{}{}",
-                        self.check_error_message(e),
-                        self.where_clause(
-                            &self
-                                .types()
-                                .type_params(c.owner)
-                                .iter()
-                                .map(|v| Type::TypeVar(*v))
-                                .collect::<Vec<_>>()
+                    let tvars: Vec<Type> = self
+                        .types()
+                        .type_params(c.owner)
+                        .iter()
+                        .map(|v| Type::TypeVar(*v))
+                        .collect();
+                    let reason = self.numbered(&tvars, || {
+                        format!(
+                            "{}{}",
+                            self.check_error_message(e),
+                            self.where_clause(&tvars)
                         )
-                    );
+                    });
                     self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
                 }
                 _ => self.error(messages::CANT_APPLY_DIAMOND, at, &[shown]),
@@ -696,20 +700,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let [(c, e)] = failing {
             let (desc, params) = self.method_desc(c);
             let _ = desc;
-            let required = if params.is_empty() {
-                "no arguments".to_string()
-            } else {
-                self.types().display_list(&params)
-            };
             let owner_ty = self.types().this_type(c.owner);
             let mut where_tys = params.clone();
             where_tys.push(owner_ty.clone());
-            let reason = format!(
-                "{}{}",
-                self.check_error_message(e),
-                self.where_clause(&where_tys)
-            );
-            let owner_shown = self.display(&owner_ty);
+            let (required, reason, owner_shown) = self.numbered(&where_tys, || {
+                let required = if params.is_empty() {
+                    "no arguments".to_string()
+                } else {
+                    self.types().display_list(&params)
+                };
+                let reason = format!(
+                    "{}{}",
+                    self.check_error_message(e),
+                    self.where_clause(&where_tys)
+                );
+                (required, reason, self.display(&owner_ty))
+            });
             let owner_kind = self.types().kind_name(c.owner).to_string();
             if matches!(
                 e,

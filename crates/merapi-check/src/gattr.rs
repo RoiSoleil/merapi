@@ -37,28 +37,54 @@ impl Attr<'_, '_> {
         );
     }
 
-    pub fn method_desc(&self, cand: &Cand) -> (String, Vec<Type>) {
+    fn declared_signature(&self, cand: &Cand) -> (Vec<Type>, Vec<Type>) {
         let model = self.model();
-        let params = model
+        model
             .methods_named(cand.owner, cand.name.as_str())
             .unwrap_or_default()
             .into_iter()
             .filter_map(|id| model.method(id))
             .find(|m| m.descriptor == cand.descriptor)
-            .map(|m| m.params.to_vec())
-            .unwrap_or_else(|| cand.params.clone());
+            .map(|m| {
+                (
+                    m.type_params.iter().map(|v| Type::TypeVar(*v)).collect(),
+                    m.params.to_vec(),
+                )
+            })
+            .unwrap_or_else(|| (Vec::new(), cand.params.clone()))
+    }
+
+    pub fn method_desc(&self, cand: &Cand) -> (String, Vec<Type>) {
+        let (tvars, params) = self.declared_signature(cand);
         let declared = self.types().display_list(&params);
         let name = if cand.name.as_str() == "<init>" {
             self.types().simple_name(cand.owner)
         } else {
             cand.name.to_string()
         };
-        (format!("{name}({declared})"), params)
+        let prefix = if tvars.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", self.types().display_list(&tvars))
+        };
+        (format!("{prefix}{name}({declared})"), params)
+    }
+
+    pub fn numbered<R>(&self, tys: &[Type], f: impl FnOnce() -> R) -> R {
+        self.types().with_distinct_type_vars(tys, f)
     }
 
     pub fn warn_unchecked_call(&mut self, cand: &Cand, raw: &Type, at: Span) {
-        let (desc, params) = self.method_desc(cand);
-        let shown = format!("{}{}", self.display(raw), self.where_clause(&params));
+        let (tvars, params) = self.declared_signature(cand);
+        let mut tys = tvars;
+        tys.extend(params.iter().cloned());
+        tys.push(raw.clone());
+        let (desc, shown) = self.numbered(&tys, || {
+            (
+                self.method_desc(cand).0,
+                format!("{}{}", self.display(raw), self.where_clause(&params)),
+            )
+        });
         self.warn(
             "unchecked",
             messages::UNCHECKED_CALL_MBR_OF_RAW_TYPE,
@@ -124,26 +150,28 @@ impl Attr<'_, '_> {
                 .map(|m| m.params.to_vec())
         {
             let (ctor, name, javac_name) = self.invocation_names(cand);
-            let required = if declared.is_empty() {
-                "no arguments".to_string()
-            } else {
-                self.types().display_list(&declared)
-            };
-            let found = format!(
-                "{}{}",
-                if args.is_empty() {
+            let mentioned: Vec<Type> = declared
+                .iter()
+                .cloned()
+                .chain(args.iter().map(|a| a.ty.clone()))
+                .collect();
+            let (required, found) = self.numbered(&mentioned, || {
+                let required = if declared.is_empty() {
                     "no arguments".to_string()
                 } else {
-                    self.arg_list(args)
-                },
-                self.where_clause(
-                    &declared
-                        .iter()
-                        .cloned()
-                        .chain(args.iter().map(|a| a.ty.clone()))
-                        .collect::<Vec<_>>()
-                )
-            );
+                    self.types().display_list(&declared)
+                };
+                let found = format!(
+                    "{}{}",
+                    if args.is_empty() {
+                        "no arguments".to_string()
+                    } else {
+                        self.arg_list(args)
+                    },
+                    self.where_clause(&mentioned)
+                );
+                (required, found)
+            });
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
             let owner = self.types().simple_name(cand.owner);
@@ -267,7 +295,13 @@ impl Attr<'_, '_> {
         };
         let at = self.span_at(tok.text_range().start(), p.syntax());
         let elem = (**elem).clone();
-        let shown = format!("{}{}", self.display(&elem), self.where_clause(&[elem]));
+        let shown = self.numbered(std::slice::from_ref(&elem), || {
+            format!(
+                "{}{}",
+                self.display(&elem),
+                self.where_clause(std::slice::from_ref(&elem))
+            )
+        });
         self.warn(
             "unchecked",
             messages::UNCHECKED_VARARGS_NON_REIFIABLE,
@@ -317,6 +351,17 @@ impl Attr<'_, '_> {
         desc: String,
         at: Span,
     ) {
+        self.check_deprecated_where(flags, owner, desc, String::new(), at);
+    }
+
+    fn check_deprecated_where(
+        &mut self,
+        flags: merapi_model::Flags,
+        owner: ClassId,
+        desc: String,
+        where_clause: String,
+        at: Span,
+    ) {
         use merapi_model::Flags;
         if !flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
             || self.outermost(owner) == self.outermost(self.cx.class)
@@ -329,14 +374,14 @@ impl Attr<'_, '_> {
                 "removal",
                 messages::HAS_BEEN_DEPRECATED_FOR_REMOVAL,
                 at,
-                &[desc, location],
+                &[desc, location, where_clause],
             );
         } else {
             self.warn(
                 "deprecation",
                 messages::HAS_BEEN_DEPRECATED,
                 at,
-                &[desc, location],
+                &[desc, location, where_clause],
             );
         }
     }
@@ -345,8 +390,12 @@ impl Attr<'_, '_> {
         if cand.flags.intersects(merapi_model::Flags(
             merapi_model::Flags::DEPRECATED.0 | merapi_model::Flags::DEPRECATED_REMOVAL.0,
         )) {
-            let desc = self.method_desc(cand).0;
-            self.check_deprecated(cand.flags, cand.owner, desc, at);
+            let (tvars, params) = self.declared_signature(cand);
+            let mut tys = tvars;
+            tys.extend(params);
+            let (desc, where_clause) =
+                self.numbered(&tys, || (self.method_desc(cand).0, self.where_clause(&tys)));
+            self.check_deprecated_where(cand.flags, cand.owner, desc, where_clause, at);
         }
     }
 
@@ -398,12 +447,17 @@ impl Attr<'_, '_> {
             _ => return,
         };
         let at = self.span_at(crate::lints::type_name_pos(node), node);
-        let generic = format!(
-            "{}{}",
-            self.generic_display(raw),
-            self.where_clause(&[self.types().this_type(raw)])
-        );
-        let shown = self.display(ty);
+        let this_type = self.types().this_type(raw);
+        let (shown, generic) = self.numbered(&[ty.clone(), this_type.clone()], || {
+            (
+                self.display(ty),
+                format!(
+                    "{}{}",
+                    self.generic_display(raw),
+                    self.where_clause(std::slice::from_ref(&this_type))
+                ),
+            )
+        });
         self.warn("rawtypes", messages::RAW_CLASS_USE, at, &[shown, generic]);
     }
 
@@ -537,12 +591,18 @@ impl Attr<'_, '_> {
                             {
                                 reported = true;
                                 let at = self.span_at(start(n.syntax()), n.syntax());
-                                let shown = self.display(a);
-                                let var = format!(
-                                    "{}{}",
-                                    self.display(&Type::TypeVar(params[i])),
-                                    self.where_clause(&[Type::TypeVar(params[i])])
-                                );
+                                let var_ty = Type::TypeVar(params[i]);
+                                let (shown, var) =
+                                    self.numbered(&[a.clone(), var_ty.clone()], || {
+                                        (
+                                            self.display(a),
+                                            format!(
+                                                "{}{}",
+                                                self.display(&var_ty),
+                                                self.where_clause(std::slice::from_ref(&var_ty))
+                                            ),
+                                        )
+                                    });
                                 self.error(messages::NOT_WITHIN_BOUNDS, at, &[shown, var]);
                             }
                         }

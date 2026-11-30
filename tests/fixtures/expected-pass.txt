@@ -414,6 +414,7 @@ lints/unchecked-override-where
 lints/varargs
 lints/werror-custom
 lints/werror-plain
+lints/where-numbering
 lints/xlint-basic
 lints/xlint-shifts
 lints/yield-call-release11
