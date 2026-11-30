@@ -1609,12 +1609,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.diags.truncate(mark);
         let targs = self.mref_targs(m);
         let exact = self.mref_exact(&q, m, targs.as_deref());
+        let array_ctor = m.is_constructor_ref() && matches!(q.ty(), Type::Array(_));
         Some(ArgType::Deferred(Rc::new(MethodRefArg {
             env: self.fork(),
             node: m.clone(),
             qual: q,
             targs,
             exact,
+            array_ctor,
             display: m
                 .syntax()
                 .text()
@@ -1695,10 +1697,15 @@ pub(crate) struct MethodRefArg<'a, 'c> {
     qual: Qual,
     targs: Option<Vec<Type>>,
     exact: Option<MethodId>,
+    array_ctor: bool,
     display: String,
 }
 
 impl MethodRefArg<'_, '_> {
+    fn is_exact(&self) -> bool {
+        self.exact.is_some() || self.array_ctor
+    }
+
     fn pos(&self) -> u32 {
         u32::from(start(self.node.syntax()))
     }
@@ -1835,7 +1842,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         let mut vars = Vec::new();
         if cx.is_inference_var(formal) {
             vars.extend(cx.free_vars(formal));
-        } else if self.exact.is_none()
+        } else if !self.is_exact()
             && let Ok(desc) = cx.types.find_descriptor_type(formal)
         {
             for p in desc.params.iter() {
@@ -1848,7 +1855,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         }
         Stuck {
             vars,
-            overload: self.exact.is_none(),
+            overload: !self.is_exact(),
         }
     }
 
