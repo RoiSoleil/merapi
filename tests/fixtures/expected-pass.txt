@@ -59,6 +59,10 @@ basic/generics-review
 basic/generics-review2
 basic/generics-wildcards
 basic/goto-thread-frame
+basic/header-reentrant-inner-self
+basic/header-reentrant-inner-supertype
+basic/header-reentrant-inner-type-arg
+basic/header-reentrant-tagcloud
 basic/hello
 basic/iface-member-types
 basic/iface-object-methods
@@ -70,6 +74,7 @@ basic/inference-nested
 basic/inference-streams
 basic/inheritance
 basic/inherited-inner-class-anonymous
+basic/inherited-inner-class-header
 basic/inherited-inner-class-outer
 basic/inherited-member-type-access
 basic/inherited-member-type-owner

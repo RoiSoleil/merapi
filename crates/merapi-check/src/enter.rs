@@ -204,6 +204,10 @@ impl SourceCompleter for Completer {
         let class = self.sources.classes.get()?.get(self.index)?;
         (!class.simple_name.as_str().is_empty()).then_some(class.simple_name)
     }
+
+    fn busy(&self) -> bool {
+        SUPERS.with(|s| s.borrow().contains(&self.index))
+    }
 }
 
 pub fn span(file: FileId, start: TextSize, end: TextSize) -> Span {
@@ -1640,7 +1644,15 @@ impl Sources {
     }
 
     pub fn supers(&self, model: &Model, index: usize) -> &Supers {
+        static ENTERING: Supers = Supers {
+            superclass: None,
+            interfaces: Vec::new(),
+            diagnostics: Vec::new(),
+        };
         let class = &self.classes()[index];
+        if class.supers.get().is_none() && SUPERS.with(|s| s.borrow().contains(&index)) {
+            return &ENTERING;
+        }
         class.supers.get_or_init(|| {
             SUPERS.with(|s| s.borrow_mut().push(index));
             let out = self.compute_supers(model, index);
@@ -3368,8 +3380,23 @@ impl Sources {
     }
 
     pub fn source_as_super(&self, model: &Model, t: &Type, target: ClassId) -> Option<Type> {
+        self.source_as_super_checked(model, t, target).flatten()
+    }
+
+    pub fn source_as_super_checked(
+        &self,
+        model: &Model,
+        t: &Type,
+        target: ClassId,
+    ) -> Option<Option<Type>> {
         let mut seen = rustc_hash::FxHashSet::default();
-        self.source_as_super_in(model, t, target, &mut seen)
+        let mut blocked = false;
+        let found = self.source_as_super_in(model, t, target, &mut seen, &mut blocked);
+        match found {
+            Some(t) => Some(Some(t)),
+            None if blocked => None,
+            None => Some(None),
+        }
     }
 
     fn source_as_super_in(
@@ -3378,6 +3405,7 @@ impl Sources {
         t: &Type,
         target: ClassId,
         seen: &mut rustc_hash::FxHashSet<ClassId>,
+        blocked: &mut bool,
     ) -> Option<Type> {
         let c = t.class_id()?;
         if c == target {
@@ -3391,6 +3419,7 @@ impl Sources {
             return crate::generics::TypeOps::as_super(&types, t, target);
         };
         if SUPERS.with(|s| s.borrow().contains(&i)) {
+            *blocked = true;
             return None;
         }
         let mut from = Vec::new();
@@ -3424,7 +3453,7 @@ impl Sources {
             } else {
                 crate::generics::TypeOps::subst(&types, st, &from, &to)
             };
-            if let Some(found) = self.source_as_super_in(model, &st, target, seen) {
+            if let Some(found) = self.source_as_super_in(model, &st, target, seen, blocked) {
                 return Some(found);
             }
         }
@@ -4197,10 +4226,7 @@ impl TypeScope<'_> {
                     Some(c) if via_type_var && !self.sources.has_outer_instance(self.model, c) => c,
                     Some(c) => {
                         if self.sources.has_outer_instance(self.model, c) {
-                            let declared = match self.model.complete(c).map(|i| i.nesting) {
-                                Ok(merapi_model::Nesting::Member { outer }) => Some(outer),
-                                _ => None,
-                            };
+                            let declared = self.sources.outer_class(self.model, c);
                             let qt = match declared {
                                 Some(o) if Some(o) != qt.class_id() => {
                                     let types = Types::new(self.model, &self.sources.syms);
@@ -4320,22 +4346,17 @@ impl TypeScope<'_> {
                 let t = sources.source_this_type(idx);
                 return needs_signature(&t).then_some(t);
             }
-            let subclass = if SUPERS.with(|s| s.borrow().contains(&idx)) {
-                Ok(false)
-            } else {
-                self.model.is_subclass(c.id, outer)
-            };
-            if !matches!(subclass, Ok(false)) {
+            if !SUPERS.with(|s| s.borrow().contains(&idx)) {
                 let this = sources.source_this_type(idx);
-                match sources.source_as_super(self.model, &this, outer) {
-                    Some(t) => {
+                match sources.source_as_super_checked(self.model, &this, outer) {
+                    Some(Some(t)) => {
                         if static_only && needs_signature(&this) {
                             return None;
                         }
                         return needs_signature(&t).then_some(t);
                     }
-                    None if subclass.is_ok() => return None,
-                    None => {}
+                    Some(None) => {}
+                    None => return None,
                 }
             }
             if !c.has_outer_this {

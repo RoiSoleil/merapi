@@ -24,6 +24,10 @@ pub trait SourceCompleter: Send + Sync {
     fn simple_name(&self) -> Option<Symbol> {
         None
     }
+
+    fn busy(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]
@@ -1321,7 +1325,8 @@ impl Model {
         }
         let key = (self.id, class);
         let reentrant = COMPLETING.with(|c| c.borrow().contains(&key));
-        if reentrant {
+        let busy = matches!(self.source(class), ClassSource::Source(c) if c.busy());
+        if reentrant || busy {
             return Err(Error::new(
                 ErrorKind::Cycle,
                 format!("cyclic completion of {}", entry.name),
