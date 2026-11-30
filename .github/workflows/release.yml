@@ -81,6 +81,7 @@ jobs:
 
   publish:
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || (github.ref == 'refs/heads/main' && needs.build.result == 'cancelled')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -99,10 +100,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          missing=""
+          for t in linux-x86_64 linux-aarch64 macos-aarch64 macos-x86_64 windows-x86_64; do
+            ls dist/merapi-latest-$t.* >/dev/null 2>&1 || missing="$missing $t"
+          done
           gh release delete latest --yes --cleanup-tag || true
           {
             echo "**Latest build of \`main\`, not a release.** Rebuilt on every push to \`main\`; this build is commit $GITHUB_SHA."
             echo
+            if [ -n "$missing" ]; then
+              echo "**Not built for this commit** (no GitHub runner was available):$missing."
+              echo
+            fi
             tail -n +2 .github/release-notes.md
           } > notes.md
           gh release create latest dist/* --prerelease --target "$GITHUB_SHA" --title "Merapi latest (main)" --notes-file notes.md
