@@ -405,6 +405,8 @@ lints/try
 lints/try-initializers
 lints/try-nested-classes
 lints/unchecked-inference
+lints/unchecked-override-anonymous
+lints/unchecked-override-suppressed
 lints/varargs
 lints/werror-custom
 lints/werror-plain

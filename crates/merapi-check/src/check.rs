@@ -172,10 +172,10 @@ impl ClassCx<'_> {
         format!(
             "{} in {} {} {} in {}",
             self.method_desc(m),
-            self.types.simple_name(m.owner),
+            self.owner_name(m.owner),
             verb,
             self.method_desc(other),
-            self.types.simple_name(other.owner)
+            self.owner_name(other.owner)
         )
     }
 
@@ -263,15 +263,24 @@ impl ClassCx<'_> {
             let frag = format!(
                 "{} in {} {verb} {} in {}",
                 self.method_desc(m),
-                self.types.simple_name(m.owner),
+                self.owner_name(m.owner),
                 self.method_desc(other),
-                self.types.simple_name(other.owner)
+                self.owner_name(other.owner)
             );
+            let where_types: Vec<Type> = m
+                .info
+                .params
+                .iter()
+                .chain(other.info.params.iter())
+                .cloned()
+                .chain([ores.clone()])
+                .collect();
+            let where_clause = crate::attr::Attr::new(self, false).where_clause(&where_types);
             out.push(
                 Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_RET)
                     .arg(frag)
                     .arg(self.types.display(&mres))
-                    .arg(self.types.display(&ores))
+                    .arg(format!("{}{where_clause}", self.types.display(&ores)))
                     .arg(m.info.name.to_string())
                     .arg(self.types.display_list(&m.info.params))
                     .arg(self.types.simple_name(m.owner))
@@ -346,9 +355,9 @@ impl ClassCx<'_> {
             let frag = format!(
                 "{} in {} {verb} {} in {}",
                 desc(m),
-                self.types.simple_name(m.owner),
+                self.owner_name(m.owner),
                 desc(other),
-                self.types.simple_name(other.owner)
+                self.owner_name(other.owner)
             );
             let key = if mf.contains(Flags::VARARGS) {
                 crate::lint_messages::OVERRIDE_VARARGS_MISSING
@@ -424,10 +433,14 @@ impl ClassCx<'_> {
     }
 
     fn class_pos(&self) -> TextSize {
-        self.sources
-            .decl(self.index)
-            .map(|d| crate::enter::decl_keyword_pos(&d))
-            .unwrap_or_default()
+        self.sources.class_pos(self.index)
+    }
+
+    fn owner_name(&self, class: ClassId) -> String {
+        match self.model.complete(class).map(|i| i.nesting) {
+            Ok(merapi_model::Nesting::Anonymous { .. }) => self.types.class_display(class),
+            _ => self.types.simple_name(class),
+        }
     }
 
     fn superclass_chain(&self, from: ClassId) -> Vec<ClassId> {
