@@ -22,6 +22,7 @@ basic/compound-type-variable
 basic/compound-type-variable-access
 basic/concat-split
 basic/conditional-arg-captured-branch
+basic/conditional-arg-pattern-binding
 basic/constants
 basic/control-flow
 basic/ctor-explicit-type-args

@@ -800,8 +800,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mark = self.diags.len();
         let nested_mark = self.cx.nested.borrow().len();
-        let (_, a, _) = self.arg_of(&t);
-        let (_, b, _) = self.arg_of(&e);
+        let cb = match c.condition() {
+            Some(ce)
+                if ce.syntax().descendants().any(|n| {
+                    ast::InstanceofExpr::cast(n).is_some_and(|i| i.pattern().is_some())
+                }) =>
+            {
+                let saved = self.take_bindings();
+                let _ = self.value(&ce);
+                let cb = self.take_bindings();
+                self.bindings = saved;
+                cb
+            }
+            _ => Default::default(),
+        };
+        let (_, a, _) = self.in_bindings(&cb.when_true, |s| s.arg_of(&t));
+        let (_, b, _) = self.in_bindings(&cb.when_false, |s| s.arg_of(&e));
         self.diags.truncate(mark);
         if self.boolean_or_numeric_arg(&a) && self.boolean_or_numeric_arg(&b) {
             self.cx.nested.borrow_mut().truncate(nested_mark);
