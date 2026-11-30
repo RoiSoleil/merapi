@@ -476,7 +476,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.finish_failed_call(None, false, cargs);
             return Outcome::Failed;
         }
-        let site = if diamond.is_none() && name != "<init>" {
+        let site_free = merapi_types::mentions_infer_var(site_ty);
+        let site = if diamond.is_none() && name != "<init>" && !site_free {
             self.mref_capture(call_at.range.start(), crate::mref::CAPTURE_SITE, site_ty)
         } else {
             mt.capture(site_ty)

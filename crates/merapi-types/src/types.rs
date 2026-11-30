@@ -522,6 +522,10 @@ fn has_any_params(t: &Type) -> bool {
     }
 }
 
+pub fn mentions_infer_var(t: &Type) -> bool {
+    mentions(t, &mut |x| matches!(x, Type::Infer(_)))
+}
+
 pub(crate) fn mentions(t: &Type, pred: &mut dyn FnMut(&Type) -> bool) -> bool {
     if pred(t) {
         return true;

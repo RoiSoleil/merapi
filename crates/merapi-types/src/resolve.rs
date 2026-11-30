@@ -1825,8 +1825,7 @@ impl Types<'_> {
                 });
             }
         }
-        self.complete_deferred(&nested, pending, DeferredMode::Check, warn)
-            .map_err(|e| e.into_detail(self))?;
+        complete_nested(self, &nested, pending, mode, warn).map_err(|e| e.into_detail(self))?;
         let mut nw = Warner::new();
         nested
             .solve(self, &mut nw)

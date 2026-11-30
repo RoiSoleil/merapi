@@ -31,6 +31,31 @@ public class Main {
     }));
   }
 
+  static String readFile() throws IOException {
+    return "file";
+  }
+
+  static <T> T readAny(T t) throws IOException {
+    return t;
+  }
+
+  static String switchThrows(int k, boolean generic) {
+    try {
+      if (generic) {
+        return inner(() -> switch (k) {
+          case 1 -> readAny("g");
+          default -> List.of("y").get(0);
+        });
+      }
+      return inner(() -> switch (k) {
+        case 1 -> readFile();
+        default -> "x";
+      });
+    } catch (IOException e) {
+      return "io";
+    }
+  }
+
   static <T> String m(Supplier<T> s, List<? extends T> l) {
     return "m" + s.get() + l;
   }
@@ -55,6 +80,7 @@ public class Main {
 
   public static void main(String[] args) throws IOException {
     System.out.println(run(false));
+    System.out.println(switchThrows(1, false) + switchThrows(2, false) + switchThrows(1, true) + switchThrows(2, true));
     int k = args.length + 1;
     System.out.println(m(() -> "", switch (k) {
       case 1 -> List.of();

@@ -25,5 +25,5 @@ pub use resolve::{
     Resolution, Selection, SpecificCx, Stuck, Target,
 };
 pub use syms::Syms;
-pub use types::Types;
+pub use types::{Types, mentions_infer_var};
 pub use warn::Warner;

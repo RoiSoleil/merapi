@@ -533,11 +533,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let ast::Expr::SwitchExpr(sw) = &inner
             && self.types().mt.is_some()
         {
-            if let Some(arg) = self.switch_arg(sw) {
-                let placeholder = Expr::new(ExprKind::Error, Type::Error, start(e.syntax()));
-                return (placeholder, arg);
-            }
+            let mark = self.diags.len();
             let v = self.expr(e);
+            let nested_mark = self.cx.nested.borrow().len();
+            let arg = self.switch_arg(sw);
+            self.cx.nested.borrow_mut().truncate(nested_mark);
+            if let Some(arg) = arg {
+                self.diags.truncate(mark);
+                return (v, arg);
+            }
             let t = ArgType::Standalone(self.arg_capture(&v));
             return (v, t);
         }

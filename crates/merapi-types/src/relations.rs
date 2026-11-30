@@ -204,7 +204,15 @@ impl Types<'_> {
             Some(cap) => cap,
             None => {
                 let cap = self.capture(t);
-                if !crate::types::mentions(t, &mut |x| matches!(x, Type::Infer(_))) {
+                let has_vars = |x: &Type| {
+                    crate::types::mentions(x, &mut |y| {
+                        matches!(y, Type::Infer(_) | Type::Captured(_))
+                    })
+                };
+                let self_bounded = self.type_args(&cap).iter().any(|a| {
+                    matches!(a, Type::Captured(cv) if crate::types::mentions(cv.upper(), &mut |y| matches!(y, Type::Captured(_))))
+                });
+                if !has_vars(t) && !self_bounded {
                     self.wild_captures.write().insert(t.clone(), cap.clone());
                 }
                 cap
