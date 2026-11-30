@@ -119,6 +119,7 @@ struct Access {
     target: MemberRef,
     params: Vec<Type>,
     ret: Type,
+    field: bool,
 }
 
 pub fn descriptor_types(model: &Model, desc: &str) -> (Vec<Type>, Type) {
@@ -176,6 +177,7 @@ struct Rewriter<'a> {
     aliases: Vec<Alias>,
     accesses: Vec<Access>,
     access_count: Vec<u32>,
+    lvalue: bool,
     model: &'a Model,
     index: FxHashMap<ClassId, usize>,
     outer: Vec<Option<usize>>,
@@ -303,6 +305,61 @@ impl Rewriter<'_> {
     }
 
     fn expr(&mut self, ctx: &Ctx<'_>, e: &mut Expr) {
+        let lvalue = std::mem::take(&mut self.lvalue);
+        if !lvalue
+            && e.constant.is_none()
+            && let ExprKind::Field {
+                receiver, field, ..
+            } = &e.kind
+            && let ExprKind::OuterThis { class } = receiver.kind
+            && receiver.ty.class_id() != Some(class)
+            && let Some(&owner) = self.index.get(&class)
+            && owner != ctx.class
+            && !self.model.complete(field.owner).is_ok_and(|i| {
+                i.fields
+                    .iter()
+                    .any(|f| f.name == field.name && f.constant.is_some())
+            })
+        {
+            let target = *field;
+            let n = self.access_count[owner];
+            self.access_count[owner] += 1;
+            let name = Symbol::intern(&format!("access${n}01"));
+            let descriptor = Symbol::intern(&format!(
+                "(L{};){}",
+                self.model.class_name(class),
+                target.descriptor
+            ));
+            self.accesses.push(Access {
+                owner,
+                name,
+                descriptor,
+                target,
+                params: Vec::new(),
+                ret: e.ty.clone(),
+                field: true,
+            });
+            let mut r = match std::mem::replace(&mut e.kind, ExprKind::Null) {
+                ExprKind::Field { receiver, .. } => *receiver,
+                _ => unreachable!(),
+            };
+            self.expr(ctx, &mut r);
+            let class_ty = r.ty.clone();
+            e.kind = ExprKind::Invoke {
+                kind: InvokeKind::Static,
+                receiver: None,
+                method: MemberRef {
+                    owner: class,
+                    name,
+                    descriptor,
+                    owner_is_interface: false,
+                },
+                args: vec![r],
+                thrown: Box::new([]),
+                param_types: vec![class_ty].into_boxed_slice(),
+            };
+            return;
+        }
         if let ExprKind::Invoke {
             kind: InvokeKind::Special,
             receiver: Some(r),
@@ -330,6 +387,7 @@ impl Rewriter<'_> {
                     target,
                     params,
                     ret,
+                    field: false,
                 });
                 name
             };
@@ -435,8 +493,11 @@ impl Rewriter<'_> {
             | ExprKind::RefCompare { lhs: a, rhs: b, .. }
             | ExprKind::CondAnd(a, b)
             | ExprKind::CondOr(a, b)
-            | ExprKind::Seq { first: a, then: b }
-            | ExprKind::Assign {
+            | ExprKind::Seq { first: a, then: b } => {
+                self.expr(ctx, a);
+                self.expr(ctx, b);
+            }
+            ExprKind::Assign {
                 target: a,
                 value: b,
             }
@@ -445,10 +506,14 @@ impl Rewriter<'_> {
                 value: b,
                 ..
             } => {
+                self.lvalue = true;
                 self.expr(ctx, a);
                 self.expr(ctx, b);
             }
-            ExprKind::IncDec { target, .. } => self.expr(ctx, target),
+            ExprKind::IncDec { target, .. } => {
+                self.lvalue = true;
+                self.expr(ctx, target)
+            }
             ExprKind::Invoke {
                 receiver,
                 args,
@@ -761,6 +826,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
         aliases: Vec::new(),
         accesses: Vec::new(),
         access_count: vec![0; units.len()],
+        lvalue: false,
         model,
         index,
         outer: instance_outer.clone(),
@@ -1070,22 +1136,35 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             .enumerate()
             .map(|(i, p)| Expr::new(ExprKind::Local(LocalId(i as u32 + 1)), p.clone(), pos))
             .collect();
-        let call = Expr::new(
-            ExprKind::Invoke {
-                kind: InvokeKind::Special,
-                receiver: Some(Box::new(Expr::new(
-                    ExprKind::Local(LocalId(0)),
-                    owner_ty.clone(),
-                    pos,
-                ))),
-                method: a.target,
-                args,
-                thrown: Box::new([]),
-                param_types: a.params.clone().into_boxed_slice(),
-            },
-            a.ret.clone(),
+        let receiver = Box::new(Expr::new(
+            ExprKind::Local(LocalId(0)),
+            owner_ty.clone(),
             pos,
-        );
+        ));
+        let call = if a.field {
+            Expr::new(
+                ExprKind::Field {
+                    receiver,
+                    field: a.target,
+                    named: false,
+                },
+                a.ret.clone(),
+                pos,
+            )
+        } else {
+            Expr::new(
+                ExprKind::Invoke {
+                    kind: InvokeKind::Special,
+                    receiver: Some(receiver),
+                    method: a.target,
+                    args,
+                    thrown: Box::new([]),
+                    param_types: a.params.clone().into_boxed_slice(),
+                },
+                a.ret.clone(),
+                pos,
+            )
+        };
         let stmt = if matches!(a.ret, Type::Void) {
             vec![
                 Stmt {

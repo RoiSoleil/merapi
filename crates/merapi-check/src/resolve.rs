@@ -352,9 +352,11 @@ impl Attr<'_, '_> {
                 member
             }
         };
-        let is_super = receiver
-            .as_ref()
-            .is_some_and(|r| matches!(r.kind, ExprKind::This) && r.ty != self.cx.this_type);
+        let is_super = receiver.as_ref().is_some_and(|r| match r.kind {
+            ExprKind::This => r.ty != self.cx.this_type,
+            ExprKind::OuterThis { class } => r.ty.class_id() != Some(class),
+            _ => false,
+        });
         let prev = std::mem::replace(&mut self.select_super, is_super);
         let ok = self.accessible(field.class, flags, site);
         self.select_super = prev;

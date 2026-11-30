@@ -167,6 +167,7 @@ basic/protected-access-inner
 basic/protected-access-inner-release8
 basic/protected-constants-super
 basic/protected-constants-super-release8
+basic/qualified-super-field
 basic/qualified-super-method-ref
 basic/raw-explicit-type-arg
 basic/raw-overrider-hides-interface-method

@@ -247,11 +247,38 @@ impl<'a, 'c> Attr<'a, 'c> {
                     ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
                         self.qualifier(&recv, true, allow_type)
                     }
-                    ast::Expr::SuperExpr(s) => {
-                        if s.qualifier().is_some() {
-                            self.unsupported(recv.syntax(), "qualified super");
-                            return Resolved::Error;
+                    ast::Expr::SuperExpr(s) if s.qualifier().is_some() => {
+                        let pos = pref(recv.syntax());
+                        let c = match s.qualifier().map(|q| self.qualifier(&q, true, false)) {
+                            Some(Resolved::Type(c)) => c,
+                            Some(Resolved::TypeVar(_)) => {
+                                let at = self.this_at(s.syntax());
+                                self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
+                                return Resolved::Error;
+                            }
+                            _ => return Resolved::Error,
+                        };
+                        match self.qualified_super(c, s) {
+                            Some(QualifiedSuper::Class(c, _)) => {
+                                let sup = self
+                                    .model()
+                                    .complete(c)
+                                    .ok()
+                                    .and_then(|i| i.superclass.clone())
+                                    .unwrap_or(Type::Error);
+                                Resolved::Value(Expr::new(
+                                    ExprKind::OuterThis { class: c },
+                                    sup,
+                                    pos,
+                                ))
+                            }
+                            Some(QualifiedSuper::Interface(_, ty)) => {
+                                Resolved::Value(Expr::new(ExprKind::This, ty, pos))
+                            }
+                            None => return Resolved::Error,
                         }
+                    }
+                    ast::Expr::SuperExpr(_) => {
                         if self.is_static {
                             let at = self.span_of(recv.syntax());
                             self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
