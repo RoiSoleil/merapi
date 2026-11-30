@@ -18,6 +18,8 @@ fn java_sources(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn header_reentrant_inner_classes_compile_without_hanging() {
     let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: hang test skipped");
         return;
     };
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/basic");

@@ -19,7 +19,7 @@ use crate::messages;
 use crate::types::{Symtab, Types};
 
 thread_local! {
-    static SUPERS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SUPERS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub struct ParsedFile {
@@ -206,7 +206,7 @@ impl SourceCompleter for Completer {
     }
 
     fn busy(&self) -> bool {
-        SUPERS.with(|s| s.borrow().contains(&self.index))
+        self.sources.entering(self.index)
     }
 }
 
@@ -1349,7 +1349,7 @@ impl Sources {
                     || other.file != class.file
                     || !other.supported
                     || !matches!(other.kind, NestKind::Top | NestKind::Member)
-                    || SUPERS.with(|s| s.borrow().contains(&j))
+                    || self.entering(j)
                 {
                     continue;
                 }
@@ -1643,6 +1643,15 @@ impl Sources {
         class.header.get()
     }
 
+    fn supers_key(&self, index: usize) -> (usize, usize) {
+        (std::ptr::from_ref(self).addr(), index)
+    }
+
+    pub fn entering(&self, index: usize) -> bool {
+        let key = self.supers_key(index);
+        SUPERS.with(|s| s.borrow().contains(&key))
+    }
+
     pub fn supers(&self, model: &Model, index: usize) -> &Supers {
         static ENTERING: Supers = Supers {
             superclass: None,
@@ -1650,11 +1659,11 @@ impl Sources {
             diagnostics: Vec::new(),
         };
         let class = &self.classes()[index];
-        if class.supers.get().is_none() && SUPERS.with(|s| s.borrow().contains(&index)) {
+        if class.supers.get().is_none() && self.entering(index) {
             return &ENTERING;
         }
         class.supers.get_or_init(|| {
-            SUPERS.with(|s| s.borrow_mut().push(index));
+            SUPERS.with(|s| s.borrow_mut().push(self.supers_key(index)));
             let out = self.compute_supers(model, index);
             SUPERS.with(|s| {
                 s.borrow_mut().pop();
@@ -2717,20 +2726,18 @@ impl Sources {
                             .collect::<Vec<_>>()
                             .join(",")
                     };
-                    let span = match at {
-                        Some(tok) => token_span(file.file, &tok),
-                        None => Span::new(file.file, TextRange::empty(self.class_pos(index))),
-                    };
-                    diagnostics.push(
-                        Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
-                            .arg(name)
-                            .arg(shown(&methods[ci].params))
-                            .arg(class.simple_name.as_str())
-                            .arg(name)
-                            .arg(shown(&params))
-                            .arg("Record")
-                            .at(span),
-                    );
+                    if let Some(tok) = at {
+                        diagnostics.push(
+                            Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
+                                .arg(name)
+                                .arg(shown(&methods[ci].params))
+                                .arg(class.simple_name.as_str())
+                                .arg(name)
+                                .arg(shown(&params))
+                                .arg("Record")
+                                .at(token_span(file.file, &tok)),
+                        );
+                    }
                     continue;
                 }
                 methods.push(MethodInfo {
@@ -3388,23 +3395,8 @@ impl Sources {
     }
 
     pub fn source_as_super(&self, model: &Model, t: &Type, target: ClassId) -> Option<Type> {
-        self.source_as_super_checked(model, t, target).flatten()
-    }
-
-    pub fn source_as_super_checked(
-        &self,
-        model: &Model,
-        t: &Type,
-        target: ClassId,
-    ) -> Option<Option<Type>> {
         let mut seen = rustc_hash::FxHashSet::default();
-        let mut blocked = false;
-        let found = self.source_as_super_in(model, t, target, &mut seen, &mut blocked);
-        match found {
-            Some(t) => Some(Some(t)),
-            None if blocked => None,
-            None => Some(None),
-        }
+        self.source_as_super_in(model, t, target, &mut seen)
     }
 
     fn source_as_super_in(
@@ -3413,7 +3405,6 @@ impl Sources {
         t: &Type,
         target: ClassId,
         seen: &mut rustc_hash::FxHashSet<ClassId>,
-        blocked: &mut bool,
     ) -> Option<Type> {
         let c = t.class_id()?;
         if c == target {
@@ -3426,8 +3417,7 @@ impl Sources {
         let Some(i) = self.class_index(c) else {
             return crate::generics::TypeOps::as_super(&types, t, target);
         };
-        if SUPERS.with(|s| s.borrow().contains(&i)) {
-            *blocked = true;
+        if self.entering(i) {
             return None;
         }
         let mut from = Vec::new();
@@ -3461,7 +3451,7 @@ impl Sources {
             } else {
                 crate::generics::TypeOps::subst(&types, st, &from, &to)
             };
-            if let Some(found) = self.source_as_super_in(model, &st, target, seen, blocked) {
+            if let Some(found) = self.source_as_super_in(model, &st, target, seen) {
                 return Some(found);
             }
         }
@@ -3533,7 +3523,7 @@ impl Sources {
     fn superclass_of(&self, model: &Model, c: ClassId) -> Option<ClassId> {
         match self.class_index(c) {
             Some(i) => {
-                if SUPERS.with(|s| s.borrow().contains(&i)) {
+                if self.entering(i) {
                     return None;
                 }
                 self.supers(model, i)
@@ -3601,7 +3591,7 @@ impl Sources {
                     };
                     return inherited.then_some(c);
                 }
-                if SUPERS.with(|s| s.borrow().contains(&i)) {
+                if self.entering(i) {
                     return None;
                 }
                 let s = self.supers(model, i);
@@ -4354,17 +4344,13 @@ impl TypeScope<'_> {
                 let t = sources.source_this_type(idx);
                 return needs_signature(&t).then_some(t);
             }
-            if !SUPERS.with(|s| s.borrow().contains(&idx)) {
+            if !sources.entering(idx) {
                 let this = sources.source_this_type(idx);
-                match sources.source_as_super_checked(self.model, &this, outer) {
-                    Some(Some(t)) => {
-                        if static_only && needs_signature(&this) {
-                            return None;
-                        }
-                        return needs_signature(&t).then_some(t);
+                if let Some(t) = sources.source_as_super(self.model, &this, outer) {
+                    if static_only && needs_signature(&this) {
+                        return None;
                     }
-                    Some(None) => {}
-                    None => return None,
+                    return needs_signature(&t).then_some(t);
                 }
             }
             if !c.has_outer_this {

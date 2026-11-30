@@ -139,6 +139,7 @@ struct ClassEntry {
     located_info: OnceLock<Result<ClassInfo>>,
     defined: OnceLock<ClassSource>,
     defined_info: OnceLock<Result<ClassInfo>>,
+    completing: parking_lot::Mutex<()>,
 }
 
 impl ClassEntry {
@@ -151,6 +152,7 @@ impl ClassEntry {
             located_info: OnceLock::new(),
             defined: OnceLock::new(),
             defined_info: OnceLock::new(),
+            completing: parking_lot::Mutex::new(()),
         }
     }
 
@@ -211,6 +213,7 @@ pub struct Model {
 
 thread_local! {
     static COMPLETING: RefCell<Vec<(u64, ClassId)>> = const { RefCell::new(Vec::new()) };
+    static BUSY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn split_package(internal: &str) -> &str {
@@ -1324,19 +1327,39 @@ impl Model {
             return done.as_ref().map_err(Clone::clone);
         }
         let key = (self.id, class);
-        let reentrant = COMPLETING.with(|c| c.borrow().contains(&key));
-        let busy = matches!(self.source(class), ClassSource::Source(c) if c.busy());
-        if reentrant || busy {
+        if COMPLETING.with(|c| c.borrow().contains(&key)) {
             return Err(Error::new(
                 ErrorKind::Cycle,
                 format!("cyclic completion of {}", entry.name),
             ));
         }
+        let busy = || {
+            BUSY.with(|b| b.set(b.get() + 1));
+            Err(Error::new(
+                ErrorKind::Busy,
+                format!("{} is completed while supertypes are entered", entry.name),
+            ))
+        };
+        if matches!(self.source(class), ClassSource::Source(c) if c.busy()) {
+            return busy();
+        }
         COMPLETING.with(|c| c.borrow_mut().push(key));
         let guard = CompletionGuard { key };
-        let result = cell.get_or_init(|| self.do_complete(class, entry));
+        let lock = entry.completing.lock();
+        if let Some(done) = cell.get() {
+            return done.as_ref().map_err(Clone::clone);
+        }
+        let before = BUSY.with(|b| b.get());
+        let result = self.do_complete(class, entry);
+        if BUSY.with(|b| b.get()) != before {
+            drop(lock);
+            drop(guard);
+            return busy();
+        }
+        let done = cell.get_or_init(|| result);
+        drop(lock);
         drop(guard);
-        result.as_ref().map_err(Clone::clone)
+        done.as_ref().map_err(Clone::clone)
     }
 
     fn do_complete(&self, class: ClassId, entry: &ClassEntry) -> Result<ClassInfo> {

@@ -6,6 +6,7 @@ pub enum ErrorKind {
     BadClassFile,
     Io,
     Cycle,
+    Busy,
     AlreadyDefined,
 }
 

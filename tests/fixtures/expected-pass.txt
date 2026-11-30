@@ -78,6 +78,7 @@ basic/inherited-inner-class-header
 basic/inherited-inner-class-outer
 basic/inherited-member-type-access
 basic/inherited-member-type-owner
+basic/inner-class-outer-while-entering
 basic/interfaces
 basic/jump-threading
 basic/lambda-basic
@@ -221,6 +222,7 @@ errors/ctor-explicit-type-args
 errors/ctor-explicit-type-args-anon
 errors/ctor-prologue
 errors/cyclic
+errors/cyclic-check-member-of-cycle
 errors/cyclic-inheritance
 errors/cyclic-packages
 errors/cyclic-path
@@ -268,6 +270,7 @@ errors/lambda-review-functional
 errors/lossy
 errors/member-class-modifiers
 errors/member-type-package-chain
+errors/method-type-var-bound-cycle
 errors/methodref-errors
 errors/missing-return
 errors/missing-symbol
