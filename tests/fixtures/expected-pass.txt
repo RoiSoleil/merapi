@@ -69,6 +69,7 @@ basic/inference-diamond
 basic/inference-nested
 basic/inference-streams
 basic/inheritance
+basic/inherited-inner-class-anonymous
 basic/inherited-inner-class-outer
 basic/inherited-member-type-access
 basic/inherited-member-type-owner
