@@ -2280,6 +2280,7 @@ impl Types<'_> {
         let p1 = self.subst_all(&s1.params, &s1.from, &s1.to);
         let max_len = s1.params.len().max(actuals.len()).max(s2.params.len());
         let lowered: Vec<Type> = p1.iter().map(|t| self.cvar_lower_bounds_in(t)).collect();
+        let lowered = self.subst_member_tvars(s1, &lowered);
         let args = self.adjust_args(&lowered, s1.varargs, max_len, phase.varargs());
         let mut note = Warner::new();
         let r = self.raw_instantiate(
@@ -2291,6 +2292,44 @@ impl Types<'_> {
             &mut note,
         );
         r.is_ok() && !note.has_unchecked()
+    }
+
+    fn subst_member_tvars(&self, sig: &CallSig, params: &[Type]) -> Vec<Type> {
+        if sig.tvars.is_empty() || sig.from.is_empty() {
+            return params.to_vec();
+        }
+        let declared: Vec<Vec<Type>> = sig.tvars.iter().map(|&v| self.type_var_bounds(v)).collect();
+        let substituted: Vec<Vec<Type>> = declared
+            .iter()
+            .map(|b| self.subst_all(b, &sig.from, &sig.to))
+            .collect();
+        if declared == substituted {
+            return params.to_vec();
+        }
+        let fresh: Vec<_> = sig
+            .tvars
+            .iter()
+            .map(|&v| {
+                let name = self
+                    .model
+                    .type_var_info(v)
+                    .map(|i| i.name)
+                    .unwrap_or_else(|| merapi_span::Symbol::intern("T"));
+                self.fresh_type_var(name, Some(v))
+            })
+            .collect();
+        let from: Vec<Type> = sig.tvars.iter().map(|&v| Type::TypeVar(v)).collect();
+        let to: Vec<Type> = fresh.iter().map(|f| Type::Captured(f.clone())).collect();
+        for (f, bounds) in fresh.iter().zip(&substituted) {
+            let mut bounds = self.subst_all(bounds, &from, &to);
+            let upper = if bounds.len() == 1 {
+                bounds.remove(0)
+            } else {
+                self.make_intersection(bounds)
+            };
+            f.set_upper(upper);
+        }
+        self.subst_all(params, &from, &to)
     }
 
     fn cvar_lower_bounds_in(&self, t: &Type) -> Type {
