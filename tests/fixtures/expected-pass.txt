@@ -84,6 +84,7 @@ basic/inference-review-shapes
 basic/inference-streams
 basic/inheritance
 basic/inherited-inner-class-anonymous
+basic/inherited-inner-class-generic-member
 basic/inherited-inner-class-header
 basic/inherited-inner-class-outer
 basic/inherited-member-shadows-enclosing
