@@ -1672,6 +1672,60 @@ impl Sources {
         })
     }
 
+    pub fn import_accessible(
+        &self,
+        model: &Model,
+        class: ClassId,
+        package: Symbol,
+        module: ModuleId,
+    ) -> bool {
+        let flags = match self.class_index(class) {
+            Some(i) => {
+                let c = &self.classes()[i];
+                let declared =
+                    modifier_flags(self.decl(i).as_ref().and_then(decl_modifiers).as_ref());
+                if c.outer.is_some_and(|o| self.classes()[o].is_interface) {
+                    Flags(declared.0 | Flags::PUBLIC.0)
+                } else {
+                    declared
+                }
+            }
+            None => match model.complete(class) {
+                Ok(info) => info.flags,
+                Err(_) => return true,
+            },
+        };
+        if flags.contains(Flags::PUBLIC) {
+            return true;
+        }
+        if flags.contains(Flags::PRIVATE) {
+            return false;
+        }
+        model.class_package(class) == model.lookup_package(module, package.as_str())
+    }
+
+    pub fn ambiguity_args(&self, model: &Model, name: &str, a: ClassId, b: ClassId) -> Vec<String> {
+        let describe = |c: ClassId| {
+            let location = self.location(model, c);
+            let kind = location.split(' ').next().unwrap_or("class").to_string();
+            let qualified = model.class_name(c).as_str().replace(['/', '$'], ".");
+            let package = model
+                .package_name(model.class_package(c))
+                .as_str()
+                .replace('/', ".");
+            (format!("{kind} {qualified}"), package)
+        };
+        let (first, first_package) = describe(a);
+        let (second, second_package) = describe(b);
+        vec![
+            name.to_string(),
+            first,
+            first_package,
+            second,
+            second_package,
+        ]
+    }
+
     fn source_flags(&self, model: &Model, id: ClassId) -> (bool, bool) {
         match self.class_index(id) {
             Some(i) => {
@@ -3483,7 +3537,7 @@ impl Sources {
 pub enum Lookup {
     Found(ClassId),
     TypeVar(TypeVarId, bool),
-    Ambiguous,
+    Ambiguous(ClassId, ClassId),
     NotFound,
 }
 
@@ -3942,22 +3996,32 @@ impl TypeScope<'_> {
         if let Some(c) = find(&internal) {
             return Lookup::Found(c);
         }
+        let module = self.sources.files[self.file_index].module;
+        let importable = |c: &ClassId| {
+            self.sources
+                .import_accessible(self.model, *c, package, module)
+        };
         let mut found: Option<ClassId> = None;
         for p in &scope.on_demand {
             let candidate = match find(p.as_str()) {
                 Some(owner) => self.sources.find_member_type(self.model, owner, name),
                 None => find(&format!("{p}/{name}")),
-            };
+            }
+            .filter(importable);
             if let Some(c) = candidate {
                 match found {
-                    Some(prev) if prev != c => return Lookup::Ambiguous,
+                    Some(prev) if prev != c => return Lookup::Ambiguous(c, prev),
                     _ => found = Some(c),
                 }
             }
         }
         if found.is_none() {
             for owner in &scope.static_on_demand {
-                if let Some(c) = self.sources.find_member_type(self.model, *owner, name) {
+                if let Some(c) = self
+                    .sources
+                    .find_member_type(self.model, *owner, name)
+                    .filter(importable)
+                {
                     found = Some(c);
                     break;
                 }
@@ -3965,9 +4029,9 @@ impl TypeScope<'_> {
         }
         if found.is_none() {
             for p in &scope.module_packages {
-                if let Some(c) = find(&format!("{p}/{name}")) {
+                if let Some(c) = find(&format!("{p}/{name}")).filter(importable) {
                     match found {
-                        Some(prev) if prev != c => return Lookup::Ambiguous,
+                        Some(prev) if prev != c => return Lookup::Ambiguous(c, prev),
                         _ => found = Some(c),
                     }
                 }
@@ -4387,8 +4451,17 @@ impl TypeScope<'_> {
         match ct.qualifier() {
             None => match self.lookup_type(&name, ct.syntax()) {
                 Lookup::Found(c) => TypeOrPackage::Type(c),
-                Lookup::Ambiguous | Lookup::NotFound if allow_package => {
+                Lookup::Ambiguous(..) | Lookup::NotFound if allow_package => {
                     TypeOrPackage::Package(name)
+                }
+                Lookup::Ambiguous(a, b) => {
+                    let d = self
+                        .sources
+                        .ambiguity_args(self.model, &name, a, b)
+                        .into_iter()
+                        .fold(Diagnostic::error(messages::REF_AMBIGUOUS), Diagnostic::arg);
+                    diagnostics.push(d.at(token_span(file, &name_tok)));
+                    TypeOrPackage::Missing
                 }
                 _ => {
                     diagnostics

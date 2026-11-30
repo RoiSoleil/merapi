@@ -126,6 +126,7 @@ basic/nested-review
 basic/no-debug
 basic/null-pointer
 basic/objects
+basic/ondemand-import-inaccessible
 basic/outer-super-method-ref
 basic/overloads
 basic/override-erased-method-bound
@@ -170,6 +171,8 @@ basic/sourcepath-implicit-none
 basic/stack-trace
 basic/static-import-overloads
 basic/static-init
+basic/static-ondemand-inaccessible
+basic/static-ondemand-private-member
 basic/static-via-type-variable
 basic/strictfp
 basic/strictfp-release8
@@ -288,6 +291,7 @@ errors/nested-static-anon
 errors/non-static
 errors/not-applicable
 errors/not-loop-label
+errors/ondemand-import-ambiguous
 errors/override-annotation
 errors/override-generic-methods
 errors/override-local-names
@@ -330,6 +334,7 @@ errors/source-target-conflict
 errors/static-context-ctor
 errors/static-import-ambiguous
 errors/static-intf-via-type-variable
+errors/static-ondemand-private-only
 errors/static-via-type-variable
 errors/super-method-ref-prologue
 errors/switch-expr-attr

@@ -436,18 +436,24 @@ impl Attr<'_, '_> {
             return Resolved::Value(e);
         }
         let scope = self.cx.sources.scope(model, self.cx.scope.file_index);
-        let statics: Vec<ClassId> = scope
+        let singles = scope
             .static_single
             .iter()
             .filter(|(_, n)| *n == sym)
-            .map(|(c, _)| *c)
-            .chain(scope.static_on_demand.iter().copied())
+            .map(|(c, _)| (*c, false));
+        let statics: Vec<(ClassId, bool)> = singles
+            .chain(scope.static_on_demand.iter().map(|c| (*c, true)))
             .collect();
-        for c in statics {
+        let file = &self.cx.sources.files[self.cx.scope.file_index];
+        let importing = model.lookup_package(file.module, file.package.as_str());
+        for (c, on_demand) in statics {
             if let Ok(FieldLookup::Found(f)) = model.find_field(c, &name)
-                && model
-                    .field(f)
-                    .is_some_and(|i| i.flags.contains(Flags::STATIC))
+                && let Some(info) = model.field(f)
+                && info.flags.contains(Flags::STATIC)
+                && (!on_demand
+                    || info.flags.contains(Flags::PUBLIC)
+                    || !info.flags.contains(Flags::PRIVATE)
+                        && model.class_package(f.class) == importing)
             {
                 let e = self.field_expr(c, f, None, pos, at, true);
                 return Resolved::Value(e);
