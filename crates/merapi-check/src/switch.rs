@@ -18,7 +18,7 @@ pub(crate) struct YieldCx<'c> {
     pub target: TargetId,
     pub expected: Option<Type>,
     pub found: Vec<(TextSize, Type, Option<Const>)>,
-    pub args: Option<Vec<ArgType<'c>>>,
+    pub args: Option<Vec<(u32, ArgType<'c>)>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,9 +114,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mark = self.diags.len();
         let (v, args) = self.switch_expr_with(sw, None, Some(Vec::new()));
         self.diags.truncate(mark);
-        let arg = args.filter(|a| !a.is_empty()).map(|branches| {
+        let arg = args.filter(|a| !a.is_empty()).map(|args| {
+            let (positions, branches) = args.into_iter().unzip();
             ArgType::Deferred(std::rc::Rc::new(crate::lambda::ConditionalArg {
                 branches,
+                positions,
+                wrapper: "",
                 display: crate::lambda::pretty(&ast::Expr::SwitchExpr(sw.clone())),
             }))
         });
@@ -127,8 +130,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         &mut self,
         sw: &ast::SwitchExpr,
         target: Option<Type>,
-        args: Option<Vec<ArgType<'c>>>,
-    ) -> (Expr, Option<Vec<ArgType<'c>>>) {
+        args: Option<Vec<(u32, ArgType<'c>)>>,
+    ) -> (Expr, Option<Vec<(u32, ArgType<'c>)>>) {
         let node = sw.syntax();
         let pos = start(node);
         let target = target.filter(|t| !matches!(t, Type::Error));
@@ -287,7 +290,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             None if collect => {
                 let (v, arg, _) = self.arg_of(e);
                 if let Some(args) = self.yields.last_mut().and_then(|cx| cx.args.as_mut()) {
-                    args.push(arg);
+                    args.push((u32::from(pref(e.syntax())), arg));
                 }
                 v
             }

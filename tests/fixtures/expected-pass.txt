@@ -235,6 +235,7 @@ basic/strings
 basic/super-call-concrete
 basic/switch-expr-basic
 basic/switch-expr-stack
+basic/switch-expression-poly-arg
 basic/switch-expression-poly-args
 basic/switch-expression-arg
 basic/switch-int
@@ -428,6 +429,7 @@ errors/static-via-type-variable
 errors/super-method-ref-prologue
 errors/switch-expr-attr
 errors/switch-expr-flow
+errors/switch-expression-poly-arg
 errors/switch-labels
 errors/switch-lambda-result-errors
 errors/switch-lambda-result-exhaustive

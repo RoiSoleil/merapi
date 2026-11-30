@@ -78,6 +78,11 @@ pub(crate) fn render_detail(attr: &Attr<'_, '_>, d: &MethodCheckDetail, base: us
         MethodCheckDetail::Functional {
             message, nested, ..
         } => {
+            if message.is_empty()
+                && let Some(n) = nested
+            {
+                return render_detail(attr, n, base);
+            }
             let head = indent(message, base);
             match nested {
                 Some(n) => format!(
@@ -798,6 +803,8 @@ impl<'a, 'c> Attr<'a, 'c> {
 
 pub(crate) struct ConditionalArg<'c> {
     pub branches: Vec<ArgType<'c>>,
+    pub positions: Vec<u32>,
+    pub wrapper: &'static str,
     pub display: String,
 }
 
@@ -839,6 +846,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         Some(ArgType::Deferred(Rc::new(ConditionalArg {
             branches: vec![a, b],
+            positions: vec![
+                u32::from(crate::attr::pref(t.syntax())),
+                u32::from(crate::attr::pref(e.syntax())),
+            ],
+            wrapper: "bad type in conditional expression",
             display: pretty(&ast::Expr::ConditionalExpr(c.clone())),
         })))
     }
@@ -926,6 +938,15 @@ impl Attr<'_, '_> {
     }
 }
 
+impl ConditionalArg<'_> {
+    fn at_branch(&self, i: usize, d: MethodCheckDetail) -> MethodCheckDetail {
+        match (d.position(), self.positions.get(i)) {
+            (None, Some(&pos)) => MethodCheckDetail::functional_with(pos, self.wrapper, d),
+            _ => d,
+        }
+    }
+}
+
 impl DeferredArg for ConditionalArg<'_> {
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut out = Stuck::default();
@@ -962,14 +983,15 @@ impl DeferredArg for ConditionalArg<'_> {
 
     fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
         if cx.mode != DeferredMode::Recovery {
-            for b in &self.branches {
-                cx.check_nested(b, formal)?;
+            for (i, b) in self.branches.iter().enumerate() {
+                cx.check_nested(b, formal)
+                    .map_err(|d| self.at_branch(i, d))?;
             }
             return Ok(());
         }
         let mut first = Ok(());
-        for b in &self.branches {
-            let checked = cx.check_nested(b, formal);
+        for (i, b) in self.branches.iter().enumerate() {
+            let checked = cx.check_nested(b, formal).map_err(|d| self.at_branch(i, d));
             if first.is_ok() {
                 first = checked;
             }

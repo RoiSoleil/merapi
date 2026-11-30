@@ -552,6 +552,7 @@ impl MethodCheckDetail {
             MethodCheckDetail::Functional {
                 message, nested, ..
             } => match nested {
+                Some(n) if message.is_empty() => n.message(types),
                 Some(n) => format!("{message}\n      {}", n.message(types)),
                 None => message.clone(),
             },
