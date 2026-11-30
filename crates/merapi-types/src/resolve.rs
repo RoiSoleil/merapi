@@ -1004,10 +1004,11 @@ impl Types<'_> {
                             &mut eager_warn,
                         );
                         let postponed = POSTPONED_NESTED.with(|c| c.replace(before)) != before;
-                        if postponed || checked.is_err() {
+                        if postponed {
                             ic.rollback(saved);
                             later.push(node);
                         } else {
+                            checked?;
                             warn.merge(&eager_warn);
                         }
                     }

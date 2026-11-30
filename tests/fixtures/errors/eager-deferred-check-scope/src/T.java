@@ -17,12 +17,4 @@ class T {
       return raw(c);
     });
   }
-
-  static <V> V failing(Function<String, Integer> f, V v) {
-    return v;
-  }
-
-  void eagerFailure() {
-    Integer i = failing(s -> "x", 1);
-  }
 }

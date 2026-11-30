@@ -240,6 +240,7 @@ errors/deprecation-for-removal
 errors/deref-array
 errors/diamond-anonymous
 errors/duplicate-class
+errors/eager-deferred-check-failure
 errors/eager-deferred-check-scope
 errors/early-construction-method
 errors/early-construction-refs
