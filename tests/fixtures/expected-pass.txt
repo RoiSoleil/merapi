@@ -14,6 +14,7 @@ basic/break-out-of-scope-frame
 basic/bridge-inherited-annotations
 basic/bridges
 basic/cast-array-creation
+basic/cast-primitive-to-reference
 basic/chars
 basic/class-rules
 basic/compound-concat-reference

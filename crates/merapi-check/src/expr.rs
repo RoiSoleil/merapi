@@ -1562,6 +1562,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => {
                 let mut out = self.coerce(v, &target);
                 out.pos = pos;
+                if target.is_reference() {
+                    out.ty = target;
+                }
                 out
             }
         }
