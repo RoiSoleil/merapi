@@ -732,8 +732,33 @@ impl<'a, 'c> Attr<'a, 'c> {
         match l.kind {
             Kind::ArrayCtor | Kind::ArrayClone => l.site.clone(),
             Kind::Ctor if !l.diamond => l.site.clone(),
-            _ => inst.ret.clone(),
+            _ => match l.method {
+                Some(m) => self.get_class_result(m, &l.site, &inst.ret),
+                None => inst.ret.clone(),
+            },
         }
+    }
+
+    pub(crate) fn get_class_result(&self, m: MethodId, site: &Type, ret: &Type) -> Type {
+        let Some(info) = self.model().method(m) else {
+            return ret.clone();
+        };
+        let owner_ok = m.class == self.syms().object || self.types().is_interface(m.class);
+        if !owner_ok
+            || info.name.as_str() != "getClass"
+            || !info.params.is_empty()
+            || info.flags.contains(Flags::STATIC)
+        {
+            return ret.clone();
+        }
+        let erased = self.types().erasure(site);
+        Type::parameterized(
+            self.syms().class,
+            vec![Type::Wildcard(std::sync::Arc::new(
+                merapi_model::Wildcard::Extends(erased),
+            ))],
+            None,
+        )
     }
 
     fn mref_error(&mut self, m: &ast::MethodRef, e: LookupError) {
@@ -1489,7 +1514,7 @@ impl MethodRefArg<'_, '_> {
         let ret = if ctor {
             site.clone()
         } else {
-            mtype.ret.clone()
+            self.env.get_class_result(m, &site, &mtype.ret)
         };
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
