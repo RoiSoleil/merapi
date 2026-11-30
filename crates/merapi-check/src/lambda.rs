@@ -940,8 +940,11 @@ impl Attr<'_, '_> {
 
 impl ConditionalArg<'_> {
     fn at_branch(&self, i: usize, d: MethodCheckDetail) -> MethodCheckDetail {
+        let standalone = matches!(self.branches.get(i), Some(ArgType::Standalone(_)));
         match (d.position(), self.positions.get(i)) {
-            (None, Some(&pos)) => MethodCheckDetail::functional_with(pos, self.wrapper, d),
+            (None, Some(&pos)) if standalone => {
+                MethodCheckDetail::functional_with(pos, self.wrapper, d)
+            }
             _ => d,
         }
     }
