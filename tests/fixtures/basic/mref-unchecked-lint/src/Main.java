@@ -27,6 +27,10 @@ public class Main {
     return l.isEmpty() ? null : l.get(0);
   }
 
+  static void consume(Class<Base> c) {
+    System.out.println("consumed " + c.getSimpleName());
+  }
+
   static List raw(Class c) {
     return Arrays.asList(c.getName());
   }
@@ -49,5 +53,8 @@ public class Main {
     System.out.println(y.size());
     Object w = pick(Main::raw);
     System.out.println(w);
+    java.util.function.Consumer<Class> consumer = Main::consume;
+    consumer.accept(Base.class);
+    java.util.stream.Stream.of(Base.class).forEach(Main::consume);
   }
 }

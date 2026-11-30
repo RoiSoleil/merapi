@@ -321,20 +321,31 @@ impl<'a, 'c> Attr<'a, 'c> {
             merapi_span::TextRange::empty(merapi_span::TextSize::from(pos)),
         );
         self.error(messages::COMPRESSED_PROB, at, &[frag.clone(), frag]);
-        self.warn_unchecked_ref_at(pos);
         true
     }
 
-    fn warn_unchecked_ref_args(&mut self, cargs: &CallArgs) {
-        let positions: Vec<u32> = cargs
-            .poly
-            .iter()
-            .flatten()
-            .filter(|a| matches!(crate::lambda::strip_parens(a), ast::Expr::MethodRef(_)))
-            .map(|a| u32::from(crate::attr::start(a.syntax())))
-            .collect();
-        for pos in positions {
-            self.warn_unchecked_ref_at(pos);
+    fn recover_unchecked_refs<'x>(
+        &mut self,
+        cands: impl Iterator<Item = &'x Cand>,
+        cargs: &CallArgs,
+    ) {
+        if self.speculative {
+            return;
+        }
+        let Some(mt) = self.types().mt else {
+            return;
+        };
+        let n = cargs.types.len();
+        let fitting: Vec<&Cand> = cands.filter(|c| c.params.len() == n).collect();
+        let [c] = fitting[..] else {
+            return;
+        };
+        for (arg, formal) in cargs.types.iter().zip(c.params.iter()) {
+            if let ArgType::Deferred(d) = arg {
+                let mut warn = merapi_types::Warner::new();
+                let mut cx = merapi_types::ArgCheck::recovery(mt, &mut warn);
+                let _ = d.check(&mut cx, formal);
+            }
         }
     }
 
@@ -436,6 +447,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Outcome::Partial(ret)
                     }
                     Err(e) => {
+                        self.recover_unchecked_refs(std::iter::once(&cand), cargs);
                         if self.compressed_functional(&e) {
                             return Outcome::Failed;
                         }
@@ -482,6 +494,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some((cand_of(*m)?, err))
                     })
                     .collect();
+                self.recover_unchecked_refs(failing.iter().map(|(c, _)| c), cargs);
                 self.report_inferred_inapplicable(
                     &failing,
                     cargs,
@@ -556,21 +569,6 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     #[allow(clippy::too_many_arguments)]
     fn report_inferred_inapplicable(
-        &mut self,
-        failing: &[(Cand, MethodCheckError)],
-        cargs: &CallArgs,
-        name: &str,
-        site: ClassId,
-        at: Span,
-        ctor: bool,
-        diamond: bool,
-    ) {
-        self.report_inferred_inapplicable_errors(failing, cargs, name, site, at, ctor, diamond);
-        self.warn_unchecked_ref_args(cargs);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn report_inferred_inapplicable_errors(
         &mut self,
         failing: &[(Cand, MethodCheckError)],
         cargs: &CallArgs,

@@ -144,9 +144,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::CALL_MUST_BE_FIRST, at, &[name]);
                     return Expr::error(pos);
                 }
-                self.call(mc)
+                let call = self.call(mc);
+                if call.is_error() {
+                    self.warn_pending_unchecked_refs(node.text_range());
+                }
+                call
             }
-            ast::Expr::NewExpr(n) => self.new_expr(n),
+            ast::Expr::NewExpr(n) => {
+                let created = self.new_expr(n);
+                if created.is_error() {
+                    self.warn_pending_unchecked_refs(node.text_range());
+                }
+                created
+            }
             ast::Expr::ArrayCreationExpr(a) => self.array_creation(a),
             ast::Expr::ArrayAccess(a) => self.array_access(a),
             ast::Expr::CastExpr(c) => self.cast(c),

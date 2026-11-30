@@ -320,6 +320,9 @@ pub fn method(
                 attr.in_prologue = saved;
                 stmts_iter.next();
                 let (call, is_this) = attr.ctor_invocation(&mc);
+                if call.is_error() {
+                    attr.warn_pending_unchecked_refs(mc.syntax().text_range());
+                }
                 calls_this = is_this;
                 prologue.push(Stmt {
                     kind: StmtKind::Expr(call),

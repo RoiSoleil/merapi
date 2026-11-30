@@ -117,6 +117,19 @@ pub struct ArgCheck<'a, 'm> {
     pub mode: DeferredMode,
 }
 
+impl<'a, 'm> ArgCheck<'a, 'm> {
+    pub fn recovery(types: &'a Types<'m>, warn: &'a mut Warner) -> ArgCheck<'a, 'm> {
+        ArgCheck {
+            types,
+            ics: &[],
+            strict: false,
+            phase: Phase::Box,
+            warn,
+            mode: DeferredMode::Check,
+        }
+    }
+}
+
 impl ArgCheck<'_, '_> {
     pub fn is_inference_var(&self, t: &Type) -> bool {
         matches!(t, Type::Infer(v) if self.ics.iter().any(|ic| ic.owns(*v) && ic.instantiation(*v).is_none()))

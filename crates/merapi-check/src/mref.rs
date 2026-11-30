@@ -791,6 +791,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let node = m.syntax();
         let pos = start(node);
         let at = self.span_at(pos, node);
+        if !self.speculative {
+            self.cx.mref_unchecked.borrow_mut().remove(&u32::from(pos));
+        }
         let pt = match pt {
             Some(Type::Error) => return Expr::error(pos),
             Some(t) if self.speculative => return Expr::new(ExprKind::Error, t, pos),
@@ -864,7 +867,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             self.warn_unchecked_mref(&lookup, at);
         }
-        self.cx.mref_unchecked.borrow_mut().remove(&u32::from(pos));
         if !void {
             let mt = self.types().mt.expect("merapi-types");
             let captured = self.mref_capture(pos, CAPTURE_RESULT, &res_ty);
@@ -904,9 +906,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    pub(crate) fn warn_unchecked_ref_at(&mut self, pos: u32) {
-        let pending = self.cx.mref_unchecked.borrow_mut().remove(&pos);
-        if let Some((m, args)) = pending {
+    pub(crate) fn warn_pending_unchecked_refs(&mut self, range: merapi_span::TextRange) {
+        if self.speculative {
+            return;
+        }
+        let pending: Vec<(u32, (MethodId, Vec<Type>))> = {
+            let mut table = self.cx.mref_unchecked.borrow_mut();
+            let keys: Vec<u32> = table
+                .range(u32::from(range.start())..u32::from(range.end()))
+                .map(|(k, _)| *k)
+                .collect();
+            keys.into_iter()
+                .filter_map(|k| table.remove(&k).map(|v| (k, v)))
+                .collect()
+        };
+        for (pos, (m, args)) in pending {
             let at = merapi_span::Span::new(
                 self.cx.file,
                 merapi_span::TextRange::empty(TextSize::from(pos)),
@@ -1703,15 +1717,8 @@ impl MethodRefArg<'_, '_> {
                 }
             }
         }
-        if matches!(desc.ret, Type::Void) {
-            return Ok(());
-        }
-        let ret = if ctor {
-            site.clone()
-        } else {
-            self.env.get_class_result(m, &site, &mtype.ret)
-        };
-        let ret = if unchecked.has_non_silent_unchecked() {
+        let is_unchecked = unchecked.has_non_silent_unchecked();
+        if is_unchecked {
             let args: Vec<Type> = if unbound {
                 &desc.params[1..]
             } else {
@@ -1724,14 +1731,20 @@ impl MethodRefArg<'_, '_> {
                 .cx
                 .mref_unchecked
                 .borrow_mut()
-                .insert(self.pos(), (m, args));
-            if ctor && !types.is_raw(&site) {
-                ret
-            } else {
-                types.erasure(&ret)
-            }
+                .entry(self.pos())
+                .or_insert((m, args));
+        }
+        if matches!(desc.ret, Type::Void) {
+            return Ok(());
+        }
+        let ret = if ctor {
+            site.clone()
         } else {
-            self.env.cx.mref_unchecked.borrow_mut().remove(&self.pos());
+            self.env.get_class_result(m, &site, &mtype.ret)
+        };
+        let ret = if is_unchecked && !(ctor && !types.is_raw(&site)) {
+            types.erasure(&ret)
+        } else {
             ret
         };
         if matches!(ret, Type::Void) {

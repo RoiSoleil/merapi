@@ -67,6 +67,16 @@ impl Attr<'_, '_> {
         );
     }
 
+    fn invocation_names(&self, cand: &Cand) -> (bool, String, String) {
+        let ctor = cand.name.as_str() == "<init>";
+        let name = if ctor {
+            self.types().simple_name(cand.owner)
+        } else {
+            cand.name.to_string()
+        };
+        (ctor, name, cand.name.to_string())
+    }
+
     pub fn check_raw_call(&mut self, cand: &Cand, node: &SyntaxNode) {
         if let Some(raw) = &cand.raw_site
             && cand.erased_params_changed
@@ -113,13 +123,7 @@ impl Attr<'_, '_> {
                 .and_then(|m| self.model().method(m))
                 .map(|m| m.params.to_vec())
         {
-            let ctor = cand.name.as_str() == "<init>";
-            let javac_name = cand.name.to_string();
-            let name = if ctor {
-                self.types().simple_name(cand.owner)
-            } else {
-                cand.name.to_string()
-            };
+            let (ctor, name, javac_name) = self.invocation_names(cand);
             let required = if declared.is_empty() {
                 "no arguments".to_string()
             } else {
@@ -159,13 +163,7 @@ impl Attr<'_, '_> {
             );
         }
         if !unchecked.is_empty() || cand.unchecked_targs {
-            let ctor = cand.name.as_str() == "<init>";
-            let javac_name = cand.name.to_string();
-            let name = if ctor {
-                self.types().simple_name(cand.owner)
-            } else {
-                cand.name.to_string()
-            };
+            let (ctor, name, javac_name) = self.invocation_names(cand);
             let required = if cand.params.is_empty() {
                 "no arguments".to_string()
             } else {

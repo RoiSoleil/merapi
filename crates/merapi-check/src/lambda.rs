@@ -865,10 +865,14 @@ impl DeferredArg for ConditionalArg<'_> {
     }
 
     fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
+        let mut first = Ok(());
         for b in &self.branches {
-            cx.check_nested(b, formal)?;
+            let checked = cx.check_nested(b, formal);
+            if first.is_ok() {
+                first = checked;
+            }
         }
-        Ok(())
+        first
     }
 
     fn display(&self) -> String {

@@ -942,7 +942,7 @@ pub const UNCHECKED_METH_INVOCATION_APPLIED: MessageKey = MessageKey {
     code: "W2006",
     merapi: "unchecked invocation of {0} `{1}` in {2} `{3}`",
     javac: "unchecked method invocation: {0} {6} in {2} {3} is applied to given types\n  required: {4}\n  found:    {5}",
-    ecj: "Type safety: Unchecked invocation {1}({5}) of the generic method {1}({4}) of type {3}",
+    ecj: "Type safety: Unchecked invocation {1}({5}) of the generic {0} {1}({4}) of type {3}",
 };
 
 pub const HAS_BEEN_DEPRECATED_FOR_REMOVAL: MessageKey = MessageKey {

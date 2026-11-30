@@ -39,7 +39,7 @@ pub struct ClassCx<'a> {
     pub(crate) mref_captures:
         std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, u32, Type), Type>>,
     pub(crate) mref_unchecked:
-        std::cell::RefCell<rustc_hash::FxHashMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
+        std::cell::RefCell<std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
 }
 
 impl ClassCx<'_> {
