@@ -8,6 +8,26 @@ public class Main {
         R apply(A a, B b, C c);
     }
 
+    interface CL<T> {
+        Object m(T t);
+    }
+
+    static class Base {
+        String v(Object... a) {
+            return "v" + a.length;
+        }
+    }
+
+    static class Sub extends Base implements Runnable {
+        public void run() {
+        }
+    }
+
+    static <T extends Base & Runnable> String bounded(T t) {
+        BiFunction<T, Object, String> f = T::v;
+        return f.apply(t, "y");
+    }
+
     public static void main(String[] args) {
         BiFunction<String, Object, String> formatted = String::formatted;
         System.out.println(formatted.apply("<%s>", "x"));
@@ -21,5 +41,12 @@ public class Main {
         System.out.println(length.apply("abc"));
         Function<Object, String> str = Object::toString;
         System.out.println(str.apply(5));
+        BiFunction<Sub, Object, String> inherited = Sub::v;
+        System.out.println(inherited.apply(new Sub(), "x"));
+        Function<Sub, String> none = Sub::v;
+        System.out.println(none.apply(new Sub()));
+        CL<int[]> clone = int[]::clone;
+        System.out.println(((int[]) clone.m(new int[] {1, 2})).length);
+        System.out.println(bounded(new Sub()));
     }
 }

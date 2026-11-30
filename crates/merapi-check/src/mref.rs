@@ -1161,7 +1161,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn legacy_receiver_target(&self, q: &Qual, lookup: &Lookup) -> Option<Type> {
         let model = self.model();
         let qualifier = match q {
-            Qual::Type(t) => t.erasure(model),
+            Qual::Type(t) => self.legacy_receiver_type(t, lookup),
             _ => return None,
         };
         if lookup.kind == Kind::ArrayClone {
@@ -1262,6 +1262,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let target = self.legacy_receiver_target(&q, &lookup);
                 let subclass = |t: &Type| match (ty.class_id(), t.class_id()) {
                     (Some(a), Some(b)) => self.types().is_subclass(a, b),
+                    _ if matches!((&ty, t), (Type::Array(_), Type::Array(_))) => true,
                     _ => self.types().is_subtype(&ty, t),
                 };
                 if let Some(target) = target
@@ -1448,6 +1449,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         let param_types: Box<[Type]> = cand.params.clone().into();
         let args = self.convert_args(&cand, phase, args, pos);
         let mut site_class = self.site_class(q.ty()).unwrap_or(method.class);
+        if let Some(Expr {
+            kind: ExprKind::CheckCast(_),
+            ty: Type::Class(c),
+            ..
+        }) = &receiver
+        {
+            site_class = c.class;
+        }
         let mut receiver = receiver;
         if !self.types().is_subclass(site_class, method.class) {
             site_class = method.class;
