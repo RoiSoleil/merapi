@@ -29,6 +29,16 @@ struct Ctx<'v> {
     owner: OwnerInfo,
     pending_var: Option<Symbol>,
     proxies: Vec<(LocalId, Expr)>,
+    source_types: FxHashMap<LocalId, Type>,
+}
+
+impl Ctx<'_> {
+    fn source_type(&self, local: LocalId) -> Type {
+        self.source_types
+            .get(&local)
+            .cloned()
+            .unwrap_or_else(|| self.table[local.index()].ty.clone())
+    }
 }
 
 fn java_hash(s: &str) -> i32 {
@@ -284,6 +294,11 @@ impl<'t, 'a> Lowering<'t, 'a> {
         let (first, last) = l.locals;
         let ncap = captured.len() as u32;
         let mut table: Vec<LocalVar> = Vec::new();
+        let source_types: FxHashMap<LocalId, Type> = captured
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| (LocalId(i as u32), cx.source_type(c)))
+            .collect();
         for &c in &captured {
             let mut v = cx.table[c.index()].clone();
             v.ty = v.ty.erasure(self.model());
@@ -342,6 +357,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 owner: cx.owner.clone(),
                 pending_var: cx.pending_var,
                 proxies: Vec::new(),
+                source_types,
             };
             for s in body.stmts.iter_mut() {
                 self.stmt(s, &mut inner);
@@ -492,10 +508,9 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 disam.push('=');
             }
             for &c in captured {
-                let v = &cx.table[c.index()];
-                disam.push_str(&v.ty.signature(model));
+                disam.push_str(&cx.source_type(c).signature(model));
                 disam.push(' ');
-                disam.push_str(v.name.as_str());
+                disam.push_str(cx.table[c.index()].name.as_str());
                 disam.push(',');
             }
             let prefix = format!("lambda${component}${:x}$", java_hash(&disam) as u32);
@@ -565,6 +580,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         owner,
                         pending_var: Some(field.name),
                         proxies: init_proxies.clone(),
+                        source_types: FxHashMap::default(),
                     };
                     low.expr(value, &mut cx);
                 }
@@ -574,6 +590,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         owner,
                         pending_var: None,
                         proxies: init_proxies,
+                        source_types: FxHashMap::default(),
                     };
                     for s in body.stmts.iter_mut() {
                         low.stmt(s, &mut cx);
@@ -605,6 +622,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                 owner,
                 pending_var: None,
                 proxies,
+                source_types: FxHashMap::default(),
             };
             for s in body.stmts.iter_mut() {
                 low.stmt(s, &mut cx);

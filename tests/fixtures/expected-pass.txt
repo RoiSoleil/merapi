@@ -143,6 +143,8 @@ basic/release17
 basic/release8
 basic/release8-run
 basic/sealed-classes
+basic/serializable-lambda-nested
+basic/serializable-lambda-roundtrip
 basic/sieve
 basic/signature-polymorphic
 basic/source8-target8

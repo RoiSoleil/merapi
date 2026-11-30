@@ -36,7 +36,7 @@ fn hash_map_order(keys: &[Symbol]) -> Vec<usize> {
     order.sort_by_key(|&i| {
         let h = java_hash(keys[i].as_str()) as u32;
         let spread = h ^ (h >> 16);
-        ((spread as usize) & (cap - 1), i)
+        ((spread as usize) & (cap - 1), std::cmp::Reverse(i))
     });
     order
 }
