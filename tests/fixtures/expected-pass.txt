@@ -174,6 +174,7 @@ basic/patterns-basic
 basic/patterns-lambda
 basic/patterns-records
 basic/patterns-switch-kinds
+basic/poly-arg-eager-capture
 basic/poly-conditional-arg
 basic/primitive-target-deferred-bound
 basic/private-access-subclass

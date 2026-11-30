@@ -1391,7 +1391,7 @@ impl Types<'_> {
         {
             let v = *v;
             if self.needs_eager_instantiation(v, pt, ic) {
-                return self.reference_to_target_constraint(v, pt, ri, ic);
+                return self.reference_to_target_constraint(v, pt, ri, ic, cache);
             }
             return Ok(pt.clone());
         }
@@ -1423,11 +1423,12 @@ impl Types<'_> {
         to: &Type,
         ri: &Ri,
         ic: &InferenceContext,
+        cache: Option<&CaptureCache>,
     ) -> Result<Type, InferenceError> {
         let mut w = Warner::new();
         ic.solve_vars(self, &[v], &mut w)?;
         let inst = ic.as_inst_type(self, &Type::Infer(v));
-        let captured = self.capture(&inst);
+        let captured = self.cached_capture(cache, &inst);
         let mut w2 = Warner::new();
         if self.is_convertible_in(&captured, to, &mut w2, ri.outer()) {
             Ok(self.object_type())
