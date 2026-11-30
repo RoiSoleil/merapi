@@ -248,7 +248,10 @@ impl Attr<'_, '_> {
             let param_ty = if good.is_empty() {
                 Type::Error
             } else if multi {
-                self.lub_classes(&good)
+                match self.types().mt {
+                    Some(mt) => mt.lub(&good),
+                    None => self.lub_classes(&good),
+                }
             } else {
                 good[0].clone()
             };

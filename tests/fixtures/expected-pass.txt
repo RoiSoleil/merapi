@@ -127,6 +127,7 @@ basic/mref-get-class-receiver
 basic/mref-unchecked-erased-return
 basic/mref-unchecked-lint
 basic/multi-class-file
+basic/multicatch-lub
 basic/nested-access
 basic/nested-access-boxed
 basic/nested-access-boxed-release8
