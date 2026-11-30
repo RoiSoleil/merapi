@@ -30,6 +30,16 @@ impl Phase {
 pub enum DeferredMode {
     Speculative,
     Check,
+    CheckEager,
+}
+
+impl DeferredMode {
+    fn nested(self) -> DeferredMode {
+        match self {
+            DeferredMode::CheckEager => DeferredMode::Speculative,
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -100,6 +110,11 @@ impl ArgCheck<'_, '_> {
             .is_assignable_in(found, req, constant, self.warn, self.ics)
     }
 
+    pub fn assignable_with(&self, found: &Type, req: &Type, warn: &mut Warner) -> bool {
+        self.types
+            .is_assignable_in(found, req, None, warn, self.ics)
+    }
+
     pub fn check_nested(&mut self, arg: &ArgType<'_>, req: &Type) -> Result<(), MethodCheckDetail> {
         match arg {
             ArgType::Standalone(found) => {
@@ -159,7 +174,12 @@ impl ArgCheck<'_, '_> {
     ) -> Result<Vec<Type>, MethodCheckDetail> {
         let nested = partial.ic.duplicate();
         self.types
-            .complete_deferred(&nested, partial.nodes.clone(), self.mode, self.warn)
+            .complete_deferred(
+                &nested,
+                partial.nodes.clone(),
+                self.mode.nested(),
+                self.warn,
+            )
             .map_err(|e| e.into_detail(self.types))?;
         let mut w = Warner::new();
         nested
@@ -187,22 +207,11 @@ impl ArgCheck<'_, '_> {
     }
 
     pub fn compatible(&mut self, found: &Type, req: &Type) -> bool {
-        if self.strict {
-            self.types
-                .is_subtype_unchecked_in(found, req, self.warn, self.ics)
-        } else {
-            self.types
-                .is_convertible_in(found, req, self.warn, self.ics)
-        }
+        compatible_in(self.types, self.ics, self.strict, found, req, self.warn)
     }
 
     pub fn compatible_with(&self, found: &Type, req: &Type, warn: &mut Warner) -> bool {
-        if self.strict {
-            self.types
-                .is_subtype_unchecked_in(found, req, warn, self.ics)
-        } else {
-            self.types.is_convertible_in(found, req, warn, self.ics)
-        }
+        compatible_in(self.types, self.ics, self.strict, found, req, warn)
     }
 
     pub fn is_free(&self, t: &Type) -> bool {
@@ -570,6 +579,21 @@ impl PartialCall<'_> {
                 PolyRecord::Solved(i) => collect_instantiated_thrown(i, out),
             }
         }
+    }
+}
+
+fn compatible_in(
+    types: &Types,
+    ics: &[&InferenceContext],
+    strict: bool,
+    found: &Type,
+    req: &Type,
+    warn: &mut Warner,
+) -> bool {
+    if strict {
+        types.is_subtype_unchecked_in(found, req, warn, ics)
+    } else {
+        types.is_convertible_in(found, req, warn, ics)
     }
 }
 
@@ -942,6 +966,18 @@ impl Types<'_> {
             }
             Ri::Applicability => {}
             _ => {
+                if mode == DeferredMode::Check {
+                    let ready: Vec<DeferredNode<'_>> = nodes
+                        .iter()
+                        .filter(|n| {
+                            n.stuck
+                                .iter()
+                                .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some())
+                        })
+                        .cloned()
+                        .collect();
+                    self.complete_deferred(&ic, ready, DeferredMode::CheckEager, warn)?;
+                }
                 ic.do_incorporation(self, warn)
                     .map_err(MethodCheckError::Inference)?;
                 if !warn.has_non_silent_unchecked() {
@@ -1413,7 +1449,9 @@ impl Types<'_> {
                 };
                 let stuck = d.stuck(&cx, formal);
                 let queued = match mode {
-                    DeferredMode::Check => cx.is_free_any(std::slice::from_ref(formal)),
+                    DeferredMode::Check | DeferredMode::CheckEager => {
+                        cx.is_free_any(std::slice::from_ref(formal))
+                    }
                     DeferredMode::Speculative => stuck.overload,
                 };
                 if !stuck.vars.is_empty() || queued {
@@ -1588,7 +1626,7 @@ impl Types<'_> {
                     match nodes {
                         Some(n) => n.extend(partial.nodes.iter().cloned()),
                         None => self
-                            .complete_deferred(o, partial.nodes.clone(), mode, warn)
+                            .complete_deferred(o, partial.nodes.clone(), mode.nested(), warn)
                             .map_err(|e| e.into_detail(self))?,
                     }
                 }

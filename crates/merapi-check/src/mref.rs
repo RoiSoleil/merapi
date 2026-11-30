@@ -855,7 +855,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             },
         };
-        let res_ty = self.mref_result_type(&lookup, &inst);
+        let mut res_ty = self.mref_result_type(&lookup, &inst);
+        if unchecked {
+            res_ty = self.types().erasure(&res_ty);
+            self.warn_unchecked_mref(&lookup, at);
+        }
         if !void {
             let mt = self.types().mt.expect("merapi-types");
             let captured = self.mref_capture(pos, CAPTURE_RESULT, &res_ty);
@@ -863,6 +867,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             let ok = !matches!(res_ty, Type::Void)
                 && (matches!(res_ty, Type::Error)
                     || mt.is_assignable(&captured, &desc.ret, None, &mut w));
+            if ok && w.has_non_silent_unchecked() {
+                let args = [self.display(&res_ty), self.display(&desc.ret)];
+                self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
+            }
             if !ok {
                 let frag = format!(
                     "bad return type in method reference\n  {} cannot be converted to {}",
@@ -880,27 +888,23 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         }
-        if unchecked {
-            self.warn_unchecked_mref(&lookup, at);
-        }
         self.check_mref_thrown(&inst, &desc, at);
         self.check_mref_deprecated(&lookup, at);
         self.build_mref(q, lookup, inst, &info, pos)
     }
 
     fn warn_unchecked_mref(&mut self, lookup: &Lookup, at: merapi_span::Span) {
-        let Some(m) = lookup.method else {
-            return;
-        };
+        if let Some(m) = lookup.method {
+            self.warn_unchecked_ref(m, &lookup.args, at);
+        }
+    }
+
+    pub(crate) fn warn_unchecked_ref(&mut self, m: MethodId, args: &[Type], at: merapi_span::Span) {
         let Some(info) = self.model().method(m) else {
             return;
         };
         let ctor = info.is_constructor();
-        let name = if ctor {
-            self.types().simple_name(m.class)
-        } else {
-            info.name.to_string()
-        };
+        let name = info.name.to_string();
         let list = |a: &Self, ts: &[Type]| {
             if ts.is_empty() {
                 "no arguments".to_string()
@@ -909,7 +913,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         let required = list(self, &info.params);
-        let found = list(self, &lookup.args);
+        let mentioned: Vec<Type> = info.params.iter().chain(args.iter()).cloned().collect();
+        let found = format!("{}{}", list(self, args), self.where_clause(&mentioned));
         let kind = if ctor { "constructor" } else { "method" };
         let owner_kind = self.types().kind_name(m.class).to_string();
         let owner = self.types().simple_name(m.class);
@@ -1495,16 +1500,15 @@ impl MethodRefArg<'_, '_> {
         MethodCheckDetail::functional_with(
             self.pos(),
             "bad return type in method reference",
-            MethodCheckDetail::Other(format!(
-                "{} cannot be converted to {}",
-                cx.types.display(&cx.origin(found)),
-                cx.types.display(&cx.origin(req))
-            )),
+            MethodCheckDetail::InconvertibleTypes {
+                found: cx.origin(found),
+                req: cx.origin(req),
+            },
         )
     }
 
     fn ex_constraints(&self, cx: &mut ArgCheck<'_, '_>, thrown: &[Type], desc: &MethodType) {
-        if cx.mode == DeferredMode::Check {
+        if cx.mode != DeferredMode::Speculative {
             cx.check_ex_constraints(thrown, &desc.throws);
         }
     }
@@ -1554,10 +1558,23 @@ impl MethodRefArg<'_, '_> {
         }
         let ret = if ctor {
             site.clone()
-        } else if unchecked.has_non_silent_unchecked() {
-            types.erasure(&mtype.ret)
         } else {
             self.env.get_class_result(m, &site, &mtype.ret)
+        };
+        let ret = if unchecked.has_non_silent_unchecked() {
+            let args = if unbound {
+                desc.params[1..].to_vec()
+            } else {
+                desc.params.to_vec()
+            };
+            self.env
+                .cx
+                .mref_unchecked
+                .borrow_mut()
+                .insert(self.pos(), (m, args));
+            types.erasure(&ret)
+        } else {
+            ret
         };
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
@@ -1565,7 +1582,7 @@ impl MethodRefArg<'_, '_> {
         let captured = self
             .env
             .mref_capture(TextSize::from(self.pos()), CAPTURE_RESULT, &ret);
-        if !cx.assignable(&captured, &desc.ret, None) {
+        if !cx.assignable_with(&captured, &desc.ret, &mut Warner::new()) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
         Ok(())

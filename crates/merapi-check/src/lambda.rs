@@ -1200,7 +1200,7 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
             }
         };
         let call_thrown = self.check_returns(cx, body, &ret, pos)?;
-        if cx.mode == DeferredMode::Check && cx.is_free_any(&desc.throws) {
+        if cx.mode != DeferredMode::Speculative && cx.is_free_any(&desc.throws) {
             let mut thrown =
                 crate::exc::lambda_thrown(self.env.cx.file, self.env.types(), &body.body);
             thrown.extend(call_thrown);

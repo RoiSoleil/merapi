@@ -321,6 +321,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             merapi_span::TextRange::empty(merapi_span::TextSize::from(pos)),
         );
         self.error(messages::COMPRESSED_PROB, at, &[frag.clone(), frag]);
+        let unchecked = self.cx.mref_unchecked.borrow().get(&pos).cloned();
+        if let Some((m, args)) = unchecked {
+            self.warn_unchecked_ref(m, &args, at);
+        }
         true
     }
 

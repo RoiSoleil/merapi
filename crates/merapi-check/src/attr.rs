@@ -38,6 +38,8 @@ pub struct ClassCx<'a> {
     pub(crate) candidates: std::cell::RefCell<crate::resolve::CandidateCache>,
     pub(crate) mref_captures:
         std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, u32, Type), Type>>,
+    pub(crate) mref_unchecked:
+        std::cell::RefCell<rustc_hash::FxHashMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
 }
 
 impl ClassCx<'_> {
@@ -1393,6 +1395,7 @@ impl<'a> ClassCx<'a> {
             uses_preview: std::cell::Cell::new(false),
             candidates: Default::default(),
             mref_captures: Default::default(),
+            mref_unchecked: Default::default(),
         })
     }
 
