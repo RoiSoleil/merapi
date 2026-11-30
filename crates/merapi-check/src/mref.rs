@@ -1205,10 +1205,12 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn legacy_receiver_type(&self, qualifier: &Type, lookup: &Lookup) -> Type {
         let model = self.model();
-        let skipped = match (qualifier, self.types().mt) {
-            (Type::TypeVar(_) | Type::Captured(_), Some(mt)) => mt.upper_bound(qualifier),
-            _ => qualifier.clone(),
-        };
+        let mut skipped = qualifier.clone();
+        if let Some(mt) = self.types().mt {
+            while matches!(skipped, Type::TypeVar(_) | Type::Captured(_)) {
+                skipped = mt.upper_bound(&skipped);
+            }
+        }
         let owner = lookup.method.map(|m| Type::class(m.class));
         match (&skipped, owner) {
             (Type::Intersection(_), Some(owner)) => owner,
@@ -1438,6 +1440,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let site = lookup.site.clone();
             let p = r.pos;
+            if self.cx.sources.options.javac < LEGACY_MREF_LAMBDA_BEFORE {
+                let mut cloned = self.array_clone(r, pos);
+                cloned.ty = self.types().erasure(&site);
+                return cloned;
+            }
             let r = if self.types().is_subtype(&r.ty, &site) {
                 r
             } else {
@@ -1473,15 +1480,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let param_types: Box<[Type]> = cand.params.clone().into();
         let args = self.convert_args(&cand, phase, args, pos);
-        let mut site_class = self.site_class(q.ty()).unwrap_or(method.class);
-        if let Some(Expr {
-            kind: ExprKind::CheckCast(_),
-            ty: Type::Class(c),
-            ..
-        }) = &receiver
-        {
-            site_class = c.class;
-        }
+        let receiver_class = receiver
+            .as_ref()
+            .and_then(|r| self.types().erasure(&r.ty).class_id());
+        let mut site_class = match receiver_class {
+            Some(c) => c,
+            None => self.site_class(q.ty()).unwrap_or(method.class),
+        };
         let mut receiver = receiver;
         if !self.types().is_subclass(site_class, method.class) {
             site_class = method.class;

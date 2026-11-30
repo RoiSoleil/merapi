@@ -2,6 +2,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 public class Main {
     interface Tri<A, B, C, R> {
@@ -18,9 +19,31 @@ public class Main {
         }
     }
 
-    static class Sub extends Base implements Runnable {
+    static class Sub extends Base implements Runnable, R {
         public void run() {
         }
+
+        public String run2(Object... a) {
+            return "run2 " + a.length;
+        }
+    }
+
+    interface F {
+        String m(Sub s);
+    }
+
+    interface R {
+        String run2(Object... a);
+    }
+
+    interface I<T> {
+        Object m(T[] t);
+    }
+
+    static <U extends Base & R, T extends U> String chained(T t) {
+        Supplier<String> s = t::run2;
+        Supplier<String> s2 = t::v;
+        return s.get() + " " + s2.get();
     }
 
     static <T extends Base & Runnable> String bounded(T t) {
@@ -48,5 +71,10 @@ public class Main {
         CL<int[]> clone = int[]::clone;
         System.out.println(((int[]) clone.m(new int[] {1, 2})).length);
         System.out.println(bounded(new Sub()));
+        F declared = Base::v;
+        System.out.println(declared.m(new Sub()));
+        I<String> strings = String[]::clone;
+        System.out.println(((String[]) strings.m(new String[] {"a", "b"})).length);
+        System.out.println(chained(new Sub()));
     }
 }
