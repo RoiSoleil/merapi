@@ -731,7 +731,7 @@ pub fn compile(
         });
         nests
             .par_iter_mut()
-            .for_each(|units| merapi_check::private_access(&model, units, major_version));
+            .for_each(|units| merapi_check::private_access(&model, units, major_version, jdk));
         let mut todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
         if let Some(dir) = header_dir(options) {
             let native = model.find("java/lang/annotation/Native");

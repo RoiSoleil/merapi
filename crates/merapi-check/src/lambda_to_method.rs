@@ -540,6 +540,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
 }
 
 const POST_ORDER_NAMES_BEFORE: u32 = 24;
+pub(crate) const LOWER_BEFORE_LAMBDAS_SINCE: u32 = 24;
 
 pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: u16, javac: u32) {
     crate::types::clear_captures();
@@ -657,7 +658,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
         ));
     }
     added.reverse();
-    let at = if javac < POST_ORDER_NAMES_BEFORE {
+    let at = if javac < LOWER_BEFORE_LAMBDAS_SINCE {
         unit.methods
             .iter()
             .position(|m| {

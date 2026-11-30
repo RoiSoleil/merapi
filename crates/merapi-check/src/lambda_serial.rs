@@ -53,10 +53,19 @@ fn hash_map_order(calls: &[Symbol], compute_if_absent: bool) -> Vec<Symbol> {
         if buckets[b].contains(&key) {
             continue;
         }
+        let existing = buckets[b].len();
         if compute_if_absent {
             buckets[b].insert(0, key);
         } else {
             buckets[b].push(key);
+        }
+        let treeify = if compute_if_absent {
+            existing >= 7
+        } else {
+            existing >= 8
+        };
+        if treeify && cap < 64 {
+            resize(&mut buckets, &mut cap);
         }
         size += 1;
         if !compute_if_absent && size > cap * 3 / 4 {

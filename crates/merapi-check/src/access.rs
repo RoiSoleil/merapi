@@ -1162,7 +1162,7 @@ fn unit_exprs<'u>(unit: &'u ClassUnit, f: &mut dyn FnMut(&'u Stmt), g: &mut dyn 
     }
 }
 
-pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: u16) {
+pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: u16, javac: u32) {
     let private = major_version < 55;
     if private {
         crate::accessctor::access_constructors(model, units, major_version);
@@ -1281,7 +1281,8 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
                 .iter()
                 .position(|m| {
                     m.flags.contains(Flags::SYNTHETIC)
-                        && (m.name.as_str().starts_with("lambda$")
+                        && ((javac >= crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE
+                            && m.name.as_str().starts_with("lambda$"))
                             || m.name.as_str().starts_with("access$"))
                 })
                 .unwrap_or(u.methods.len())

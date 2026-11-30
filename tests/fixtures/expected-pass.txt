@@ -100,6 +100,7 @@ basic/logic
 basic/m2-regressions
 basic/member-type-via-type-variable
 basic/member-type-package-chain
+basic/methodref-converted-params
 basic/methodref-forms
 basic/module-import
 basic/most-specific-capture-bounds
@@ -158,8 +159,10 @@ basic/record-header-member-type
 basic/recursion
 basic/release17
 basic/release8
+basic/release8-lambda-accessors
 basic/release8-run
 basic/sealed-classes
+basic/serializable-lambda-collisions
 basic/serializable-lambda-many
 basic/serializable-lambda-nested
 basic/serializable-lambda-roundtrip

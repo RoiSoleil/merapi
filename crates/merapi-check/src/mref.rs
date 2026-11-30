@@ -1158,6 +1158,26 @@ impl<'a, 'c> Attr<'a, 'c> {
             .unwrap_or_default()
     }
 
+    fn legacy_receiver_target(&self, q: &Qual, lookup: &Lookup) -> Option<Type> {
+        let model = self.model();
+        let qualifier = match q {
+            Qual::Type(t) => t.erasure(model),
+            _ => return None,
+        };
+        if lookup.kind == Kind::ArrayClone {
+            return Some(qualifier);
+        }
+        let method = lookup.method?;
+        let info = model.method(method)?;
+        let protected_elsewhere = info.flags.contains(Flags::PROTECTED)
+            && model.class_package(method.class) != model.class_package(self.cx.class);
+        if self.class_accessible(method.class) && !protected_elsewhere {
+            Some(Type::class(method.class))
+        } else {
+            Some(qualifier)
+        }
+    }
+
     fn legacy_receiver_type(&self, qualifier: &Type, lookup: &Lookup) -> Type {
         let model = self.model();
         let skipped = match (qualifier, self.types().mt) {
@@ -1237,7 +1257,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                 l.synthetic = true;
             }
             params.push(id);
-            receiver = Some(Expr::new(ExprKind::Local(id), ty, pos));
+            let mut rec = Expr::new(ExprKind::Local(id), ty.clone(), pos);
+            if legacy {
+                let target = self.legacy_receiver_target(&q, &lookup);
+                let subclass = |t: &Type| match (ty.class_id(), t.class_id()) {
+                    (Some(a), Some(b)) => self.types().is_subclass(a, b),
+                    _ => self.types().is_subtype(&ty, t),
+                };
+                if let Some(target) = target
+                    && !subclass(&target)
+                {
+                    rec = Expr::new(ExprKind::CheckCast(Box::new(rec)), target, pos);
+                }
+            }
+            receiver = Some(rec);
         }
         let mut remaining: Vec<Type> = desc_params.cloned().collect();
         let model = self.model();
@@ -1271,6 +1304,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Some(s) if intersection => s.clone(),
                     _ => d.clone(),
                 };
+            }
+        }
+        if varargs_conv && let Some(Type::Array(element)) = inst.params.last() {
+            let element = element.erasure(model);
+            for p in remaining.iter_mut().skip(last) {
+                *p = element.clone();
             }
         }
         let mut arg_exprs = Vec::new();
