@@ -2661,6 +2661,58 @@ impl Sources {
                 {
                     continue;
                 }
+                let clash = methods.iter().position(|m| {
+                    m.name.as_str() == name
+                        && m.params.len() == params.len()
+                        && m.params
+                            .iter()
+                            .zip(&params)
+                            .all(|(a, b)| a.erasure(&lcx) == b.erasure(&lcx))
+                });
+                if let Some(ci) = clash {
+                    let declared =
+                        local_sig(&types, &type_vars, id, &[], name, &methods[ci].params);
+                    let generated_sig = local_sig(&types, &type_vars, id, &[], name, &params);
+                    diagnostics.push(
+                        Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE)
+                            .arg(generated_sig)
+                            .arg(declared.clone())
+                            .at(Span::new(
+                                file.file,
+                                TextRange::empty(self.class_pos(index)),
+                            )),
+                    );
+                    let at = match method_sources[ci] {
+                        MethodSource::Declared { member } => self
+                            .members(index)
+                            .into_iter()
+                            .nth(member)
+                            .and_then(|m| match m {
+                                ast::Member::MethodDecl(d) => d.name(),
+                                _ => None,
+                            }),
+                        _ => None,
+                    };
+                    if let Some(tok) = at {
+                        let shown = |ps: &[Type]| {
+                            ps.iter()
+                                .map(|p| local_display(&types, &type_vars, id, p))
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        };
+                        diagnostics.push(
+                            Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
+                                .arg(name)
+                                .arg(shown(&methods[ci].params))
+                                .arg(class.simple_name.as_str())
+                                .arg(name)
+                                .arg(shown(&params))
+                                .arg("Record")
+                                .at(token_span(file.file, &tok)),
+                        );
+                    }
+                    continue;
+                }
                 methods.push(MethodInfo {
                     name: Symbol::intern(name),
                     descriptor: Symbol::intern(desc),
@@ -3315,18 +3367,23 @@ impl Sources {
         }
     }
 
-    pub fn source_as_super(
+    pub fn source_as_super(&self, model: &Model, t: &Type, target: ClassId) -> Option<Type> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.source_as_super_in(model, t, target, &mut seen)
+    }
+
+    fn source_as_super_in(
         &self,
         model: &Model,
         t: &Type,
         target: ClassId,
-        depth: u32,
+        seen: &mut rustc_hash::FxHashSet<ClassId>,
     ) -> Option<Type> {
         let c = t.class_id()?;
         if c == target {
             return Some(t.clone());
         }
-        if depth > 32 {
+        if !seen.insert(c) {
             return None;
         }
         let types = Types::new(model, &self.syms);
@@ -3367,7 +3424,7 @@ impl Sources {
             } else {
                 crate::generics::TypeOps::subst(&types, st, &from, &to)
             };
-            if let Some(found) = self.source_as_super(model, &st, target, depth + 1) {
+            if let Some(found) = self.source_as_super_in(model, &st, target, seen) {
                 return Some(found);
             }
         }
@@ -4263,12 +4320,23 @@ impl TypeScope<'_> {
                 let t = sources.source_this_type(idx);
                 return needs_signature(&t).then_some(t);
             }
-            let this = sources.source_this_type(idx);
-            if let Some(t) = sources.source_as_super(self.model, &this, outer, 0) {
-                if static_only && needs_signature(&this) {
-                    return None;
+            let subclass = if SUPERS.with(|s| s.borrow().contains(&idx)) {
+                Ok(false)
+            } else {
+                self.model.is_subclass(c.id, outer)
+            };
+            if !matches!(subclass, Ok(false)) {
+                let this = sources.source_this_type(idx);
+                match sources.source_as_super(self.model, &this, outer) {
+                    Some(t) => {
+                        if static_only && needs_signature(&this) {
+                            return None;
+                        }
+                        return needs_signature(&t).then_some(t);
+                    }
+                    None if subclass.is_ok() => return None,
+                    None => {}
                 }
-                return needs_signature(&t).then_some(t);
             }
             if !c.has_outer_this {
                 static_only = true;

@@ -123,6 +123,7 @@ basic/objects
 basic/outer-super-method-ref
 basic/overloads
 basic/override-erased-method-bound
+basic/override-erased-sibling-bound
 basic/override-generic-methods
 basic/override-method-var-bound
 basic/packages
@@ -299,6 +300,7 @@ errors/qualified-super
 errors/qualified-super-errors
 errors/record-accessor-override
 errors/record-compact-abrupt
+errors/record-equals-erasure-clash
 errors/record-errors
 errors/release-invalid
 errors/release-option-conflict

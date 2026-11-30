@@ -155,7 +155,7 @@ impl Checker<'_> {
         Res::Package(name.to_string())
     }
 
-    fn simple(&self, ctx: usize, name: &str) -> Res {
+    fn simple(&self, ctx: usize, name: &str, stack: &mut Vec<Res>) -> Res {
         let classes = self.sources.classes();
         let sym = Symbol::intern(name);
         if self.sources.class_vars(ctx).iter().any(|(n, _)| *n == sym) {
@@ -185,7 +185,7 @@ impl Checker<'_> {
         }
         let mut current = classes[ctx].outer;
         while let Some(o) = current {
-            if let Some(found) = self.inherited(&Res::Class(o), name, &mut Vec::new()) {
+            if let Some(found) = self.inherited(&Res::Class(o), name, stack) {
                 return found;
             }
             if classes[o].simple_name == sym {
@@ -208,7 +208,7 @@ impl Checker<'_> {
                 let owner = self.resolve(&q, ctx, visited);
                 self.member(&owner, &name, ctx, visited)
             }
-            None => self.simple(ctx, &name),
+            None => self.simple(ctx, &name, visited),
         }
     }
 
@@ -236,7 +236,18 @@ impl Checker<'_> {
         }
     }
 
-    fn inherited(&self, owner: &Res, name: &str, visited: &mut Vec<Res>) -> Option<Res> {
+    fn inherited(&self, owner: &Res, name: &str, stack: &mut Vec<Res>) -> Option<Res> {
+        let mut seen = Vec::new();
+        self.inherited_in(owner, name, stack, &mut seen)
+    }
+
+    fn inherited_in(
+        &self,
+        owner: &Res,
+        name: &str,
+        stack: &mut Vec<Res>,
+        seen: &mut Vec<Res>,
+    ) -> Option<Res> {
         if !matches!(owner, Res::Class(_) | Res::Binary(_)) {
             return None;
         }
@@ -245,10 +256,10 @@ impl Checker<'_> {
             (Res::Binary(a), Res::Binary(b)) => a == b,
             _ => false,
         };
-        if visited.len() > 256 || visited.iter().any(same) {
+        if stack.len() > 256 || stack.iter().any(same) || seen.iter().any(same) {
             return None;
         }
-        visited.push(owner.clone());
+        seen.push(owner.clone());
         let declared = match owner {
             Res::Class(i) => self
                 .sources
@@ -263,12 +274,16 @@ impl Checker<'_> {
         if declared.is_some() {
             return declared;
         }
-        for sup in self.supertypes(owner, visited) {
-            if let Some(found) = self.inherited(&sup, name, visited) {
-                return Some(found);
+        stack.push(owner.clone());
+        let mut found = None;
+        for sup in self.supertypes(owner, stack) {
+            if let Some(f) = self.inherited_in(&sup, name, stack, seen) {
+                found = Some(f);
+                break;
             }
         }
-        None
+        stack.pop();
+        found
     }
 
     fn member(&self, owner: &Res, name: &str, ctx: usize, visited: &mut Vec<Res>) -> Res {
@@ -305,7 +320,7 @@ impl Checker<'_> {
                 let owner = self.scan_class_type(&q, ctx);
                 self.member(&owner, &name, ctx, &mut Vec::new())
             }
-            None => self.simple(ctx, &name),
+            None => self.simple(ctx, &name, &mut Vec::new()),
         };
         self.check_symbol(&res);
         res
@@ -374,7 +389,7 @@ impl Checker<'_> {
             }
             if let Some(f) = first
                 && let Some(name) = class_type_name(&f)
-                && let Res::Class(i) = self.simple(c, &name)
+                && let Res::Class(i) = self.simple(c, &name, &mut Vec::new())
             {
                 out.push(i);
             }

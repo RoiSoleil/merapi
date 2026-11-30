@@ -147,6 +147,20 @@ pub const ALREADY_DEFINED_FIELD: MessageKey = MessageKey {
     ecj: "Duplicate field {2}.{0}",
 };
 
+pub const NAME_CLASH_SAME_ERASURE: MessageKey = MessageKey {
+    code: "M2643",
+    merapi: "name clash: `{0}` and `{1}` have the same erasure",
+    javac: "name clash: {0} and {1} have the same erasure",
+    ecj: "Erasure of method {1} is the same as another method in this type",
+};
+
+pub const NAME_CLASH_SAME_ERASURE_NO_OVERRIDE: MessageKey = MessageKey {
+    code: "M2644",
+    merapi: "name clash: `{0}({1})` in `{2}` and `{3}({4})` in `{5}` have the same erasure, yet neither overrides the other",
+    javac: "name clash: {0}({1}) in {2} and {3}({4}) in {5} have the same erasure, yet neither overrides the other",
+    ecj: "Name clash: The method {0}({1}) of type {2} has the same erasure as {3}({4}) of type {5} but does not override it",
+};
+
 pub const ALREADY_DEFINED_METHOD: MessageKey = MessageKey {
     code: "M2021",
     merapi: "{0} `{1}` is already defined in {2} `{3}`",

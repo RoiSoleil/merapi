@@ -110,11 +110,33 @@ impl Types<'_> {
     }
 
     pub fn erase_method_type(&self, mt: &MethodType) -> MethodType {
+        let head = |b: &Type| match b {
+            Type::Intersection(it) => it
+                .explicit_components()
+                .first()
+                .cloned()
+                .unwrap_or_else(|| b.clone()),
+            other => other.clone(),
+        };
         let (from, to) = match &mt.bounds {
-            Some(bounds) if !mt.tvars.is_empty() => (
-                mt.tvar_types(),
-                bounds.iter().map(|b| self.erasure(b)).collect::<Vec<_>>(),
-            ),
+            Some(bounds) if !mt.tvars.is_empty() => {
+                let to = (0..bounds.len())
+                    .map(|i| {
+                        let mut b = head(&bounds[i]);
+                        for _ in 0..bounds.len() {
+                            let Type::TypeVar(v) = &b else {
+                                break;
+                            };
+                            match mt.tvars.iter().position(|t| t == v) {
+                                Some(j) => b = head(&bounds[j]),
+                                None => break,
+                            }
+                        }
+                        self.erasure(&b)
+                    })
+                    .collect::<Vec<_>>();
+                (mt.tvar_types(), to)
+            }
             _ => (Vec::new(), Vec::new()),
         };
         let erase = |t: &Type| {
