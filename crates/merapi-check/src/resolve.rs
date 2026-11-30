@@ -447,6 +447,7 @@ impl Attr<'_, '_> {
         let file = &self.cx.sources.files[self.cx.scope.file_index];
         let importing = model.lookup_package(file.module, file.package.as_str());
         let mut star: Option<(ClassId, FieldId)> = None;
+        let mut ambiguous: Option<FieldId> = None;
         for (c, on_demand) in statics {
             if let Ok(FieldLookup::Found(f)) = model.find_field(c, &name)
                 && let Some(info) = model.field(f)
@@ -461,7 +462,7 @@ impl Attr<'_, '_> {
                     return Resolved::Value(e);
                 }
                 match star {
-                    Some((_, prev)) if prev != f => {
+                    Some((_, prev)) if prev != f && ambiguous.is_none() => {
                         let var = format!("variable {name}");
                         let first = self.types().simple_name(f.class);
                         let second = self.types().simple_name(prev.class);
@@ -470,7 +471,7 @@ impl Attr<'_, '_> {
                             at,
                             &[name.clone(), var.clone(), first, var, second],
                         );
-                        return Resolved::Error;
+                        ambiguous = Some(f);
                     }
                     Some(_) => {}
                     None => star = Some((c, f)),

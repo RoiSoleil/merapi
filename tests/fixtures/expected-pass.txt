@@ -302,6 +302,7 @@ errors/nested-static-anon
 errors/non-static
 errors/not-applicable
 errors/not-loop-label
+errors/ondemand-ambiguous-annotation
 errors/ondemand-ambiguous-expression
 errors/ondemand-import-ambiguous
 errors/override-annotation
@@ -345,7 +346,9 @@ errors/source-removed
 errors/source-target-conflict
 errors/static-context-ctor
 errors/static-import-ambiguous
+errors/static-import-single-checks
 errors/static-intf-via-type-variable
+errors/static-ondemand-field-ambiguous
 errors/static-ondemand-filters
 errors/static-ondemand-private-only
 errors/static-via-type-variable

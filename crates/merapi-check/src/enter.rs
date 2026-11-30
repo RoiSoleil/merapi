@@ -53,6 +53,7 @@ pub struct FileScope {
     pub single: FxHashMap<Symbol, ClassId>,
     pub on_demand: Vec<Symbol>,
     pub static_single: Vec<(ClassId, Symbol)>,
+    pub static_single_at: Vec<Span>,
     pub static_on_demand: Vec<ClassId>,
     pub star_order: Vec<(bool, usize)>,
     pub module_packages: Vec<Symbol>,
@@ -1600,6 +1601,8 @@ impl Sources {
                     scope
                         .static_single
                         .push((class, Symbol::intern(&texts[texts.len() - 1])));
+                    let start = import.syntax().text_range().start();
+                    scope.static_single_at.push(span(fid, start, start));
                 }
             } else {
                 let simple = Symbol::intern(&texts[texts.len() - 1]);
@@ -1698,7 +1701,7 @@ impl Sources {
             }
             None => match model.complete(class) {
                 Ok(info) => info.flags,
-                Err(_) => return false,
+                Err(_) => return true,
             },
         };
         if flags.contains(Flags::PUBLIC) {
@@ -1731,11 +1734,30 @@ impl Sources {
     pub fn canonical_name(&self, model: &Model, class: ClassId) -> String {
         let mut names = Vec::new();
         let mut current = class;
-        while let Ok(info) = model.complete(current) {
-            names.push(info.simple_name.to_string());
-            match info.nesting {
-                Nesting::Member { outer } => current = outer,
-                _ => break,
+        loop {
+            if let Some(i) = self.class_index(current) {
+                let c = &self.classes()[i];
+                names.push(c.simple_name.to_string());
+                match c.outer {
+                    Some(o) if c.kind == NestKind::Member => current = self.classes()[o].id,
+                    _ => break,
+                }
+                continue;
+            }
+            match model.complete(current) {
+                Ok(info) if !info.simple_name.as_str().is_empty() => {
+                    names.push(info.simple_name.to_string());
+                    match info.nesting {
+                        Nesting::Member { outer } => current = outer,
+                        _ => break,
+                    }
+                }
+                _ => {
+                    let binary = model.class_name(current);
+                    let simple = binary.as_str().rsplit('/').next().unwrap_or_default();
+                    names.push(simple.to_string());
+                    break;
+                }
             }
         }
         names.reverse();
@@ -1750,7 +1772,31 @@ impl Sources {
         }
     }
 
-    fn kind_name(model: &Model, class: ClassId) -> &'static str {
+    fn outer_of(&self, model: &Model, class: ClassId) -> Option<ClassId> {
+        match self.class_index(class) {
+            Some(i) => {
+                let c = &self.classes()[i];
+                c.outer
+                    .filter(|_| c.kind == NestKind::Member)
+                    .map(|o| self.classes()[o].id)
+            }
+            None => match model.complete(class).map(|i| i.nesting) {
+                Ok(Nesting::Member { outer }) => Some(outer),
+                _ => None,
+            },
+        }
+    }
+
+    fn kind_name(&self, model: &Model, class: ClassId) -> &'static str {
+        if let Some(i) = self.class_index(class) {
+            let c = &self.classes()[i];
+            return match c.node.kind {
+                ENUM_DECL => "enum",
+                RECORD_DECL => "record",
+                INTERFACE_DECL => "interface",
+                _ => "class",
+            };
+        }
         match model.complete(class) {
             Ok(info) if info.flags.contains(Flags::ENUM) => "enum",
             Ok(info) if info.flags.contains(Flags::RECORD) => "record",
@@ -1764,12 +1810,76 @@ impl Sources {
         }
     }
 
+    fn static_importable(
+        &self,
+        model: &Model,
+        origin: ClassId,
+        name: Symbol,
+        package: merapi_model::PackageId,
+        visited: &mut Vec<ClassId>,
+    ) -> bool {
+        if visited.contains(&origin) || visited.len() > 256 {
+            return false;
+        }
+        visited.push(origin);
+        let Ok(info) = model.complete(origin) else {
+            return true;
+        };
+        let accessible = |flags: Flags| {
+            flags.contains(Flags::PUBLIC)
+                || !flags.contains(Flags::PRIVATE) && model.class_package(origin) == package
+        };
+        let fields = info
+            .fields
+            .iter()
+            .any(|f| f.name == name && f.flags.contains(Flags::STATIC) && accessible(f.flags));
+        let methods = info
+            .methods
+            .iter()
+            .any(|m| m.name == name && m.flags.contains(Flags::STATIC) && accessible(m.flags));
+        let module = model.class_module(origin);
+        let types = info
+            .member_classes
+            .iter()
+            .zip(info.member_names.iter())
+            .filter(|(_, n)| **n == Some(name))
+            .any(|(c, _)| {
+                self.static_member_type(model, *c)
+                    && self.import_accessible(model, *c, model.package_name(package), module)
+            });
+        if fields || methods || types {
+            return true;
+        }
+        let supers: Vec<ClassId> = info.supertype_ids().collect();
+        supers
+            .into_iter()
+            .any(|s| self.static_importable(model, s, name, package, visited))
+    }
+
+    pub fn static_import_diagnostics(&self, model: &Model, file: usize) -> Vec<Diagnostic> {
+        let scope = self.scope(model, file);
+        let data = &self.files[file];
+        let package = model.lookup_package(data.module, data.package.as_str());
+        let mut out = Vec::new();
+        for ((class, name), at) in scope.static_single.iter().zip(&scope.static_single_at) {
+            if !self.static_importable(model, *class, *name, package, &mut Vec::new()) {
+                out.push(
+                    Diagnostic::error(messages::CANT_RESOLVE_STATIC_IMPORT)
+                        .arg(name.as_str())
+                        .arg(self.location(model, *class))
+                        .at(*at),
+                );
+            }
+        }
+        out
+    }
+
     pub fn ambiguity_args(&self, model: &Model, name: &str, a: ClassId, b: ClassId) -> Vec<String> {
         let describe = |c: ClassId| {
-            let kind = Self::kind_name(model, c);
+            let kind = self.kind_name(model, c);
             let qualified = self.canonical_name(model, c);
-            let location = match model.complete(c).map(|i| i.nesting) {
-                Ok(Nesting::Member { outer }) => {
+            let location = match self.outer_of(model, c) {
+                Some(outer) => {
                     let outer_name = self.canonical_name(model, outer);
                     let package = model
                         .package_name(model.class_package(outer))
@@ -1780,7 +1890,7 @@ impl Sources {
                         .unwrap_or(&outer_name)
                         .to_string()
                 }
-                _ => model
+                None => model
                     .package_name(model.class_package(c))
                     .as_str()
                     .replace('/', "."),
@@ -3256,6 +3366,7 @@ impl Sources {
         let mut out = Vec::new();
         for file in 0..self.files.len() {
             out.extend(self.scope(model, file).diagnostics.iter().cloned());
+            out.extend(self.static_import_diagnostics(model, file));
         }
         let eager =
             |c: &SourceClass| c.supported && matches!(c.kind, NestKind::Top | NestKind::Member);
