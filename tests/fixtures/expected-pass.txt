@@ -108,6 +108,8 @@ basic/lambda-most-specific-generic
 basic/lambda-nested-poly-after-target
 basic/lambda-nested-poly-eager-rollback
 basic/lambda-poly-campaign-shapes
+basic/lambda-receiver-capture
+basic/lambda-return-array-access
 basic/lambda-return-captured-wildcard
 basic/lambda-return-poly-conditional
 basic/lambda-return-wildcard-call

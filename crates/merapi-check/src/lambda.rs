@@ -572,7 +572,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             return (v, t);
         }
         let v = self.expr(e);
-        let t = ArgType::Standalone(self.arg_capture(&v));
+        let t = if matches!(inner, ast::Expr::ArrayAccess(_)) {
+            ArgType::Standalone(v.ty.clone())
+        } else {
+            ArgType::Standalone(self.arg_capture(&v))
+        };
         (v, t)
     }
 
