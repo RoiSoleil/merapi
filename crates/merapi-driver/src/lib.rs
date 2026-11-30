@@ -21,6 +21,7 @@ use crate::options::{Action, DiagnosticsFormat, Options};
 pub const MAIN_STACK_SIZE: usize = 512 * 1024 * 1024;
 pub const WORKER_STACK_SIZE: usize = MAIN_STACK_SIZE;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const COMMIT: &str = env!("MERAPI_COMMIT");
 pub const JAVA_FEATURE: u32 = 27;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -122,9 +123,17 @@ fn jdk_release(key: &str) -> Option<String> {
     pipeline::find_java_home().and_then(|home| pipeline::release_value(&home, key))
 }
 
+fn merapi_version_text(commit: &str) -> String {
+    if commit.is_empty() {
+        format!("merapi {VERSION}\n")
+    } else {
+        format!("merapi {VERSION} ({commit})\n")
+    }
+}
+
 fn version_text(mode: Mode) -> String {
     match mode {
-        Mode::Merapi => format!("merapi {VERSION}\n"),
+        Mode::Merapi => merapi_version_text(COMMIT),
         Mode::Javac => format!(
             "javac {}\n",
             jdk_release("JAVA_VERSION").unwrap_or_else(|| JAVA_FEATURE.to_string())
@@ -612,6 +621,20 @@ mod tests {
         let mut out = LineSeparated::new(Vec::new(), "\n");
         out.write_all(b"a\nb\n").unwrap();
         assert_eq!(out.into_inner(), b"a\nb\n");
+    }
+
+    #[test]
+    fn merapi_version_shows_the_commit() {
+        assert_eq!(merapi_version_text(""), format!("merapi {VERSION}\n"));
+        assert_eq!(
+            merapi_version_text("8639389 2026-11-30"),
+            format!("merapi {VERSION} (8639389 2026-11-30)\n")
+        );
+        assert_eq!(version_text(Mode::Merapi), merapi_version_text(COMMIT));
+        let javac = version_text(Mode::Javac);
+        assert!(javac.starts_with("javac "), "{javac}");
+        assert!(!javac.contains('('), "{javac}");
+        assert_eq!(javac.split_whitespace().count(), 2, "{javac}");
     }
 
     #[test]
