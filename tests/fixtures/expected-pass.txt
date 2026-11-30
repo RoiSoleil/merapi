@@ -120,6 +120,7 @@ basic/null-pointer
 basic/objects
 basic/outer-super-method-ref
 basic/overloads
+basic/override-erased-method-bound
 basic/override-generic-methods
 basic/override-method-var-bound
 basic/packages

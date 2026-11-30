@@ -110,12 +110,26 @@ impl Types<'_> {
     }
 
     pub fn erase_method_type(&self, mt: &MethodType) -> MethodType {
+        let (from, to) = match &mt.bounds {
+            Some(bounds) if !mt.tvars.is_empty() => (
+                mt.tvar_types(),
+                bounds.iter().map(|b| self.erasure(b)).collect::<Vec<_>>(),
+            ),
+            _ => (Vec::new(), Vec::new()),
+        };
+        let erase = |t: &Type| {
+            if from.is_empty() {
+                self.erasure(t)
+            } else {
+                self.erasure(&self.subst(t, &from, &to))
+            }
+        };
         MethodType {
             tvars: Box::new([]),
             bounds: None,
-            params: mt.params.iter().map(|p| self.erasure(p)).collect(),
-            ret: self.erasure(&mt.ret),
-            throws: mt.throws.iter().map(|t| self.erasure(t)).collect(),
+            params: mt.params.iter().map(erase).collect(),
+            ret: erase(&mt.ret),
+            throws: mt.throws.iter().map(erase).collect(),
         }
     }
 
