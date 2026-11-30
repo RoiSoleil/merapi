@@ -533,15 +533,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let ast::Expr::SwitchExpr(sw) = &inner
             && self.types().mt.is_some()
         {
-            let mark = self.diags.len();
-            let v = self.expr(e);
-            let nested_mark = self.cx.nested.borrow().len();
-            let arg = self.switch_arg(sw);
-            self.cx.nested.borrow_mut().truncate(nested_mark);
-            if let Some(arg) = arg {
-                self.diags.truncate(mark);
+            if let Some((v, Some(arg))) = self.switch_arg(sw) {
                 return (v, arg);
             }
+            let v = self.expr(e);
             let t = ArgType::Standalone(self.arg_capture(&v));
             return (v, t);
         }
@@ -914,6 +909,18 @@ impl DeferredArg for ConditionalArg<'_> {
         first
     }
 
+    fn check_thrown(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+    ) -> Result<Vec<Type>, MethodCheckDetail> {
+        let mut thrown = Vec::new();
+        for b in &self.branches {
+            thrown.extend(cx.check_nested_thrown(b, formal)?);
+        }
+        Ok(thrown)
+    }
+
     fn more_specific(
         &self,
         cx: &merapi_types::SpecificCx<'_, '_>,
@@ -1067,13 +1074,8 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         ret: &Type,
         thrown: &mut Vec<Type>,
     ) -> Result<(), MethodCheckDetail> {
-        match arg {
-            ArgType::Call(p) => {
-                thrown.extend(cx.check_nested_call_thrown(p, ret)?);
-                Ok(())
-            }
-            other => cx.check_nested(other, ret),
-        }
+        thrown.extend(cx.check_nested_thrown(arg, ret)?);
+        Ok(())
     }
 }
 

@@ -106,18 +106,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.switch_expr_with(sw, target, None).0
     }
 
-    pub(crate) fn switch_arg(&mut self, sw: &ast::SwitchExpr) -> Option<ArgType<'c>> {
+    pub(crate) fn switch_arg(
+        &mut self,
+        sw: &ast::SwitchExpr,
+    ) -> Option<(Expr, Option<ArgType<'c>>)> {
         self.types().mt?;
         let mark = self.diags.len();
-        let (_, args) = self.switch_expr_with(sw, None, Some(Vec::new()));
+        let (v, args) = self.switch_expr_with(sw, None, Some(Vec::new()));
         self.diags.truncate(mark);
-        let branches = args.filter(|a| !a.is_empty())?;
-        Some(ArgType::Deferred(std::rc::Rc::new(
-            crate::lambda::ConditionalArg {
+        let arg = args.filter(|a| !a.is_empty()).map(|branches| {
+            ArgType::Deferred(std::rc::Rc::new(crate::lambda::ConditionalArg {
                 branches,
                 display: crate::lambda::pretty(&ast::Expr::SwitchExpr(sw.clone())),
-            },
-        )))
+            }))
+        });
+        Some((v, arg))
     }
 
     fn switch_expr_with(

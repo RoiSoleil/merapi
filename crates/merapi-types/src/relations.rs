@@ -199,20 +199,20 @@ impl Types<'_> {
         let Some(class) = sup.class_id() else {
             return Vec::new();
         };
-        let cached = self.wild_captures.read().get(t).cloned();
+        let cacheable = !crate::types::contains_synthetic_var(t);
+        let cached = if cacheable {
+            self.wild_captures.read().get(t).cloned()
+        } else {
+            None
+        };
         let cap = match cached {
             Some(cap) => cap,
             None => {
                 let cap = self.capture(t);
-                let has_vars = |x: &Type| {
-                    crate::types::mentions(x, &mut |y| {
-                        matches!(y, Type::Infer(_) | Type::Captured(_))
-                    })
-                };
                 let self_bounded = self.type_args(&cap).iter().any(|a| {
-                    matches!(a, Type::Captured(cv) if crate::types::mentions(cv.upper(), &mut |y| matches!(y, Type::Captured(_))))
+                    matches!(a, Type::Captured(cv) if crate::types::contains_synthetic_var(cv.upper()))
                 });
-                if !has_vars(t) && !self_bounded {
+                if cacheable && !self_bounded {
                     self.wild_captures.write().insert(t.clone(), cap.clone());
                 }
                 cap
