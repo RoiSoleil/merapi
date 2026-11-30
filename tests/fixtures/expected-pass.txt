@@ -26,6 +26,7 @@ basic/control-flow
 basic/ctor-explicit-type-args
 basic/ctor-explicit-type-args-anon
 basic/ctor-ref-type-qualifier
+basic/cyclic-check-inherited-member
 basic/debug-vars
 basic/deep-expressions
 basic/default-over-private-method

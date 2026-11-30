@@ -185,11 +185,11 @@ impl Checker<'_> {
         }
         let mut current = classes[ctx].outer;
         while let Some(o) = current {
-            if classes[o].simple_name == sym {
-                return Res::Class(o);
-            }
             if let Some(found) = self.inherited(&Res::Class(o), name, &mut Vec::new()) {
                 return found;
+            }
+            if classes[o].simple_name == sym {
+                return Res::Class(o);
             }
             if self.sources.class_vars(o).iter().any(|(n, _)| *n == sym) {
                 return Res::Other;
