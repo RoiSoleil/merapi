@@ -476,12 +476,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.finish_failed_call(None, false, cargs);
             return Outcome::Failed;
         }
-        let site_has_infer = merapi_types::mentions_infer_var(site_ty);
-        let site = if diamond.is_none() && name != "<init>" && !site_has_infer {
-            self.mref_capture(call_at.range.start(), crate::mref::CAPTURE_SITE, site_ty)
-        } else {
-            mt.capture(site_ty)
-        };
+        let site = mt.capture(site_ty);
         let ids: Vec<_> = cands.iter().filter_map(|c| c.method).collect();
         let res = match diamond {
             Some(c) => mt.resolve_diamond(c, None, &ids, &cargs.types),
