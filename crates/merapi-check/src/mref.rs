@@ -752,6 +752,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         cap
     }
 
+    pub(crate) fn mref_result_capture(&self, pos: TextSize, t: &Type, free_var: bool) -> Type {
+        if self.cx.sources.options.source >= 26 || !free_var {
+            self.mref_capture(pos, CAPTURE_RESULT, t)
+        } else {
+            t.clone()
+        }
+    }
+
     pub(crate) fn mref_result_type(&self, l: &Lookup, inst: &MethodType) -> Type {
         match l.kind {
             Kind::ArrayCtor | Kind::ArrayClone => l.site.clone(),
@@ -901,7 +909,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if !void {
             let mt = self.types().mt.expect("merapi-types");
-            let captured = self.mref_capture(pos, CAPTURE_RESULT, &res_ty);
+            let captured =
+                self.mref_result_capture(pos, &res_ty, matches!(desc.ret, Type::Infer(_)));
             let mut w = Warner::new();
             let ok = !matches!(res_ty, Type::Void)
                 && (matches!(res_ty, Type::Error)
@@ -1887,9 +1896,10 @@ impl MethodRefArg<'_, '_> {
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
+        let free_var = cx.is_inference_var(&desc.ret);
         let captured = self
             .env
-            .mref_capture(TextSize::from(self.pos()), CAPTURE_RESULT, &ret);
+            .mref_result_capture(TextSize::from(self.pos()), &ret, free_var);
         if !cx.assignable_with(&captured, &desc.ret, &mut Warner::new()) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
@@ -2075,7 +2085,8 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         if matches!(ret, Type::Void) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
-        let captured = env.mref_capture(TextSize::from(self.pos()), CAPTURE_RESULT, &ret);
+        let free_var = cx.is_inference_var(&desc.ret);
+        let captured = env.mref_result_capture(TextSize::from(self.pos()), &ret, free_var);
         if !cx.assignable(&captured, &desc.ret, None) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
