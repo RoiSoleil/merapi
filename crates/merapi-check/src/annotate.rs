@@ -996,7 +996,7 @@ fn inner_depth(cx: &ClassCx<'_>, mut c: ClassId) -> usize {
 
 pub(crate) enum TypePath {
     Path(Vec<(u8, u8)>),
-    Qualified(String),
+    Qualified(String, Vec<(u8, u8)>),
     None,
 }
 
@@ -1028,6 +1028,9 @@ pub(crate) fn type_path(
     let mut q = qualifier;
     while let Some(outer_syntax) = q {
         if !cx.sources.has_outer_instance(cx.model, current) {
+            for _ in 0..inner_depth(cx, current) {
+                path.push((1, 0));
+            }
             return TypePath::Qualified(
                 outer_syntax
                     .syntax()
@@ -1035,6 +1038,7 @@ pub(crate) fn type_path(
                     .to_string()
                     .split_whitespace()
                     .collect(),
+                path,
             );
         }
         let Some(o) = cx.sources.outer_class(cx.model, current) else {
@@ -1328,7 +1332,16 @@ impl ClassCx<'_> {
                     path: path.clone(),
                 })
                 .collect(),
-            TypePath::Qualified(qualifier) => {
+            TypePath::Qualified(qualifier, path) => {
+                let mixed: Vec<TypeCompound> = types
+                    .iter()
+                    .filter(|(_, only)| !*only)
+                    .map(|(anno, _)| TypeCompound {
+                        anno: anno.clone(),
+                        target,
+                        path: path.clone(),
+                    })
+                    .collect();
                 let only: Vec<&Compound> = types
                     .iter()
                     .filter(|(_, only)| *only)
@@ -1355,7 +1368,7 @@ impl ClassCx<'_> {
                         &[what, qualifier, format!("{} {}", shown.join(" "), simple)],
                     );
                 }
-                Vec::new()
+                mixed
             }
             TypePath::None => Vec::new(),
         }
@@ -1781,18 +1794,29 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                 param.push(compound.clone());
             }
         }
-        let type_annos: Vec<(Compound, bool)> = a
-            .decl
-            .iter()
-            .filter(|c| target_names(cx, c.ty).iter().any(|t| t == "TYPE_USE"))
-            .map(|c| (c.clone(), true))
-            .collect();
         let syntax_ty = if c.is_varargs() { None } else { c.ty() };
+        let qualified = matches!(
+            type_path(cx, syntax_ty.as_ref(), ty, 0),
+            TypePath::Qualified(..)
+        );
+        let type_annos = |report: bool| -> Vec<(Compound, bool)> {
+            a.decl
+                .iter()
+                .filter_map(|c| {
+                    let names = target_names(cx, c.ty);
+                    let only = ["FIELD", "METHOD", "PARAMETER"]
+                        .iter()
+                        .any(|p| !names.iter().any(|t| t == p));
+                    (names.iter().any(|t| t == "TYPE_USE") && (report || !only || !qualified))
+                        .then(|| (c.clone(), only))
+                })
+                .collect()
+        };
         let at = c.ty().map(|t| start(t.syntax())).unwrap_or(*pos);
         let varargs = usize::from(c.is_varargs());
         let mut field_types = cx.type_compounds(
             attr,
-            type_annos.clone(),
+            type_annos(true),
             TypeTarget::Field,
             syntax_ty.as_ref(),
             ty,
@@ -1830,7 +1854,7 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
         {
             let mut types = cx.type_compounds(
                 attr,
-                type_annos.clone(),
+                type_annos(false),
                 TypeTarget::Return,
                 syntax_ty.as_ref(),
                 ty,
@@ -1852,7 +1876,7 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
         }
         canonical_types.extend(cx.type_compounds(
             attr,
-            type_annos,
+            type_annos(false),
             TypeTarget::Parameter(i as u8),
             syntax_ty.as_ref(),
             ty,
