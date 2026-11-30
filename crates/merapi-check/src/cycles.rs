@@ -256,7 +256,7 @@ impl Checker<'_> {
             (Res::Binary(a), Res::Binary(b)) => a == b,
             _ => false,
         };
-        if stack.len() > 256 || stack.iter().any(same) || seen.iter().any(same) {
+        if seen.iter().any(same) {
             return None;
         }
         seen.push(owner.clone());
@@ -273,6 +273,9 @@ impl Checker<'_> {
         };
         if declared.is_some() {
             return declared;
+        }
+        if stack.len() > 256 || stack.iter().any(same) {
+            return None;
         }
         stack.push(owner.clone());
         let mut found = None;

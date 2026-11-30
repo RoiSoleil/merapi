@@ -123,7 +123,7 @@ impl Types<'_> {
                 let to = (0..bounds.len())
                     .map(|i| {
                         let mut b = head(&bounds[i]);
-                        for _ in 0..bounds.len() {
+                        for _ in 0..=bounds.len() {
                             let Type::TypeVar(v) = &b else {
                                 break;
                             };
@@ -132,7 +132,10 @@ impl Types<'_> {
                                 None => break,
                             }
                         }
-                        self.erasure(&b)
+                        match &b {
+                            Type::TypeVar(v) if mt.tvars.contains(v) => self.object_type(),
+                            _ => self.erasure(&b),
+                        }
                     })
                     .collect::<Vec<_>>();
                 (mt.tvar_types(), to)

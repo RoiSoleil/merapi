@@ -2682,8 +2682,14 @@ impl Sources {
                             .all(|(a, b)| a.erasure(&lcx) == b.erasure(&lcx))
                 });
                 if let Some(ci) = clash {
-                    let declared =
-                        local_sig(&types, &type_vars, id, &[], name, &methods[ci].params);
+                    let declared = local_sig(
+                        &types,
+                        &type_vars,
+                        id,
+                        &methods[ci].type_params,
+                        name,
+                        &methods[ci].params,
+                    );
                     let generated_sig = local_sig(&types, &type_vars, id, &[], name, &params);
                     diagnostics.push(
                         Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE)
@@ -2705,24 +2711,26 @@ impl Sources {
                             }),
                         _ => None,
                     };
-                    if let Some(tok) = at {
-                        let shown = |ps: &[Type]| {
-                            ps.iter()
-                                .map(|p| local_display(&types, &type_vars, id, p))
-                                .collect::<Vec<_>>()
-                                .join(",")
-                        };
-                        diagnostics.push(
-                            Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
-                                .arg(name)
-                                .arg(shown(&methods[ci].params))
-                                .arg(class.simple_name.as_str())
-                                .arg(name)
-                                .arg(shown(&params))
-                                .arg("Record")
-                                .at(token_span(file.file, &tok)),
-                        );
-                    }
+                    let shown = |ps: &[Type]| {
+                        ps.iter()
+                            .map(|p| local_display(&types, &type_vars, id, p))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    };
+                    let span = match at {
+                        Some(tok) => token_span(file.file, &tok),
+                        None => Span::new(file.file, TextRange::empty(self.class_pos(index))),
+                    };
+                    diagnostics.push(
+                        Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
+                            .arg(name)
+                            .arg(shown(&methods[ci].params))
+                            .arg(class.simple_name.as_str())
+                            .arg(name)
+                            .arg(shown(&params))
+                            .arg("Record")
+                            .at(span),
+                    );
                     continue;
                 }
                 methods.push(MethodInfo {
