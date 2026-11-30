@@ -997,13 +997,14 @@ impl Types<'_> {
                         let before = POSTPONED_NESTED.with(|c| c.get());
                         let saved = ic.save();
                         let mut eager_warn = Warner::new();
-                        self.complete_deferred(
+                        let checked = self.complete_deferred(
                             &ic,
                             vec![node.clone()],
                             DeferredMode::CheckEager,
                             &mut eager_warn,
-                        )?;
-                        if POSTPONED_NESTED.with(|c| c.get()) != before {
+                        );
+                        let postponed = POSTPONED_NESTED.with(|c| c.replace(before)) != before;
+                        if postponed || checked.is_err() {
                             ic.rollback(saved);
                             later.push(node);
                         } else {
