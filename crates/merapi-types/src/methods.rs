@@ -33,6 +33,18 @@ impl MethodType {
 }
 
 impl Types<'_> {
+    pub fn return_mentions_own_type_params(&self, m: MethodId) -> bool {
+        let Some(info) = self.model.method(m) else {
+            return true;
+        };
+        let tvars = &info.type_params;
+        !tvars.is_empty()
+            && crate::types::mentions(
+                &info.ret,
+                &mut |t| matches!(t, Type::TypeVar(v) if tvars.contains(v)),
+            )
+    }
+
     pub fn declared_method_type(&self, m: MethodId) -> Option<MethodType> {
         let info = self.model.method(m)?;
         Some(MethodType {

@@ -199,7 +199,18 @@ impl Types<'_> {
         let Some(class) = sup.class_id() else {
             return Vec::new();
         };
-        let Some(sup_cap) = self.as_super(&self.capture(t), class) else {
+        let cached = self.wild_captures.read().get(t).cloned();
+        let cap = match cached {
+            Some(cap) => cap,
+            None => {
+                let cap = self.capture(t);
+                if !crate::types::mentions(t, &mut |x| matches!(x, Type::Infer(_))) {
+                    self.wild_captures.write().insert(t.clone(), cap.clone());
+                }
+                cap
+            }
+        };
+        let Some(sup_cap) = self.as_super(&cap, class) else {
             return Vec::new();
         };
         sup_args

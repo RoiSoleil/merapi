@@ -476,7 +476,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.finish_failed_call(None, false, cargs);
             return Outcome::Failed;
         }
-        let site = mt.capture(site_ty);
+        let site = if diamond.is_none() && name != "<init>" {
+            self.mref_capture(call_at.range.start(), crate::mref::CAPTURE_SITE, site_ty)
+        } else {
+            mt.capture(site_ty)
+        };
         let ids: Vec<_> = cands.iter().filter_map(|c| c.method).collect();
         let res = match diamond {
             Some(c) => mt.resolve_diamond(c, None, &ids, &cargs.types),
@@ -502,7 +506,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None => mt.check_method(&site, m, &cargs.types, targs, res.phase, target),
                 };
                 let inst = match (inst, &expected) {
-                    (Err(e), Some(t)) if !poly && diamond.is_none() => {
+                    (
+                        Err(
+                            e @ MethodCheckError::Inference(
+                                merapi_types::InferenceError::NoConformingInstance { .. },
+                            ),
+                        ),
+                        Some(t),
+                    ) if !poly && diamond.is_none() && name != "<init>" => {
                         let call = call_at.range.start();
                         match self
                             .captured_return_instance(&site, m, cargs, targs, res.phase, t, call)
@@ -527,7 +538,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Ok(Instantiation::Partial(p)) => {
                         let ret = p.return_type(mt);
-                        if diamond.is_none() {
+                        if diamond.is_none() && name != "<init>" {
                             let call = call_at.range.start();
                             p.seed_return_capture(|t| {
                                 self.mref_capture(call, crate::mref::CAPTURE_ARG, t)
@@ -636,16 +647,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         call: merapi_span::TextSize,
     ) -> Option<Box<merapi_types::Instantiated>> {
         let mt = self.types().mt?;
+        if mt.return_mentions_own_type_params(m) {
+            return None;
+        }
         let Ok(Instantiation::Done(i)) =
             mt.check_method(site, m, &cargs.types, targs, phase, Target::None)
         else {
             return None;
         };
+        if i.unchecked {
+            return None;
+        }
         let key = (call, crate::mref::CAPTURE_ARG, i.method_type.ret.clone());
         let captured = self.cx.mref_captures.borrow().get(&key).cloned()?;
         let mut w = merapi_types::Warner::new();
-        mt.is_assignable(&captured, target, None, &mut w)
-            .then_some(i)
+        (mt.is_assignable(&captured, target, None, &mut w) && !w.has_unchecked()).then_some(i)
     }
 
     fn reattribute_poly(

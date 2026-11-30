@@ -1,6 +1,7 @@
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -139,5 +140,14 @@ class N {
     Conv<Work, Dto> a = new Conv<>(texts);
     int b = countWork(texts);
     Conv<String, Dto> c = new Conv<>(works);
+  }
+
+  void capturedReceivers(List<String> hosts, Function<String, CompletableFuture<?>> connect) {
+    List<CompletableFuture<String>> a = hosts.stream()
+        .map(h -> connect.apply(h).exceptionally(t -> null))
+        .toList();
+    List<CompletableFuture<?>> b = hosts.stream()
+        .map(h -> connect.apply(h).exceptionally(t -> null))
+        .collect(Collectors.toList());
   }
 }

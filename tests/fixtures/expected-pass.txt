@@ -76,6 +76,7 @@ basic/inaccessible-field-shadows-type
 basic/inference-calls
 basic/inference-diamond
 basic/inference-nested
+basic/inference-review-shapes
 basic/inference-streams
 basic/inheritance
 basic/inherited-inner-class-anonymous

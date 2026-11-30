@@ -1231,16 +1231,17 @@ impl Types<'_> {
         &self,
         ic: &InferenceContext,
         nodes: &mut Vec<DeferredNode<'d>>,
+        mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
         let (ready, rest): (Vec<DeferredNode<'d>>, Vec<DeferredNode<'d>>) =
             std::mem::take(nodes).into_iter().partition(|n| {
                 n.stuck
                     .iter()
-                    .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some())
+                    .all(|v| ic.owns(*v) && ic.instantiation(*v).is_some())
             });
         *nodes = rest;
-        self.complete_deferred(ic, ready, DeferredMode::Check, warn)
+        complete_nested(self, ic, ready, mode, warn)
     }
 
     fn should_propagate(&self, ret: &Type, ri: &Ri, ic: &InferenceContext) -> bool {
@@ -1800,7 +1801,7 @@ impl Types<'_> {
         let mut mt = partial.mt.clone();
         let mut pending = partial.nodes.clone();
         if !partial.unchecked && self.primitive_return_target(&ri, &mt.ret, &nested) {
-            self.complete_ready(&nested, &mut pending, warn)
+            self.complete_ready(&nested, &mut pending, mode, warn)
                 .map_err(|e| e.into_detail(self))?;
         }
         if !partial.unchecked {
