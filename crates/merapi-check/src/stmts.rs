@@ -143,6 +143,9 @@ impl Attr<'_, '_> {
                         let is_var_ref = matches!(
                             v.kind,
                             ExprKind::Local(_)
+                                | ExprKind::Captured { .. }
+                                | ExprKind::This
+                                | ExprKind::OuterThis { .. }
                                 | ExprKind::Field { .. }
                                 | ExprKind::StaticField { .. }
                                 | ExprKind::Error

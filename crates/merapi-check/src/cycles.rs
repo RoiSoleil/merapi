@@ -31,7 +31,7 @@ struct Checker<'a> {
     out: Cycles,
 }
 
-fn supertype_nodes(sources: &Sources, index: usize) -> Vec<ast::Type> {
+pub(crate) fn supertype_nodes(sources: &Sources, index: usize) -> Vec<ast::Type> {
     let Some(decl) = sources.decl(index) else {
         return Vec::new();
     };
@@ -47,7 +47,7 @@ fn supertype_nodes(sources: &Sources, index: usize) -> Vec<ast::Type> {
     out
 }
 
-fn class_type_name(ct: &ast::ClassType) -> Option<String> {
+pub(crate) fn class_type_name(ct: &ast::ClassType) -> Option<String> {
     ct.name()
         .or_else(|| {
             ct.syntax()
@@ -58,7 +58,7 @@ fn class_type_name(ct: &ast::ClassType) -> Option<String> {
         .map(|t| ast::token_name(&t).to_string())
 }
 
-fn class_type(ty: &ast::Type) -> Option<ast::ClassType> {
+pub(crate) fn class_type(ty: &ast::Type) -> Option<ast::ClassType> {
     match ty {
         ast::Type::ClassType(ct) => Some(ct.clone()),
         ast::Type::ArrayType(a) => a.element().as_ref().and_then(class_type),

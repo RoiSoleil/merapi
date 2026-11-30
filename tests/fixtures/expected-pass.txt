@@ -152,6 +152,7 @@ basic/overloads
 basic/override-erased-method-bound
 basic/override-erased-sibling-bound
 basic/override-generic-methods
+basic/override-member-annotation-twr-this
 basic/override-method-var-bound
 basic/packages
 basic/parameters
@@ -185,6 +186,7 @@ basic/release8
 basic/release8-lambda-accessors
 basic/release8-run
 basic/sealed-classes
+basic/sealed-implicit-nested
 basic/serializable-lambda-collisions
 basic/serializable-lambda-many
 basic/serializable-lambda-nested
@@ -221,6 +223,7 @@ basic/throws-own-class
 basic/try-catch
 basic/try-finally
 basic/try-with-resources
+basic/twr-captured-resource
 basic/type-annotations
 basic/uninferred-var-argument
 basic/unnamed-vars

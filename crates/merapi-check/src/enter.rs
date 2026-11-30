@@ -1312,7 +1312,15 @@ impl Sources {
         if !self.is_sealed(index) {
             return Vec::new();
         }
-        self.permitted_cache(model, index).to_vec()
+        let class = &self.classes()[index];
+        if let Some(cached) = class.permitted.get() {
+            return cached.clone();
+        }
+        let (out, complete) = self.compute_permitted(model, index);
+        if complete {
+            let _ = class.permitted.set(out.clone());
+        }
+        out
     }
 
     pub fn is_sealed(&self, index: usize) -> bool {
@@ -1337,37 +1345,48 @@ impl Sources {
         }
     }
 
-    fn permitted_cache(&self, model: &Model, index: usize) -> &[ClassId] {
+    fn compute_permitted(&self, model: &Model, index: usize) -> (Vec<ClassId>, bool) {
         let class = &self.classes()[index];
-        class.permitted.get_or_init(|| {
-            if let Some(clause) = self.permits_clause(index) {
-                let scope = self.type_scope(model, index);
-                return clause
-                    .types()
-                    .filter_map(|t| scope.resolve_type(&t, &mut Vec::new()).class_id())
-                    .collect();
+        if let Some(clause) = self.permits_clause(index) {
+            let scope = self.type_scope(model, index);
+            let out = clause
+                .types()
+                .filter_map(|t| scope.resolve_type(&t, &mut Vec::new()).class_id())
+                .collect();
+            return (out, true);
+        }
+        let mut out = Vec::new();
+        let mut complete = true;
+        for (j, other) in self.classes().iter().enumerate() {
+            if j == index
+                || other.file != class.file
+                || !other.supported
+                || !matches!(other.kind, NestKind::Top | NestKind::Member)
+            {
+                continue;
             }
-            let mut out = Vec::new();
-            for (j, other) in self.classes().iter().enumerate() {
-                if j == index
-                    || other.file != class.file
-                    || !other.supported
-                    || !matches!(other.kind, NestKind::Top | NestKind::Member)
-                    || self.entering(j)
-                {
-                    continue;
-                }
-                let s = self.supers(model, j);
-                if s.superclass
+            if self.entering(j) {
+                complete = false;
+                let names_class = crate::cycles::supertype_nodes(self, j)
                     .iter()
-                    .chain(s.interfaces.iter())
-                    .any(|t| t.class_id() == Some(class.id))
-                {
+                    .filter_map(crate::cycles::class_type)
+                    .filter_map(|ct| crate::cycles::class_type_name(&ct))
+                    .any(|n| n == class.simple_name.as_str());
+                if names_class {
                     out.push(other.id);
                 }
+                continue;
             }
-            out
-        })
+            let s = self.supers(model, j);
+            if s.superclass
+                .iter()
+                .chain(s.interfaces.iter())
+                .any(|t| t.class_id() == Some(class.id))
+            {
+                out.push(other.id);
+            }
+        }
+        (out, complete)
     }
 
     pub fn is_enum(&self, index: usize) -> bool {

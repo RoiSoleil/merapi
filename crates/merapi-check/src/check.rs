@@ -949,7 +949,7 @@ impl ClassCx<'_> {
             let text = name.text();
             let found = match text.as_str() {
                 "Override" => matches!(
-                    self.scope.find_type("Override"),
+                    self.scope.lookup_type("Override", a.syntax()),
                     crate::enter::Lookup::Found(c) if self.model.class_name(c).as_str() == "java/lang/Override"
                 ),
                 "java.lang.Override" => true,
