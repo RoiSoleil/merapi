@@ -1546,6 +1546,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
             }
             if components.is_empty() {
+                v.ty = target;
                 return v;
             }
             return Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);

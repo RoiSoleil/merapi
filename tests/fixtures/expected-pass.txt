@@ -16,6 +16,7 @@ basic/break-out-of-scope-frame
 basic/bridge-inherited-annotations
 basic/bridges
 basic/cast-array-creation
+basic/cast-lambda-wildcard-target
 basic/cast-primitive-to-reference
 basic/chars
 basic/class-annotation-scope
