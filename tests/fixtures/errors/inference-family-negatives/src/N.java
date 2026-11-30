@@ -94,4 +94,25 @@ class N {
     takesInt(call(() -> 2.0));
     long c = call(() -> 3);
   }
+
+  record Pair<A, B>(A a, B b) {
+    static <A, B> Pair<A, B> of(A a, B b) {
+      return new Pair<>(a, b);
+    }
+  }
+
+  interface Entries<K, V> {
+    default <R> R both(BiFunction<? super K, ? super V, R> f) {
+      return null;
+    }
+  }
+
+  static <K extends Comparable<? super K>, V> Entries<K, V> entries() {
+    return new Entries<K, V>() {};
+  }
+
+  void uninferredArguments() {
+    Pair<String, String> p = entries().both((k, v) -> Pair.of(k, k));
+    Integer i = entries().both((k, v) -> k);
+  }
 }

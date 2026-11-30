@@ -215,6 +215,7 @@ basic/try-catch
 basic/try-finally
 basic/try-with-resources
 basic/type-annotations
+basic/uninferred-var-argument
 basic/unnamed-vars
 basic/var-locals
 basic/var-projection

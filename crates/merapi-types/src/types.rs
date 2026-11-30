@@ -348,14 +348,14 @@ impl<'m> Types<'m> {
 
     pub fn cvar_upper_bound(&self, t: &Type) -> Type {
         match t {
-            Type::Captured(c) => self.cvar_upper_bound(c.upper()),
+            Type::Captured(c) if !c.is_fresh() => self.cvar_upper_bound(c.upper()),
             _ => t.clone(),
         }
     }
 
     pub fn cvar_lower_bound(&self, t: &Type) -> Type {
         match t {
-            Type::Captured(c) => self.cvar_lower_bound(&c.lower),
+            Type::Captured(c) if !c.is_fresh() => self.cvar_lower_bound(&c.lower),
             _ => t.clone(),
         }
     }
