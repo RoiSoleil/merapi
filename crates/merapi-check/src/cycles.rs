@@ -267,7 +267,9 @@ impl Checker<'_> {
                 .map(|c| self.of(Some(c))),
             Res::Binary(c) => {
                 let internal = format!("{}${name}", self.model.class_name(*c));
-                self.model.find(&internal).map(|c| self.of(Some(c)))
+                self.model
+                    .find_class(self.model.class_module(*c), &internal)
+                    .map(|c| self.of(Some(c)))
             }
             _ => None,
         };
