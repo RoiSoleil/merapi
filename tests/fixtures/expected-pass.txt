@@ -155,6 +155,7 @@ basic/patterns-lambda
 basic/patterns-records
 basic/patterns-switch-kinds
 basic/poly-conditional-arg
+basic/primitive-target-deferred-bound
 basic/private-access-subclass
 basic/private-access-subclass-release8
 basic/protected-access-inner

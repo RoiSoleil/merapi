@@ -1220,6 +1220,29 @@ impl Types<'_> {
         }
     }
 
+    fn primitive_return_target(&self, ri: &Ri, ret: &Type, ic: &InferenceContext) -> bool {
+        let Ri::Arg { formal, .. } = ri else {
+            return false;
+        };
+        formal.is_primitive() && matches!(ret, Type::Infer(v) if ic.owns(*v))
+    }
+
+    fn complete_ready<'d>(
+        &self,
+        ic: &InferenceContext,
+        nodes: &mut Vec<DeferredNode<'d>>,
+        warn: &mut Warner,
+    ) -> Result<(), MethodCheckError> {
+        let (ready, rest): (Vec<DeferredNode<'d>>, Vec<DeferredNode<'d>>) =
+            std::mem::take(nodes).into_iter().partition(|n| {
+                n.stuck
+                    .iter()
+                    .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some())
+            });
+        *nodes = rest;
+        self.complete_deferred(ic, ready, DeferredMode::Check, warn)
+    }
+
     fn should_propagate(&self, ret: &Type, ri: &Ri, ic: &InferenceContext) -> bool {
         if !ri.outer_nonempty() || !ic.free(ret) {
             return false;
@@ -1775,6 +1798,11 @@ impl Types<'_> {
             strict,
         };
         let mut mt = partial.mt.clone();
+        let mut pending = partial.nodes.clone();
+        if !partial.unchecked && self.primitive_return_target(&ri, &mt.ret, &nested) {
+            self.complete_ready(&nested, &mut pending, warn)
+                .map_err(|e| e.into_detail(self))?;
+        }
         if !partial.unchecked {
             let should_propagate = self.should_propagate(&mt.ret, &ri, &nested);
             let new_ret = self
@@ -1785,8 +1813,8 @@ impl Types<'_> {
                 if let Some(o) = outer.first() {
                     nested.dup_to(o);
                     match nodes {
-                        Some(n) => n.extend(partial.nodes.iter().cloned()),
-                        None => complete_nested(self, o, partial.nodes.clone(), mode, warn)
+                        Some(n) => n.extend(pending.iter().cloned()),
+                        None => complete_nested(self, o, pending, mode, warn)
                             .map_err(|e| e.into_detail(self))?,
                     }
                 }
@@ -1796,7 +1824,7 @@ impl Types<'_> {
                 });
             }
         }
-        self.complete_deferred(&nested, partial.nodes.clone(), DeferredMode::Check, warn)
+        self.complete_deferred(&nested, pending, DeferredMode::Check, warn)
             .map_err(|e| e.into_detail(self))?;
         let mut nw = Warner::new();
         nested

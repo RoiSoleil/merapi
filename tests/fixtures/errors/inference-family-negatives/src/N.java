@@ -77,4 +77,21 @@ class N {
     Msg<String> b = msgs.stream().findFirst().orElseThrow(IllegalStateException::new);
     List<Msg<?>> c = ids.stream().map(id -> msgs.stream().findFirst().orElse(null)).collect(Collectors.toList());
   }
+
+  interface Sup<T> {
+    T get();
+  }
+
+  static <T> T call(Sup<T> s) {
+    return s.get();
+  }
+
+  static void takesInt(int i) {}
+
+  void primitiveTargets() {
+    long a = call(() -> "s");
+    int b = call(() -> 2L);
+    takesInt(call(() -> 2.0));
+    long c = call(() -> 3);
+  }
 }
