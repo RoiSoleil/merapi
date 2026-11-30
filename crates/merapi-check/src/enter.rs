@@ -2655,7 +2655,10 @@ impl Sources {
                 ),
             ];
             for (name, desc, ret, params, source) in generated {
-                if has(&methods, name, params.len()) {
+                if methods
+                    .iter()
+                    .any(|m| m.name.as_str() == name && *m.params == *params)
+                {
                     continue;
                 }
                 methods.push(MethodInfo {

@@ -142,6 +142,7 @@ basic/raw-overrider-hides-interface-method
 basic/record-accessor-override
 basic/record-basic
 basic/record-compact-abrupt
+basic/record-equals-overload
 basic/record-features
 basic/record-header-member-type
 basic/recursion
