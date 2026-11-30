@@ -10,6 +10,7 @@ basic/array-ctor-ref-exact
 basic/arrays
 basic/assert-classlit
 basic/assert-interface
+basic/boolean-condition-target
 basic/boxing
 basic/break-out-of-scope-frame
 basic/bridge-inherited-annotations
@@ -25,6 +26,7 @@ basic/compound-type-variable-access
 basic/concat-split
 basic/conditional-arg-captured-branch
 basic/conditional-arg-pattern-binding
+basic/conditional-poly-classification
 basic/constants
 basic/control-flow
 basic/ctor-explicit-type-args
@@ -224,6 +226,7 @@ basic/super-call-concrete
 basic/switch-expr-basic
 basic/switch-expr-stack
 basic/switch-expression-poly-args
+basic/switch-expression-arg
 basic/switch-int
 basic/switch-map-name
 basic/switch-string
@@ -271,6 +274,7 @@ errors/compound-boxed-narrowing
 errors/compound-concat-reference
 errors/condition-types
 errors/conditional-arg-captured-branch
+errors/conditional-poly-classification
 errors/ctor-explicit-type-args
 errors/ctor-explicit-type-args-anon
 errors/ctor-prologue

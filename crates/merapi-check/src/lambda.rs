@@ -800,13 +800,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (Some(t), Some(e)) = (c.then_expr(), c.else_expr()) else {
             return None;
         };
-        let poly_branch = |x: &ast::Expr| {
-            let x = strip_parens(x);
-            is_functional_expr(&x)
-                || crate::infer::is_poly_call(&x)
-                || matches!(x, ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_))
-        };
-        if !poly_branch(&t) && !poly_branch(&e) {
+        if self.boolean_or_numeric(&t) && self.boolean_or_numeric(&e) {
             return None;
         }
         let mark = self.diags.len();
@@ -832,14 +826,39 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         self.diags.truncate(mark);
-        if self.boolean_or_numeric_arg(&a) && self.boolean_or_numeric_arg(&b) {
-            self.cx.nested.borrow_mut().truncate(nested_mark);
-            return None;
-        }
         Some(ArgType::Deferred(Rc::new(ConditionalArg {
             branches: vec![a, b],
             display: pretty(&ast::Expr::ConditionalExpr(c.clone())),
         })))
+    }
+
+    pub(crate) fn boolean_or_numeric(&mut self, e: &ast::Expr) -> bool {
+        match strip_parens(e) {
+            ast::Expr::Literal(l) => !matches!(
+                l.value(),
+                ast::LiteralValue::String(_) | ast::LiteralValue::Invalid
+            ),
+            ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => false,
+            ast::Expr::ConditionalExpr(c) => match (c.then_expr(), c.else_expr()) {
+                (Some(t), Some(f)) => self.boolean_or_numeric(&t) && self.boolean_or_numeric(&f),
+                _ => false,
+            },
+            other => {
+                let mark = self.diags.len();
+                let nested_mark = self.cx.nested.borrow().len();
+                let saved = self.take_bindings();
+                let a = if matches!(other, ast::Expr::SwitchExpr(_)) {
+                    let v = self.value(&other);
+                    ArgType::Standalone(v.ty)
+                } else {
+                    self.arg_of(&other).1
+                };
+                self.bindings = saved;
+                self.diags.truncate(mark);
+                self.cx.nested.borrow_mut().truncate(nested_mark);
+                self.boolean_or_numeric_arg(&a)
+            }
+        }
     }
 }
 

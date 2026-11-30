@@ -441,8 +441,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(e) = e else {
             return Expr::error(start(node));
         };
-        let value = self.value(&e);
-        self.boolean_value(value, &e)
+        self.boolean_expr(&e)
+    }
+
+    pub fn boolean_expr(&mut self, e: &ast::Expr) -> Expr {
+        let boolean = Type::Primitive(PrimitiveType::Boolean);
+        let inner = crate::lambda::strip_parens(e);
+        if let ast::Expr::ConditionalExpr(c) = &inner
+            && let Some(v) = self.conditional_to(c, &boolean)
+        {
+            return v;
+        }
+        let poly = crate::infer::is_poly_call(&inner) || matches!(inner, ast::Expr::SwitchExpr(_));
+        if poly {
+            self.expected = Some(boolean);
+        }
+        let value = self.value(e);
+        self.expected = None;
+        self.boolean_value(value, e)
     }
 
     pub fn boolean_value(&mut self, value: Expr, node: &ast::Expr) -> Expr {
@@ -556,10 +572,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     }
                 }
-                let cond = f.condition().map(|c| {
-                    let v = self.value(&c);
-                    self.boolean_value(v, &c)
-                });
+                let cond = f.condition().map(|c| self.boolean_expr(&c));
                 let cb = self.take_bindings();
                 let target = self.loop_target();
                 let mut update = Vec::new();

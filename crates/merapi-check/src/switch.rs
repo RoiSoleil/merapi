@@ -617,10 +617,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 && let Some(g) = label.guard().and_then(|g| g.expr())
                             {
                                 let scope = lb.when_true.clone();
-                                let gv = self.in_bindings(&scope, |a| {
-                                    let v = a.value(&g);
-                                    a.boolean_value(v, &g)
-                                });
+                                let gv = self.in_bindings(&scope, |a| a.boolean_expr(&g));
                                 let gb = self.take_bindings();
                                 if gv.constant.as_ref().and_then(Const::as_bool) == Some(false) {
                                     let at = self.span_of(g.syntax());

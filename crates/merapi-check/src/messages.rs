@@ -1589,6 +1589,20 @@ pub const INCOMPATIBLE_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
     ecj: "Type mismatch: cannot convert from {0} to {1}",
 };
 
+pub const INCOMPATIBLE_IN_CONDITIONAL: MessageKey = MessageKey {
+    code: "M2643",
+    merapi: "mismatched types in conditional expression: `{0}` cannot be converted to `{1}`",
+    javac: "incompatible types: bad type in conditional expression\n    {0} cannot be converted to {1}",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+};
+
+pub const POSSIBLE_LOSS_IN_CONDITIONAL: MessageKey = MessageKey {
+    code: "M2644",
+    merapi: "mismatched types in conditional expression: converting `{0}` to `{1}` may lose precision",
+    javac: "incompatible types: bad type in conditional expression\n    possible lossy conversion from {0} to {1}",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+};
+
 pub const MATCH_BINDING_EXISTS: MessageKey = MessageKey {
     code: "M2315",
     merapi: "illegal attempt to redefine an existing match binding",

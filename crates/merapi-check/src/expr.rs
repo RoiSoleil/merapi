@@ -2181,10 +2181,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn expr_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
         let inner = crate::lambda::strip_parens(e);
         if let ast::Expr::ConditionalExpr(c) = &inner
-            && target.is_reference()
-            && let Some(v) = self.conditional_to(c, target)
+            && poly_target(target)
         {
-            return v;
+            if let Some(v) = self.conditional_to(c, target) {
+                return v;
+            }
+            let v = self.expr(e);
+            let v = self.with_cached_capture(v, target);
+            return self.assign_convert(v, target, e.syntax());
         }
         let functional =
             crate::lambda::is_functional_expr(&inner) || matches!(inner, ast::Expr::SwitchExpr(_));
@@ -2199,10 +2203,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn expr_targeted(&mut self, e: &ast::Expr, target: &Type) -> Expr {
         let inner = crate::lambda::strip_parens(e);
         if let ast::Expr::ConditionalExpr(c) = &inner
-            && target.is_reference()
-            && let Some(v) = self.conditional_to(c, target)
+            && poly_target(target)
         {
-            return v;
+            return match self.conditional_to(c, target) {
+                Some(v) => v,
+                None => self.expr(e),
+            };
         }
         if crate::infer::is_poly_call(&inner)
             || crate::lambda::is_functional_expr(&inner)
@@ -2215,81 +2221,43 @@ impl<'a, 'c> Attr<'a, 'c> {
         v
     }
 
-    fn conditional_to(&mut self, c: &ast::ConditionalExpr, target: &Type) -> Option<Expr> {
+    pub(crate) fn conditional_to(
+        &mut self,
+        c: &ast::ConditionalExpr,
+        target: &Type,
+    ) -> Option<Expr> {
         let node = c.syntax();
         let pos = pref(node);
         let (Some(ce), Some(te), Some(ee)) = (c.condition(), c.then_expr(), c.else_expr()) else {
             return None;
         };
-        let cond = {
-            let v = self.value(&ce);
-            self.boolean_value(v, &ce)
-        };
-        let poly = |x: &ast::Expr| {
-            crate::infer::is_poly_call(x)
-                || crate::lambda::is_functional_expr(x)
-                || matches!(
-                    crate::lambda::strip_parens(x),
-                    ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_)
-                )
-        };
+        if self.boolean_or_numeric(&te) && self.boolean_or_numeric(&ee) {
+            return None;
+        }
+        let cond = self.boolean_expr(&ce);
         let cb = self.take_bindings();
-        let then = self.in_bindings(&cb.when_true, |a| {
-            if poly(&te) {
-                a.expr_to(&te, target)
-            } else {
-                a.value(&te)
-            }
-        });
-        let otherwise = self.in_bindings(&cb.when_false, |a| {
-            if poly(&ee) {
-                a.expr_to(&ee, target)
-            } else {
-                a.value(&ee)
-            }
-        });
-        self.bindings = Default::default();
+        let then = self.in_bindings(&cb.when_true, |a| a.conditional_branch_to(&te, target));
+        let tb = self.take_bindings();
+        let otherwise = self.in_bindings(&cb.when_false, |a| a.conditional_branch_to(&ee, target));
+        let fb = self.take_bindings();
+        self.bindings = if self.boolean_of(target) {
+            let at = self.span_at(pos, node);
+            self.conditional_bindings(at, &cb, &tb, &fb)
+        } else {
+            Default::default()
+        };
         if cond.is_error() || then.is_error() || otherwise.is_error() {
             return Some(Expr::error(pos));
         }
-        let standalone = (self.boolean_of(&then.ty) && self.boolean_of(&otherwise.ty))
-            || (self.numeric_of(&then.ty).is_some() && self.numeric_of(&otherwise.ty).is_some());
-        let ty = self.conditional_type(&then, &otherwise);
-        if standalone
-            || self
-                .conversion_error(&Expr::new(ExprKind::Error, ty.clone(), pos), target)
-                .is_none()
-        {
-            let then = self.coerce(then, &ty);
-            let otherwise = self.coerce(otherwise, &ty);
-            let constant = match (
-                cond.constant.as_ref().and_then(Const::as_bool),
-                &then.constant,
-                &otherwise.constant,
-            ) {
-                (Some(b), Some(t), Some(o)) => Some(if b { t.clone() } else { o.clone() }),
-                _ => None,
-            };
-            let mut e = Expr::new(
-                ExprKind::Conditional {
-                    cond: Box::new(cond),
-                    then: Box::new(then),
-                    otherwise: Box::new(otherwise),
-                },
-                ty,
-                pos,
-            );
-            e.constant = constant;
-            return Some(self.assign_convert(e, target, node));
-        }
-        let then = self.with_cached_capture(then, target);
-        let otherwise = self.with_cached_capture(otherwise, target);
-        let then = self.assign_convert(then, target, te.syntax());
-        let otherwise = self.assign_convert(otherwise, target, ee.syntax());
-        if then.is_error() || otherwise.is_error() {
-            return Some(Expr::error(pos));
-        }
-        Some(Expr::new(
+        let constant = match (
+            cond.constant.as_ref().and_then(Const::as_bool),
+            &then.constant,
+            &otherwise.constant,
+        ) {
+            (Some(b), Some(t), Some(o)) => Some(if b { t.clone() } else { o.clone() }),
+            _ => None,
+        };
+        let mut e = Expr::new(
             ExprKind::Conditional {
                 cond: Box::new(cond),
                 then: Box::new(then),
@@ -2297,7 +2265,40 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             target.clone(),
             pos,
-        ))
+        );
+        e.constant = constant;
+        Some(e)
+    }
+
+    fn conditional_branch_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
+        let inner = crate::lambda::strip_parens(e);
+        if crate::lambda::is_functional_expr(&inner)
+            || matches!(
+                inner,
+                ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_)
+            )
+        {
+            return self.expr_to(e, target);
+        }
+        let v = self.expr_targeted(e, target);
+        if v.is_error() || matches!(v.ty, Type::Void) {
+            return self.assign_convert(v, target, e.syntax());
+        }
+        let v = self.with_cached_capture(v, target);
+        if let Some(key) = self.conversion_error(&v, target) {
+            let key = if key == messages::POSSIBLE_LOSS {
+                messages::POSSIBLE_LOSS_IN_CONDITIONAL
+            } else if key == messages::INCOMPATIBLE_TYPES {
+                messages::INCOMPATIBLE_IN_CONDITIONAL
+            } else {
+                key
+            };
+            let at = self.span_of(e.syntax());
+            let args = [self.display(&v.ty), self.display(target)];
+            self.error(key, at, &args);
+            return Expr::new(v.kind, Type::Error, v.pos);
+        }
+        self.assign_convert(v, target, e.syntax())
     }
 
     fn with_cached_capture(&mut self, mut e: Expr, target: &Type) -> Expr {
@@ -2320,10 +2321,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (Some(ce), Some(te), Some(ee)) = (c.condition(), c.then_expr(), c.else_expr()) else {
             return Expr::error(pos);
         };
-        let cond = {
-            let v = self.value(&ce);
-            self.boolean_value(v, &ce)
-        };
+        let cond = self.boolean_expr(&ce);
         let cb = self.take_bindings();
         let then = self.in_bindings(&cb.when_true, |a| a.value(&te));
         let tb = self.take_bindings();
@@ -2575,4 +2573,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
         )
     }
+}
+
+fn poly_target(t: &Type) -> bool {
+    !matches!(t, Type::Void | Type::Error)
 }
