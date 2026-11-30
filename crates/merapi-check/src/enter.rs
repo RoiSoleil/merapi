@@ -20,6 +20,7 @@ use crate::types::{Symtab, Types};
 
 thread_local! {
     static SUPERS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static IMPORTS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub struct ParsedFile {
@@ -1109,7 +1110,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     let _ = sources.by_id.set(by_id);
     let _ = sources.classes.set(kept);
     let mut by_name = FxHashMap::default();
-    for c in sources.classes() {
+    for c in sources.classes().iter().filter(|c| c.kind == NestKind::Top) {
         let file = &sources.files[c.file];
         let full = if file.package.as_str().is_empty() {
             c.simple_name
@@ -1380,9 +1381,14 @@ impl Sources {
     }
 
     pub fn scope(&self, model: &Model, file: usize) -> &FileScope {
-        self.files[file]
-            .scope
-            .get_or_init(|| self.resolve_imports(model, file))
+        self.files[file].scope.get_or_init(|| {
+            IMPORTS.with(|s| s.borrow_mut().push(self.supers_key(file)));
+            let out = self.resolve_imports(model, file);
+            IMPORTS.with(|s| {
+                s.borrow_mut().pop();
+            });
+            out
+        })
     }
 
     fn resolve_imports(&self, model: &Model, file_index: usize) -> FileScope {
@@ -3827,6 +3833,12 @@ impl Sources {
                 if self.entering(i) {
                     return None;
                 }
+                let class = &self.classes()[i];
+                if class.supers.get().is_none()
+                    && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(class.file)))
+                {
+                    return None;
+                }
                 self.supers(model, i)
                     .superclass
                     .as_ref()
@@ -3893,6 +3905,12 @@ impl Sources {
                     return inherited.then_some(c);
                 }
                 if self.entering(i) {
+                    return None;
+                }
+                let class = &self.classes()[i];
+                if class.supers.get().is_none()
+                    && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(class.file)))
+                {
                     return None;
                 }
                 let s = self.supers(model, i);

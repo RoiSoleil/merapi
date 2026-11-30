@@ -72,6 +72,7 @@ basic/hello
 basic/iface-member-types
 basic/iface-object-methods
 basic/implicit-class
+basic/import-package-named-like-member
 basic/inaccessible-field-shadows-type
 basic/inference-calls
 basic/inference-diamond
@@ -295,6 +296,7 @@ errors/header-errors
 errors/implicit-class-errors
 errors/implicit-super
 errors/inaccessible-receiver
+errors/import-inherited-member-same-file
 errors/incompatible-types
 errors/inference-campaign-negatives
 errors/inference-errors
