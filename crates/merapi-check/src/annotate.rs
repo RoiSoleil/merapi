@@ -1450,7 +1450,6 @@ fn collect_annotations(
             },
             &shown,
         );
-        attr.class_header = false;
         out.class = a.decl;
         out.class_types = cx.type_parameters(
             attr,
@@ -1458,6 +1457,7 @@ fn collect_annotations(
             &info.type_params,
             true,
         );
+        attr.class_header = false;
         let (superclass, interfaces): (Option<ast::Type>, Vec<ast::Type>) = match d {
             ast::TypeDecl::ClassDecl(c) => (
                 c.extends_clause().and_then(|e| e.types().next()),

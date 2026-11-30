@@ -274,7 +274,10 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn location(&self) -> String {
-        self.types().location(self.cx.class)
+        match self.cx.outers.first() {
+            Some(outer) if self.class_header => self.types().location(outer.class),
+            _ => self.types().location(self.cx.class),
+        }
     }
 
     pub(crate) fn declare_local(

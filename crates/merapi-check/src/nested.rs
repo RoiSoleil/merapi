@@ -767,6 +767,7 @@ impl<'a> Attr<'a, '_> {
         pos: TextSize,
         at: Span,
         inaccessible: &mut Option<(ClassId, merapi_model::FieldId)>,
+        ambiguity: &mut Option<(merapi_model::FieldId, merapi_model::FieldId)>,
     ) -> Option<Resolved> {
         let sym = Symbol::intern(name);
         let model = self.model();
@@ -790,6 +791,10 @@ impl<'a> Attr<'a, '_> {
                 && inaccessible.is_none()
             {
                 *inaccessible = Some((level.class, f));
+            }
+            if let merapi_model::FieldLookup::Ambiguous(a, b) = found {
+                *ambiguity = Some((a, b));
+                return None;
             }
             if let merapi_model::FieldLookup::Found(f) = found {
                 let is_static = model

@@ -92,6 +92,7 @@ basic/inherited-member-type-owner
 basic/inner-class-outer-while-entering
 basic/interfaces
 basic/intersection-bound-thrown
+basic/intersection-thrown-substituted
 basic/jump-threading
 basic/lambda-basic
 basic/lambda-conditional
@@ -172,6 +173,7 @@ basic/protected-access-inner-release8
 basic/protected-constants-super
 basic/protected-constants-super-release8
 basic/qualified-super-field
+basic/qualified-super-field-write
 basic/qualified-super-method-ref
 basic/qualified-this-field-in-lambda
 basic/raw-explicit-type-arg
@@ -290,6 +292,7 @@ errors/exceptions
 errors/exceptions-ctors
 errors/exceptions-init
 errors/fbounded-uninferred-vars
+errors/field-ambiguity-scopes
 errors/final-assign
 errors/final-fields-attr
 errors/flexible-ctor-errors
@@ -307,6 +310,7 @@ errors/header-errors
 errors/implicit-class-errors
 errors/implicit-super
 errors/inaccessible-receiver
+errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/inaccessible-inherited-field
 errors/incompatible-types

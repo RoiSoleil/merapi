@@ -1367,11 +1367,33 @@ impl Sources {
             }
             if self.entering(j) {
                 complete = false;
+                let scope = self.type_scope(model, j);
+                let canonical = self.canonical_name(model, class.id);
                 let names_class = crate::cycles::supertype_nodes(self, j)
                     .iter()
                     .filter_map(crate::cycles::class_type)
-                    .filter_map(|ct| crate::cycles::class_type_name(&ct))
-                    .any(|n| n == class.simple_name.as_str());
+                    .any(|ct| {
+                        let mut segments = Vec::new();
+                        let mut current = Some(ct.clone());
+                        while let Some(c) = current {
+                            if let Some(n) = crate::cycles::class_type_name(&c) {
+                                segments.push(n);
+                            }
+                            current = c.qualifier();
+                        }
+                        segments.reverse();
+                        match segments.as_slice() {
+                            [single] => matches!(
+                                scope.lookup_type(single, ct.syntax()),
+                                Lookup::Found(c) if c == class.id
+                            ),
+                            [] => false,
+                            many => {
+                                let dotted = many.join(".");
+                                canonical == dotted || canonical.ends_with(&format!(".{dotted}"))
+                            }
+                        }
+                    });
                 if names_class {
                     out.push(other.id);
                 }
@@ -1549,7 +1571,7 @@ impl Sources {
                     scope.diagnostics.push(
                         Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
                             .arg(texts[j].clone())
-                            .arg(types.location(owner))
+                            .arg(self.location(model, owner))
                             .arg(texts.join("."))
                             .at(span(fid, dot_pos(j - 1), import_end)),
                     );

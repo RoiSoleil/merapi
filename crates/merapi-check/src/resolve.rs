@@ -317,9 +317,7 @@ impl Attr<'_, '_> {
                 (FieldLookup::Found(a), FieldLookup::Found(b)) if a.class != b.class => {
                     FieldLookup::Ambiguous(a, b)
                 }
-                (FieldLookup::Found(a), FieldLookup::Ambiguous(b, c)) => {
-                    FieldLookup::Ambiguous(a, if b.class != a.class { b } else { c })
-                }
+                (FieldLookup::Found(a), FieldLookup::Ambiguous(..)) => FieldLookup::Found(a),
                 (FieldLookup::NotFound, other) => other,
                 (current, _) => current,
             };
@@ -553,6 +551,7 @@ impl Attr<'_, '_> {
         } else {
             self.lookup_field(self.cx.class, &name, self.cx.class)
         };
+        let mut field_ambiguity: Option<(FieldId, FieldId)> = None;
         if let FieldLookup::Ambiguous(a, b) = lookup {
             self.ambiguous_field(a, b, &name, at);
             return Resolved::Error;
@@ -571,8 +570,12 @@ impl Attr<'_, '_> {
             }
             inaccessible = Some((self.cx.class, f));
         }
-        if let Some(r) = self.outer_var(&name, pos, at, &mut inaccessible) {
+        if let Some(r) = self.outer_var(&name, pos, at, &mut inaccessible, &mut field_ambiguity) {
             return r;
+        }
+        if let Some((a, b)) = field_ambiguity {
+            self.ambiguous_field(a, b, &name, at);
+            return Resolved::Error;
         }
         let scope = self.cx.sources.scope(model, self.cx.scope.file_index);
         let singles = scope
@@ -747,7 +750,12 @@ impl Attr<'_, '_> {
             Resolved::TypeVar(v) => {
                 let bounds = self.type_var_bound_classes(v);
                 for &c in &bounds {
-                    if let FieldLookup::Found(f) = self.lookup_field(c, &name, c) {
+                    let lookup = self.lookup_field(c, &name, c);
+                    if let FieldLookup::Ambiguous(a, b) = lookup {
+                        self.ambiguous_field(a, b, &name, at);
+                        return Resolved::Error;
+                    }
+                    if let FieldLookup::Found(f) = lookup {
                         if model
                             .field(f)
                             .is_some_and(|i| i.flags.contains(Flags::PRIVATE))
@@ -1189,17 +1197,19 @@ impl Attr<'_, '_> {
         name: &str,
         out: &mut [Cand],
     ) {
-        let components: Vec<ClassId> = match site_ty {
-            Type::Intersection(i) => i
-                .components
-                .iter()
-                .filter_map(|t| self.types().erasure(t).class_id())
-                .collect(),
-            Type::TypeVar(v) => self.type_var_bound_classes(*v),
+        let components: Vec<Type> = match site_ty {
+            Type::Intersection(i) => i.components.to_vec(),
+            Type::TypeVar(v) => TypeOps::type_var_bounds(self.types(), *v),
             _ => return,
         };
         let model = self.model();
-        for c in components.into_iter().filter(|&c| c != site) {
+        for component in components {
+            let Some(c) = self.types().erasure(&component).class_id() else {
+                continue;
+            };
+            if c == site {
+                continue;
+            }
             for id in model.methods_named(c, name).unwrap_or_default() {
                 let Some(info) = model.method(id) else {
                     continue;
@@ -1222,8 +1232,12 @@ impl Attr<'_, '_> {
                             .zip(&erased)
                             .all(|(a, b)| self.types().erasure(a) == *b);
                     if same {
-                        let merged =
-                            self.intersect_thrown(&cand.thrown, &thrown_types(info, model));
+                        let thrown: Vec<Type> = info
+                            .throws
+                            .iter()
+                            .map(|t| self.types().member_type(&component, id.class, t))
+                            .collect();
+                        let merged = self.intersect_thrown(&cand.thrown, &thrown);
                         cand.thrown = merged.into_boxed_slice();
                     }
                 }

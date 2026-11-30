@@ -21,7 +21,7 @@ enum Extra {
     Inc(PrimitiveType),
 }
 
-fn long_count(op: BinaryOp, value: &Expr) -> bool {
+pub(crate) fn long_count(op: BinaryOp, value: &Expr) -> bool {
     matches!(op, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr)
         && matches!(
             value.kind,
@@ -32,7 +32,7 @@ fn long_count(op: BinaryOp, value: &Expr) -> bool {
         )
 }
 
-fn compound_code(op: BinaryOp, operand: Operand, long_count: bool) -> u32 {
+pub(crate) fn compound_code(op: BinaryOp, operand: Operand, long_count: bool) -> u32 {
     let p = match operand {
         Operand::String => return (131 + 1 - 96) * 2 + FIRSTASGOP,
         Operand::Prim(p) => p,
@@ -103,7 +103,7 @@ fn boxed_prim(descriptor: Symbol) -> Option<PrimitiveType> {
     })
 }
 
-fn compound_param(op: BinaryOp, operand: Operand, long_count: bool) -> Type {
+pub(crate) fn compound_param(op: BinaryOp, operand: Operand, long_count: bool) -> Type {
     match (op, operand) {
         (_, Operand::String) => Type::Error,
         _ if long_count => Type::Primitive(PrimitiveType::Long),

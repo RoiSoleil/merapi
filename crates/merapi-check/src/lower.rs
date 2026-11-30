@@ -1,8 +1,10 @@
-use merapi_model::{ClassId, Flags, Model, Type};
+use merapi_model::{ClassId, Flags, Model, PrimitiveType, Type};
 use merapi_span::{Symbol, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ir::*;
+
+const ASSIGN_CODE: u32 = 2;
 use crate::nested::walk_unit;
 
 #[derive(Clone)]
@@ -119,7 +121,16 @@ struct Access {
     target: MemberRef,
     params: Vec<Type>,
     ret: Type,
-    field: bool,
+    kind: AccessKind,
+}
+
+#[derive(Clone, Copy)]
+enum AccessKind {
+    Method,
+    Read,
+    Assign,
+    Compound(BinaryOp, Operand),
+    IncDec(bool, bool, PrimitiveType),
 }
 
 pub fn descriptor_types(model: &Model, desc: &str) -> (Vec<Type>, Type) {
@@ -304,60 +315,161 @@ impl Rewriter<'_> {
             .collect()
     }
 
-    fn expr(&mut self, ctx: &Ctx<'_>, e: &mut Expr) {
-        let lvalue = std::mem::take(&mut self.lvalue);
-        if !lvalue
-            && e.constant.is_none()
-            && let ExprKind::Field {
-                receiver, field, ..
-            } = &e.kind
-            && let ExprKind::OuterThis { class } = receiver.kind
-            && receiver.ty.class_id() != Some(class)
-            && let Some(&owner) = self.index.get(&class)
-            && owner != ctx.class
-            && !self.model.complete(field.owner).is_ok_and(|i| {
+    fn qualified_super_field(
+        &self,
+        ctx: &Ctx<'_>,
+        e: &Expr,
+    ) -> Option<(ClassId, usize, MemberRef)> {
+        let ExprKind::Field {
+            receiver, field, ..
+        } = &e.kind
+        else {
+            return None;
+        };
+        let ExprKind::OuterThis { class } = receiver.kind else {
+            return None;
+        };
+        if receiver.ty.class_id() == Some(class) {
+            return None;
+        }
+        let owner = *self.index.get(&class)?;
+        if owner == ctx.class
+            || self.model.complete(field.owner).is_ok_and(|i| {
                 i.fields
                     .iter()
                     .any(|f| f.name == field.name && f.constant.is_some())
             })
         {
-            let target = *field;
-            let n = self.access_count[owner];
-            self.access_count[owner] += 1;
-            let name = Symbol::intern(&format!("access${n}01"));
-            let descriptor = Symbol::intern(&format!(
-                "(L{};){}",
-                self.model.class_name(class),
-                target.descriptor
-            ));
-            self.accesses.push(Access {
-                owner,
+            return None;
+        }
+        Some((class, owner, *field))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn qualified_super_access(
+        &mut self,
+        ctx: &Ctx<'_>,
+        e: &mut Expr,
+        class: ClassId,
+        owner: usize,
+        target: MemberRef,
+        kind: AccessKind,
+        code: u32,
+        mut receiver: Expr,
+        value: Option<Expr>,
+    ) {
+        let n = self.access_count[owner];
+        self.access_count[owner] += 1;
+        let name = Symbol::intern(&format!("access${n}{}{}", code / 10, code % 10));
+        let class_ty = Type::class(class);
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        self.expr(ctx, &mut receiver);
+        args.push(receiver);
+        if let Some(mut v) = value {
+            self.expr(ctx, &mut v);
+            let ty = match kind {
+                AccessKind::Compound(op, operand) => {
+                    let long = crate::access::long_count(op, &v);
+                    crate::access::compound_param(op, operand, long)
+                }
+                _ => e.ty.clone(),
+            };
+            params.push(ty);
+            args.push(v);
+        }
+        let mut descriptor = format!("(L{};", self.model.class_name(class));
+        for p in &params {
+            descriptor.push_str(p.erasure(self.model).descriptor(self.model).as_str());
+        }
+        descriptor.push(')');
+        descriptor.push_str(target.descriptor.as_str());
+        let descriptor = Symbol::intern(&descriptor);
+        self.accesses.push(Access {
+            owner,
+            name,
+            descriptor,
+            target,
+            params: params.clone(),
+            ret: e.ty.clone(),
+            kind,
+        });
+        let mut param_types = vec![class_ty];
+        param_types.extend(params);
+        e.kind = ExprKind::Invoke {
+            kind: InvokeKind::Static,
+            receiver: None,
+            method: MemberRef {
+                owner: class,
                 name,
                 descriptor,
-                target,
-                params: Vec::new(),
-                ret: e.ty.clone(),
-                field: true,
-            });
-            let mut r = match std::mem::replace(&mut e.kind, ExprKind::Null) {
+                owner_is_interface: false,
+            },
+            args,
+            thrown: Box::new([]),
+            param_types: param_types.into_boxed_slice(),
+        };
+    }
+
+    fn expr(&mut self, ctx: &Ctx<'_>, e: &mut Expr) {
+        let lvalue = std::mem::take(&mut self.lvalue);
+        if !lvalue
+            && e.constant.is_none()
+            && let Some((class, owner, target)) = self.qualified_super_field(ctx, e)
+        {
+            let r = match std::mem::replace(&mut e.kind, ExprKind::Null) {
                 ExprKind::Field { receiver, .. } => *receiver,
                 _ => unreachable!(),
             };
-            self.expr(ctx, &mut r);
-            let class_ty = r.ty.clone();
-            e.kind = ExprKind::Invoke {
-                kind: InvokeKind::Static,
-                receiver: None,
-                method: MemberRef {
-                    owner: class,
-                    name,
-                    descriptor,
-                    owner_is_interface: false,
-                },
-                args: vec![r],
-                thrown: Box::new([]),
-                param_types: vec![class_ty].into_boxed_slice(),
+            self.qualified_super_access(ctx, e, class, owner, target, AccessKind::Read, 1, r, None);
+            return;
+        }
+        let write = match &e.kind {
+            ExprKind::Assign { target, .. } => self
+                .qualified_super_field(ctx, target)
+                .map(|t| (t, AccessKind::Assign, ASSIGN_CODE + 1)),
+            ExprKind::CompoundAssign {
+                op,
+                operand,
+                target,
+                value,
+            } => self.qualified_super_field(ctx, target).map(|t| {
+                let long = crate::access::long_count(*op, value);
+                let code = crate::access::compound_code(*op, *operand, long) + 1;
+                (t, AccessKind::Compound(*op, *operand), code)
+            }),
+            ExprKind::IncDec {
+                target,
+                increment,
+                prefix,
+                operand,
+            } => self.qualified_super_field(ctx, target).map(|t| {
+                let code = match (*prefix, *increment) {
+                    (true, true) => 4,
+                    (true, false) => 6,
+                    (false, true) => 8,
+                    (false, false) => 10,
+                };
+                (
+                    t,
+                    AccessKind::IncDec(*increment, *prefix, *operand),
+                    code + 1,
+                )
+            }),
+            _ => None,
+        };
+        if let Some(((class, owner, target), kind, code)) = write {
+            let (target_expr, value) = match std::mem::replace(&mut e.kind, ExprKind::Null) {
+                ExprKind::Assign { target, value }
+                | ExprKind::CompoundAssign { target, value, .. } => (*target, Some(*value)),
+                ExprKind::IncDec { target, .. } => (*target, None),
+                _ => unreachable!(),
             };
+            let r = match target_expr.kind {
+                ExprKind::Field { receiver, .. } => *receiver,
+                _ => unreachable!(),
+            };
+            self.qualified_super_access(ctx, e, class, owner, target, kind, code, r, value);
             return;
         }
         if let ExprKind::Invoke {
@@ -387,7 +499,7 @@ impl Rewriter<'_> {
                     target,
                     params,
                     ret,
-                    field: false,
+                    kind: AccessKind::Method,
                 });
                 name
             };
@@ -1141,7 +1253,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             owner_ty.clone(),
             pos,
         ));
-        let call = if a.field {
+        let field = |receiver: Box<Expr>| {
             Expr::new(
                 ExprKind::Field {
                     receiver,
@@ -1151,8 +1263,45 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 a.ret.clone(),
                 pos,
             )
-        } else {
-            Expr::new(
+        };
+        let local1 = || {
+            Box::new(Expr::new(
+                ExprKind::Local(LocalId(1)),
+                a.params[0].clone(),
+                pos,
+            ))
+        };
+        let call = match a.kind {
+            AccessKind::Read => field(receiver),
+            AccessKind::Assign => Expr::new(
+                ExprKind::Assign {
+                    target: Box::new(field(receiver)),
+                    value: local1(),
+                },
+                a.ret.clone(),
+                pos,
+            ),
+            AccessKind::Compound(op, operand) => Expr::new(
+                ExprKind::CompoundAssign {
+                    op,
+                    operand,
+                    target: Box::new(field(receiver)),
+                    value: local1(),
+                },
+                a.ret.clone(),
+                pos,
+            ),
+            AccessKind::IncDec(increment, prefix, operand) => Expr::new(
+                ExprKind::IncDec {
+                    target: Box::new(field(receiver)),
+                    increment,
+                    prefix,
+                    operand,
+                },
+                a.ret.clone(),
+                pos,
+            ),
+            AccessKind::Method => Expr::new(
                 ExprKind::Invoke {
                     kind: InvokeKind::Special,
                     receiver: Some(receiver),
@@ -1163,7 +1312,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 },
                 a.ret.clone(),
                 pos,
-            )
+            ),
         };
         let stmt = if matches!(a.ret, Type::Void) {
             vec![
