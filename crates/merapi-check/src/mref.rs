@@ -733,13 +733,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         pos: TextSize,
     ) -> Option<Result<Instantiation<'static>, MethodCheckError>> {
         let mt = self.types().mt?;
+        let formals: Vec<Type> = match (l.method, l.diamond) {
+            (Some(m), false) => mt
+                .method_type(&self.site_capture(pos, CAPTURE_SITE, &l.site), m)
+                .params
+                .to_vec(),
+            _ => Vec::new(),
+        };
         let args: Vec<ArgType<'static>> = l
             .args
             .iter()
             .enumerate()
             .map(|(i, a)| {
+                let mentioned = formals.iter().any(|f| crate::types::mentions_type(f, a));
                 let u = match a {
-                    Type::Captured(_) => mt.cvar_upper_bound(a),
+                    Type::Captured(_) if !mentioned => mt.cvar_upper_bound(a),
                     _ => a.clone(),
                 };
                 ArgType::Standalone(self.mref_capture(pos, CAPTURE_PARAM + i as u32, &u))
@@ -907,8 +915,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     match self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos) {
                         Some(Ok(i)) => Some(i),
                         Some(Err(e)) if !void => {
+                            let retry = self.target_free_return(&lookup).then(|| {
+                                self.mref_instantiate(&lookup, targs.as_deref(), Target::None, pos)
+                            });
                             targeted_error = Some(e);
-                            self.mref_instantiate(&lookup, targs.as_deref(), Target::None, pos)
+                            retry
+                                .flatten()
+                                .filter(|i| !matches!(i, Instantiation::Done(d) if d.unchecked))
                         }
                         _ => None,
                     };
@@ -1079,6 +1092,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.types().take_capture_where()
         );
         self.error(messages::FUNCTIONAL_PROB, at, &[msg, frag]);
+    }
+
+    fn target_free_return(&self, lookup: &Lookup) -> bool {
+        lookup.kind != Kind::Ctor
+            && lookup
+                .method
+                .and_then(|m| self.model().method(m))
+                .is_some_and(|i| {
+                    let mentions = |t: &Type| crate::generics::mentions(t, &i.type_params);
+                    !i.type_params.is_empty() && !mentions(&i.ret)
+                })
     }
 
     fn mref_tvars(&self, lookup: &Lookup) -> Vec<Type> {
@@ -2139,7 +2163,8 @@ impl DeferredArg for MethodRefArg<'_, '_> {
                     .and_then(|m| cx.types.model().method(m))
                     .is_some_and(|i| {
                         let mentions = |t: &Type| crate::generics::mentions(t, &i.type_params);
-                        !i.type_params.is_empty()
+                        lookup.kind != Kind::Ctor
+                            && !i.type_params.is_empty()
                             && !mentions(&i.ret)
                             && !i.throws.iter().any(mentions)
                     });

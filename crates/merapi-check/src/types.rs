@@ -568,3 +568,24 @@ impl<'a> Types<'a> {
         }
     }
 }
+
+pub(crate) fn mentions_type(t: &Type, target: &Type) -> bool {
+    if t == target {
+        return true;
+    }
+    match t {
+        Type::Class(c) => {
+            c.args.iter().any(|a| mentions_type(a, target))
+                || c.outer.as_ref().is_some_and(|o| mentions_type(o, target))
+        }
+        Type::Array(e) => mentions_type(e, target),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Unbounded => false,
+            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                mentions_type(b, target)
+            }
+        },
+        Type::Intersection(i) => i.components.iter().any(|c| mentions_type(c, target)),
+        _ => false,
+    }
+}

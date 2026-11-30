@@ -1546,7 +1546,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
             }
             if components.is_empty() {
-                v.ty = target;
+                v.ty = self.mref_capture(pos, crate::mref::CAPTURE_RESULT, &target);
                 return v;
             }
             return Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);

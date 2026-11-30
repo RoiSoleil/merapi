@@ -969,13 +969,14 @@ impl DeferredArg for ConditionalArg<'_> {
         cx: &mut ArgCheck<'_, '_>,
         formal: &Type,
     ) -> Result<(), MethodCheckDetail> {
-        for b in &self.branches {
+        for (i, b) in self.branches.iter().enumerate() {
             if let ArgType::Deferred(d) = b {
                 if d.stuck(cx, formal).overload {
-                    d.check_structural(cx, formal)?;
+                    d.check_structural(cx, formal)
                 } else {
-                    d.check(cx, formal)?;
+                    d.check(cx, formal)
                 }
+                .map_err(|e| self.at_branch(i, e))?;
             }
         }
         Ok(())
@@ -1005,8 +1006,11 @@ impl DeferredArg for ConditionalArg<'_> {
         formal: &Type,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
         let mut thrown = Vec::new();
-        for b in &self.branches {
-            thrown.extend(cx.check_nested_thrown(b, formal)?);
+        for (i, b) in self.branches.iter().enumerate() {
+            thrown.extend(
+                cx.check_nested_thrown(b, formal)
+                    .map_err(|e| self.at_branch(i, e))?,
+            );
         }
         Ok(thrown)
     }

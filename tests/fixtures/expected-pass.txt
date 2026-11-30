@@ -144,6 +144,7 @@ basic/mref-exact-wildcard-return
 basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
 basic/mref-result-uncaptured-release21
+basic/mref-review-shapes
 basic/mref-type-var-site
 basic/mref-unbound-raw-receiver
 basic/mref-unchecked-erased-return
@@ -287,6 +288,7 @@ errors/compound-boxed-narrowing
 errors/compound-concat-reference
 errors/condition-types
 errors/conditional-arg-captured-branch
+errors/conditional-arg-most-specific
 errors/conditional-poly-classification
 errors/ctor-explicit-type-args
 errors/ctor-explicit-type-args-anon
