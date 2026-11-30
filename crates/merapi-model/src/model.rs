@@ -364,11 +364,7 @@ impl Model {
         if self.source_dirs.is_empty() || internal.is_empty() {
             return None;
         }
-        let relative = format!("{internal}.java");
-        self.source_dirs
-            .iter()
-            .map(|d| d.join(&relative))
-            .find(|p| p.is_file())
+        crate::classpath::find_file(&self.source_dirs, &format!("{internal}.java"))
     }
 
     fn source_wins(&self, source: &std::path::Path, class: Option<&Entry>, name: &str) -> bool {
@@ -937,9 +933,11 @@ impl Model {
             .iter()
             .chain(entry.output.iter())
             .any(|dir| {
-                std::fs::read_dir(dir.join(package.replace('.', "/"))).is_ok_and(|mut files| {
+                let relative = package.replace('.', "/");
+                let path = dir.join(&relative);
+                std::fs::read_dir(&path).is_ok_and(|mut files| {
                     files.any(|f| f.is_ok_and(|f| f.file_type().is_ok_and(|t| t.is_file())))
-                })
+                }) && crate::classpath::exact_case(&path, &relative)
             })
     }
 
@@ -1260,17 +1258,12 @@ impl Model {
         {
             return ClassSource::ClassPath(i);
         }
-        if !module.source_dirs.is_empty() {
-            let relative = format!("{name}.java");
-            if let Some(source) = module
-                .source_dirs
-                .iter()
-                .map(|d| d.join(&relative))
-                .find(|p| p.is_file())
-            {
-                self.request_source(entry.name, source);
-                return ClassSource::Missing;
-            }
+        if !module.source_dirs.is_empty()
+            && let Some(source) =
+                crate::classpath::find_file(&module.source_dirs, &format!("{name}.java"))
+        {
+            self.request_source(entry.name, source);
+            return ClassSource::Missing;
         }
         if let Some(e) = module.entry {
             if self.class_path[e as usize].contains(name) {

@@ -190,34 +190,7 @@ impl Entry {
 
     pub(crate) fn classes(&self, package: &str) -> Vec<String> {
         match self {
-            Entry::Directory(root) => {
-                let dir = if package.is_empty() {
-                    root.clone()
-                } else {
-                    root.join(package)
-                };
-                let Ok(entries) = std::fs::read_dir(dir) else {
-                    return Vec::new();
-                };
-                let mut out: Vec<String> = entries
-                    .flatten()
-                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-                    .filter_map(|e| {
-                        let name = e.file_name().into_string().ok()?;
-                        let base = name.strip_suffix(".class")?;
-                        if !is_listed_class(base) {
-                            return None;
-                        }
-                        Some(if package.is_empty() {
-                            base.to_string()
-                        } else {
-                            format!("{package}/{base}")
-                        })
-                    })
-                    .collect();
-                out.sort();
-                out
-            }
+            Entry::Directory(root) => package_files(root, package, ".class"),
             Entry::Jar(jar) => jar
                 .packages
                 .get(package)
@@ -228,7 +201,10 @@ impl Entry {
 
     pub(crate) fn contains(&self, internal: &str) -> bool {
         match self {
-            Entry::Directory(root) => class_path(root, internal).is_file(),
+            Entry::Directory(root) => {
+                let relative = format!("{internal}.class");
+                is_exact_file(&root.join(&relative), &relative)
+            }
             Entry::Jar(jar) => jar.entries.contains(internal),
         }
     }
@@ -297,12 +273,11 @@ pub(crate) fn collect_packages(root: &Path, dir: &Path, extension: &str, out: &m
 }
 
 pub(crate) fn source_classes(root: &Path, package: &str) -> Vec<String> {
-    let dir = if package.is_empty() {
-        root.to_path_buf()
-    } else {
-        root.join(package)
-    };
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    package_files(root, package, ".java")
+}
+
+fn package_files(root: &Path, package: &str, suffix: &str) -> Vec<String> {
+    let Some(entries) = read_package(root, package) else {
         return Vec::new();
     };
     let mut out: Vec<String> = entries
@@ -310,7 +285,7 @@ pub(crate) fn source_classes(root: &Path, package: &str) -> Vec<String> {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            let base = name.strip_suffix(".java")?;
+            let base = name.strip_suffix(suffix)?;
             if !is_listed_class(base) {
                 return None;
             }
@@ -327,6 +302,50 @@ pub(crate) fn source_classes(root: &Path, package: &str) -> Vec<String> {
 
 fn class_path(root: &Path, internal: &str) -> PathBuf {
     root.join(format!("{internal}.class"))
+}
+
+fn read_package(root: &Path, package: &str) -> Option<std::fs::ReadDir> {
+    if package.is_empty() {
+        return std::fs::read_dir(root).ok();
+    }
+    let dir = root.join(package);
+    let entries = std::fs::read_dir(&dir).ok()?;
+    exact_case(&dir, package).then_some(entries)
+}
+
+pub(crate) fn find_file(dirs: &[PathBuf], relative: &str) -> Option<PathBuf> {
+    dirs.iter()
+        .map(|d| d.join(relative))
+        .find(|p| is_exact_file(p, relative))
+}
+
+fn is_exact_file(path: &Path, relative: &str) -> bool {
+    path.is_file() && exact_case(path, relative)
+}
+
+const CASE_INSENSITIVE: bool = cfg!(any(windows, target_os = "macos"));
+
+pub(crate) fn exact_case(path: &Path, relative: &str) -> bool {
+    if !CASE_INSENSITIVE {
+        return true;
+    }
+    match std::fs::canonicalize(path) {
+        Ok(real) => !case_differs(&real, relative),
+        Err(_) => true,
+    }
+}
+
+fn case_differs(real: &Path, relative: &str) -> bool {
+    fn fold(name: &str) -> impl Iterator<Item = char> + '_ {
+        name.chars().flat_map(char::to_lowercase)
+    }
+    real.components()
+        .rev()
+        .zip(relative.rsplit('/'))
+        .any(|(real, name)| {
+            let real = real.as_os_str().to_string_lossy();
+            real != name && fold(&real).eq(fold(name))
+        })
 }
 
 #[cfg(test)]
@@ -425,6 +444,58 @@ mod tests {
         assert_eq!(
             read(&path, Some(21), "p/A").as_deref(),
             Some(b"base".as_slice())
+        );
+    }
+
+    #[test]
+    fn case_check_compares_the_real_spelling_with_the_requested_name() {
+        use std::path::Path;
+
+        use super::case_differs;
+
+        let real = Path::new("/work/src/a/type/Quantite.java");
+        assert!(case_differs(real, "a/type/quantite.java"));
+        assert!(case_differs(real, "a/Type/Quantite.java"));
+        assert!(!case_differs(real, "a/type/Quantite.java"));
+        assert!(!case_differs(real, "Quantite.java"));
+        assert!(case_differs(Path::new("/work/src/a/Type"), "a/type"));
+        assert!(!case_differs(Path::new("/work/src/a/type"), "a/type"));
+        assert!(case_differs(
+            Path::new("/work/src/p/Unit\u{e9}.java"),
+            "p/UNIT\u{c9}.java"
+        ));
+        assert!(!case_differs(
+            Path::new("/work/shared/Target.java"),
+            "a/type/Link.java"
+        ));
+    }
+
+    #[test]
+    fn lookups_ignore_names_matching_only_by_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("a/type/quantite")).unwrap();
+        std::fs::write(root.join("a/type/Quantite.java"), "").unwrap();
+        std::fs::write(root.join("a/type/Quantite.class"), "").unwrap();
+        std::fs::write(root.join("a/type/quantite/Unite.class"), "").unwrap();
+        let dirs = [root.to_path_buf()];
+        assert_eq!(
+            super::find_file(&dirs, "a/type/Quantite.java"),
+            Some(root.join("a/type/Quantite.java"))
+        );
+        assert_eq!(super::find_file(&dirs, "a/type/quantite.java"), None);
+        let entry = Entry::Directory(root.to_path_buf());
+        assert!(entry.contains("a/type/Quantite"));
+        assert!(!entry.contains("a/type/quantite"));
+        assert_eq!(
+            entry.classes("a/type/quantite"),
+            vec!["a/type/quantite/Unite".to_string()]
+        );
+        assert!(entry.classes("a/type/Quantite").is_empty());
+        assert!(entry.classes("a/Type").is_empty());
+        assert_eq!(
+            super::source_classes(root, "a/type"),
+            vec!["a/type/Quantite".to_string()]
         );
     }
 }
