@@ -217,14 +217,8 @@ impl Attr<'_, '_> {
             return None;
         }
         let class = self.types().erasure(ty).class_id()?;
-        let (cands, _, _) = self.method_candidates_at(
-            pos,
-            crate::resolve::CAPTURE_RECEIVER,
-            ty,
-            class,
-            "close",
-            None,
-        );
+        let (cands, _, _) =
+            self.method_candidates_at(pos, crate::resolve::CAPTURE_CLOSE, ty, class, "close", None);
         match self.select(&cands, &[]) {
             crate::resolve::Selection::Found(i, _) => {
                 Some((cands[i].owner, cands[i].thrown.to_vec()))

@@ -26,6 +26,12 @@ class T {
     b.value = b.value;
   }
 
+  void superField(Box<? super Integer> b, Box<?> a, Box<?> c) {
+    b.value = "s";
+    a.value = c.value;
+    b.value = 1;
+  }
+
   void methods(Box<?> b) {
     b.value = b.get();
   }

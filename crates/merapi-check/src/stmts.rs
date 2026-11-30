@@ -51,14 +51,8 @@ impl Attr<'_, '_> {
         pos: merapi_span::TextSize,
     ) -> Option<(InvokeKind, MemberRef, Box<[Type]>)> {
         let class = self.types().erasure(ty).class_id()?;
-        let (cands, _, _) = self.method_candidates_at(
-            pos,
-            crate::resolve::CAPTURE_RECEIVER,
-            ty,
-            class,
-            "close",
-            None,
-        );
+        let (cands, _, _) =
+            self.method_candidates_at(pos, crate::resolve::CAPTURE_CLOSE, ty, class, "close", None);
         match self.select(&cands, &[]) {
             Selection::Found(i, _) => {
                 let cand = cands[i].clone();

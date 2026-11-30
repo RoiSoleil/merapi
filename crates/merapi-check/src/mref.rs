@@ -267,11 +267,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         if cands.is_empty()
             && let Type::TypeVar(v) = site
         {
-            for b in self.flat_bounds(*v, 0).iter() {
+            for (i, b) in self.flat_bounds(*v, 0).iter().enumerate() {
                 let Some(c) = self.types().erasure(b).class_id() else {
                     continue;
                 };
-                let (found, _) = self.method_candidates(b, c, name, targs);
+                let (found, _, _) = self.method_candidates_at(
+                    pos,
+                    crate::resolve::CAPTURE_RECEIVER + 1 + i as u32,
+                    b,
+                    c,
+                    name,
+                    targs,
+                );
                 if !found.is_empty() {
                     cands = found;
                     break;
@@ -1665,7 +1672,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         let prev = std::mem::replace(&mut self.select_super, matches!(q, Qual::Super(..)));
-        let (cands, _) = self.method_candidates(&site, class, &name, targs);
+        let pos = start(m.syntax());
+        let (cands, _, _) =
+            self.method_candidates_at(pos, CAPTURE_SITE, &site, class, &name, targs);
         self.select_super = prev;
         single_exact(&cands, mt)
     }

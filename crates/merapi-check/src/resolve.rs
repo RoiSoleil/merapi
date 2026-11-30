@@ -30,6 +30,7 @@ pub(crate) type CandidateCache = rustc_hash::FxHashMap<
 >;
 
 pub(crate) const CAPTURE_RECEIVER: u32 = 1 << 30;
+pub(crate) const CAPTURE_CLOSE: u32 = (1 << 30) - 2;
 const CAPTURE_CANONICAL: u32 = (1 << 30) - 1;
 
 fn has_wildcard_args(t: &Type) -> bool {
@@ -138,8 +139,8 @@ pub(crate) fn scope_order(cands: &[Cand], idx: &[usize]) -> Vec<usize> {
     out.sort_by_key(|&i| {
         let c = &cands[i];
         let rank = cands.iter().position(|x| x.owner == c.owner).unwrap_or(i);
-        let index = c.method.map_or(i as u32, |m| m.index);
-        (rank, std::cmp::Reverse(index))
+        let index = c.method.map_or(u32::MAX, |m| m.index);
+        (rank, std::cmp::Reverse((index, std::cmp::Reverse(i))))
     });
     out
 }
@@ -344,7 +345,12 @@ impl Attr<'_, '_> {
                 None => Type::class(site),
             };
             let types = self.types();
-            types.upper_bound(&types.member_type(&site_ty, field.class, &declared))
+            let member = types.member_type(&site_ty, field.class, &declared);
+            if matches!(member, Type::Wildcard(_)) {
+                types.upper_bound(&member)
+            } else {
+                member
+            }
         };
         let is_super = receiver
             .as_ref()
@@ -852,8 +858,14 @@ impl Attr<'_, '_> {
     ) -> (Vec<Cand>, Option<Flags>) {
         let base = self.member_site_base(site_ty);
         let site_ty = base.as_ref().unwrap_or(site_ty);
-        if base.is_none() && mentions_inference_state(site_ty) {
-            return self.method_candidates_uncached(site_ty, site, name, targs);
+        if mentions_inference_state(site_ty) {
+            return match &base {
+                Some(base) => {
+                    let captured = self.types().mt.map_or(base.clone(), |mt| mt.capture(base));
+                    self.method_candidates_uncached(&captured, site, name, targs)
+                }
+                None => self.method_candidates_uncached(site_ty, site, name, targs),
+            };
         }
         let key = (
             site_ty.clone(),
@@ -885,11 +897,16 @@ impl Attr<'_, '_> {
         name: &str,
         targs: Option<&[Type]>,
     ) -> (Vec<Cand>, Option<Flags>, Type) {
-        let (mut cands, hidden) = self.method_candidates(site_ty, site, name, targs);
         let Some(base) = self.member_site_base(site_ty) else {
+            let (cands, hidden) = self.method_candidates(site_ty, site, name, targs);
             return (cands, hidden, site_ty.clone());
         };
         let captured = self.mref_capture(pos, role, &base);
+        if mentions_inference_state(&base) {
+            let (cands, hidden) = self.method_candidates_uncached(&captured, site, name, targs);
+            return (cands, hidden, captured);
+        }
+        let (mut cands, hidden) = self.method_candidates(site_ty, site, name, targs);
         let Some(types) = self.types().mt else {
             return (cands, hidden, captured);
         };
@@ -1240,10 +1257,12 @@ impl Attr<'_, '_> {
         let m2_more = self.more_specific(&cands[m2], &cands[m1], phase, k);
         if m1_more && m2_more {
             let (a, b) = (&cands[m1], &cands[m2]);
-            if a.params != b.params {
+            let types = self.types();
+            let erased =
+                |c: &Cand| -> Vec<Type> { c.params.iter().map(|p| types.erasure(p)).collect() };
+            if a.params != b.params && erased(a) != erased(b) {
                 return Pick::Ambiguous(vec![m2, m1]);
             }
-            let types = self.types();
             if a.owner != b.owner {
                 if types.is_subclass(a.owner, b.owner) {
                     return Pick::Found(m1);
