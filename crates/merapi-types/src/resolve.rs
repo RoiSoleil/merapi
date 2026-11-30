@@ -97,6 +97,106 @@ impl SpecificCx<'_, '_> {
     pub fn is_subtype(&self, t: &Type, s: &Type) -> bool {
         self.types.is_subtype_in(t, s, false, self.ics)
     }
+
+    pub fn free(&self, t: &Type) -> bool {
+        self.ics.iter().any(|ic| ic.free(t))
+    }
+
+    pub fn compatible_by_subtyping(&self, found: &Type, req: &Type) -> bool {
+        self.types.is_subtype_in(found, req, false, self.ics)
+    }
+
+    pub fn unrelated_functional_interfaces(&self, t: &Type, s: &Type) -> bool {
+        let functional = |x: &Type| match x {
+            Type::Class(c) => self.types.is_functional_interface(c.class),
+            Type::Intersection(_) => self.types.find_descriptor_type(x).is_ok(),
+            _ => false,
+        };
+        functional(t) && functional(s) && self.unrelated_interfaces(t, s)
+    }
+
+    fn unrelated_interfaces(&self, t: &Type, s: &Type) -> bool {
+        if let Type::Intersection(_) = t {
+            return self
+                .types
+                .interfaces(t)
+                .iter()
+                .all(|ti| self.unrelated_interfaces(ti, s));
+        }
+        if let Type::Intersection(_) = s {
+            return self
+                .types
+                .interfaces(s)
+                .iter()
+                .all(|si| self.unrelated_interfaces(t, si));
+        }
+        match (t.class_id(), s.class_id()) {
+            (Some(tc), Some(sc)) => {
+                self.types.as_super(t, sc).is_none() && self.types.as_super(s, tc).is_none()
+            }
+            _ => false,
+        }
+    }
+
+    pub fn functional_interface_most_specific(
+        &self,
+        t: &Type,
+        s: &Type,
+        returns: &dyn Fn(&Type, &Type) -> bool,
+    ) -> bool {
+        let types = self.types;
+        let (Ok(t_desc), Ok(t_desc_nc), Ok(s_desc)) = (
+            types.find_descriptor_type(&types.capture(t)),
+            types.find_descriptor_type(t),
+            types.find_descriptor_type(s),
+        ) else {
+            return false;
+        };
+        let t_tvars = t_desc.tvar_types();
+        let t_tvars_nc = t_desc_nc.tvar_types();
+        let s_tvars = s_desc.tvar_types();
+        if !t_tvars.is_empty() && !types.has_same_bounds(&t_desc, &t_desc_nc) {
+            return false;
+        }
+        if t_tvars.len() != s_tvars.len() {
+            return false;
+        }
+        for i in 0..t_tvars.len() {
+            let t_bound = types.tvar_upper_in(&t_desc, i);
+            let s_bound = types.subst(&types.tvar_upper_in(&s_desc, i), &s_tvars, &t_tvars);
+            if crate::types::contains_any(&t_bound, &t_tvars) && self.free(&s_bound) {
+                return false;
+            }
+            if !self.is_same_type(&t_bound, &s_bound) {
+                return false;
+            }
+        }
+        if t_desc.params.len() != s_desc.params.len()
+            || t_desc_nc.params.len() != s_desc.params.len()
+        {
+            return false;
+        }
+        for i in 0..t_desc.params.len() {
+            let t_param = &t_desc.params[i];
+            let t_param_nc = types.subst(&t_desc_nc.params[i], &t_tvars_nc, &t_tvars);
+            let s_param = types.subst(&s_desc.params[i], &s_tvars, &t_tvars);
+            if crate::types::contains_any(t_param, &t_tvars) && self.free(&s_param) {
+                return false;
+            }
+            if !self.types.is_subtype_in(&s_param, t_param, true, self.ics) {
+                return false;
+            }
+            if !self.is_same_type(&t_param_nc, &s_param) {
+                return false;
+            }
+        }
+        let t_ret = t_desc.ret.clone();
+        let s_ret = types.subst(&s_desc.ret, &s_tvars, &t_tvars);
+        if crate::types::contains_any(&t_ret, &t_tvars) && self.free(&s_ret) {
+            return false;
+        }
+        returns(&t_ret, &s_ret)
+    }
 }
 
 #[derive(Clone)]
@@ -1345,15 +1445,16 @@ impl Types<'_> {
                     if matches!(f2, Type::Error) {
                         continue;
                     }
+                    let cx = SpecificCx {
+                        types: self,
+                        ics: &ics,
+                    };
                     let functional = match actuals.get(k) {
-                        Some(ArgType::Deferred(d)) => d.more_specific(
-                            &SpecificCx {
-                                types: self,
-                                ics: &ics,
-                            },
-                            f1,
-                            f2,
-                        ),
+                        Some(ArgType::Deferred(d))
+                            if cx.unrelated_functional_interfaces(f1, f2) =>
+                        {
+                            d.more_specific(&cx, f1, f2)
+                        }
                         _ => None,
                     };
                     let ok = match functional {

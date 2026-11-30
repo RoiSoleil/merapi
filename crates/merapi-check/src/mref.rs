@@ -2026,49 +2026,26 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         s: &Type,
         t: &Type,
     ) -> Option<bool> {
-        let types = cx.types;
-        let m = self.exact?;
-        let (sc, tc) = (s.class_id()?, t.class_id()?);
-        if !types.is_functional_interface(sc) || !types.is_functional_interface(tc) {
-            return None;
-        }
-        if types.as_super(s, tc).is_some() || types.as_super(t, sc).is_some() {
-            return None;
-        }
-        let ds = types.find_descriptor_type(&types.capture(s)).ok()?;
-        let dt = types.find_descriptor_type(t).ok()?;
-        if ds.params.len() != dt.params.len()
-            || !ds
-                .params
-                .iter()
-                .zip(dt.params.iter())
-                .all(|(a, b)| cx.is_same_type(a, b))
-        {
-            return Some(false);
-        }
-        let (rs, rt) = (&ds.ret, &dt.ret);
-        if matches!(rt, Type::Void) {
-            return Some(true);
-        }
-        if matches!(rs, Type::Void) {
-            return Some(false);
-        }
-        if cx.is_subtype(rs, rt) {
-            return Some(true);
-        }
-        let info = types.model().method(m)?;
-        let ret = if info.is_constructor() {
-            Type::class(m.class)
+        let primitive = if self.array_ctor {
+            false
         } else {
-            info.ret.clone()
+            let info = cx.types.model().method(self.exact?)?;
+            !info.is_constructor() && info.ret.is_primitive()
         };
-        if rs.is_primitive() && rt.is_reference() {
-            return Some(ret.is_primitive());
-        }
-        if rs.is_reference() && rt.is_primitive() {
-            return Some(ret.is_reference());
-        }
-        Some(false)
+        Some(
+            cx.functional_interface_most_specific(s, t, &|t_ret, s_ret| {
+                if matches!(s_ret, Type::Void) {
+                    return true;
+                }
+                if matches!(t_ret, Type::Void) {
+                    return false;
+                }
+                if t_ret.is_primitive() != s_ret.is_primitive() {
+                    return primitive == t_ret.is_primitive() && primitive != s_ret.is_primitive();
+                }
+                cx.compatible_by_subtyping(t_ret, s_ret)
+            }),
+        )
     }
 
     fn display(&self) -> String {

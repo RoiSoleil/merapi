@@ -107,6 +107,7 @@ basic/module-import
 basic/most-specific-array-ctor-ref
 basic/most-specific-capture-bounds
 basic/most-specific-capture-lower
+basic/most-specific-lambda-primitive
 basic/most-specific-mref-loose-params
 basic/most-specific-mref-static-kind
 basic/mref-capture-return
@@ -214,6 +215,7 @@ errors/access-class
 errors/access-protected
 errors/already-defined
 errors/ambiguous
+errors/ambiguous-functional-args
 errors/annotation-decls
 errors/annotation-locals
 errors/annotation-targets
