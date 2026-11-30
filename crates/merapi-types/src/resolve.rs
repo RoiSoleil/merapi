@@ -396,6 +396,11 @@ impl ArgCheck<'_, '_> {
         self.types.is_subtype_in(t, s, true, self.ics)
     }
 
+    pub fn is_subtype_unchecked(&mut self, t: &Type, s: &Type) -> bool {
+        let mut w = Warner::new();
+        self.types.is_subtype_unchecked_in(t, s, &mut w, self.ics)
+    }
+
     pub fn is_same_type(&mut self, t: &Type, s: &Type) -> bool {
         self.types.is_same_type_in(t, s, self.ics)
     }

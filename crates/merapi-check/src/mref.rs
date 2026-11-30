@@ -1913,7 +1913,7 @@ impl MethodRefArg<'_, '_> {
         if !unbound && n != k {
             return Err(self.fail("incompatible parameter types in method reference"));
         }
-        if unbound && !cx.is_subtype(&desc.params[0], &site) {
+        if unbound && !cx.is_subtype_unchecked(&desc.params[0], &site) {
             return Err(self.fail("incompatible parameter types in method reference"));
         }
         let strict = std::mem::replace(&mut cx.strict, false);

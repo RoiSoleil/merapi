@@ -141,6 +141,7 @@ basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
 basic/mref-result-uncaptured-release21
 basic/mref-type-var-site
+basic/mref-unbound-raw-receiver
 basic/mref-unchecked-erased-return
 basic/mref-unchecked-lint
 basic/multi-class-file
