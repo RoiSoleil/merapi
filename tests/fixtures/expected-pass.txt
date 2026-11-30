@@ -107,6 +107,7 @@ basic/module-import
 basic/most-specific-array-ctor-ref
 basic/most-specific-capture-bounds
 basic/most-specific-capture-lower
+basic/most-specific-captured-site
 basic/most-specific-generic-member-bounds
 basic/most-specific-lambda-primitive
 basic/most-specific-mref-loose-params

@@ -819,9 +819,23 @@ impl Attr<'_, '_> {
         if let Some(found) = self.cx.candidates.borrow().get(&key) {
             return found.clone();
         }
-        let found = self.method_candidates_uncached(site_ty, site, name, targs);
+        let found = match self.capture_member_site(site_ty) {
+            Some(captured) => self.method_candidates_uncached(&captured, site, name, targs),
+            None => self.method_candidates_uncached(site_ty, site, name, targs),
+        };
         self.cx.candidates.borrow_mut().insert(key, found.clone());
         found
+    }
+
+    fn capture_member_site(&self, site_ty: &Type) -> Option<Type> {
+        let mt = self.types().mt?;
+        let base = match site_ty {
+            Type::TypeVar(_) | Type::Captured(_) => mt.upper_bound(site_ty),
+            Type::Class(_) => site_ty.clone(),
+            _ => return None,
+        };
+        let captured = mt.capture(&base);
+        (captured != base).then_some(captured)
     }
 
     fn method_candidates_uncached(
