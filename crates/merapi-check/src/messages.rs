@@ -1071,6 +1071,13 @@ pub const BAD_FUNCTIONAL_INTF_ANNO: MessageKey = MessageKey {
     ecj: "Invalid '@FunctionalInterface' annotation; {1} is not a functional interface",
 };
 
+pub const NOT_DEF_ACCESS_CLASS_INTF: MessageKey = MessageKey {
+    code: "M2645",
+    merapi: "`{1}.{0}` is defined in an inaccessible class or interface",
+    javac: "{1}.{0} is defined in an inaccessible class or interface",
+    ecj: "The type {1} is not visible",
+};
+
 pub const INVALID_MREF: MessageKey = MessageKey {
     code: "M2506",
     merapi: "invalid {0} reference: {1}",
