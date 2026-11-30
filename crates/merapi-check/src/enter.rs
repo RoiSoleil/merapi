@@ -1368,7 +1368,7 @@ impl Sources {
             if self.entering(j) {
                 complete = false;
                 let scope = self.type_scope(model, j);
-                let canonical = self.canonical_name(model, class.id);
+                let j_file = other.file;
                 let names_class = crate::cycles::supertype_nodes(self, j)
                     .iter()
                     .filter_map(crate::cycles::class_type)
@@ -1388,9 +1388,24 @@ impl Sources {
                                 Lookup::Found(c) if c == class.id
                             ),
                             [] => false,
-                            many => {
-                                let dotted = many.join(".");
-                                canonical == dotted || canonical.ends_with(&format!(".{dotted}"))
+                            [first, rest @ ..] => {
+                                let members = |c: ClassId, names: &[String]| {
+                                    names
+                                        .iter()
+                                        .try_fold(c, |cur, n| self.find_member_type(model, cur, n))
+                                };
+                                let resolved = match scope.lookup_type(first, ct.syntax()) {
+                                    Lookup::Found(c) => members(c, rest),
+                                    _ => (1..=rest.len()).find_map(|i| {
+                                        let internal = std::iter::once(first.as_str())
+                                            .chain(rest[..i].iter().map(String::as_str))
+                                            .collect::<Vec<_>>()
+                                            .join("/");
+                                        self.find(model, j_file, &internal)
+                                            .and_then(|c| members(c, &rest[i..]))
+                                    }),
+                                };
+                                resolved == Some(class.id)
                             }
                         }
                     });

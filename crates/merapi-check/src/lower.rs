@@ -371,10 +371,29 @@ impl Rewriter<'_> {
             let ty = match kind {
                 AccessKind::Compound(op, operand) => {
                     let long = crate::access::long_count(op, &v);
-                    crate::access::compound_param(op, operand, long)
+                    match crate::access::compound_param(op, operand, long) {
+                        Type::Error => Type::class(self.model.object_class()),
+                        t => t,
+                    }
                 }
                 _ => e.ty.clone(),
             };
+            if let (Type::Class(_), Type::Primitive(prim)) = (&ty, &v.ty) {
+                let prim = *prim;
+                let boxed = self
+                    .model
+                    .find(crate::types::box_name(prim))
+                    .unwrap_or_else(|| self.model.object_class());
+                let pos = v.pos;
+                v = Expr::new(
+                    ExprKind::Box {
+                        expr: Box::new(v),
+                        prim,
+                    },
+                    Type::class(boxed),
+                    pos,
+                );
+            }
             params.push(ty);
             args.push(v);
         }
