@@ -189,6 +189,10 @@ impl Drop for RestoreNames {
 
 impl Types<'_> {
     pub fn collect_type_vars(&self, t: &Type, out: &mut Vec<merapi_model::TypeVarId>) {
+        self.collect_vars(t, out, &mut Vec::new());
+    }
+
+    fn collect_vars(&self, t: &Type, out: &mut Vec<merapi_model::TypeVarId>, caps: &mut Vec<u64>) {
         match t {
             Type::TypeVar(v) => {
                 if out.contains(v) {
@@ -201,52 +205,57 @@ impl Types<'_> {
                 if let merapi_model::TypeVarOwner::Method(m) = info.owner {
                     if let Some(method) = self.model.method(m) {
                         for p in method.type_params.iter() {
-                            self.collect_type_vars(&Type::TypeVar(*p), out);
+                            self.collect_vars(&Type::TypeVar(*p), out, caps);
                         }
                         for p in method.params.iter() {
-                            self.collect_type_vars(p, out);
+                            self.collect_vars(p, out, caps);
                         }
-                        self.collect_type_vars(&method.ret, out);
+                        self.collect_vars(&method.ret, out, caps);
                     }
                 }
                 let bounds: Vec<Type> = info.bounds().cloned().collect();
                 for b in &bounds {
-                    self.collect_type_vars(b, out);
+                    self.collect_vars(b, out, caps);
                 }
             }
             Type::Class(c) => {
                 if let Ok(info) = self.model.complete(c.class) {
                     if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) {
                         if let Some(sup) = info.interfaces.first().or(info.superclass.as_ref()) {
-                            self.collect_type_vars(sup, out);
+                            self.collect_vars(sup, out, caps);
                         }
                     }
                 }
                 for a in c.args.iter() {
-                    self.collect_type_vars(a, out);
+                    self.collect_vars(a, out, caps);
                 }
                 if let Some(o) = &c.outer {
-                    self.collect_type_vars(o, out);
+                    self.collect_vars(o, out, caps);
                 }
             }
             Type::Captured(c) => {
-                self.collect_type_vars(
+                if caps.contains(&c.id()) {
+                    return;
+                }
+                caps.push(c.id());
+                self.collect_vars(
                     &Type::Wildcard(std::sync::Arc::new(c.wildcard.clone())),
                     out,
+                    caps,
                 );
-                self.collect_type_vars(&c.lower, out);
-                self.collect_type_vars(c.upper(), out);
+                self.collect_vars(&c.lower, out, caps);
+                self.collect_vars(c.upper(), out, caps);
             }
-            Type::Array(c) => self.collect_type_vars(c, out),
+            Type::Array(c) => self.collect_vars(c, out, caps),
             Type::Wildcard(w) => match &**w {
                 merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
-                    self.collect_type_vars(b, out)
+                    self.collect_vars(b, out, caps)
                 }
                 merapi_model::Wildcard::Unbounded => {}
             },
             Type::Intersection(i) => {
                 for c in i.components.iter() {
-                    self.collect_type_vars(c, out);
+                    self.collect_vars(c, out, caps);
                 }
             }
             _ => {}

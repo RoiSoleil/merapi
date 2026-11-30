@@ -27,6 +27,7 @@ pub struct Diagnostic {
     pub help: Vec<String>,
     pub lint: Option<&'static str>,
     pub file: Option<merapi_span::FileId>,
+    pub where_clause: String,
 }
 
 impl Diagnostic {
@@ -41,6 +42,7 @@ impl Diagnostic {
             help: Vec::new(),
             lint: None,
             file: None,
+            where_clause: String::new(),
         }
     }
 

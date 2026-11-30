@@ -165,8 +165,11 @@ impl Emitter {
             Severity::Info => self.infos += 1,
             Severity::Note => self.notes += 1,
         }
-        let message =
+        let mut message =
             crate::catalog::format_message(diagnostic.key.template(self.mode), &diagnostic.args);
+        if self.mode != Mode::Ecj {
+            message.push_str(&diagnostic.where_clause);
+        }
         if let Some(list) = &mut self.collected {
             list.push(collected(diagnostic, &message, sources));
             if self.listener {

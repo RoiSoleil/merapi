@@ -234,6 +234,7 @@ errors/cant-resolve-method-args
 errors/cant-resolve-type
 errors/cant-resolve-var
 errors/capture-distinct-receivers
+errors/capture-where-after-message
 errors/casts
 errors/compound-boxed-final
 errors/compound-boxed-narrowing
@@ -389,6 +390,7 @@ errors/xdiags-verbose
 errors/xplugin-not-found
 errors/yield-call
 lints/anonymous-class-positions
+lints/capture-fbound-where
 lints/cast-polymorphic
 lints/deprecated-override
 lints/deprecated-types

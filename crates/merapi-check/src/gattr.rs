@@ -18,9 +18,7 @@ impl Attr<'_, '_> {
         }
         let mut d = Diagnostic::warning(key).lint(category).at(at);
         d.args = args.to_vec();
-        if let Some(last) = d.args.last_mut() {
-            last.push_str(&caps);
-        }
+        d.where_clause = caps;
         self.diags.push(d);
     }
 
