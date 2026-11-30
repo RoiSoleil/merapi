@@ -10,6 +10,7 @@ mod reader;
 mod symbols;
 pub mod types;
 
+pub use classpath::exact_file;
 pub use error::{Error, ErrorKind, Result};
 pub use flags::Flags;
 pub use ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};

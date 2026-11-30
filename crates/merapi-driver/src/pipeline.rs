@@ -454,8 +454,7 @@ pub fn compile(
                 && let Some(path) = module
                     .source_dirs
                     .iter()
-                    .map(|d| d.join("module-info.java"))
-                    .find(|p| p.is_file())
+                    .find_map(|d| merapi_model::exact_file(d, "module-info.java"))
             {
                 model.request_source(merapi_span::Symbol::intern("module-info"), path);
             }
@@ -813,7 +812,9 @@ pub fn compile(
                     if let Some(parent) = path.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
-                    std::fs::write(&path, bytes)
+                    let written = std::fs::write(&path, bytes);
+                    model.note_written(&path);
+                    written
                 });
                 (unit.name, path, written)
             })

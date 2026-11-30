@@ -138,7 +138,11 @@ fn from_pattern(value: &str) -> Result<Vec<(String, Vec<PathBuf>)>, String> {
         };
         add_pattern(&mut map, Path::new(&prefix), suffix.as_deref());
     }
-    map.retain(|(_, paths)| paths.iter().any(|p| p.join("module-info.java").is_file()));
+    map.retain(|(_, paths)| {
+        paths
+            .iter()
+            .any(|p| merapi_model::exact_file(p, "module-info.java").is_some())
+    });
     Ok(map)
 }
 
@@ -282,9 +286,9 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
                 .find(|(i, u)| file_modules[*i].as_deref() == Some(name) && is_module_info(u))
                 .and_then(|(_, u)| merapi_check::modules::module_info_from_syntax(&root(u)))
                 .or_else(|| {
-                    dirs.iter()
-                        .filter(|(n, _)| n == name)
-                        .find_map(|(_, d)| parse_module_info(&d.join("module-info.java")))
+                    dirs.iter().filter(|(n, _)| n == name).find_map(|(_, d)| {
+                        parse_module_info(&merapi_model::exact_file(d, "module-info.java")?)
+                    })
                 });
             let Some(mut info) = info else {
                 continue;

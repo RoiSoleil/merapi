@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::arena::AppendVec;
-use crate::classpath::Entry;
+use crate::classpath::{Directory, Entry};
 use crate::error::{Error, ErrorKind, Result};
 use crate::ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};
 use crate::modules::{self, Found, ModuleOptions};
@@ -81,9 +81,9 @@ struct ModuleEntry {
     info: OnceLock<Result<Option<ModuleInfo>>>,
     reads: OnceLock<Box<[ModuleId]>>,
     entry: Option<u32>,
-    source_dirs: Vec<PathBuf>,
+    source_dirs: Vec<Arc<Directory>>,
     patch: Vec<u32>,
-    output: Option<PathBuf>,
+    output: Option<Arc<Directory>>,
 }
 
 impl ModuleEntry {
@@ -206,7 +206,7 @@ pub struct Model {
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     object: OnceLock<ClassId>,
-    source_dirs: Vec<PathBuf>,
+    source_dirs: Vec<Arc<Directory>>,
     prefer_source: bool,
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
 }
@@ -340,7 +340,11 @@ impl Model {
 
     pub fn set_source_path(&mut self, source_path: Option<Vec<PathBuf>>, prefer_source: bool) {
         self.source_dirs = match source_path {
-            Some(dirs) => dirs.into_iter().filter(|d| d.is_dir()).collect(),
+            Some(dirs) => dirs
+                .into_iter()
+                .filter(|d| d.is_dir())
+                .map(Directory::new)
+                .collect(),
             None => self
                 .class_path
                 .iter()
@@ -377,6 +381,7 @@ impl Model {
         let Entry::Directory(root) = entry else {
             return false;
         };
+        let root = root.path();
         let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         match (
             modified(source),
@@ -384,6 +389,25 @@ impl Model {
         ) {
             (Some(s), Some(c)) => s > c,
             _ => false,
+        }
+    }
+
+    pub fn note_written(&self, path: &std::path::Path) {
+        let Ok(path) = std::path::absolute(path) else {
+            return;
+        };
+        let class_path = self.class_path.iter().filter_map(|e| match e {
+            Entry::Directory(d) => Some(d),
+            Entry::Jar(_) => None,
+        });
+        let modules = self.modules.get().into_iter().flat_map(|table| {
+            table
+                .entries
+                .iter()
+                .flat_map(|m| m.source_dirs.iter().chain(m.output.iter()))
+        });
+        for dir in class_path.chain(&self.source_dirs).chain(modules) {
+            dir.wrote(&path);
         }
     }
 
@@ -453,8 +477,13 @@ impl Model {
                 by_name.insert(name, id);
                 let mut entry = ModuleEntry::new(name, ModuleKind::Source);
                 let _ = entry.info.set(Ok(Some(source.info.clone())));
-                entry.source_dirs = source.source_dirs.clone();
-                entry.output = source.output.clone();
+                entry.source_dirs = source
+                    .source_dirs
+                    .iter()
+                    .cloned()
+                    .map(Directory::new)
+                    .collect();
+                entry.output = source.output.clone().map(Directory::new);
                 let mut packages: Vec<String> = source.packages.clone();
                 for dir in &source.source_dirs {
                     crate::classpath::collect_packages(dir, dir, "java", &mut packages);
@@ -502,7 +531,7 @@ impl Model {
                     packages.extend(self.class_path[e as usize].packages());
                 }
                 for dir in &patch.dirs {
-                    entry.source_dirs.push(dir.clone());
+                    entry.source_dirs.push(Directory::new(dir.clone()));
                     crate::classpath::collect_packages(dir, dir, "java", &mut packages);
                 }
                 packages.sort();
@@ -932,13 +961,7 @@ impl Model {
             .source_dirs
             .iter()
             .chain(entry.output.iter())
-            .any(|dir| {
-                let relative = package.replace('.', "/");
-                let path = dir.join(&relative);
-                std::fs::read_dir(&path).is_ok_and(|mut files| {
-                    files.any(|f| f.is_ok_and(|f| f.file_type().is_ok_and(|t| t.is_file())))
-                }) && crate::classpath::exact_case(&path, &relative)
-            })
+            .any(|dir| dir.has_files(&package.replace('.', "/")))
     }
 
     pub fn package_access(&self, from: ModuleId, package: &str) -> Option<PackageAccess> {
@@ -1104,14 +1127,14 @@ impl Model {
                 out.extend(self.class_path[e as usize].classes(name));
             }
             for dir in &module.source_dirs {
-                out.extend(crate::classpath::source_classes(dir, name));
+                out.extend(dir.classes(name, ".java"));
             }
             if module.kind == ModuleKind::Unnamed {
                 for cp in &self.class_path[..self.unnamed_entries] {
                     out.extend(cp.classes(name));
                 }
                 for dir in &self.source_dirs {
-                    out.extend(crate::classpath::source_classes(dir, name));
+                    out.extend(dir.classes(name, ".java"));
                 }
             }
             let mut seen = FxHashSet::default();

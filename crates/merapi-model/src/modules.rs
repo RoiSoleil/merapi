@@ -165,7 +165,7 @@ pub(crate) fn scan_module_path(
         }
     };
     for path in paths {
-        if path.is_dir() && !path.join("module-info.class").is_file() {
+        if path.is_dir() && crate::classpath::exact_file(path, "module-info.class").is_none() {
             let Ok(children) = std::fs::read_dir(path) else {
                 continue;
             };
@@ -173,7 +173,8 @@ pub(crate) fn scan_module_path(
             children.sort();
             for child in children {
                 let is_jar = child.extension().is_some_and(|e| e == "jar");
-                if ((is_jar && child.is_file()) || child.join("module-info.class").is_file())
+                if ((is_jar && child.is_file())
+                    || crate::classpath::exact_file(&child, "module-info.class").is_some())
                     && let Some(found) = open_module(&child, release, errors)
                 {
                     push(found, &mut out);
