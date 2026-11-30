@@ -1937,13 +1937,7 @@ impl Types<'_> {
         }
     }
 
-    fn finish<'d>(
-        &self,
-        raw: Raw<'d>,
-        sig: &CallSig,
-        phase: Phase,
-        target: Target,
-    ) -> Instantiation<'d> {
+    fn finish<'d>(&self, raw: Raw<'d>, sig: &CallSig, phase: Phase) -> Instantiation<'d> {
         match raw {
             Raw::Partial(p) => Instantiation::Partial(p),
             Raw::Done {
@@ -1953,7 +1947,7 @@ impl Types<'_> {
                 unchecked,
             } => {
                 let inferred = mt.clone();
-                if unchecked && !matches!(target, Target::AnyPoly) {
+                if unchecked {
                     mt.ret = self.erasure(&mt.ret);
                     mt.throws = mt.throws.iter().map(|t| self.erasure(t)).collect();
                 }
@@ -2016,7 +2010,7 @@ impl Types<'_> {
             target.into(),
             &mut warn,
         )?;
-        Ok(self.finish(raw, &sig, phase, target))
+        Ok(self.finish(raw, &sig, phase))
     }
 
     pub fn check_diamond<'d>(
@@ -2040,7 +2034,7 @@ impl Types<'_> {
             target.into(),
             &mut warn,
         )?;
-        Ok(self.finish(raw, &sig, phase, target))
+        Ok(self.finish(raw, &sig, phase))
     }
 
     pub fn is_applicable(

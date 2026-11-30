@@ -251,6 +251,7 @@ basic/try-finally
 basic/try-with-resources
 basic/twr-captured-resource
 basic/type-annotations
+basic/unchecked-call-poly-arg
 basic/uninferred-var-argument
 basic/unnamed-vars
 basic/var-locals
@@ -442,6 +443,7 @@ errors/thrown-inference
 errors/throws-not-throwable
 errors/try-attr
 errors/twr-effectively-final
+errors/unchecked-call-poly-arg
 errors/unreachable
 errors/var-decl-not-allowed
 errors/void-value
