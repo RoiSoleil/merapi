@@ -295,8 +295,8 @@ impl ClassCx<'_> {
                     .arg(shown_ores)
                     .arg(m.info.name.to_string())
                     .arg(self.types.display_list(&m.info.params))
-                    .arg(self.owner_name(m.owner))
-                    .arg(self.owner_name(other.owner))
+                    .arg(self.ecj_owner_name(m.owner))
+                    .arg(self.ecj_owner_name(other.owner))
                     .arg(where_clause)
                     .lint("unchecked")
                     .at(Span::new(self.file, TextRange::empty(pos))),
@@ -452,6 +452,22 @@ impl ClassCx<'_> {
     fn owner_name(&self, class: ClassId) -> String {
         match self.model.complete(class).map(|i| i.nesting) {
             Ok(merapi_model::Nesting::Anonymous { .. }) => self.types.class_display(class),
+            _ => self.types.simple_name(class),
+        }
+    }
+
+    fn ecj_owner_name(&self, class: ClassId) -> String {
+        match self.model.complete(class) {
+            Ok(info) if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) => {
+                let base = info
+                    .interfaces
+                    .first()
+                    .or(info.superclass.as_ref())
+                    .and_then(Type::class_id)
+                    .map(|c| self.types.simple_name(c))
+                    .unwrap_or_default();
+                format!("new {base}(){{}}")
+            }
             _ => self.types.simple_name(class),
         }
     }

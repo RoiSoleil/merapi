@@ -178,36 +178,70 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub fn collect_type_vars(t: &Type, out: &mut Vec<merapi_model::TypeVarId>) {
-    match t {
-        Type::TypeVar(v) => {
-            if !out.contains(v) {
-                out.push(*v);
-            }
-        }
-        Type::Class(c) => {
-            if let Some(o) = &c.outer {
-                collect_type_vars(o, out);
-            }
-            c.args.iter().for_each(|a| collect_type_vars(a, out));
-        }
-        Type::Array(c) => collect_type_vars(c, out),
-        Type::Wildcard(w) => match &**w {
-            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
-                collect_type_vars(b, out)
-            }
-            merapi_model::Wildcard::Unbounded => {}
-        },
-        Type::Intersection(i) => i.components.iter().for_each(|c| collect_type_vars(c, out)),
-        _ => {}
+struct RestoreNames(Vec<(merapi_model::TypeVarId, String)>);
+
+impl Drop for RestoreNames {
+    fn drop(&mut self) {
+        let saved = std::mem::take(&mut self.0);
+        TVAR_NAMES.with(|t| *t.borrow_mut() = saved);
     }
 }
 
 impl Types<'_> {
+    pub fn collect_type_vars(&self, t: &Type, out: &mut Vec<merapi_model::TypeVarId>) {
+        match t {
+            Type::TypeVar(v) => {
+                if out.contains(v) {
+                    return;
+                }
+                out.push(*v);
+                let Some(info) = self.model.type_var_info(*v) else {
+                    return;
+                };
+                if let merapi_model::TypeVarOwner::Method(m) = info.owner
+                    && let Some(method) = self.model.method(m)
+                {
+                    for p in method.type_params.iter() {
+                        self.collect_type_vars(&Type::TypeVar(*p), out);
+                    }
+                    for p in method.params.iter() {
+                        self.collect_type_vars(p, out);
+                    }
+                    self.collect_type_vars(&method.ret, out);
+                }
+                let bounds: Vec<Type> = info.bounds().cloned().collect();
+                for b in &bounds {
+                    self.collect_type_vars(b, out);
+                }
+            }
+            Type::Class(c) => {
+                for a in c.args.iter() {
+                    self.collect_type_vars(a, out);
+                }
+                if let Some(o) = &c.outer {
+                    self.collect_type_vars(o, out);
+                }
+            }
+            Type::Array(c) => self.collect_type_vars(c, out),
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                    self.collect_type_vars(b, out)
+                }
+                merapi_model::Wildcard::Unbounded => {}
+            },
+            Type::Intersection(i) => {
+                for c in i.components.iter() {
+                    self.collect_type_vars(c, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn with_distinct_type_vars<R>(&self, tys: &[Type], f: impl FnOnce() -> R) -> R {
         let mut vars = Vec::new();
         for t in tys {
-            collect_type_vars(t, &mut vars);
+            self.collect_type_vars(t, &mut vars);
         }
         let base: Vec<String> = vars
             .iter()
@@ -221,9 +255,8 @@ impl Types<'_> {
             }
         }
         let saved = TVAR_NAMES.with(|t| std::mem::replace(&mut *t.borrow_mut(), names));
-        let result = f();
-        TVAR_NAMES.with(|t| *t.borrow_mut() = saved);
-        result
+        let _restore = RestoreNames(saved);
+        f()
     }
 }
 
@@ -447,7 +480,10 @@ impl<'a> Types<'a> {
                     self.write_display(c, out);
                 }
             }
-            Type::TypeVar(v) if let Some(name) = renamed(*v) => out.push_str(&name),
+            Type::TypeVar(v) => match renamed(*v) {
+                Some(name) => out.push_str(&name),
+                None => out.push_str(&ty.display(self.model)),
+            },
             _ => out.push_str(&ty.display(self.model)),
         }
     }

@@ -408,27 +408,9 @@ impl Attr<'_, '_> {
     }
 
     pub fn where_clause(&self, tys: &[Type]) -> String {
-        fn collect(t: &Type, out: &mut Vec<merapi_model::TypeVarId>) {
-            match t {
-                Type::TypeVar(v) => {
-                    if !out.contains(v) {
-                        out.push(*v);
-                    }
-                }
-                Type::Class(c) => c.args.iter().for_each(|a| collect(a, out)),
-                Type::Array(c) => collect(c, out),
-                Type::Wildcard(w) => match &**w {
-                    merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
-                        collect(b, out)
-                    }
-                    merapi_model::Wildcard::Unbounded => {}
-                },
-                _ => {}
-            }
-        }
         let mut vars = Vec::new();
         for t in tys {
-            collect(t, &mut vars);
+            self.types().collect_type_vars(t, &mut vars);
         }
         if vars.is_empty() {
             return String::new();
