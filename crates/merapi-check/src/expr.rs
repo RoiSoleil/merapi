@@ -604,13 +604,23 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .filter(|(_, n)| *n == sym)
                 .map(|(c, _)| *c)
                 .collect();
-            for classes in [single, scope.static_on_demand.clone()] {
+            let file = &self.cx.sources.files[self.cx.scope.file_index];
+            let importing = self
+                .model()
+                .lookup_package(file.module, file.package.as_str());
+            for (on_demand, classes) in [(false, single), (true, scope.static_on_demand.clone())] {
                 for c in classes {
                     let (found, h) =
                         self.method_candidates(&Type::class(c), c, &name, targs.as_deref());
-                    hidden = hidden.or(h);
+                    if !on_demand {
+                        hidden = hidden.or(h);
+                    }
                     for mut f in found {
+                        let importable = f.flags.contains(Flags::PUBLIC)
+                            || !f.flags.contains(Flags::PRIVATE)
+                                && self.model().class_package(f.owner) == importing;
                         if !f.is_static()
+                            || on_demand && !importable
                             || cands.iter().any(|x: &crate::resolve::Cand| {
                                 x.method.is_some() && x.method == f.method
                             })

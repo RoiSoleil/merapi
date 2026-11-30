@@ -446,6 +446,7 @@ impl Attr<'_, '_> {
             .collect();
         let file = &self.cx.sources.files[self.cx.scope.file_index];
         let importing = model.lookup_package(file.module, file.package.as_str());
+        let mut star: Option<(ClassId, FieldId)> = None;
         for (c, on_demand) in statics {
             if let Ok(FieldLookup::Found(f)) = model.find_field(c, &name)
                 && let Some(info) = model.field(f)
@@ -455,13 +456,39 @@ impl Attr<'_, '_> {
                     || !info.flags.contains(Flags::PRIVATE)
                         && model.class_package(f.class) == importing)
             {
-                let e = self.field_expr(c, f, None, pos, at, true);
-                return Resolved::Value(e);
+                if !on_demand {
+                    let e = self.field_expr(c, f, None, pos, at, true);
+                    return Resolved::Value(e);
+                }
+                match star {
+                    Some((_, prev)) if prev != f => {
+                        let var = format!("variable {name}");
+                        let first = self.types().simple_name(f.class);
+                        let second = self.types().simple_name(prev.class);
+                        self.error(
+                            messages::REF_AMBIGUOUS,
+                            at,
+                            &[name.clone(), var.clone(), first, var, second],
+                        );
+                        return Resolved::Error;
+                    }
+                    Some(_) => {}
+                    None => star = Some((c, f)),
+                }
             }
+        }
+        if let Some((c, f)) = star {
+            let e = self.field_expr(c, f, None, pos, at, true);
+            return Resolved::Value(e);
         }
         if allow_type {
             match self.scope.lookup_type(&name, node) {
                 Lookup::Found(c) => return Resolved::Type(c),
+                Lookup::Ambiguous(a, b) => {
+                    let args = self.cx.sources.ambiguity_args(model, &name, a, b);
+                    self.error(messages::REF_AMBIGUOUS, at, &args);
+                    return Resolved::Error;
+                }
                 Lookup::TypeVar(_, true) => {
                     self.error(messages::NON_STATIC_TYPE_VAR, at, &[name]);
                     return Resolved::Error;

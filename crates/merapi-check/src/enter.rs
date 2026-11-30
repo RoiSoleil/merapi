@@ -54,6 +54,7 @@ pub struct FileScope {
     pub on_demand: Vec<Symbol>,
     pub static_single: Vec<(ClassId, Symbol)>,
     pub static_on_demand: Vec<ClassId>,
+    pub star_order: Vec<(bool, usize)>,
     pub module_packages: Vec<Symbol>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -1393,6 +1394,7 @@ impl Sources {
             scope.single.insert(class.simple_name, class.id);
         }
         scope.on_demand.push(Symbol::intern("java/lang"));
+        scope.star_order.push((false, 0));
         let root = self.root(file_index);
         if root.is_implicitly_declared_class()
             && let Some(base) = model.module("java.base")
@@ -1473,6 +1475,7 @@ impl Sources {
                 if let Ok(c) = dotted(texts.len()) {
                     let sym = model.class_name(c);
                     if !scope.on_demand.contains(&sym) {
+                        scope.star_order.push((false, scope.on_demand.len()));
                         scope.on_demand.push(sym);
                     }
                     continue;
@@ -1501,6 +1504,7 @@ impl Sources {
                 }
                 let sym = Symbol::intern(&package);
                 if !scope.on_demand.contains(&sym) {
+                    scope.star_order.push((false, scope.on_demand.len()));
                     scope.on_demand.push(sym);
                 }
                 continue;
@@ -1590,6 +1594,7 @@ impl Sources {
             }
             if import.is_static() {
                 if import.is_on_demand() {
+                    scope.star_order.push((true, scope.static_on_demand.len()));
                     scope.static_on_demand.push(class);
                 } else {
                     scope
@@ -1693,7 +1698,7 @@ impl Sources {
             }
             None => match model.complete(class) {
                 Ok(info) => info.flags,
-                Err(_) => return true,
+                Err(_) => return false,
             },
         };
         if flags.contains(Flags::PUBLIC) {
@@ -1705,25 +1710,91 @@ impl Sources {
         model.class_package(class) == model.lookup_package(module, package.as_str())
     }
 
+    pub fn static_member_type(&self, model: &Model, class: ClassId) -> bool {
+        match self.class_index(class) {
+            Some(i) => {
+                let c = &self.classes()[i];
+                c.is_interface
+                    || matches!(c.node.kind, ENUM_DECL | RECORD_DECL)
+                    || c.outer.is_some_and(|o| self.classes()[o].is_interface)
+                    || modifier_flags(self.decl(i).as_ref().and_then(decl_modifiers).as_ref())
+                        .contains(Flags::STATIC)
+            }
+            None => model.complete(class).is_ok_and(|info| {
+                info.flags.intersects(Flags(
+                    Flags::STATIC.0 | Flags::INTERFACE.0 | Flags::ENUM.0 | Flags::RECORD.0,
+                ))
+            }),
+        }
+    }
+
+    pub fn canonical_name(&self, model: &Model, class: ClassId) -> String {
+        let mut names = Vec::new();
+        let mut current = class;
+        while let Ok(info) = model.complete(current) {
+            names.push(info.simple_name.to_string());
+            match info.nesting {
+                Nesting::Member { outer } => current = outer,
+                _ => break,
+            }
+        }
+        names.reverse();
+        let package = model
+            .package_name(model.class_package(current))
+            .as_str()
+            .replace('/', ".");
+        if package.is_empty() {
+            names.join(".")
+        } else {
+            format!("{package}.{}", names.join("."))
+        }
+    }
+
+    fn kind_name(model: &Model, class: ClassId) -> &'static str {
+        match model.complete(class) {
+            Ok(info) if info.flags.contains(Flags::ENUM) => "enum",
+            Ok(info) if info.flags.contains(Flags::RECORD) => "record",
+            Ok(info)
+                if info.flags.contains(Flags::INTERFACE)
+                    && !info.flags.contains(Flags::ANNOTATION) =>
+            {
+                "interface"
+            }
+            _ => "class",
+        }
+    }
+
     pub fn ambiguity_args(&self, model: &Model, name: &str, a: ClassId, b: ClassId) -> Vec<String> {
         let describe = |c: ClassId| {
-            let location = self.location(model, c);
-            let kind = location.split(' ').next().unwrap_or("class").to_string();
-            let qualified = model.class_name(c).as_str().replace(['/', '$'], ".");
-            let package = model
-                .package_name(model.class_package(c))
-                .as_str()
-                .replace('/', ".");
-            (format!("{kind} {qualified}"), package)
+            let kind = Self::kind_name(model, c);
+            let qualified = self.canonical_name(model, c);
+            let location = match model.complete(c).map(|i| i.nesting) {
+                Ok(Nesting::Member { outer }) => {
+                    let outer_name = self.canonical_name(model, outer);
+                    let package = model
+                        .package_name(model.class_package(outer))
+                        .as_str()
+                        .replace('/', ".");
+                    outer_name
+                        .strip_prefix(&format!("{package}."))
+                        .unwrap_or(&outer_name)
+                        .to_string()
+                }
+                _ => model
+                    .package_name(model.class_package(c))
+                    .as_str()
+                    .replace('/', "."),
+            };
+            (format!("{kind} {qualified}"), location)
         };
-        let (first, first_package) = describe(a);
-        let (second, second_package) = describe(b);
+        let (first, first_location) = describe(a);
+        let (second, second_location) = describe(b);
         vec![
             name.to_string(),
             first,
-            first_package,
+            first_location,
             second,
-            second_package,
+            second_location,
         ]
     }
 
@@ -4003,28 +4074,23 @@ impl TypeScope<'_> {
                 .import_accessible(self.model, *c, package, module)
         };
         let mut found: Option<ClassId> = None;
-        for p in &scope.on_demand {
-            let candidate = match find(p.as_str()) {
-                Some(owner) => self.sources.find_member_type(self.model, owner, name),
-                None => find(&format!("{p}/{name}")),
+        for &(is_static, i) in &scope.star_order {
+            let candidate = if is_static {
+                self.sources
+                    .find_member_type(self.model, scope.static_on_demand[i], name)
+                    .filter(|c| self.sources.static_member_type(self.model, *c))
+            } else {
+                let p = &scope.on_demand[i];
+                match find(p.as_str()) {
+                    Some(owner) => self.sources.find_member_type(self.model, owner, name),
+                    None => find(&format!("{p}/{name}")),
+                }
             }
             .filter(importable);
             if let Some(c) = candidate {
                 match found {
                     Some(prev) if prev != c => return Lookup::Ambiguous(c, prev),
                     _ => found = Some(c),
-                }
-            }
-        }
-        if found.is_none() {
-            for owner in &scope.static_on_demand {
-                if let Some(c) = self
-                    .sources
-                    .find_member_type(self.model, *owner, name)
-                    .filter(importable)
-                {
-                    found = Some(c);
-                    break;
                 }
             }
         }

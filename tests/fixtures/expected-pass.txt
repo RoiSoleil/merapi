@@ -177,6 +177,7 @@ basic/stack-trace
 basic/static-import-overloads
 basic/static-init
 basic/static-ondemand-inaccessible
+basic/static-ondemand-members
 basic/static-ondemand-private-member
 basic/static-via-type-variable
 basic/strictfp
@@ -301,6 +302,7 @@ errors/nested-static-anon
 errors/non-static
 errors/not-applicable
 errors/not-loop-label
+errors/ondemand-ambiguous-expression
 errors/ondemand-import-ambiguous
 errors/override-annotation
 errors/override-generic-methods
@@ -344,6 +346,7 @@ errors/source-target-conflict
 errors/static-context-ctor
 errors/static-import-ambiguous
 errors/static-intf-via-type-variable
+errors/static-ondemand-filters
 errors/static-ondemand-private-only
 errors/static-via-type-variable
 errors/super-method-ref-prologue
