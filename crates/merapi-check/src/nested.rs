@@ -761,7 +761,13 @@ impl<'a> Attr<'a, '_> {
         None
     }
 
-    pub fn outer_var(&mut self, name: &str, pos: TextSize, at: Span) -> Option<Resolved> {
+    pub fn outer_var(
+        &mut self,
+        name: &str,
+        pos: TextSize,
+        at: Span,
+        inaccessible: &mut Option<(ClassId, merapi_model::FieldId)>,
+    ) -> Option<Resolved> {
         let sym = Symbol::intern(name);
         let model = self.model();
         let levels = self.cx.outers.clone();
@@ -779,12 +785,13 @@ impl<'a> Attr<'a, '_> {
                 e.constant = l.constant.clone();
                 return Some(Resolved::Value(e));
             }
-            if let Ok(merapi_model::FieldLookup::Found(f)) = model.find_field(level.class, name)
-                && (f.class == level.class
-                    || !model
-                        .field(f)
-                        .is_some_and(|i| i.flags.contains(Flags::PRIVATE)))
+            let (found, hidden) = self.lookup_accessible_field(level.class, name, level.class);
+            if let Some(f) = hidden
+                && inaccessible.is_none()
             {
+                *inaccessible = Some((level.class, f));
+            }
+            if let merapi_model::FieldLookup::Found(f) = found {
                 let is_static = model
                     .field(f)
                     .is_some_and(|i| i.flags.contains(Flags::STATIC));

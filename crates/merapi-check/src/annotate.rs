@@ -1442,6 +1442,7 @@ fn collect_annotations(
     if let Some(d) = &decl {
         let mods = crate::enter::decl_modifiers(d);
         let shown = cx.types.simple_name(cx.class);
+        attr.class_header = true;
         let a = attr.annotate(
             mods.as_ref(),
             DeclKind::Type {
@@ -1449,6 +1450,7 @@ fn collect_annotations(
             },
             &shown,
         );
+        attr.class_header = false;
         out.class = a.decl;
         out.class_types = cx.type_parameters(
             attr,

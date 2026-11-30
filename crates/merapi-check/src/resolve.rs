@@ -243,6 +243,90 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
 }
 
 impl Attr<'_, '_> {
+    fn ambiguous_field(&mut self, a: FieldId, b: FieldId, name: &str, at: Span) {
+        let first = self.types().simple_name(a.class);
+        let second = self.types().simple_name(b.class);
+        let var = format!("variable {name}");
+        self.error(
+            messages::REF_AMBIGUOUS,
+            at,
+            &[name.to_string(), var.clone(), first, var, second],
+        );
+    }
+
+    pub fn lookup_field(&self, class: ClassId, name: &str, site: ClassId) -> FieldLookup {
+        match self.lookup_accessible_field(class, name, site) {
+            (FieldLookup::NotFound, inaccessible) => {
+                inaccessible.map_or(FieldLookup::NotFound, FieldLookup::Found)
+            }
+            (found, _) => found,
+        }
+    }
+
+    pub fn lookup_accessible_field(
+        &self,
+        class: ClassId,
+        name: &str,
+        site: ClassId,
+    ) -> (FieldLookup, Option<FieldId>) {
+        let mut inaccessible = None;
+        let found = self.lookup_field_in(class, Symbol::intern(name), site, 0, &mut inaccessible);
+        (found, inaccessible)
+    }
+
+    fn lookup_field_in(
+        &self,
+        class: ClassId,
+        name: Symbol,
+        site: ClassId,
+        depth: u32,
+        inaccessible: &mut Option<FieldId>,
+    ) -> FieldLookup {
+        let model = self.model();
+        let Ok(info) = model.complete(class) else {
+            return FieldLookup::NotFound;
+        };
+        if depth > 256 {
+            return FieldLookup::NotFound;
+        }
+        if let Some(index) = info
+            .fields
+            .iter()
+            .position(|f| f.name == name && !f.flags.contains(Flags::SYNTHETIC))
+        {
+            let f = FieldId {
+                class,
+                index: index as u32,
+            };
+            if self.accessible(class, info.fields[index].flags, site) {
+                return FieldLookup::Found(f);
+            }
+            inaccessible.get_or_insert(f);
+            return FieldLookup::NotFound;
+        }
+        let mut best = FieldLookup::NotFound;
+        if let Some(sup) = info.superclass_id() {
+            best = self.lookup_field_in(sup, name, site, depth + 1, inaccessible);
+        }
+        for iface in info.interfaces.iter().filter_map(|t| t.class_id()) {
+            if matches!(best, FieldLookup::Ambiguous(..)) {
+                break;
+            }
+            let found = self.lookup_field_in(iface, name, site, depth + 1, inaccessible);
+            best = match (best, found) {
+                (FieldLookup::Found(a), FieldLookup::Found(b)) if a.class != b.class => {
+                    FieldLookup::Ambiguous(a, b)
+                }
+                (FieldLookup::Found(a), FieldLookup::Ambiguous(b, c)) => {
+                    FieldLookup::Ambiguous(a, if b.class != a.class { b } else { c })
+                }
+                (FieldLookup::NotFound, other) => other,
+                (current, _) => current,
+            };
+        }
+        best
+    }
+
     pub fn accessible(&self, owner: ClassId, flags: Flags, site: ClassId) -> bool {
         let model = self.model();
         let me = self.cx.class;
@@ -463,8 +547,17 @@ impl Attr<'_, '_> {
             return Resolved::Value(self.local_expr(id, pos));
         }
         let model = self.model();
-        let mut inaccessible = None;
-        if let Ok(FieldLookup::Found(f)) = model.find_field(self.cx.class, &name) {
+        let mut inaccessible: Option<(ClassId, FieldId)> = None;
+        let lookup = if self.class_header {
+            FieldLookup::NotFound
+        } else {
+            self.lookup_field(self.cx.class, &name, self.cx.class)
+        };
+        if let FieldLookup::Ambiguous(a, b) = lookup {
+            self.ambiguous_field(a, b, &name, at);
+            return Resolved::Error;
+        }
+        if let FieldLookup::Found(f) = lookup {
             let inherited_private = f.class != self.cx.class
                 && model
                     .field(f)
@@ -476,16 +569,10 @@ impl Attr<'_, '_> {
                 let e = self.field_expr(self.cx.class, f, None, pos, at, false);
                 return Resolved::Value(e);
             }
-            inaccessible = Some(f);
+            inaccessible = Some((self.cx.class, f));
         }
-        if let Some(r) = self.outer_var(&name, pos, at) {
+        if let Some(r) = self.outer_var(&name, pos, at, &mut inaccessible) {
             return r;
-        }
-        if !(allow_type || allow_pkg)
-            && let Some(f) = inaccessible
-        {
-            let e = self.field_expr(self.cx.class, f, None, pos, at, false);
-            return Resolved::Value(e);
         }
         let scope = self.cx.sources.scope(model, self.cx.scope.file_index);
         let singles = scope
@@ -501,7 +588,7 @@ impl Attr<'_, '_> {
         let mut star: Option<(ClassId, FieldId)> = None;
         let mut ambiguous: Option<FieldId> = None;
         for (c, on_demand) in statics {
-            if let Ok(FieldLookup::Found(f)) = model.find_field(c, &name)
+            if let FieldLookup::Found(f) = self.lookup_field(c, &name, c)
                 && let Some(info) = model.field(f)
                 && info.flags.contains(Flags::STATIC)
                 && (!on_demand
@@ -541,6 +628,12 @@ impl Attr<'_, '_> {
             let e = self.field_expr(c, f, None, pos, at, true);
             return Resolved::Value(e);
         }
+        if !(allow_type || allow_pkg)
+            && let Some((site, f)) = inaccessible
+        {
+            let e = self.field_expr(site, f, None, pos, at, false);
+            return Resolved::Value(e);
+        }
         if allow_type {
             match self.scope.lookup_type(&name, node) {
                 Lookup::Found(c) => return Resolved::Type(c),
@@ -560,8 +653,8 @@ impl Attr<'_, '_> {
         if allow_pkg {
             return Resolved::Package(name);
         }
-        if let Some(f) = inaccessible {
-            let e = self.field_expr(self.cx.class, f, None, pos, at, false);
+        if let Some((site, f)) = inaccessible {
+            let e = self.field_expr(site, f, None, pos, at, false);
             return Resolved::Value(e);
         }
         let location = self.location();
@@ -627,7 +720,12 @@ impl Attr<'_, '_> {
                 Resolved::Error
             }
             Resolved::Type(c) => {
-                if let Ok(FieldLookup::Found(f)) = model.find_field(c, &name) {
+                let lookup = self.lookup_field(c, &name, c);
+                if let FieldLookup::Ambiguous(a, b) = lookup {
+                    self.ambiguous_field(a, b, &name, at);
+                    return Resolved::Error;
+                }
+                if let FieldLookup::Found(f) = lookup {
                     let accessible = model
                         .field(f)
                         .is_some_and(|i| self.accessible(f.class, i.flags, c));
@@ -649,7 +747,7 @@ impl Attr<'_, '_> {
             Resolved::TypeVar(v) => {
                 let bounds = self.type_var_bound_classes(v);
                 for &c in &bounds {
-                    if let Ok(FieldLookup::Found(f)) = model.find_field(c, &name) {
+                    if let FieldLookup::Found(f) = self.lookup_field(c, &name, c) {
                         if model
                             .field(f)
                             .is_some_and(|i| i.flags.contains(Flags::PRIVATE))
@@ -689,21 +787,26 @@ impl Attr<'_, '_> {
                         let Some(class) = self.types().erasure(t).class_id() else {
                             return Resolved::Error;
                         };
-                        if let Ok(FieldLookup::Found(f)) = model.find_field(class, &name) {
+                        let lookup = self.lookup_field(class, &name, class);
+                        if let FieldLookup::Ambiguous(a, b) = lookup {
+                            self.ambiguous_field(a, b, &name, at);
+                            return Resolved::Error;
+                        }
+                        if let FieldLookup::Found(f) = lookup {
                             if model
                                 .field(f)
                                 .is_some_and(|i| i.flags.contains(Flags::STATIC))
                             {
                                 self.lint_static_select("variable", f.class, at);
                             }
-                            return Resolved::Value(self.field_expr(
-                                class,
-                                f,
-                                Some(e),
-                                pos,
-                                at,
-                                false,
-                            ));
+                            let mut fe = self.field_expr(class, f, Some(e), pos, at, false);
+                            if <ast::ThisExpr as ast::AstNode>::cast(site_node.clone())
+                                .is_some_and(|t| t.qualifier().is_some())
+                                && let ExprKind::Field { named, .. } = &mut fe.kind
+                            {
+                                *named = false;
+                            }
+                            return Resolved::Value(fe);
                         }
                         let location = self.value_location(&e, site_node);
                         self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);

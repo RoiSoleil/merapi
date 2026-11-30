@@ -17,6 +17,7 @@ basic/bridges
 basic/cast-array-creation
 basic/cast-primitive-to-reference
 basic/chars
+basic/class-annotation-scope
 basic/class-rules
 basic/compound-concat-reference
 basic/compound-type-variable
@@ -73,7 +74,9 @@ basic/iface-member-types
 basic/iface-object-methods
 basic/implicit-class
 basic/import-package-named-like-member
+basic/inaccessible-field-enclosing
 basic/inaccessible-field-shadows-type
+basic/inaccessible-inherited-field
 basic/inference-calls
 basic/inference-diamond
 basic/inference-nested
@@ -170,6 +173,7 @@ basic/protected-constants-super
 basic/protected-constants-super-release8
 basic/qualified-super-field
 basic/qualified-super-method-ref
+basic/qualified-this-field-in-lambda
 basic/raw-explicit-type-arg
 basic/raw-overrider-hides-interface-method
 basic/receiver-capture-per-select
@@ -199,6 +203,7 @@ basic/sourcepath-from-classpath
 basic/sourcepath-implicit
 basic/sourcepath-implicit-none
 basic/stack-trace
+basic/static-import-over-private-field
 basic/static-import-overloads
 basic/static-init
 basic/static-ondemand-inaccessible
@@ -303,6 +308,7 @@ errors/implicit-class-errors
 errors/implicit-super
 errors/inaccessible-receiver
 errors/import-inherited-member-same-file
+errors/inaccessible-inherited-field
 errors/incompatible-types
 errors/inference-campaign-negatives
 errors/inference-errors
@@ -363,6 +369,7 @@ errors/public-class-name
 errors/qualified-super
 errors/qualified-super-errors
 errors/receiver-capture-per-select
+errors/qualified-this-final-assign
 errors/record-accessor-override
 errors/record-compact-abrupt
 errors/record-component-qualified-annotation
