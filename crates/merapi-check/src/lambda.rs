@@ -437,6 +437,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let saved_targets = std::mem::take(&mut self.targets);
         let saved_poly_args = std::mem::take(&mut self.poly_args);
+        let saved_classes = std::mem::take(&mut self.boolean_or_numeric_cache);
         let saved_yields = std::mem::take(&mut self.yields);
         let saved_ret = self.ret.replace(ret.clone());
         let saved_lambda = self.lambda.replace(LambdaCx {
@@ -512,6 +513,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.ret = saved_ret;
         self.targets = saved_targets;
         self.poly_args = saved_poly_args;
+        self.boolean_or_numeric_cache = saved_classes;
         self.yields = saved_yields;
         self.scopes.pop();
         LambdaBody {
@@ -800,17 +802,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (Some(t), Some(e)) = (c.then_expr(), c.else_expr()) else {
             return None;
         };
-        if self.boolean_or_numeric(&t) && self.boolean_or_numeric(&e) {
+        let bound = c.condition().is_some_and(|ce| {
+            ce.syntax()
+                .descendants()
+                .any(|n| ast::InstanceofExpr::cast(n).is_some_and(|i| i.pattern().is_some()))
+        });
+        if bound && self.boolean_or_numeric(&t) && self.boolean_or_numeric(&e) {
             return None;
         }
         let mark = self.diags.len();
         let nested_mark = self.cx.nested.borrow().len();
         let (a, b) = match c.condition() {
-            Some(ce)
-                if ce.syntax().descendants().any(|n| {
-                    ast::InstanceofExpr::cast(n).is_some_and(|i| i.pattern().is_some())
-                }) =>
-            {
+            Some(ce) if bound => {
                 let mut fork = self.fork();
                 let _ = fork.value(&ce);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
@@ -826,14 +829,43 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         self.diags.truncate(mark);
+        if !bound && self.classify_with(&t, &a) && self.classify_with(&e, &b) {
+            self.cx.nested.borrow_mut().truncate(nested_mark);
+            return None;
+        }
         Some(ArgType::Deferred(Rc::new(ConditionalArg {
             branches: vec![a, b],
             display: pretty(&ast::Expr::ConditionalExpr(c.clone())),
         })))
     }
 
-    pub(crate) fn boolean_or_numeric(&mut self, e: &ast::Expr) -> bool {
+    fn classify_with(&mut self, e: &ast::Expr, arg: &ArgType<'_>) -> bool {
         match strip_parens(e) {
+            ast::Expr::Literal(_)
+            | ast::Expr::LambdaExpr(_)
+            | ast::Expr::MethodRef(_)
+            | ast::Expr::ConditionalExpr(_)
+            | ast::Expr::SwitchExpr(_)
+            | ast::Expr::NewExpr(_) => self.boolean_or_numeric(e),
+            other => {
+                let key = (other.syntax().text_range(), other.syntax().kind());
+                if let Some(&known) = self.boolean_or_numeric_cache.get(&key) {
+                    return known;
+                }
+                let known = self.boolean_or_numeric_arg(arg);
+                self.boolean_or_numeric_cache.insert(key, known);
+                known
+            }
+        }
+    }
+
+    pub(crate) fn boolean_or_numeric(&mut self, e: &ast::Expr) -> bool {
+        let e = strip_parens(e);
+        let key = (e.syntax().text_range(), e.syntax().kind());
+        if let Some(&known) = self.boolean_or_numeric_cache.get(&key) {
+            return known;
+        }
+        let known = match &e {
             ast::Expr::Literal(l) => !matches!(
                 l.value(),
                 ast::LiteralValue::String(_) | ast::LiteralValue::Invalid
@@ -843,22 +875,34 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (Some(t), Some(f)) => self.boolean_or_numeric(&t) && self.boolean_or_numeric(&f),
                 _ => false,
             },
+            ast::Expr::NewExpr(n) => {
+                let mark = self.diags.len();
+                let class = n
+                    .ty()
+                    .and_then(|t| self.scope.resolve_class_type(&t, &mut Vec::new()));
+                self.diags.truncate(mark);
+                class.is_some_and(|c| self.unboxed(&Type::class(c)).is_some())
+            }
             other => {
                 let mark = self.diags.len();
                 let nested_mark = self.cx.nested.borrow().len();
                 let saved = self.take_bindings();
+                let saved_poly_args = self.poly_args.clone();
                 let a = if matches!(other, ast::Expr::SwitchExpr(_)) {
-                    let v = self.value(&other);
+                    let v = self.value(other);
                     ArgType::Standalone(v.ty)
                 } else {
-                    self.arg_of(&other).1
+                    self.arg_of(other).1
                 };
+                self.poly_args = saved_poly_args;
                 self.bindings = saved;
                 self.diags.truncate(mark);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
                 self.boolean_or_numeric_arg(&a)
             }
-        }
+        };
+        self.boolean_or_numeric_cache.insert(key, known);
+        known
     }
 }
 

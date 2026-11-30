@@ -2256,7 +2256,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         ) {
             (Some(b), Some(t), Some(o)) => Some(if b { t.clone() } else { o.clone() }),
             _ => None,
-        };
+        }
+        .filter(|_| target.is_primitive() || *target == self.syms().string_type());
         let mut e = Expr::new(
             ExprKind::Conditional {
                 cond: Box::new(cond),
@@ -2272,12 +2273,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn conditional_branch_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
         let inner = crate::lambda::strip_parens(e);
-        if crate::lambda::is_functional_expr(&inner)
-            || matches!(
-                inner,
-                ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_)
-            )
-        {
+        if crate::lambda::is_functional_expr(&inner) || matches!(inner, ast::Expr::SwitchExpr(_)) {
             return self.expr_to(e, target);
         }
         let v = self.expr_targeted(e, target);

@@ -110,6 +110,8 @@ pub struct Attr<'a, 'c> {
     pub poly_mode: bool,
     pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall<'c>>>,
     pub(crate) poly_args: crate::infer::PolyArgCache<'c>,
+    pub(crate) boolean_or_numeric_cache:
+        rustc_hash::FxHashMap<(merapi_span::TextRange, merapi_syntax::SyntaxKind), bool>,
     pub forced: Option<Box<merapi_types::Instantiated>>,
     pub(crate) lambda: Option<crate::lambda::LambdaCx<'c>>,
     pub(crate) speculative: bool,
@@ -208,6 +210,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly_mode: false,
             last_partial: None,
             poly_args: Default::default(),
+            boolean_or_numeric_cache: Default::default(),
             forced: None,
             lambda: None,
             speculative: false,

@@ -97,6 +97,24 @@ public class Main {
     return v;
   }
 
+  static Object s = "field";
+
+  static <T> T id(T t) {
+    return t;
+  }
+
+  static int takes(List<String> l) {
+    return l.size();
+  }
+
+  static int shadowed(Object o) {
+    return takes(o instanceof String s ? List.of(id(s)) : List.of());
+  }
+
+  static int deep(boolean c, List<String> l) {
+    return takes((c ? id((c ? id((c ? id((c ? id((c ? id((c ? id((c ? id((c ? id((c ? id((c ? id((c ? id((c ? id(l) : List.of())) : List.of())) : List.of())) : List.of())) : List.of())) : List.of())) : List.of())) : List.of())) : List.of())) : List.of())) : List.of())) : List.of()));
+  }
+
   static Number narrow(String source) {
     return Optional.ofNullable(source)
         .map(text -> (Number) Long.parseLong(text, 16))
@@ -116,6 +134,7 @@ public class Main {
     System.out.println(unified(List.of(1, 2)) + " " + unified("x") + " " + unified(null));
     System.out.println(info(String.class) + " " + info(3));
     System.out.println(switched(true, 0) + " " + switched(true, 5) + " " + switched(false, 0));
+    System.out.println(shadowed("x") + " " + shadowed(1) + " " + deep(true, List.of("a", "b")));
     System.out.println(narrow("ff") + " " + narrow("ffffffffff") + " " + narrow(null));
   }
 }
