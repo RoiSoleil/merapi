@@ -43,6 +43,8 @@ basic/enum-basic
 basic/enum-features
 basic/enum-switch
 basic/explicit-type-arg-class-bound
+basic/fbounded-intersection-mixins
+basic/fbounded-mutual-uninferred-vars
 basic/fbounded-uninferred-vars
 basic/fields-compound
 basic/flexible-ctor
@@ -286,6 +288,7 @@ errors/inaccessible-receiver
 errors/incompatible-types
 errors/inference-campaign-negatives
 errors/inference-errors
+errors/inference-family-negatives
 errors/initializer-complete
 errors/interface-rules
 errors/jumps
