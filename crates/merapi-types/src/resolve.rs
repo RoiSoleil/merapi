@@ -2220,7 +2220,7 @@ impl Types<'_> {
                 .and_then(|i| sigs[i].clone())
         };
         let (Some(s1), Some(s2)) = (sig_of(m1), sig_of(m2)) else {
-            return Best::Ambiguous(vec![m1, m2]);
+            return Best::Ambiguous(vec![m2, m1]);
         };
         let m1_more = self.signature_more_specific(args, &s1, &s2, phase);
         let m2_more = self.signature_more_specific(args, &s2, &s1, phase);
@@ -2228,7 +2228,7 @@ impl Types<'_> {
             let mt1 = self.method_type(site, m1);
             let mt2 = self.method_type(site, m2);
             if !self.override_equivalent(&mt1, &mt2) {
-                return Best::Ambiguous(vec![m1, m2]);
+                return Best::Ambiguous(vec![m2, m1]);
             }
             let f1 = self.method_flags(m1);
             let f2 = self.method_flags(m2);
@@ -2259,7 +2259,7 @@ impl Types<'_> {
             if a2 && !a1 {
                 return Best::Found(m1);
             }
-            return Best::Ambiguous(vec![m1, m2]);
+            return Best::Ambiguous(vec![m2, m1]);
         }
         if m1_more {
             return Best::Found(m1);
@@ -2267,7 +2267,7 @@ impl Types<'_> {
         if m2_more {
             return Best::Found(m2);
         }
-        Best::Ambiguous(vec![m1, m2])
+        Best::Ambiguous(vec![m2, m1])
     }
 
     fn signature_more_specific(
