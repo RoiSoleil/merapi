@@ -288,6 +288,7 @@ errors/modifiers
 errors/mref-get-class-receiver
 errors/mref-unchecked-erased-return
 errors/mref-unchecked-lint
+errors/mref-unchecked-lint-arity
 errors/mref-unchecked-lint-candidates
 errors/mref-unchecked-lint-recovery
 errors/mref-unchecked-lint-verbose

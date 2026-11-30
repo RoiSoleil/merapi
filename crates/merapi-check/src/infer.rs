@@ -324,7 +324,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         true
     }
 
-    fn finish_failed_call(&mut self, recover: Option<&Cand>, cargs: &CallArgs) {
+    fn finish_failed_call(&mut self, recover: Option<&Cand>, selected: bool, cargs: &CallArgs) {
         if self.speculative {
             return;
         }
@@ -338,7 +338,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.clear_pending_unchecked_refs(*r);
         }
         if let (Some(c), Some(mt)) = (recover, self.types().mt) {
-            let formals = self.recovery_formals(c, cargs.types.len());
+            let formals = if selected {
+                self.recovery_formals(c, cargs.types.len())
+            } else {
+                Self::inapplicable_formals(c, cargs.types.len())
+            };
             for (arg, formal) in cargs.types.iter().zip(formals.iter()) {
                 if let ArgType::Deferred(d) = arg {
                     let mut warn = merapi_types::Warner::new();
@@ -381,19 +385,31 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect()
     }
 
+    fn inapplicable_formals(c: &Cand, n: usize) -> Vec<Type> {
+        (0..n)
+            .map(|i| c.params.get(i).cloned().unwrap_or(Type::Error))
+            .collect()
+    }
+
     fn recovery_candidate(failing: &[(Cand, MethodCheckError)], n: usize) -> Option<&Cand> {
-        let kept: Vec<&Cand> = failing
-            .iter()
-            .map(|(c, _)| c)
-            .filter(|c| {
-                let k = c.params.len();
-                n == k || (c.flags.contains(merapi_model::Flags::VARARGS) && n + 1 >= k)
-            })
-            .collect();
-        match kept[..] {
-            [c] => Some(c),
-            _ => None,
-        }
+        let chosen = match failing {
+            [(c, _)] => Some(c),
+            _ => {
+                let kept: Vec<&Cand> = failing
+                    .iter()
+                    .map(|(c, _)| c)
+                    .filter(|c| {
+                        let k = c.params.len();
+                        n == k || (c.flags.contains(merapi_model::Flags::VARARGS) && n + 1 >= k)
+                    })
+                    .collect();
+                match kept[..] {
+                    [c] => Some(c),
+                    _ => None,
+                }
+            }
+        };
+        chosen.filter(|c| !c.infer)
     }
 
     pub fn take_call_context(&mut self) -> CallContext {
@@ -450,6 +466,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Outcome::Selected(Box::new(cand), phase);
         }
         if cargs.has_error() {
+            self.finish_failed_call(None, false, cargs);
             return Outcome::Failed;
         }
         let site = mt.capture(site_ty);
@@ -462,6 +479,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         match res.selection {
             Selection::Found(m) => {
                 let Some(mut cand) = cand_of(m) else {
+                    self.finish_failed_call(None, false, cargs);
                     return Outcome::Failed;
                 };
                 let target = if poly {
@@ -495,7 +513,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Err(e) => {
                         if self.compressed_functional(&e) {
-                            self.finish_failed_call(Some(&cand), cargs);
+                            self.finish_failed_call(Some(&cand), true, cargs);
                             return Outcome::Failed;
                         }
                         if !self.cx.sources.options.compact_diags
@@ -510,7 +528,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 diamond.is_some() || name == "<init>",
                                 diamond.is_some(),
                             );
-                            self.finish_failed_call(Some(&cand), cargs);
+                            self.finish_failed_call(Some(&cand), true, cargs);
                             return Outcome::Failed;
                         }
                         let msg = format!(
@@ -519,13 +537,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.where_clause(&self.method_tvars(Some(m)))
                         );
                         self.error(messages::PROB_FOUND_REQ, call_at, &[msg]);
-                        self.finish_failed_call(Some(&cand), cargs);
+                        self.finish_failed_call(Some(&cand), true, cargs);
                         Outcome::Failed
                     }
                 }
             }
             Selection::Inapplicable(list) => {
                 if cargs.has_error() {
+                    self.finish_failed_call(None, false, cargs);
                     return Outcome::Failed;
                 }
                 let failing: Vec<(Cand, MethodCheckError)> = list
@@ -553,10 +572,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     diamond.is_some(),
                 );
                 let recover = Self::recovery_candidate(&failing, cargs.types.len()).cloned();
-                self.finish_failed_call(recover.as_ref(), cargs);
+                self.finish_failed_call(recover.as_ref(), false, cargs);
                 Outcome::Failed
             }
-            Selection::Ambiguous(_) if cargs.has_error() => Outcome::Failed,
+            Selection::Ambiguous(_) if cargs.has_error() => {
+                self.finish_failed_call(None, false, cargs);
+                Outcome::Failed
+            }
             Selection::Ambiguous(v) => {
                 if let (Some(a), Some(b)) = (
                     v.first().copied().and_then(cand_of),
@@ -564,10 +586,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ) {
                     self.report_ambiguous(&a, &b, name, at);
                 }
-                self.finish_failed_call(None, cargs);
+                self.finish_failed_call(None, false, cargs);
                 Outcome::Failed
             }
-            Selection::NotFound => Outcome::Failed,
+            Selection::NotFound => {
+                self.finish_failed_call(None, false, cargs);
+                Outcome::Failed
+            }
         }
     }
 
