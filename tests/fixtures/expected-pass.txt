@@ -6,6 +6,7 @@ basic/anonymous-inner-qualified-owner
 basic/arith-int
 basic/arith-wide
 basic/array-clone
+basic/array-ctor-ref-exact
 basic/arrays
 basic/assert-classlit
 basic/assert-interface
