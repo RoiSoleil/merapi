@@ -1,5 +1,6 @@
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -114,5 +115,29 @@ class N {
   void uninferredArguments() {
     Pair<String, String> p = entries().both((k, v) -> Pair.of(k, k));
     Integer i = entries().both((k, v) -> k);
+  }
+
+  interface Dto {}
+
+  interface Work {}
+
+  static class Module<T, U extends Dto> {}
+
+  static class WorkModule<T extends Work, U extends Dto> extends Module<T, U> {}
+
+  static class TextModule<T extends CharSequence, U extends Dto> extends Module<T, U> {}
+
+  static class Conv<T, U extends Dto> {
+    Conv(Set<? extends Module<? extends T, ? extends U>> modules) {}
+  }
+
+  static int countWork(Set<? extends Module<? extends Work, ? extends Dto>> modules) {
+    return modules.size();
+  }
+
+  void capturedWildcardBounds(Set<TextModule<?, ?>> texts, Set<WorkModule<?, ?>> works) {
+    Conv<Work, Dto> a = new Conv<>(texts);
+    int b = countWork(texts);
+    Conv<String, Dto> c = new Conv<>(works);
   }
 }

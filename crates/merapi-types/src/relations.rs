@@ -175,7 +175,8 @@ impl Types<'_> {
         if supc.class != sc.class {
             return matches!(sup, Type::Error);
         }
-        if self.is_parameterized(s) && !self.contains_type_recursive(s, &sup, ics) {
+        let wild_uppers = self.captured_wild_uppers(t, &sup, s);
+        if self.is_parameterized(s) && !self.contains_type_recursive(s, &sup, &wild_uppers, ics) {
             return false;
         }
         match (&supc.outer, &sc.outer) {
@@ -184,7 +185,44 @@ impl Types<'_> {
         }
     }
 
-    fn contains_type_recursive(&self, t: &Type, s: &Type, ics: Ics) -> bool {
+    fn captured_wild_uppers(&self, t: &Type, sup: &Type, s: &Type) -> Vec<Option<Type>> {
+        let (sup_args, s_args) = (self.type_args(sup), self.type_args(s));
+        let needed = sup_args
+            .iter()
+            .zip(s_args)
+            .any(|(a, b)| is_super_bound(a) && !is_super_bound(b) && is_extends_bound(b));
+        let wildcard_args =
+            matches!(t, Type::Class(c) if c.args.iter().any(|a| matches!(a, Type::Wildcard(_))));
+        if !needed || !wildcard_args {
+            return Vec::new();
+        }
+        let Some(class) = sup.class_id() else {
+            return Vec::new();
+        };
+        let Some(sup_cap) = self.as_super(&self.capture(t), class) else {
+            return Vec::new();
+        };
+        sup_args
+            .iter()
+            .zip(self.type_args(&sup_cap))
+            .map(|(a, c)| match (a, c) {
+                (Type::Wildcard(w), Type::Captured(cv))
+                    if is_super_bound(a) && !cv.is_fresh() && cv.wildcard == **w =>
+                {
+                    Some(cv.upper().clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn contains_type_recursive(
+        &self,
+        t: &Type,
+        s: &Type,
+        wild_uppers: &[Option<Type>],
+        ics: Ics,
+    ) -> bool {
         let pair = (t.clone(), s.clone());
         let fresh = CONTAINS_CACHE.with(|c| {
             let mut c = c.borrow_mut();
@@ -196,7 +234,7 @@ impl Types<'_> {
             }
         });
         if fresh {
-            let r = self.contains_class_args(t, s, ics);
+            let r = self.contains_class_args(t, s, wild_uppers, ics);
             CONTAINS_CACHE.with(|c| {
                 let mut c = c.borrow_mut();
                 if let Some(p) = c.iter().rposition(|x| *x == pair) {
@@ -206,22 +244,36 @@ impl Types<'_> {
             r
         } else {
             let rewritten = self.rewrite_supers(s);
-            self.contains_class_args(t, &rewritten, ics)
+            self.contains_class_args(t, &rewritten, &[], ics)
         }
     }
 
-    fn contains_class_args(&self, t: &Type, s: &Type, ics: Ics) -> bool {
+    fn contains_class_args(
+        &self,
+        t: &Type,
+        s: &Type,
+        wild_uppers: &[Option<Type>],
+        ics: Ics,
+    ) -> bool {
         let (ts, ss) = (self.type_args(t), self.type_args(s));
         let formals = match t {
             Type::Class(c) => self.own_type_params(c.class),
             _ => &[],
         };
         ts.len() == ss.len()
-            && ts
-                .iter()
-                .zip(ss)
-                .enumerate()
-                .all(|(i, (a, b))| self.contains_type_formal(a, b, formals.get(i).copied(), ics))
+            && ts.iter().zip(ss).enumerate().all(|(i, (a, b))| {
+                match wild_uppers.get(i).and_then(Option::as_ref) {
+                    Some(upper) => self.contains_type_upper(a, b, upper, ics),
+                    None => self.contains_type_formal(a, b, formals.get(i).copied(), ics),
+                }
+            })
+    }
+
+    fn contains_type_upper(&self, t: &Type, s: &Type, s_upper: &Type, ics: Ics) -> bool {
+        if !is_extends_bound(t) || is_super_bound(t) || self.undet(s, ics).is_some() {
+            return self.contains_type_in(t, s, ics);
+        }
+        self.is_subtype_in(s_upper, &self.wild_upper_bound(t), false, ics)
     }
 
     fn rewrite_supers(&self, t: &Type) -> Type {

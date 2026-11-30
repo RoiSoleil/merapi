@@ -220,6 +220,7 @@ basic/unnamed-vars
 basic/var-locals
 basic/var-projection
 basic/void-lambda-nested-call-thrown
+basic/wildcard-captured-upper-bound
 basic/wildcard-formal-bound
 basic/wildcard-implicit-bound
 errors/abstract
