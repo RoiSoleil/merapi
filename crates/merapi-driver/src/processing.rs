@@ -79,7 +79,7 @@ pub(crate) fn javac_compile(
     }
     let config = VmConfig {
         java_home: java_home.to_path_buf(),
-        options: vm_options(options, java_home),
+        options: vm_options(options, java_home, paths.len()),
         dump_archive: shared_archive(java_home).and_then(|(a, ready)| (!ready).then_some(a)),
     };
     let request = HostRequest {
@@ -489,7 +489,9 @@ fn shared_archive(java_home: &Path) -> Option<(PathBuf, bool)> {
         .clone()
 }
 
-fn vm_options(options: &Options, java_home: &Path) -> Vec<String> {
+const SHORT_HOST_SOURCES: usize = 500;
+
+fn vm_options(options: &Options, java_home: &Path, sources: usize) -> Vec<String> {
     let mut out = vec![
         format!("-Dapplication.home={}", java_home.display()),
         "-Djava.class.path=".to_string(),
@@ -497,7 +499,7 @@ fn vm_options(options: &Options, java_home: &Path) -> Vec<String> {
     if let Some(cp) = std::env::var_os("CLASSPATH") {
         out.push(format!("-Denv.class.path={}", cp.to_string_lossy()));
     }
-    if options.plugins.is_empty() {
+    if options.plugins.is_empty() && sources < SHORT_HOST_SOURCES {
         out.push("-XX:TieredStopAtLevel=1".to_string());
     }
     match shared_archive(java_home) {
@@ -548,7 +550,7 @@ pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> m
     host_options.extend(["-Xmaxerrs", "2147483647", "-Xmaxwarns", "2147483647"].map(String::from));
     let config = VmConfig {
         java_home: java_home.to_path_buf(),
-        options: vm_options(options, java_home),
+        options: vm_options(options, java_home, paths.len()),
         dump_archive: shared_archive(java_home).and_then(|(a, ready)| (!ready).then_some(a)),
     };
     let request = HostRequest {
@@ -681,6 +683,28 @@ mod tests {
         );
         assert!(lists_providers(b"# none\n  p.Q # c\n"));
         assert!(!lists_providers(b"# none\n\n"));
+    }
+
+    #[test]
+    fn host_compiler_levels() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let home = Path::new("/nonexistent-jdk");
+        let parse =
+            |list: &[&str]| crate::options::parse(merapi_diag::Mode::Javac, args(list)).unwrap();
+        let short = |options: &Options, sources| {
+            vm_options(options, home, sources).contains(&"-XX:TieredStopAtLevel=1".to_string())
+        };
+        let processors = parse(&["-processorpath", "procs", "A.java"]);
+        assert!(short(&processors, 1));
+        assert!(short(&processors, SHORT_HOST_SOURCES - 1));
+        assert!(!short(&processors, SHORT_HOST_SOURCES));
+        let plugin = parse(&["-Xplugin:P", "A.java"]);
+        assert!(!short(&plugin, 1));
+        let tiered = parse(&["-J-XX:TieredStopAtLevel=4", "-processorpath", "p", "A.java"]);
+        assert_eq!(
+            vm_options(&tiered, home, 1).last().map(String::as_str),
+            Some("-XX:TieredStopAtLevel=4")
+        );
     }
 
     #[test]

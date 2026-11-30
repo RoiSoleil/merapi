@@ -53,7 +53,12 @@ The plan's decision row is updated accordingly.
   thread. `-J<flag>` options become VM options (`-J-Xmx2g`, `-J--add-opens=...` that Error Prone
   needs), as the `javac` launcher does.
 - The host is only started when a processor can be discovered (see §4), and it starts cheaply:
-  C1 only (`-XX:TieredStopAtLevel=1`, the host's work is short; plug-in runs keep C2) and a
+  C1 only (`-XX:TieredStopAtLevel=1`) when fewer than 500 source files are compiled, since the
+  host's work is then short; from 500 files, and with plug-ins, it keeps the default tiered
+  compiler of the `javac` launcher, as the processors' run on the program becomes long enough
+  for C2 to pay off (on a generated Lombok, MapStruct and Immutables module: 31 files 1.23 s with
+  C1 against 1.63 s tiered, 396 files 4.19 s against 4.05 s, 1,500 files 11.1 s against 8.1 s,
+  5,640 files 38.4 s against 22.2 s). It also uses a
   dynamic CDS archive of the classes it loads (javac's, the JDK's), kept in Merapi's cache
   directory (`MERAPI_CACHE_DIR`, else the platform cache directory) under a name keyed by the
   JDK (path and `release` file) and Merapi's version. The first run records it with
