@@ -240,6 +240,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     #[allow(clippy::too_many_arguments)]
     fn search(
         &mut self,
+        pos: TextSize,
         site: &Type,
         name: &str,
         args: &[Type],
@@ -261,7 +262,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return out;
         };
         let prev = std::mem::replace(&mut self.select_super, superref);
-        let (mut cands, _) = self.method_candidates(site, class, name, targs);
+        let (mut cands, _, cap) =
+            self.method_candidates_at(pos, CAPTURE_SITE, site, class, name, targs);
         if cands.is_empty()
             && let Type::TypeVar(v) = site
         {
@@ -279,7 +281,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.select_super = prev;
         let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
         let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
-        let cap = mt.capture(site);
         let res = mt.resolve_method(&cap, &ids, &arg_types, targs);
         out.kind = match &res.selection {
             Selection::Found(m) if !static_sel => from_flags(mt.method_flags(*m)),
@@ -336,7 +337,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let superref = matches!(q, Qual::Super(..));
-        let bound = self.search(&site, &name, args, targs, static_sel, false, superref);
+        let pos = start(m.syntax());
+        let bound = self.search(pos, &site, &name, args, targs, static_sel, false, superref);
         let mut unbound = None;
         if static_sel {
             let mut w = Warner::new();
@@ -348,8 +350,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .unwrap_or_else(|| site.clone()),
                     _ => site.clone(),
                 };
-                unbound =
-                    Some(self.search(&site2, &name, &args[1..], targs, static_sel, true, false));
+                unbound = Some(self.search(
+                    pos,
+                    &site2,
+                    &name,
+                    &args[1..],
+                    targs,
+                    static_sel,
+                    true,
+                    false,
+                ));
             } else {
                 unbound = Some(Search {
                     res: None,
@@ -716,7 +726,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let class = l.site.class_id()?;
             mt.check_diamond(class, None, m, &args, l.phase, target)
         } else {
-            let cap = self.mref_capture(pos, CAPTURE_SITE, &l.site);
+            let cap = self.site_capture(pos, CAPTURE_SITE, &l.site);
             mt.check_method(&cap, m, &args, targs, l.phase, target)
         };
         r.ok()
@@ -1790,7 +1800,7 @@ impl MethodRefArg<'_, '_> {
         let mtype = types.method_type(
             &self
                 .env
-                .mref_capture(TextSize::from(self.pos()), CAPTURE_SITE, &site),
+                .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, &site),
             m,
         );
         let n = desc.params.len();
@@ -1989,7 +1999,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             self.exact_check(cx, m, &desc)?;
             let site =
                 self.env
-                    .mref_capture(TextSize::from(self.pos()), CAPTURE_SITE, self.qual.ty());
+                    .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, self.qual.ty());
             let thrown = cx.types.method_type(&site, m).throws;
             self.ex_constraints(cx, &thrown, &desc);
             return Ok(());

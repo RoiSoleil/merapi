@@ -45,9 +45,20 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn close_method(&mut self, ty: &Type) -> Option<(InvokeKind, MemberRef, Box<[Type]>)> {
+    fn close_method(
+        &mut self,
+        ty: &Type,
+        pos: merapi_span::TextSize,
+    ) -> Option<(InvokeKind, MemberRef, Box<[Type]>)> {
         let class = self.types().erasure(ty).class_id()?;
-        let (cands, _) = self.method_candidates(ty, class, "close", None);
+        let (cands, _, _) = self.method_candidates_at(
+            pos,
+            crate::resolve::CAPTURE_RECEIVER,
+            ty,
+            class,
+            "close",
+            None,
+        );
         match self.select(&cands, &[]) {
             Selection::Found(i, _) => {
                 let cand = cands[i].clone();
@@ -162,7 +173,7 @@ impl Attr<'_, '_> {
                     let at = node_span(self.cx.file, pos, &rnode);
                     self.lint_resource_close(&ty, at);
                 }
-                let (close_kind, close, close_thrown) = match self.close_method(&ty) {
+                let (close_kind, close, close_thrown) = match self.close_method(&ty, pos) {
                     Some(c) => c,
                     None => (
                         InvokeKind::Interface,

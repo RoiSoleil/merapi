@@ -94,7 +94,7 @@ pub(crate) fn autocloseable_class(
 ) -> Vec<merapi_diag::Diagnostic> {
     let mut attr = Attr::new(cx, false);
     let this = cx.this_type.clone();
-    let Some((owner, thrown)) = attr.close_of(&this) else {
+    let Some((owner, thrown)) = attr.close_of(&this, decl_pos) else {
         return Vec::new();
     };
     let auto = attr.syms().auto_closeable;
@@ -208,7 +208,7 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn close_of(&mut self, ty: &Type) -> Option<(ClassId, Vec<Type>)> {
+    fn close_of(&mut self, ty: &Type, pos: merapi_span::TextSize) -> Option<(ClassId, Vec<Type>)> {
         let auto = Type::class(self.syms().auto_closeable);
         if matches!(ty, Type::Error)
             || !self.types().is_subtype(ty, &auto)
@@ -217,7 +217,14 @@ impl Attr<'_, '_> {
             return None;
         }
         let class = self.types().erasure(ty).class_id()?;
-        let (cands, _) = self.method_candidates(ty, class, "close", None);
+        let (cands, _, _) = self.method_candidates_at(
+            pos,
+            crate::resolve::CAPTURE_RECEIVER,
+            ty,
+            class,
+            "close",
+            None,
+        );
         match self.select(&cands, &[]) {
             crate::resolve::Selection::Found(i, _) => {
                 Some((cands[i].owner, cands[i].thrown.to_vec()))
@@ -235,7 +242,7 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn lint_resource_close(&mut self, ty: &Type, at: Span) {
-        if let Some((_, thrown)) = self.close_of(ty)
+        if let Some((_, thrown)) = self.close_of(ty, at.range.start())
             && self.throws_interrupted(&thrown)
         {
             let shown = self.display(ty);

@@ -544,12 +544,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let mut cargs = self.call_args(mc.args());
         let prev_super = std::mem::replace(&mut self.select_super, matches!(site, Site::Super));
-        let cand_site = match &site {
-            Site::Value(v) => self.receiver_capture(v.pos, 0, &site_ty),
-            _ => site_ty.clone(),
+        let select_pos = name_tok.text_range().start();
+        let (mut cands, mut hidden) = match &site {
+            Site::Value(_) => {
+                let (cands, hidden, captured) = self.method_candidates_at(
+                    select_pos,
+                    crate::resolve::CAPTURE_RECEIVER,
+                    &site_ty,
+                    site_class,
+                    &name,
+                    targs.as_deref(),
+                );
+                site_ty = captured;
+                (cands, hidden)
+            }
+            _ => self.method_candidates(&site_ty, site_class, &name, targs.as_deref()),
         };
-        let (mut cands, mut hidden) =
-            self.method_candidates(&cand_site, site_class, &name, targs.as_deref());
         self.select_super = prev_super;
         let mut site_class = site_class;
         let mut site = site;
@@ -577,8 +587,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if c == site_class {
                     continue;
                 }
-                let b = self.receiver_capture(v.pos, 1 + i as u32, b);
-                let (found, _) = self.method_candidates(&b, c, &name, targs.as_deref());
+                let (found, _, _) = self.method_candidates_at(
+                    select_pos,
+                    crate::resolve::CAPTURE_RECEIVER + 1 + i as u32,
+                    b,
+                    c,
+                    &name,
+                    targs.as_deref(),
+                );
                 for mut f in found {
                     let erased: Vec<Type> =
                         f.params.iter().map(|p| self.types().erasure(p)).collect();

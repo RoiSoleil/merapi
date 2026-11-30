@@ -159,6 +159,7 @@ basic/protected-constants-super-release8
 basic/qualified-super-method-ref
 basic/raw-explicit-type-arg
 basic/raw-overrider-hides-interface-method
+basic/receiver-capture-per-select
 basic/record-accessor-override
 basic/record-basic
 basic/record-compact-abrupt
@@ -228,6 +229,7 @@ errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/bad-operands
+errors/candidate-scope-order
 errors/cant-resolve-method-args
 errors/cant-resolve-type
 errors/cant-resolve-var
@@ -336,6 +338,7 @@ errors/private-site-access
 errors/public-class-name
 errors/qualified-super
 errors/qualified-super-errors
+errors/receiver-capture-per-select
 errors/record-accessor-override
 errors/record-compact-abrupt
 errors/record-equals-erasure-clash

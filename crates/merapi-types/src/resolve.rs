@@ -2108,7 +2108,7 @@ impl Types<'_> {
                 1 => Best::WrongMth,
                 _ => Best::WrongMths,
             };
-            for m in scope_order(&applicable) {
+            for m in scope_order(candidates, &applicable) {
                 best = if best.is_error() {
                     Best::Found(m)
                 } else {
@@ -2153,6 +2153,8 @@ impl Types<'_> {
                     v.push(c.method);
                 }
             }
+            let mut v = scope_order(candidates, &v);
+            v.reverse();
             v
         };
         let selection = match prev {
@@ -2345,18 +2347,15 @@ impl Types<'_> {
     }
 }
 
-fn scope_order(methods: &[MethodId]) -> Vec<MethodId> {
-    let mut out = Vec::with_capacity(methods.len());
-    let mut start = 0;
-    while start < methods.len() {
-        let class = methods[start].class;
-        let end = methods[start..]
+fn scope_order(candidates: &[MethodId], methods: &[MethodId]) -> Vec<MethodId> {
+    let mut out = methods.to_vec();
+    out.sort_by_key(|m| {
+        let rank = candidates
             .iter()
-            .position(|m| m.class != class)
-            .map_or(methods.len(), |n| start + n);
-        out.extend(methods[start..end].iter().rev());
-        start = end;
-    }
+            .position(|c| c.class == m.class)
+            .unwrap_or(usize::MAX);
+        (rank, std::cmp::Reverse(m.index))
+    });
     out
 }
 

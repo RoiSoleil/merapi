@@ -29,7 +29,8 @@ pub(crate) type CandidateCache = rustc_hash::FxHashMap<
     (Vec<Cand>, Option<Flags>),
 >;
 
-const RECEIVER_CAPTURE: u32 = 1 << 30;
+pub(crate) const CAPTURE_RECEIVER: u32 = 1 << 30;
+const CAPTURE_CANONICAL: u32 = (1 << 30) - 1;
 
 fn has_wildcard_args(t: &Type) -> bool {
     match t {
@@ -38,6 +39,20 @@ fn has_wildcard_args(t: &Type) -> bool {
                 || c.outer.as_ref().is_some_and(has_wildcard_args)
         }
         _ => false,
+    }
+}
+
+fn captured_pairs(from: &Type, to: &Type, out_from: &mut Vec<Type>, out_to: &mut Vec<Type>) {
+    if let (Type::Class(f), Type::Class(t)) = (from, to) {
+        for (a, b) in f.args.iter().zip(t.args.iter()) {
+            if matches!(a, Type::Captured(_)) && a != b {
+                out_from.push(a.clone());
+                out_to.push(b.clone());
+            }
+        }
+        if let (Some(fo), Some(to)) = (&f.outer, &t.outer) {
+            captured_pairs(fo, to, out_from, out_to);
+        }
     }
 }
 
@@ -110,6 +125,23 @@ pub enum Selection {
     Found(usize, u8),
     Ambiguous(usize, usize),
     None,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Pick {
+    Found(usize),
+    Ambiguous(Vec<usize>),
+}
+
+pub(crate) fn scope_order(cands: &[Cand], idx: &[usize]) -> Vec<usize> {
+    let mut out = idx.to_vec();
+    out.sort_by_key(|&i| {
+        let c = &cands[i];
+        let rank = cands.iter().position(|x| x.owner == c.owner).unwrap_or(i);
+        let index = c.method.map_or(i as u32, |m| m.index);
+        (rank, std::cmp::Reverse(index))
+    });
+    out
 }
 
 pub fn const_of_value(value: &ConstValue, ty: &Type) -> Option<Const> {
@@ -307,7 +339,7 @@ impl Attr<'_, '_> {
             declared.clone()
         } else {
             let site_ty = match &receiver {
-                Some(r) => r.ty.clone(),
+                Some(r) => self.site_capture(at.range.start(), CAPTURE_RECEIVER, &r.ty),
                 None if site == self.cx.class => self.cx.this_type.clone(),
                 None => Type::class(site),
             };
@@ -818,10 +850,9 @@ impl Attr<'_, '_> {
         name: &str,
         targs: Option<&[Type]>,
     ) -> (Vec<Cand>, Option<Flags>) {
-        if let Some(captured) = self.capture_member_site(site_ty) {
-            return self.method_candidates_uncached(&captured, site, name, targs);
-        }
-        if mentions_inference_state(site_ty) {
+        let base = self.member_site_base(site_ty);
+        let site_ty = base.as_ref().unwrap_or(site_ty);
+        if base.is_none() && mentions_inference_state(site_ty) {
             return self.method_candidates_uncached(site_ty, site, name, targs);
         }
         let key = (
@@ -834,31 +865,79 @@ impl Attr<'_, '_> {
         if let Some(found) = self.cx.candidates.borrow().get(&key) {
             return found.clone();
         }
-        let found = self.method_candidates_uncached(site_ty, site, name, targs);
+        let found = match &base {
+            Some(base) => {
+                let canonical = self.canonical_capture(base);
+                self.method_candidates_uncached(&canonical, site, name, targs)
+            }
+            None => self.method_candidates_uncached(site_ty, site, name, targs),
+        };
         self.cx.candidates.borrow_mut().insert(key, found.clone());
         found
+    }
+
+    pub(crate) fn method_candidates_at(
+        &self,
+        pos: TextSize,
+        role: u32,
+        site_ty: &Type,
+        site: ClassId,
+        name: &str,
+        targs: Option<&[Type]>,
+    ) -> (Vec<Cand>, Option<Flags>, Type) {
+        let (mut cands, hidden) = self.method_candidates(site_ty, site, name, targs);
+        let Some(base) = self.member_site_base(site_ty) else {
+            return (cands, hidden, site_ty.clone());
+        };
+        let captured = self.mref_capture(pos, role, &base);
+        let Some(types) = self.types().mt else {
+            return (cands, hidden, captured);
+        };
+        let mut from = Vec::new();
+        let mut to = Vec::new();
+        captured_pairs(
+            &self.canonical_capture(&base),
+            &captured,
+            &mut from,
+            &mut to,
+        );
+        if !from.is_empty() {
+            for c in &mut cands {
+                c.params = c
+                    .params
+                    .iter()
+                    .map(|p| types.subst(p, &from, &to))
+                    .collect();
+                c.ret = types.subst(&c.ret, &from, &to);
+                c.thrown = c
+                    .thrown
+                    .iter()
+                    .map(|t| types.subst(t, &from, &to))
+                    .collect();
+            }
+        }
+        (cands, hidden, captured)
+    }
+
+    pub(crate) fn site_capture(&self, pos: TextSize, role: u32, site_ty: &Type) -> Type {
+        match self.member_site_base(site_ty) {
+            Some(base) => self.mref_capture(pos, role, &base),
+            None => site_ty.clone(),
+        }
+    }
+
+    fn canonical_capture(&self, base: &Type) -> Type {
+        self.mref_capture(TextSize::from(u32::MAX), CAPTURE_CANONICAL, base)
     }
 
     fn member_site_base(&self, site_ty: &Type) -> Option<Type> {
         let mt = self.types().mt?;
         let base = match site_ty {
-            Type::TypeVar(_) | Type::Captured(_) => mt.upper_bound(site_ty),
+            Type::TypeVar(_) | Type::Captured(_) => mt.skip_type_vars(site_ty),
             Type::Class(_) => site_ty.clone(),
             _ => return None,
         };
         has_wildcard_args(&base).then_some(base)
-    }
-
-    fn capture_member_site(&self, site_ty: &Type) -> Option<Type> {
-        let base = self.member_site_base(site_ty)?;
-        Some(self.types().mt?.capture(&base))
-    }
-
-    pub(crate) fn receiver_capture(&self, pos: TextSize, index: u32, site_ty: &Type) -> Type {
-        match self.member_site_base(site_ty) {
-            Some(base) => self.mref_capture(pos, RECEIVER_CAPTURE + index, &base),
-            None => site_ty.clone(),
-        }
     }
 
     fn method_candidates_uncached(
@@ -1108,6 +1187,7 @@ impl Attr<'_, '_> {
     }
 
     pub fn select(&self, cands: &[Cand], args: &[Expr]) -> Selection {
+        let k = args.len();
         for phase in 1..=3u8 {
             let applicable: Vec<usize> = (0..cands.len())
                 .filter(|&i| self.applicable(&cands[i], args, phase))
@@ -1115,54 +1195,79 @@ impl Attr<'_, '_> {
             if applicable.is_empty() {
                 continue;
             }
-            let k = args.len();
-            let maximal: Vec<usize> = applicable
-                .iter()
-                .copied()
-                .filter(|&i| {
-                    !applicable.iter().any(|&j| {
-                        j != i
-                            && self.more_specific(&cands[j], &cands[i], phase, k)
-                            && !self.more_specific(&cands[i], &cands[j], phase, k)
-                    })
-                })
-                .collect();
-            if maximal.len() == 1 {
-                return Selection::Found(maximal[0], phase);
-            }
-            if maximal.is_empty() {
-                return Selection::Ambiguous(applicable[0], applicable[1]);
-            }
-            let same = maximal
-                .iter()
-                .all(|&i| cands[i].params == cands[maximal[0]].params);
-            if same {
-                let types = self.types();
-                let mut best = maximal[0];
-                for &other in &maximal[1..] {
-                    let (b, o) = (&cands[best], &cands[other]);
-                    if b.owner != o.owner {
-                        if types.is_subclass(o.owner, b.owner) {
-                            best = other;
-                            continue;
+            let mut best: Option<Pick> = None;
+            for m in scope_order(cands, &applicable) {
+                best = Some(match best {
+                    None => Pick::Found(m),
+                    Some(Pick::Found(b)) => self.pick_pair(cands, m, b, phase, k),
+                    Some(Pick::Ambiguous(mut list)) => {
+                        let mut m_more = true;
+                        let mut all_more = true;
+                        for &s in &list {
+                            let r = self.pick_pair(cands, m, s, phase, k);
+                            m_more &= r == Pick::Found(m);
+                            all_more &= r == Pick::Found(s);
                         }
-                        if types.is_subclass(b.owner, o.owner) {
-                            continue;
+                        if m_more {
+                            Pick::Found(m)
+                        } else {
+                            if !all_more && !list.contains(&m) {
+                                list.insert(0, m);
+                            }
+                            Pick::Ambiguous(list)
                         }
                     }
-                    let b_abstract = b.flags.contains(Flags::ABSTRACT);
-                    let o_abstract = o.flags.contains(Flags::ABSTRACT);
-                    if b_abstract && !o_abstract {
-                        best = other;
-                    } else if !b_abstract && !o_abstract {
-                        return Selection::Ambiguous(other, best);
-                    }
+                });
+            }
+            return match best {
+                Some(Pick::Ambiguous(list)) if list.len() >= 2 => {
+                    let n = list.len();
+                    Selection::Ambiguous(list[n - 1], list[n - 2])
                 }
-                return Selection::Found(best, phase);
-            }
-            return Selection::Ambiguous(maximal[0], maximal[1]);
+                Some(Pick::Ambiguous(list)) => Selection::Found(list[0], phase),
+                Some(Pick::Found(i)) => Selection::Found(i, phase),
+                None => Selection::None,
+            };
         }
         Selection::None
+    }
+
+    fn pick_pair(&self, cands: &[Cand], m1: usize, m2: usize, phase: u8, k: usize) -> Pick {
+        if m1 == m2 {
+            return Pick::Found(m1);
+        }
+        let m1_more = self.more_specific(&cands[m1], &cands[m2], phase, k);
+        let m2_more = self.more_specific(&cands[m2], &cands[m1], phase, k);
+        if m1_more && m2_more {
+            let (a, b) = (&cands[m1], &cands[m2]);
+            if a.params != b.params {
+                return Pick::Ambiguous(vec![m2, m1]);
+            }
+            let types = self.types();
+            if a.owner != b.owner {
+                if types.is_subclass(a.owner, b.owner) {
+                    return Pick::Found(m1);
+                }
+                if types.is_subclass(b.owner, a.owner) {
+                    return Pick::Found(m2);
+                }
+            }
+            let a_abstract = a.flags.contains(Flags::ABSTRACT);
+            let b_abstract = b.flags.contains(Flags::ABSTRACT);
+            return match (a_abstract, b_abstract) {
+                (true, false) => Pick::Found(m2),
+                (false, true) => Pick::Found(m1),
+                (true, true) => Pick::Found(m2),
+                (false, false) => Pick::Ambiguous(vec![m2, m1]),
+            };
+        }
+        if m1_more {
+            return Pick::Found(m1);
+        }
+        if m2_more {
+            return Pick::Found(m2);
+        }
+        Pick::Ambiguous(vec![m2, m1])
     }
 
     pub fn conversion_text(&self, arg: &Expr, param: &Type) -> String {
@@ -1276,6 +1381,13 @@ impl Attr<'_, '_> {
         } else {
             &filtered[..]
         };
+        let all: Vec<usize> = (0..cands.len()).collect();
+        let listed: Vec<Cand> = scope_order(cands, &all)
+            .into_iter()
+            .rev()
+            .map(|i| cands[i].clone())
+            .collect();
+        let cands = &listed[..];
         if cands.len() == 1 && compact && self.compress_mismatch(&cands[0], args) {
             return;
         }
