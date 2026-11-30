@@ -1901,7 +1901,11 @@ impl MethodRefArg<'_, '_> {
             is_static
         };
         if !ctor && (n == k || unbound) && bad_kind {
-            let sig = format!("{}({})", info.name, types.display_list(&info.params));
+            let sig = format!(
+                "{}({})",
+                info.name,
+                self.env.types().display_list(&info.params)
+            );
             return Err(self.fail(if !static_sel {
                 format!("unexpected static method {sig} found in bound lookup")
             } else if is_static {
