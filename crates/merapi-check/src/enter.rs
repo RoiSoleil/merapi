@@ -3315,6 +3315,65 @@ impl Sources {
         }
     }
 
+    pub fn source_as_super(
+        &self,
+        model: &Model,
+        t: &Type,
+        target: ClassId,
+        depth: u32,
+    ) -> Option<Type> {
+        let c = t.class_id()?;
+        if c == target {
+            return Some(t.clone());
+        }
+        if depth > 32 {
+            return None;
+        }
+        let types = Types::new(model, &self.syms);
+        let Some(i) = self.class_index(c) else {
+            return crate::generics::TypeOps::as_super(&types, t, target);
+        };
+        if SUPERS.with(|s| s.borrow().contains(&i)) {
+            return None;
+        }
+        let mut from = Vec::new();
+        let mut to = Vec::new();
+        let mut raw = false;
+        let mut level = Some((t.clone(), i));
+        while let Some((lt, li)) = level {
+            let params = self.class_vars(li);
+            let Type::Class(ct) = &lt else {
+                break;
+            };
+            if !params.is_empty() {
+                if ct.args.len() == params.len() {
+                    from.extend(params.iter().map(|(_, v)| *v));
+                    to.extend(ct.args.iter().cloned());
+                } else {
+                    raw = true;
+                }
+            }
+            level = match (&ct.outer, self.classes()[li].has_outer_this) {
+                (Some(o), true) => self.instance_outer(li).map(|oi| (o.clone(), oi)),
+                _ => None,
+            };
+        }
+        let s = self.supers(model, i);
+        for st in s.superclass.iter().chain(s.interfaces.iter()) {
+            let st = if raw {
+                st.erasure(model)
+            } else if from.is_empty() {
+                st.clone()
+            } else {
+                crate::generics::TypeOps::subst(&types, st, &from, &to)
+            };
+            if let Some(found) = self.source_as_super(model, &st, target, depth + 1) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     pub fn source_this_type(&self, index: usize) -> Type {
         let class = &self.classes()[index];
         let args: Vec<Type> = self
@@ -4204,12 +4263,8 @@ impl TypeScope<'_> {
                 let t = sources.source_this_type(idx);
                 return needs_signature(&t).then_some(t);
             }
-            if !SUPERS.with(|s| s.borrow().contains(&idx))
-                && self.model.is_subclass(c.id, outer).unwrap_or(false)
-            {
-                let types = Types::new(self.model, &sources.syms);
-                let this = sources.source_this_type(idx);
-                let t = crate::generics::TypeOps::as_super(&types, &this, outer)?;
+            let this = sources.source_this_type(idx);
+            if let Some(t) = sources.source_as_super(self.model, &this, outer, 0) {
                 if static_only && needs_signature(&this) {
                     return None;
                 }
