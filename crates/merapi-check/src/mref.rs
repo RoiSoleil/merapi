@@ -5,7 +5,8 @@ use merapi_span::{Symbol, TextSize};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgCheck, ArgType, CandidateOutcome, DeferredArg, DeferredMode, Instantiation,
-    MethodCheckDetail, MethodType, Phase, Resolution, Selection, Stuck, Target, Warner,
+    MethodCheckDetail, MethodCheckError, MethodType, Phase, Resolution, Selection, Stuck, Target,
+    Warner,
 };
 
 use crate::attr::{Attr, LocalInfo, start};
@@ -721,12 +722,28 @@ impl<'a, 'c> Attr<'a, 'c> {
         target: Target<'_>,
         pos: TextSize,
     ) -> Option<Instantiation<'static>> {
+        self.mref_instantiate_checked(l, targs, target, pos)?.ok()
+    }
+
+    fn mref_instantiate_checked(
+        &self,
+        l: &Lookup,
+        targs: Option<&[Type]>,
+        target: Target<'_>,
+        pos: TextSize,
+    ) -> Option<Result<Instantiation<'static>, MethodCheckError>> {
         let mt = self.types().mt?;
         let args: Vec<ArgType<'static>> = l
             .args
             .iter()
             .enumerate()
-            .map(|(i, a)| ArgType::Standalone(self.mref_capture(pos, CAPTURE_PARAM + i as u32, a)))
+            .map(|(i, a)| {
+                let u = match a {
+                    Type::Captured(_) => mt.cvar_upper_bound(a),
+                    _ => a.clone(),
+                };
+                ArgType::Standalone(self.mref_capture(pos, CAPTURE_PARAM + i as u32, &u))
+            })
             .collect();
         let m = l.method?;
         let r = if l.diamond {
@@ -736,7 +753,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let cap = self.site_capture(pos, CAPTURE_SITE, &l.site);
             mt.check_method(&cap, m, &args, targs, l.phase, target)
         };
-        r.ok()
+        Some(r)
     }
 
     pub(crate) fn mref_capture(&self, pos: TextSize, role: u32, t: &Type) -> Type {
@@ -877,6 +894,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Target::Assign(&desc.ret)
         };
         let mut unchecked = false;
+        let mut targeted_error = None;
         let inst = match lookup.kind {
             Kind::ArrayCtor => MethodType::new(
                 vec![Type::Primitive(PrimitiveType::Int)],
@@ -884,21 +902,31 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Vec::new(),
             ),
             Kind::ArrayClone => MethodType::new(Vec::new(), lookup.site.clone(), Vec::new()),
-            _ => match self.mref_instantiate(&lookup, targs.as_deref(), target, pos) {
-                Some(Instantiation::Done(i)) => {
-                    unchecked = i.unchecked;
-                    i.method_type.clone()
+            _ => {
+                let inst =
+                    match self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos) {
+                        Some(Ok(i)) => Some(i),
+                        Some(Err(e)) if !void => {
+                            targeted_error = Some(e);
+                            self.mref_instantiate(&lookup, targs.as_deref(), Target::None, pos)
+                        }
+                        _ => None,
+                    };
+                match inst {
+                    Some(Instantiation::Done(i)) => {
+                        unchecked = i.unchecked;
+                        i.method_type.clone()
+                    }
+                    Some(Instantiation::Partial(p)) => {
+                        let mt = self.types().mt.expect("merapi-types");
+                        MethodType::new(lookup.args.clone(), p.return_type(mt), Vec::new())
+                    }
+                    None => {
+                        self.mref_return_error(at, &lookup, targeted_error.as_ref());
+                        return Expr::error(pos);
+                    }
                 }
-                Some(Instantiation::Partial(p)) => {
-                    let mt = self.types().mt.expect("merapi-types");
-                    MethodType::new(lookup.args.clone(), p.return_type(mt), Vec::new())
-                }
-                None => {
-                    let frag = "bad return type in method reference".to_string();
-                    self.functional_error(at, &frag, &frag);
-                    return Expr::error(pos);
-                }
-            },
+            }
         };
         let mut res_ty = self.mref_result_type(&lookup, &inst);
         if unchecked {
@@ -918,6 +946,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             if ok && w.has_non_silent_unchecked() {
                 let args = [self.display(&res_ty), self.display(&desc.ret)];
                 self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
+            }
+            if !ok && targeted_error.is_some() {
+                self.mref_return_error(at, &lookup, targeted_error.as_ref());
+                return Expr::error(pos);
             }
             if !ok {
                 let frag = format!(
@@ -1023,6 +1055,38 @@ impl<'a, 'c> Attr<'a, 'c> {
                 javac_name,
             ],
         );
+    }
+
+    fn mref_return_error(
+        &mut self,
+        at: merapi_span::Span,
+        lookup: &Lookup,
+        e: Option<&MethodCheckError>,
+    ) {
+        let Some(e) = e else {
+            let frag = "bad return type in method reference".to_string();
+            self.functional_error(at, &frag, &frag);
+            return;
+        };
+        let frag = format!(
+            "bad return type in lambda expression\n  {}",
+            self.check_error_message(e)
+        );
+        let msg = format!(
+            "{}{}{}",
+            crate::lambda::indent(&frag, 2),
+            self.where_clause(&self.mref_tvars(lookup)),
+            self.types().take_capture_where()
+        );
+        self.error(messages::FUNCTIONAL_PROB, at, &[msg, frag]);
+    }
+
+    fn mref_tvars(&self, lookup: &Lookup) -> Vec<Type> {
+        lookup
+            .method
+            .and_then(|m| self.model().method(m))
+            .map(|i| i.type_params.iter().map(|&v| Type::TypeVar(v)).collect())
+            .unwrap_or_default()
     }
 
     fn check_mref_deprecated(&mut self, lookup: &Lookup, at: merapi_span::Span) {
@@ -2051,7 +2115,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
                 }
             }
         };
-        let thrown = match &inst {
+        let mut thrown = match &inst {
             Some(Instantiation::Done(i)) => i.method_type.throws.to_vec(),
             _ => Vec::new(),
         };
@@ -2066,8 +2130,21 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         let ret = match inst {
             None => lookup.site.clone(),
             Some(Instantiation::Partial(p)) => {
+                let standalone = lookup
+                    .method
+                    .and_then(|m| cx.types.model().method(m))
+                    .is_some_and(|i| {
+                        let mentions = |t: &Type| crate::generics::mentions(t, &i.type_params);
+                        !i.type_params.is_empty()
+                            && !mentions(&i.ret)
+                            && !i.throws.iter().any(mentions)
+                    });
                 if lookup.kind == Kind::Ctor && !lookup.diamond {
                     lookup.site.clone()
+                } else if standalone {
+                    thrown = p.thrown_types(cx.types);
+                    let ret = p.return_type(cx.types);
+                    env.mref_result_type(&lookup, &MethodType::new(Vec::new(), ret, Vec::new()))
                 } else {
                     let thrown = cx.check_nested_call_thrown(&p, &desc.ret).map_err(|d| {
                         MethodCheckDetail::functional_with(

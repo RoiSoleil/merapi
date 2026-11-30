@@ -131,7 +131,9 @@ basic/most-specific-lambda-primitive
 basic/most-specific-mref-loose-params
 basic/most-specific-mref-static-kind
 basic/mref-capture-return
+basic/mref-capture-stable
 basic/mref-exact-loose-params
+basic/mref-exact-static-form
 basic/mref-exact-wildcard-return
 basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
@@ -343,6 +345,8 @@ errors/methodref-errors
 errors/missing-return
 errors/missing-symbol
 errors/modifiers
+errors/mref-capture-stable
+errors/mref-exact-static-form
 errors/mref-get-class-receiver
 errors/mref-static-kind
 errors/mref-unchecked-erased-return

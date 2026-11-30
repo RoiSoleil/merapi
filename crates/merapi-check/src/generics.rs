@@ -56,7 +56,7 @@ pub trait TypeOps {
     }
 }
 
-fn mentions(t: &Type, vars: &[TypeVarId]) -> bool {
+pub(crate) fn mentions(t: &Type, vars: &[TypeVarId]) -> bool {
     match t {
         Type::TypeVar(v) => vars.contains(v),
         Type::Class(c) => {
