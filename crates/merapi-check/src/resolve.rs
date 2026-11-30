@@ -1128,6 +1128,29 @@ impl Attr<'_, '_> {
             if let Some(i) = same_key {
                 let both_abstract =
                     out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT);
+                if !both_abstract
+                    && let (Some(mt), Some(old)) = (self.types().mt, out[i].method)
+                    && id.class != old.class
+                {
+                    let types = self.types();
+                    let iface = |c| types.is_interface(c);
+                    if types.is_subclass(old.class, id.class)
+                        && (!iface(old.class) || iface(id.class))
+                        && mt.overrides(old, id, old.class, false)
+                    {
+                        continue;
+                    }
+                    if types.is_subclass(id.class, old.class)
+                        && (!iface(id.class) || iface(old.class))
+                        && mt.overrides(id, old, id.class, false)
+                        && self.accessible(id.class, info.flags, site)
+                    {
+                        let mut candidate = self.member_cand(site_ty, id.class, info, targs);
+                        candidate.method = Some(id);
+                        out[i] = candidate;
+                        continue;
+                    }
+                }
                 if both_abstract && id.class != out[i].owner {
                     let types = self.types();
                     if types.is_subclass(out[i].owner, id.class) {
