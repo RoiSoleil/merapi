@@ -87,6 +87,7 @@ impl Types<'_> {
         match self.member_subst(site, m.class) {
             MemberSubst::None => mt,
             MemberSubst::Erase => self.erase_method_type(&mt),
+            MemberSubst::Subst(from, to) if from == to => mt,
             MemberSubst::Subst(from, to) => self.subst_method_type(&mt, &from, &to),
         }
     }
