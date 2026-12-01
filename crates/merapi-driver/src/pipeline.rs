@@ -345,6 +345,7 @@ pub fn compile(
         )]);
     }
     let enter_only = requested && !host && options.proc_mode_is("only");
+    let mut generated_files: Vec<PathBuf> = Vec::new();
     if host {
         if merapi_jvm::is_embedded() && !merapi_jvm::attached() {
             return ExitCode::Delegate;
@@ -391,6 +392,7 @@ pub fn compile(
                         && !files.contains(&id)
                     {
                         files.push(id);
+                        generated_files.push(canonical(&path));
                     }
                 }
                 for (path, text) in rewritten {
@@ -599,6 +601,7 @@ pub fn compile(
             source_level >= 9,
             (44 + jdk) as u16,
             &parse_module_info,
+            &generated_files,
         );
         if let Some((key, id, unit, diagnostics)) = loaded.into_inner() {
             implicit_rewritten.insert(key, id);

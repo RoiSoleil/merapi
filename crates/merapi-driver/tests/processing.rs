@@ -257,3 +257,60 @@ fn edited_relative_sources(count: usize, runs: usize) {
         assert!(out.join("q/Use.class").is_file());
     }
 }
+
+#[test]
+fn generated_sources_join_the_patched_module() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    let main = root.join("main");
+    std::fs::create_dir_all(main.join("q")).unwrap();
+    std::fs::write(
+        main.join("module-info.java"),
+        "module m {\n    exports q;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        main.join("q/Api.java"),
+        "package q;\npublic interface Api {}\n",
+    )
+    .unwrap();
+    let status = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(["-d", "main-out", "main/module-info.java", "main/q/Api.java"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let args = |out: &str, generated: &str| -> Vec<String> {
+        vec![
+            "-d".into(),
+            out.into(),
+            "-s".into(),
+            generated.into(),
+            "--module-path".into(),
+            "main-out".into(),
+            "-cp".into(),
+            processors.display().to_string(),
+            "-processorpath".into(),
+            processors.display().to_string(),
+            "--patch-module".into(),
+            "m=main-out:src".into(),
+            "--add-reads".into(),
+            "m=ALL-UNNAMED".into(),
+            "src/p/A.java".into(),
+        ]
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(args("javac-out", "javac-gen"))
+        .output()
+        .unwrap();
+    check(&expected);
+    let actual = merapi(root, &jdk, &["--mode=javac"])
+        .args(args("merapi-out", "merapi-gen"))
+        .output()
+        .unwrap();
+    check(&actual);
+    assert!(root.join("merapi-out/p/AGen.class").is_file());
+}
