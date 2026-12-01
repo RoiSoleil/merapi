@@ -407,11 +407,11 @@ impl InferenceContext {
         if bound2 == Type::Infer(v) {
             return false;
         }
-        let prev: Vec<Type> = self.vars.borrow()[idx].bounds[kind.idx()].clone();
-        for b in &prev {
-            if types.is_same_type(b, &bound2) {
-                return false;
-            }
+        if self.vars.borrow()[idx].bounds[kind.idx()]
+            .iter()
+            .any(|b| types.is_same_type(b, &bound2))
+        {
+            return false;
         }
         self.vars.borrow_mut()[idx].bounds[kind.idx()].insert(0, bound2.clone());
         self.notify_bound_change(idx, kind, bound2, false);
@@ -494,6 +494,9 @@ impl InferenceContext {
     }
 
     pub fn as_inst_type(&self, types: &Types, t: &Type) -> Type {
+        if !mentions(t, &mut |x| matches!(x, Type::Infer(_))) {
+            return t.clone();
+        }
         let (from, to): (Vec<Type>, Vec<Type>) = self
             .vars
             .borrow()
@@ -511,6 +514,9 @@ impl InferenceContext {
     }
 
     pub fn as_origin_type(&self, types: &Types, t: &Type) -> Type {
+        if !mentions(t, &mut |x| matches!(x, Type::Infer(_))) {
+            return t.clone();
+        }
         let (from, to): (Vec<Type>, Vec<Type>) = self
             .vars
             .borrow()
@@ -751,6 +757,12 @@ impl InferenceContext {
         let to = [to.clone()];
         let mut changed: Vec<(BoundKind, Type)> = Vec::new();
         for kind in ALL_BOUNDS {
+            if !self.vars.borrow()[idx].bounds[kind.idx()]
+                .iter()
+                .any(|t| mentions(t, &mut |x| x == &from[0]))
+            {
+                continue;
+            }
             let prev = self.vars.borrow()[idx].bounds[kind.idx()].clone();
             let (deps, keep): (Vec<Type>, Vec<Type>) = prev
                 .into_iter()
