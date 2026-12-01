@@ -60,6 +60,7 @@ struct Bridges<'a> {
     declared: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
     members: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
     truncated: Cell<bool>,
+    subclass: RefCell<FxHashMap<(ClassId, ClassId), bool>>,
 }
 
 const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
@@ -197,8 +198,20 @@ impl Bridges<'_> {
         }
     }
 
+    fn is_subclass(&self, c: ClassId, base: ClassId) -> bool {
+        if c == base {
+            return true;
+        }
+        if let Some(&v) = self.subclass.borrow().get(&(c, base)) {
+            return v;
+        }
+        let v = self.types.is_subclass(c, base);
+        self.subclass.borrow_mut().insert((c, base), v);
+        v
+    }
+
     fn is_member_of(&self, m: &M, c: ClassId) -> bool {
-        m.owner == c || (self.types.is_subclass(c, m.owner) && self.inherited_in(m, c))
+        m.owner == c || (self.is_subclass(c, m.owner) && self.inherited_in(m, c))
     }
 
     fn overrides(&self, m: &M, other: &M, origin: ClassId) -> bool {
@@ -212,7 +225,7 @@ impl Bridges<'_> {
             return mt.overrides(a, b, origin, false);
         }
         if self.overridable_in(other, m.owner)
-            && self.types.is_subclass(m.owner, other.owner)
+            && self.is_subclass(m.owner, other.owner)
             && self.params_in(m, m.owner) == self.params_in(other, m.owner)
         {
             return true;
@@ -336,7 +349,7 @@ impl Bridges<'_> {
                     return Some(cand.clone());
                 }
                 let direct = self.overridable_in(meth, cand.owner)
-                    && self.types.is_subclass(cand.owner, meth.owner)
+                    && self.is_subclass(cand.owner, meth.owner)
                     && cand.descriptor == meth.descriptor;
                 let inherited = !cand.flags.contains(Flags::ABSTRACT)
                     && self.overridable_in(meth, origin)
@@ -398,7 +411,7 @@ impl Bridges<'_> {
                     (Some(b), _) if b.owner == meth.owner && b.descriptor == meth.descriptor => {
                         true
                     }
-                    (Some(b), Some(i)) => !self.types.is_subclass(b.owner, i.owner),
+                    (Some(b), Some(i)) => !self.is_subclass(b.owner, i.owner),
                     _ => false,
                 };
                 if !fresh {
@@ -476,6 +489,7 @@ pub fn bridges(
         declared: RefCell::new(FxHashMap::default()),
         members: RefCell::new(FxHashMap::default()),
         truncated: Cell::new(false),
+        subclass: RefCell::new(FxHashMap::default()),
     };
     let own = b.computed(class, 0);
     let superclass = b.superclass(class);
