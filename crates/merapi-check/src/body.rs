@@ -47,10 +47,8 @@ pub fn field_constant(cx: &ClassCx<'_>, field: usize) -> Option<Const> {
     EVALUATING.with(|e| e.borrow_mut().push(key));
     let source = cx.header.fields[field];
     let init = cx
-        .sources
-        .members(cx.index)
-        .into_iter()
-        .nth(source.member)
+        .members()
+        .get(source.member)
         .and_then(|m| match m {
             ast::Member::FieldDecl(f) => f.declarators().nth(source.declarator),
             _ => None,

@@ -42,9 +42,15 @@ pub struct ClassCx<'a> {
         std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, u32, Type), Type>>,
     pub(crate) mref_unchecked:
         std::cell::RefCell<std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
+    members: std::cell::OnceCell<Vec<ast::Member>>,
 }
 
 impl ClassCx<'_> {
+    pub fn members(&self) -> &[ast::Member] {
+        self.members
+            .get_or_init(|| self.sources.members(self.index))
+    }
+
     pub fn next_id(&self) -> u32 {
         let id = self.ids.get();
         self.ids.set(id + 1);
@@ -61,10 +67,8 @@ impl ClassCx<'_> {
         if source.member == usize::MAX {
             return true;
         }
-        self.sources
-            .members(self.index)
-            .into_iter()
-            .nth(source.member)
+        self.members()
+            .get(source.member)
             .and_then(|m| match m {
                 ast::Member::FieldDecl(f) => f.declarators().nth(source.declarator),
                 _ => None,
@@ -1479,6 +1483,7 @@ impl<'a> ClassCx<'a> {
             capture_slots: Default::default(),
             mref_captures: Default::default(),
             mref_unchecked: Default::default(),
+            members: std::cell::OnceCell::new(),
         })
     }
 
@@ -1729,16 +1734,13 @@ pub fn attribute_with<'a>(
     }
     if sources.options.lints & crate::lint::category_bit("overloads") != 0 {
         let mut attr = Attr::new(&cx, false);
-        attr.lint_overloads(&cx, &sources.members(index));
+        attr.lint_overloads(&cx, cx.members());
         diagnostics.extend(attr.diags);
     }
-    diagnostics.extend(crate::lints::signature_deprecations(
-        &cx,
-        &sources.members(index),
-    ));
+    diagnostics.extend(crate::lints::signature_deprecations(&cx, cx.members()));
     diagnostics.extend(crate::lints::autocloseable_class(
         &cx,
-        &sources.members(index),
+        cx.members(),
         sources.class_pos(index),
         &sources.class_node(index)?,
     ));

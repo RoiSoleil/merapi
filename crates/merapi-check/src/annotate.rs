@@ -1966,8 +1966,8 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
             &[shown],
         );
     }
-    let members = cx.sources.members(cx.index);
-    for m in &members {
+    let members = cx.members();
+    for m in members {
         let ast::Member::MethodDecl(md) = m else {
             continue;
         };
