@@ -415,11 +415,13 @@ impl CompilationUnit {
     }
 
     pub fn is_implicitly_declared_class(&self) -> bool {
-        self.members().any(|m| {
-            matches!(
-                m,
-                Member::FieldDecl(_) | Member::MethodDecl(_) | Member::ConstructorDecl(_)
-            )
+        self.syntax.green().children().any(|c| {
+            c.as_node().is_some_and(|n| {
+                matches!(
+                    SyntaxKind::from_raw(n.kind().0),
+                    SyntaxKind::FIELD_DECL | SyntaxKind::METHOD_DECL | SyntaxKind::CONSTRUCTOR_DECL
+                )
+            })
         })
     }
 }
