@@ -314,3 +314,31 @@ pub const POTENTIALLY_AMBIGUOUS_OVERLOAD: MessageKey = MessageKey {
     javac: "{0} in {1} is potentially ambiguous with {2} in {3}",
     ecj: "{0} in {1} is potentially ambiguous with {2} in {3}",
 };
+
+pub const INCONSISTENT_WHITE_SPACE_INDENTATION: MessageKey = MessageKey {
+    code: "W4037",
+    merapi: "inconsistent white space indentation",
+    javac: "inconsistent white space indentation",
+    ecj: "inconsistent white space indentation",
+};
+
+pub const TRAILING_WHITE_SPACE_WILL_BE_REMOVED: MessageKey = MessageKey {
+    code: "W4038",
+    merapi: "trailing white space will be removed",
+    javac: "trailing white space will be removed",
+    ecj: "trailing white space will be removed",
+};
+
+pub const INCONSISTENT_WHITE_SPACE_INDENTATION_ROOT: MessageKey = MessageKey {
+    code: "W4039",
+    merapi: "inconsistent white space indentation",
+    javac: "inconsistent white space indentation",
+    ecj: "inconsistent white space indentation",
+};
+
+pub const TRAILING_WHITE_SPACE_WILL_BE_REMOVED_ROOT: MessageKey = MessageKey {
+    code: "W4040",
+    merapi: "trailing white space will be removed",
+    javac: "trailing white space will be removed",
+    ecj: "trailing white space will be removed",
+};

@@ -125,6 +125,8 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
     let key: &MessageKey = &d.key;
     if *key == crate::lint_messages::POSSIBLE_THIS_ESCAPE
         || *key == crate::lint_messages::POSSIBLE_THIS_ESCAPE_LOCATION
+        || *key == crate::lint_messages::INCONSISTENT_WHITE_SPACE_INDENTATION_ROOT
+        || *key == crate::lint_messages::TRAILING_WHITE_SPACE_WILL_BE_REMOVED_ROOT
     {
         return DiagFlags {
             root: true,
@@ -244,6 +246,100 @@ pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRan
         ) && crate::enter::javadoc_deprecated(&node)
         {
             out.push((node.text_range(), DEPRECATION));
+        }
+    }
+    out
+}
+
+fn java_whitespace(c: char) -> bool {
+    matches!(c, '\u{9}'..='\u{d}' | '\u{1c}'..='\u{1f}' | ' ')
+        || (c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}'))
+}
+
+fn indent_of(line: &str) -> usize {
+    line.chars().take_while(|c| java_whitespace(*c)).count()
+}
+
+fn blank(line: &str) -> bool {
+    line.chars().all(java_whitespace)
+}
+
+pub fn text_block_checks(text: &str) -> (bool, bool) {
+    let mut body = text.strip_prefix("\"\"\"").unwrap_or(text);
+    body = body.trim_start_matches([' ', '\t', '\u{c}']);
+    body = body.strip_prefix("\r").unwrap_or(body);
+    body = body.strip_prefix('\n').unwrap_or(body);
+    let content = body.strip_suffix("\"\"\"").unwrap_or(body);
+    if content.is_empty() {
+        return (false, false);
+    }
+    let opt_out = content.ends_with(['\n', '\r']);
+    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<Vec<char>> = normalized
+        .split('\n')
+        .map(|l| l.chars().collect())
+        .collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let last: Vec<char> = lines.last().cloned().unwrap_or_default();
+    let as_str = |l: &[char]| l.iter().collect::<String>();
+    let mut outdent = 0;
+    if !opt_out {
+        outdent = indent_of(&as_str(&last));
+        for line in &lines {
+            let line = as_str(line);
+            if !blank(&line) {
+                outdent = outdent.min(indent_of(&line));
+                if outdent == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    let start = &last[..outdent.min(last.len())];
+    let mut inconsistent = false;
+    let mut trailing = false;
+    for line in &lines {
+        if !blank(&as_str(line)) && !line.starts_with(start) {
+            inconsistent = true;
+        }
+        if outdent < line.len() && line.last().is_some_and(|c| java_whitespace(*c)) {
+            trailing = true;
+        }
+    }
+    (inconsistent, trailing)
+}
+
+pub fn text_block_warnings(
+    file: merapi_span::FileId,
+    root: &merapi_syntax::SyntaxNode,
+    suppressible: bool,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for t in root
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == merapi_syntax::SyntaxKind::TEXT_BLOCK)
+    {
+        let (inconsistent, trailing) = text_block_checks(t.text());
+        let at =
+            merapi_span::Span::new(file, merapi_span::TextRange::empty(t.text_range().start()));
+        let keys = if suppressible {
+            [
+                crate::lint_messages::INCONSISTENT_WHITE_SPACE_INDENTATION,
+                crate::lint_messages::TRAILING_WHITE_SPACE_WILL_BE_REMOVED,
+            ]
+        } else {
+            [
+                crate::lint_messages::INCONSISTENT_WHITE_SPACE_INDENTATION_ROOT,
+                crate::lint_messages::TRAILING_WHITE_SPACE_WILL_BE_REMOVED_ROOT,
+            ]
+        };
+        for (on, key) in [(inconsistent, keys[0]), (trailing, keys[1])] {
+            if on {
+                out.push(Diagnostic::warning(key).lint("text-blocks").at(at));
+            }
         }
     }
     out

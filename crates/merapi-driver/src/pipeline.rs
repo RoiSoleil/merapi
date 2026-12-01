@@ -353,6 +353,9 @@ pub fn compile(
             parsed_cache.insert(file, (unit, diagnostics));
         }
         let mut syntax_errors = false;
+        let text_blocks = reporter
+            .lint
+            .is_enabled(merapi_check::lint::category_bit("text-blocks"));
         let mut units = Vec::with_capacity(files.len());
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
@@ -360,7 +363,13 @@ pub fn compile(
             syntax_errors |= diagnostics
                 .iter()
                 .any(|d| d.severity == merapi_diag::Severity::Error);
-            reporter.emit(diagnostics);
+            if text_blocks {
+                let root = merapi_syntax::SyntaxNode::new_root(unit.green.clone());
+                let warnings = merapi_check::lint::text_block_warnings(*file, &root, jdk >= 26);
+                reporter.emit(&merge_by_position(diagnostics.clone(), warnings));
+            } else {
+                reporter.emit(diagnostics);
+            }
             units.push(ParsedFile {
                 file: unit.file,
                 path: unit.path.clone(),
