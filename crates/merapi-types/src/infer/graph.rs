@@ -264,6 +264,8 @@ pub(super) fn solve(
             ic.rollback(saved);
             ic.instantiate_as_uninferred(types, &vars_to_solve)?;
             ic.do_incorporation(types, warn)?;
+        } else {
+            ic.commit(saved);
         }
         graph.delete(node);
     }

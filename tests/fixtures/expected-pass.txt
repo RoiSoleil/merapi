@@ -499,6 +499,7 @@ lints/deprecated-types
 lints/exports
 lints/extraneous-semicolon-release17
 lints/identity
+lints/lambda-mref-raw-unchecked
 lints/maxwarns
 lints/missing-explicit-ctor-module
 lints/notes-plural

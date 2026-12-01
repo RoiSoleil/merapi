@@ -82,7 +82,7 @@ fn targets_agree(logged: Option<&Type>, current: Option<&Type>) -> bool {
 fn same_shape(a: &Type, b: &Type) -> bool {
     use merapi_model::Wildcard;
     match (a, b) {
-        (Type::Infer(_) | Type::Captured(_), _) | (_, Type::Infer(_) | Type::Captured(_)) => true,
+        (Type::Infer(_) | Type::Captured(_), _) => true,
         (Type::Class(x), Type::Class(y)) => {
             x.class == y.class
                 && x.args.len() == y.args.len()
@@ -104,13 +104,30 @@ fn same_shape(a: &Type, b: &Type) -> bool {
             _ => false,
         },
         (Type::Intersection(p), Type::Intersection(q)) => {
-            p.components.len() == q.components.len()
-                && p.components
-                    .iter()
-                    .zip(q.components.iter())
-                    .all(|(p, q)| same_shape(p, q))
+            if p.components.iter().any(synthetic) {
+                p.components.len() == q.components.len()
+                    && p.components
+                        .iter()
+                        .all(|p| q.components.iter().any(|q| same_shape(p, q)))
+            } else {
+                a == b
+            }
         }
         _ => a == b,
+    }
+}
+
+fn synthetic(t: &Type) -> bool {
+    match t {
+        Type::Infer(_) | Type::Captured(_) => true,
+        Type::Class(c) => c.args.iter().any(synthetic) || c.outer.as_ref().is_some_and(synthetic),
+        Type::Array(e) => synthetic(e),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Unbounded => false,
+            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => synthetic(b),
+        },
+        Type::Intersection(i) => i.components.iter().any(synthetic),
+        _ => false,
     }
 }
 

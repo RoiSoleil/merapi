@@ -1278,6 +1278,7 @@ impl Types<'_> {
                             ic.rollback(saved);
                             later.push(node);
                         } else {
+                            ic.commit(saved);
                             checked?;
                             warn.merge(&eager_warn);
                         }

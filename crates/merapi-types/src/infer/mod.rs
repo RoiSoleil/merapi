@@ -551,6 +551,10 @@ impl InferenceContext {
         }
     }
 
+    pub(crate) fn commit(&self, saved: Saved) {
+        self.nested_mark.set(saved.mark);
+    }
+
     pub(crate) fn rollback(&self, saved: Saved) {
         self.nested.borrow_mut().truncate(saved.nested);
         self.nested_mark.set(saved.mark);
