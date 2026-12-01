@@ -323,6 +323,25 @@ impl Attr<'_, '_> {
                     self.error(messages::TYPE_FOUND_REQ_REFERENCE, at, &[shown]);
                     Expr::error(v.pos)
                 } else {
+                    let value_based = v.ty.class_id().is_some_and(|c| {
+                        self.model()
+                            .complete(c)
+                            .is_ok_and(|i| i.flags.contains(merapi_model::Flags::VALUE_BASED))
+                    });
+                    if value_based {
+                        let at = self.span_at(start(node), node);
+                        let category = if self.cx.sources.options.javac >= 25 {
+                            "identity"
+                        } else {
+                            "synchronization"
+                        };
+                        self.warn(
+                            category,
+                            crate::lint_messages::ATTEMPT_TO_SYNCHRONIZE_ON_VALUE_BASED,
+                            at,
+                            &[],
+                        );
+                    }
                     v
                 }
             }

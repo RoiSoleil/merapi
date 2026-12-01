@@ -491,6 +491,7 @@ lints/dangling-doc-comments
 lints/deprecated-override
 lints/deprecated-types
 lints/extraneous-semicolon-release17
+lints/identity
 lints/maxwarns
 lints/notes-plural
 lints/nowarn

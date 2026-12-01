@@ -398,3 +398,10 @@ pub const INVALID_ARCHIVE_FILE: MessageKey = MessageKey {
     javac: "Unexpected file on path: {0}",
     ecj: "Unexpected file on path: {0}",
 };
+
+pub const ATTEMPT_TO_SYNCHRONIZE_ON_VALUE_BASED: MessageKey = MessageKey {
+    code: "W4049",
+    merapi: "attempt to synchronize on an instance of a value-based class",
+    javac: "attempt to synchronize on an instance of a value-based class",
+    ecj: "attempt to synchronize on an instance of a value-based class",
+};
