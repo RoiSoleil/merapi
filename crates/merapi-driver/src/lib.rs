@@ -8,6 +8,7 @@ mod pipeline;
 mod processing;
 mod release;
 mod report;
+mod times;
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -234,6 +235,7 @@ impl Early<'_, '_> {
 }
 
 pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode, Mode) {
+    times::start();
     let _working_dir = pipeline::capture_working_dir();
     let program_mode = mode_from_program(program);
     let raw_mode = last_mode(&args).unwrap_or(program_mode);

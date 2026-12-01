@@ -37,6 +37,8 @@ javac  -d out $(find src -name '*.java')      # the javac alias: javac-identical
 
 `--mode=javac`, `--mode=ecj` and `--mode=merapi` choose the behaviour explicitly. When the output is not a terminal, diagnostics use the `javac` format.
 
+`--jobs=N` sets the number of worker threads (default: one per CPU). `--times` prints the time spent in each compilation phase on standard error.
+
 ## Use with Maven
 
 ### In the Maven JVM (recommended)

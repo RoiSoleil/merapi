@@ -101,6 +101,7 @@ pub struct Options {
     pub action: Action,
     pub diagnostics: DiagnosticsFormat,
     pub jobs: Option<usize>,
+    pub times: bool,
     pub output_dir: Option<PathBuf>,
     pub class_path: Vec<PathBuf>,
     pub release: Option<String>,
@@ -562,6 +563,7 @@ impl Options {
                 "--mode=",
                 "--diagnostics=",
                 "--jobs=",
+                "--times",
                 "-J",
                 "-proc:",
                 "-implicit:",
@@ -600,7 +602,7 @@ impl Options {
                 }
                 continue;
             }
-            let merapi_only = ["--mode=", "--diagnostics=", "--jobs=", "-J"]
+            let merapi_only = ["--mode=", "--diagnostics=", "--jobs=", "--times", "-J"]
                 .iter()
                 .any(|p| arg.starts_with(p));
             if merapi_only
@@ -629,6 +631,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         action: Action::Compile,
         diagnostics: DiagnosticsFormat::Auto,
         jobs: None,
+        times: false,
         output_dir: None,
         class_path: Vec::new(),
         release: None,
@@ -667,6 +670,10 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         if let Some(jobs) = arg.strip_prefix("--jobs=") {
             options.jobs =
                 Some(parse_jobs(jobs).ok_or_else(|| invalid(messages::INVALID_FLAG, arg.clone()))?);
+            continue;
+        }
+        if arg == "--times" {
+            options.times = true;
             continue;
         }
         match arg.as_str() {
