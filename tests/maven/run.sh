@@ -7,7 +7,7 @@ java_home="${JAVA_HOME:?set JAVA_HOME to a JDK 21+}"
 library_dir="${MERAPI_LIBRARY_DIR:-$root/target/release-jni}"
 merapi_bin="${MERAPI_BIN:-$root/target/release/merapi}"
 work="${MERAPI_IT_DIR:-$root/target/maven-it}"
-export MERAPI_CACHE_DIR="${MERAPI_CACHE_DIR:-$work/cache}"
+library_cache="${MERAPI_CACHE_DIR:-$work/cache}"
 runs="${RUNS:-3}"
 big="${BIG:-0}"
 copies="${COPIES:-0}"
@@ -130,14 +130,18 @@ for mode in $modes; do
     copies "$dir"
   fi
   args=("-Dmcp.version=$mcp" "-Dlombok.version=$lombok")
+  cache=()
   case $mode in
-    merapi) args+=(-Pmerapi) ;;
+    merapi)
+      args+=(-Pmerapi)
+      cache=("MERAPI_CACHE_DIR=$library_cache")
+      ;;
     fork) args+=(-Pfork "-Dmerapi.executable=$work/bin/javac") ;;
   esac
   best=""
   for ((run = 0; run < runs; run++)); do
     start=$(now)
-    (cd "$dir" && "${maven[@]}" "${args[@]}" clean package -Dmaven.test.skip.exec=true)
+    (cd "$dir" && env ${cache[@]+"${cache[@]}"} "${maven[@]}" "${args[@]}" clean package -Dmaven.test.skip.exec=true)
     ms=$(($(now) - start))
     if [[ -z "$best" || $ms -lt $best ]]; then
       best=$ms

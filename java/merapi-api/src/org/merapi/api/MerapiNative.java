@@ -3,9 +3,13 @@ package org.merapi.api;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
+import java.net.JarURLConnection;
 import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -20,16 +24,23 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.jar.JarEntry;
 
 final class MerapiNative {
     private static final String NAME = System.mapLibraryName("merapi_jni");
+    private static final String STAMP = ".stamp";
+    private static final String COPIES = "-copies";
     private static final int MAX_COPIES = 64;
     private static final Duration STALE = Duration.ofDays(30);
     private static boolean loaded;
+    private static Throwable failure;
+    private static UserPrincipal user;
 
     private MerapiNative() {
     }
@@ -37,6 +48,10 @@ final class MerapiNative {
     static native Object[] compile(String[] args, String javaHome, boolean listener, boolean attach);
 
     static native String checkOptions(String[] args);
+
+    private interface Bytes {
+        byte[] read() throws IOException;
+    }
 
     private static Path besideJar() {
         try {
@@ -59,129 +74,168 @@ final class MerapiNative {
         return system + "-" + machine;
     }
 
-    private static boolean windows() {
-        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+    private static String env(String name) {
+        String value = System.getenv(name);
+        return value == null || value.isEmpty() ? null : value;
     }
 
-    private static Path cacheRoot() {
-        String configured = System.getenv("MERAPI_CACHE_DIR");
-        if (configured != null && !configured.isEmpty()) {
+    private static Path platformCache() {
+        String configured = env("MERAPI_CACHE_DIR");
+        if (configured != null) {
             return Path.of(configured);
         }
-        String base;
-        if (windows()) {
-            base = System.getenv("LOCALAPPDATA");
-        } else if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("mac")) {
-            String home = System.getenv("HOME");
-            base = home == null ? null : Path.of(home, "Library", "Caches").toString();
-        } else {
-            base = System.getenv("XDG_CACHE_HOME");
-            if (base == null || base.isEmpty()) {
-                String home = System.getenv("HOME");
-                base = home == null ? null : Path.of(home, ".cache").toString();
-            }
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        String home = env("HOME");
+        if (os.startsWith("windows")) {
+            String local = env("LOCALAPPDATA");
+            return local == null ? null : Path.of(local, "merapi");
         }
-        if (base == null || base.isEmpty()) {
-            return Path.of(System.getProperty("java.io.tmpdir"), "merapi-" + System.getProperty("user.name", "user"));
+        if (os.startsWith("mac")) {
+            return home == null ? null : Path.of(home, "Library", "Caches", "merapi");
         }
-        return Path.of(base, "merapi");
+        String xdg = env("XDG_CACHE_HOME");
+        if (xdg != null) {
+            return Path.of(xdg, "merapi");
+        }
+        return home == null ? null : Path.of(home, ".cache", "merapi");
+    }
+
+    private static Path temporaryCache() {
+        return Path.of(System.getProperty("java.io.tmpdir"), "merapi-" + System.getProperty("user.name", "user"));
     }
 
     private static boolean posix() {
         return FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
     }
 
-    private static UserPrincipal user;
-
     private static UserPrincipal currentUser() throws IOException {
         if (user == null) {
-            Path probe = Files.createTempFile("merapi", ".owner");
-            try {
-                user = Files.getOwner(probe);
-            } finally {
-                Files.deleteIfExists(probe);
-            }
+            user = FileSystems.getDefault().getUserPrincipalLookupService()
+                    .lookupPrincipalByName(System.getProperty("user.name"));
         }
         return user;
     }
 
     private static Path privateDirectory(Path dir) throws IOException {
-        if (posix()) {
-            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-                Path parent = dir.toAbsolutePath().getParent();
-                if (parent != null) {
-                    Files.createDirectories(parent);
-                }
-                try {
-                    Files.createDirectory(dir,
-                            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-                } catch (java.nio.file.FileAlreadyExistsException e) {
-                    if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-                        throw e;
-                    }
-                }
-            }
-            PosixFileAttributes attributes = Files.readAttributes(dir, PosixFileAttributes.class,
-                    LinkOption.NOFOLLOW_LINKS);
-            Set<PosixFilePermission> permissions = attributes.permissions();
-            boolean ownGroup = attributes.group().getName().equals(attributes.owner().getName());
-            if (!attributes.owner().equals(currentUser())
-                    || (permissions.contains(PosixFilePermission.GROUP_WRITE) && !ownGroup)
-                    || permissions.contains(PosixFilePermission.OTHERS_WRITE)) {
-                throw new IOException(dir + " is not a private directory of " + System.getProperty("user.name"));
-            }
-        } else {
+        if (!posix()) {
             Files.createDirectories(dir);
+            return dir;
+        }
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                Files.createDirectory(dir,
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            } catch (FileAlreadyExistsException e) {
+                if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                    throw e;
+                }
+            }
+        }
+        PosixFileAttributes attributes = Files.readAttributes(dir, PosixFileAttributes.class,
+                LinkOption.NOFOLLOW_LINKS);
+        Set<PosixFilePermission> permissions = attributes.permissions();
+        if (!attributes.owner().equals(currentUser())
+                || permissions.contains(PosixFilePermission.GROUP_WRITE)
+                || permissions.contains(PosixFilePermission.OTHERS_WRITE)) {
+            throw new IOException(dir + " is not private to " + currentUser().getName());
         }
         return dir;
     }
 
-    private static byte[] sha256(byte[] bytes) {
+    private static Path libraries(Path root, boolean shared) throws IOException {
+        Path real;
+        if (shared) {
+            Path parent = root.toAbsolutePath().getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            real = privateDirectory(root);
+        } else {
+            Files.createDirectories(root);
+            real = root.toRealPath();
+        }
+        return privateDirectory(real.resolve("jni"));
+    }
+
+    private static List<Path> roots() {
+        List<Path> roots = new ArrayList<>();
+        Path cache = platformCache();
+        if (cache != null) {
+            roots.add(cache);
+        }
+        roots.add(temporaryCache());
+        return roots;
+    }
+
+    private static Path firstLibraries(List<IOException> problems) {
+        for (Path root : roots()) {
+            try {
+                return libraries(root, root.equals(temporaryCache()));
+            } catch (IOException | RuntimeException e) {
+                problems.add(e instanceof IOException io ? io : new IOException(e));
+            }
+        }
+        return null;
+    }
+
+    private static String stamp(Path file) throws IOException {
+        return Files.size(file) + ":" + Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toMillis();
+    }
+
+    private static boolean stamped(Path target) {
         try {
-            return MessageDigest.getInstance("SHA-256").digest(bytes);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
+            Path mark = target.resolveSibling(NAME + STAMP);
+            return Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+                    && Files.isRegularFile(mark, LinkOption.NOFOLLOW_LINKS)
+                    && Files.readString(mark, StandardCharsets.UTF_8).equals(stamp(target));
+        } catch (IOException e) {
+            return false;
         }
     }
 
-    private static boolean holds(Path file, byte[] digest) throws IOException {
-        return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                && Arrays.equals(sha256(Files.readAllBytes(file)), digest);
+    private static void touch(Path dir) {
+        try {
+            Files.setLastModifiedTime(dir, FileTime.from(Instant.now()));
+        } catch (IOException | RuntimeException e) {
+            return;
+        }
     }
 
-    private static Path place(Path dir, byte[] bytes, byte[] digest) throws IOException {
+    private static Path place(Path dir, Bytes source) throws IOException {
         privateDirectory(dir);
         Path target = dir.resolve(NAME);
-        if (holds(target, digest)) {
+        Path mark = dir.resolve(NAME + STAMP);
+        if (stamped(target)) {
+            touch(dir);
             return target;
         }
+        byte[] bytes = source.read();
         Path draft = Files.createTempFile(dir, NAME, ".tmp");
         try {
             Files.write(draft, bytes);
             Files.move(draft, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             Files.deleteIfExists(draft);
-            if (!holds(target, digest)) {
+            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+                    || !Arrays.equals(Files.readAllBytes(target), bytes)) {
                 throw e;
             }
         }
-        if (!holds(target, digest)) {
-            throw new IOException(target + " does not hold Merapi's native library");
-        }
+        Files.writeString(mark, stamp(target), StandardCharsets.UTF_8);
+        touch(dir);
         return target;
-    }
-
-    private static Path libraries() throws IOException {
-        return privateDirectory(privateDirectory(cacheRoot()).resolve("jni"));
     }
 
     private static void removeStale(Path libraries, String current) {
         Instant now = Instant.now();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(libraries)) {
             for (Path entry : entries) {
-                FileTime modified = Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS);
-                if (!entry.getFileName().toString().equals(current)
-                        && modified.toInstant().plus(STALE).isBefore(now)) {
+                String name = entry.getFileName().toString();
+                if (name.equals(current) || name.equals(current + COPIES)) {
+                    continue;
+                }
+                FileTime used = Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS);
+                if (used.toInstant().plus(STALE).isBefore(now)) {
                     delete(entry);
                 }
             }
@@ -205,20 +259,50 @@ final class MerapiNative {
         }
     }
 
-    private static Path extracted() throws IOException {
-        String resource = "native/" + platform() + "/" + NAME;
-        byte[] bytes;
-        try (InputStream in = MerapiNative.class.getResourceAsStream(resource)) {
-            if (in == null) {
-                return null;
-            }
-            bytes = in.readAllBytes();
+    private static String digest(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).substring(0, 32);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
-        byte[] digest = sha256(bytes);
-        String key = HexFormat.of().formatHex(digest);
-        Path libraries = libraries();
-        removeStale(libraries, key);
-        return place(libraries.resolve(key), bytes, digest);
+    }
+
+    private static byte[] readResource(URL url) throws IOException {
+        try (InputStream in = url.openStream()) {
+            return in.readAllBytes();
+        }
+    }
+
+    private static String resourceKey(URL url) throws IOException {
+        URLConnection connection = url.openConnection();
+        if (connection instanceof JarURLConnection jar) {
+            JarEntry entry = jar.getJarEntry();
+            if (entry != null && entry.getCrc() != -1 && entry.getSize() != -1) {
+                return String.format("%08x-%d", entry.getCrc(), entry.getSize());
+            }
+        }
+        return digest(readResource(url));
+    }
+
+    private static Path extracted() throws IOException {
+        URL url = MerapiNative.class.getResource("native/" + platform() + "/" + NAME);
+        if (url == null) {
+            return null;
+        }
+        String key = resourceKey(url);
+        List<IOException> problems = new ArrayList<>();
+        for (Path root : roots()) {
+            try {
+                Path libraries = libraries(root, root.equals(temporaryCache()));
+                removeStale(libraries, key);
+                return place(libraries.resolve(key), () -> readResource(url));
+            } catch (IOException | RuntimeException e) {
+                problems.add(e instanceof IOException io ? io : new IOException(e));
+            }
+        }
+        IOException failed = new IOException("cannot extract Merapi's native library into " + roots());
+        problems.forEach(failed::addSuppressed);
+        throw failed;
     }
 
     private static boolean sharedWithAnotherLoader(UnsatisfiedLinkError e) {
@@ -227,10 +311,8 @@ final class MerapiNative {
     }
 
     private static void loadFile(Path file) {
-        String path = file.toAbsolutePath().toString();
         try {
-            System.load(path);
-            return;
+            System.load(file.toAbsolutePath().toString());
         } catch (UnsatisfiedLinkError shared) {
             if (!sharedWithAnotherLoader(shared)) {
                 throw shared;
@@ -245,11 +327,22 @@ final class MerapiNative {
     }
 
     private static void loadCopy(Path file, UnsatisfiedLinkError shared) throws IOException {
-        byte[] bytes = Files.readAllBytes(file);
-        byte[] digest = sha256(bytes);
-        Path copies = privateDirectory(libraries().resolve(HexFormat.of().formatHex(digest) + "-copies"));
+        Path parent = file.toAbsolutePath().getParent();
+        String key = parent != null && parent.getParent() != null
+                && parent.getParent().getFileName() != null
+                && parent.getParent().getFileName().toString().equals("jni")
+                ? parent.getFileName().toString()
+                : "lib-" + digest(Files.readAllBytes(file));
+        List<IOException> problems = new ArrayList<>();
+        Path libraries = firstLibraries(problems);
+        if (libraries == null) {
+            problems.forEach(shared::addSuppressed);
+            throw shared;
+        }
+        Path copies = privateDirectory(libraries.resolve(key + COPIES));
+        touch(copies);
         for (int index = 1; index <= MAX_COPIES; index++) {
-            Path copy = place(copies.resolve(Integer.toString(index)), bytes, digest);
+            Path copy = place(copies.resolve(Integer.toString(index)), () -> Files.readAllBytes(file));
             try {
                 System.load(copy.toAbsolutePath().toString());
                 return;
@@ -260,13 +353,13 @@ final class MerapiNative {
                 }
             }
         }
-        throw shared;
+        UnsatisfiedLinkError exhausted = new UnsatisfiedLinkError("Merapi's native library is already loaded by "
+                + MAX_COPIES + " other class loaders of this JVM (copies in " + copies + ")");
+        exhausted.initCause(shared);
+        throw exhausted;
     }
 
-    static synchronized void load() {
-        if (loaded) {
-            return;
-        }
+    private static void loadOnce() {
         String library = System.getProperty("merapi.library");
         if (library == null) {
             library = System.getenv("MERAPI_LIBRARY");
@@ -277,26 +370,49 @@ final class MerapiNative {
                 file = new File(file, NAME);
             }
             loadFile(file.toPath());
-        } else {
-            Path beside = besideJar();
-            Path embedded;
-            try {
-                embedded = beside != null && Files.isRegularFile(beside) ? beside : extracted();
-            } catch (IOException e) {
-                throw new UncheckedIOException("cannot extract Merapi's native library", e);
-            }
-            if (embedded != null) {
-                loadFile(embedded);
-            } else {
-                try {
-                    System.loadLibrary("merapi_jni");
-                } catch (UnsatisfiedLinkError e) {
-                    UnsatisfiedLinkError missing = new UnsatisfiedLinkError("no Merapi native library for "
-                            + platform() + ": not in this jar nor next to it, set -Dmerapi.library or MERAPI_LIBRARY");
-                    missing.initCause(e);
-                    throw missing;
-                }
-            }
+            return;
+        }
+        Path beside = besideJar();
+        if (beside != null && Files.isRegularFile(beside)) {
+            loadFile(beside);
+            return;
+        }
+        Path embedded;
+        try {
+            embedded = extracted();
+        } catch (IOException e) {
+            UnsatisfiedLinkError failed = new UnsatisfiedLinkError(e.getMessage());
+            failed.initCause(e);
+            throw failed;
+        }
+        if (embedded != null) {
+            loadFile(embedded);
+            return;
+        }
+        try {
+            System.loadLibrary("merapi_jni");
+        } catch (UnsatisfiedLinkError e) {
+            UnsatisfiedLinkError missing = new UnsatisfiedLinkError("no Merapi native library for "
+                    + platform() + ": not in this jar nor next to it, set -Dmerapi.library or MERAPI_LIBRARY");
+            missing.initCause(e);
+            throw missing;
+        }
+    }
+
+    static synchronized void load() {
+        if (loaded) {
+            return;
+        }
+        if (failure != null) {
+            UnsatisfiedLinkError again = new UnsatisfiedLinkError(failure.getMessage());
+            again.initCause(failure);
+            throw again;
+        }
+        try {
+            loadOnce();
+        } catch (LinkageError | RuntimeException e) {
+            failure = e;
+            throw e;
         }
         loaded = true;
     }

@@ -67,6 +67,21 @@ public final class MerapiCompiler implements JavaCompiler {
         String[] fields;
     }
 
+    private static boolean warned;
+
+    private static synchronized boolean nativeReady() {
+        try {
+            MerapiNative.load();
+            return true;
+        } catch (LinkageError | RuntimeException e) {
+            if (!warned) {
+                warned = true;
+                System.err.println("warning: Merapi's native library cannot be loaded, javac compiles instead: " + e);
+            }
+            return false;
+        }
+    }
+
     static Result compile(List<String> args, boolean listener) {
         MerapiNative.load();
         Object[] raw = MerapiNative.compile(args.toArray(new String[0]), System.getProperty("java.home"),
@@ -90,6 +105,9 @@ public final class MerapiCompiler implements JavaCompiler {
 
     @Override
     public int run(InputStream in, OutputStream out, OutputStream err, String... arguments) {
+        if (!nativeReady()) {
+            return javac.run(in, out, err, arguments);
+        }
         Result result = compile(Arrays.asList(arguments), false);
         if (result.exit == DELEGATE) {
             return javac.run(in, out, err, arguments);
@@ -157,10 +175,10 @@ public final class MerapiCompiler implements JavaCompiler {
         if (classes != null) {
             classes.forEach(classList::add);
         }
-        if (!classList.isEmpty() || !standard(fileManager) || !nativeLocations(fileManager) || !fileUnits(units)) {
+        if (!classList.isEmpty() || !standard(fileManager) || !nativeLocations(fileManager) || !fileUnits(units)
+                || !nativeReady()) {
             return javac.getTask(out, fileManager, listener, options, classes, units);
         }
-        MerapiNative.load();
         String error = MerapiNative.checkOptions(optionList.toArray(new String[0]));
         if (error != null) {
             throw new IllegalArgumentException(error.strip().replaceFirst("^error: ", ""));
