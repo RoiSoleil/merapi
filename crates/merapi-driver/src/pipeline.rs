@@ -445,10 +445,7 @@ pub fn compile(
     let explicit = files.len();
     let mut enter_phase: std::collections::HashSet<FileId> = std::collections::HashSet::new();
     let mut last_all_enter = true;
-    let mut known: std::collections::HashMap<PathBuf, Option<FileId>> = files
-        .iter()
-        .map(|&f| (canonical(sources.get(f).path()), Some(f)))
-        .collect();
+    let mut known: Option<std::collections::HashMap<PathBuf, Option<FileId>>> = None;
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
     let mut discovery: Option<std::collections::HashSet<FileId>> = None;
@@ -796,6 +793,12 @@ pub fn compile(
         let mut added = std::collections::HashSet::new();
         let mut all_enter = true;
         for (name, path) in model.requested_sources() {
+            let known = known.get_or_insert_with(|| {
+                files
+                    .iter()
+                    .map(|&f| (canonical(sources.get(f).path()), Some(f)))
+                    .collect()
+            });
             let key = canonical(&path);
             if let Some(entry) = known.get(&key) {
                 if let Some(file) = *entry
