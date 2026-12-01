@@ -677,14 +677,24 @@ fn unit_has_functional(unit: &ClassUnit) -> bool {
             return true;
         }
         let mut found = false;
-        e.for_each_child(&mut |c| found |= expr(c));
+        e.for_each_child(&mut |c| found = found || expr(c));
         found
     }
     fn stmt(s: &Stmt) -> bool {
-        let mut found = false;
-        let mut stmts = Vec::new();
-        s.for_each_part(&mut |e| found |= expr(e), &mut |st| stmts.push(st));
-        found || stmts.into_iter().any(stmt)
+        let found = std::cell::Cell::new(false);
+        s.for_each_part(
+            &mut |e| {
+                if !found.get() && expr(e) {
+                    found.set(true);
+                }
+            },
+            &mut |st| {
+                if !found.get() && stmt(st) {
+                    found.set(true);
+                }
+            },
+        );
+        found.get()
     }
     unit.initializers.iter().any(|i| match i {
         Initializer::Field { value, .. } => expr(value),
