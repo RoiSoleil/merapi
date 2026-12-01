@@ -60,6 +60,7 @@ struct Bridges<'a> {
     declared: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
     members: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
     truncated: Cell<bool>,
+    active: RefCell<Vec<ClassId>>,
     subclass: RefCell<FxHashMap<(ClassId, ClassId), bool>>,
 }
 
@@ -88,11 +89,13 @@ impl Bridges<'_> {
         v
     }
 
-    fn computed(&self, c: ClassId, depth: usize) -> Arc<Vec<(M, M)>> {
+    fn computed(&self, c: ClassId) -> Arc<Vec<(M, M)>> {
         if let Some(v) = self.shared().and_then(|s| shared_get(&s.computed, c)) {
             return v;
         }
-        let v = Arc::new(self.compute(c, depth));
+        self.active.borrow_mut().push(c);
+        let v = Arc::new(self.compute(c));
+        self.active.borrow_mut().pop();
         if let Some(s) = self.shared() {
             shared_put(&s.computed, c, &v);
         }
@@ -126,14 +129,14 @@ impl Bridges<'_> {
             .collect()
     }
 
-    fn members(&self, c: ClassId, depth: usize) -> Arc<Vec<M>> {
+    fn members(&self, c: ClassId) -> Arc<Vec<M>> {
         if let Some(v) = self.members.borrow().get(&c) {
             return Arc::clone(v);
         }
         if self.sources.class_index(c).is_none() {
             return self.declared(c);
         }
-        if depth >= 32 {
+        if self.active.borrow().contains(&c) {
             self.truncated.set(true);
             return self.declared(c);
         }
@@ -141,7 +144,7 @@ impl Bridges<'_> {
             Some(v) => v,
             None => {
                 let mut out = (*self.declared(c)).clone();
-                out.extend(self.computed(c, depth + 1).iter().map(|(b, _)| b.clone()));
+                out.extend(self.computed(c).iter().map(|(b, _)| b.clone()));
                 let v = Arc::new(out);
                 if let Some(s) = self.shared() {
                     shared_put(&s.members, c, &v);
@@ -290,10 +293,10 @@ impl Bridges<'_> {
         a == b || (a.is_reference() && b.is_reference() && self.types.is_subtype(&a, &b))
     }
 
-    fn implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)], depth: usize) -> Option<M> {
+    fn implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)]) -> Option<M> {
         let mut c = Some(origin);
         while let Some(id) = c {
-            let members = self.members_with_own(id, origin, own, depth);
+            let members = self.members_with_own(id, origin, own);
             let mut best = None;
             for cand in members
                 .iter()
@@ -319,7 +322,6 @@ impl Bridges<'_> {
         id: ClassId,
         origin: ClassId,
         own: &'o [(M, M)],
-        depth: usize,
     ) -> MembersWithOwn<'o> {
         if id == origin {
             MembersWithOwn {
@@ -328,22 +330,16 @@ impl Bridges<'_> {
             }
         } else {
             MembersWithOwn {
-                base: self.members(id, depth),
+                base: self.members(id),
                 own: &[],
             }
         }
     }
 
-    fn binary_implementation(
-        &self,
-        meth: &M,
-        origin: ClassId,
-        own: &[(M, M)],
-        depth: usize,
-    ) -> Option<M> {
+    fn binary_implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)]) -> Option<M> {
         let mut c = Some(origin);
         while let Some(id) = c {
-            let members = self.members_with_own(id, origin, own, depth);
+            let members = self.members_with_own(id, origin, own);
             for cand in members.iter().filter(|m| m.name == meth.name) {
                 if cand.owner == meth.owner && cand.descriptor == meth.descriptor {
                     return Some(cand.clone());
@@ -384,7 +380,7 @@ impl Bridges<'_> {
         }
     }
 
-    fn compute(&self, origin: ClassId, depth: usize) -> Vec<(M, M)> {
+    fn compute(&self, origin: ClassId) -> Vec<(M, M)> {
         let mut own: Vec<(M, M)> = Vec::new();
         let origin_public = self
             .model
@@ -392,7 +388,7 @@ impl Bridges<'_> {
             .is_ok_and(|i| i.flags.contains(Flags::PUBLIC));
         let origin_interface = self.is_interface(origin);
         for site in self.sites(origin) {
-            let members = self.members(site, depth);
+            let members = self.members(site);
             for meth in members.iter().rev() {
                 if meth.name.as_str() == "<init>"
                     || meth.name.as_str() == "<clinit>"
@@ -404,8 +400,8 @@ impl Bridges<'_> {
                 {
                     continue;
                 }
-                let bridge = self.binary_implementation(meth, origin, &own, depth);
-                let imp = self.implementation(meth, origin, &own, depth);
+                let bridge = self.binary_implementation(meth, origin, &own);
+                let imp = self.implementation(meth, origin, &own);
                 let fresh = match (&bridge, &imp) {
                     (None, _) => true,
                     (Some(b), _) if b.owner == meth.owner && b.descriptor == meth.descriptor => {
@@ -489,9 +485,10 @@ pub fn bridges(
         declared: RefCell::new(FxHashMap::default()),
         members: RefCell::new(FxHashMap::default()),
         truncated: Cell::new(false),
+        active: RefCell::new(Vec::new()),
         subclass: RefCell::new(FxHashMap::default()),
     };
-    let own = b.computed(class, 0);
+    let own = b.computed(class);
     let superclass = b.superclass(class);
     own.iter()
         .map(|(m, imp)| {

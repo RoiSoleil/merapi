@@ -36,6 +36,10 @@ public class Outer {
 "#;
 
 fn compile(root: &Path, sources: &[PathBuf], out: &Path, classpath: &Path) {
+    compile_with(root, sources, out, classpath, &[]);
+}
+
+fn compile_with(root: &Path, sources: &[PathBuf], out: &Path, classpath: &Path, extra: &[&str]) {
     std::fs::create_dir_all(out).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
     if let Some(jdk) = jdk::latest() {
@@ -44,6 +48,7 @@ fn compile(root: &Path, sources: &[PathBuf], out: &Path, classpath: &Path) {
     let status = command
         .current_dir(root)
         .arg("--mode=javac")
+        .args(extra)
         .arg("-d")
         .arg(out)
         .arg("-cp")
@@ -109,6 +114,78 @@ fn output_is_identical_across_runs_and_ignores_stale_classes() {
         match &first {
             None => first = Some(files),
             Some(f) => assert!(f == &files, "run {run} differs from run 0"),
+        }
+    }
+}
+
+#[test]
+fn bridges_of_a_deep_source_hierarchy_do_not_depend_on_threads() {
+    if jdk::latest().is_none() {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: determinism test skipped");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::create_dir_all(root.join("src/q")).unwrap();
+    let mut sources = Vec::new();
+    let mut write = |name: &str, body: String| {
+        let path = root.join(format!("src/q/{name}.java"));
+        std::fs::write(&path, body).unwrap();
+        sources.push(path);
+    };
+    write(
+        "G",
+        "package q;\n\npublic interface G<T> {\n    T get();\n    void put(T t);\n}\n".into(),
+    );
+    write(
+        "C0",
+        "package q;\n\npublic class C0 implements G<String> {\n    public String get() { return \"\"; }\n    public void put(String s) {}\n}\n".into(),
+    );
+    for i in 1..48 {
+        let body = if i % 8 == 0 {
+            format!(
+                "package q;\n\npublic class C{i}<E> extends C{} {{\n    public String get() {{ return \"{i}\"; }}\n    public E with{i}(E e) {{ return e; }}\n}}\n",
+                i - 1
+            )
+        } else if (i - 1) % 8 == 0 && i > 1 {
+            format!(
+                "package q;\n\npublic class C{i} extends C{}<Integer> {{\n    public Integer with{}(Integer e) {{ return e; }}\n}}\n",
+                i - 1,
+                i - 1
+            )
+        } else {
+            format!(
+                "package q;\n\npublic class C{i} extends C{} {{\n}}\n",
+                i - 1
+            )
+        };
+        write(&format!("C{i}"), body);
+    }
+    for i in 0..24 {
+        write(
+            &format!("L{i}"),
+            format!(
+                "package q;\n\npublic class L{i} extends C47 implements Comparable<L{i}> {{\n    public void put(String s) {{}}\n    public int compareTo(L{i} o) {{ return 0; }}\n}}\n"
+            ),
+        );
+    }
+    let classpath = root.join("none");
+    let mut first: Option<BTreeMap<String, Vec<u8>>> = None;
+    for run in 0..4 {
+        let out = root.join(format!("out{run}"));
+        let extra: &[&str] = if run == 0 { &["--jobs=1"] } else { &[] };
+        compile_with(root, &sources, &out, &classpath, extra);
+        let mut files = BTreeMap::new();
+        read_tree(&out, &out, &mut files);
+        assert!(files.contains_key("q/C47.class"));
+        assert!(files.contains_key("q/L23.class"));
+        match &first {
+            None => first = Some(files),
+            Some(f) => assert!(
+                f == &files,
+                "run {run} differs from the single-threaded run"
+            ),
         }
     }
 }
