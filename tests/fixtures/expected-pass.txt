@@ -125,6 +125,7 @@ basic/lambda-switch-pending-thrown
 basic/lambda-body-replay-phases
 basic/lambda-param-captured-nested
 basic/lambda-poly-campaign-shapes
+basic/lambda-replay-overloaded-targets
 basic/lambda-receiver-capture
 basic/lambda-return-array-access
 basic/lambda-return-captured-wildcard
@@ -374,6 +375,7 @@ errors/lambda-errors
 errors/lambda-flow
 errors/lambda-pending-call-thrown
 errors/lambda-pending-infer-caught
+errors/lambda-replay-target-mismatch
 errors/lambda-switch-pending-thrown
 errors/lambda-functional-anno
 errors/lambda-receiver-capture

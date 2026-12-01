@@ -926,7 +926,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .map(|i| Ok(Instantiation::Done(Box::new(i.clone()))))
                 };
                 let checked = match checked {
-                    Some(Err(_) | Ok(Instantiation::Partial(_))) => recorded().or(checked),
+                    Some(Err(_)) => recorded().or(checked),
                     checked => checked,
                 };
                 let inst = match checked {
