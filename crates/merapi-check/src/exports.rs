@@ -137,6 +137,19 @@ impl Attr<'_, '_> {
     }
 
     fn exported_type(&mut self, ex: &Exports, node: &ast::Type, in_super: bool) {
+        let root = node.syntax().clone();
+        let type_annotations: Vec<ast::Annotation> = root
+            .descendants()
+            .filter_map(ast::Annotation::cast)
+            .filter(|a| {
+                a.syntax()
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|n| *n != root)
+                    .all(|n| n.kind() != SyntaxKind::ANNOTATION)
+            })
+            .collect();
+        self.exported_annotations(ex, type_annotations.into_iter());
         let mut ignored = Vec::new();
         let ty = self.scope.resolve_type(node, &mut ignored);
         self.exported_type_as(ex, node, &ty, in_super);
@@ -254,12 +267,34 @@ impl Attr<'_, '_> {
     }
 
     fn exported_expr_types(&mut self, ex: &Exports, node: &SyntaxNode) {
-        for n in node.descendants() {
-            if let Some(cl) = ast::ClassLiteral::cast(n.clone())
-                && let Some(t) = cl.class_type()
-            {
-                self.exported_type(ex, &t, false);
+        for child in node.children() {
+            if let Some(cl) = ast::ClassLiteral::cast(child.clone()) {
+                if let Some(t) = cl.class_type() {
+                    self.exported_type(ex, &t, false);
+                }
+                continue;
             }
+            if let Some(a) = ast::Annotation::cast(child.clone()) {
+                self.exported_annotations(ex, std::iter::once(a));
+                continue;
+            }
+            if child.kind() == SyntaxKind::FIELD_ACCESS {
+                let mut segments: Vec<(String, merapi_span::TextSize)> = Vec::new();
+                if qualified_segments(&child, &mut segments) {
+                    let names: Vec<String> = segments.iter().map(|(n, _)| n.clone()).collect();
+                    let found = (1..names.len()).find_map(|k| {
+                        self.scope
+                            .resolve_dotted(&names[..k], &child)
+                            .map(|c| (k, c))
+                    });
+                    if let Some((k, c)) = found {
+                        let pos = segments[k - 1].1;
+                        self.check_visible(ex, c, false, pos, &child);
+                    }
+                    continue;
+                }
+            }
+            self.exported_expr_types(ex, &child);
         }
     }
 
@@ -419,5 +454,43 @@ impl Attr<'_, '_> {
             }
             self.suppress = saved;
         }
+    }
+}
+
+fn qualified_segments(node: &SyntaxNode, out: &mut Vec<(String, merapi_span::TextSize)>) -> bool {
+    match node.kind() {
+        SyntaxKind::NAME_EXPR => {
+            let Some(t) = node
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == SyntaxKind::IDENT)
+            else {
+                return false;
+            };
+            out.push((ast::token_name(&t).to_string(), t.text_range().start()));
+            true
+        }
+        SyntaxKind::FIELD_ACCESS => {
+            let Some(receiver) = node.children().next() else {
+                return false;
+            };
+            if !qualified_segments(&receiver, out) {
+                return false;
+            }
+            let tokens: Vec<_> = node
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| !t.kind().is_trivia())
+                .collect();
+            let (Some(dot), Some(name)) = (
+                tokens.iter().find(|t| t.kind() == SyntaxKind::DOT),
+                tokens.iter().rfind(|t| t.kind() == SyntaxKind::IDENT),
+            ) else {
+                return false;
+            };
+            out.push((ast::token_name(name).to_string(), dot.text_range().start()));
+            true
+        }
+        _ => false,
     }
 }

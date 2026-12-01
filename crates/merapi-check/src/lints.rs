@@ -137,7 +137,9 @@ pub(crate) fn class_lints(
 ) -> Vec<merapi_diag::Diagnostic> {
     let mut attr = Attr::new(cx, false);
     let at = attr.span_at(decl_pos, class_node);
-    attr.lint_serial(members, at, class_node);
+    if cx.sources.options.lints & crate::lint::category_bit("serial") != 0 {
+        attr.lint_serial(members, at, class_node);
+    }
     attr.diags
 }
 
@@ -395,7 +397,7 @@ impl Attr<'_, '_> {
                             _ => None,
                         });
                     if let Some(init) = init
-                        && crate::lambda::strip_parens(&init).syntax().text() == "null"
+                        && matches!(&init, ast::Expr::Literal(l) if l.syntax().text() == "null")
                     {
                         let at = self.span_at(start(init.syntax()), init.syntax());
                         self.warn("serial", lm::SPF_NULL_INIT, at, &[]);

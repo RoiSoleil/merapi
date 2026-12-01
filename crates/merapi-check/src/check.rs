@@ -384,12 +384,14 @@ impl ClassCx<'_> {
                 out.push(d.lint("overrides"));
             } else {
                 let bit = crate::lint::category_bit("overrides");
-                let green = &self.sources.files[self.sources.classes()[self.index].file].green;
-                let suppressed = crate::lint::suppression_ranges(green)
-                    .iter()
-                    .any(|(r, set)| set & bit != 0 && (r.start() == pos || r.contains(pos)));
-                if self.sources.options.lints & bit != 0 && !suppressed {
-                    out.push(d);
+                if self.sources.options.lints & bit != 0 {
+                    let green = &self.sources.files[self.sources.classes()[self.index].file].green;
+                    let suppressed = crate::lint::suppression_ranges(green)
+                        .iter()
+                        .any(|(r, set)| set & bit != 0 && (r.start() == pos || r.contains(pos)));
+                    if !suppressed {
+                        out.push(d);
+                    }
                 }
             }
         }

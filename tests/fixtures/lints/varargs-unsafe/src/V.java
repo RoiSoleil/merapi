@@ -25,6 +25,11 @@ class V {
         return lists;
     }
 
+    @SafeVarargs
+    static <T> void listed(List<T[]> l, T... a) {
+        l.add(a);
+    }
+
     public <T> void notTrusted(T... args) {
         Object o = args;
     }

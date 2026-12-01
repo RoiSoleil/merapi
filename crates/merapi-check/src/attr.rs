@@ -1278,24 +1278,34 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         let (_, declared) = self.declared_signature(cand);
+        let model = self.model();
+        let method_var = |t: &Type| match t {
+            Type::TypeVar(v) => model
+                .type_var_info(*v)
+                .is_some_and(|i| matches!(i.owner, merapi_model::TypeVarOwner::Method(_))),
+            _ => false,
+        };
         let last = declared.len().saturating_sub(1);
         let varargs = cand.flags.contains(Flags::VARARGS);
         for (i, a) in args.iter().enumerate() {
-            let target = if varargs && i >= last {
+            let (decl, inst) = if varargs && i >= last {
                 if phase < 3 {
                     continue;
                 }
-                match declared.last() {
-                    Some(Type::Array(elem)) => (**elem).clone(),
+                match (declared.last(), cand.params.last()) {
+                    (Some(Type::Array(d)), Some(Type::Array(t))) => ((**d).clone(), (**t).clone()),
                     _ => continue,
                 }
             } else {
-                match declared.get(i) {
-                    Some(t) => t.clone(),
-                    None => continue,
+                match (declared.get(i), cand.params.get(i)) {
+                    (Some(d), Some(t)) => (d.clone(), t.clone()),
+                    _ => continue,
                 }
             };
-            self.warn_unsafe_varargs_use(a, &target);
+            if method_var(&decl) {
+                continue;
+            }
+            self.warn_unsafe_varargs_use(a, &inst);
         }
     }
 

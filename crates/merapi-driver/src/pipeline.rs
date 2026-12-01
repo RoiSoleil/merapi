@@ -843,6 +843,7 @@ pub fn compile(
                 })
             })
             .collect();
+        let mut attributed_files = std::collections::HashSet::new();
         for ((i, a), flow) in attributed.into_iter().zip(flows) {
             if !deferred_lints.is_empty()
                 && let Some(node) = sources_db.class_node(i)
@@ -866,6 +867,7 @@ pub fn compile(
             if let Some(node) = sources_db.class_node(i) {
                 let file = sources_db.files[sources_db.classes()[i].file].file;
                 reporter.attributed(file, node.text_range());
+                attributed_files.insert(file);
             }
             if !stop(CompileState::Flow, reporter.error_count())
                 && let Some((flow, warn)) = flow
@@ -889,6 +891,15 @@ pub fn compile(
                 }
             }
         }
+        let leftovers: Vec<Diagnostic> = std::mem::take(&mut deferred_lints)
+            .into_iter()
+            .filter(|d| {
+                d.primary
+                    .as_ref()
+                    .is_some_and(|l| attributed_files.contains(&l.span.file))
+            })
+            .collect();
+        reporter.emit(&leftovers);
         reporter.drain_late();
         if reporter.error_count() > 0 || reporter.late_failed() {
             return reporter.finish();
