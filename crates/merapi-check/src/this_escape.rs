@@ -1011,9 +1011,11 @@ impl<'a> Analyzer<'a> {
             return;
         }
         let args = if ctor_call {
-            let k = args
-                .len()
-                .saturating_sub(param_count(method.descriptor.as_str()));
+            let declared = match self.lookup(method) {
+                Some(m) if self.methods[m].invokable => self.method(m).params.len(),
+                _ => param_count(method.descriptor.as_str()),
+            };
+            let k = args.len().saturating_sub(declared);
             &args[k..]
         } else {
             args
@@ -1137,9 +1139,15 @@ impl<'a> Analyzer<'a> {
     }
 
     fn new_class(&mut self, pos: TextSize, class: ClassId, ctor: &MemberRef, args: &[Expr]) {
-        let k = args
-            .len()
-            .saturating_sub(param_count(ctor.descriptor.as_str()));
+        let target = self
+            .by_key
+            .get(&(ctor.owner, ctor.name, ctor.descriptor))
+            .copied();
+        let declared = match target {
+            Some(m) if self.methods[m].invokable => self.method(m).params.len(),
+            _ => param_count(ctor.descriptor.as_str()),
+        };
+        let k = args.len().saturating_sub(declared);
         let receivers: Vec<Ref> = match args.first() {
             Some(Expr {
                 kind: ExprKind::NullCheck(q),
@@ -1191,8 +1199,8 @@ impl<'a> Analyzer<'a> {
             }
         };
         let user = &args[k.min(args.len())..];
-        match self.by_key.get(&(ctor.owner, ctor.name, ctor.descriptor)) {
-            Some(&m) if self.methods[m].invokable => self.invoke_invokable(pos, user, receivers, m),
+        match target {
+            Some(m) if self.methods[m].invokable => self.invoke_invokable(pos, user, receivers, m),
             _ => self.invoke_unknown(pos, user, receivers, true),
         }
     }
