@@ -368,6 +368,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "merapi-check",
+ "merapi-classfile",
  "merapi-codegen",
  "merapi-diag",
  "merapi-jimage",

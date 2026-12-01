@@ -584,7 +584,10 @@ impl ClassCx<'_> {
         }
         let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0 | Flags::PRIVATE.0);
         for (index, m) in info.methods.iter().enumerate() {
-            if m.flags.0 & kinds.0 != Flags::ABSTRACT.0 || m.flags.contains(Flags::STATIC) {
+            if m.flags.0 & kinds.0 != Flags::ABSTRACT.0
+                || m.flags.contains(Flags::STATIC)
+                || is_unentered_synthetic(m)
+            {
                 continue;
             }
             let abs = Meth {
@@ -1038,4 +1041,10 @@ pub fn cyclic_constructors(unit: &ClassUnit) -> Vec<Diagnostic> {
         c.check(Some(*caller));
     }
     c.out
+}
+
+pub(crate) fn is_unentered_synthetic(m: &merapi_model::MethodInfo) -> bool {
+    m.flags.contains(Flags::SYNTHETIC)
+        && !m.flags.contains(Flags::BRIDGE)
+        && !m.name.as_str().starts_with("lambda$")
 }

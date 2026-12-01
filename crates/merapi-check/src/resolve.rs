@@ -199,7 +199,10 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
             continue;
         };
         for m in info.methods.iter() {
-            if !m.flags.contains(Flags::ABSTRACT) || m.flags.contains(Flags::STATIC) {
+            if !m.flags.contains(Flags::ABSTRACT)
+                || m.flags.contains(Flags::STATIC)
+                || crate::check::is_unentered_synthetic(m)
+            {
                 continue;
             }
             let erased: Vec<Type> = m

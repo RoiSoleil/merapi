@@ -31,5 +31,6 @@ merapi-span = { version = "0.1.0", path = "../merapi-span" }
 workspace = true
 
 [dev-dependencies]
+merapi-classfile = { path = "../merapi-classfile" }
 merapi-testkit = { path = "../merapi-testkit" }
 tempfile = "3.27.0"
