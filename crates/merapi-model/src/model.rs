@@ -616,15 +616,6 @@ impl Model {
         })
     }
 
-    pub fn finds_sources(&self) -> bool {
-        !self.source_dirs.is_empty()
-            || self
-                .module_table()
-                .entries
-                .iter()
-                .any(|m| !m.source_dirs.is_empty())
-    }
-
     fn module_entry(&self, module: ModuleId) -> &ModuleEntry {
         &self.module_table().entries[module.index()]
     }
@@ -1287,6 +1278,23 @@ impl Model {
                 .collect(),
             None => Box::new([]),
         })
+    }
+
+    pub fn find_binary_class(&self, from: ModuleId, internal_name: &str) -> Option<ClassId> {
+        let file = format!("{internal_name}.java");
+        let package = self.lookup_package_sym(from, Symbol::intern(split_package(internal_name)));
+        let module = self.module_entry(self.package_module(package));
+        if crate::classpath::find_file(&module.source_dirs, &file).is_some()
+            || crate::classpath::find_file(&self.source_dirs, &file).is_some()
+        {
+            return None;
+        }
+        let id = self.enter_class(from, internal_name);
+        matches!(
+            self.source(id),
+            ClassSource::Platform | ClassSource::ClassPath(_)
+        )
+        .then_some(id)
     }
 
     pub fn enter_class(&self, from: ModuleId, internal_name: &str) -> ClassId {

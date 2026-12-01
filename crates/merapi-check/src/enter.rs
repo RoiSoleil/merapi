@@ -3493,7 +3493,7 @@ impl Sources {
 
     pub fn complete_all(&self, model: &Model) -> Vec<Diagnostic> {
         let parallel = rayon::current_num_threads() > 1;
-        if parallel && !model.finds_sources() {
+        if parallel {
             use rayon::prelude::*;
             (0..self.files.len())
                 .into_par_iter()
@@ -3566,12 +3566,7 @@ impl Sources {
             if texts.len() < 2 {
                 continue;
             }
-            if let Some(class) = model.find_class(module, &texts.join("/"))
-                && matches!(
-                    model.source(class),
-                    ClassSource::Platform | ClassSource::ClassPath(_)
-                )
-            {
+            if let Some(class) = model.find_binary_class(module, &texts.join("/")) {
                 let _ = model.complete(class);
             }
         }
