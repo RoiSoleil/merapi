@@ -536,6 +536,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let ret = p.return_type(mt);
                         if diamond.is_none() && name != "<init>" {
                             let call = call_at.range.start();
+                            let slots = self
+                                .cx
+                                .capture_slots
+                                .borrow_mut()
+                                .entry(call)
+                                .or_default()
+                                .clone();
+                            p.set_capture_slots(slots);
                             p.seed_return_capture(|t| {
                                 self.mref_capture(call, crate::mref::CAPTURE_ARG, t)
                             });

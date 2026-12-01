@@ -720,9 +720,12 @@ pub struct PartialCall<'d> {
     poly: Vec<Option<PolyRecord<'d>>>,
     nodes: Vec<DeferredNode<'d>>,
     captured_ret: CaptureCache,
+    capture_slots: std::cell::RefCell<Option<CaptureSlots>>,
 }
 
 type CaptureCache = std::cell::RefCell<Option<(Type, Type)>>;
+
+pub type CaptureSlots = crate::infer::CaptureSlots;
 
 impl PartialCall<'_> {
     pub fn return_type(&self, types: &Types) -> Type {
@@ -731,6 +734,10 @@ impl PartialCall<'_> {
 
     pub fn is_unchecked(&self) -> bool {
         self.unchecked
+    }
+
+    pub fn set_capture_slots(&self, slots: CaptureSlots) {
+        *self.capture_slots.borrow_mut() = Some(slots);
     }
 
     pub fn seed_return_capture(&self, capture: impl FnOnce(&Type) -> Type) {
@@ -1144,6 +1151,7 @@ impl Types<'_> {
                     poly,
                     nodes: std::mem::take(&mut nodes),
                     captured_ret: Default::default(),
+                    capture_slots: Default::default(),
                 })));
             }
             Ri::Applicability => {}
@@ -1184,7 +1192,7 @@ impl Types<'_> {
                 if !warn.has_non_silent_unchecked() {
                     let should_propagate = self.should_propagate(&mt.ret, &ri, &ic);
                     let new_ret = self
-                        .generate_return_constraints(&ri, &mt, &ic, None)
+                        .generate_return_constraints(&ri, &mt, &ic, None, None)
                         .map_err(MethodCheckError::Inference)?;
                     mt.ret = new_ret;
                     if should_propagate {
@@ -1307,6 +1315,7 @@ impl Types<'_> {
         mt: &MethodType,
         ic: &InferenceContext,
         cache: Option<&CaptureCache>,
+        slots: Option<&CaptureSlots>,
     ) -> Result<Type, InferenceError> {
         let outer = ri.outer();
         let mut from = mt.ret.clone();
@@ -1333,6 +1342,9 @@ impl Types<'_> {
                         VarKind::Captured,
                         true,
                     );
+                    if let Some(s) = slots {
+                        ic.set_capture_slot(vars[i], s.clone(), i);
+                    }
                 }
                 from = self.subst(&from, &caps, &var_types);
             }
@@ -1849,7 +1861,13 @@ impl Types<'_> {
         if !partial.unchecked {
             let should_propagate = self.should_propagate(&mt.ret, &ri, &nested);
             let new_ret = self
-                .generate_return_constraints(&ri, &mt, &nested, Some(&partial.captured_ret))
+                .generate_return_constraints(
+                    &ri,
+                    &mt,
+                    &nested,
+                    Some(&partial.captured_ret),
+                    partial.capture_slots.borrow().as_ref(),
+                )
                 .map_err(MethodCheckDetail::Inference)?;
             mt.ret = new_ret;
             if should_propagate {
@@ -1985,6 +2003,7 @@ impl Types<'_> {
                 poly,
                 nodes,
                 captured_ret: Default::default(),
+                capture_slots: Default::default(),
             })),
         }
     }

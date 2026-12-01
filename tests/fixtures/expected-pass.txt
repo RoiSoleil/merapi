@@ -1,6 +1,7 @@
 basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/accessible-receiver-sites
+basic/lambda-diamond-captured-arg
 basic/receiver-intersection-site
 basic/receiver-typevar-site
 basic/annotations
@@ -350,6 +351,7 @@ errors/initializer-complete
 errors/interface-rules
 errors/intersection-bound-thrown
 errors/jumps
+errors/lambda-diamond-captured-arg
 errors/lambda-errors
 errors/lambda-flow
 errors/lambda-functional-anno

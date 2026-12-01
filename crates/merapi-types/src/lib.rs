@@ -20,9 +20,9 @@ pub use infer::{
 };
 pub use methods::MethodType;
 pub use resolve::{
-    ArgCheck, ArgType, Candidate, CandidateOutcome, DeferredArg, DeferredMode, Instantiated,
-    Instantiation, MethodCheckDetail, MethodCheckError, PartialCall, Phase, PolyInstantiation,
-    Resolution, Selection, SpecificCx, Stuck, Target,
+    ArgCheck, ArgType, Candidate, CandidateOutcome, CaptureSlots, DeferredArg, DeferredMode,
+    Instantiated, Instantiation, MethodCheckDetail, MethodCheckError, PartialCall, Phase,
+    PolyInstantiation, Resolution, Selection, SpecificCx, Stuck, Target,
 };
 pub use syms::Syms;
 pub use types::Types;

@@ -218,6 +218,17 @@ impl std::fmt::Debug for VarToken {
     }
 }
 
+pub type CaptureSlots = Arc<parking_lot::Mutex<Vec<Option<Arc<CapturedType>>>>>;
+
+#[derive(Clone)]
+pub(crate) struct CaptureSlot(CaptureSlots, usize);
+
+impl std::fmt::Debug for CaptureSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CaptureSlot({})", self.1)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct VarData {
     pub(crate) var: InferVar,
@@ -227,6 +238,7 @@ pub(crate) struct VarData {
     bounds: [Vec<Type>; 3],
     pub(crate) inst: Option<Type>,
     actions: VecDeque<Action>,
+    slot: Option<CaptureSlot>,
 }
 
 impl VarData {
@@ -348,6 +360,7 @@ impl InferenceContext {
             bounds: [Vec::new(), Vec::new(), Vec::new()],
             inst: None,
             actions: VecDeque::new(),
+            slot: None,
         };
         {
             let mut vars = self.vars.borrow_mut();
@@ -442,6 +455,12 @@ impl InferenceContext {
         }
         d.actions
             .push_back(Action::PropagateBounds { t: bound, kind });
+    }
+
+    pub(crate) fn set_capture_slot(&self, v: InferVar, slots: CaptureSlots, index: usize) {
+        if let Some(idx) = self.index(v) {
+            self.vars.borrow_mut()[idx].slot = Some(CaptureSlot(slots, index));
+        }
     }
 
     pub(crate) fn set_throws(&self, v: InferVar) {
@@ -1000,9 +1019,23 @@ impl InferenceContext {
                     Some(Type::Captured(c)) => (c.wildcard.clone(), c.formal),
                     _ => (merapi_model::Wildcard::Unbounded, None),
                 };
-                Ok(Type::Captured(CapturedType::new(
-                    wildcard, formal, upper, lower,
-                )))
+                let slot = self.var_data(v).and_then(|d| d.slot);
+                if let Some(CaptureSlot(slots, i)) = &slot
+                    && let Some(Some(c)) = slots.lock().get(*i)
+                    && types.is_same_type(c.upper(), &upper)
+                    && types.is_same_type(&c.lower, &lower)
+                {
+                    return Ok(Type::Captured(c.clone()));
+                }
+                let c = CapturedType::new(wildcard, formal, upper, lower);
+                if let Some(CaptureSlot(slots, i)) = slot {
+                    let mut s = slots.lock();
+                    if s.len() <= i {
+                        s.resize(i + 1, None);
+                    }
+                    s[i] = Some(c.clone());
+                }
+                Ok(Type::Captured(c))
             }
         }
     }
