@@ -310,11 +310,34 @@ final class Reemitter implements TaskListener {
     }
 
     private static String withoutComments(String s) {
-        return COMMENT.matcher(s).replaceAll(" ");
+        StringBuilder out = new StringBuilder(s.length());
+        int i = 0;
+        while (i < s.length()) {
+            char ch = s.charAt(i);
+            if (ch == '"' || ch == '\'') {
+                int end = i + 1;
+                while (end < s.length() && s.charAt(end) != ch) {
+                    end += s.charAt(end) == '\\' ? 2 : 1;
+                }
+                end = Math.min(end + 1, s.length());
+                out.append(s, i, end);
+                i = end;
+            } else if (s.startsWith("//", i)) {
+                while (i < s.length() && s.charAt(i) != '\n' && s.charAt(i) != '\r') {
+                    i++;
+                }
+                out.append(' ');
+            } else if (s.startsWith("/*", i)) {
+                int end = s.indexOf("*/", i + 2);
+                i = end < 0 ? s.length() : end + 2;
+                out.append(' ');
+            } else {
+                out.append(ch);
+                i++;
+            }
+        }
+        return out.toString();
     }
-
-    private static final java.util.regex.Pattern COMMENT =
-            java.util.regex.Pattern.compile("//[^\\r\\n]*|/\\*.*?\\*/", java.util.regex.Pattern.DOTALL);
 
     private static String flat(String s) {
         return s.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ').strip();

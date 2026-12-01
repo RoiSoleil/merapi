@@ -74,7 +74,23 @@ public class Main {
         });
     }
 
+    static String nestedConditionalReturn(boolean b, boolean c) throws IOException {
+        return attempt(() -> b ? (c ? load() : "x") : "y");
+    }
+
+    static String nestedConditionalCaught(boolean b, boolean c) {
+        return attempt(() -> {
+            try {
+                return b ? (c ? load() : "x") : "y";
+            } catch (IOException e) {
+                return "caught";
+            }
+        });
+    }
+
     public static void main(String[] args) throws IOException {
+        System.out.println(nestedConditionalReturn(true, true) + " " + nestedConditionalReturn(false, true));
+        System.out.println(nestedConditionalCaught(true, true) + " " + nestedConditionalCaught(true, false));
         System.out.println(switched(1) + " " + switched(2));
         System.out.println(caught(1) + " " + caught(2));
         System.out.println(parenthesized(1) + " " + parenthesized(2));

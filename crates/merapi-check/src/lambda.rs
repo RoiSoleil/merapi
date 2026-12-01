@@ -1042,7 +1042,8 @@ impl DeferredArg for ConditionalArg<'_> {
             let nested = cx
                 .check_nested_thrown_at(b, formal, at)
                 .map_err(|e| self.at_branch(i, e))?;
-            let merged: Vec<Type> = nested.into_iter().flat_map(|(_, ts)| ts).collect();
+            let merged: Vec<Type> = nested.iter().flat_map(|(_, ts)| ts.clone()).collect();
+            thrown.extend(nested.into_iter().filter(|(key, _)| *key != at));
             thrown.push((at, merged));
         }
         Ok(thrown)

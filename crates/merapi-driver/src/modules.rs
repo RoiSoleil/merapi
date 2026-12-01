@@ -419,9 +419,12 @@ pub fn setup(
             SingleModule::Unparsable(parsed) => unparsable = Some(parsed),
         }
     } else if !patch_dirs.is_empty() {
-        let is_generated = |unit: &ParsedFile| {
-            !generated.is_empty() && generated.contains(&crate::pipeline::canonical(&unit.path))
-        };
+        let generated_units: Vec<bool> = units
+            .iter()
+            .map(|u| {
+                !generated.is_empty() && generated.contains(&crate::pipeline::canonical(&u.path))
+            })
+            .collect();
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
             match patch_dirs.iter().find(|(_, d)| path.starts_with(d)) {
@@ -431,29 +434,17 @@ pub fn setup(
                         out.patch_roots.push(name.clone());
                     }
                 }
-                None if i < explicit && !is_generated(unit) => out.unnamed_root = true,
+                None if i < explicit && !generated_units[i] => out.unnamed_root = true,
                 None => {}
             }
         }
         if let [root] = out.patch_roots.as_slice()
             && !out.unnamed_root
         {
-            let root = root.clone();
             for (i, module) in file_modules.iter_mut().enumerate() {
-                if module.is_none() && (i >= explicit || is_generated(&units[i])) {
+                if module.is_none() && generated_units[i] {
                     *module = Some(root.clone());
                 }
-            }
-            if !generated.is_empty()
-                && let Some(dir) = options
-                    .args
-                    .windows(2)
-                    .rev()
-                    .find(|w| w[0] == "-s")
-                    .map(|w| PathBuf::from(&w[1]))
-                && let Some((_, dirs)) = out.patch.iter_mut().find(|(name, _)| *name == root)
-            {
-                dirs.push(dir);
             }
         }
     }
