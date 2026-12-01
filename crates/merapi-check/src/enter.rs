@@ -4661,8 +4661,11 @@ impl TypeScope<'_> {
                     }
                 }
             }
-            Some(_) => match self.type_or_package(ct, diagnostics, false) {
-                TypeOrPackage::Type(c) => c,
+            Some(q) => match self.type_or_package(ct, diagnostics, false) {
+                TypeOrPackage::Type(c) => {
+                    explicit_outer = self.inherited_member_outer(&q, c);
+                    c
+                }
                 _ => return (Type::Error, false),
             },
         };
@@ -4704,6 +4707,25 @@ impl TypeScope<'_> {
             return (Type::Error, false);
         }
         (Type::parameterized(class, actuals, outer), false)
+    }
+
+    fn inherited_member_outer(&self, q: &ast::ClassType, class: ClassId) -> Option<Type> {
+        if !self.sources.has_outer_instance(self.model, class) {
+            return None;
+        }
+        let declared = self.sources.outer_class(self.model, class)?;
+        let TypeOrPackage::Type(site) = self.type_or_package(q, &mut Vec::new(), false) else {
+            return None;
+        };
+        if site == declared
+            || self.param_count(site) != 0
+            || self.sources.has_outer_instance(self.model, site)
+        {
+            return None;
+        }
+        let types = Types::new(self.model, &self.sources.syms);
+        crate::generics::TypeOps::as_super(&types, &Type::class(site), declared)
+            .filter(Type::is_parameterized)
     }
 
     pub fn implicit_outer(&self, class: ClassId, node: &SyntaxNode) -> Option<Type> {

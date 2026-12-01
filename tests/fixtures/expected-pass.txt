@@ -98,6 +98,7 @@ basic/inherited-inner-class-anonymous
 basic/inherited-inner-class-generic-member
 basic/inherited-inner-class-header
 basic/inherited-inner-class-outer
+basic/inherited-inner-member-type
 basic/inherited-member-shadows-enclosing
 basic/inherited-member-type-access
 basic/inherited-member-type-outer
@@ -413,6 +414,7 @@ errors/private-site-access
 errors/public-class-name
 errors/qualified-super
 errors/qualified-super-errors
+errors/raw-qualified-inner-type
 errors/receiver-capture-per-select
 errors/qualified-this-final-assign
 errors/record-accessor-override
