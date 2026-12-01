@@ -136,7 +136,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             ast::Expr::SuperExpr(s) => {
                 if let Some(qual) = s.qualifier() {
-                    match self.qualifier(&qual, true, false) {
+                    match self.type_qualifier(&qual) {
                         Resolved::Type(c) => match self.qualified_super(c, s) {
                             Some(crate::expr::QualifiedSuper::Class(c, _)) => {
                                 let sup = self

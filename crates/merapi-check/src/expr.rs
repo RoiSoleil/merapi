@@ -95,7 +95,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             ast::Expr::ThisExpr(t) => {
                 if let Some(q) = t.qualifier() {
-                    match self.qualifier(&q, true, false) {
+                    match self.type_qualifier(&q) {
                         Resolved::Type(c) if c == self.cx.class => {}
                         Resolved::Type(c) if self.outer_level_this(c).is_some() => {
                             let (ty, available) =
@@ -223,6 +223,28 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn type_qualifier(&mut self, e: &ast::Expr) -> Resolved {
+        match self.type_named(e) {
+            Some(r) => r,
+            None => self.qualifier(e, true, false),
+        }
+    }
+
+    fn type_named(&mut self, e: &ast::Expr) -> Option<Resolved> {
+        let ast::Expr::NameExpr(n) = e else {
+            return None;
+        };
+        let name = ast::token_name(&n.name()?).to_string();
+        match self.scope.lookup_type(&name, e.syntax()) {
+            crate::enter::Lookup::Found(c) => {
+                let node = e.syntax();
+                self.check_class_ref(c, pref(node), node);
+                Some(Resolved::Type(c))
+            }
+            _ => None,
+        }
+    }
+
     pub fn qualifier(&mut self, e: &ast::Expr, allow_type: bool, allow_pkg: bool) -> Resolved {
         let resolved = self.qualifier_inner(e, allow_type, allow_pkg);
         if let Resolved::Type(c) = &resolved {
@@ -249,7 +271,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     ast::Expr::SuperExpr(s) if s.qualifier().is_some() => {
                         let pos = pref(recv.syntax());
-                        let c = match s.qualifier().map(|q| self.qualifier(&q, true, false)) {
+                        let c = match s.qualifier().map(|q| self.type_qualifier(&q)) {
                             Some(Resolved::Type(c)) => c,
                             Some(Resolved::TypeVar(_)) => {
                                 let at = self.this_at(s.syntax());
@@ -451,7 +473,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => (self.cx.class, self.cx.this_type.clone(), Site::Implicit),
             Some(ast::Expr::SuperExpr(s)) => {
                 let qualified = match s.qualifier() {
-                    Some(q) => match self.qualifier(&q, true, false) {
+                    Some(q) => match self.type_qualifier(&q) {
                         Resolved::Type(c) => match self.qualified_super(c, s) {
                             Some(QualifiedSuper::Class(c, ty)) => {
                                 outer_super = Some((c, ty));

@@ -202,6 +202,7 @@ basic/protected-constants-super-release8
 basic/qualified-super-field
 basic/qualified-super-field-compound
 basic/qualified-super-field-write
+basic/qualified-this-field-named-like-class
 basic/qualified-super-method-ref
 basic/qualified-this-field-in-lambda
 basic/raw-explicit-type-arg
