@@ -914,30 +914,36 @@ impl<'a, 'c> Attr<'a, 'c> {
             ),
             Kind::ArrayClone => MethodType::new(Vec::new(), lookup.site.clone(), Vec::new()),
             _ => {
-                let inst =
-                    match self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos) {
-                        Some(Ok(i)) => Some(i),
-                        Some(Err(e)) if !void => {
-                            let nested = self
-                                .recaptured_instance(&lookup, targs.as_deref(), &desc.ret, pos)
-                                .filter(|i| !matches!(i, Instantiation::Done(d) if d.unchecked));
-                            let retry = nested.or_else(|| {
-                                self.target_free_return(&lookup)
-                                    .then(|| {
-                                        self.mref_instantiate(
-                                            &lookup,
-                                            targs.as_deref(),
-                                            Target::None,
-                                            pos,
-                                        )
-                                    })
-                                    .flatten()
-                            });
-                            targeted_error = Some(e);
-                            retry.filter(|i| !matches!(i, Instantiation::Done(d) if d.unchecked))
-                        }
-                        _ => None,
-                    };
+                let inst = match self.mref_instantiate_checked(
+                    &lookup,
+                    targs.as_deref(),
+                    target,
+                    pos,
+                ) {
+                    Some(Ok(i)) => Some(i),
+                    Some(Err(e)) if !void => {
+                        let checked =
+                            |i: &Instantiation| !matches!(i, Instantiation::Done(d) if d.unchecked);
+                        let nested = self
+                            .recaptured_instance(&lookup, targs.as_deref(), &desc.ret, pos)
+                            .filter(checked);
+                        targeted_error = Some(e);
+                        nested.or_else(|| {
+                            self.target_free_return(&lookup)
+                                .then(|| {
+                                    self.mref_instantiate(
+                                        &lookup,
+                                        targs.as_deref(),
+                                        Target::None,
+                                        pos,
+                                    )
+                                })
+                                .flatten()
+                                .filter(checked)
+                        })
+                    }
+                    _ => None,
+                };
                 match inst {
                     Some(Instantiation::Done(i)) => {
                         unchecked = i.unchecked;

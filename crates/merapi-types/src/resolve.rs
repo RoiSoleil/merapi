@@ -1488,7 +1488,12 @@ impl Types<'_> {
         ic.solve_vars(self, &[v], &mut w)?;
         let inst = ic.as_inst_type(self, &Type::Infer(v));
         let captured = match slots.and_then(|s| crate::infer::eager_capture(s, &inst)) {
-            Some(c) => c,
+            Some(c) => {
+                if let Some(cell) = cache {
+                    *cell.borrow_mut() = Some((inst.clone(), c.clone()));
+                }
+                c
+            }
             None => {
                 let c = self.cached_capture(cache, &inst);
                 if let Some(s) = slots
