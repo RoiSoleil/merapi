@@ -419,15 +419,15 @@ pub fn setup(
             SingleModule::Unparsable(parsed) => unparsable = Some(parsed),
         }
     } else if !patch_dirs.is_empty() {
-        let generated_units: Vec<bool> = units
-            .iter()
-            .map(|u| {
-                !generated.is_empty() && generated.contains(&crate::pipeline::canonical(&u.path))
-            })
-            .collect();
+        let generated: std::collections::HashSet<&PathBuf> = generated.iter().collect();
+        let mut generated_units = vec![false; units.len()];
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
-            match patch_dirs.iter().find(|(_, d)| path.starts_with(d)) {
+            let patched = patch_dirs.iter().find(|(_, d)| path.starts_with(d));
+            generated_units[i] = patched.is_none()
+                && !generated.is_empty()
+                && generated.contains(&crate::pipeline::canonical(&unit.path));
+            match patched {
                 Some((name, _)) => {
                     file_modules[i] = Some(name.clone());
                     if i < explicit && !out.patch_roots.contains(name) {

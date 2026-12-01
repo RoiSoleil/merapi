@@ -1043,7 +1043,11 @@ impl DeferredArg for ConditionalArg<'_> {
                 .check_nested_thrown_at(b, formal, at)
                 .map_err(|e| self.at_branch(i, e))?;
             let merged: Vec<Type> = nested.iter().flat_map(|(_, ts)| ts.clone()).collect();
-            thrown.extend(nested.into_iter().filter(|(key, _)| *key != at));
+            thrown.extend(
+                nested
+                    .into_iter()
+                    .filter(|(key, _)| *key != at && *key != u32::MAX),
+            );
             thrown.push((at, merged));
         }
         Ok(thrown)

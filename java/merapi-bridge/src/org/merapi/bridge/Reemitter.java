@@ -314,7 +314,12 @@ final class Reemitter implements TaskListener {
         int i = 0;
         while (i < s.length()) {
             char ch = s.charAt(i);
-            if (ch == '"' || ch == '\'') {
+            if (s.startsWith("\"\"\"", i)) {
+                int end = s.indexOf("\"\"\"", i + 3);
+                end = end < 0 ? s.length() : end + 3;
+                out.append(s, i, end);
+                i = end;
+            } else if (ch == '"' || ch == '\'') {
                 int end = i + 1;
                 while (end < s.length() && s.charAt(end) != ch) {
                     end += s.charAt(end) == '\\' ? 2 : 1;
@@ -329,7 +334,11 @@ final class Reemitter implements TaskListener {
                 out.append(' ');
             } else if (s.startsWith("/*", i)) {
                 int end = s.indexOf("*/", i + 2);
-                i = end < 0 ? s.length() : end + 2;
+                if (end < 0) {
+                    out.append(s, i, s.length());
+                    break;
+                }
+                i = end + 2;
                 out.append(' ');
             } else {
                 out.append(ch);

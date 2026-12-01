@@ -314,3 +314,98 @@ fn generated_sources_join_the_patched_module() {
     check(&actual);
     assert!(root.join("merapi-out/p/AGen.class").is_file());
 }
+
+const NEW_PACKAGE_PROCESSOR: &str = "package gen;\n\
+import java.io.Writer;\n\
+import java.util.Set;\n\
+import javax.annotation.processing.AbstractProcessor;\n\
+import javax.annotation.processing.RoundEnvironment;\n\
+import javax.annotation.processing.SupportedAnnotationTypes;\n\
+import javax.lang.model.SourceVersion;\n\
+import javax.lang.model.element.TypeElement;\n\
+@SupportedAnnotationTypes(\"*\")\n\
+public class NewPackage extends AbstractProcessor {\n\
+    private boolean done;\n\
+    @Override\n\
+    public SourceVersion getSupportedSourceVersion() {\n\
+        return SourceVersion.latestSupported();\n\
+    }\n\
+    @Override\n\
+    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment env) {\n\
+        if (done) {\n\
+            return false;\n\
+        }\n\
+        done = true;\n\
+        try (Writer w = processingEnv.getFiler().createSourceFile(\"p.gen.Config\").openWriter()) {\n\
+            w.write(\"package p.gen;\\npublic class Config { public static String name() { return \\\"config\\\"; } }\\n\");\n\
+        } catch (java.io.IOException e) {\n\
+            throw new RuntimeException(e);\n\
+        }\n\
+        return false;\n\
+    }\n\
+}\n";
+
+#[test]
+fn generated_packages_join_the_patched_module() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("proc/gen/NewPackage.java", NEW_PACKAGE_PROCESSOR);
+    write("main/module-info.java", "module m {\n    exports q;\n}\n");
+    write("main/q/Api.java", "package q;\npublic interface Api {}\n");
+    write(
+        "test/p/UseTest.java",
+        "package p;\npublic class UseTest implements q.Api {\n    String name = p.gen.Config.name();\n}\n",
+    );
+    for args in [
+        &["-d", "proc-out", "proc/gen/NewPackage.java"][..],
+        &["-d", "main-out", "main/module-info.java", "main/q/Api.java"][..],
+    ] {
+        let status = Command::new(jdk.javac())
+            .current_dir(root)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let args = |out: &str, generated: &str| -> Vec<String> {
+        [
+            "-d",
+            out,
+            "-s",
+            generated,
+            "--module-path",
+            "main-out",
+            "-processorpath",
+            "proc-out",
+            "-processor",
+            "gen.NewPackage",
+            "--patch-module",
+            "m=main-out:test",
+            "--add-reads",
+            "m=ALL-UNNAMED",
+            "test/p/UseTest.java",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(args("javac-out", "javac-gen"))
+        .output()
+        .unwrap();
+    check(&expected);
+    let actual = merapi(root, &jdk, &["--mode=javac"])
+        .args(args("merapi-out", "merapi-gen"))
+        .output()
+        .unwrap();
+    check(&actual);
+    assert!(root.join("merapi-out/p/gen/Config.class").is_file());
+}
