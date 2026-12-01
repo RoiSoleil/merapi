@@ -1,5 +1,4 @@
 use merapi_span::Symbol;
-use rustc_hash::FxHashSet;
 
 use crate::error::Result;
 use crate::flags::Flags;
@@ -136,25 +135,30 @@ impl Model {
     pub fn self_and_supertypes(&self, class: ClassId) -> Result<Vec<ClassId>> {
         self.complete(class)?;
         let mut out = vec![class];
-        let mut seen = FxHashSet::default();
-        seen.insert(class);
+        self.close_supertypes(&mut out, None);
+        Ok(out)
+    }
+
+    fn close_supertypes(&self, out: &mut Vec<ClassId>, target: Option<ClassId>) -> bool {
         let mut i = 0;
         while i < out.len() {
             if let Ok(info) = self.complete(out[i]) {
-                if let Some(sup) = info.superclass_id()
-                    && seen.insert(sup)
-                {
-                    out.push(sup);
-                }
-                for iface in info.interfaces.iter().filter_map(|t| t.class_id()) {
-                    if seen.insert(iface) {
-                        out.push(iface);
+                let supers = info
+                    .superclass_id()
+                    .into_iter()
+                    .chain(info.interfaces.iter().filter_map(|t| t.class_id()));
+                for sup in supers {
+                    if !out.contains(&sup) {
+                        if Some(sup) == target {
+                            return true;
+                        }
+                        out.push(sup);
                     }
                 }
             }
             i += 1;
         }
-        Ok(out)
+        false
     }
 
     pub fn is_subclass(&self, class: ClassId, base: ClassId) -> Result<bool> {
@@ -163,7 +167,10 @@ impl Model {
         }
         let base_is_interface = self.complete(base)?.is_interface();
         if base_is_interface {
-            return Ok(self.self_and_supertypes(class)?.contains(&base));
+            self.complete(class)?;
+            let mut out = Vec::with_capacity(16);
+            out.push(class);
+            return Ok(self.close_supertypes(&mut out, Some(base)));
         }
         Ok(self.superclass_chain(class)?.contains(&base))
     }
