@@ -35,6 +35,7 @@ pub enum JvmError {
     Java(String),
     Reconfigured,
     Embedded,
+    Attach(String),
 }
 
 impl std::fmt::Display for JvmError {
@@ -46,6 +47,9 @@ impl std::fmt::Display for JvmError {
             JvmError::NoBridge => write!(f, "this Merapi binary was built without its Java bridge"),
             JvmError::Java(message) => write!(f, "{message}"),
             JvmError::Reconfigured => write!(f, "the JVM is already running with other options"),
+            JvmError::Attach(message) => {
+                write!(f, "cannot run the processor host in this JVM: {message}")
+            }
             JvmError::Embedded => write!(
                 f,
                 "Merapi runs inside a JVM: processors and plug-ins are run by javac there"
@@ -668,23 +672,38 @@ pub fn attached() -> bool {
 }
 
 fn spawn_attached(attach: Attach, job: Job) {
-    let _ = std::thread::Builder::new()
+    let slot = std::sync::Arc::new(Mutex::new(Some(job)));
+    let taken = slot.clone();
+    let spawned = std::thread::Builder::new()
         .name("merapi-host".into())
         .stack_size(HOST_STACK_SIZE)
         .spawn(move || {
-            let mut guard = match attach.vm.attach_current_thread() {
+            let Some(job) = taken.lock().unwrap().take() else {
+                return;
+            };
+            let Attach { vm, context } = attach;
+            let mut guard = match vm.attach_current_thread() {
                 Ok(guard) => guard,
-                Err(error) => return job(Err(JvmError::Java(error.to_string()))),
+                Err(error) => return job(Err(JvmError::Attach(error.to_string()))),
             };
             let env: &mut JNIEnv = &mut guard;
             let loader = env
-                .with_local_frame(32, |env| attached_bridge(env, attach.context.as_ref()))
-                .map_err(|e| java_error(env, e));
+                .with_local_frame(32, |env| attached_bridge(env, context.as_ref()))
+                .map_err(|e| match java_error(env, e) {
+                    JvmError::Java(message) => JvmError::Attach(message),
+                    other => other,
+                });
+            drop(context);
             match loader {
                 Ok(loader) => job(Ok((env, &loader))),
                 Err(error) => job(Err(error)),
             }
         });
+    if let Err(error) = spawned
+        && let Some(job) = slot.lock().unwrap().take()
+    {
+        job(Err(JvmError::Attach(error.to_string())));
+    }
 }
 
 pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
@@ -705,7 +724,7 @@ pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
     if embedded {
         match ATTACH.with(|slot| slot.borrow().clone()) {
             Some(attach) if bridge_available() => spawn_attached(attach, job),
-            Some(_) => job(Err(JvmError::NoBridge)),
+            Some(_) => job(Err(JvmError::Attach(JvmError::NoBridge.to_string()))),
             None => job(Err(JvmError::Embedded)),
         }
         return Pending {

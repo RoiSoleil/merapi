@@ -142,7 +142,9 @@ fn call(
             env.get_string(java_home)?,
         )))
     };
+    let held = attach.clone();
     let result = compile(args, home, listener, attach);
+    drop(held);
     let out = env.new_object_array(4, "java/lang/Object", JObject::null())?;
     let exit = env.new_string(result.exit.to_string())?;
     env.set_object_array_element(&out, 0, &exit)?;

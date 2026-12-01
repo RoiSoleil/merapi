@@ -89,6 +89,7 @@ pub(crate) fn javac_compile(
     };
     let result = match merapi_jvm::process(&config, request) {
         Ok(result) => result,
+        Err(merapi_jvm::JvmError::Attach(_)) => return ExitCode::Delegate,
         Err(error) => {
             reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE).arg(error.to_string())]);
             return reporter.finish();
@@ -575,6 +576,7 @@ pub(crate) fn finish(
     let proc_only = options.proc_mode_is("only");
     let result = match pending.wait_front() {
         Ok(result) => result,
+        Err(merapi_jvm::JvmError::Attach(_)) => return Outcome::Stop(ExitCode::Delegate),
         Err(error) => {
             reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE).arg(error.to_string())]);
             return Outcome::Stop(reporter.finish());
