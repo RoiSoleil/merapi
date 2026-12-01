@@ -1180,6 +1180,12 @@ pub fn compile(
             std::mem::forget(sources_db);
             std::mem::forget(model);
             std::mem::forget(parsed_cache);
+        } else {
+            drop(mtypes);
+            let garbage = (todo, entered, sources_db, model, parsed_cache);
+            let _ = std::thread::Builder::new()
+                .name("merapi-teardown".to_string())
+                .spawn(move || drop(garbage));
         }
         return code;
     }
