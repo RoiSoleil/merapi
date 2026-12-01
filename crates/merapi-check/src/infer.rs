@@ -8,13 +8,13 @@ use merapi_types::{
 };
 
 use crate::attr::Attr;
-
-pub(crate) const SLOTS_CALL: u32 = 0;
-pub(crate) const SLOTS_MREF: u32 = 1;
 use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
 use crate::resolve::Cand;
+
+pub(crate) const SLOTS_CALL: u32 = 0;
+pub(crate) const SLOTS_MREF: u32 = 1;
 
 pub struct CallArgs<'c> {
     pub exprs: Vec<Expr>,
@@ -537,9 +537,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Ok(Instantiation::Partial(p)) => {
                         let ret = p.return_type(mt);
+                        p.set_capture_slots(
+                            self.capture_slots_at(call_at.range.start(), SLOTS_CALL),
+                        );
                         if diamond.is_none() && name != "<init>" {
                             let call = call_at.range.start();
-                            p.set_capture_slots(self.capture_slots_at(call, SLOTS_CALL));
                             p.seed_return_capture(|t| {
                                 self.mref_capture(call, crate::mref::CAPTURE_ARG, t)
                             });

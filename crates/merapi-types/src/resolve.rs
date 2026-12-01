@@ -845,7 +845,9 @@ impl<'a> Ri<'a> {
     }
 
     fn outer_nonempty(&self) -> bool {
-        self.outer().iter().any(|ic| !ic.is_empty())
+        self.outer()
+            .iter()
+            .any(|ic| !ic.is_empty() || ic.is_anchored())
     }
 }
 
@@ -1231,6 +1233,31 @@ impl Types<'_> {
             poly,
             unchecked: warn.has_non_silent_unchecked(),
         })
+    }
+
+    pub fn instantiate_in_context(
+        &self,
+        partial: &Rc<PartialCall<'_>>,
+        formal: &Type,
+    ) -> Result<Instantiated, MethodCheckDetail> {
+        let outer = InferenceContext::new(self);
+        outer.anchor();
+        let mut warn = Warner::new();
+        let rec = self.check_poly_call(
+            partial,
+            formal,
+            false,
+            &[&outer],
+            None,
+            DeferredMode::Check,
+            &mut warn,
+        )?;
+        if matches!(rec, PolyRecord::Propagated { .. }) {
+            outer
+                .solve(self, &mut warn)
+                .map_err(MethodCheckDetail::Inference)?;
+        }
+        Ok(self.finish_poly(&rec, &outer))
     }
 
     fn finish_poly(&self, rec: &PolyRecord, ic: &InferenceContext) -> Instantiated {
@@ -1846,6 +1873,21 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
+        if outer.is_empty()
+            && let Some(slots) = partial.capture_slots.borrow().clone()
+            && crate::infer::slots_mention(&slots, formal)
+        {
+            let context = InferenceContext::new(self);
+            context.anchor();
+            let rec =
+                self.check_poly_call(partial, formal, strict, &[&context], None, mode, warn)?;
+            if matches!(rec, PolyRecord::Propagated { .. }) {
+                context
+                    .solve(self, warn)
+                    .map_err(MethodCheckDetail::Inference)?;
+            }
+            return Ok(PolyRecord::Solved(self.finish_poly(&rec, &context)));
+        }
         let nested = partial.ic.duplicate();
         let ri = Ri::Arg {
             ics: outer,

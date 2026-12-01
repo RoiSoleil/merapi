@@ -918,13 +918,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                     match self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos) {
                         Some(Ok(i)) => Some(i),
                         Some(Err(e)) if !void => {
-                            let retry = self.target_free_return(&lookup).then(|| {
-                                self.mref_instantiate(&lookup, targs.as_deref(), Target::None, pos)
+                            let nested =
+                                self.recaptured_instance(&lookup, targs.as_deref(), &desc.ret, pos);
+                            let retry = nested.or_else(|| {
+                                self.target_free_return(&lookup)
+                                    .then(|| {
+                                        self.mref_instantiate(
+                                            &lookup,
+                                            targs.as_deref(),
+                                            Target::None,
+                                            pos,
+                                        )
+                                    })
+                                    .flatten()
                             });
                             targeted_error = Some(e);
-                            retry
-                                .flatten()
-                                .filter(|i| !matches!(i, Instantiation::Done(d) if d.unchecked))
+                            retry.filter(|i| !matches!(i, Instantiation::Done(d) if d.unchecked))
                         }
                         _ => None,
                     };
@@ -1095,6 +1104,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.types().take_capture_where()
         );
         self.error(messages::FUNCTIONAL_PROB, at, &[msg, frag]);
+    }
+
+    fn recaptured_instance(
+        &self,
+        lookup: &Lookup,
+        targs: Option<&[Type]>,
+        ret: &Type,
+        pos: TextSize,
+    ) -> Option<Instantiation<'static>> {
+        let mt = self.types().mt?;
+        let slots = self.capture_slots_at(pos, crate::infer::SLOTS_MREF);
+        if !merapi_types::slots_mention(&slots, ret) {
+            return None;
+        }
+        let Some(Instantiation::Partial(p)) =
+            self.mref_instantiate(lookup, targs, Target::AnyPoly, pos)
+        else {
+            return None;
+        };
+        let inst = mt.instantiate_in_context(&p, ret).ok()?;
+        Some(Instantiation::Done(Box::new(inst)))
     }
 
     fn target_free_return(&self, lookup: &Lookup) -> bool {

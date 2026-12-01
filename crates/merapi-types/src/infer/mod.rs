@@ -225,6 +225,15 @@ const SLOT_CAPTURES: usize = 8;
 #[derive(Clone)]
 pub(crate) struct CaptureSlot(CaptureSlots, usize);
 
+pub fn slots_mention(slots: &CaptureSlots, t: &Type) -> bool {
+    let known: Vec<Arc<CapturedType>> = slots.lock().iter().flatten().cloned().collect();
+    !known.is_empty()
+        && crate::types::mentions(
+            t,
+            &mut |x| matches!(x, Type::Captured(c) if known.iter().any(|k| k.id() == c.id())),
+        )
+}
+
 impl std::fmt::Debug for CaptureSlot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "CaptureSlot({})", self.1)
@@ -254,6 +263,7 @@ pub struct InferenceContext {
     vars: RefCell<Vec<VarData>>,
     created: RefCell<Vec<Arc<VarToken>>>,
     cache: RefCell<FxHashMap<(bool, Type, Type), bool>>,
+    anchored: std::cell::Cell<bool>,
 }
 
 type IResult<T> = Result<T, InferenceError>;
@@ -265,6 +275,7 @@ impl InferenceContext {
             vars: RefCell::new(Vec::new()),
             created: RefCell::new(Vec::new()),
             cache: RefCell::new(FxHashMap::default()),
+            anchored: std::cell::Cell::new(false),
         }
     }
 
@@ -274,7 +285,16 @@ impl InferenceContext {
             vars: RefCell::new(self.vars.borrow().clone()),
             created: RefCell::new(self.created.borrow().clone()),
             cache: RefCell::new(FxHashMap::default()),
+            anchored: std::cell::Cell::new(false),
         }
+    }
+
+    pub(crate) fn anchor(&self) {
+        self.anchored.set(true);
+    }
+
+    pub(crate) fn is_anchored(&self) -> bool {
+        self.anchored.get()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1030,7 +1050,14 @@ impl InferenceContext {
                             && types.is_same_type(c.upper(), &upper)
                             && types.is_same_type(&c.lower, &lower)
                     }) {
-                        return Ok(Type::Captured(c));
+                        let mut s = slots.lock();
+                        if let Some(entries) = s.get_mut(*i)
+                            && let Some(at) = entries.iter().position(|e| e.id() == c.id())
+                        {
+                            let used = entries.remove(at);
+                            entries.push(used);
+                        }
+                        return Ok(Type::Captured(c.with_wildcard(wildcard)));
                     }
                 }
                 let c = CapturedType::new(wildcard, formal, upper, lower);
@@ -1039,9 +1066,10 @@ impl InferenceContext {
                     if s.len() <= i {
                         s.resize(i + 1, Vec::new());
                     }
-                    if s[i].len() < SLOT_CAPTURES {
-                        s[i].push(c.clone());
+                    if s[i].len() >= SLOT_CAPTURES {
+                        s[i].remove(0);
                     }
+                    s[i].push(c.clone());
                 }
                 Ok(Type::Captured(c))
             }

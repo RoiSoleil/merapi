@@ -105,6 +105,22 @@ pub struct CapturedType {
 }
 
 impl CapturedType {
+    pub fn with_wildcard(&self, wildcard: Wildcard) -> Arc<CapturedType> {
+        let upper = OnceLock::new();
+        if let Some(u) = self.upper.get() {
+            let _ = upper.set(u.clone());
+        }
+        Arc::new(CapturedType {
+            id: self.id,
+            name: self.name,
+            wildcard,
+            formal: self.formal,
+            initial_upper: self.initial_upper.clone(),
+            upper,
+            lower: self.lower.clone(),
+        })
+    }
+
     pub fn new(
         wildcard: Wildcard,
         formal: Option<TypeVarId>,

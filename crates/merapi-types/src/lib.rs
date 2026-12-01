@@ -17,6 +17,7 @@ mod wellformed;
 pub use functional::{FunctionalError, FunctionalInstError};
 pub use infer::{
     BoundKind, InferenceContext, InferenceError, VarKind, display_bound_list, display_var_list,
+    slots_mention,
 };
 pub use methods::MethodType;
 pub use resolve::{
