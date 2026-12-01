@@ -403,6 +403,7 @@ errors/mref-unchecked-lint-verbose
 errors/multi-class-order
 errors/name-clash-generic-superclass-levels
 errors/name-clash-two-inherited-methods
+errors/name-clash-varargs
 errors/name-clash-via-interface
 errors/names-and-throws
 errors/nested-attr

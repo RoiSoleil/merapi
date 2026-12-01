@@ -210,20 +210,16 @@ impl ClassCx<'_> {
     }
 
     fn method_desc(&self, m: &Meth<'_>) -> String {
-        let params = m.info.params.to_vec();
         let tvars = type_params_prefix(&self.types, &m.info.type_params);
+        let mut params = self.types.display_list(&m.info.params);
+        if m.info.is_varargs() && params.ends_with("[]") {
+            params.truncate(params.len() - 2);
+            params.push_str("...");
+        }
         if m.info.is_constructor() {
-            format!(
-                "{tvars}{}({})",
-                self.types.simple_name(m.owner),
-                self.types.display_list(&params)
-            )
+            format!("{tvars}{}({params})", self.types.simple_name(m.owner))
         } else {
-            format!(
-                "{tvars}{}({})",
-                m.info.name,
-                self.types.display_list(&params)
-            )
+            format!("{tvars}{}({params})", m.info.name)
         }
     }
 
@@ -419,16 +415,7 @@ impl ClassCx<'_> {
         let mf = m.info.flags;
         let of = other.info.flags;
         if mf.contains(Flags::VARARGS) != of.contains(Flags::VARARGS) {
-            let desc = |x: &Meth<'_>| {
-                let text = self.method_desc(x);
-                if x.info.flags.contains(Flags::VARARGS)
-                    && let Some(base) = text.strip_suffix("[])")
-                {
-                    format!("{base}...)")
-                } else {
-                    text
-                }
-            };
+            let desc = |x: &Meth<'_>| self.method_desc(x);
             let verb = if self.is_interface_class(other.owner) && !self.is_interface_class(m.owner)
             {
                 "implements"
