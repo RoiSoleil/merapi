@@ -630,16 +630,27 @@ impl<'a, 'c> Attr<'a, 'c> {
                 for mut f in found {
                     let erased: Vec<Type> =
                         f.params.iter().map(|p| self.types().erasure(p)).collect();
-                    let dup = cands.iter().any(|x| {
+                    let dup = cands.iter().position(|x| {
                         x.params.len() == erased.len()
                             && x.params
                                 .iter()
                                 .zip(&erased)
                                 .all(|(a, b)| self.types().erasure(a) == *b)
                     });
-                    if !dup {
-                        f.via = Some(c);
-                        cands.push(f);
+                    match dup {
+                        None => {
+                            f.via = Some(c);
+                            cands.push(f);
+                        }
+                        Some(i)
+                            if cands[i].flags.contains(Flags::ABSTRACT)
+                                && f.flags.contains(Flags::ABSTRACT)
+                                && self.more_specific_return(&f.ret, &cands[i].ret) =>
+                        {
+                            f.via = Some(c);
+                            cands[i] = f;
+                        }
+                        Some(_) => {}
                     }
                 }
             }

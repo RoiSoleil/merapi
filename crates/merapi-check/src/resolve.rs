@@ -1406,7 +1406,7 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn more_specific_return(&self, new: &Type, old: &Type) -> bool {
+    pub(crate) fn more_specific_return(&self, new: &Type, old: &Type) -> bool {
         let types = self.types();
         if !new.is_reference() || !old.is_reference() || types.is_same_type(new, old) {
             return false;
