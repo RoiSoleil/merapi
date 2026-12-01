@@ -910,9 +910,26 @@ pub fn compile(
                 (unit.name, path, written)
             })
             .collect();
+        let clash = reporter
+            .lint
+            .is_enabled(merapi_check::lint::category_bit("output-file-clash"));
+        let mut written_paths = std::collections::HashSet::new();
         for (name, path, result) in results {
             match result {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => {
+                    if clash
+                        && let Ok(real) = std::fs::canonicalize(&path)
+                        && !written_paths.insert(real)
+                    {
+                        reporter.emit(&[Diagnostic::warning(
+                            merapi_check::lint_messages::OUTPUT_FILE_CLASH,
+                        )
+                        .lint("output-file-clash")
+                        .arg(merapi_diag::display_path(
+                            &std::path::absolute(&path).unwrap_or(path.clone()),
+                        ))]);
+                    }
+                }
                 Ok(Err(e)) => reporter.emit(&[Diagnostic::error(messages::CANT_WRITE)
                     .arg(merapi_diag::display_path(&path))
                     .arg(e.to_string())]),

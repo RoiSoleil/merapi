@@ -349,3 +349,10 @@ pub const AUXILIARY_CLASS_ACCESSED: MessageKey = MessageKey {
     javac: "auxiliary class {0} in {1} should not be accessed from outside its own source file",
     ecj: "auxiliary class {0} in {1} should not be accessed from outside its own source file",
 };
+
+pub const OUTPUT_FILE_CLASH: MessageKey = MessageKey {
+    code: "W4042",
+    merapi: "output file written more than once: {0}",
+    javac: "output file written more than once: {0}",
+    ecj: "output file written more than once: {0}",
+};
