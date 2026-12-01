@@ -218,7 +218,9 @@ impl std::fmt::Debug for VarToken {
     }
 }
 
-pub type CaptureSlots = Arc<parking_lot::Mutex<Vec<Option<Arc<CapturedType>>>>>;
+pub type CaptureSlots = Arc<parking_lot::Mutex<Vec<Vec<Arc<CapturedType>>>>>;
+
+const SLOT_CAPTURES: usize = 8;
 
 #[derive(Clone)]
 pub(crate) struct CaptureSlot(CaptureSlots, usize);
@@ -1020,20 +1022,26 @@ impl InferenceContext {
                     _ => (merapi_model::Wildcard::Unbounded, None),
                 };
                 let slot = self.var_data(v).and_then(|d| d.slot);
-                if let Some(CaptureSlot(slots, i)) = &slot
-                    && let Some(Some(c)) = slots.lock().get(*i)
-                    && types.is_same_type(c.upper(), &upper)
-                    && types.is_same_type(&c.lower, &lower)
-                {
-                    return Ok(Type::Captured(c.clone()));
+                if let Some(CaptureSlot(slots, i)) = &slot {
+                    let known = slots.lock().get(*i).cloned().unwrap_or_default();
+                    if let Some(c) = known.into_iter().find(|c| {
+                        std::mem::discriminant(&c.wildcard) == std::mem::discriminant(&wildcard)
+                            && c.formal == formal
+                            && types.is_same_type(c.upper(), &upper)
+                            && types.is_same_type(&c.lower, &lower)
+                    }) {
+                        return Ok(Type::Captured(c));
+                    }
                 }
                 let c = CapturedType::new(wildcard, formal, upper, lower);
                 if let Some(CaptureSlot(slots, i)) = slot {
                     let mut s = slots.lock();
                     if s.len() <= i {
-                        s.resize(i + 1, None);
+                        s.resize(i + 1, Vec::new());
                     }
-                    s[i] = Some(c.clone());
+                    if s[i].len() < SLOT_CAPTURES {
+                        s[i].push(c.clone());
+                    }
                 }
                 Ok(Type::Captured(c))
             }

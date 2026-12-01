@@ -761,6 +761,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let cap = self.site_capture(pos, CAPTURE_SITE, &l.site);
             mt.check_method(&cap, m, &args, targs, l.phase, target)
         };
+        if let Ok(Instantiation::Partial(p)) = &r {
+            p.set_capture_slots(self.capture_slots_at(pos, crate::infer::SLOTS_MREF));
+        }
         Some(r)
     }
 

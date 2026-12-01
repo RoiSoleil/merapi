@@ -1,6 +1,7 @@
 basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/accessible-receiver-sites
+basic/lambda-captured-return-slots
 basic/lambda-diamond-captured-arg
 basic/receiver-intersection-site
 basic/receiver-typevar-site

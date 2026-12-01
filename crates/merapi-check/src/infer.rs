@@ -8,6 +8,9 @@ use merapi_types::{
 };
 
 use crate::attr::Attr;
+
+pub(crate) const SLOTS_CALL: u32 = 0;
+pub(crate) const SLOTS_MREF: u32 = 1;
 use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
@@ -536,14 +539,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let ret = p.return_type(mt);
                         if diamond.is_none() && name != "<init>" {
                             let call = call_at.range.start();
-                            let slots = self
-                                .cx
-                                .capture_slots
-                                .borrow_mut()
-                                .entry(call)
-                                .or_default()
-                                .clone();
-                            p.set_capture_slots(slots);
+                            p.set_capture_slots(self.capture_slots_at(call, SLOTS_CALL));
                             p.seed_return_capture(|t| {
                                 self.mref_capture(call, crate::mref::CAPTURE_ARG, t)
                             });
@@ -637,6 +633,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Outcome::Failed
             }
         }
+    }
+
+    pub(crate) fn capture_slots_at(
+        &self,
+        pos: merapi_span::TextSize,
+        role: u32,
+    ) -> merapi_types::CaptureSlots {
+        self.cx
+            .capture_slots
+            .borrow_mut()
+            .entry((pos, role))
+            .or_default()
+            .clone()
     }
 
     #[allow(clippy::too_many_arguments)]
