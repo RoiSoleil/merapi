@@ -918,16 +918,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             ),
             Kind::ArrayClone => MethodType::new(Vec::new(), lookup.site.clone(), Vec::new()),
             _ => {
-                let forced = self
-                    .nested_insts
-                    .get(&mref_key(pos))
-                    .filter(|i| i.method == lookup.method)
-                    .cloned();
                 let checked = self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos);
-                let inst = match match (checked, forced) {
-                    (Some(Err(_)), Some(i)) => Some(Ok(Instantiation::Done(Box::new(i)))),
-                    (checked, _) => checked,
-                } {
+                let recorded = || {
+                    self.nested_insts
+                        .get(&mref_key(pos))
+                        .filter(|i| i.method == lookup.method)
+                        .map(|i| Ok(Instantiation::Done(Box::new(i.clone()))))
+                };
+                let checked = match checked {
+                    Some(Err(_) | Ok(Instantiation::Partial(_))) => recorded().or(checked),
+                    checked => checked,
+                };
+                let inst = match checked {
                     Some(Ok(i)) => Some(i),
                     Some(Err(e)) if !void => {
                         let checked =

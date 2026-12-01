@@ -71,6 +71,28 @@ pub fn is_poly_call(e: &ast::Expr) -> bool {
     }
 }
 
+fn targets_agree(logged: Option<&Type>, current: Option<&Type>) -> bool {
+    match (logged, current) {
+        (None, None) => true,
+        (Some(l), Some(c)) => l == c || synthetic(l),
+        _ => false,
+    }
+}
+
+fn synthetic(t: &Type) -> bool {
+    match t {
+        Type::Infer(_) | Type::Captured(_) => true,
+        Type::Class(c) => c.args.iter().any(synthetic) || c.outer.as_ref().is_some_and(synthetic),
+        Type::Array(e) => synthetic(e),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Unbounded => false,
+            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => synthetic(b),
+        },
+        Type::Intersection(i) => i.components.iter().any(synthetic),
+        _ => false,
+    }
+}
+
 fn phase_number(p: Phase) -> u8 {
     match p {
         Phase::Basic => 1,
@@ -463,7 +485,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             None if !poly => self
                 .nested_insts
                 .get(&key)
-                .filter(|i| i.logged_target.as_ref().is_none_or(|t| *t == expected))
+                .filter(|i| {
+                    i.logged_target
+                        .as_ref()
+                        .is_none_or(|t| targets_agree(t.as_ref(), expected.as_ref()))
+                })
                 .cloned()
                 .map(Box::new),
             f => f,
