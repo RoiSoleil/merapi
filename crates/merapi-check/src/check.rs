@@ -789,7 +789,8 @@ impl ClassCx<'_> {
                 }
             }
         }
-        if let Some(at) = self.override_annotation(member)
+        let annotation = self.override_annotation(member);
+        if let Some(at) = annotation
             && !minfo.flags.contains(Flags::STATIC)
             && !accessor
             && !self.is_overrider(&m)
@@ -800,7 +801,7 @@ impl ClassCx<'_> {
                     .arg(self.types.class_display(self.class))
                     .at(node_span(self.file, at, member.syntax())),
             );
-        } else if self.override_annotation(member).is_none()
+        } else if annotation.is_none()
             && !minfo.flags.contains(Flags::PRIVATE)
             && self.sources.classes()[self.index]
                 .anon_info()
@@ -814,7 +815,7 @@ impl ClassCx<'_> {
                     .arg(self.types.type_class_display(self.class))
                     .at(Span::new(self.file, TextRange::empty(pos))),
             );
-        } else if let Some(at) = self.override_annotation(member)
+        } else if let Some(at) = annotation
             && minfo.flags.contains(Flags::STATIC)
         {
             out.push(
