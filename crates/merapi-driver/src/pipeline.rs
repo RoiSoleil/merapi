@@ -960,46 +960,63 @@ pub(crate) fn capture_working_dir() -> WorkingDir {
 }
 
 pub(crate) fn absolute(path: &Path) -> PathBuf {
-    let dir = WORKING_DIR
-        .with(|dir| dir.borrow().clone())
-        .or_else(|| std::env::current_dir().ok());
-    match dir {
-        Some(dir) => absolute_in(&dir, path),
+    let dir = WORKING_DIR.with(|dir| dir.borrow().clone());
+    debug_assert!(
+        dir.is_some() || cfg!(test),
+        "path resolved outside of a compilation"
+    );
+    match dir.or_else(|| std::env::current_dir().ok()) {
+        Some(dir) => dir.join(path),
         None => path.to_path_buf(),
     }
 }
 
-fn absolute_in(dir: &Path, path: &Path) -> PathBuf {
+fn lexical(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
-    for component in dir.join(path).components() {
+    for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if !matches!(
-                    out.components().next_back(),
-                    None | Some(Component::RootDir | Component::Prefix(_))
-                ) {
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
                     out.pop();
                 }
-            }
+                Some(Component::RootDir) => {}
+                _ => out.push(component.as_os_str()),
+            },
             other => out.push(other.as_os_str()),
         }
     }
     out
 }
 
+#[cfg(any(windows, test))]
+fn without_verbatim(units: &[u16]) -> Option<Vec<u16>> {
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+    if let Some(rest) = units.strip_prefix(wide(r"\\?\UNC\").as_slice()) {
+        let mut out = wide(r"\\");
+        out.extend_from_slice(rest);
+        return Some(out);
+    }
+    let rest = units.strip_prefix(wide(r"\\?\").as_slice())?;
+    let drive = rest.len() >= 2
+        && rest[1] == u16::from(b':')
+        && char::from_u32(u32::from(rest[0])).is_some_and(|c| c.is_ascii_alphabetic());
+    drive.then(|| rest.to_vec())
+}
+
+#[cfg(windows)]
 fn strip_verbatim(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{rest}"));
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+    match without_verbatim(&units) {
+        Some(stripped) => PathBuf::from(std::ffi::OsString::from_wide(&stripped)),
+        None => path,
     }
-    if let Some(rest) = text.strip_prefix(r"\\?\") {
-        let bytes = rest.as_bytes();
-        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-            return PathBuf::from(rest);
-        }
-    }
+}
+
+#[cfg(not(windows))]
+fn strip_verbatim(path: PathBuf) -> PathBuf {
     path
 }
 
@@ -1010,7 +1027,7 @@ pub(crate) fn canonical(path: &Path) -> PathBuf {
 fn canonical_absolute(absolute: PathBuf) -> PathBuf {
     match std::fs::canonicalize(&absolute) {
         Ok(found) => strip_verbatim(found),
-        Err(_) => absolute,
+        Err(_) => lexical(&absolute),
     }
 }
 
@@ -1025,8 +1042,7 @@ mod tests {
         std::fs::create_dir_all(base.join("src/p")).unwrap();
         std::fs::write(base.join("src/p/A.java"), "class A {}").unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
-        let canonical_in =
-            |dir: &Path, path: &str| canonical_absolute(absolute_in(dir, Path::new(path)));
+        let canonical_in = |dir: &Path, path: &str| canonical_absolute(dir.join(path));
         assert_eq!(
             canonical_in(&base, "src/p/A.java"),
             base.join("src/p/A.java")
@@ -1048,40 +1064,58 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
-    fn lexical_absolute_paths() {
-        let root = if cfg!(windows) {
-            Path::new(r"C:\w")
-        } else {
-            Path::new("/w")
-        };
+    fn parent_of_a_symbolic_link_follows_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(base.join("other/link-target")).unwrap();
+        std::fs::create_dir_all(base.join("other/q")).unwrap();
+        std::fs::write(base.join("other/q/A.java"), "class A {}").unwrap();
+        std::os::unix::fs::symlink(base.join("other/link-target"), base.join("link")).unwrap();
+        let read = base.join("link/../q/A.java");
+        assert_eq!(std::fs::read_to_string(&read).unwrap(), "class A {}");
+        assert_eq!(canonical_absolute(read), base.join("other/q/A.java"));
+    }
+
+    #[test]
+    fn lexical_paths() {
         assert_eq!(
-            absolute_in(root, Path::new("a/./b/../c.java")),
-            root.join("a").join("c.java")
+            lexical(Path::new("/w/a/./b/../c.java")),
+            PathBuf::from("/w/a/c.java")
+        );
+        assert_eq!(lexical(Path::new("/../x.java")), PathBuf::from("/x.java"));
+        assert_eq!(
+            lexical(Path::new("../../x.java")),
+            PathBuf::from("../../x.java")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lexical_drive_relative_paths() {
+        assert_eq!(
+            lexical(Path::new(r"C:..\x\A.java")),
+            PathBuf::from(r"C:..\x\A.java")
         );
         assert_eq!(
-            absolute_in(root, Path::new("../../x.java")),
-            root.parent().unwrap().join("x.java")
+            lexical(Path::new(r"C:\..\x\A.java")),
+            PathBuf::from(r"C:\x\A.java")
         );
     }
 
     #[test]
     fn verbatim_prefixes() {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
         assert_eq!(
-            strip_verbatim(PathBuf::from(r"\\?\C:\a\B.java")),
-            PathBuf::from(r"C:\a\B.java")
+            without_verbatim(&wide(r"\\?\C:\a\B.java")),
+            Some(wide(r"C:\a\B.java"))
         );
         assert_eq!(
-            strip_verbatim(PathBuf::from(r"\\?\UNC\server\share\B.java")),
-            PathBuf::from(r"\\server\share\B.java")
+            without_verbatim(&wide(r"\\?\UNC\server\share\B.java")),
+            Some(wide(r"\\server\share\B.java"))
         );
-        assert_eq!(
-            strip_verbatim(PathBuf::from(r"\\?\Volume{x}\B.java")),
-            PathBuf::from(r"\\?\Volume{x}\B.java")
-        );
-        assert_eq!(
-            strip_verbatim(PathBuf::from("/a/B.java")),
-            PathBuf::from("/a/B.java")
-        );
+        assert_eq!(without_verbatim(&wide(r"\\?\Volume{x}\B.java")), None);
+        assert_eq!(without_verbatim(&wide(r"C:\a\B.java")), None);
     }
 }

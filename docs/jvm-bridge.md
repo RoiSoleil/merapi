@@ -73,15 +73,18 @@ The plan's decision row is updated accordingly.
   takes the host invocations from 0.43-1.1 s to 0.25-0.75 s, below javac's own time.
 - The host runs with `-XX:-UsePerfData` (a divergence from the `javac` launcher: `jps` and
   `jstat` do not see it), placed after the `-J` options so that `-J-XX:+UsePerfData` cannot
-  turn it back on. HotSpot's `PerfMemory` creates its `hsperfdata` file through
+  turn it back on (`_JAVA_OPTIONS`, which HotSpot applies after the options it is given, still
+  can). HotSpot's `PerfMemory` creates its `hsperfdata` file through
   `open_directory_secure_cwd`, which `fchdir`s the whole process into `/tmp/hsperfdata_<user>`
   and back while the VM starts; Merapi's own threads resolve relative source paths at the same
   time. Merapi also captures the working directory when each compilation starts (per call of
-  the driver, so `javax.tools` clients compiling repeatedly in one process are not mixed up),
-  reads files through the absolute path built from it, and compares files by that path,
-  lexically normalized (`.` and `..`, as javac's file objects are) and then canonicalized,
-  with the `\\?\` prefix Windows' canonicalization adds removed so that it matches the paths
-  the host returns. Diagnostics keep the spelling of the command line.
+  the driver, so `javax.tools` clients compiling repeatedly in one process are not mixed up)
+  and reads files through that directory joined with the path as given, so the system
+  resolves `..` after a symbolic link as it does for javac. Files are compared by their
+  canonical path (javac's `toRealPath`), with the `\\?\` prefix Windows' canonicalization adds
+  removed so that it matches the paths the host returns; a path that cannot be canonicalized
+  is compared by its lexically normalized form, which keeps `..` after a drive-relative
+  prefix such as `C:..`. Diagnostics keep the spelling of the command line.
 - Otherwise the VM is not destroyed: the process ends through `System.exit` with Merapi's exit
   code, as the `javac` launcher does, so processors' shutdown hooks run.
 - Java support code lives in `java/merapi-bridge` (package `org.merapi.bridge`). The build script
