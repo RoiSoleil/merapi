@@ -4257,14 +4257,26 @@ impl TypeScope<'_> {
         for anc in node.ancestors().skip(1) {
             match anc.kind() {
                 BLOCK | SWITCH_GROUP | SWITCH_RULE => {
-                    for stmt in anc.children() {
-                        if class_decl_kind(stmt.kind())
+                    let before = prev.text_range();
+                    let mut offset = anc.text_range().start();
+                    for child in anc.green().children() {
+                        let Some(green) = child.as_node() else {
+                            offset += child.as_token().map_or(0.into(), |t| t.text_len());
+                            continue;
+                        };
+                        let range = TextRange::at(offset, green.text_len());
+                        offset = range.end();
+                        let kind = merapi_syntax::SyntaxKind::from_raw(green.kind().0);
+                        if class_decl_kind(kind)
+                            && let Some(stmt) = anc
+                                .children()
+                                .find(|c| c.text_range() == range && c.kind() == kind)
                             && decl_name_of(&stmt).is_some_and(|t| ast::token_name(&t) == name)
                             && let Some(i) = sources.class_at(self.file_index, &stmt)
                         {
                             return Lookup::Found(sources.classes()[i].id);
                         }
-                        if stmt.text_range().contains_range(prev.text_range()) {
+                        if range.contains_range(before) {
                             break;
                         }
                     }
