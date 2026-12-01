@@ -3,6 +3,9 @@ use jni::objects::{JClass, JObject, JObjectArray, JString};
 use jni::sys::jobjectArray;
 use merapi_diag::{Collected, Severity};
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub const API_JAR: &str = env!("MERAPI_API_JAR");
 
 fn severity(d: &Collected) -> &'static str {

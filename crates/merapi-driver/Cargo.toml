@@ -26,6 +26,7 @@ merapi-model = { path = "../merapi-model" }
 merapi-syntax = { path = "../merapi-syntax" }
 rayon = "1.10"
 merapi-span = { version = "0.1.0", path = "../merapi-span" }
+mimalloc = { version = "0.1.52", default-features = false }
 
 [lints]
 workspace = true

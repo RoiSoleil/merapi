@@ -14,6 +14,7 @@ jni = "0.21.1"
 merapi-diag = { path = "../merapi-diag" }
 merapi-driver = { path = "../merapi-driver" }
 merapi-jvm = { path = "../merapi-jvm" }
+mimalloc = { version = "0.1.52", default-features = false, features = ["local_dynamic_tls"] }
 
 [build-dependencies]
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
