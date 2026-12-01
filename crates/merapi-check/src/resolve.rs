@@ -376,6 +376,36 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub fn site_class_accessible(&self, class: ClassId) -> bool {
+        let model = self.model();
+        let Ok(info) = model.complete(class) else {
+            return true;
+        };
+        let flags = info.flags;
+        let same_package = model.class_package(class) == model.class_package(self.cx.class);
+        match info.nesting {
+            merapi_model::Nesting::TopLevel => {
+                flags.contains(Flags::PUBLIC) || same_package || self.class_accessible(class)
+            }
+            merapi_model::Nesting::Member { outer } => {
+                let in_interface = model.complete(outer).is_ok_and(|o| o.is_interface());
+                if flags.contains(Flags::PUBLIC) || in_interface {
+                    true
+                } else if flags.contains(Flags::PRIVATE) {
+                    outermost_class(model, class) == outermost_class(model, self.cx.class)
+                } else if flags.contains(Flags::PROTECTED) {
+                    same_package
+                        || std::iter::once(self.cx.class)
+                            .chain(self.cx.outers.iter().map(|l| l.class))
+                            .any(|c| self.types().is_subclass(c, outer))
+                } else {
+                    same_package
+                }
+            }
+            merapi_model::Nesting::Local { .. } | merapi_model::Nesting::Anonymous { .. } => true,
+        }
+    }
+
     pub fn class_accessible(&self, class: ClassId) -> bool {
         let file = &self.cx.sources.files[self.cx.scope.file_index];
         self.cx

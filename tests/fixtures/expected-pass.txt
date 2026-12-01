@@ -1,5 +1,6 @@
 basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
+basic/accessible-receiver-sites
 basic/annotations
 basic/anon-init-exceptions
 basic/anonymous-inner-qualified-owner
@@ -126,6 +127,7 @@ basic/member-type-via-type-variable
 basic/member-type-package-chain
 basic/methodref-converted-params
 basic/methodref-forms
+basic/methodref-protected-intersection
 basic/module-import
 basic/most-specific-array-ctor-ref
 basic/most-specific-capture-bounds
@@ -335,6 +337,7 @@ errors/implicit-super
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/inaccessible-inherited-field
+errors/inaccessible-receiver
 errors/incompatible-types
 errors/inference-campaign-negatives
 errors/inference-errors

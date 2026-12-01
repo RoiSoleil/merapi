@@ -319,9 +319,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(name) = Self::mref_name(m) else {
             return self.ctor_lookup(&site, args, targs);
         };
+        let mut array_site = site.clone();
+        while matches!(array_site, Type::TypeVar(_) | Type::Captured(_)) {
+            array_site = mt.upper_bound(&array_site);
+        }
         if name == "clone"
-            && let Type::Array(_) = site
+            && let Type::Array(_) = array_site
         {
+            let site = array_site;
             let ok = if static_sel {
                 let mut w = Warner::new();
                 args.len() == 1 && mt.is_subtype_unchecked(&args[0], &site, &mut w)
@@ -880,6 +885,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         };
+        if let Some(fragment) = self.inaccessible_receiver(&q, &lookup) {
+            self.mref_error(
+                m,
+                LookupError {
+                    fragment,
+                    target: true,
+                },
+            );
+            return Expr::error(pos);
+        }
         let void = matches!(desc.ret, Type::Void);
         let target = if void {
             Target::None
@@ -1195,7 +1210,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return true;
         }
-        if !self.class_accessible(m.class) {
+        if !self.site_class_accessible(m.class) {
             return true;
         }
         if lookup.kind == Kind::Ctor
@@ -1302,7 +1317,6 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn legacy_receiver_target(&self, q: &Qual, lookup: &Lookup) -> Option<Type> {
-        let model = self.model();
         let qualifier = match q {
             Qual::Type(t) => self.legacy_receiver_type(t, lookup),
             _ => return None,
@@ -1311,14 +1325,39 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Some(qualifier);
         }
         let method = lookup.method?;
-        let info = model.method(method)?;
-        let protected_elsewhere = info.flags.contains(Flags::PROTECTED)
-            && model.class_package(method.class) != model.class_package(self.cx.class);
-        if self.class_accessible(method.class) && !protected_elsewhere {
+        if self.legacy_owner_usable(method) {
             Some(Type::class(method.class))
         } else {
             Some(qualifier)
         }
+    }
+
+    fn inaccessible_receiver(&self, q: &Qual, lookup: &Lookup) -> Option<String> {
+        let Qual::Expr(e) = q else {
+            return None;
+        };
+        let method = lookup.method?;
+        let model = self.model();
+        let info = model.method(method)?;
+        let site = self.types().erasure(&e.ty).class_id()?;
+        if !info.flags.contains(Flags::PUBLIC) || self.site_class_accessible(site) {
+            return None;
+        }
+        Some(format!(
+            "{}.{}({}) is defined in an inaccessible class or interface",
+            self.types().simple_name(method.class),
+            info.name,
+            self.types().display_list(&info.params)
+        ))
+    }
+
+    fn legacy_owner_usable(&self, method: MethodId) -> bool {
+        let model = self.model();
+        let protected_elsewhere = model.method(method).is_some_and(|info| {
+            info.flags.contains(Flags::PROTECTED)
+                && model.class_package(method.class) != model.class_package(self.cx.class)
+        });
+        self.site_class_accessible(method.class) && !protected_elsewhere
     }
 
     fn legacy_receiver_type(&self, qualifier: &Type, lookup: &Lookup) -> Type {
@@ -1329,9 +1368,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 skipped = mt.upper_bound(&skipped);
             }
         }
-        let owner = lookup.method.map(|m| Type::class(m.class));
-        match (&skipped, owner) {
-            (Type::Intersection(_), Some(owner)) => owner,
+        match (&skipped, lookup.method) {
+            (Type::Intersection(_), Some(m)) if self.legacy_owner_usable(m) => Type::class(m.class),
             _ => skipped.erasure(model),
         }
     }
@@ -1352,6 +1390,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let (Kind::Bound | Kind::ArrayClone, Qual::Expr(e)) = (&lookup.kind, &q) {
             let ty = if legacy {
                 self.legacy_receiver_type(&e.ty, &lookup)
+            } else if lookup.kind == Kind::ArrayClone {
+                lookup.site.clone()
             } else {
                 e.ty.clone()
             };
