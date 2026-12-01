@@ -34,6 +34,8 @@ struct Exc<'u, 't> {
     generated_ctor: bool,
     scanning_inits: bool,
     anon_sites: &'u FxHashMap<ClassId, &'u [AnonThrow]>,
+    pending_calls: &'u FxHashMap<TextSize, Vec<Type>>,
+    pending_seen: Vec<TextSize>,
 }
 
 impl<'u, 't> Exc<'u, 't> {
@@ -159,13 +161,20 @@ impl<'u, 't> Exc<'u, 't> {
             ExprKind::Const
             | ExprKind::Null
             | ExprKind::This
-            | ExprKind::Error
             | ExprKind::Local(_)
             | ExprKind::StaticField { .. }
             | ExprKind::ClassLit(_)
             | ExprKind::AssertionsDisabled
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. } => {}
+            ExprKind::Error => {
+                if let Some(thrown) = self.pending_calls.get(&e.pos) {
+                    self.pending_seen.push(e.pos);
+                    for t in thrown.clone() {
+                        self.mark_thrown(e.pos, &t, Kind::Normal);
+                    }
+                }
+            }
             ExprKind::NullCheck(a) | ExprKind::Guarded(a) => self.expr(a),
             ExprKind::Bootstrap(call) => {
                 for a in &call.args {
@@ -729,6 +738,8 @@ pub fn exceptions<'u>(
         generated_ctor: false,
         scanning_inits: false,
         anon_sites,
+        pending_calls: &FxHashMap::default(),
+        pending_seen: Vec::new(),
     };
     for init in unit.initializers.iter().filter(|i| i.is_static()) {
         x.initializer(init);
@@ -776,6 +787,8 @@ pub(crate) fn anon_init_thrown(
         generated_ctor: false,
         scanning_inits: true,
         anon_sites,
+        pending_calls: &FxHashMap::default(),
+        pending_seen: Vec::new(),
     };
     for t in super_thrown {
         x.mark_thrown(unit.decl_pos, t, Kind::Normal);
@@ -797,7 +810,12 @@ pub(crate) fn anon_init_thrown(
     (sites, x.thrown)
 }
 
-pub(crate) fn lambda_thrown(file: FileId, types: &Types<'_>, body: &Block) -> Vec<Type> {
+pub(crate) fn lambda_thrown(
+    file: FileId,
+    types: &Types<'_>,
+    body: &Block,
+    pending_calls: &FxHashMap<TextSize, Vec<Type>>,
+) -> Vec<Type> {
     let facts = crate::flow::block_facts(file, body);
     let mut x = Exc {
         unit: None,
@@ -813,8 +831,17 @@ pub(crate) fn lambda_thrown(file: FileId, types: &Types<'_>, body: &Block) -> Ve
         generated_ctor: false,
         scanning_inits: false,
         anon_sites: &FxHashMap::default(),
+        pending_calls,
+        pending_seen: Vec::new(),
     };
     x.stats(&body.stmts);
+    for (at, thrown) in pending_calls {
+        if !x.pending_seen.contains(at) {
+            for t in thrown {
+                x.thrown = x.incl(t, &x.thrown);
+            }
+        }
+    }
     x.thrown
 }
 

@@ -746,7 +746,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             ) {
                 crate::infer::Outcome::Selected(c, p) => (*c, p, cargs.exprs),
                 crate::infer::Outcome::Partial(ty) => {
-                    return Expr::new(ExprKind::Error, ty, pos);
+                    let receiver = match site {
+                        Site::Value(v) => Some(v),
+                        _ => None,
+                    };
+                    return pending_call(receiver, cargs.exprs, ty, pos);
                 }
                 crate::infer::Outcome::Failed => return Expr::error(pos),
             }
@@ -2584,4 +2588,28 @@ impl<'a, 'c> Attr<'a, 'c> {
 
 fn poly_target(t: &Type) -> bool {
     !matches!(t, Type::Void | Type::Error)
+}
+
+fn pending_call(receiver: Option<Expr>, args: Vec<Expr>, ty: Type, pos: TextSize) -> Expr {
+    let stmts: Vec<Stmt> = receiver
+        .into_iter()
+        .chain(args)
+        .filter(|e| !matches!(e.kind, ExprKind::Error))
+        .map(|e| Stmt {
+            pos: e.pos,
+            kind: StmtKind::Expr(e),
+        })
+        .collect();
+    let placeholder = Expr::new(ExprKind::Error, ty.clone(), pos);
+    if stmts.is_empty() {
+        return placeholder;
+    }
+    Expr::new(
+        ExprKind::Let {
+            stmts,
+            expr: Box::new(placeholder),
+        },
+        ty,
+        pos,
+    )
 }

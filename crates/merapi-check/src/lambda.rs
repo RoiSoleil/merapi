@@ -2,7 +2,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 use merapi_model::{ClassId, InferVar, Type};
-use merapi_span::Symbol;
+use merapi_span::{Symbol, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
@@ -25,6 +25,7 @@ pub(crate) struct SpecReturn<'c> {
     pub arg: Option<ArgType<'c>>,
     pub ty: Type,
     pub pos: u32,
+    pub at: TextSize,
     pub standalone: bool,
 }
 
@@ -482,6 +483,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     arg: Some(arg),
                     ty: v.ty.clone(),
                     pos: u32::from(pos),
+                    at: v.pos,
                 };
                 if let Some(cx) = self.lambda.as_mut() {
                     cx.returns.push(r);
@@ -660,6 +662,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         arg: Some(arg),
                         ty: v.ty.clone(),
                         pos,
+                        at: v.pos,
                     };
                     if let Some(cx) = self.lambda.as_mut() {
                         cx.returns.push(ret_spec);
@@ -671,6 +674,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         arg: None,
                         ty: Type::Void,
                         pos: u32::from(start(node)),
+                        at: start(node),
                         standalone: true,
                     };
                     if let Some(cx) = self.lambda.as_mut() {
@@ -1106,7 +1110,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         body: &LambdaBody<'_>,
         ret: &Type,
         pos: u32,
-    ) -> Result<Vec<Type>, MethodCheckDetail> {
+    ) -> Result<Vec<(TextSize, Vec<Type>)>, MethodCheckDetail> {
         let mut call_thrown = Vec::new();
         let void = matches!(ret, Type::Void);
         if body.expression {
@@ -1122,15 +1126,17 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 if let Some(r) = r
                     && let Some(ArgType::Call(p)) = &r.arg
                 {
-                    call_thrown.extend(cx.check_statement_call(p)?);
+                    call_thrown.push((r.at, cx.check_statement_call(p)?));
                 }
                 return Ok(call_thrown);
             }
             if let Some(r) = r
                 && let Some(arg) = &r.arg
             {
-                self.check_return_arg(cx, arg, ret, &mut call_thrown)
+                let thrown = self
+                    .check_return_arg(cx, arg, ret)
                     .map_err(|d| self.wrap_return(r.pos, d))?;
+                call_thrown.push((r.at, thrown));
             }
             return Ok(call_thrown);
         }
@@ -1149,8 +1155,10 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                     ));
                 }
                 (Some(arg), false) => {
-                    self.check_return_arg(cx, arg, ret, &mut call_thrown)
+                    let thrown = self
+                        .check_return_arg(cx, arg, ret)
                         .map_err(|d| self.wrap_return(r.pos, d))?;
+                    call_thrown.push((r.at, thrown));
                 }
                 (None, true) => {}
             }
@@ -1169,13 +1177,11 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         cx: &mut ArgCheck<'_, '_>,
         arg: &ArgType<'_>,
         ret: &Type,
-        thrown: &mut Vec<Type>,
-    ) -> Result<(), MethodCheckDetail> {
+    ) -> Result<Vec<Type>, MethodCheckDetail> {
         let strict = std::mem::replace(&mut cx.strict, false);
         let checked = cx.check_nested_thrown(arg, ret);
         cx.strict = strict;
-        thrown.extend(checked?);
-        Ok(())
+        checked
     }
 }
 
@@ -1368,9 +1374,12 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
         };
         let call_thrown = self.check_returns(cx, body, &ret, pos)?;
         if cx.mode != DeferredMode::Speculative && cx.is_free_any(&desc.throws) {
-            let mut thrown =
-                crate::exc::lambda_thrown(self.env.cx.file, self.env.types(), &body.body);
-            thrown.extend(call_thrown);
+            let mut pending: rustc_hash::FxHashMap<TextSize, Vec<Type>> = Default::default();
+            for (at, thrown) in call_thrown {
+                pending.entry(at).or_default().extend(thrown);
+            }
+            let thrown =
+                crate::exc::lambda_thrown(self.env.cx.file, self.env.types(), &body.body, &pending);
             cx.check_ex_constraints(&thrown, &desc.throws);
         }
         Ok(())

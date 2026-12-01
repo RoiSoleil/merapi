@@ -117,6 +117,7 @@ basic/lambda-most-specific-generic
 basic/lambda-nested-poly-after-target
 basic/lambda-nested-poly-eager-rollback
 basic/lambda-nested-poly-postponed
+basic/lambda-pending-call-thrown
 basic/lambda-poly-campaign-shapes
 basic/lambda-receiver-capture
 basic/lambda-return-array-access
@@ -358,6 +359,7 @@ errors/jumps
 errors/lambda-diamond-captured-arg
 errors/lambda-errors
 errors/lambda-flow
+errors/lambda-pending-call-thrown
 errors/lambda-functional-anno
 errors/lambda-receiver-capture
 errors/lambda-review-flow
