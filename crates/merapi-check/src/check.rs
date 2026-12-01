@@ -521,10 +521,7 @@ impl ClassCx<'_> {
     }
 
     fn owner_name(&self, class: ClassId) -> String {
-        match self.model.complete(class).map(|i| i.nesting) {
-            Ok(merapi_model::Nesting::Anonymous { .. }) => self.types.class_display(class),
-            _ => self.types.simple_name(class),
-        }
+        self.types.class_display(class)
     }
 
     fn ecj_owner_name(&self, class: ClassId) -> String {

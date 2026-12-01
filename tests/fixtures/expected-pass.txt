@@ -419,6 +419,7 @@ errors/ondemand-ambiguous-expression
 errors/ondemand-import-ambiguous
 errors/override-annotation
 errors/override-generic-methods
+errors/override-inner-class-owner
 errors/override-local-names
 errors/override-package-access
 errors/override-rules
