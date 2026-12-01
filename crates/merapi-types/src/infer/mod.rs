@@ -220,7 +220,7 @@ impl std::fmt::Debug for VarToken {
 
 pub type CaptureSlots = Arc<parking_lot::Mutex<Vec<Vec<Arc<CapturedType>>>>>;
 
-const SLOT_CAPTURES: usize = 8;
+const SLOT_CAPTURES: usize = 32;
 
 #[derive(Clone)]
 pub(crate) struct CaptureSlot(CaptureSlots, usize);
@@ -285,7 +285,7 @@ impl InferenceContext {
             vars: RefCell::new(self.vars.borrow().clone()),
             created: RefCell::new(self.created.borrow().clone()),
             cache: RefCell::new(FxHashMap::default()),
-            anchored: std::cell::Cell::new(false),
+            anchored: std::cell::Cell::new(self.anchored.get()),
         }
     }
 
@@ -1050,14 +1050,14 @@ impl InferenceContext {
                             && types.is_same_type(c.upper(), &upper)
                             && types.is_same_type(&c.lower, &lower)
                     }) {
+                        let current = c.with_wildcard(wildcard);
                         let mut s = slots.lock();
                         if let Some(entries) = s.get_mut(*i)
                             && let Some(at) = entries.iter().position(|e| e.id() == c.id())
                         {
-                            let used = entries.remove(at);
-                            entries.push(used);
+                            entries[at] = current.clone();
                         }
-                        return Ok(Type::Captured(c.with_wildcard(wildcard)));
+                        return Ok(Type::Captured(current));
                     }
                 }
                 let c = CapturedType::new(wildcard, formal, upper, lower);
@@ -1066,10 +1066,9 @@ impl InferenceContext {
                     if s.len() <= i {
                         s.resize(i + 1, Vec::new());
                     }
-                    if s[i].len() >= SLOT_CAPTURES {
-                        s[i].remove(0);
+                    if s[i].len() < SLOT_CAPTURES {
+                        s[i].push(c.clone());
                     }
-                    s[i].push(c.clone());
                 }
                 Ok(Type::Captured(c))
             }

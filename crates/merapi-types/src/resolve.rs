@@ -1257,7 +1257,9 @@ impl Types<'_> {
                 .solve(self, &mut warn)
                 .map_err(MethodCheckDetail::Inference)?;
         }
-        Ok(self.finish_poly(&rec, &outer))
+        let mut inst = self.finish_poly(&rec, &outer);
+        inst.unchecked = warn.has_non_silent_unchecked();
+        Ok(inst)
     }
 
     fn finish_poly(&self, rec: &PolyRecord, ic: &InferenceContext) -> Instantiated {
@@ -1873,8 +1875,9 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
+        let slots = partial.capture_slots.borrow().clone();
         if outer.is_empty()
-            && let Some(slots) = partial.capture_slots.borrow().clone()
+            && let Some(slots) = slots
             && crate::infer::slots_mention(&slots, formal)
         {
             let context = InferenceContext::new(self);

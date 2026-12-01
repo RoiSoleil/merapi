@@ -15,6 +15,7 @@ use crate::resolve::Cand;
 
 pub(crate) const SLOTS_CALL: u32 = 0;
 pub(crate) const SLOTS_MREF: u32 = 1;
+pub(crate) const SLOTS_CTOR: u32 = 2;
 
 pub struct CallArgs<'c> {
     pub exprs: Vec<Expr>,
@@ -537,9 +538,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Ok(Instantiation::Partial(p)) => {
                         let ret = p.return_type(mt);
-                        p.set_capture_slots(
-                            self.capture_slots_at(call_at.range.start(), SLOTS_CALL),
-                        );
+                        p.set_capture_slots(self.capture_slots_at(
+                            call_at.range.start(),
+                            if diamond.is_some() || name == "<init>" {
+                                SLOTS_CTOR
+                            } else {
+                                SLOTS_CALL
+                            },
+                        ));
                         if diamond.is_none() && name != "<init>" {
                             let call = call_at.range.start();
                             p.seed_return_capture(|t| {

@@ -918,8 +918,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     match self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos) {
                         Some(Ok(i)) => Some(i),
                         Some(Err(e)) if !void => {
-                            let nested =
-                                self.recaptured_instance(&lookup, targs.as_deref(), &desc.ret, pos);
+                            let nested = self
+                                .recaptured_instance(&lookup, targs.as_deref(), &desc.ret, pos)
+                                .filter(|i| !matches!(i, Instantiation::Done(d) if d.unchecked));
                             let retry = nested.or_else(|| {
                                 self.target_free_return(&lookup)
                                     .then(|| {
