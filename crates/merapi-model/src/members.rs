@@ -1,4 +1,5 @@
 use merapi_span::Symbol;
+use rustc_hash::FxHashSet;
 
 use crate::error::Result;
 use crate::flags::Flags;
@@ -140,6 +141,7 @@ impl Model {
     }
 
     fn close_supertypes(&self, out: &mut Vec<ClassId>, target: Option<ClassId>) -> bool {
+        let mut seen: Option<FxHashSet<ClassId>> = None;
         let mut i = 0;
         while i < out.len() {
             if let Ok(info) = self.complete(out[i]) {
@@ -148,11 +150,18 @@ impl Model {
                     .into_iter()
                     .chain(info.interfaces.iter().filter_map(|t| t.class_id()));
                 for sup in supers {
-                    if !out.contains(&sup) {
+                    let fresh = match &mut seen {
+                        Some(seen) => seen.insert(sup),
+                        None => !out.contains(&sup),
+                    };
+                    if fresh {
                         if Some(sup) == target {
                             return true;
                         }
                         out.push(sup);
+                        if seen.is_none() && out.len() > 32 {
+                            seen = Some(out.iter().copied().collect());
+                        }
                     }
                 }
             }
