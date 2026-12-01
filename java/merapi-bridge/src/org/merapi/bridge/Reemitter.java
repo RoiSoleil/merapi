@@ -277,7 +277,7 @@ final class Reemitter implements TaskListener {
                     keywords.replace(from, to, " ");
                 }
             }
-            String kept = flat(keywords.toString());
+            String kept = flat(withoutComments(keywords.toString()));
             long cleared = unit.flags.getOrDefault(c, 0L) & ~mods.flags;
             for (int i = 0; i < KEYWORD_FLAGS.length; i++) {
                 if ((cleared & KEYWORD_FLAGS[i]) != 0) {
@@ -308,6 +308,13 @@ final class Reemitter implements TaskListener {
         }
         return ((JCTree.JCModifiers) mods).flags;
     }
+
+    private static String withoutComments(String s) {
+        return COMMENT.matcher(s).replaceAll(" ");
+    }
+
+    private static final java.util.regex.Pattern COMMENT =
+            java.util.regex.Pattern.compile("//[^\\r\\n]*|/\\*.*?\\*/", java.util.regex.Pattern.DOTALL);
 
     private static String flat(String s) {
         return s.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ').strip();
