@@ -923,11 +923,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .get(&mref_key(pos))
                     .filter(|i| i.method == lookup.method)
                     .cloned();
-                let inst = match forced
-                    .map(|i| Ok(Instantiation::Done(Box::new(i))))
-                    .or_else(|| {
-                        self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos)
-                    }) {
+                let checked = self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos);
+                let inst = match match (checked, forced) {
+                    (Some(Err(_)), Some(i)) => Some(Ok(Instantiation::Done(Box::new(i)))),
+                    (checked, _) => checked,
+                } {
                     Some(Ok(i)) => Some(i),
                     Some(Err(e)) if !void => {
                         let checked =

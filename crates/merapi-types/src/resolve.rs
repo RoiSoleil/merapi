@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use merapi_model::{ClassId, Flags, InferVar, MethodId, PrimitiveType, Type, TypeVarId};
 
@@ -408,7 +409,7 @@ impl ArgCheck<'_, '_> {
     pub fn record_resolved(&self, resolved: &[(u32, Instantiated)]) {
         if let Some(ic) = self.ics.first() {
             for (key, inst) in resolved {
-                ic.record_nested(*key, NestedPoly::Solved(inst.clone()));
+                ic.record_nested(*key, Arc::new(NestedPoly::Solved(inst.clone())));
             }
         }
     }
@@ -747,8 +748,16 @@ pub struct Instantiated {
     pub unchecked: bool,
     pub varargs: bool,
     pub poly_args: Vec<Option<PolyInstantiation>>,
-    pub nested: Vec<(u32, Instantiated)>,
+    pub nested: Option<Arc<[(u32, Instantiated)]>>,
     pub captured_ret: Option<(Type, Type)>,
+    pub phase: Phase,
+    pub logged_target: Option<Option<Type>>,
+}
+
+impl Instantiated {
+    pub fn nested(&self) -> &[(u32, Instantiated)] {
+        self.nested.as_deref().unwrap_or(&[])
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -777,6 +786,7 @@ pub(crate) enum NestedPoly {
         mt: MethodType,
         ivars: Vec<InferVar>,
         varargs: bool,
+        phase: Phase,
         poly: Vec<Option<NestedPoly>>,
         captured_ret: Option<(Type, Type)>,
     },
@@ -792,6 +802,7 @@ impl PolyRecord<'_> {
                 mt: mt.clone(),
                 ivars: partial.ivars.clone(),
                 varargs: partial.varargs,
+                phase: partial.phase,
                 poly: partial
                     .poly
                     .iter()
@@ -810,6 +821,7 @@ pub struct PartialCall<'d> {
     ic: InferenceContext,
     unchecked: bool,
     varargs: bool,
+    phase: Phase,
     poly: Vec<Option<PolyRecord<'d>>>,
     nodes: Vec<DeferredNode<'d>>,
     captured_ret: CaptureCache,
@@ -954,7 +966,7 @@ enum Raw<'d> {
         type_args: Vec<Type>,
         poly: Vec<Option<PolyRecord<'d>>>,
         unchecked: bool,
-        nested: Vec<(u32, Instantiated)>,
+        nested: Option<Arc<[(u32, Instantiated)]>>,
     },
     Partial(Rc<PartialCall<'d>>),
     Propagated {
@@ -1232,6 +1244,7 @@ impl Types<'_> {
                     ic,
                     unchecked: warn.has_non_silent_unchecked(),
                     varargs: phase.varargs() && sig.varargs,
+                    phase,
                     poly,
                     nodes: std::mem::take(&mut nodes),
                     captured_ret: Default::default(),
@@ -1322,11 +1335,17 @@ impl Types<'_> {
         self.finish_nested(&rec.detach(), ic)
     }
 
-    fn finish_records(&self, ic: &InferenceContext) -> Vec<(u32, Instantiated)> {
-        ic.nested_records()
-            .iter()
-            .map(|(key, n)| (*key, self.finish_nested(n, ic)))
-            .collect()
+    fn finish_records(&self, ic: &InferenceContext) -> Option<Arc<[(u32, Instantiated)]>> {
+        let records = ic.nested_records();
+        if records.is_empty() {
+            return None;
+        }
+        Some(
+            records
+                .iter()
+                .map(|(key, n)| (*key, self.finish_nested(n, ic)))
+                .collect(),
+        )
     }
 
     fn finish_nested(&self, rec: &NestedPoly, ic: &InferenceContext) -> Instantiated {
@@ -1337,6 +1356,7 @@ impl Types<'_> {
                 mt,
                 ivars,
                 varargs,
+                phase,
                 poly,
                 captured_ret,
             } => {
@@ -1365,8 +1385,10 @@ impl Types<'_> {
                             })
                         })
                         .collect(),
-                    nested: Vec::new(),
+                    nested: None,
                     captured_ret: captured_ret.clone(),
+                    phase: *phase,
+                    logged_target: None,
                 }
             }
         }
@@ -1977,8 +1999,10 @@ impl Types<'_> {
                     partial: partial.clone(),
                     mt,
                 };
-                if let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
-                    o.record_nested(key, rec.detach());
+                if mode != DeferredMode::Speculative
+                    && let (Some(key), Some(o)) = (partial.key.get(), outer.first())
+                {
+                    o.record_nested(key, Arc::new(rec.detach()));
                 }
                 return Ok(rec);
             }
@@ -2030,9 +2054,13 @@ impl Types<'_> {
                 .collect(),
             nested: self.finish_records(&nested),
             captured_ret: partial.captured_ret.borrow().clone(),
+            phase: partial.phase,
+            logged_target: None,
         };
-        if let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
-            o.record_nested(key, NestedPoly::Solved(instantiated.clone()));
+        if mode != DeferredMode::Speculative
+            && let (Some(key), Some(o)) = (partial.key.get(), outer.first())
+        {
+            o.record_nested(key, Arc::new(NestedPoly::Solved(instantiated.clone())));
         }
         Ok(PolyRecord::Solved(instantiated))
     }
@@ -2091,6 +2119,8 @@ impl Types<'_> {
                         .collect(),
                     nested,
                     captured_ret: None,
+                    phase,
+                    logged_target: None,
                 }))
             }
             Raw::Propagated {
@@ -2106,6 +2136,7 @@ impl Types<'_> {
                 ic,
                 unchecked: false,
                 varargs: phase.varargs() && sig.varargs,
+                phase,
                 poly,
                 nodes,
                 captured_ret: Default::default(),

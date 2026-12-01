@@ -235,12 +235,17 @@ impl VarData {
     }
 }
 
+pub(crate) struct Saved {
+    vars: Vec<VarData>,
+    nested: Vec<(u32, Arc<crate::resolve::NestedPoly>)>,
+}
+
 pub struct InferenceContext {
     registry: Arc<IvarRegistry>,
     vars: RefCell<Vec<VarData>>,
     created: RefCell<Vec<Arc<VarToken>>>,
     cache: RefCell<FxHashMap<(bool, Type, Type), bool>>,
-    nested: RefCell<Vec<(u32, crate::resolve::NestedPoly)>>,
+    nested: RefCell<Vec<(u32, Arc<crate::resolve::NestedPoly>)>>,
 }
 
 type IResult<T> = Result<T, InferenceError>;
@@ -533,11 +538,16 @@ impl InferenceContext {
         ts.iter().map(|t| self.as_origin_type(types, t)).collect()
     }
 
-    pub(crate) fn save(&self) -> Vec<VarData> {
-        self.vars.borrow().clone()
+    pub(crate) fn save(&self) -> Saved {
+        Saved {
+            vars: self.vars.borrow().clone(),
+            nested: self.nested.borrow().clone(),
+        }
     }
 
-    pub(crate) fn rollback(&self, saved: Vec<VarData>) {
+    pub(crate) fn rollback(&self, saved: Saved) {
+        *self.nested.borrow_mut() = saved.nested;
+        let saved = saved.vars;
         let mut vars = self.vars.borrow_mut();
         let mut out = Vec::with_capacity(saved.len());
         let mut saved = saved.into_iter().peekable();
@@ -565,7 +575,7 @@ impl InferenceContext {
         }
     }
 
-    pub(crate) fn record_nested(&self, key: u32, n: crate::resolve::NestedPoly) {
+    pub(crate) fn record_nested(&self, key: u32, n: Arc<crate::resolve::NestedPoly>) {
         let mut nested = self.nested.borrow_mut();
         match nested.iter_mut().find(|(k, _)| *k == key) {
             Some(slot) => slot.1 = n,
@@ -573,7 +583,7 @@ impl InferenceContext {
         }
     }
 
-    pub(crate) fn nested_records(&self) -> Vec<(u32, crate::resolve::NestedPoly)> {
+    pub(crate) fn nested_records(&self) -> Vec<(u32, Arc<crate::resolve::NestedPoly>)> {
         self.nested.borrow().clone()
     }
 

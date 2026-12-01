@@ -460,7 +460,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         } = ctx;
         let key = u32::from(call_at.range.start());
         let forced = match forced {
-            None if !poly => self.nested_insts.get(&key).cloned().map(Box::new),
+            None if !poly => self
+                .nested_insts
+                .get(&key)
+                .filter(|i| i.logged_target.as_ref().is_none_or(|t| *t == expected))
+                .cloned()
+                .map(Box::new),
             f => f,
         };
         if let Some(i) = forced
@@ -473,7 +478,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.unchecked_infer = i.unchecked;
             cand.infer = false;
             cand.bad_type_args = None;
-            let phase = if i.varargs { 3 } else { 2 };
+            let phase = phase_number(i.phase);
             if let Some((from, to)) = &i.captured_ret {
                 self.cx.mref_captures.borrow_mut().insert(
                     (
@@ -484,9 +489,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     to.clone(),
                 );
             }
-            self.reattribute_poly(&cand, phase, cargs, &i.poly_args, &i.nested);
-            if let Some(log) = self.resolved.as_mut() {
-                log.push((key, *i));
+            self.reattribute_poly(&cand, phase, cargs, &i.poly_args, i.nested());
+            if !poly && let Some(log) = self.resolved.as_mut() {
+                let mut i = *i;
+                i.logged_target = Some(expected);
+                log.push((key, i));
             }
             return Outcome::Selected(Box::new(cand), phase);
         }
@@ -528,9 +535,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         cand.infer = false;
                         cand.bad_type_args = None;
                         let phase = phase_number(res.phase);
-                        self.reattribute_poly(&cand, phase, cargs, &i.poly_args, &i.nested);
-                        if let Some(log) = self.resolved.as_mut() {
-                            log.push((key, *i));
+                        self.reattribute_poly(&cand, phase, cargs, &i.poly_args, i.nested());
+                        if !poly && let Some(log) = self.resolved.as_mut() {
+                            let mut i = *i;
+                            i.logged_target = Some(expected.clone());
+                            log.push((key, i));
                         }
                         Outcome::Selected(Box::new(cand), phase)
                     }
