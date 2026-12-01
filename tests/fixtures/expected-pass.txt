@@ -401,6 +401,7 @@ errors/mref-unchecked-lint-candidates
 errors/mref-unchecked-lint-recovery
 errors/mref-unchecked-lint-verbose
 errors/multi-class-order
+errors/name-clash-anonymous-class
 errors/name-clash-generic-superclass-levels
 errors/name-clash-inner-class-parameter
 errors/name-clash-two-inherited-methods

@@ -984,7 +984,13 @@ impl ClassCx<'_> {
                         } else {
                             "class"
                         })
-                        .arg(self.types.simple_name(self.class))
+                        .arg(
+                            if self.sources.classes()[self.index].anon_info().is_some() {
+                                String::new()
+                            } else {
+                                self.types.simple_name(self.class)
+                            },
+                        )
                 };
                 let site = mt.declared_type(self.class);
                 let p1 = mt.method_type(&site, m1).params;
