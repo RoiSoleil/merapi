@@ -1336,6 +1336,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Qual::Expr(e) = q else {
             return None;
         };
+        if matches!(lookup.kind, Kind::ArrayClone) {
+            return (!self.site_type_accessible(&e.ty))
+                .then(|| "Array.clone() is defined in an inaccessible class or interface".into());
+        }
         let method = lookup.method?;
         let model = self.model();
         let info = model.method(method)?;

@@ -377,11 +377,19 @@ impl Attr<'_, '_> {
     }
 
     pub fn site_type_accessible(&self, ty: &Type) -> bool {
-        match ty {
-            Type::Array(element) => self.site_type_accessible(element),
-            Type::Class(c) => self.site_class_accessible(c.class),
-            _ => true,
+        let mut current = ty.clone();
+        for _ in 0..64 {
+            current = match &current {
+                Type::Array(element) => (**element).clone(),
+                Type::Class(c) => return self.site_class_accessible(c.class),
+                Type::TypeVar(_) | Type::Captured(_) => match self.types().mt {
+                    Some(mt) => mt.upper_bound(&current),
+                    None => return true,
+                },
+                _ => return true,
+            };
         }
+        true
     }
 
     pub fn site_class_accessible(&self, class: ClassId) -> bool {
@@ -493,7 +501,14 @@ impl Attr<'_, '_> {
         let ok = self.accessible(field.class, flags, site);
         self.select_super = prev;
         if !ok {
-            let key = Self::access_error_key(flags);
+            let key = if receiver
+                .as_ref()
+                .is_some_and(|r| !self.site_type_accessible(&r.ty))
+            {
+                messages::NOT_DEF_ACCESS_CLASS_INTF
+            } else {
+                Self::access_error_key(flags)
+            };
             let owner = self.types().simple_name(field.class);
             self.error(key, at, &[name.to_string(), owner]);
             return Expr::error(pos);
@@ -856,13 +871,17 @@ impl Attr<'_, '_> {
                             return Resolved::Error;
                         }
                         if let FieldLookup::Found(f) = lookup {
-                            if model
+                            let is_static = model
                                 .field(f)
-                                .is_some_and(|i| i.flags.contains(Flags::STATIC))
-                            {
+                                .is_some_and(|i| i.flags.contains(Flags::STATIC));
+                            let site_ok = self.site_type_accessible(&e.ty);
+                            if is_static && site_ok {
                                 self.lint_static_select("variable", f.class, at);
                             }
                             let mut fe = self.field_expr(class, f, Some(e), pos, at, false);
+                            if is_static && !site_ok {
+                                self.lint_static_select("variable", f.class, at);
+                            }
                             if <ast::ThisExpr as ast::AstNode>::cast(site_node.clone())
                                 .is_some_and(|t| t.qualifier().is_some())
                                 && let ExprKind::Field { named, .. } = &mut fe.kind

@@ -708,9 +708,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let owner = self.types().simple_name(site_class);
                 let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
                 let key = match &site {
-                    Site::Value(v)
-                        if !flags.contains(Flags::PRIVATE) && !self.site_type_accessible(&v.ty) =>
-                    {
+                    Site::Value(v) if !self.site_type_accessible(&v.ty) => {
                         messages::NOT_DEF_ACCESS_CLASS_INTF
                     }
                     _ => Self::access_error_key(flags),
@@ -816,6 +814,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::error(pos);
         }
+        if let Site::Value(v) = &site
+            && !cand.flags.contains(Flags::PRIVATE)
+            && !self.site_type_accessible(&v.ty)
+        {
+            let desc = format!("{}({})", name, self.types().display_list(&cand.params));
+            let owner = self.types().simple_name(cand.owner);
+            self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, owner]);
+            return Expr::error(pos);
+        }
         self.check_raw_call(&cand, node);
         let resource_site = match &site {
             Site::Value(v) => match v.kind {
@@ -836,15 +843,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at,
                 &[],
             );
-        }
-        if let Site::Value(v) = &site
-            && !cand.flags.contains(Flags::PRIVATE)
-            && !self.site_type_accessible(&v.ty)
-        {
-            let desc = format!("{}({})", name, self.types().display_list(&cand.params));
-            let owner = self.types().simple_name(cand.owner);
-            self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, owner]);
-            return Expr::error(pos);
         }
         if cand.is_static() && matches!(site, Site::Value(_) | Site::Super) {
             self.lint_static_select("method", cand.owner, at);
