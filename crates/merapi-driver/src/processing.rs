@@ -484,6 +484,9 @@ fn remove_stale_drafts(dir: &Path) {
 static ARCHIVE: std::sync::OnceLock<Option<(PathBuf, bool)>> = std::sync::OnceLock::new();
 
 fn shared_archive(java_home: &Path) -> Option<(PathBuf, bool)> {
+    if merapi_jvm::is_embedded() {
+        return None;
+    }
     ARCHIVE
         .get_or_init(|| archive_path(java_home).map(|p| (p.clone(), p.is_file())))
         .clone()

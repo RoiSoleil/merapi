@@ -18,7 +18,7 @@ import javax.tools.FileObject;
 import javax.tools.StandardLocation;
 
 @SupportedAnnotationTypes("org.merapi.testproc.Gen")
-@SupportedOptions({"gen.note", "gen.error", "gen.warn", "gen.throw"})
+@SupportedOptions({"gen.note", "gen.error", "gen.warn", "gen.throw", "gen.thread"})
 public final class GenProcessor extends AbstractProcessor {
     private final List<String> generated = new ArrayList<>();
     private int round;
@@ -34,6 +34,10 @@ public final class GenProcessor extends AbstractProcessor {
         String note = processingEnv.getOptions().get("gen.note");
         if (note != null && round == 1) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE, note);
+        }
+        if (processingEnv.getOptions().containsKey("gen.thread") && round == 1) {
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE,
+                    "thread " + Thread.currentThread().getName());
         }
         if (processingEnv.getOptions().containsKey("gen.throw")) {
             throw new IllegalStateException("gen.throw requested");

@@ -250,20 +250,31 @@ fn read_strings(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<Vec<St
     Ok(out)
 }
 
+fn system_loader<'l>(env: &mut JNIEnv<'l>) -> jni::errors::Result<JObject<'l>> {
+    env.call_static_method(
+        "java/lang/ClassLoader",
+        "getSystemClassLoader",
+        "()Ljava/lang/ClassLoader;",
+        &[],
+    )?
+    .l()
+}
+
 fn define_bridge(env: &mut JNIEnv) -> jni::errors::Result<GlobalRef> {
-    let system = env
-        .call_static_method(
-            "java/lang/ClassLoader",
-            "getSystemClassLoader",
-            "()Ljava/lang/ClassLoader;",
-            &[],
-        )?
-        .l()?;
+    let system = system_loader(env)?;
+    bridge_loader(env, &system, &system)
+}
+
+fn bridge_loader(
+    env: &mut JNIEnv,
+    defining: &JObject,
+    parent: &JObject,
+) -> jni::errors::Result<GlobalRef> {
     let (_, loader_bytes) = bridge::CLASSES
         .iter()
         .find(|(name, _)| *name == LOADER)
         .expect("bridge loader");
-    let loader_class = env.define_class(LOADER.replace('.', "/"), &system, loader_bytes)?;
+    let loader_class = env.define_class(LOADER.replace('.', "/"), defining, loader_bytes)?;
     let rest: Vec<&(&str, &[u8])> = bridge::CLASSES
         .iter()
         .filter(|(name, _)| *name != LOADER)
@@ -280,12 +291,79 @@ fn define_bridge(env: &mut JNIEnv) -> jni::errors::Result<GlobalRef> {
         loader_class,
         "(Ljava/lang/ClassLoader;[Ljava/lang/String;[[B)V",
         &[
-            JValue::Object(&system),
+            JValue::Object(parent),
             JValue::Object(&names),
             JValue::Object(&bytes),
         ],
     )?;
     env.new_global_ref(loader)
+}
+
+fn compiler_packages() -> impl Iterator<Item = &'static str> {
+    VM_OPTIONS.iter().filter_map(|option| {
+        let (_, rest) = option.split_once("jdk.compiler/")?;
+        rest.split_once('=').map(|(package, _)| package)
+    })
+}
+
+fn attached_bridge(
+    env: &mut JNIEnv,
+    context: Option<&GlobalRef>,
+) -> jni::errors::Result<GlobalRef> {
+    let system = system_loader(env)?;
+    let defining = env.new_object(
+        "java/security/SecureClassLoader",
+        "(Ljava/lang/ClassLoader;)V",
+        &[JValue::Object(&system)],
+    )?;
+    let loader = bridge_loader(env, &defining, &system)?;
+    let bridge = env
+        .call_method(
+            loader.as_obj(),
+            "getUnnamedModule",
+            "()Ljava/lang/Module;",
+            &[],
+        )?
+        .l()?;
+    let tool = env.find_class("com/sun/tools/javac/api/JavacTool")?;
+    let compiler = env
+        .call_method(&tool, "getModule", "()Ljava/lang/Module;", &[])?
+        .l()?;
+    for package in compiler_packages() {
+        let name = env.new_string(package)?;
+        env.call_method(
+            &compiler,
+            "implAddOpens",
+            "(Ljava/lang/String;Ljava/lang/Module;)V",
+            &[JValue::Object(&name), JValue::Object(&bridge)],
+        )?;
+        env.delete_local_ref(name)?;
+    }
+    let thread = env
+        .call_static_method(
+            "java/lang/Thread",
+            "currentThread",
+            "()Ljava/lang/Thread;",
+            &[],
+        )?
+        .l()?;
+    let name = env.new_string("merapi-host")?;
+    env.call_method(
+        &thread,
+        "setName",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&name)],
+    )?;
+    if let Some(context) = context {
+        env.call_method(
+            &thread,
+            "setContextClassLoader",
+            "(Ljava/lang/ClassLoader;)V",
+            &[JValue::Object(context.as_obj())],
+        )?;
+    }
+    register_callbacks(env, &loader)?;
+    Ok(loader)
 }
 
 fn load_class<'l>(
@@ -341,6 +419,7 @@ fn run_process(
     env: &mut JNIEnv,
     loader: &GlobalRef,
     request: &HostRequest,
+    capture: bool,
 ) -> jni::errors::Result<HostResult> {
     let host = load_class(env, loader, "org.merapi.bridge.Host")?;
     let options = string_array(env, &request.options)?;
@@ -350,11 +429,12 @@ fn run_process(
         .call_static_method(
             host,
             "process",
-            "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)[Ljava/lang/Object;",
+            "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Z)[Ljava/lang/Object;",
             &[
                 JValue::Object(&options),
                 JValue::Object(&files),
                 JValue::Object(&names),
+                JValue::Bool(u8::from(capture)),
             ],
         )?
         .l()?;
@@ -560,13 +640,61 @@ pub fn set_embedded() {
     EMBEDDED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[derive(Clone)]
+pub struct Attach {
+    vm: std::sync::Arc<JavaVM>,
+    context: Option<GlobalRef>,
+}
+
+impl Attach {
+    pub fn new(vm: JavaVM, context: Option<GlobalRef>) -> Attach {
+        Attach {
+            vm: std::sync::Arc::new(vm),
+            context,
+        }
+    }
+}
+
+thread_local! {
+    static ATTACH: std::cell::RefCell<Option<Attach>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_attach(attach: Option<Attach>) {
+    ATTACH.with(|slot| *slot.borrow_mut() = attach);
+}
+
+pub fn attached() -> bool {
+    bridge_available() && ATTACH.with(|slot| slot.borrow().is_some())
+}
+
+fn spawn_attached(attach: Attach, job: Job) {
+    let _ = std::thread::Builder::new()
+        .name("merapi-host".into())
+        .stack_size(HOST_STACK_SIZE)
+        .spawn(move || {
+            let mut guard = match attach.vm.attach_current_thread() {
+                Ok(guard) => guard,
+                Err(error) => return job(Err(JvmError::Java(error.to_string()))),
+            };
+            let env: &mut JNIEnv = &mut guard;
+            let loader = env
+                .with_local_frame(32, |env| attached_bridge(env, attach.context.as_ref()))
+                .map_err(|e| java_error(env, e));
+            match loader {
+                Ok(loader) => job(Ok((env, &loader))),
+                Err(error) => job(Err(error)),
+            }
+        });
+}
+
 pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
     let (reply, receiver) = channel();
+    let embedded = EMBEDDED.load(std::sync::atomic::Ordering::Relaxed);
     let job: Job = Box::new(move |state| {
         EARLY.with(|slot| *slot.borrow_mut() = Some(reply.clone()));
         let result = state.and_then(|(env, loader)| {
             env.with_local_frame(64, |env| {
-                Ok::<_, jni::errors::Error>(run_process(env, loader, &request))
+                Ok::<_, jni::errors::Error>(run_process(env, loader, &request, !embedded))
             })
             .map_err(|e| JvmError::Java(e.to_string()))
             .and_then(|r| r.map_err(|e| java_error(env, e)))
@@ -574,8 +702,12 @@ pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
         EARLY.with(|slot| *slot.borrow_mut() = None);
         let _ = reply.send(Message::Done(result));
     });
-    if EMBEDDED.load(std::sync::atomic::Ordering::Relaxed) {
-        job(Err(JvmError::Embedded));
+    if embedded {
+        match ATTACH.with(|slot| slot.borrow().clone()) {
+            Some(attach) if bridge_available() => spawn_attached(attach, job),
+            Some(_) => job(Err(JvmError::NoBridge)),
+            None => job(Err(JvmError::Embedded)),
+        }
         return Pending {
             receiver,
             early: false,

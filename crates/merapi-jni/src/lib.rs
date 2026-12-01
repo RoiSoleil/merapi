@@ -50,12 +50,18 @@ pub fn compile(
     args: Vec<String>,
     java_home: Option<std::path::PathBuf>,
     listener: bool,
+    attach: Option<merapi_jvm::Attach>,
 ) -> merapi_driver::ApiResult {
     merapi_jvm::set_embedded();
     let run = std::thread::Builder::new()
         .name("merapi".to_string())
         .stack_size(merapi_driver::MAIN_STACK_SIZE)
-        .spawn(move || merapi_driver::run_api("javac", args, java_home, listener))
+        .spawn(move || {
+            merapi_jvm::set_attach(attach);
+            let result = merapi_driver::run_api("javac", args, java_home, listener);
+            merapi_jvm::set_attach(None);
+            result
+        })
         .map_err(|e| e.to_string())
         .and_then(|handle| handle.join().map_err(|p| panic_text(&*p)));
     run.unwrap_or_else(|reason| merapi_driver::ApiResult {
@@ -90,13 +96,45 @@ fn string_array<'l>(
     Ok(array)
 }
 
+fn context_loader(env: &mut JNIEnv) -> jni::errors::Result<Option<jni::objects::GlobalRef>> {
+    let thread = env
+        .call_static_method(
+            "java/lang/Thread",
+            "currentThread",
+            "()Ljava/lang/Thread;",
+            &[],
+        )?
+        .l()?;
+    let loader = env
+        .call_method(
+            &thread,
+            "getContextClassLoader",
+            "()Ljava/lang/ClassLoader;",
+            &[],
+        )?
+        .l()?;
+    if loader.is_null() {
+        return Ok(None);
+    }
+    env.new_global_ref(loader).map(Some)
+}
+
 fn call(
     env: &mut JNIEnv,
     args: &JObjectArray,
     java_home: &JString,
     listener: bool,
+    attach: bool,
 ) -> jni::errors::Result<jobjectArray> {
     let args = strings(env, args)?;
+    let attach = if attach {
+        Some(merapi_jvm::Attach::new(
+            env.get_java_vm()?,
+            context_loader(env)?,
+        ))
+    } else {
+        None
+    };
     let home = if java_home.is_null() {
         None
     } else {
@@ -104,7 +142,7 @@ fn call(
             env.get_string(java_home)?,
         )))
     };
-    let result = compile(args, home, listener);
+    let result = compile(args, home, listener, attach);
     let out = env.new_object_array(4, "java/lang/Object", JObject::null())?;
     let exit = env.new_string(result.exit.to_string())?;
     env.set_object_array_element(&out, 0, &exit)?;
@@ -140,10 +178,11 @@ pub extern "system" fn Java_org_merapi_api_MerapiNative_compile<'l>(
     args: JObjectArray<'l>,
     java_home: JString<'l>,
     listener: jni::sys::jboolean,
+    attach: jni::sys::jboolean,
 ) -> jobjectArray {
     boundary(
         &mut env,
-        |env| call(env, &args, &java_home, listener != 0),
+        |env| call(env, &args, &java_home, listener != 0, attach != 0),
         std::ptr::null_mut(),
     )
 }

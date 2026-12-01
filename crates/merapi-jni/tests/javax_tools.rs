@@ -144,3 +144,95 @@ fn merapi_through_javax_tools() {
     assert!(merapi.contains("argfile proc 0"), "{merapi}");
     assert!(merapi.contains("ERROR Bad.java 5:24 @44"), "{merapi}");
 }
+
+#[test]
+fn processors_run_in_the_calling_jvm() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    assert!(
+        !merapi_jni::API_JAR.is_empty(),
+        "built without merapi-api.jar"
+    );
+    let library = library().unwrap_or_else(build_library);
+    let dir = tempfile::tempdir().unwrap();
+    let processors = dir.path().join("processors");
+    let sources = merapi_testkit::processors::root().join("src/org/merapi/testproc");
+    let status = Command::new(jdk.javac())
+        .args(["-proc:none", "-d"])
+        .arg(&processors)
+        .arg(sources.join("Gen.java"))
+        .arg(sources.join("GenProcessor.java"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let services = processors.join("META-INF/services");
+    std::fs::create_dir_all(&services).unwrap();
+    std::fs::write(
+        services.join("javax.annotation.processing.Processor"),
+        "org.merapi.testproc.GenProcessor\n",
+    )
+    .unwrap();
+    let check = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/AttachCheck.java");
+    let classes = dir.path().join("check");
+    let status = Command::new(jdk.javac())
+        .arg("-d")
+        .arg(&classes)
+        .arg(&check)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let run = |attach: bool| {
+        let output = Command::new(jdk.java())
+            .arg("-cp")
+            .arg(format!(
+                "{}{separator}{}",
+                merapi_jni::API_JAR,
+                classes.display()
+            ))
+            .arg(format!("-Dmerapi.library={}", library.display()))
+            .arg(format!("-Dmerapi.attach={attach}"))
+            .arg("AttachCheck")
+            .arg(dir.path().join(format!("work-{attach}")))
+            .arg(&processors)
+            .arg(merapi_jni::API_JAR)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        assert!(
+            output.status.success(),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        stdout
+    };
+    let attached = run(true);
+    for label in [
+        "first",
+        "parallel0",
+        "parallel1",
+        "parallel2",
+        "parallel3",
+        "realm",
+    ] {
+        assert!(
+            attached.contains(&format!(
+                "{label} 0 true true Note: {label} | Note: thread merapi-host\n"
+            )),
+            "{attached}"
+        );
+    }
+    assert!(attached.contains("out kept true\n"), "{attached}");
+    assert!(attached.contains("loader true\n"), "{attached}");
+    assert!(attached.contains("task true true\n"), "{attached}");
+    assert!(
+        attached.contains("diagnostic WARNING A.java 4 warned A\n"),
+        "{attached}"
+    );
+    let delegated = run(false);
+    assert!(
+        delegated.contains("first 0 true true Note: first | Note: thread main\n"),
+        "{delegated}"
+    );
+}

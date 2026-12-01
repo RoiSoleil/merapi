@@ -226,7 +226,7 @@ pub fn compile(
     }
     let enter_only = requested && !host && options.proc_mode_is("only");
     if host {
-        if merapi_jvm::is_embedded() {
+        if merapi_jvm::is_embedded() && !merapi_jvm::attached() {
             return ExitCode::Delegate;
         }
         let Some(home) = java_home.as_deref() else {

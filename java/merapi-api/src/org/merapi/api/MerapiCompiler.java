@@ -70,7 +70,7 @@ public final class MerapiCompiler implements JavaCompiler {
     static Result compile(List<String> args, boolean listener) {
         MerapiNative.load();
         Object[] raw = MerapiNative.compile(args.toArray(new String[0]), System.getProperty("java.home"),
-                listener);
+                listener, !"false".equals(System.getProperty("merapi.attach")));
         Result result = new Result();
         result.exit = Integer.parseInt((String) raw[0]);
         result.stdout = ((String) raw[1]).replace("\n", NL);

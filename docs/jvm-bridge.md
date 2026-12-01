@@ -241,7 +241,7 @@ written against javac's `Symbol`/`Type`/`JCTree`, so this is the realistic path.
 registered as a `ServiceLoader` provider of `javax.tools.JavaCompiler` and `javax.tools.Tool`
 under the name `merapi`. The native side is the `merapi_jni` library (crate `merapi-jni`, a
 `cdylib` over `merapi-driver`), found through `-Dmerapi.library`, `MERAPI_LIBRARY`, next to the
-jar, or `java.library.path`. It is built with `cargo build --profile release-jni -p merapi-jni`:
+jar, embedded in the jar, or `java.library.path`. It is built with `cargo build --profile release-jni -p merapi-jni`:
 that profile unwinds on panic (the CLI's `release` profile aborts), so a Merapi panic, including
 one on a rayon worker, becomes an `IllegalStateException` or exit code 4 instead of killing the
 JVM (Maven, a Gradle daemon, an IDE).
@@ -265,13 +265,42 @@ JVM (Maven, a Gradle daemon, an IDE).
   with tabs expanded every 8 (`DiagnosticSource.getColumnNumber(pos, true)`). `getPosition` and
   `getStartPosition` are both the start of Merapi's label, which is javac's preferred position
   (the caret); `getEndPosition` is its end.
+- Annotation processing and `-Xplugin` run in the calling JVM (attach mode): the host of §4-6
+  runs on a new thread attached to that JVM (`AttachCurrentThread` on the `JavaVM` of the
+  calling `JNIEnv`), so a Maven or Gradle build reuses its own warm JVM, as `JavacTool` does
+  there, instead of starting one per compilation. Per compilation:
+  - the bridge classes are defined in a fresh class loader (its `BridgeLoader` class itself in
+    a fresh `SecureClassLoader`, so nothing is defined in the system class loader and
+    concurrent or repeated compilations never clash), whose parent is the system class loader
+    that defines `jdk.compiler`;
+  - the `jdk.compiler` packages the bridge uses are opened to that loader's unnamed module
+    only, by calling `Module.implAddOpens(String, Module)` through JNI (which does not check
+    access), the method that `jdk.internal.module.Modules.addOpens` reaches through
+    `JavaLangAccess` when the launcher applies `--add-opens`
+    (`ModuleBootstrap.addExtraExportsOrOpens`); it has the same signature on JDK 21 to 27. No
+    command-line flag is needed and processors get no more access than under `JavacTool`;
+  - the host thread takes the caller's context class loader (a Maven plug-in's realm), which
+    is what processors see on the calling thread under `JavacTool`;
+  - `System.out` is not redirected (the CLI host captures it to keep it ordered with Merapi's
+    output): builds compile modules concurrently (`-T1C`), so processors print to the JVM's
+    `System.out` as with `JavacTool`;
+  - `-J` options and the CDS archive do not apply: the JVM is the caller's. Plug-ins that need
+    `--add-opens` (Error Prone) need them on that JVM, as with `JavacTool`
+    (`.mvn/jvm.config`).
+  `-Dmerapi.attach=false` restores the previous behaviour: compilations with processors or
+  plug-ins are then handed to `JavacTool`.
+- The native library is loaded once per class loader: a second class loader (another Maven
+  plug-in realm) that loads `merapi-api` gets a copy of the library in the temporary directory,
+  since a JNI library can be bound to one class loader only. When neither `-Dmerapi.library`,
+  `MERAPI_LIBRARY` nor a library next to the jar is found, the library embedded in the jar
+  (`org/merapi/api/native/<os>-<arch>/`, as in `merapi-maven.jar`) is extracted to
+  `MERAPI_CACHE_DIR` (else `<java.io.tmpdir>/merapi-<user>`) under a name keyed by its hash.
+  From JDK 24 `System.load` prints the restricted-method warning unless the JVM runs with
+  `--enable-native-access=ALL-UNNAMED`.
 - The compilation is handed to the JDK's `JavacTool` whenever Merapi cannot honour it natively:
-  the driver itself reports that annotation processing or `-Xplugin` is requested (also from
-  `@argfiles` and every option form), since one JVM per process means the host cannot start
-  inside the caller's JVM and javac there runs them exactly; and, before that, processor
-  instances (`setProcessors`), `addModules`, class names, a file manager that is not javac's
-  standard one, non-file compilation units, and file manager locations Merapi does not map
-  (processor paths, module source path, upgrade module path, patch module path, a platform
+  processor instances (`setProcessors`), `addModules`, class names, a file manager that is not
+  javac's standard one, non-file compilation units, and file manager locations Merapi does not
+  map (processor paths, module source path, upgrade module path, patch module path, a platform
   class path or system modules other than those of `java.home`). Clients that cast the task to
   `JavacTask` must use `JavacTool` directly.
 - Divergence: `Diagnostic.getMessage` returns the message javac's command line prints (simple

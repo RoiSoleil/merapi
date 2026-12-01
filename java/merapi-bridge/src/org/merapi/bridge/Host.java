@@ -154,7 +154,7 @@ public final class Host {
         };
     }
 
-    public static Object[] process(String[] options, String[] files, String[] classNames) {
+    public static Object[] process(String[] options, String[] files, String[] classNames, boolean capture) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         Collector collector = new Collector();
         StringWriter out = new StringWriter();
@@ -171,7 +171,9 @@ public final class Host {
         StandardJavaFileManager standard = null;
         PrintStream savedOut = System.out;
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(stdout, true));
+        if (capture) {
+            System.setOut(new PrintStream(stdout, true));
+        }
         try {
             standard = compiler.getStandardFileManager(collector, null, null);
             collector.outputs = fileManager;
@@ -257,7 +259,9 @@ public final class Host {
             status = "abnormal";
         } finally {
             System.out.flush();
-            System.setOut(savedOut);
+            if (capture) {
+                System.setOut(savedOut);
+            }
             if (standard != null) {
                 try {
                     standard.close();
