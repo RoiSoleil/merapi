@@ -371,6 +371,7 @@ errors/lambda-errors
 errors/lambda-flow
 errors/lambda-pending-call-thrown
 errors/lambda-pending-infer-caught
+errors/lambda-switch-pending-thrown
 errors/lambda-functional-anno
 errors/lambda-receiver-capture
 errors/lambda-review-flow

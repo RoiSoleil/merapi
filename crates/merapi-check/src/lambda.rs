@@ -43,6 +43,13 @@ pub(crate) struct TargetInfo {
     pub desc: MethodType,
 }
 
+pub(crate) fn placeholder_key(e: &ast::Expr) -> u32 {
+    match strip_parens(e) {
+        ast::Expr::MethodCall(mc) => u32::from(crate::attr::pref(mc.syntax())),
+        _ => u32::from(crate::attr::start(e.syntax())),
+    }
+}
+
 pub(crate) fn strip_parens(e: &ast::Expr) -> ast::Expr {
     let mut e = e.clone();
     while let ast::Expr::ParenExpr(p) = &e {
@@ -808,6 +815,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 pub(crate) struct ConditionalArg<'c> {
     pub branches: Vec<ArgType<'c>>,
     pub positions: Vec<u32>,
+    pub keys: Vec<u32>,
     pub wrapper: &'static str,
     pub display: String,
 }
@@ -854,6 +862,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 u32::from(crate::attr::pref(t.syntax())),
                 u32::from(crate::attr::pref(e.syntax())),
             ],
+            keys: vec![placeholder_key(&t), placeholder_key(&e)],
             wrapper: "bad type in conditional expression",
             display: pretty(&ast::Expr::ConditionalExpr(c.clone())),
         })))
@@ -1029,11 +1038,12 @@ impl DeferredArg for ConditionalArg<'_> {
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let mut thrown = Vec::new();
         for (i, b) in self.branches.iter().enumerate() {
-            let at = self.positions.get(i).copied().unwrap_or(u32::MAX);
-            thrown.extend(
-                cx.check_nested_thrown_at(b, formal, at)
-                    .map_err(|e| self.at_branch(i, e))?,
-            );
+            let at = self.keys.get(i).copied().unwrap_or(u32::MAX);
+            let nested = cx
+                .check_nested_thrown_at(b, formal, at)
+                .map_err(|e| self.at_branch(i, e))?;
+            let merged: Vec<Type> = nested.into_iter().flat_map(|(_, ts)| ts).collect();
+            thrown.push((at, merged));
         }
         Ok(thrown)
     }

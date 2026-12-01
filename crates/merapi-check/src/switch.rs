@@ -14,11 +14,13 @@ use crate::messages;
 use crate::patterns::Bindings;
 use crate::resolve::Resolved;
 
+pub(crate) type YieldArgs<'c> = Vec<(u32, u32, ArgType<'c>)>;
+
 pub(crate) struct YieldCx<'c> {
     pub target: TargetId,
     pub expected: Option<Type>,
     pub found: Vec<(TextSize, Type, Option<Const>)>,
-    pub args: Option<Vec<(u32, ArgType<'c>)>>,
+    pub args: Option<YieldArgs<'c>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,10 +117,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (v, args) = self.switch_expr_with(sw, None, Some(Vec::new()));
         self.diags.truncate(mark);
         let arg = args.filter(|a| !a.is_empty()).map(|args| {
-            let (positions, branches) = args.into_iter().unzip();
+            let mut positions = Vec::with_capacity(args.len());
+            let mut keys = Vec::with_capacity(args.len());
+            let mut branches = Vec::with_capacity(args.len());
+            for (pos, key, arg) in args {
+                positions.push(pos);
+                keys.push(key);
+                branches.push(arg);
+            }
             ArgType::Deferred(std::rc::Rc::new(crate::lambda::ConditionalArg {
                 branches,
                 positions,
+                keys,
                 wrapper: "",
                 display: crate::lambda::pretty(&ast::Expr::SwitchExpr(sw.clone())),
             }))
@@ -130,8 +140,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         &mut self,
         sw: &ast::SwitchExpr,
         target: Option<Type>,
-        args: Option<Vec<(u32, ArgType<'c>)>>,
-    ) -> (Expr, Option<Vec<(u32, ArgType<'c>)>>) {
+        args: Option<YieldArgs<'c>>,
+    ) -> (Expr, Option<YieldArgs<'c>>) {
         let node = sw.syntax();
         let pos = start(node);
         let target = target.filter(|t| !matches!(t, Type::Error));
@@ -290,7 +300,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             None if collect => {
                 let (v, arg, _) = self.arg_of(e);
                 if let Some(args) = self.yields.last_mut().and_then(|cx| cx.args.as_mut()) {
-                    args.push((u32::from(pref(e.syntax())), arg));
+                    args.push((
+                        u32::from(pref(e.syntax())),
+                        crate::lambda::placeholder_key(e),
+                        arg,
+                    ));
                 }
                 v
             }

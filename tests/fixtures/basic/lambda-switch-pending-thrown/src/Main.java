@@ -34,8 +34,52 @@ public class Main {
         });
     }
 
+    static String parenthesized(int k) throws IOException {
+        return attempt(() -> switch (k) {
+            case 1 -> (load());
+            default -> "p";
+        });
+    }
+
+    static String nestedConditional(int k, boolean b) throws IOException {
+        return attempt(() -> switch (k) {
+            case 1 -> b ? load() : "w";
+            default -> "c";
+        });
+    }
+
+    static String nestedSwitch(int k) throws IOException {
+        return attempt(() -> switch (k) {
+            case 1 -> switch (k + 1) {
+                case 2 -> load();
+                default -> "n";
+            };
+            default -> "s";
+        });
+    }
+
+    static String caughtNested(int k, boolean b) {
+        return attempt(() -> {
+            try {
+                return switch (k) {
+                    case 1 -> b ? (load()) : "w";
+                    default -> switch (k) {
+                        case 2 -> load();
+                        default -> "z";
+                    };
+                };
+            } catch (IOException e) {
+                return "caught";
+            }
+        });
+    }
+
     public static void main(String[] args) throws IOException {
         System.out.println(switched(1) + " " + switched(2));
         System.out.println(caught(1) + " " + caught(2));
+        System.out.println(parenthesized(1) + " " + parenthesized(2));
+        System.out.println(nestedConditional(1, true) + " " + nestedConditional(1, false));
+        System.out.println(nestedSwitch(1) + " " + nestedSwitch(3));
+        System.out.println(caughtNested(1, true) + " " + caughtNested(2, false) + " " + caughtNested(3, false));
     }
 }
