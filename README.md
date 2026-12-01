@@ -10,7 +10,7 @@ Merapi is a Java compiler written in Rust that aims to be a drop-in replacement 
 - Generics, lambdas, method references, records, sealed types, switch patterns, flexible constructor bodies and the other language features of recent JDKs.
 - The `javac` command line, `-Xlint` categories, `-Werror`, `-parameters`, `-h`, `@argfiles`.
 - Annotation processors (MapStruct, Immutables, AutoValue, Lombok…) and `-Xplugin` plug-ins such as Error Prone: they run in an embedded `javac` of your JDK, then Merapi compiles the result.
-- A `javax.tools.JavaCompiler` implementation (not shipped in this preview archive).
+- A `javax.tools.JavaCompiler` implementation, and a Maven compiler plug-in integration that runs Merapi, and the annotation processors, inside the Maven JVM.
 
 Merapi is typically 3 to 30 times faster than a cold `javac` on a full module.
 
@@ -24,7 +24,9 @@ Download the archive for your platform from the [releases page](https://github.c
 
 - `merapi` (`merapi.exe`): the compiler;
 - `javac` (`javac.exe`): the same compiler under the name `javac`, which makes it behave exactly like `javac` (messages, exit codes);
-- `merapi-jdk.sh` (Linux and macOS): a script that builds a "JDK" whose `javac` is Merapi, for build tools that want a full JDK.
+- `merapi-jdk.sh` (Linux and macOS): a script that builds a "JDK" whose `javac` is Merapi, for build tools that want a full JDK;
+- `lib/merapi-maven.jar`: the `merapi` compiler of the Maven compiler plug-in (it includes the native library for the archive's platform);
+- `lib/merapi-api.jar` and `lib/libmerapi_jni.so` (`libmerapi_jni.dylib`, `merapi_jni.dll`): Merapi as a `javax.tools.JavaCompiler` named `merapi`, for tools that load compilers through `ServiceLoader`.
 
 ## Use from the command line
 
@@ -36,6 +38,43 @@ javac  -d out $(find src -name '*.java')      # the javac alias: javac-identical
 `--mode=javac`, `--mode=ecj` and `--mode=merapi` choose the behaviour explicitly. When the output is not a terminal, diagnostics use the `javac` format.
 
 ## Use with Maven
+
+### In the Maven JVM (recommended)
+
+Merapi runs inside Maven's own JVM, like the default in-process `javac`: no process is started per module, and annotation processors run in the already warm JVM. Install the artifact shipped in `lib/` once in your local repository (it carries its POM, `org.merapi:merapi-maven:0.1.0`):
+
+```sh
+mvn install:install-file -Dfile=/path/to/merapi/lib/merapi-maven.jar
+```
+
+then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later:
+
+```xml
+<plugin>
+  <groupId>org.apache.maven.plugins</groupId>
+  <artifactId>maven-compiler-plugin</artifactId>
+  <version>3.15.0</version>
+  <configuration>
+    <compilerId>merapi</compilerId>
+  </configuration>
+  <dependencies>
+    <dependency>
+      <groupId>org.merapi</groupId>
+      <artifactId>merapi-maven</artifactId>
+      <version>0.1.0</version>
+    </dependency>
+  </dependencies>
+</plugin>
+```
+
+- Maven must run on a JDK 21 or later: Merapi compiles against the JDK that runs Maven, as the in-process `javac` does.
+- Annotation processors and `-Xplugin` plug-ins run in the Maven JVM, in the same class loaders as with `javac`. Plug-ins that need `--add-opens` (Error Prone) need them in `.mvn/jvm.config`, as with `javac`.
+- From JDK 24, add `--enable-native-access=ALL-UNNAMED` to `.mvn/jvm.config` (or `MAVEN_OPTS`) to silence the JVM's warning about loading Merapi's native library.
+- `-Dmerapi.attach=false` (in `MAVEN_OPTS`) hands the compilations with annotation processors or plug-ins to the JDK's `javac` instead.
+- A JDK toolchain, or `<fork>true</fork>`, makes the plug-in start a compiler process: use the fork mode below then.
+- maven-compiler-plugin 4 (Maven 4) looks compilers up by `javax.tools` name: the same dependency with `<compilerId>merapi</compilerId>` selects Merapi there (not tested yet).
+
+### In a separate process
 
 Fork the compiler and point it at the `javac` alias:
 
@@ -58,7 +97,7 @@ mvn -Dmaven.compiler.fork=true -Dmaven.compiler.executable=/path/to/merapi/javac
 
 ## Use with Gradle
 
-Gradle wants a real JDK layout. On Linux and macOS, build one whose `javac` is Merapi:
+Gradle's in-process compiler is always the JDK's `javac` (it cannot load another `javax.tools` compiler), so Merapi runs in a forked compiler process. Gradle wants a real JDK layout. On Linux and macOS, build one whose `javac` is Merapi:
 
 ```sh
 /path/to/merapi/merapi-jdk.sh /path/to/merapi/merapi "$JAVA_HOME" ~/merapi-jdk

@@ -306,3 +306,31 @@ JVM (Maven, a Gradle daemon, an IDE).
 - Divergence: `Diagnostic.getMessage` returns the message javac's command line prints (simple
   type names, `RichDiagnosticFormatter`), where `JavacTool` returns the default formatter's fully
   qualified names; `getCode` returns Merapi's diagnostic code.
+
+## 8. Maven
+
+`merapi-maven.jar` (sources in `java/merapi-maven`, built with Maven) is the `merapi` compiler of
+maven-compiler-plugin 3.13 to 3.16 (plexus-compiler 2.15 to 2.17): a Sisu component
+`@Named("merapi")` that extends plexus' `JavacCompiler` and only replaces its in-process compiler
+(`JavacCompiler.inProcessCompiler()`) by a `JavaxToolsCompiler` whose `newJavaCompiler()` returns
+`MerapiCompiler`. The command line is therefore the one `JavacCompiler.buildCompilerArguments`
+builds for the in-process `javac`, the task is created as `JavaxToolsCompiler.compileInProcess`
+does (standard file manager with the source encoding, `getTask(null, fileManager, collector,
+args, null, units)`), and diagnostics become `CompilerMessage`s through the same code. Fork mode
+(`<fork>true</fork>`, toolchains) still runs an executable. The jar also contains `merapi-api`
+and the native library of the release archive's platform (`org/merapi/api/native/<platform>/`).
+The component class is compiled for Java 8, as Sisu's index scanner in Maven 3.9 cannot read
+newer class files; it loads `MerapiCompiler` (Java 21) reflectively.
+
+maven-compiler-plugin 4 (Maven 4) selects `compilerId` among the `javax.tools.JavaCompiler`
+services of the plug-in's class loader by `name()`, so the same artifact should be selected there
+without the plexus component (not tested: no Maven 4 available).
+
+Gradle's in-process compiler (`JdkJavaCompiler`) always uses the JDK's `JavacTool`, with no way to
+plug another `javax.tools` compiler, so Gradle keeps the forked `javac` alias (README).
+
+`tests/maven/run.sh` builds a reactor (a module without processors, Lombok, MapStruct,
+Immutables, and one using them all with test sources, plus `COPIES` copies of the library modules and an optional generated module of `BIG`
+files) with the in-process `javac`, Merapi in the Maven JVM and Merapi forked; it checks that the
+program runs, that `javap -p -s -constants` shapes are `javac`'s and that in-process and forked
+Merapi write the same bytes, and prints the best build time of each mode.

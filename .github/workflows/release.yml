@@ -46,11 +46,20 @@ jobs:
         run: |
           if [ -n "${{ matrix.rust_target }}" ]; then
             cargo build --release -p merapi-driver --target ${{ matrix.rust_target }}
-            mkdir -p target/release
+            cargo build --profile release-jni -p merapi-jni --lib --target ${{ matrix.rust_target }}
+            mkdir -p target/release target/release-jni
             cp target/${{ matrix.rust_target }}/release/merapi target/release/merapi
+            cp target/${{ matrix.rust_target }}/release-jni/libmerapi_jni.dylib target/release-jni/
+            build=target/${{ matrix.rust_target }}/release-jni/build
           else
             cargo build --release -p merapi-driver
+            cargo build --profile release-jni -p merapi-jni --lib
+            build=target/release-jni/build
           fi
+          mkdir -p target/java
+          cp "$(ls -t $build/merapi-jni-*/out/merapi-api.jar | head -n 1)" target/java/merapi-api.jar
+          mvn -B -f java/merapi-maven/pom.xml package -Dmerapi.native=../../target/release-jni -Dmerapi.platform=${{ matrix.target }}
+          cp java/merapi-maven/target/merapi-maven-*.jar target/java/merapi-maven.jar
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -60,6 +69,9 @@ jobs:
           cp target/release/merapi "dist/$name/"
           ln -s merapi "dist/$name/javac"
           cp scripts/merapi-jdk.sh README.md LICENSE "dist/$name/"
+          mkdir -p "dist/$name/lib"
+          cp target/java/merapi-api.jar target/java/merapi-maven.jar "dist/$name/lib/"
+          cp target/release-jni/libmerapi_jni.so "dist/$name/lib/" 2>/dev/null || cp target/release-jni/libmerapi_jni.dylib "dist/$name/lib/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - name: Package (Windows)
         if: runner.os == 'Windows'
@@ -71,6 +83,10 @@ jobs:
           Copy-Item target/release/merapi.exe "dist/$name/javac.exe"
           Copy-Item README.md "dist/$name/"
           Copy-Item LICENSE "dist/$name/"
+          New-Item -ItemType Directory -Force "dist/$name/lib" | Out-Null
+          Copy-Item target/java/merapi-api.jar "dist/$name/lib/"
+          Copy-Item target/java/merapi-maven.jar "dist/$name/lib/"
+          Copy-Item target/release-jni/merapi_jni.dll "dist/$name/lib/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
       - uses: actions/upload-artifact@v4
         with:
