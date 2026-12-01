@@ -307,3 +307,10 @@ pub const POSSIBLE_THIS_ESCAPE_LOCATION: MessageKey = MessageKey {
     javac: "previous possible 'this' escape happens here via invocation",
     ecj: "previous possible 'this' escape happens here via invocation",
 };
+
+pub const POTENTIALLY_AMBIGUOUS_OVERLOAD: MessageKey = MessageKey {
+    code: "W4036",
+    merapi: "{0} in {1} is potentially ambiguous with {2} in {3}",
+    javac: "{0} in {1} is potentially ambiguous with {2} in {3}",
+    ecj: "{0} in {1} is potentially ambiguous with {2} in {3}",
+};

@@ -535,6 +535,7 @@ pub fn compile(
                 source,
                 compact_diags: compact_diags(options),
                 javac: jdk,
+                lints: reporter.lint.enabled,
             },
         );
         let sources_db = entered.sources.clone();

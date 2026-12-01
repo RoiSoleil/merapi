@@ -1666,6 +1666,11 @@ pub fn attribute_with<'a>(
         }
         diagnostics.extend(attr.diags);
     }
+    if sources.options.lints & crate::lint::category_bit("overloads") != 0 {
+        let mut attr = Attr::new(&cx, false);
+        attr.lint_overloads(&cx, &sources.members(index));
+        diagnostics.extend(attr.diags);
+    }
     diagnostics.extend(crate::lints::signature_deprecations(
         &cx,
         &sources.members(index),

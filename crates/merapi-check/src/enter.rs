@@ -37,6 +37,7 @@ pub struct CheckOptions {
     pub source: u32,
     pub compact_diags: bool,
     pub javac: u32,
+    pub lints: u64,
 }
 
 pub struct FileData {

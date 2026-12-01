@@ -38,6 +38,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             source: 27,
             compact_diags: true,
             javac: 27,
+            lints: 0,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -79,6 +80,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             source: 27,
             compact_diags: true,
             javac: 27,
+            lints: 0,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();

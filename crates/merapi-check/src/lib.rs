@@ -35,6 +35,7 @@ pub mod messages;
 pub mod modules;
 mod mref;
 mod nested;
+mod overloads;
 mod patterns;
 mod records;
 mod resolve;

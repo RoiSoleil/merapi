@@ -493,6 +493,7 @@ lints/maxwarns
 lints/notes-plural
 lints/nowarn
 lints/options-disabled
+lints/overloads
 lints/override-interfaces
 lints/override-unchecked-ret
 lints/rawtypes-class-argument
