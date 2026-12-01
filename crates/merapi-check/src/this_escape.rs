@@ -232,7 +232,8 @@ impl<'a> Analyzer<'a> {
             pending: None,
             ranges: units
                 .first()
-                .and_then(|u| sources.files.iter().find(|f| f.file == u.file))
+                .and_then(|u| sources.class_index(u.class))
+                .map(|i| &sources.files[sources.classes()[i].file])
                 .map(|f| crate::lint::suppression_ranges(&f.green))
                 .unwrap_or_default(),
         }

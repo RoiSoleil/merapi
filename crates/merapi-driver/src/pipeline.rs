@@ -250,15 +250,15 @@ pub fn compile(
         .min(JAVA_FEATURE);
     let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref());
     reporter.emit(&validation);
-    if reporter
-        .lint
-        .is_enabled(merapi_check::lint::category_bit("path"))
-    {
-        reporter.emit(&path_warnings(options));
-    }
     let levels = match outcome {
         crate::release::Outcome::Ok(levels) => {
             reporter.lint = crate::lints::LintConfig::new(&options.flags, levels.source);
+            if reporter
+                .lint
+                .is_enabled(merapi_check::lint::category_bit("path"))
+            {
+                reporter.emit(&path_warnings(options));
+            }
             levels
         }
         crate::release::Outcome::Usage => {
@@ -418,6 +418,7 @@ pub fn compile(
             parsed_cache.insert(file, (unit, diagnostics));
         }
         let mut syntax_errors = false;
+        let mut deferred_lints: Vec<Diagnostic> = Vec::new();
         let text_blocks = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("text-blocks"));
@@ -437,10 +438,18 @@ pub fn compile(
                 let mut all = diagnostics.clone();
                 if text_blocks {
                     let warnings = merapi_check::lint::text_block_warnings(*file, &root, jdk >= 26);
-                    all = merge_by_position(all, warnings);
+                    if jdk >= 26 {
+                        deferred_lints.extend(warnings);
+                    } else {
+                        all = merge_by_position(all, warnings);
+                    }
                 }
                 if dangling {
-                    all.extend(merapi_check::dangling_doc_comments(*file, &root, jdk < 26));
+                    deferred_lints.extend(merapi_check::dangling_doc_comments(
+                        *file,
+                        &root,
+                        jdk < 26,
+                    ));
                 }
                 reporter.emit(&all);
             } else {
@@ -638,6 +647,7 @@ pub fn compile(
                 })
                 .collect(),
         );
+        reporter.emit(&deferred_lints);
         reporter.emit(&entered.diagnostics);
         let header_diags = sources_db.complete_all(&model);
         reporter.emit(&header_diags);
@@ -838,7 +848,7 @@ pub fn compile(
                 && let Some((flow, warn)) = flow
             {
                 reporter.emit(&flow);
-                if !stop(CompileState::Warn, reporter.error_count()) {
+                if jdk < 25 || !stop(CompileState::Warn, reporter.error_count()) {
                     reporter.emit(&warn);
                 }
             }

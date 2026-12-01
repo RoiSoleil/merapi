@@ -258,7 +258,14 @@ pub fn dangling_doc_comments(
     let mut docs: Vec<Doc> = Vec::new();
     let mut pending_line: Option<(TextSize, TextSize)> = None;
     let text = root.text().to_string();
-    let line_of = |p: TextSize| text[..usize::from(p)].matches('\n').count();
+    let bytes = text.as_bytes();
+    let mut starts = vec![0usize];
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
+            starts.push(i + 1);
+        }
+    }
+    let line_of = |p: TextSize| starts.partition_point(|&s| s <= usize::from(p)) - 1;
     for t in root
         .descendants_with_tokens()
         .filter_map(|e| e.into_token())

@@ -623,7 +623,8 @@ impl Attr<'_, '_> {
         let Ok(info) = model.complete(class) else {
             return;
         };
-        if info.nesting != merapi_model::Nesting::TopLevel || info.flags.contains(Flags::PUBLIC) {
+        let public = info.flags.contains(Flags::PUBLIC);
+        if info.nesting != merapi_model::Nesting::TopLevel {
             return;
         }
         let simple = info.simple_name.as_str();
@@ -631,7 +632,10 @@ impl Attr<'_, '_> {
         let file = match sources.class_index(class) {
             Some(i) => {
                 let data = &sources.files[sources.classes()[i].file];
-                if data.file == self.cx.file || data.path.file_stem().is_some_and(|s| s == simple) {
+                if public
+                    || data.file == self.cx.file
+                    || data.path.file_stem().is_some_and(|s| s == simple)
+                {
                     return;
                 }
                 merapi_diag::display_path(&data.path)
@@ -646,7 +650,7 @@ impl Attr<'_, '_> {
                 _ => return,
             },
         };
-        if model.class_package(class) != model.class_package(self.cx.class) {
+        if !public && model.class_package(class) != model.class_package(self.cx.class) {
             return;
         }
         let at = self.span_at(pos, node);

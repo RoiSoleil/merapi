@@ -53,14 +53,19 @@ pub fn effective_module_info(
     if let Ok(Some(info)) = model.module_info(module) {
         return Some(info.clone());
     }
-    sources
+    if let Some(cached) = sources.module_infos.lock().get(&module) {
+        return cached.clone();
+    }
+    let info = sources
         .files
         .iter()
         .filter(|f| f.module == module && f.path.ends_with("module-info.java"))
         .find_map(|f| {
             let root = SyntaxNode::new_root(f.green.clone());
             ast::CompilationUnit::cast(root).and_then(|cu| module_info_from_syntax(&cu))
-        })
+        });
+    sources.module_infos.lock().insert(module, info.clone());
+    info
 }
 
 pub fn module_info_from_syntax(root: &ast::CompilationUnit) -> Option<ModuleInfo> {
@@ -387,9 +392,12 @@ pub fn directives(
                 let dep = model.module(target.as_str());
                 if dep.is_some_and(|d| model.module_kind(d) == merapi_model::ModuleKind::Automatic)
                 {
-                    let transitive_bit = crate::lint::category_bit("requires-transitive-automatic");
-                    let transitive =
-                        r.is_transitive() && cx.sources.options.lints & transitive_bit != 0;
+                    let module_suppress = crate::lint::suppressions(md.modifiers().as_ref());
+                    let enabled = |name: &str| {
+                        let bit = crate::lint::category_bit(name);
+                        cx.sources.options.lints & bit != 0 && module_suppress & bit == 0
+                    };
+                    let transitive = r.is_transitive() && enabled("requires-transitive-automatic");
                     let (key, lint) = if transitive {
                         (
                             crate::lint_messages::REQUIRES_TRANSITIVE_AUTOMATIC,
@@ -405,7 +413,7 @@ pub fn directives(
                     let d = Diagnostic::warning(key).at(name_span(file, &n));
                     if options.javac >= 25 {
                         diagnostics.push(d.lint(lint));
-                    } else if options.lints & crate::lint::category_bit(lint) != 0 {
+                    } else if enabled(lint) {
                         diagnostics.push(d);
                     }
                 }
