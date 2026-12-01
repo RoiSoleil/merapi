@@ -489,7 +489,9 @@ impl Attr<'_, '_> {
                 types.display_list(&bounds)
             };
             let owner = match info.owner {
-                merapi_model::TypeVarOwner::Class(c) => types.location(c),
+                merapi_model::TypeVarOwner::Class(c) => {
+                    format!("{} {}", types.symbol_kind_name(c), types.class_display(c))
+                }
                 merapi_model::TypeVarOwner::Method(m) => match model.method(m) {
                     Some(mi) => {
                         let tvars: Vec<Type> =

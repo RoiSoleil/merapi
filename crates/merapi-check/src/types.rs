@@ -534,6 +534,16 @@ impl<'a> Types<'a> {
         }
     }
 
+    pub fn symbol_kind_name(&self, class: ClassId) -> &'static str {
+        match self.model.complete(class).map(|i| i.flags) {
+            Ok(f) if f.contains(Flags::ENUM) => "enum",
+            Ok(f) if f.contains(Flags::RECORD) => "record",
+            Ok(f) if f.contains(Flags::ANNOTATION) => "class",
+            Ok(f) if f.contains(Flags::INTERFACE) => "interface",
+            _ => "class",
+        }
+    }
+
     pub fn location(&self, class: ClassId) -> String {
         format!("{} {}", self.kind_name(class), self.class_display(class))
     }
