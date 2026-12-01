@@ -501,6 +501,7 @@ lints/options-disabled
 lints/overloads
 lints/override-interfaces
 lints/override-unchecked-ret
+lints/overrides-varargs
 lints/path
 lints/rawtypes-class-argument
 lints/requires-automatic

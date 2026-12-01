@@ -379,7 +379,19 @@ impl ClassCx<'_> {
             } else {
                 crate::lint_messages::OVERRIDE_VARARGS_EXTRA
             };
-            out.push(Diagnostic::warning(key).arg(frag).lint("overrides").at(at));
+            let d = Diagnostic::warning(key).arg(frag).at(at);
+            if self.sources.options.javac >= 25 {
+                out.push(d.lint("overrides"));
+            } else {
+                let bit = crate::lint::category_bit("overrides");
+                let green = &self.sources.files[self.sources.classes()[self.index].file].green;
+                let suppressed = crate::lint::suppression_ranges(green)
+                    .iter()
+                    .any(|(r, set)| set & bit != 0 && (r.start() == pos || r.contains(pos)));
+                if self.sources.options.lints & bit != 0 && !suppressed {
+                    out.push(d);
+                }
+            }
         }
         let removal = of.contains(Flags::DEPRECATED_REMOVAL);
         let deprecated = of.contains(Flags::DEPRECATED)
