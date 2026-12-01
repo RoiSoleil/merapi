@@ -491,6 +491,7 @@ fn run_process(
             let _ = env.exception_clear();
         }
         REHOME_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+        return Err(jni::errors::Error::JavaException);
     }
     let host = load_class(env, loader, "org.merapi.bridge.Host")?;
     let options = string_array(env, &request.options)?;
