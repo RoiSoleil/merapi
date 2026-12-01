@@ -269,6 +269,7 @@ basic/uninferred-var-argument
 basic/unnamed-vars
 basic/var-locals
 basic/var-projection
+basic/var-upward-recursive-capture
 basic/void-lambda-nested-call-thrown
 basic/wildcard-captured-upper-bound
 basic/wildcard-formal-bound
@@ -468,6 +469,7 @@ errors/twr-effectively-final
 errors/unchecked-call-poly-arg
 errors/unreachable
 errors/var-decl-not-allowed
+errors/var-upward-recursive-capture
 errors/void-value
 errors/wildcard-implicit-bound
 errors/xdiags-compact

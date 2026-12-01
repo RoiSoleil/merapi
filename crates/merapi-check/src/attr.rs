@@ -2053,21 +2053,29 @@ fn mentions_captured(t: &Type) -> bool {
 
 impl Attr<'_, '_> {
     pub fn upward(&self, t: &Type) -> Type {
-        self.upward_depth(t, 0)
+        self.upward_depth(t, &mut Vec::new())
     }
 
-    fn upward_depth(&self, t: &Type, depth: usize) -> Type {
-        if depth > 16 || !mentions_captured(t) {
+    fn upward_depth(&self, t: &Type, seen: &mut Vec<u64>) -> Type {
+        if !mentions_captured(t) {
             return t.clone();
         }
         match t {
-            Type::Captured(c) => self.upward_depth(c.upper(), depth + 1),
-            Type::Array(c) => Type::array(self.upward_depth(c, depth + 1)),
+            Type::Captured(c) => {
+                if seen.contains(&c.id()) {
+                    return self.syms().object_type();
+                }
+                seen.push(c.id());
+                let u = self.upward_depth(c.upper(), seen);
+                seen.pop();
+                u
+            }
+            Type::Array(c) => Type::array(self.upward_depth(c, seen)),
             Type::Intersection(i) => {
                 let comps: Vec<Type> = i
                     .components
                     .iter()
-                    .map(|c| self.upward_depth(c, depth + 1))
+                    .map(|c| self.upward_depth(c, seen))
                     .collect();
                 Type::Intersection(Arc::new(merapi_model::IntersectionType {
                     components: comps.into_boxed_slice(),
@@ -2075,26 +2083,22 @@ impl Attr<'_, '_> {
                 }))
             }
             Type::Class(c) => {
-                let args: Vec<Type> = c
-                    .args
-                    .iter()
-                    .map(|a| self.upward_arg(a, depth + 1))
-                    .collect();
-                let outer = c.outer.as_ref().map(|o| self.upward_depth(o, depth + 1));
+                let args: Vec<Type> = c.args.iter().map(|a| self.upward_arg(a, seen)).collect();
+                let outer = c.outer.as_ref().map(|o| self.upward_depth(o, seen));
                 Type::parameterized(c.class, args, outer)
             }
             other => other.clone(),
         }
     }
 
-    fn upward_arg(&self, a: &Type, depth: usize) -> Type {
+    fn upward_arg(&self, a: &Type, seen: &mut Vec<u64>) -> Type {
         if !mentions_captured(a) {
             return a.clone();
         }
         match a {
             Type::Wildcard(w) => match &**w {
                 merapi_model::Wildcard::Extends(b) => Type::Wildcard(Arc::new(
-                    merapi_model::Wildcard::Extends(self.upward_depth(b, depth)),
+                    merapi_model::Wildcard::Extends(self.upward_depth(b, seen)),
                 )),
                 merapi_model::Wildcard::Super(b) => match self.downward(b) {
                     Some(l) => Type::Wildcard(Arc::new(merapi_model::Wildcard::Super(l))),
@@ -2103,7 +2107,7 @@ impl Attr<'_, '_> {
                 merapi_model::Wildcard::Unbounded => a.clone(),
             },
             _ => {
-                let u = self.upward_depth(a, depth);
+                let u = self.upward_depth(a, seen);
                 if u != self.syms().object_type() {
                     return Type::Wildcard(Arc::new(merapi_model::Wildcard::Extends(u)));
                 }
