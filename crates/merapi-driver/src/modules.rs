@@ -13,13 +13,15 @@ pub struct Setup {
     pub file_modules: Vec<Option<String>>,
     pub multi: bool,
     pub diagnostics: Vec<Diagnostic>,
-    pub unparsable: Option<PathBuf>,
+    pub unparsable: Option<Box<(ParsedFile, Vec<Diagnostic>)>>,
 }
+
+pub type Parse<'a> = dyn Fn(&Path) -> std::io::Result<(ParsedFile, Vec<Diagnostic>)> + 'a;
 
 enum SingleModule {
     Found(ModuleInfo, bool),
     Unreadable(Diagnostic),
-    Unparsable(PathBuf),
+    Unparsable(Box<(ParsedFile, Vec<Diagnostic>)>),
 }
 
 fn module_specific(value: &str) -> Option<(&str, &str)> {
@@ -223,7 +225,14 @@ fn first_token_span(unit: &ParsedFile) -> Span {
     Span::new(unit.file, TextRange::empty(start))
 }
 
-pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: bool) -> Setup {
+pub fn setup(
+    options: &Options,
+    units: &[ParsedFile],
+    explicit: usize,
+    allowed: bool,
+    max_major: u16,
+    parse: &Parse<'_>,
+) -> Setup {
     let m = &options.modules;
     let mut out = ModuleOptions {
         module_path: m.module_path.clone().unwrap_or_default(),
@@ -270,6 +279,19 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
             let path = absolute(&unit.path);
             if let Some((name, _)) = patch_dirs.iter().find(|(_, d)| path.starts_with(d)) {
                 file_modules[i] = Some(name.clone());
+                if let Some((other, _)) = absolute_dirs
+                    .iter()
+                    .filter(|(_, d)| path.starts_with(d))
+                    .max_by_key(|(_, d)| d.components().count())
+                    && other != name
+                {
+                    diagnostics.push(
+                        Diagnostic::error(merapi_check::messages::FILE_PATCHED_AND_MSP)
+                            .arg(name.clone())
+                            .arg(other.clone())
+                            .at(first_token_span(unit)),
+                    );
+                }
                 let on_msp = absolute_dirs.iter().any(|(n, _)| n == name);
                 if i < explicit {
                     if on_msp && !roots.contains(name) {
@@ -372,7 +394,10 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
             diagnostics.extend(check_source_location(options, units, &patch_dirs, &info));
             single_module(options, units, info, false, &mut out, &mut file_modules);
         }
-    } else if let Some(found) = allowed.then(|| find_single_module(options)).flatten() {
+    } else if let Some(found) = allowed
+        .then(|| find_single_module(options, max_major, parse))
+        .flatten()
+    {
         match found {
             SingleModule::Found(mut info, from_class) => {
                 if !from_class {
@@ -389,7 +414,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
                 );
             }
             SingleModule::Unreadable(diagnostic) => diagnostics.push(diagnostic),
-            SingleModule::Unparsable(path) => unparsable = Some(path),
+            SingleModule::Unparsable(parsed) => unparsable = Some(parsed),
         }
     } else if !patch_dirs.is_empty() {
         for (i, unit) in units.iter().enumerate() {
@@ -442,7 +467,24 @@ fn modified(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-fn find_single_module(options: &Options) -> Option<SingleModule> {
+fn bad_class_reason(bytes: &[u8], max_major: u16) -> Option<String> {
+    if !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+        return Some("illegal start of class file".to_string());
+    }
+    if bytes.len() < 8 {
+        return Some(format!("class file truncated at offset {}", bytes.len()));
+    }
+    let minor = u16::from_be_bytes([bytes[4], bytes[5]]);
+    let major = u16::from_be_bytes([bytes[6], bytes[7]]);
+    (major > max_major)
+        .then(|| format!("class file has wrong version {major}.{minor}, should be {max_major}.0"))
+}
+
+fn find_single_module(
+    options: &Options,
+    max_major: u16,
+    parse: &Parse<'_>,
+) -> Option<SingleModule> {
     let source = options
         .source_path
         .iter()
@@ -461,16 +503,25 @@ fn find_single_module(options: &Options) -> Option<SingleModule> {
         }
     };
     let shown = |path: &Path| merapi_diag::display_path(path);
+    let unreadable = |path: &Path, error: std::io::Error| {
+        Some(SingleModule::Unreadable(
+            Diagnostic::error(messages::ERROR_READING_FILE)
+                .arg(shown(path))
+                .arg(error.to_string()),
+        ))
+    };
     if from_class {
         let class = class?;
-        let bytes = std::fs::read(&class).unwrap_or_default();
-        let reason = if !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
-            "illegal start of class file".to_string()
-        } else {
-            match merapi_model::read_module_info(&bytes) {
+        let bytes = match std::fs::read(&class) {
+            Ok(bytes) => bytes,
+            Err(e) => return unreadable(&class, e),
+        };
+        let reason = match bad_class_reason(&bytes, max_major) {
+            Some(reason) => reason,
+            None => match merapi_model::read_module_info(&bytes) {
                 Ok(info) => return Some(SingleModule::Found(info, true)),
-                Err(reason) => reason,
-            }
+                Err(_) => format!("class file truncated at offset {}", bytes.len()),
+            },
         };
         return Some(SingleModule::Unreadable(
             Diagnostic::error(messages::BAD_CLASS_FILE)
@@ -480,13 +531,17 @@ fn find_single_module(options: &Options) -> Option<SingleModule> {
         ));
     }
     let source = source?;
-    let text = std::fs::read_to_string(&source).unwrap_or_default();
-    let parse = merapi_syntax::parse_with(&text, merapi_syntax::ParseOptions::for_path(&source));
-    let (green, errors, _) = parse.into_parts();
-    let root = ast::CompilationUnit::cast_root(merapi_syntax::SyntaxNode::new_root(green));
-    if !errors.is_empty() {
-        return Some(SingleModule::Unparsable(source));
+    let (unit, diagnostics) = match parse(&source) {
+        Ok(parsed) => parsed,
+        Err(e) => return unreadable(&source, e),
+    };
+    if diagnostics
+        .iter()
+        .any(|d| d.severity == merapi_diag::Severity::Error)
+    {
+        return Some(SingleModule::Unparsable(Box::new((unit, diagnostics))));
     }
+    let root = ast::CompilationUnit::cast_root(merapi_syntax::SyntaxNode::new_root(unit.green));
     Some(
         match merapi_check::modules::module_info_from_syntax(&root) {
             Some(info) => SingleModule::Found(info, false),

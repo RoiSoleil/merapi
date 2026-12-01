@@ -1011,6 +1011,11 @@ impl Model {
     pub fn find_in_any_module(&self, internal: &str) -> Option<ClassId> {
         let package = Symbol::intern(split_package(internal));
         let mut modules = self.candidates(package).to_vec();
+        for m in self.output_owners(package) {
+            if !modules.contains(&m) {
+                modules.push(m);
+            }
+        }
         modules.push(ModuleId::UNNAMED);
         modules.into_iter().find_map(|m| {
             let name = Symbol::intern(internal);
@@ -1037,12 +1042,16 @@ impl Model {
             return None;
         }
         let candidates = self.candidates(sym);
-        let owner = candidates.iter().copied().find(|&m| {
-            m != from && {
-                let pid = self.package_sym(m, sym);
-                self.package_exists(pid)
-            }
-        });
+        let owner = candidates
+            .iter()
+            .copied()
+            .find(|&m| {
+                m != from && {
+                    let pid = self.package_sym(m, sym);
+                    self.package_exists(pid)
+                }
+            })
+            .or_else(|| self.output_owners(sym).into_iter().find(|&m| m != from));
         let owner = match owner {
             Some(owner) => owner,
             None if from != ModuleId::UNNAMED
@@ -1162,6 +1171,12 @@ impl Model {
                     && self.package_exists(self.package_sym(ModuleId::UNNAMED, package)))
                 .then_some(ModuleId::UNNAMED)
             })
+    }
+
+    fn output_owners(&self, package: Symbol) -> Vec<ModuleId> {
+        self.modules()
+            .filter(|&m| self.output_package(m, package))
+            .collect()
     }
 
     fn output_package(&self, module: ModuleId, package: Symbol) -> bool {

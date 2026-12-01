@@ -1981,6 +1981,13 @@ pub const FILE_SB_ON_SOURCE_OR_PATCH_PATH_FOR_MODULE: MessageKey = MessageKey {
     ecj: "file should be on source path, or on patch path for module",
 };
 
+pub const FILE_PATCHED_AND_MSP: MessageKey = MessageKey {
+    code: "M3034",
+    merapi: "this file is patched into module `{0}` but is on the module source path of module `{1}`",
+    javac: "file accessible from both --patch-module and --module-source-path, but belongs to a different module on each path: {0}, {1}",
+    ecj: "file accessible from both --patch-module and --module-source-path, but belongs to a different module on each path: {0}, {1}",
+};
+
 pub const NOT_IN_MODULE_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
     code: "M3026",
     merapi: "this file is not in a module on the module source path",

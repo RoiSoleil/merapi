@@ -541,13 +541,24 @@ pub fn compile(
                     .unwrap_or_else(|| PathBuf::from(".")),
             );
         }
-        let setup = crate::modules::setup(options, &units, explicit, source_level >= 9);
-        if let Some(path) = &setup.unparsable {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
-            let id = sources.add(path.clone(), text);
+        let parse_module_info = |path: &Path| {
+            let text = std::fs::read_to_string(path)?;
+            let id = sources.add(path.to_path_buf(), text);
             let (_, unit, diagnostics) = parse_file(sources, id, source_level);
-            reporter.add_tree(id, &unit.green);
-            reporter.emit(&diagnostics);
+            Ok((unit, diagnostics))
+        };
+        let setup = crate::modules::setup(
+            options,
+            &units,
+            explicit,
+            source_level >= 9,
+            (44 + jdk) as u16,
+            &parse_module_info,
+        );
+        if let Some(parsed) = &setup.unparsable {
+            let (unit, diagnostics) = &**parsed;
+            reporter.add_tree(unit.file, &unit.green);
+            reporter.emit(diagnostics);
             reporter.flush();
             return reporter.finish();
         }

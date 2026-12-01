@@ -512,6 +512,34 @@ fn single_module_matches_javac() {
         &nested("y"),
     );
     write(&root.join("empty-source"), "msrc/module-info.java", "\n");
+    write(
+        &root.join("source-path-release-17"),
+        "msrc/module-info.java",
+        "import java.lang.*;;\nmodule app {\n    requires java.sql;\n    exports app;\n}\n",
+    );
+    write(
+        &root.join("source-path-release-17"),
+        "msrc/app/Helper.java",
+        helper,
+    );
+    prebuild(
+        &jdk,
+        root,
+        "multi-stale/a",
+        &[
+            ("module-info.java", "module a {\n    exports a;\n}\n"),
+            ("a/A.java", "package a;\npublic class A { }\n"),
+            (
+                "a/internal/X.java",
+                "package a.internal;\npublic class X { }\n",
+            ),
+        ],
+    );
+    let msp_a = [
+        ("msp/a/module-info.java", "module a {\n    exports a;\n}\n"),
+        ("msp/a/a/A.java", "package a;\npublic class A { }\n"),
+    ];
+    let uses_internal = "package b;\npublic class B {\n    a.internal.X x;\n}\n";
     let mods = root.join("prebuilt/lib").display().to_string();
     let uses_x =
         "package app;\npublic class U {\n    int f() {\n        return B.I.x();\n    }\n}\n";
@@ -661,6 +689,69 @@ fn single_module_matches_javac() {
                     ),
                 ],
                 &["-sourcepath", "src", "--patch-module", "java.base=extra"],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "source-path-release-17",
+                &[("msrc/app/Main.java", main)],
+                &["-sourcepath", "msrc", "--release", "17"],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "empty-source-path-incremental",
+                &[
+                    ("src/module-info.java", explicit),
+                    ("src/app/Main.java", main),
+                ],
+                &["-sourcepath", ""],
+            ),
+            Some("reads"),
+        ),
+        (
+            fixture(
+                root,
+                "multi-stale-not-exported",
+                &[
+                    msp_a[0],
+                    msp_a[1],
+                    ("msp/b/module-info.java", "module b {\n    requires a;\n}\n"),
+                    ("msp/b/b/B.java", uses_internal),
+                ],
+                &["--module-source-path", "msp"],
+            ),
+            Some("multi-stale"),
+        ),
+        (
+            fixture(
+                root,
+                "multi-stale-not-read",
+                &[
+                    msp_a[0],
+                    msp_a[1],
+                    ("msp/b/module-info.java", "module b {\n}\n"),
+                    ("msp/b/b/B.java", uses_internal),
+                ],
+                &["--module-source-path", "msp"],
+            ),
+            Some("multi-stale"),
+        ),
+        (
+            fixture(
+                root,
+                "patched-and-msp",
+                &[
+                    msp_a[0],
+                    msp_a[1],
+                    ("msp/b/module-info.java", "module b {\n}\n"),
+                    ("msp/b/b/B.java", "package b;\npublic class B { }\n"),
+                ],
+                &["--module-source-path", "msp", "--patch-module", "a=msp/b"],
             ),
             None,
         ),
