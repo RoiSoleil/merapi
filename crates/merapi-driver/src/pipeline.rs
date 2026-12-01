@@ -724,10 +724,23 @@ pub fn compile(
                 !stop(CompileState::Flow, 1) || (clean && !stop(CompileState::Flow, 0))
             })
             .collect();
-        let flows: Vec<Option<Vec<Diagnostic>>> = attributed
+        let this_escape = reporter
+            .lint
+            .is_enabled(merapi_check::lint::category_bit("this-escape"));
+        let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
             .par_iter()
             .zip(&wanted)
-            .map(|((_, a), &wanted)| wanted.then(|| merapi_check::flow_nest(&a.units, &types)))
+            .map(|((_, a), &wanted)| {
+                wanted.then(|| {
+                    let flow = merapi_check::flow_nest(&a.units, &types);
+                    let warn = if this_escape {
+                        merapi_check::this_escape(&model, &sources_db, &a.units)
+                    } else {
+                        Vec::new()
+                    };
+                    (flow, warn)
+                })
+            })
             .collect();
         for ((i, a), flow) in attributed.into_iter().zip(flows) {
             reporter.emit(&a.diagnostics);
@@ -736,9 +749,12 @@ pub fn compile(
                 reporter.attributed(file, node.text_range());
             }
             if !stop(CompileState::Flow, reporter.error_count())
-                && let Some(flow) = flow
+                && let Some((flow, warn)) = flow
             {
                 reporter.emit(&flow);
+                if !stop(CompileState::Warn, reporter.error_count()) {
+                    reporter.emit(&warn);
+                }
             }
             if reporter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
                 for unit in a.units {

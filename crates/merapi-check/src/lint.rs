@@ -118,10 +118,19 @@ pub struct DiagFlags {
     pub mandatory: bool,
     pub default_enabled: bool,
     pub strict: bool,
+    pub root: bool,
 }
 
 pub fn flags(d: &Diagnostic) -> DiagFlags {
     let key: &MessageKey = &d.key;
+    if *key == crate::lint_messages::POSSIBLE_THIS_ESCAPE
+        || *key == crate::lint_messages::POSSIBLE_THIS_ESCAPE_LOCATION
+    {
+        return DiagFlags {
+            root: true,
+            ..DiagFlags::default()
+        };
+    }
     if *key == crate::lint_messages::SUN_PROPRIETARY {
         return DiagFlags {
             strict: true,
@@ -134,6 +143,7 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
             mandatory: true,
             default_enabled: true,
             strict: false,
+            root: false,
         },
         Some("deprecation")
             if *key != crate::lint_messages::DEPRECATED_ANNOTATION_HAS_NO_EFFECT =>
@@ -143,6 +153,7 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
                 mandatory: true,
                 default_enabled: true,
                 strict: false,
+                root: false,
             }
         }
         Some("options") => DiagFlags {

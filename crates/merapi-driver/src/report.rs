@@ -264,7 +264,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             return false;
         };
         let bit = lint::category_bit(category);
-        if bit == 0 || !lint::suppressible(category) {
+        if bit == 0 || !lint::suppressible(category) || lint::flags(d).root {
             return false;
         }
         let file = label.span.file;
@@ -294,7 +294,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         let (Some(category), Some(label)) = (d.lint, &d.primary) else {
             return false;
         };
-        if !lint::suppressible(category) {
+        if !lint::suppressible(category) || lint::flags(d).root {
             return false;
         }
         let at = label.span.range.start();

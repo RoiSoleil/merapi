@@ -42,6 +42,7 @@ mod sealed;
 mod stmts;
 mod switch;
 mod switchmap;
+mod this_escape;
 pub mod transpatterns;
 pub mod transtypes;
 pub mod types;
@@ -55,5 +56,6 @@ pub use enter::{
 pub use flow::flow_nest;
 pub use lower::lower_nest;
 pub use resolve::outermost_class;
+pub use this_escape::this_escape;
 pub use transtypes::translate_class;
 pub use types::{Symtab, Types};

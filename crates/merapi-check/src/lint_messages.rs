@@ -293,3 +293,17 @@ pub const OVERRIDE_UNCHECKED_RET: MessageKey = MessageKey {
     javac: "{0}\n  return type requires unchecked conversion from {1} to {2}{7}",
     ecj: "Type safety: The return type {8} for {3}({4}) from the type {5} needs unchecked conversion to conform to {9} from the type {6}",
 };
+
+pub const POSSIBLE_THIS_ESCAPE: MessageKey = MessageKey {
+    code: "W4034",
+    merapi: "possible `this` escape before subclass is fully initialized",
+    javac: "possible 'this' escape before subclass is fully initialized",
+    ecj: "possible 'this' escape before subclass is fully initialized",
+};
+
+pub const POSSIBLE_THIS_ESCAPE_LOCATION: MessageKey = MessageKey {
+    code: "W4035",
+    merapi: "previous possible `this` escape happens here via invocation",
+    javac: "previous possible 'this' escape happens here via invocation",
+    ecj: "previous possible 'this' escape happens here via invocation",
+};
