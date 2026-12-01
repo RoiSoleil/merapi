@@ -219,12 +219,61 @@ impl fmt::Display for MethodDescriptor<'_> {
 
 pub(crate) fn descriptor_slots(desc: &[u8]) -> Option<(u16, u8)> {
     let s = crate::mutf8::JavaStr::from_bytes(desc).to_str()?;
-    if s.starts_with('(') {
-        let m = MethodDescriptor::parse(&s).ok()?;
-        Some((m.parameter_slots(), m.return_slots()))
-    } else {
-        FieldType::parse(&s).ok().map(|t| (0, t.slot_size()))
+    let b = s.as_bytes();
+    if b.first() != Some(&b'(') {
+        let (size, end) = field_slots(b, 0)?;
+        return (end == b.len()).then_some((0, size));
     }
+    let mut i = 1;
+    let mut slots = 0usize;
+    loop {
+        match b.get(i) {
+            Some(b')') => break,
+            Some(_) => {
+                let (size, end) = field_slots(b, i)?;
+                slots += size as usize;
+                i = end;
+            }
+            None => return None,
+        }
+    }
+    if slots > 255 {
+        return None;
+    }
+    i += 1;
+    let ret = if b.get(i) == Some(&b'V') {
+        i += 1;
+        0
+    } else {
+        let (size, end) = field_slots(b, i)?;
+        i = end;
+        size
+    };
+    (i == b.len()).then_some((slots as u16, ret))
+}
+
+fn field_slots(b: &[u8], at: usize) -> Option<(u8, usize)> {
+    let mut i = at;
+    while b.get(i) == Some(&b'[') {
+        i += 1;
+    }
+    let dims = i - at;
+    if dims > 255 {
+        return None;
+    }
+    let c = *b.get(i)?;
+    if c == b'L' {
+        let start = i + 1;
+        let semi = start + b[start..].iter().position(|&x| x == b';')?;
+        let name = &b[start..semi];
+        let valid = !name.is_empty()
+            && name
+                .split(|&x| x == b'/')
+                .all(|seg| !seg.is_empty() && !seg.iter().any(|&x| matches!(x, b'.' | b'[')));
+        return valid.then_some((1, semi + 1));
+    }
+    let base = BaseType::from_char(c)?;
+    Some((if dims == 0 { base.slot_size() } else { 1 }, i + 1))
 }
 
 #[cfg(test)]
@@ -265,5 +314,62 @@ mod tests {
         }
         let deep = "[".repeat(256) + "I";
         assert!(FieldType::parse(&deep).is_err());
+    }
+
+    #[test]
+    fn slots_agree_with_the_parsers() {
+        let deep = "[".repeat(255) + "I";
+        let deeper = "[".repeat(256) + "I";
+        let wide = format!("({})V", "J".repeat(128));
+        let wider = format!("({})V", "J".repeat(127) + "I");
+        for d in [
+            "",
+            "I",
+            "J",
+            "D",
+            "V",
+            "[J",
+            "[[D",
+            "L;",
+            "Ljava/lang/String",
+            "Ljava/lang/String;",
+            "Ljava/lang/String;I",
+            "[",
+            "X",
+            "II",
+            "L/a;",
+            "La//b;",
+            "La.b;",
+            "La[b;",
+            "La/b/;",
+            "LCaf\u{e9};",
+            "(",
+            "(I",
+            "()",
+            "()V",
+            "()VV",
+            "(V)V",
+            "(I)X",
+            "()[V",
+            "(JLjava/lang/Object;)D",
+            "([[Ljava/lang/String;JD)J",
+            "(La.b;)V",
+            "(L;)V",
+            "(I)Ljava/util/List;",
+            "(I)Ljava/util/List",
+            deep.as_str(),
+            deeper.as_str(),
+            wide.as_str(),
+            wider.as_str(),
+        ] {
+            let expected = if d.starts_with('(') {
+                MethodDescriptor::parse(d)
+                    .ok()
+                    .map(|m| (m.parameter_slots(), m.return_slots()))
+            } else {
+                FieldType::parse(d).ok().map(|t| (0, t.slot_size()))
+            };
+            assert_eq!(descriptor_slots(d.as_bytes()), expected, "{d}");
+        }
     }
 }
