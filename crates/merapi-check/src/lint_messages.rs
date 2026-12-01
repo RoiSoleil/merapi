@@ -405,3 +405,10 @@ pub const ATTEMPT_TO_SYNCHRONIZE_ON_VALUE_BASED: MessageKey = MessageKey {
     javac: "attempt to synchronize on an instance of a value-based class",
     ecj: "attempt to synchronize on an instance of a value-based class",
 };
+
+pub const RESTRICTED_METHOD: MessageKey = MessageKey {
+    code: "W4050",
+    merapi: "`{0}.{1}` is a restricted method",
+    javac: "{0}.{1} is a restricted method.\n  (Restricted methods are unsafe and, if used incorrectly, might crash the Java runtime or corrupt memory)",
+    ecj: "{0}.{1} is a restricted method.",
+};

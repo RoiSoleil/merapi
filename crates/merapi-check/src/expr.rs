@@ -929,6 +929,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.lint_static_select("method", cand.owner, at);
         }
         self.check_deprecated_cand(&cand, at);
+        if cand.flags.contains(Flags::RESTRICTED) {
+            let (desc, _) = self.method_desc(&cand);
+            let owner = self.types().simple_name(cand.owner);
+            self.warn(
+                "restricted",
+                crate::lint_messages::RESTRICTED_METHOD,
+                at,
+                &[owner, desc],
+            );
+        }
         let call_at = self.span_at(pos, node);
         self.check_call_args(&cand, phase, &args, mc.args(), call_at);
         let polymorphic = cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC);
