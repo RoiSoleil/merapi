@@ -472,6 +472,16 @@ impl SigScan<'_, '_> {
         self.d.get(self.i).copied()
     }
 
+    fn keep(&mut self, prefix: &[u8], start: usize) {
+        let tail = &self.d[start..self.i];
+        if prefix.contains(&b'$') || tail.contains(&b'$') {
+            let mut name = Vec::with_capacity(prefix.len() + tail.len());
+            name.extend_from_slice(prefix);
+            name.extend_from_slice(tail);
+            self.out.push(name);
+        }
+    }
+
     fn formals(&mut self) {
         self.i += 1;
         while let Some(c) = self.peek() {
@@ -516,14 +526,15 @@ impl SigScan<'_, '_> {
             Some(b'L') => {
                 self.i += 1;
                 let mut name = Vec::new();
+                let mut start = self.i;
                 while let Some(c) = self.peek() {
                     match c {
                         b';' => {
-                            self.i += 1;
                             break;
                         }
                         b'<' => {
-                            self.out.push(name.clone());
+                            self.keep(&name, start);
+                            name.extend_from_slice(&self.d[start..self.i]);
                             self.i += 1;
                             while let Some(c) = self.peek() {
                                 if c == b'>' {
@@ -540,18 +551,21 @@ impl SigScan<'_, '_> {
                                     self.i += 1;
                                 }
                             }
+                            start = self.i;
                         }
                         b'.' => {
+                            name.extend_from_slice(&self.d[start..self.i]);
                             name.push(b'$');
                             self.i += 1;
+                            start = self.i;
                         }
-                        c => {
-                            name.push(c);
-                            self.i += 1;
-                        }
+                        _ => self.i += 1,
                     }
                 }
-                self.out.push(name);
+                self.keep(&name, start);
+                if self.peek() == Some(b';') {
+                    self.i += 1;
+                }
             }
             Some(_) => self.i += 1,
             None => {}
@@ -609,7 +623,7 @@ fn inner_classes(
                 if let Some(n) = cb.pool.class_name_at(i) {
                     if n.first() == Some(&b'[') {
                         descriptor_classes(n, &mut names);
-                    } else if !header.iter().any(|h| h.as_slice() == n) {
+                    } else if n.contains(&b'$') && !header.iter().any(|h| h.as_slice() == n) {
                         names.push(n.to_vec());
                     }
                 }
@@ -619,11 +633,10 @@ fn inner_classes(
             | Some(merapi_classfile::write::PoolEntry::InterfaceMethodref(c, _)) => {
                 let c = *c;
                 if let Some(n) = cb.pool.class_name_at(c) {
-                    let n = n.to_vec();
                     if n.first() == Some(&b'[') {
-                        descriptor_classes(&n, &mut names);
-                    } else {
-                        names.push(n);
+                        descriptor_classes(n, &mut names);
+                    } else if n.contains(&b'$') {
+                        names.push(n.to_vec());
                     }
                 }
             }
@@ -631,11 +644,10 @@ fn inner_classes(
             | Some(merapi_classfile::write::PoolEntry::MethodType(d)) => {
                 let d = *d;
                 if let Some(bytes) = cb.pool.utf8_at(d) {
-                    let bytes = bytes.to_vec();
                     if bytes.starts_with(b"(Ljava/lang/invoke/MethodHandles$Lookup;") {
-                        descriptor_classes(&bytes, &mut bootstrap);
+                        descriptor_classes(bytes, &mut bootstrap);
                     } else {
-                        descriptor_classes(&bytes, &mut names);
+                        descriptor_classes(bytes, &mut names);
                     }
                 }
             }
