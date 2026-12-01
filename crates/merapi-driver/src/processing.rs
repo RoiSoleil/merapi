@@ -495,6 +495,7 @@ fn vm_options(options: &Options, java_home: &Path, sources: usize) -> Vec<String
     let mut out = vec![
         format!("-Dapplication.home={}", java_home.display()),
         "-Djava.class.path=".to_string(),
+        "-XX:-UsePerfData".to_string(),
     ];
     if let Some(cp) = std::env::var_os("CLASSPATH") {
         out.push(format!("-Denv.class.path={}", cp.to_string_lossy()));
@@ -700,6 +701,7 @@ mod tests {
         assert!(!short(&processors, SHORT_HOST_SOURCES));
         let plugin = parse(&["-Xplugin:P", "A.java"]);
         assert!(!short(&plugin, 1));
+        assert!(vm_options(&processors, home, 1).contains(&"-XX:-UsePerfData".to_string()));
         let tiered = parse(&["-J-XX:TieredStopAtLevel=4", "-processorpath", "p", "A.java"]);
         assert_eq!(
             vm_options(&tiered, home, 1).last().map(String::as_str),

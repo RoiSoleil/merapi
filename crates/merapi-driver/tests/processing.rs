@@ -203,3 +203,48 @@ fn plugins_reach_javac_internals() {
     );
     assert!(dir.path().join("out/p/B.class").is_file());
 }
+
+#[test]
+fn edited_units_replace_relative_sources_while_the_host_starts() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let src = dir.path().join("src").join("q");
+    std::fs::create_dir_all(&src).unwrap();
+    let count = 300;
+    let mut uses = String::from("package q;\npublic class Use {\n    int all() {\n");
+    let mut sum = String::from("        return 0");
+    for i in 0..count {
+        std::fs::write(
+            src.join(format!("C{i}.java")),
+            format!(
+                "package q;\n@org.merapi.testproc.Edit\npublic class C{i} {{\n    int v{i};\n}}\n"
+            ),
+        )
+        .unwrap();
+        sum.push_str(&format!(" + new C{i}().getV{i}()"));
+    }
+    uses.push_str(&sum);
+    uses.push_str(";\n    }\n}\n");
+    std::fs::write(src.join("Use.java"), uses).unwrap();
+    let mut files: Vec<String> = (0..count).map(|i| format!("src/q/C{i}.java")).collect();
+    files.push("src/q/Use.java".to_string());
+    for _ in 0..12 {
+        let out = dir.path().join("out-edit");
+        let _ = std::fs::remove_dir_all(&out);
+        let output = merapi(
+            dir.path(),
+            &jdk,
+            &["--mode=javac", "-proc:full", "-d", "out-edit"],
+        )
+        .arg("-cp")
+        .arg(&processors)
+        .arg("-processorpath")
+        .arg(&processors)
+        .args(&files)
+        .output()
+        .unwrap();
+        check(&output);
+        assert!(out.join("q/Use.class").is_file());
+    }
+}

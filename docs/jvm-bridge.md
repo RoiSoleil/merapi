@@ -71,6 +71,12 @@ The plan's decision row is updated accordingly.
   `-J-XX:TieredStopAtLevel=4` (or any other VM option) wins. JVM logging is disabled (`-Xlog:disable`) so CDS messages never
   reach the compiler's output. On the campaign's Pf4j, VertxAuth and Markitdown builds this
   takes the host invocations from 0.43-1.1 s to 0.25-0.75 s, below javac's own time.
+- The host runs with `-XX:-UsePerfData` (a divergence from the `javac` launcher: `jps` and
+  `jstat` do not see it). HotSpot's `PerfMemory` creates its `hsperfdata` file through
+  `open_directory_secure_cwd`, which `fchdir`s the whole process into `/tmp/hsperfdata_<user>`
+  and back while the VM starts; Merapi's own threads resolve relative source paths at the same
+  time. Merapi also resolves relative paths against the working directory captured when it
+  starts, never against the current one.
 - Otherwise the VM is not destroyed: the process ends through `System.exit` with Merapi's exit
   code, as the `javac` launcher does, so processors' shutdown hooks run.
 - Java support code lives in `java/merapi-bridge` (package `org.merapi.bridge`). The build script

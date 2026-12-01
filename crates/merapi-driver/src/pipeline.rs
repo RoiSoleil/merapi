@@ -941,6 +941,50 @@ fn header_dir(options: &Options) -> Option<PathBuf> {
         .map(|w| PathBuf::from(&w[1]))
 }
 
+static WORKING_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+pub(crate) fn capture_working_dir() {
+    WORKING_DIR.get_or_init(|| std::env::current_dir().ok());
+}
+
 pub(crate) fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    match WORKING_DIR.get() {
+        Some(Some(dir)) => canonical_in(dir, path),
+        _ => std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+    }
+}
+
+fn canonical_in(dir: &Path, path: &Path) -> PathBuf {
+    let absolute = dir.join(path);
+    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_paths_do_not_follow_later_directory_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(base.join("src/p")).unwrap();
+        std::fs::write(base.join("src/p/A.java"), "class A {}").unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert_eq!(
+            canonical_in(&base, Path::new("src/p/A.java")),
+            base.join("src/p/A.java")
+        );
+        assert_eq!(
+            canonical_in(&base, Path::new("src/p/../p/A.java")),
+            base.join("src/p/A.java")
+        );
+        assert_eq!(
+            canonical_in(&base, Path::new("src/q/B.java")),
+            base.join("src/q/B.java")
+        );
+        assert_eq!(
+            canonical_in(elsewhere.path(), &base.join("src/p/A.java")),
+            base.join("src/p/A.java")
+        );
+    }
 }
