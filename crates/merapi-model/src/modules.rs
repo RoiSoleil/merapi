@@ -24,6 +24,7 @@ pub struct SourceModule {
     pub packages: Vec<String>,
     pub root: bool,
     pub output: Option<PathBuf>,
+    pub info_from_class: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,6 +240,10 @@ pub fn parse_add_exports(value: &str) -> Option<AddExports> {
         package: package.replace('.', "/"),
         targets,
     })
+}
+
+pub fn read_module_info(bytes: &[u8]) -> Option<ModuleInfo> {
+    crate::reader::read_module_info(bytes).ok()
 }
 
 pub fn parse_add_reads(value: &str) -> Option<AddReads> {

@@ -216,7 +216,7 @@ fn first_token_span(unit: &ParsedFile) -> Span {
     Span::new(unit.file, TextRange::empty(start))
 }
 
-pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup {
+pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: bool) -> Setup {
     let m = &options.modules;
     let mut out = ModuleOptions {
         module_path: m.module_path.clone().unwrap_or_default(),
@@ -316,6 +316,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
                 packages,
                 root: is_root,
                 output: options.output_dir.as_ref().map(|d| d.join(name)),
+                info_from_class: false,
             });
         }
         return Setup {
@@ -345,20 +346,24 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
         if let Some(mut info) = merapi_check::modules::module_info_from_syntax(&root(&units[first]))
         {
             info.version = version;
-            let name = info.name.as_str().to_string();
-            let packages = units.iter().filter_map(package_of).collect();
-            out.source_modules.push(SourceModule {
-                name: name.clone(),
-                info,
-                source_dirs: options.source_path.clone().unwrap_or_default(),
-                packages,
-                root: true,
-                output: options.output_dir.clone(),
-            });
-            for module in file_modules.iter_mut() {
-                *module = Some(name.clone());
-            }
+            single_module(options, units, info, false, &mut out, &mut file_modules);
+            diagnostics.extend(check_source_location(options, units, &patch_dirs));
         }
+    } else if let Some((info, from_class)) = allowed.then(|| find_single_module(options)).flatten()
+    {
+        let mut info = info;
+        if !from_class {
+            info.version = version;
+        }
+        single_module(
+            options,
+            units,
+            info,
+            from_class,
+            &mut out,
+            &mut file_modules,
+        );
+        diagnostics.extend(check_source_location(options, units, &patch_dirs));
     } else if !patch_dirs.is_empty() {
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
@@ -380,6 +385,92 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize) -> Setup 
         multi,
         diagnostics,
     }
+}
+
+fn single_module(
+    options: &Options,
+    units: &[ParsedFile],
+    info: ModuleInfo,
+    info_from_class: bool,
+    out: &mut ModuleOptions,
+    file_modules: &mut [Option<String>],
+) {
+    let name = info.name.as_str().to_string();
+    out.source_modules.push(SourceModule {
+        name: name.clone(),
+        info,
+        source_dirs: options.source_path.clone().unwrap_or_default(),
+        packages: units.iter().filter_map(package_of).collect(),
+        root: true,
+        output: options.output_dir.clone(),
+        info_from_class,
+    });
+    for module in file_modules.iter_mut() {
+        *module = Some(name.clone());
+    }
+}
+
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn find_single_module(options: &Options) -> Option<(ModuleInfo, bool)> {
+    let source = options
+        .source_path
+        .iter()
+        .flatten()
+        .find_map(|d| merapi_model::exact_file(d, "module-info.java"));
+    let class = options
+        .output_dir
+        .as_deref()
+        .and_then(|d| merapi_model::exact_file(d, "module-info.class"));
+    let from_class = match (&source, &class) {
+        (None, None) => return None,
+        (Some(_), None) => false,
+        (None, Some(_)) => true,
+        (Some(s), Some(c)) => {
+            !options.flags.iter().any(|f| f == "-Xprefer:source") && modified(s) <= modified(c)
+        }
+    };
+    if from_class {
+        let bytes = std::fs::read(class?).ok()?;
+        Some((merapi_model::read_module_info(&bytes)?, true))
+    } else {
+        Some((parse_module_info(&source?)?, false))
+    }
+}
+
+fn check_source_location(
+    options: &Options,
+    units: &[ParsedFile],
+    patch_dirs: &[(String, PathBuf)],
+) -> Vec<Diagnostic> {
+    let Some(source_path) = &options.source_path else {
+        return Vec::new();
+    };
+    let generated = options
+        .flags
+        .windows(2)
+        .rfind(|w| w[0] == "-s")
+        .map(|w| PathBuf::from(&w[1]));
+    let mut allowed: Vec<PathBuf> = source_path.iter().map(|d| absolute(d)).collect();
+    allowed.extend(patch_dirs.iter().map(|(_, d)| d.clone()));
+    allowed.extend(
+        generated
+            .or_else(|| options.output_dir.clone())
+            .map(|d| absolute(&d)),
+    );
+    units
+        .iter()
+        .filter(|u| {
+            let path = absolute(&u.path);
+            !allowed.iter().any(|d| path.starts_with(d))
+        })
+        .map(|u| {
+            Diagnostic::error(merapi_check::messages::FILE_SB_ON_SOURCE_OR_PATCH_PATH_FOR_MODULE)
+                .at(first_token_span(u))
+        })
+        .collect()
 }
 
 pub fn graph_diagnostics(

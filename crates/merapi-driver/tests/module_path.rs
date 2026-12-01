@@ -387,3 +387,154 @@ fn module_path_matches_javac() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+fn prebuild(jdk: &Jdk, root: &Path, name: &str, files: &[(&str, &str)]) {
+    let sources: Vec<PathBuf> = files
+        .iter()
+        .map(|(relative, text)| write(root, &format!("prebuilt-src/{name}/{relative}"), text))
+        .collect();
+    run(Command::new(jdk.javac())
+        .arg("-d")
+        .arg(root.join("prebuilt").join(name))
+        .args(&sources));
+}
+
+fn compare_all(jdk: &Jdk, root: &Path, cases: &[(Fixture, Option<&str>)]) {
+    let javac = Compiler::Javac(jdk.clone());
+    let merapi = Compiler::Merapi {
+        exe: PathBuf::from(env!("CARGO_BIN_EXE_merapi")),
+        mode: "javac",
+    };
+    let mut failures = Vec::new();
+    for (i, (case, prebuilt)) in cases.iter().enumerate() {
+        let out = root.join(format!("out{i}"));
+        if let Some(prebuilt) = prebuilt {
+            for side in ["oracle", "candidate"] {
+                copy_tree(&root.join("prebuilt").join(prebuilt), &out.join(side));
+            }
+        }
+        let comparison = oracle::compare(jdk, &javac, &merapi, case, &out).unwrap();
+        if !comparison.passed() {
+            failures.push(format!(
+                "{}:\n{}",
+                case.name,
+                comparison.mismatches.join("\n")
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn single_module_matches_javac() {
+    let Some(jdk) = jdk::latest() else {
+        eprintln!("no JDK found: single module tests skipped");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let helper = "package app;\npublic class Helper { public static int v() { return 1; } }\n";
+    let main = "package app;\npublic class Main {\n    java.sql.Connection c;\n    int x = Helper.v();\n}\n";
+    let reads = "module app {\n    requires java.sql;\n    exports app;\n}\n";
+    let plain = "module app {\n    exports app;\n}\n";
+    prebuild(
+        &jdk,
+        root,
+        "reads",
+        &[("module-info.java", reads), ("app/Helper.java", helper)],
+    );
+    prebuild(
+        &jdk,
+        root,
+        "plain",
+        &[("module-info.java", plain), ("app/Helper.java", helper)],
+    );
+    for (name, info) in [
+        ("source-path", reads),
+        ("source-path-not-read", plain),
+        ("source-path-outside", plain),
+    ] {
+        write(&root.join(name), "msrc/module-info.java", info);
+        write(&root.join(name), "msrc/app/Helper.java", helper);
+    }
+    let explicit = "module app {\n    requires java.sql;\n}\n";
+    let cases = [
+        (
+            fixture(
+                root,
+                "source-path",
+                &[("msrc/app/Main.java", main)],
+                &["-sourcepath", "msrc"],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "source-path-not-read",
+                &[("msrc/app/Main.java", main)],
+                &["-sourcepath", "msrc"],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "source-path-outside",
+                &[("src/app/Main.java", main)],
+                &["-sourcepath", "msrc"],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "explicit-outside",
+                &[
+                    ("src/module-info.java", explicit),
+                    ("other/app/Main.java", main),
+                ],
+                &["-sourcepath", "src"],
+            ),
+            Some("reads"),
+        ),
+        (
+            fixture(root, "class-output", &[("src/app/Main.java", main)], &[]),
+            Some("reads"),
+        ),
+        (
+            fixture(
+                root,
+                "class-output-not-read",
+                &[("src/app/Main.java", main)],
+                &[],
+            ),
+            Some("plain"),
+        ),
+        (
+            fixture(
+                root,
+                "explicit-class-output",
+                &[
+                    ("src/module-info.java", explicit),
+                    ("src/app/Main.java", main),
+                ],
+                &[],
+            ),
+            Some("plain"),
+        ),
+    ];
+    compare_all(&jdk, root, &cases);
+}

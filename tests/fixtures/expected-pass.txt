@@ -522,6 +522,9 @@ modules/add-reads
 modules/add-reads-missing
 modules/bad-option-value
 modules/directive-errors
+modules/implicit-not-read
+modules/implicit-outside
+modules/implicit-source-path
 modules/limit-modules
 modules/msp-illegal
 modules/multi

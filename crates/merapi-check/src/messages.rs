@@ -1974,6 +1974,13 @@ pub const MODULE_DECL_SB_IN_MODULE_INFO: MessageKey = MessageKey {
     ecj: "Module declarations must be in a file named module-info.java",
 };
 
+pub const FILE_SB_ON_SOURCE_OR_PATCH_PATH_FOR_MODULE: MessageKey = MessageKey {
+    code: "M3033",
+    merapi: "this file is not on the source path or on a patch path of its module",
+    javac: "file should be on source path, or on patch path for module",
+    ecj: "file should be on source path, or on patch path for module",
+};
+
 pub const NOT_IN_MODULE_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
     code: "M3026",
     merapi: "this file is not in a module on the module source path",

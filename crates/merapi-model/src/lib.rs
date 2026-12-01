@@ -20,7 +20,7 @@ pub use model::{
 };
 pub use modules::{
     ALL_DEFAULT, ALL_MODULE_PATH, ALL_SYSTEM, ALL_UNNAMED, AddExports, AddReads, ModuleOptions,
-    SourceModule, automatic_name, parse_add_exports, parse_add_reads,
+    SourceModule, automatic_name, parse_add_exports, parse_add_reads, read_module_info,
 };
 pub use symbols::{
     AnnotationMeta, ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo, FieldInfo, MethodInfo,

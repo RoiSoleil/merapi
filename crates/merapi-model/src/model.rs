@@ -193,6 +193,7 @@ pub struct Model {
     target: Option<u32>,
     unnamed_jars: Vec<PathBuf>,
     binary_modules: Vec<BinaryModule>,
+    source_outputs: Vec<(Symbol, u32)>,
     patches: Vec<Patch>,
     modules: OnceLock<ModuleTable>,
     graph: OnceLock<ModuleGraph>,
@@ -241,6 +242,7 @@ impl Model {
         let mut binary_modules = Vec::new();
         let mut patches = Vec::new();
         let mut unnamed_jars = Vec::new();
+        let mut source_outputs = Vec::new();
         if modular {
             for found in modules::scan_module_path(
                 &options.modules.module_path,
@@ -257,6 +259,15 @@ impl Model {
                     entry: class_path.len() as u32,
                 });
                 class_path.push(entry);
+            }
+            for source in &options.modules.source_modules {
+                let output = source.output.as_deref().filter(|d| d.is_dir());
+                if let Some(dir) = output
+                    && let Ok(Some(entry)) = Entry::open(dir, options.multi_release)
+                {
+                    source_outputs.push((Symbol::intern(&source.name), class_path.len() as u32));
+                    class_path.push(entry);
+                }
             }
             for (module, paths) in &options.modules.patch {
                 let mut entries = Vec::new();
@@ -284,6 +295,7 @@ impl Model {
             target: options.multi_release,
             unnamed_jars,
             binary_modules,
+            source_outputs,
             patches,
             modules: OnceLock::new(),
             graph: OnceLock::new(),
@@ -484,9 +496,17 @@ impl Model {
                     .map(Directory::new)
                     .collect();
                 entry.output = source.output.clone().map(Directory::new);
+                entry.entry = self
+                    .source_outputs
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|&(_, e)| e);
                 let mut packages: Vec<String> = source.packages.clone();
                 for dir in &source.source_dirs {
                     crate::classpath::collect_packages(dir, dir, "java", &mut packages);
+                }
+                if let Some(e) = entry.entry {
+                    packages.extend(self.class_path[e as usize].packages());
                 }
                 packages.sort();
                 packages.dedup();
@@ -1285,8 +1305,15 @@ impl Model {
             && let Some(source) =
                 crate::classpath::find_file(&module.source_dirs, &format!("{name}.java"))
         {
-            self.request_source(entry.name, source);
-            return ClassSource::Missing;
+            let output = module
+                .entry
+                .filter(|_| module.kind == ModuleKind::Source)
+                .map(|e| &self.class_path[e as usize])
+                .filter(|cp| cp.contains(name));
+            if self.source_wins(&source, output, name) {
+                self.request_source(entry.name, source);
+                return ClassSource::Missing;
+            }
         }
         if let Some(e) = module.entry {
             if self.class_path[e as usize].contains(name) {

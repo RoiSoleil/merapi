@@ -405,7 +405,7 @@ pub fn compile(
                     .unwrap_or_else(|| PathBuf::from(".")),
             );
         }
-        let setup = crate::modules::setup(options, &units, explicit);
+        let setup = crate::modules::setup(options, &units, explicit, source_level >= 9);
         let mut model = match Model::new(ModelOptions {
             platform: Some(platform),
             class_path,
@@ -452,7 +452,12 @@ pub fn compile(
             reporter.flush();
             return reporter.finish();
         }
-        for module in &setup.options.source_modules {
+        for module in setup
+            .options
+            .source_modules
+            .iter()
+            .filter(|m| !m.info_from_class)
+        {
             if let Some(id) = model.module(&module.name)
                 && model.in_graph(id)
                 && !units.iter().any(|u| {
