@@ -49,7 +49,12 @@ jobs:
             cargo build --profile release-jni -p merapi-jni --lib --target ${{ matrix.rust_target }}
             mkdir -p target/release target/release-jni
             cp target/${{ matrix.rust_target }}/release/merapi target/release/merapi
-            cp target/${{ matrix.rust_target }}/release-jni/libmerapi_jni.dylib target/release-jni/
+            case "${{ matrix.rust_target }}" in
+              *windows*) jni=merapi_jni.dll ;;
+              *apple*) jni=libmerapi_jni.dylib ;;
+              *) jni=libmerapi_jni.so ;;
+            esac
+            cp "target/${{ matrix.rust_target }}/release-jni/$jni" target/release-jni/
             build=target/${{ matrix.rust_target }}/release-jni/build
           else
             cargo build --release -p merapi-driver
@@ -71,7 +76,10 @@ jobs:
           cp scripts/merapi-jdk.sh README.md LICENSE "dist/$name/"
           mkdir -p "dist/$name/lib"
           cp target/java/merapi-api.jar target/java/merapi-maven.jar "dist/$name/lib/"
-          cp target/release-jni/libmerapi_jni.so "dist/$name/lib/" 2>/dev/null || cp target/release-jni/libmerapi_jni.dylib "dist/$name/lib/"
+          case "${{ matrix.target }}" in
+            macos-*) cp target/release-jni/libmerapi_jni.dylib "dist/$name/lib/" ;;
+            *) cp target/release-jni/libmerapi_jni.so "dist/$name/lib/" ;;
+          esac
           tar -C dist -czf "dist/$name.tar.gz" "$name"
       - name: Package (Windows)
         if: runner.os == 'Windows'

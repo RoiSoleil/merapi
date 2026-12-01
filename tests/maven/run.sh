@@ -7,6 +7,7 @@ java_home="${JAVA_HOME:?set JAVA_HOME to a JDK 21+}"
 library_dir="${MERAPI_LIBRARY_DIR:-$root/target/release-jni}"
 merapi_bin="${MERAPI_BIN:-$root/target/release/merapi}"
 work="${MERAPI_IT_DIR:-$root/target/maven-it}"
+export MERAPI_CACHE_DIR="${MERAPI_CACHE_DIR:-$work/cache}"
 runs="${RUNS:-3}"
 big="${BIG:-0}"
 copies="${COPIES:-0}"
@@ -26,6 +27,11 @@ rm -rf "$work"
 mkdir -p "$work/repo" "$work/bin"
 ln -s "$merapi_bin" "$work/bin/javac"
 maven=(mvn -B -o -q "-Dmaven.repo.local=$work/repo" "-Dmaven.repo.local.tail=$HOME/.m2/repository" ${MVN_ARGS:-})
+mapstruct_version=$(perl -ne 'print $1 if m#<mapstruct.version>([^<]+)<#' "$here/pom.xml")
+mapstruct_jar="$work/repo/org/mapstruct/mapstruct/$mapstruct_version/mapstruct-$mapstruct_version.jar"
+if [[ ! -f "$mapstruct_jar" ]]; then
+  mapstruct_jar="$HOME/.m2/repository/org/mapstruct/mapstruct/$mapstruct_version/mapstruct-$mapstruct_version.jar"
+fi
 
 "${maven[@]}" -f "$root/java/merapi-maven/pom.xml" clean install \
   "-Dmerapi.native=$library_dir" "-Dmerapi.platform=$platform"
@@ -67,7 +73,7 @@ generate_big() {
   </build>
 </project>
 POM
-  sed -i -e 's#<module>app</module>#<module>app</module>\n    <module>big</module>#' "$1/pom.xml"
+  add_module "$1" big
   local i
   for ((i = 0; i < big; i++)); do
     case $((i % 4)) in
@@ -88,19 +94,26 @@ POM
   done
 }
 
+add_module() {
+  perl -pi -e "s#<module>app</module>#<module>app</module>\\n    <module>$2</module>#" "$1/pom.xml"
+}
+
+now() {
+  perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'
+}
+
 copies() {
   local k module
   for ((k = 1; k <= copies; k++)); do
     for module in core lombok mapstruct immutables; do
       cp -r "$1/$module" "$1/$module$k"
-      sed -i -e "/<groupId>org.merapi.it<\\/groupId>\\|<\\/parent>/{n;s#<artifactId>\\(core\\|lombok\\|mapstruct\\|immutables\\)</artifactId>#<artifactId>\\1$k</artifactId>#}" \
+      perl -0pi -e "s#((?:<groupId>org\\.merapi\\.it</groupId>|</parent>)\\s*<artifactId>(?:core|lombok|mapstruct|immutables))</artifactId>#\${1}$k</artifactId>#g" \
         "$1/$module$k/pom.xml"
-      sed -i -e "s#<module>app</module>#<module>app</module>\\n    <module>$module$k</module>#" "$1/pom.xml"
+      add_module "$1" "$module$k"
     done
   done
 }
 
-declare -A best
 for mode in $modes; do
   dir="$work/$mode"
   cp -r "$here" "$dir"
@@ -116,18 +129,17 @@ for mode in $modes; do
     merapi) args+=(-Pmerapi) ;;
     fork) args+=(-Pfork "-Dmerapi.executable=$work/bin/javac") ;;
   esac
-  best[$mode]=""
+  best=""
   for ((run = 0; run < runs; run++)); do
-    start=$(date +%s%N)
+    start=$(now)
     (cd "$dir" && "${maven[@]}" "${args[@]}" clean package -Dmaven.test.skip.exec=true)
-    end=$(date +%s%N)
-    ms=$(((end - start) / 1000000))
-    if [[ -z "${best[$mode]}" || $ms -lt ${best[$mode]} ]]; then
-      best[$mode]=$ms
+    ms=$(($(now) - start))
+    if [[ -z "$best" || $ms -lt $best ]]; then
+      best=$ms
     fi
   done
-  echo "$mode: best of $runs builds ${best[$mode]} ms"
-  "$java_home/bin/java" -cp "$(find "$dir" -path '*/target/classes' -o -path '*/target/test-classes' | sort | tr '\n' ':')$HOME/.m2/repository/org/mapstruct/mapstruct/1.6.3/mapstruct-1.6.3.jar" \
+  echo "$mode: best of $runs builds $best ms"
+  "$java_home/bin/java" -cp "$(find "$dir" -path '*/target/classes' -o -path '*/target/test-classes' | sort | tr '\n' ':')$mapstruct_jar" \
     org.merapi.it.app.MainCheck
 done
 
