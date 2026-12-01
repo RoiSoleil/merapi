@@ -106,20 +106,29 @@ impl Directory {
             return;
         };
         let mut packages = self.packages.write();
-        let Some(stale) =
-            (0..=dirs.len()).find(
-                |&depth| match packages.get(dirs[..depth].join("/").as_str()) {
-                    None => false,
-                    Some(None) => true,
-                    Some(Some(listing)) if depth == dirs.len() => !listing.files.contains(*file),
-                    Some(Some(listing)) => !listing.dirs.contains(dirs[depth]),
-                },
-            )
-        else {
+        if packages.is_empty() {
+            return;
+        }
+        let mut key = String::with_capacity(relative.as_os_str().len());
+        let mut ends = Vec::with_capacity(dirs.len() + 1);
+        ends.push(0);
+        for (i, dir) in dirs.iter().enumerate() {
+            if i > 0 {
+                key.push('/');
+            }
+            key.push_str(dir);
+            ends.push(key.len());
+        }
+        let Some(stale) = (0..=dirs.len()).find(|&depth| match packages.get(&key[..ends[depth]]) {
+            None => false,
+            Some(None) => true,
+            Some(Some(listing)) if depth == dirs.len() => !listing.files.contains(*file),
+            Some(Some(listing)) => !listing.dirs.contains(dirs[depth]),
+        }) else {
             return;
         };
         for depth in stale..=dirs.len() {
-            packages.remove(dirs[..depth].join("/").as_str());
+            packages.remove(&key[..ends[depth]]);
         }
     }
 

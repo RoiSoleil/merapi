@@ -1106,6 +1106,8 @@ pub fn compile(
             source: debug.source,
         };
         let output_dir = options.output_dir.clone();
+        let created_dirs: std::sync::Mutex<std::collections::HashSet<PathBuf>> =
+            std::sync::Mutex::new(std::collections::HashSet::new());
         let results: Vec<_> = todo
             .par_iter()
             .map(|unit| {
@@ -1127,7 +1129,13 @@ pub fn compile(
                 };
                 let written = bytes.map(|bytes| {
                     if let Some(parent) = path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
+                        let known = created_dirs.lock().is_ok_and(|dirs| dirs.contains(parent));
+                        if !known
+                            && std::fs::create_dir_all(parent).is_ok()
+                            && let Ok(mut dirs) = created_dirs.lock()
+                        {
+                            dirs.insert(parent.to_path_buf());
+                        }
                     }
                     let written = std::fs::write(&path, bytes);
                     model.note_written(&path);
