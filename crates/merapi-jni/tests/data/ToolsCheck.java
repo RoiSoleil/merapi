@@ -103,6 +103,20 @@ public class ToolsCheck {
         ByteArrayOutputStream perr = new ByteArrayOutputStream();
         int pcode = compiler.run(null, null, perr, "@" + argfile, src.resolve("p/Hello.java").toString());
         System.out.println("argfile proc " + pcode + " " + perr.size());
+        String missing = root.resolve("missing-" + label).toString();
+        DiagnosticCollector<JavaFileObject> paths = new DiagnosticCollector<>();
+        try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+            fm.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(out));
+            boolean quiet = compiler.getTask(null, fm, paths,
+                    List.of("-Xlint:all", "-Werror", "-classpath", missing, "-sourcepath", missing), null,
+                    fm.getJavaFileObjects(src.resolve("p/Hello.java"))).call();
+            System.out.println("path task " + quiet + " " + paths.getDiagnostics().size());
+        }
+        ByteArrayOutputStream patherr = new ByteArrayOutputStream();
+        int pathcode = compiler.run(null, null, patherr, "-Xlint:path", "-Werror", "-cp", missing, "-d",
+                out.toString(), src.resolve("p/Hello.java").toString());
+        System.out.println("path run " + pathcode);
+        System.out.print(patherr.toString().replace(missing, "MISSING"));
         System.out.println("versions " + compiler.getSourceVersions().equals(ToolProvider.getSystemJavaCompiler().getSourceVersions()));
     }
 

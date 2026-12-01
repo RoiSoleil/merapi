@@ -54,6 +54,7 @@ pub fn compile(
     java_home: Option<std::path::PathBuf>,
     listener: bool,
     attach: Option<merapi_jvm::Attach>,
+    task: bool,
 ) -> merapi_driver::ApiResult {
     merapi_jvm::set_embedded();
     let run = std::thread::Builder::new()
@@ -61,7 +62,7 @@ pub fn compile(
         .stack_size(merapi_driver::MAIN_STACK_SIZE)
         .spawn(move || {
             merapi_jvm::set_attach(attach);
-            let result = merapi_driver::run_api("javac", args, java_home, listener);
+            let result = merapi_driver::run_api("javac", args, java_home, listener, task);
             merapi_jvm::set_attach(None);
             result
         })
@@ -128,6 +129,7 @@ fn call(
     java_home: &JString,
     listener: bool,
     attach: bool,
+    task: bool,
 ) -> jni::errors::Result<jobjectArray> {
     let args = strings(env, args)?;
     let attach = if attach {
@@ -146,7 +148,7 @@ fn call(
         )))
     };
     let held = attach.clone();
-    let result = compile(args, home, listener, attach);
+    let result = compile(args, home, listener, attach, task);
     drop(held);
     let out = env.new_object_array(4, "java/lang/Object", JObject::null())?;
     let exit = env.new_string(result.exit.to_string())?;
@@ -184,10 +186,20 @@ pub extern "system" fn Java_org_merapi_api_MerapiNative_compile<'l>(
     java_home: JString<'l>,
     listener: jni::sys::jboolean,
     attach: jni::sys::jboolean,
+    task: jni::sys::jboolean,
 ) -> jobjectArray {
     boundary(
         &mut env,
-        |env| call(env, &args, &java_home, listener != 0, attach != 0),
+        |env| {
+            call(
+                env,
+                &args,
+                &java_home,
+                listener != 0,
+                attach != 0,
+                task != 0,
+            )
+        },
         std::ptr::null_mut(),
     )
 }

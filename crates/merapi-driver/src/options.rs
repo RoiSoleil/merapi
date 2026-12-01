@@ -120,6 +120,31 @@ pub struct Options {
     pub modules: ModuleOptions,
     pub plugins: Vec<Vec<String>>,
     pub args: Vec<String>,
+    pub search_paths: Vec<(SearchPathKind, String)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchPathKind {
+    Class,
+    Source,
+    Processor,
+    ProcessorModule,
+    Module,
+    UpgradeModule,
+}
+
+impl SearchPathKind {
+    fn of(option: &str) -> Option<SearchPathKind> {
+        Some(match option {
+            "-cp" | "-classpath" | "--class-path" => SearchPathKind::Class,
+            "-sourcepath" | "--source-path" => SearchPathKind::Source,
+            "-processorpath" | "--processor-path" => SearchPathKind::Processor,
+            "--processor-module-path" => SearchPathKind::ProcessorModule,
+            "-p" | "--module-path" => SearchPathKind::Module,
+            "--upgrade-module-path" => SearchPathKind::UpgradeModule,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -650,6 +675,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         modules: ModuleOptions::default(),
         plugins: Vec::new(),
         args: args.clone(),
+        search_paths: Vec::new(),
     };
     let mut stop = StopPolicy::default();
     let mut args = args.into_iter();
@@ -713,6 +739,12 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         };
         if let Some(value) = value {
             let arg = name;
+            if let Some(kind) = SearchPathKind::of(&arg) {
+                match options.search_paths.iter_mut().find(|(k, _)| *k == kind) {
+                    Some(slot) => slot.1 = value.clone(),
+                    None => options.search_paths.push((kind, value.clone())),
+                }
+            }
             match arg.as_str() {
                 "-d" => options.output_dir = Some(PathBuf::from(value)),
                 "-cp" | "-classpath" | "--class-path" => {

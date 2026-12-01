@@ -96,10 +96,10 @@ public final class MerapiCompiler implements JavaCompiler {
         }
     }
 
-    static Result compile(List<String> args, boolean listener) {
+    static Result compile(List<String> args, boolean listener, boolean task) {
         MerapiNative.load();
         Object[] raw = MerapiNative.compile(args.toArray(new String[0]), System.getProperty("java.home"),
-                listener, !"false".equals(System.getProperty("merapi.attach")));
+                listener, !"false".equals(System.getProperty("merapi.attach")), task);
         Result result = new Result();
         result.exit = Integer.parseInt((String) raw[0]);
         result.stdout = ((String) raw[1]).replace("\n", NL);
@@ -122,7 +122,7 @@ public final class MerapiCompiler implements JavaCompiler {
         if (!nativeReady()) {
             return javac.run(in, out, err, arguments);
         }
-        Result result = compile(Arrays.asList(arguments), false);
+        Result result = compile(Arrays.asList(arguments), false, false);
         if (result.exit == DELEGATE) {
             return javac.run(in, out, err, arguments);
         }
@@ -348,7 +348,7 @@ public final class MerapiCompiler implements JavaCompiler {
             StandardJavaFileManager locations = owned != null ? owned : (StandardJavaFileManager) fileManager;
             try {
                 Map<String, JavaFileObject> byPath = new HashMap<>();
-                Result result = compile(arguments(locations, byPath), listener != null);
+                Result result = compile(arguments(locations, byPath), listener != null, true);
                 if (result.exit == DELEGATE) {
                     return delegate();
                 }

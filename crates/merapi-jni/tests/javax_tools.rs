@@ -142,6 +142,11 @@ fn merapi_through_javax_tools() {
         "{merapi}"
     );
     assert!(merapi.contains("argfile proc 0"), "{merapi}");
+    assert!(merapi.contains("path task true 0"), "{merapi}");
+    assert!(
+        merapi.contains("path run 1\nwarning: [path] bad path element \"MISSING\""),
+        "{merapi}"
+    );
     assert!(merapi.contains("ERROR Bad.java 5:24 @44"), "{merapi}");
 }
 

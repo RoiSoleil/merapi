@@ -48,7 +48,8 @@ final class MerapiNative {
     private MerapiNative() {
     }
 
-    static native Object[] compile(String[] args, String javaHome, boolean listener, boolean attach);
+    static native Object[] compile(String[] args, String javaHome, boolean listener, boolean attach,
+            boolean task);
 
     static native String checkOptions(String[] args);
 

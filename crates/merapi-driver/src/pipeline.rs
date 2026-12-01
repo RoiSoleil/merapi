@@ -18,6 +18,7 @@ fn is_jdk(home: &Path) -> bool {
 
 thread_local! {
     pub(crate) static JAVA_HOME_OVERRIDE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static JAVAX_TOOLS_TASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn find_java_home() -> Option<PathBuf> {
@@ -153,22 +154,20 @@ fn parse_file(
 }
 
 fn path_warnings(options: &Options) -> Vec<Diagnostic> {
+    use crate::options::SearchPathKind;
     use merapi_check::lint_messages as lm;
     let mut out = Vec::new();
-    let class_path: Vec<PathBuf> = if options.class_path.is_empty() {
-        std::env::var_os("CLASSPATH")
-            .map(|cp| std::env::split_paths(&cp).collect())
-            .unwrap_or_default()
-    } else {
-        options.class_path.clone()
-    };
-    let lists = [
-        Some(class_path),
-        options.source_path.clone(),
-        options.modules.module_path.clone(),
-    ];
-    for (i, list) in lists.iter().enumerate() {
-        let Some(list) = list else { continue };
+    let mut lists: Vec<(SearchPathKind, Vec<PathBuf>)> = options
+        .search_paths
+        .iter()
+        .map(|(kind, value)| (*kind, std::env::split_paths(value).collect()))
+        .collect();
+    if !lists.iter().any(|(kind, _)| *kind == SearchPathKind::Class)
+        && let Some(cp) = std::env::var_os("CLASSPATH")
+    {
+        lists.push((SearchPathKind::Class, std::env::split_paths(&cp).collect()));
+    }
+    for (kind, list) in &lists {
         let mut seen: Vec<&PathBuf> = Vec::new();
         for path in list {
             if path.as_os_str().is_empty() || seen.contains(&path) {
@@ -181,7 +180,9 @@ fn path_warnings(options: &Options) -> Vec<Diagnostic> {
                 out.push(warning(lm::PATH_ELEMENT_NOT_FOUND));
                 continue;
             }
-            if i == 2 || !path.is_file() {
+            if matches!(kind, SearchPathKind::Module | SearchPathKind::UpgradeModule)
+                || !path.is_file()
+            {
                 continue;
             }
             let name = path
@@ -283,9 +284,10 @@ pub fn compile(
         .unwrap_or(JAVA_FEATURE)
         .min(JAVA_FEATURE);
     let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref());
-    let path_lint = reporter
-        .lint
-        .is_enabled(merapi_check::lint::category_bit("path"));
+    let path_lint = !JAVAX_TOOLS_TASK.with(|t| t.get())
+        && reporter
+            .lint
+            .is_enabled(merapi_check::lint::category_bit("path"));
     let option_error = validation
         .iter()
         .any(|d| d.key == messages::INVALID_SOURCE || d.key == messages::INVALID_TARGET);

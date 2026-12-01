@@ -461,12 +461,14 @@ pub fn run_api(
     args: Vec<String>,
     java_home: Option<std::path::PathBuf>,
     listener: bool,
+    task: bool,
 ) -> ApiResult {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     COLLECTING.with(|c| c.set(Some(listener)));
     COLLECTED.with(|c| c.borrow_mut().clear());
     pipeline::JAVA_HOME_OVERRIDE.with(|h| *h.borrow_mut() = java_home);
+    pipeline::JAVAX_TOOLS_TASK.with(|t| t.set(task));
     let (code, mode) = {
         let mut output = Output {
             stdout: &mut stdout,
@@ -477,6 +479,7 @@ pub fn run_api(
     };
     COLLECTING.with(|c| c.set(None));
     pipeline::JAVA_HOME_OVERRIDE.with(|h| *h.borrow_mut() = None);
+    pipeline::JAVAX_TOOLS_TASK.with(|t| t.set(false));
     ApiResult {
         exit: code.code(mode),
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
