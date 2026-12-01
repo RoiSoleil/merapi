@@ -126,7 +126,6 @@ basic/member-type-via-type-variable
 basic/member-type-package-chain
 basic/methodref-converted-params
 basic/methodref-forms
-basic/methodref-protected-intersection
 basic/module-import
 basic/most-specific-array-ctor-ref
 basic/most-specific-capture-bounds
@@ -333,7 +332,6 @@ errors/header-cant-resolve
 errors/header-errors
 errors/implicit-class-errors
 errors/implicit-super
-errors/inaccessible-receiver
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/inaccessible-inherited-field

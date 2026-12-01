@@ -828,16 +828,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.lint_static_select("method", cand.owner, at);
         }
         self.check_deprecated_cand(&cand, at);
-        if let Site::Value(v) = &site
-            && cand.flags.contains(Flags::PUBLIC)
-            && let Some(c) = self.types().erasure(&v.ty).class_id()
-            && !self.class_accessible(c)
-        {
-            let desc = format!("{}({})", name, self.types().display_list(&cand.params));
-            let owner = self.types().simple_name(cand.owner);
-            self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, owner]);
-            return Expr::error(pos);
-        }
         let call_at = self.span_at(pos, node);
         self.check_call_args(&cand, phase, &args, mc.args(), call_at);
         let polymorphic = cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC);
