@@ -503,6 +503,16 @@ struct Discover<'a> {
     early: bool,
 }
 
+fn declares_class(node: &rowan::GreenNodeData) -> bool {
+    node.children().any(|child| match child {
+        rowan::NodeOrToken::Node(n) => {
+            let kind = merapi_syntax::SyntaxKind::from_raw(n.kind().0);
+            class_decl_kind(kind) || kind == CLASS_BODY || declares_class(n)
+        }
+        rowan::NodeOrToken::Token(_) => false,
+    })
+}
+
 pub fn class_decl_kind(kind: merapi_syntax::SyntaxKind) -> bool {
     matches!(
         kind,
@@ -809,6 +819,9 @@ impl Discover<'_> {
         {
             let child = child.clone();
             let kind = child.kind();
+            if !class_decl_kind(kind) && !declares_class(&child.green()) {
+                return;
+            }
             if class_decl_kind(kind) {
                 let Some(name) = decl_name_of(&child) else {
                     return;
