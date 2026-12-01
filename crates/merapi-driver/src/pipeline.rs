@@ -83,15 +83,6 @@ fn jdk_feature(home: &Path) -> Option<u32> {
 
 type LoadedModuleInfo = (PathBuf, FileId, ParsedFile, Vec<Diagnostic>);
 
-fn copy_unit(unit: &ParsedFile) -> ParsedFile {
-    ParsedFile {
-        file: unit.file,
-        path: unit.path.clone(),
-        green: unit.green.clone(),
-        module: unit.module,
-    }
-}
-
 fn load_source(
     sources: &SourceMap,
     charset: crate::encoding::Charset,
@@ -591,15 +582,14 @@ pub fn compile(
                 .get(&key)
                 .and_then(|id| parsed_cache.get(id).map(|parsed| (*id, parsed)))
             {
-                Some((id, (unit, diagnostics))) => (id, copy_unit(unit), diagnostics.clone()),
+                Some((id, (unit, diagnostics))) => (id, unit.clone(), diagnostics.clone()),
                 None => {
-                    let (id, unmappable) = load_source(sources, charset, path)?;
-                    let (_, unit, mut diagnostics) = parse_file(sources, id, source_level);
-                    diagnostics.extend(unmappable);
+                    let (id, _) = load_source(sources, charset, path)?;
+                    let (_, unit, diagnostics) = parse_file(sources, id, source_level);
                     (id, unit, diagnostics)
                 }
             };
-            *loaded.borrow_mut() = Some((key, id, copy_unit(&unit), diagnostics.clone()));
+            *loaded.borrow_mut() = Some((key, id, unit.clone(), diagnostics.clone()));
             Ok((unit, diagnostics))
         };
         let setup = crate::modules::setup(

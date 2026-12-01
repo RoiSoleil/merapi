@@ -470,10 +470,11 @@ fn modified(path: &Path) -> Option<std::time::SystemTime> {
 enum Version {
     Supported,
     Newer(u16),
+    Preview(u16),
     Bad(String),
 }
 
-fn class_version(bytes: &[u8], max_major: u16) -> Version {
+fn class_version(bytes: &[u8], max_major: u16, preview: bool) -> Version {
     if !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
         return Version::Bad("illegal start of class file".to_string());
     }
@@ -482,16 +483,22 @@ fn class_version(bytes: &[u8], max_major: u16) -> Version {
     }
     let minor = u16::from_be_bytes([bytes[4], bytes[5]]);
     let major = u16::from_be_bytes([bytes[6], bytes[7]]);
-    if major < 53 {
-        return Version::Bad(format!("bad major version number for module: {major}"));
-    }
-    if major == max_major + 1 && minor != 0xFFFF {
-        return Version::Newer(major);
-    }
-    if major > max_major {
+    let preview_file = minor == 0xFFFF;
+    if major > max_major || u32::from(major) * 1000 + u32::from(minor) < 45_003 {
+        if major == max_major + 1 && !preview_file {
+            return Version::Newer(major);
+        }
         return Version::Bad(format!(
             "class file has wrong version {major}.{minor}, should be {max_major}.0"
         ));
+    }
+    if major < 53 {
+        return Version::Bad(format!(
+            "module declaration found in version {major}.{minor} classfile"
+        ));
+    }
+    if preview_file && !preview {
+        return Version::Preview(major);
     }
     Version::Supported
 }
@@ -533,7 +540,8 @@ fn find_single_module(
             Ok(bytes) => bytes,
             Err(e) => return unreadable(&class, e),
         };
-        let newer = match class_version(&bytes, max_major) {
+        let preview = options.flags.iter().any(|f| f == "--enable-preview");
+        let newer = match class_version(&bytes, max_major, preview) {
             Version::Bad(reason) => {
                 return Some(SingleModule::Unreadable(
                     Diagnostic::error(messages::BAD_CLASS_FILE)
@@ -543,6 +551,14 @@ fn find_single_module(
                 ));
             }
             Version::Newer(major) => Some(major),
+            Version::Preview(major) => {
+                warnings.push(
+                    Diagnostic::error(messages::PREVIEW_DISABLED_CLASSFILE)
+                        .arg(shown(&class))
+                        .arg((major - 44).to_string()),
+                );
+                None
+            }
             Version::Supported => None,
         };
         let reason = match merapi_model::read_module_info(&bytes) {

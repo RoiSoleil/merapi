@@ -98,6 +98,13 @@ pub const BIG_MAJOR_VERSION: MessageKey = MessageKey {
     ecj: "{0}: major version {1} is newer than {2}, the highest major version supported by this compiler.",
 };
 
+pub const PREVIEW_DISABLED_CLASSFILE: MessageKey = MessageKey {
+    code: "M0022",
+    merapi: "class file for {0} uses preview features of Java SE {1}: use `--enable-preview` to load it",
+    javac: "class file for {0} uses preview features of Java SE {1}.\n  (use --enable-preview to allow loading of class files which contain preview features)",
+    ecj: "class file for {0} uses preview features of Java SE {1}.",
+};
+
 pub const BAD_SOURCE_NO_MODULE: MessageKey = MessageKey {
     code: "M0020",
     merapi: "cannot access `{0}`: bad source file `{1}` does not contain a module declaration",

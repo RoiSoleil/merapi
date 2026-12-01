@@ -562,13 +562,16 @@ fn single_module_matches_javac() {
             ("a/gen/G.java", "package a.gen;\npublic class G { }\n"),
         ],
     );
-    let newer = root.join("prebuilt/newer");
-    copy_tree(&root.join("prebuilt/plain"), &newer);
-    let info_class = newer.join("module-info.class");
-    let mut class = std::fs::read(&info_class).unwrap();
-    let major = (45 + jdk.feature) as u16;
-    class[6..8].copy_from_slice(&major.to_be_bytes());
-    std::fs::write(&info_class, class).unwrap();
+    for (name, major) in [("newer", (45 + jdk.feature) as u16), ("anachronistic", 52)] {
+        let dir = root.join("prebuilt").join(name);
+        copy_tree(&root.join("prebuilt/plain"), &dir);
+        let info_class = dir.join("module-info.class");
+        let mut class = std::fs::read(&info_class).unwrap();
+        class[6..8].copy_from_slice(&major.to_be_bytes());
+        std::fs::write(&info_class, class).unwrap();
+    }
+    let unmappable = root.join("source-path-unmappable/msrc");
+    copy_tree(&root.join("source-path-latin1/msrc"), &unmappable);
     let mods = root.join("prebuilt/lib").display().to_string();
     let uses_x =
         "package app;\npublic class U {\n    int f() {\n        return B.I.x();\n    }\n}\n";
@@ -795,6 +798,24 @@ fn single_module_matches_javac() {
                 &["--module-source-path", "msp"],
             ),
             Some("multi-gen"),
+        ),
+        (
+            fixture(
+                root,
+                "source-path-unmappable",
+                &[("msrc/app/Main.java", main)],
+                &["-sourcepath", "msrc", "-encoding", "US-ASCII"],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "class-output-anachronistic",
+                &[("src/app/Main.java", main)],
+                &[],
+            ),
+            Some("anachronistic"),
         ),
         (
             fixture(

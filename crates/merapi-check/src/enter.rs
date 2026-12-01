@@ -23,6 +23,7 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+#[derive(Clone)]
 pub struct ParsedFile {
     pub file: FileId,
     pub path: PathBuf,

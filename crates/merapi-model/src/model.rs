@@ -1172,13 +1172,13 @@ impl Model {
                     && self.in_graph(m)
                     && self.exports(m, package, from)
             })
+            .or_else(|| self.output_package(from, package).then_some(from))
             .or_else(|| {
                 (from != ModuleId::UNNAMED
                     && reads.contains(&ModuleId::UNNAMED)
                     && self.package_exists(self.package_sym(ModuleId::UNNAMED, package)))
                 .then_some(ModuleId::UNNAMED)
             })
-            .or_else(|| self.output_package(from, package).then_some(from))
     }
 
     fn output_owners(&self, package: Symbol) -> Arc<[ModuleId]> {
