@@ -113,7 +113,7 @@ jobs:
 
   publish:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || (github.ref == 'refs/heads/main' && needs.build.result == 'cancelled')) }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     env:
       CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
