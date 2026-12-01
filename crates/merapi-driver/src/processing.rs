@@ -167,7 +167,7 @@ impl<'s> Files<'s> {
         if let Some(&id) = self.known.get(&key) {
             return Some(id);
         }
-        let bytes = std::fs::read(path).ok()?;
+        let bytes = std::fs::read(crate::pipeline::absolute(path)).ok()?;
         let text = self.charset.decode_lossy(&bytes);
         let id = self.sources.add(path.to_path_buf(), text);
         self.known.insert(key, id);
@@ -495,7 +495,6 @@ fn vm_options(options: &Options, java_home: &Path, sources: usize) -> Vec<String
     let mut out = vec![
         format!("-Dapplication.home={}", java_home.display()),
         "-Djava.class.path=".to_string(),
-        "-XX:-UsePerfData".to_string(),
     ];
     if let Some(cp) = std::env::var_os("CLASSPATH") {
         out.push(format!("-Denv.class.path={}", cp.to_string_lossy()));
@@ -518,6 +517,7 @@ fn vm_options(options: &Options, java_home: &Path, sources: usize) -> Vec<String
         None => {}
     }
     out.extend(options.vm_options());
+    out.push("-XX:-UsePerfData".to_string());
     out
 }
 
@@ -701,12 +701,22 @@ mod tests {
         assert!(!short(&processors, SHORT_HOST_SOURCES));
         let plugin = parse(&["-Xplugin:P", "A.java"]);
         assert!(!short(&plugin, 1));
-        assert!(vm_options(&processors, home, 1).contains(&"-XX:-UsePerfData".to_string()));
-        let tiered = parse(&["-J-XX:TieredStopAtLevel=4", "-processorpath", "p", "A.java"]);
+        let tiered = parse(&[
+            "-J-XX:TieredStopAtLevel=4",
+            "-J-XX:+UsePerfData",
+            "-processorpath",
+            "p",
+            "A.java",
+        ]);
+        let vm = vm_options(&tiered, home, 1);
+        let level = vm
+            .iter()
+            .rposition(|o| o.starts_with("-XX:TieredStopAtLevel"));
         assert_eq!(
-            vm_options(&tiered, home, 1).last().map(String::as_str),
+            level.map(|i| vm[i].as_str()),
             Some("-XX:TieredStopAtLevel=4")
         );
+        assert_eq!(vm.last().map(String::as_str), Some("-XX:-UsePerfData"));
     }
 
     #[test]

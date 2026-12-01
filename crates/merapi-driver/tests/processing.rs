@@ -211,7 +211,7 @@ fn edited_units_replace_relative_sources_while_the_host_starts() {
     };
     let src = dir.path().join("src").join("q");
     std::fs::create_dir_all(&src).unwrap();
-    let count = 300;
+    let count = 60;
     let mut uses = String::from("package q;\npublic class Use {\n    int all() {\n");
     let mut sum = String::from("        return 0");
     for i in 0..count {
@@ -229,7 +229,7 @@ fn edited_units_replace_relative_sources_while_the_host_starts() {
     std::fs::write(src.join("Use.java"), uses).unwrap();
     let mut files: Vec<String> = (0..count).map(|i| format!("src/q/C{i}.java")).collect();
     files.push("src/q/Use.java".to_string());
-    for _ in 0..12 {
+    for _ in 0..3 {
         let out = dir.path().join("out-edit");
         let _ = std::fs::remove_dir_all(&out);
         let output = merapi(

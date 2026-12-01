@@ -527,6 +527,7 @@ processing/edit-trees-errors
 processing/edit-trees-fallback
 processing/edit-trees-fallback-error
 processing/edit-trees-groups
+processing/edit-trees-implicit
 processing/implicit-discovery
 processing/implicit-discovery-quiet
 processing/messager

@@ -567,7 +567,7 @@ pub fn compile(
             let file = if let Some(&file) = implicit_rewritten.get(&key) {
                 file
             } else {
-                let bytes = match std::fs::read(&path) {
+                let bytes = match std::fs::read(absolute(&path)) {
                     Ok(bytes) => bytes,
                     Err(e) => {
                         implicit_diagnostics.push(
@@ -941,22 +941,77 @@ fn header_dir(options: &Options) -> Option<PathBuf> {
         .map(|w| PathBuf::from(&w[1]))
 }
 
-static WORKING_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-
-pub(crate) fn capture_working_dir() {
-    WORKING_DIR.get_or_init(|| std::env::current_dir().ok());
+thread_local! {
+    static WORKING_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-pub(crate) fn canonical(path: &Path) -> PathBuf {
-    match WORKING_DIR.get() {
-        Some(Some(dir)) => canonical_in(dir, path),
-        _ => std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+pub(crate) struct WorkingDir(Option<PathBuf>);
+
+impl Drop for WorkingDir {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        WORKING_DIR.with(|dir| *dir.borrow_mut() = previous);
     }
 }
 
-fn canonical_in(dir: &Path, path: &Path) -> PathBuf {
-    let absolute = dir.join(path);
-    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+pub(crate) fn capture_working_dir() -> WorkingDir {
+    let current = std::env::current_dir().ok();
+    WorkingDir(WORKING_DIR.with(|dir| std::mem::replace(&mut *dir.borrow_mut(), current)))
+}
+
+pub(crate) fn absolute(path: &Path) -> PathBuf {
+    let dir = WORKING_DIR
+        .with(|dir| dir.borrow().clone())
+        .or_else(|| std::env::current_dir().ok());
+    match dir {
+        Some(dir) => absolute_in(&dir, path),
+        None => path.to_path_buf(),
+    }
+}
+
+fn absolute_in(dir: &Path, path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in dir.join(path).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !matches!(
+                    out.components().next_back(),
+                    None | Some(Component::RootDir | Component::Prefix(_))
+                ) {
+                    out.pop();
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
+pub(crate) fn canonical(path: &Path) -> PathBuf {
+    canonical_absolute(absolute(path))
+}
+
+fn canonical_absolute(absolute: PathBuf) -> PathBuf {
+    match std::fs::canonicalize(&absolute) {
+        Ok(found) => strip_verbatim(found),
+        Err(_) => absolute,
+    }
 }
 
 #[cfg(test)]
@@ -970,21 +1025,63 @@ mod tests {
         std::fs::create_dir_all(base.join("src/p")).unwrap();
         std::fs::write(base.join("src/p/A.java"), "class A {}").unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
+        let canonical_in =
+            |dir: &Path, path: &str| canonical_absolute(absolute_in(dir, Path::new(path)));
         assert_eq!(
-            canonical_in(&base, Path::new("src/p/A.java")),
+            canonical_in(&base, "src/p/A.java"),
             base.join("src/p/A.java")
         );
         assert_eq!(
-            canonical_in(&base, Path::new("src/p/../p/A.java")),
+            canonical_in(&base, "src/p/../p/A.java"),
             base.join("src/p/A.java")
         );
         assert_eq!(
-            canonical_in(&base, Path::new("src/q/B.java")),
+            canonical_in(&base, "./src/q/../q/B.java"),
             base.join("src/q/B.java")
         );
         assert_eq!(
-            canonical_in(elsewhere.path(), &base.join("src/p/A.java")),
+            canonical_in(
+                elsewhere.path(),
+                base.join("src/p/A.java").to_str().unwrap()
+            ),
             base.join("src/p/A.java")
+        );
+    }
+
+    #[test]
+    fn lexical_absolute_paths() {
+        let root = if cfg!(windows) {
+            Path::new(r"C:\w")
+        } else {
+            Path::new("/w")
+        };
+        assert_eq!(
+            absolute_in(root, Path::new("a/./b/../c.java")),
+            root.join("a").join("c.java")
+        );
+        assert_eq!(
+            absolute_in(root, Path::new("../../x.java")),
+            root.parent().unwrap().join("x.java")
+        );
+    }
+
+    #[test]
+    fn verbatim_prefixes() {
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\C:\a\B.java")),
+            PathBuf::from(r"C:\a\B.java")
+        );
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\UNC\server\share\B.java")),
+            PathBuf::from(r"\\server\share\B.java")
+        );
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\Volume{x}\B.java")),
+            PathBuf::from(r"\\?\Volume{x}\B.java")
+        );
+        assert_eq!(
+            strip_verbatim(PathBuf::from("/a/B.java")),
+            PathBuf::from("/a/B.java")
         );
     }
 }

@@ -234,7 +234,7 @@ impl Early<'_, '_> {
 }
 
 pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode, Mode) {
-    pipeline::capture_working_dir();
+    let _working_dir = pipeline::capture_working_dir();
     let program_mode = mode_from_program(program);
     let raw_mode = last_mode(&args).unwrap_or(program_mode);
     let raw_format = last_format(&args);

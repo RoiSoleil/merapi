@@ -68,15 +68,20 @@ The plan's decision row is updated accordingly.
   drafts older than an hour are removed. The archive state is decided once per process, and
   the key includes the size and time of `lib/modules`, so a JDK reinstalled in place gets a new
   archive. Later runs map it with `-XX:SharedArchiveFile`. `-J` options come after Merapi's, so
-  `-J-XX:TieredStopAtLevel=4` (or any other VM option) wins. JVM logging is disabled (`-Xlog:disable`) so CDS messages never
+  `-J-XX:TieredStopAtLevel=4` (or any other VM option but `-XX:+UsePerfData`, see below) wins. JVM logging is disabled (`-Xlog:disable`) so CDS messages never
   reach the compiler's output. On the campaign's Pf4j, VertxAuth and Markitdown builds this
   takes the host invocations from 0.43-1.1 s to 0.25-0.75 s, below javac's own time.
 - The host runs with `-XX:-UsePerfData` (a divergence from the `javac` launcher: `jps` and
-  `jstat` do not see it). HotSpot's `PerfMemory` creates its `hsperfdata` file through
+  `jstat` do not see it), placed after the `-J` options so that `-J-XX:+UsePerfData` cannot
+  turn it back on. HotSpot's `PerfMemory` creates its `hsperfdata` file through
   `open_directory_secure_cwd`, which `fchdir`s the whole process into `/tmp/hsperfdata_<user>`
   and back while the VM starts; Merapi's own threads resolve relative source paths at the same
-  time. Merapi also resolves relative paths against the working directory captured when it
-  starts, never against the current one.
+  time. Merapi also captures the working directory when each compilation starts (per call of
+  the driver, so `javax.tools` clients compiling repeatedly in one process are not mixed up),
+  reads files through the absolute path built from it, and compares files by that path,
+  lexically normalized (`.` and `..`, as javac's file objects are) and then canonicalized,
+  with the `\\?\` prefix Windows' canonicalization adds removed so that it matches the paths
+  the host returns. Diagnostics keep the spelling of the command line.
 - Otherwise the VM is not destroyed: the process ends through `System.exit` with Merapi's exit
   code, as the `javac` launcher does, so processors' shutdown hooks run.
 - Java support code lives in `java/merapi-bridge` (package `org.merapi.bridge`). The build script
