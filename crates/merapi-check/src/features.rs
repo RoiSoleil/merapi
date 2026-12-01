@@ -108,6 +108,13 @@ struct Scan {
     file: FileId,
     source: u32,
     out: Vec<Diagnostic>,
+    kinds: Vec<merapi_syntax::SyntaxKind>,
+    index: Vec<usize>,
+    reds: Vec<Option<SyntaxNode>>,
+}
+
+fn kind_of(raw: rowan::SyntaxKind) -> merapi_syntax::SyntaxKind {
+    merapi_syntax::SyntaxKind::from_raw(raw.0)
 }
 
 impl Scan {
@@ -153,7 +160,115 @@ impl Scan {
         }
     }
 
-    fn node(&mut self, n: &SyntaxNode) {
+    fn allows(&self, f: Feature) -> bool {
+        f.allowed_in(self.source)
+    }
+
+    fn ancestor(&self, up: usize) -> Option<merapi_syntax::SyntaxKind> {
+        self.kinds.len().checked_sub(1 + up).map(|i| self.kinds[i])
+    }
+
+    fn red(&mut self, depth: usize) -> SyntaxNode {
+        if let Some(n) = &self.reds[depth] {
+            return n.clone();
+        }
+        let parent = self.red(depth - 1);
+        let n = parent
+            .children_with_tokens()
+            .nth(self.index[depth])
+            .and_then(|e| e.into_node())
+            .expect("the green child is a node");
+        self.reds[depth] = Some(n.clone());
+        n
+    }
+
+    fn token_wanted(&self, kind: merapi_syntax::SyntaxKind) -> bool {
+        match kind {
+            TEXT_BLOCK => !self.allows(Feature::TextBlocks),
+            UNDERSCORE => self.source >= 9 && !self.allows(Feature::UnnamedVariables),
+            _ => false,
+        }
+    }
+
+    fn node_wanted(&self, g: &rowan::GreenNodeData, kind: merapi_syntax::SyntaxKind) -> bool {
+        let has_token = |pred: &dyn Fn(merapi_syntax::SyntaxKind) -> bool| {
+            g.children().any(|c| pred(kind_of(c.kind())))
+        };
+        match kind {
+            SWITCH_EXPR => !self.allows(Feature::SwitchExpressions),
+            IMPORT_DECL => !self.allows(Feature::ModuleImports),
+            TYPE_PATTERN => {
+                !self.allows(Feature::PatternMatchingInstanceof)
+                    && self.ancestor(1) == Some(INSTANCEOF_EXPR)
+            }
+            RECORD_PATTERN => !self.allows(Feature::RecordPatterns),
+            METHOD_CALL => g
+                .children()
+                .filter_map(|c| c.into_token())
+                .find(|t| matches!(kind_of(t.kind()), IDENT | UNDERSCORE | THIS_KW | SUPER_KW))
+                .is_some_and(|t| t.text() == "yield"),
+            CASE_PATTERN => !self.allows(Feature::PatternSwitch),
+            RECORD_DECL => !self.allows(Feature::Records),
+            MODIFIERS => {
+                (!self.allows(Feature::SealedClasses)
+                    && has_token(&|k| matches!(k, SEALED_KW | NON_SEALED_KW)))
+                    || (!self.allows(Feature::PrivateInterfaceMethods)
+                        && self.ancestor(1) == Some(METHOD_DECL)
+                        && self.ancestor(3) == Some(INTERFACE_DECL)
+                        && has_token(&|k| k == PRIVATE_KW))
+            }
+            PERMITS_CLAUSE => !self.allows(Feature::SealedClasses),
+            PARAMETER => {
+                self.source >= 10
+                    && !self.allows(Feature::VarSyntaxImplicitLambdas)
+                    && self.ancestor(2) == Some(LAMBDA_EXPR)
+            }
+            _ => false,
+        }
+    }
+
+    fn walk(&mut self, g: &rowan::GreenNodeData, index: usize) {
+        let kind = kind_of(g.kind());
+        self.kinds.push(kind);
+        self.index.push(index);
+        self.reds.push(None);
+        let depth = self.reds.len() - 1;
+        if self.node_wanted(g, kind) {
+            let n = self.red(depth);
+            self.check(&n);
+        }
+        let rule = kind == SWITCH_RULE && !self.allows(Feature::SwitchRules);
+        let label = kind == SWITCH_LABEL && !self.allows(Feature::SwitchMultipleCaseLabels);
+        for (j, child) in g.children().enumerate() {
+            match child {
+                rowan::NodeOrToken::Node(c) => {
+                    self.walk(c, j);
+                    if rule && kind_of(c.kind()) == SWITCH_LABEL {
+                        let n = self.red(depth);
+                        if let Some(arrow) = child_token(&n, ARROW) {
+                            self.report(Feature::SwitchRules, arrow.text_range().start());
+                        }
+                    }
+                }
+                rowan::NodeOrToken::Token(t) => {
+                    let tk = kind_of(t.kind());
+                    if (label && tk == COMMA) || self.token_wanted(tk) {
+                        let n = self.red(depth);
+                        if let Some(t) =
+                            n.children_with_tokens().nth(j).and_then(|e| e.into_token())
+                        {
+                            self.child_token(&n, &t);
+                        }
+                    }
+                }
+            }
+        }
+        self.kinds.pop();
+        self.index.pop();
+        self.reds.pop();
+    }
+
+    fn check(&mut self, n: &SyntaxNode) {
         match n.kind() {
             SWITCH_EXPR => {
                 if let Some(t) = child_token(n, SWITCH_KW) {
@@ -259,44 +374,29 @@ impl Scan {
             }
             _ => {}
         }
-        let rule = n.kind() == SWITCH_RULE;
-        for child in n.children_with_tokens() {
-            match child {
-                rowan::NodeOrToken::Node(c) => {
-                    self.node(&c);
-                    if rule
-                        && c.kind() == SWITCH_LABEL
-                        && let Some(arrow) = child_token(n, ARROW)
-                    {
-                        self.report(Feature::SwitchRules, arrow.text_range().start());
-                    }
-                }
-                rowan::NodeOrToken::Token(t) => {
-                    if t.kind() == COMMA
-                        && n.kind() == SWITCH_LABEL
-                        && std::iter::successors(t.prev_sibling_or_token(), |p| {
-                            p.prev_sibling_or_token()
-                        })
-                        .find(|p| !p.kind().is_trivia())
-                        .is_some_and(|p| p.kind() == CASE_CONSTANT || p.kind() == CASE_PATTERN)
-                    {
-                        let in_expr = n
-                            .ancestors()
-                            .find(|a| matches!(a.kind(), SWITCH_EXPR | SWITCH_STMT))
-                            .is_some_and(|a| a.kind() == SWITCH_EXPR);
-                        let pos = if in_expr {
-                            t.text_range().start()
-                        } else {
-                            std::iter::successors(t.next_token(), |x| x.next_token())
-                                .find(|x| !x.kind().is_trivia())
-                                .map_or(t.text_range().end(), |x| x.text_range().start())
-                        };
-                        self.report(Feature::SwitchMultipleCaseLabels, pos);
-                    }
-                    self.token(&t);
-                }
-            }
+    }
+
+    fn child_token(&mut self, n: &SyntaxNode, t: &SyntaxToken) {
+        if t.kind() == COMMA
+            && n.kind() == SWITCH_LABEL
+            && std::iter::successors(t.prev_sibling_or_token(), |p| p.prev_sibling_or_token())
+                .find(|p| !p.kind().is_trivia())
+                .is_some_and(|p| p.kind() == CASE_CONSTANT || p.kind() == CASE_PATTERN)
+        {
+            let in_expr = n
+                .ancestors()
+                .find(|a| matches!(a.kind(), SWITCH_EXPR | SWITCH_STMT))
+                .is_some_and(|a| a.kind() == SWITCH_EXPR);
+            let pos = if in_expr {
+                t.text_range().start()
+            } else {
+                std::iter::successors(t.next_token(), |x| x.next_token())
+                    .find(|x| !x.kind().is_trivia())
+                    .map_or(t.text_range().end(), |x| x.text_range().start())
+            };
+            self.report(Feature::SwitchMultipleCaseLabels, pos);
         }
+        self.token(t);
     }
 }
 
@@ -322,6 +422,9 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, source: u32) -> Vec<D
         file,
         source,
         out: Vec::new(),
+        kinds: vec![root.kind()],
+        index: vec![0],
+        reds: vec![Some(root.clone())],
     };
     let cu = ast::CompilationUnit::cast(root.clone());
     let implicit = cu
@@ -332,15 +435,28 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, source: u32) -> Vec<D
         .filter(|_| implicit)
         .and_then(|c| c.members().next())
         .map(|m| m.syntax().clone());
-    for child in root.children_with_tokens() {
+    let first_member = first_member.filter(|m| m.parent().as_ref() == Some(root));
+    let green = root.green();
+    for (i, child) in green.children().enumerate() {
         match child {
             rowan::NodeOrToken::Node(c) => {
-                scan.node(&c);
-                if first_member.as_ref() == Some(&c) {
-                    scan.report(Feature::ImplicitClasses, first_token_pos(&c));
+                scan.walk(c, i);
+                if let Some(member) = &first_member
+                    && member.index() == i
+                {
+                    scan.report(Feature::ImplicitClasses, first_token_pos(member));
                 }
             }
-            rowan::NodeOrToken::Token(t) => scan.token(&t),
+            rowan::NodeOrToken::Token(t) => {
+                if scan.token_wanted(kind_of(t.kind()))
+                    && let Some(t) = root
+                        .children_with_tokens()
+                        .nth(i)
+                        .and_then(|e| e.into_token())
+                {
+                    scan.token(&t);
+                }
+            }
         }
     }
     scan.out
