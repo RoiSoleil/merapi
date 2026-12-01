@@ -549,6 +549,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Type::Array(_) => {
                         if name == "clone" && mc.args().is_none_or(|a| a.args().next().is_none()) {
+                            if !self.site_type_accessible(&v.ty) {
+                                let args = ["clone()".to_string(), "Array".to_string()];
+                                self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &args);
+                                return Expr::error(pos);
+                            }
                             return self.array_clone(v, pos);
                         }
                         (self.syms().object, v.ty.clone(), Site::Value(v))
@@ -702,7 +707,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             if let Some(flags) = hidden {
                 let owner = self.types().simple_name(site_class);
                 let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
-                self.error(Self::access_error_key(flags), at, &[desc, owner]);
+                let key = match &site {
+                    Site::Value(v)
+                        if !flags.contains(Flags::PRIVATE) && !self.site_type_accessible(&v.ty) =>
+                    {
+                        messages::NOT_DEF_ACCESS_CLASS_INTF
+                    }
+                    _ => Self::access_error_key(flags),
+                };
+                self.error(key, at, &[desc, owner]);
             } else {
                 let location = match &site {
                     Site::Value(v) => self.value_location(v, node),
@@ -824,20 +837,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &[],
             );
         }
-        if cand.is_static() && matches!(site, Site::Value(_) | Site::Super) {
-            self.lint_static_select("method", cand.owner, at);
-        }
-        self.check_deprecated_cand(&cand, at);
         if let Site::Value(v) = &site
-            && cand.flags.contains(Flags::PUBLIC)
-            && let Some(c) = self.types().erasure(&v.ty).class_id()
-            && !self.site_class_accessible(c)
+            && !cand.flags.contains(Flags::PRIVATE)
+            && !self.site_type_accessible(&v.ty)
         {
             let desc = format!("{}({})", name, self.types().display_list(&cand.params));
             let owner = self.types().simple_name(cand.owner);
             self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, owner]);
             return Expr::error(pos);
         }
+        if cand.is_static() && matches!(site, Site::Value(_) | Site::Super) {
+            self.lint_static_select("method", cand.owner, at);
+        }
+        self.check_deprecated_cand(&cand, at);
         let call_at = self.span_at(pos, node);
         self.check_call_args(&cand, phase, &args, mc.args(), call_at);
         let polymorphic = cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC);

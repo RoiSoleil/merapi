@@ -1,6 +1,7 @@
 basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/accessible-receiver-sites
+basic/receiver-intersection-site
 basic/annotations
 basic/anon-init-exceptions
 basic/anonymous-inner-qualified-owner
@@ -338,6 +339,7 @@ errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver
+errors/inaccessible-receiver-members
 errors/incompatible-types
 errors/inference-campaign-negatives
 errors/inference-errors

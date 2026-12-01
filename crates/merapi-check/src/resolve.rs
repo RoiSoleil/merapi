@@ -376,6 +376,14 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub fn site_type_accessible(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Array(element) => self.site_type_accessible(element),
+            Type::Class(c) => self.site_class_accessible(c.class),
+            _ => true,
+        }
+    }
+
     pub fn site_class_accessible(&self, class: ClassId) -> bool {
         let model = self.model();
         let Ok(info) = model.complete(class) else {
@@ -448,6 +456,18 @@ impl Attr<'_, '_> {
         let flags = info.flags;
         let descriptor = info.descriptor;
         let declared = info.ty.clone();
+        if let Some(r) = &receiver
+            && !flags.contains(Flags::PRIVATE)
+            && !self.site_type_accessible(&r.ty)
+        {
+            let owner = self.types().simple_name(field.class);
+            self.error(
+                messages::NOT_DEF_ACCESS_CLASS_INTF,
+                at,
+                &[name.to_string(), owner],
+            );
+            return Expr::error(pos);
+        }
         let ty = if is_static {
             declared.clone()
         } else {
@@ -813,6 +833,11 @@ impl Attr<'_, '_> {
                     return Resolved::Error;
                 }
                 match &e.ty {
+                    Type::Array(_) if name == "length" && !self.site_type_accessible(&e.ty) => {
+                        let args = ["length".to_string(), "Array".to_string()];
+                        self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &args);
+                        Resolved::Error
+                    }
                     Type::Array(_) if name == "length" => Resolved::Value(Expr::new(
                         ExprKind::ArrayLength(Box::new(e)),
                         Type::Primitive(PrimitiveType::Int),

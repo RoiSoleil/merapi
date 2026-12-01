@@ -1339,8 +1339,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let method = lookup.method?;
         let model = self.model();
         let info = model.method(method)?;
-        let site = self.types().erasure(&e.ty).class_id()?;
-        if !info.flags.contains(Flags::PUBLIC) || self.site_class_accessible(site) {
+        if info.flags.contains(Flags::PRIVATE) || self.site_type_accessible(&e.ty) {
             return None;
         }
         Some(format!(
