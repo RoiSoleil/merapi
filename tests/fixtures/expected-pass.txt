@@ -449,8 +449,10 @@ errors/record-equals-erasure-clash-position
 errors/record-errors
 errors/record-generic-equals-erasure-clash
 errors/release-invalid
+errors/release-extdirs-conflict
 errors/release-option-conflict
 errors/release-target8-modules
+errors/release8-bootclasspath-append-conflict
 errors/release10-api
 errors/release8-api
 errors/returns

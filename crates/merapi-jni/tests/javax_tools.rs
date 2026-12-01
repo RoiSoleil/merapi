@@ -132,7 +132,7 @@ fn merapi_through_javax_tools() {
     assert_eq!(merapi, javac, "{stdout}");
     assert!(merapi.contains("hello true true"));
     assert!(merapi.contains("memory true true"));
-    assert!(merapi.contains("bogus rejected"));
+    assert!(merapi.contains("bogus rejected: error: invalid flag: -bogus\n"));
     assert!(!merapi.contains("bogus accepted by getTask"));
     assert!(merapi.contains("use true"));
     assert!(merapi.contains("enc true"));
@@ -148,6 +148,14 @@ fn merapi_through_javax_tools() {
         "{merapi}"
     );
     assert!(merapi.contains("ERROR Bad.java 5:24 @44"), "{merapi}");
+    assert!(merapi.contains("release extdirs true\n"), "{merapi}");
+    assert!(merapi.contains("release bootclasspath true\n"), "{merapi}");
+    assert!(
+        merapi.contains(
+            "release source rejected: error: option --source cannot be used together with --release\n"
+        ),
+        "{merapi}"
+    );
 }
 
 #[test]

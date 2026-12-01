@@ -167,6 +167,9 @@ fn full_version_text(mode: Mode) -> String {
 }
 
 pub(crate) fn usage_text(mode: Mode) -> String {
+    if pipeline::JAVAX_TOOLS_TASK.with(|t| t.get()) {
+        return String::new();
+    }
     let program = match mode {
         Mode::Merapi => "merapi",
         Mode::Javac => "javac",

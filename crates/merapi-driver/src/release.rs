@@ -77,22 +77,30 @@ fn canonical_release(value: &str) -> Option<u32> {
     value.parse::<u32>().ok().filter(|_| canonical)
 }
 
-pub fn validate(options: &Options, jdk: u32, home: Option<&Path>) -> (Vec<Diagnostic>, Outcome) {
+pub fn validate(
+    options: &Options,
+    jdk: u32,
+    home: Option<&Path>,
+    task: bool,
+) -> (Vec<Diagnostic>, Outcome) {
     let mut out = Vec::new();
     let m = &options.modules;
     let mut release = None;
     if let Some(value) = options.release.as_deref() {
-        let mut conflicts: Vec<&str> = m.boot_class_path.clone();
+        let mut conflicts: Vec<&str> = Vec::new();
+        if !task {
+            conflicts.extend(m.boot_class_path.iter().copied());
+        }
         if options.source.is_some() {
             conflicts.push("--source");
         }
         if options.target.is_some() {
             conflicts.push("--target");
         }
-        if m.system.is_some() {
+        if !task && m.system.is_some() {
             conflicts.push("--system");
         }
-        if m.upgrade_module_path.is_some() {
+        if !task && m.upgrade_module_path.is_some() {
             conflicts.push("--upgrade-module-path");
         }
         for option in &conflicts {
@@ -196,7 +204,7 @@ pub fn validate(options: &Options, jdk: u32, home: Option<&Path>) -> (Vec<Diagno
         }
     }
     let mut failed = false;
-    if options.source_path.is_some() && !m.module_source_path.is_empty() {
+    if !task && options.source_path.is_some() && !m.module_source_path.is_empty() {
         out.push(Diagnostic::error(
             messages::SOURCEPATH_MODULESOURCEPATH_CONFLICT,
         ));
@@ -265,19 +273,27 @@ pub fn validate(options: &Options, jdk: u32, home: Option<&Path>) -> (Vec<Diagno
     }
     let mut not_allowed: Vec<&str> = Vec::new();
     if target > 8 {
-        not_allowed.extend(m.boot_class_path.iter().copied());
+        if !task {
+            not_allowed.extend(m.boot_class_path.iter().copied());
+        }
     } else {
         let checks: [(&str, bool); 10] = [
-            ("--module-source-path", !m.module_source_path.is_empty()),
-            ("--upgrade-module-path", m.upgrade_module_path.is_some()),
-            ("--system", m.system.is_some()),
-            ("--module-path", m.module_path.is_some()),
+            (
+                "--module-source-path",
+                !task && !m.module_source_path.is_empty(),
+            ),
+            (
+                "--upgrade-module-path",
+                !task && m.upgrade_module_path.is_some(),
+            ),
+            ("--system", !task && m.system.is_some()),
+            ("--module-path", !task && m.module_path.is_some()),
             ("--add-modules", !m.add_modules.is_empty()),
             ("--add-exports", !m.add_exports.is_empty()),
             ("--add-opens", !m.add_opens.is_empty()),
             ("--add-reads", !m.add_reads.is_empty()),
             ("--limit-modules", !m.limit_modules.is_empty()),
-            ("--patch-module", !m.patch_module.is_empty()),
+            ("--patch-module", !task && !m.patch_module.is_empty()),
         ];
         not_allowed.extend(checks.iter().filter(|(_, set)| *set).map(|(n, _)| *n));
     }
@@ -323,7 +339,14 @@ mod tests {
     fn run(list: &[&str]) -> (Vec<&'static str>, Outcome) {
         let args = list.iter().map(|s| s.to_string()).collect();
         let options = crate::options::parse(Mode::Javac, args).unwrap();
-        let (diags, outcome) = validate(&options, 27, None);
+        let (diags, outcome) = validate(&options, 27, None, false);
+        (diags.iter().map(|d| d.key.code).collect(), outcome)
+    }
+
+    fn task(list: &[&str]) -> (Vec<&'static str>, Outcome) {
+        let args = list.iter().map(|s| s.to_string()).collect();
+        let options = crate::options::parse(Mode::Javac, args).unwrap();
+        let (diags, outcome) = validate(&options, 27, None, true);
         (diags.iter().map(|d| d.key.code).collect(), outcome)
     }
 
@@ -411,5 +434,56 @@ mod tests {
                 release: Some(27)
             })
         );
+    }
+
+    #[test]
+    fn task_ignores_file_manager_options() {
+        assert!(matches!(
+            task(&["--release", "21", "-extdirs", "lib"]).1,
+            Outcome::Ok(_)
+        ));
+        assert!(matches!(
+            task(&[
+                "--release",
+                "8",
+                "-Xbootclasspath/a:x.jar",
+                "--system",
+                "none"
+            ])
+            .1,
+            Outcome::Ok(_)
+        ));
+        assert_eq!(
+            task(&["--release", "21", "-extdirs", "lib", "-source", "21"]).0,
+            vec![messages::RELEASE_OPTION_CONFLICT.code]
+        );
+        assert_eq!(
+            run(&["--release", "21", "-extdirs", "lib"]).1,
+            Outcome::Usage
+        );
+        assert!(matches!(
+            task(&[
+                "-source",
+                "8",
+                "-target",
+                "8",
+                "--module-path",
+                "m",
+                "-sourcepath",
+                "s",
+                "--module-source-path",
+                "t",
+                "-d",
+                "o"
+            ])
+            .1,
+            Outcome::Ok(_)
+        ));
+        assert_eq!(
+            task(&["-source", "8", "-target", "8", "--add-modules", "java.sql"]).1,
+            Outcome::Fail
+        );
+        assert!(matches!(task(&["-bootclasspath", "x"]).1, Outcome::Ok(_)));
+        assert_eq!(run(&["-bootclasspath", "x"]).1, Outcome::Fail);
     }
 }

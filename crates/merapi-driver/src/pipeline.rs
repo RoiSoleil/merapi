@@ -347,8 +347,9 @@ pub fn compile(
         .and_then(jdk_feature)
         .unwrap_or(JAVA_FEATURE)
         .min(JAVA_FEATURE);
-    let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref());
-    let path_lint = !JAVAX_TOOLS_TASK.with(|t| t.get())
+    let task = JAVAX_TOOLS_TASK.with(|t| t.get());
+    let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref(), task);
+    let path_lint = !task
         && reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("path"));
@@ -591,12 +592,17 @@ pub fn compile(
             return reporter.finish();
         };
         let release = levels.release;
-        let system = match options.modules.system.as_deref() {
+        let system_option = options
+            .modules
+            .system
+            .as_deref()
+            .filter(|_| !(task && release.is_some()));
+        let system = match system_option {
             Some("none") => None,
             Some(home) => Some(PathBuf::from(home)),
             None => Some(java_home.clone()),
         };
-        if options.modules.system.is_some()
+        if system_option.is_some()
             && let Some(feature) = system.as_deref().and_then(jdk_feature)
             && feature > jdk
         {
@@ -618,7 +624,7 @@ pub fn compile(
         };
         let platform = match platform {
             Ok(p) => p,
-            Err(e) if !from_release && options.modules.system.is_some() => {
+            Err(e) if !from_release && system_option.is_some() => {
                 let home = system.unwrap_or_default();
                 reporter.emit(&[Diagnostic::error(messages::ERROR_READING_FILE)
                     .arg(merapi_diag::display_path(&home))
@@ -728,9 +734,7 @@ pub fn compile(
         structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
         structure.extend(crate::modules::structure_diagnostics(&model, &units));
         reporter.emit(&structure);
-        if options.modules.system.as_deref() == Some("none")
-            && source_level >= 9
-            && model.module("java.base").is_none()
+        if system_option == Some("none") && source_level >= 9 && model.module("java.base").is_none()
         {
             reporter.emit(&[Diagnostic::error(messages::NO_JAVA_LANG)]);
             reporter.flush();

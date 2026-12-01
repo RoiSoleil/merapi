@@ -195,7 +195,7 @@ public final class MerapiCompiler implements JavaCompiler {
         }
         String error = MerapiNative.checkOptions(optionList.toArray(new String[0]));
         if (error != null) {
-            throw new IllegalArgumentException(error.strip().replaceFirst("^error: ", ""));
+            throw new IllegalArgumentException(error.strip());
         }
         return new Task(out, fileManager, listener, optionList, units);
     }
@@ -353,7 +353,7 @@ public final class MerapiCompiler implements JavaCompiler {
                     return delegate();
                 }
                 if (result.exit == 2) {
-                    throw new IllegalArgumentException(result.stderr.strip().replaceFirst("^error: ", ""));
+                    throw new IllegalArgumentException(result.stderr.strip());
                 }
                 if (listener != null) {
                     String[] f = result.fields;

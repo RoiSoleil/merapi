@@ -67,7 +67,7 @@ public class ToolsCheck {
             System.out.println("bogus accepted by getTask");
             task.call();
         } catch (IllegalArgumentException e) {
-            System.out.println("bogus rejected");
+            System.out.println("bogus rejected: " + e.getMessage());
         }
         Path lib = root.resolve("lib");
         Path empty = root.resolve("empty-" + label);
@@ -117,7 +117,24 @@ public class ToolsCheck {
                 out.toString(), src.resolve("p/Hello.java").toString());
         System.out.println("path run " + pathcode);
         System.out.print(patherr.toString().replace(missing, "MISSING"));
-        System.out.println("versions " + compiler.getSourceVersions().equals(ToolProvider.getSystemJavaCompiler().getSourceVersions()));
+        try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+            fm.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(out));
+            boolean extdirs = compiler.getTask(null, fm, null, List.of("--release", "21", "-extdirs", lib.toString()),
+                    null, fm.getJavaFileObjects(src.resolve("p/Hello.java"))).call();
+            System.out.println("release extdirs " + extdirs);
+            boolean append = compiler.getTask(null, fm, null,
+                    List.of("--release", "8", "-Xbootclasspath/a:" + lib), null,
+                    fm.getJavaFileObjects(src.resolve("p/Hello.java"))).call();
+            System.out.println("release bootclasspath " + append);
+            try {
+                compiler.getTask(null, fm, null, List.of("--release", "21", "-extdirs", lib.toString(), "-source", "21"),
+                        null, fm.getJavaFileObjects(src.resolve("p/Hello.java"))).call();
+                System.out.println("release source accepted");
+            } catch (RuntimeException e) {
+                System.out.println("release source rejected: " + e.getMessage());
+            }
+        }
+        System.out.println("versions " +compiler.getSourceVersions().equals(ToolProvider.getSystemJavaCompiler().getSourceVersions()));
     }
 
     public static void main(String[] args) throws Exception {
