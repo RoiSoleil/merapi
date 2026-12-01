@@ -670,6 +670,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 && self.more_specific_return(&f.ret, &cands[i].ret) =>
                         {
                             f.via = Some(c);
+                            f.thrown = self
+                                .intersect_thrown(&cands[i].thrown, &f.thrown)
+                                .into_boxed_slice();
                             cands[i] = f;
                         }
                         Some(_) => {}

@@ -1168,7 +1168,8 @@ impl Attr<'_, '_> {
             rustc_hash::FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
         let lookup = (!self.types().is_interface(site)
             && ids.iter().any(|m| self.types().is_interface(m.class)))
-        .then(|| self.interface_lookup(site));
+        .then(|| self.interface_lookup(site))
+        .flatten();
         for id in ids {
             let Some(info) = model.method(id) else {
                 continue;
@@ -1300,20 +1301,18 @@ impl Attr<'_, '_> {
     fn interface_lookup(
         &self,
         site: ClassId,
-    ) -> (
+    ) -> Option<(
         rustc_hash::FxHashSet<ClassId>,
         rustc_hash::FxHashSet<ClassId>,
-    ) {
+    )> {
         let model = self.model();
         let mut abstract_ok = rustc_hash::FxHashSet::default();
         let mut default_ok = rustc_hash::FxHashSet::default();
         let mut phase_abstract = true;
         let mut chain = vec![site];
-        chain.extend(model.superclass_chain(site).unwrap_or_default());
+        chain.extend(model.superclass_chain(site).ok()?);
         for class in chain {
-            let Ok(info) = model.complete(class) else {
-                continue;
-            };
+            let info = model.complete(class).ok()?;
             if !info.flags.intersects(Flags(
                 Flags::ABSTRACT.0 | Flags::INTERFACE.0 | Flags::ENUM.0,
             )) {
@@ -1337,7 +1336,7 @@ impl Attr<'_, '_> {
                 }
             }
         }
-        (abstract_ok, default_ok)
+        Some((abstract_ok, default_ok))
     }
 
     fn declares_default(&self, iface: ClassId) -> bool {
@@ -1421,7 +1420,7 @@ impl Attr<'_, '_> {
         en != eo && types.is_subtype(&en, &eo)
     }
 
-    fn intersect_thrown(&self, a: &[Type], b: &[Type]) -> Vec<Type> {
+    pub(crate) fn intersect_thrown(&self, a: &[Type], b: &[Type]) -> Vec<Type> {
         let types = self.types();
         let subset = |t: &Type, ts: &[Type]| ts.iter().any(|s| types.is_subtype(t, s));
         let mut out: Vec<Type> = Vec::new();

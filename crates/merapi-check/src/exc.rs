@@ -157,6 +157,20 @@ impl<'u, 't> Exc<'u, 't> {
     }
 
     fn expr(&mut self, e: &'u Expr) {
+        if !self.pending_seen.contains(&e.pos)
+            && let Some(thrown) = self.pending_calls.get(&e.pos)
+        {
+            self.pending_seen.push(e.pos);
+            for t in thrown.clone() {
+                if matches!(t, Type::Infer(_)) {
+                    if !self.thrown.contains(&t) {
+                        self.thrown.push(t);
+                    }
+                } else {
+                    self.mark_thrown(e.pos, &t, Kind::Normal);
+                }
+            }
+        }
         match &e.kind {
             ExprKind::Const
             | ExprKind::Null
@@ -167,14 +181,7 @@ impl<'u, 't> Exc<'u, 't> {
             | ExprKind::AssertionsDisabled
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. } => {}
-            ExprKind::Error => {
-                if let Some(thrown) = self.pending_calls.get(&e.pos) {
-                    self.pending_seen.push(e.pos);
-                    for t in thrown.clone() {
-                        self.mark_thrown(e.pos, &t, Kind::Normal);
-                    }
-                }
-            }
+            ExprKind::Error => {}
             ExprKind::NullCheck(a) | ExprKind::Guarded(a) => self.expr(a),
             ExprKind::Bootstrap(call) => {
                 for a in &call.args {
@@ -838,7 +845,13 @@ pub(crate) fn lambda_thrown(
     for (at, thrown) in pending_calls {
         if !x.pending_seen.contains(at) {
             for t in thrown {
-                x.thrown = x.incl(t, &x.thrown);
+                if matches!(t, Type::Infer(_)) {
+                    if !x.thrown.contains(t) {
+                        x.thrown.push(t.clone());
+                    }
+                } else {
+                    x.thrown = x.incl(t, &x.thrown);
+                }
             }
         }
     }
