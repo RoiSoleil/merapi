@@ -1,5 +1,6 @@
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.io.StringWriter;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -47,6 +48,7 @@ public class AttachCheck {
         Files.createDirectories(src);
         Files.writeString(src.resolve("A.java"), "package p;\n\n@org.merapi.testproc.Gen\npublic class A {\n}\n");
         Files.writeString(src.resolve("B.java"), "package p;\n\nclass B {\n    AGen generated;\n}\n");
+        Files.writeString(src.resolve("C.java"), "package p;\n\nclass C {\n}\n");
         PrintStream original = System.out;
         JavaCompiler compiler = merapi(AttachCheck.class.getClassLoader());
         System.out.println(run(compiler, root, processors, "first"));
@@ -77,6 +79,19 @@ public class AttachCheck {
                             "-Agen.warn=A", "-d", out.toString()),
                     null, fm.getJavaFileObjects(src.resolve("A.java"), src.resolve("B.java"))).call();
             System.out.println("task " + ok + " " + Files.isRegularFile(out.resolve("p/AGen.class")));
+        }
+        Path pluginOut = root.resolve("out-plugin");
+        Files.createDirectories(pluginOut);
+        StringWriter pluginErr = new StringWriter();
+        try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+            boolean ok = compiler.getTask(pluginErr, fm, null,
+                    List.of("-processorpath", processors.toString(), "-proc:none", "-Xplugin:Internal", "-d",
+                            pluginOut.toString()),
+                    null, fm.getJavaFileObjects(root.resolve("src/p/C.java"))).call();
+            String pluginText = pluginErr.toString();
+            System.out.println("plugin " + ok + " " + Files.isRegularFile(pluginOut.resolve("p/C.class")) + " "
+                    + pluginText.contains("An exception has occurred in the compiler") + " "
+                    + (pluginText.contains("java.lang.IllegalAccessError") ? "IllegalAccessError" : pluginText));
         }
         diagnostics.getDiagnostics().forEach(d -> System.out.println("diagnostic " + d.getKind() + " "
                 + (d.getSource() == null ? "-" : Path.of(d.getSource().toUri()).getFileName()) + " "

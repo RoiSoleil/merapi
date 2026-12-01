@@ -151,6 +151,35 @@ fn plugin_listener_exception() {
 }
 
 #[test]
+fn plugin_init_error_is_abnormal() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    std::fs::write(dir.path().join("src/p/B.java"), "package p;\nclass B {}\n").unwrap();
+    let output = merapi(
+        dir.path(),
+        &jdk,
+        &["--mode=javac", "-Xplugin:Throw init", "-d", "out"],
+    )
+    .arg("-processorpath")
+    .arg(&processors)
+    .arg("src/p/B.java")
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.starts_with("An exception has occurred in the compiler"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("java.lang.LinkageError: init failed"),
+        "{stderr}"
+    );
+    assert!(!dir.path().join("out/p/B.class").exists());
+}
+
+#[test]
 fn shared_archive_of_the_host() {
     let Some((dir, processors, jdk)) = setup() else {
         return;

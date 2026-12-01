@@ -367,7 +367,7 @@ public final class MerapiCompiler implements JavaCompiler {
                 writer.print(result.stdout);
                 writer.print(result.stderr);
                 writer.flush();
-                if (result.exit > 2) {
+                if (result.exit == 3) {
                     throw new IllegalStateException(result.stderr.strip());
                 }
                 return result.exit == 0;

@@ -11,6 +11,8 @@ import java.util.Map;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TaskEvent;
 import com.sun.source.util.TaskListener;
+import com.sun.tools.javac.api.JavacTaskImpl;
+import com.sun.tools.javac.main.Main;
 import java.util.Set;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticListener;
@@ -213,13 +215,19 @@ public final class Host {
                 marks[1] = out.getBuffer().length();
                 marks[2] = stdout.size();
             };
-            boolean success = task.call();
+            Main.Result outcome = task instanceof JavacTaskImpl impl ? impl.doCall()
+                    : task.call() ? Main.Result.OK : Main.Result.ERROR;
+            boolean success = outcome.isOK();
             if (fileManager.error != null) {
                 throw new IllegalStateException("Merapi cannot read the files written by the Filer: "
                         + fileManager.error);
             }
             boolean parallel = Arrays.asList(options).contains("-XDshould-stop.ifNoError=FLOW");
-            status = success || (parallel && collector.analysis && collector.frontErrors == 0) ? "ok" : "error";
+            status = switch (outcome) {
+                case ABNORMAL -> "abnormal";
+                case SYSERR -> "syserr";
+                default -> success || (parallel && collector.analysis && collector.frontErrors == 0) ? "ok" : "error";
+            };
             if (keysError != null) {
                 out.write("warning: Merapi cannot read javac's diagnostic keys (" + keysError
                         + "); javac's diagnostics from the host may be reported twice" + NL);

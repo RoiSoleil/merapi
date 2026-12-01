@@ -164,10 +164,16 @@ fn processors_run_in_the_calling_jvm() {
     let processors = dir.path().join("processors");
     let sources = merapi_testkit::processors::root().join("src/org/merapi/testproc");
     let status = Command::new(jdk.javac())
-        .args(["-proc:none", "-d"])
+        .args([
+            "-proc:none",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED",
+            "-d",
+        ])
         .arg(&processors)
         .arg(sources.join("Gen.java"))
         .arg(sources.join("GenProcessor.java"))
+        .arg(sources.join("InternalPlugin.java"))
         .status()
         .unwrap();
     assert!(status.success());
@@ -176,6 +182,11 @@ fn processors_run_in_the_calling_jvm() {
     std::fs::write(
         services.join("javax.annotation.processing.Processor"),
         "org.merapi.testproc.GenProcessor\n",
+    )
+    .unwrap();
+    std::fs::write(
+        services.join("com.sun.source.util.Plugin"),
+        "org.merapi.testproc.InternalPlugin\n",
     )
     .unwrap();
     let check = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/AttachCheck.java");
@@ -236,6 +247,10 @@ fn processors_run_in_the_calling_jvm() {
         attached.contains("diagnostic WARNING A.java 4 warned A\n"),
         "{attached}"
     );
+    assert!(
+        attached.contains("plugin false false true IllegalAccessError\n"),
+        "{attached}"
+    );
     let copies: Vec<_> = std::fs::read_dir(dir.path().join("cache").join("jni"))
         .unwrap()
         .flatten()
@@ -248,6 +263,10 @@ fn processors_run_in_the_calling_jvm() {
     let delegated = run(false);
     assert!(
         delegated.contains("first 0 true true Note: first | Note: thread main\n"),
+        "{delegated}"
+    );
+    assert!(
+        delegated.contains("plugin false false true IllegalAccessError\n"),
         "{delegated}"
     );
 }
