@@ -3493,6 +3493,12 @@ impl Sources {
 
     pub fn complete_all(&self, model: &Model) -> Vec<Diagnostic> {
         let parallel = rayon::current_num_threads() > 1;
+        if parallel && !model.finds_sources() {
+            use rayon::prelude::*;
+            (0..self.files.len())
+                .into_par_iter()
+                .for_each(|file| self.read_imported_classes(model, file));
+        }
         let mut out = Vec::new();
         let mut import_slots = Vec::new();
         for file in 0..self.files.len() {
@@ -3539,6 +3545,36 @@ impl Sources {
             }
         }
         out
+    }
+
+    fn read_imported_classes(&self, model: &Model, file: usize) {
+        let module = self.files[file].module;
+        for import in self.root(file).imports() {
+            if import.is_module() || (import.is_on_demand() && !import.is_static()) {
+                continue;
+            }
+            let Some(name) = import.name() else {
+                continue;
+            };
+            let mut texts: Vec<String> = name
+                .segments()
+                .map(|t| ast::token_name(&t).to_string())
+                .collect();
+            if import.is_static() && !import.is_on_demand() {
+                texts.pop();
+            }
+            if texts.len() < 2 {
+                continue;
+            }
+            if let Some(class) = model.find_class(module, &texts.join("/"))
+                && matches!(
+                    model.source(class),
+                    ClassSource::Platform | ClassSource::ClassPath(_)
+                )
+            {
+                let _ = model.complete(class);
+            }
+        }
     }
 
     pub fn field_constant_cell(

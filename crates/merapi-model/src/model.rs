@@ -616,6 +616,15 @@ impl Model {
         })
     }
 
+    pub fn finds_sources(&self) -> bool {
+        !self.source_dirs.is_empty()
+            || self
+                .module_table()
+                .entries
+                .iter()
+                .any(|m| !m.source_dirs.is_empty())
+    }
+
     fn module_entry(&self, module: ModuleId) -> &ModuleEntry {
         &self.module_table().entries[module.index()]
     }
