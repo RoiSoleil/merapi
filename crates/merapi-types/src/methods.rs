@@ -353,9 +353,7 @@ impl Types<'_> {
             return false;
         }
         let owner_type = self.declared_type(m.class);
-        if self.is_overridable_in(other, m.class)
-            && self.as_super(&owner_type, other.class).is_some()
-        {
+        if self.is_overridable_in(other, m.class) && self.is_subclass(m.class, other.class) {
             let mt = self.method_type(&owner_type, m);
             let ot = self.method_type(&owner_type, other);
             if self.is_sub_signature(&mt, &ot)
