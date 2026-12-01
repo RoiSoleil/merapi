@@ -218,6 +218,9 @@ impl SpecificCx<'_, '_> {
     }
 }
 
+#[derive(Default)]
+pub struct PendingNodes<'d>(Vec<DeferredNode<'d>>);
+
 #[derive(Clone)]
 struct DeferredNode<'d> {
     arg: Rc<dyn DeferredArg + 'd>,
@@ -369,6 +372,38 @@ impl ArgCheck<'_, '_> {
         }
     }
 
+    pub fn check_return_thrown_at<'d>(
+        &mut self,
+        arg: &ArgType<'d>,
+        req: &Type,
+        at: u32,
+        pending: &mut PendingNodes<'d>,
+    ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
+        let ArgType::Call(partial) = arg else {
+            return self.check_nested_thrown_at(arg, req, at);
+        };
+        let record = self.types.check_poly_call(
+            partial,
+            req,
+            false,
+            self.ics,
+            Some(&mut pending.0),
+            self.mode,
+            self.warn,
+        )?;
+        Ok(vec![(at, self.record_thrown(record))])
+    }
+
+    pub fn complete_pending(&mut self, pending: PendingNodes<'_>) -> Result<(), MethodCheckDetail> {
+        match self.ics.first() {
+            Some(o) if !pending.0.is_empty() => {
+                complete_nested(self.types, o, pending.0, self.mode, self.warn)
+                    .map_err(|e| e.into_detail(self.types))
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn check_nested_call_thrown(
         &mut self,
         partial: &Rc<PartialCall<'_>>,
@@ -377,14 +412,18 @@ impl ArgCheck<'_, '_> {
         let record = self
             .types
             .check_poly_call(partial, req, false, self.ics, None, self.mode, self.warn)?;
-        Ok(match record {
+        Ok(self.record_thrown(record))
+    }
+
+    fn record_thrown(&self, record: PolyRecord<'_>) -> Vec<Type> {
+        match record {
             PolyRecord::Propagated { partial, .. } => partial.thrown_types(self.types),
             PolyRecord::Solved(i) => {
                 let mut out = Vec::new();
                 collect_instantiated_thrown(&i, &mut out);
                 out
             }
-        })
+        }
     }
 
     pub fn check_statement_call(

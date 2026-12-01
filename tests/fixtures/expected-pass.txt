@@ -7,6 +7,7 @@ basic/foreach-typevar-wildcard-formal-bound
 basic/inherited-inner-class-qualified-by-subclass
 basic/lambda-captured-return-slots
 basic/lambda-diamond-captured-arg
+basic/lambda-return-nested-stuck-after-returns
 basic/receiver-intersection-site
 basic/receiver-typevar-site
 basic/annotations
@@ -383,6 +384,7 @@ errors/lambda-flow
 errors/lambda-pending-call-thrown
 errors/lambda-pending-infer-caught
 errors/lambda-replay-target-mismatch
+errors/lambda-return-nested-stuck-mismatch
 errors/lambda-switch-pending-thrown
 errors/lambda-functional-anno
 errors/lambda-receiver-capture

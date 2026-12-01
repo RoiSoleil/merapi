@@ -7,7 +7,7 @@ use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgCheck, ArgType, DeferredArg, DeferredMode, FunctionalError, FunctionalInstError,
-    MethodCheckDetail, MethodType, Stuck,
+    MethodCheckDetail, MethodType, PendingNodes, Stuck,
 };
 
 use crate::attr::{Attr, LocalInfo, start};
@@ -1181,6 +1181,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
             }
             return Ok(call_thrown);
         }
+        let mut pending = PendingNodes::default();
         for r in &body.returns {
             match (&r.arg, void) {
                 (Some(_), true) => {
@@ -1196,10 +1197,11 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                     ));
                 }
                 (Some(arg), false) => {
-                    let thrown = self
-                        .check_return_arg(cx, arg, ret, r.at)
-                        .map_err(|d| self.wrap_return(r.pos, d))?;
-                    call_thrown.extend(thrown);
+                    let strict = std::mem::replace(&mut cx.strict, false);
+                    let checked =
+                        cx.check_return_thrown_at(arg, ret, u32::from(r.at), &mut pending);
+                    cx.strict = strict;
+                    call_thrown.extend(checked.map_err(|d| self.wrap_return(r.pos, d))?);
                 }
                 (None, true) => {}
             }
@@ -1210,6 +1212,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 MethodCheckDetail::functional(pos, "missing return value"),
             ));
         }
+        cx.complete_pending(pending)?;
         Ok(call_thrown)
     }
 
