@@ -1942,6 +1942,11 @@ pub fn attribute_with<'a>(
         attr.lint_equals_hashcode(at);
         diagnostics.extend(attr.diags);
     }
+    if sources.options.lints & crate::lint::category_bit("exports") != 0 {
+        let mut attr = Attr::new(&cx, false);
+        attr.lint_exports(&cx, &members);
+        diagnostics.extend(attr.diags);
+    }
     for (i, source) in header.methods.iter().enumerate() {
         if crate::records::is_generated(*source)
             && let Some(m) = crate::records::generated_method(&cx, i, decl_pos)

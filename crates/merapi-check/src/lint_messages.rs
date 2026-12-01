@@ -412,3 +412,31 @@ pub const RESTRICTED_METHOD: MessageKey = MessageKey {
     javac: "{0}.{1} is a restricted method.\n  (Restricted methods are unsafe and, if used incorrectly, might crash the Java runtime or corrupt memory)",
     ecj: "{0}.{1} is a restricted method.",
 };
+
+pub const LEAKS_NOT_ACCESSIBLE: MessageKey = MessageKey {
+    code: "W4051",
+    merapi: "{0} {1} in module {2} is not accessible to clients that require this module",
+    javac: "{0} {1} in module {2} is not accessible to clients that require this module",
+    ecj: "{0} {1} in module {2} is not accessible to clients that require this module",
+};
+
+pub const LEAKS_NOT_ACCESSIBLE_UNEXPORTED: MessageKey = MessageKey {
+    code: "W4052",
+    merapi: "{0} {1} in module {2} is not exported",
+    javac: "{0} {1} in module {2} is not exported",
+    ecj: "{0} {1} in module {2} is not exported",
+};
+
+pub const LEAKS_NOT_ACCESSIBLE_NOT_REQUIRED_TRANSITIVE: MessageKey = MessageKey {
+    code: "W4053",
+    merapi: "{0} {1} in module {2} is not indirectly exported using 'requires transitive'",
+    javac: "{0} {1} in module {2} is not indirectly exported using 'requires transitive'",
+    ecj: "{0} {1} in module {2} is not indirectly exported using 'requires transitive'",
+};
+
+pub const LEAKS_NOT_ACCESSIBLE_UNEXPORTED_QUALIFIED: MessageKey = MessageKey {
+    code: "W4054",
+    merapi: "{0} {1} in module {2} may not be visible to all clients that require this module",
+    javac: "{0} {1} in module {2} may not be visible to all clients that require this module",
+    ecj: "{0} {1} in module {2} may not be visible to all clients that require this module",
+};

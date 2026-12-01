@@ -490,6 +490,7 @@ lints/cast-polymorphic
 lints/dangling-doc-comments
 lints/deprecated-override
 lints/deprecated-types
+lints/exports
 lints/extraneous-semicolon-release17
 lints/identity
 lints/maxwarns

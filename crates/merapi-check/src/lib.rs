@@ -16,6 +16,7 @@ mod enter;
 mod enums;
 mod exc;
 mod exhaust;
+mod exports;
 mod expr;
 pub mod features;
 mod flow;

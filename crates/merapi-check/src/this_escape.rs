@@ -207,27 +207,8 @@ fn param_count(descriptor: &str) -> usize {
 
 fn exported_packages(model: &Model, sources: &Sources, class: ClassId) -> Option<Vec<Symbol>> {
     let module = model.class_module(class);
-    if module == merapi_model::ModuleId::UNNAMED {
-        return None;
-    }
-    if let Ok(Some(info)) = model.module_info(module) {
-        return Some(info.exports.iter().map(|e| e.package).collect());
-    }
-    for file in &sources.files {
-        if file.module != module || !file.path.ends_with("module-info.java") {
-            continue;
-        }
-        let root = merapi_syntax::SyntaxNode::new_root(file.green.clone());
-        let Some(cu) =
-            <merapi_syntax::ast::CompilationUnit as merapi_syntax::ast::AstNode>::cast(root)
-        else {
-            continue;
-        };
-        if let Some(info) = crate::modules::module_info_from_syntax(&cu) {
-            return Some(info.exports.iter().map(|e| e.package).collect());
-        }
-    }
-    None
+    crate::modules::effective_module_info(model, sources, module)
+        .map(|info| info.exports.iter().map(|e| e.package).collect())
 }
 
 impl<'a> Analyzer<'a> {

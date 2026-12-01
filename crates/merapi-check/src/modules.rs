@@ -42,6 +42,27 @@ fn name_span(file: FileId, name: &ast::Name) -> Span {
     Span::new(file, TextRange::new(start, node.text_range().end()))
 }
 
+pub fn effective_module_info(
+    model: &Model,
+    sources: &crate::enter::Sources,
+    module: ModuleId,
+) -> Option<ModuleInfo> {
+    if module == ModuleId::UNNAMED {
+        return None;
+    }
+    if let Ok(Some(info)) = model.module_info(module) {
+        return Some(info.clone());
+    }
+    sources
+        .files
+        .iter()
+        .filter(|f| f.module == module && f.path.ends_with("module-info.java"))
+        .find_map(|f| {
+            let root = SyntaxNode::new_root(f.green.clone());
+            ast::CompilationUnit::cast(root).and_then(|cu| module_info_from_syntax(&cu))
+        })
+}
+
 pub fn module_info_from_syntax(root: &ast::CompilationUnit) -> Option<ModuleInfo> {
     let md = root.module()?;
     let name = Symbol::intern(&name_text(&md.name()?));
