@@ -20,7 +20,13 @@ enum Res {
     Other,
 }
 
+struct Import {
+    on_demand: bool,
+    texts: Vec<String>,
+}
+
 struct Checker<'a> {
+    imports: std::cell::RefCell<rustc_hash::FxHashMap<usize, std::rc::Rc<[Import]>>>,
     sources: &'a Sources,
     model: &'a Model,
     acyclic: Vec<bool>,
@@ -67,6 +73,30 @@ pub(crate) fn class_type(ty: &ast::Type) -> Option<ast::ClassType> {
 }
 
 impl Checker<'_> {
+    fn imports(&self, file_index: usize) -> std::rc::Rc<[Import]> {
+        if let Some(found) = self.imports.borrow().get(&file_index) {
+            return found.clone();
+        }
+        let parsed: std::rc::Rc<[Import]> = self
+            .sources
+            .root(file_index)
+            .imports()
+            .filter(|import| !import.is_static() && !import.is_module())
+            .filter_map(|import| {
+                let n = import.name()?;
+                Some(Import {
+                    on_demand: import.is_on_demand(),
+                    texts: n
+                        .segments()
+                        .map(|t| ast::token_name(&t).to_string())
+                        .collect(),
+                })
+            })
+            .collect();
+        self.imports.borrow_mut().insert(file_index, parsed.clone());
+        parsed
+    }
+
     fn display(&self, index: usize) -> String {
         let classes = self.sources.classes();
         let mut current = &classes[index];
@@ -94,18 +124,9 @@ impl Checker<'_> {
         let file_index = self.sources.classes()[ctx].file;
         let file = &self.sources.files[file_index];
         let package = file.package.as_str();
-        let root = self.sources.root(file_index);
-        for import in root.imports() {
-            if import.is_static() || import.is_module() || import.is_on_demand() {
-                continue;
-            }
-            let Some(n) = import.name() else {
-                continue;
-            };
-            let texts: Vec<String> = n
-                .segments()
-                .map(|t| ast::token_name(&t).to_string())
-                .collect();
+        let imports = self.imports(file_index);
+        for import in imports.iter().filter(|i| !i.on_demand) {
+            let texts = &import.texts;
             if texts.last().map(String::as_str) != Some(name) {
                 continue;
             }
@@ -130,18 +151,8 @@ impl Checker<'_> {
         if let Some(c) = self.sources.find(self.model, file_index, &internal) {
             return self.of(Some(c));
         }
-        for import in root.imports() {
-            if import.is_static() || import.is_module() || !import.is_on_demand() {
-                continue;
-            }
-            let Some(n) = import.name() else {
-                continue;
-            };
-            let texts: Vec<String> = n
-                .segments()
-                .map(|t| ast::token_name(&t).to_string())
-                .collect();
-            let internal = format!("{}/{name}", texts.join("/"));
+        for import in imports.iter().filter(|i| i.on_demand) {
+            let internal = format!("{}/{name}", import.texts.join("/"));
             if let Some(c) = self.sources.find(self.model, file_index, &internal) {
                 return self.of(Some(c));
             }
@@ -427,6 +438,7 @@ impl Sources {
     pub(crate) fn compute_cycles(&self, model: &Model) -> Cycles {
         let n = self.classes().len();
         let mut checker = Checker {
+            imports: Default::default(),
             sources: self,
             model,
             acyclic: vec![false; n],
