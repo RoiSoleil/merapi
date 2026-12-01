@@ -122,6 +122,7 @@ basic/lambda-nested-poly-postponed
 basic/lambda-pending-call-thrown
 basic/lambda-pending-call-thrown-catch
 basic/lambda-switch-pending-thrown
+basic/lambda-param-captured-nested
 basic/lambda-poly-campaign-shapes
 basic/lambda-receiver-capture
 basic/lambda-return-array-access
