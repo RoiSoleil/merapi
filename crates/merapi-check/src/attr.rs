@@ -1619,7 +1619,7 @@ pub fn attribute_with<'a>(
     let is_enum = sources.is_enum(index);
     let decl_pos = sources.class_pos(index);
     let class_node = sources.class_node(index)?;
-    let members: Vec<ast::Member> = sources.members(index);
+    let members = cx.members();
     let mut unit_flags = info.flags;
     if crate::enter::decl_deprecation(
         &class_node,
@@ -1988,7 +1988,7 @@ pub fn attribute_with<'a>(
     }
     diagnostics.extend(crate::lints::class_lints(
         &cx,
-        &members,
+        members,
         decl_pos,
         &class_node,
     ));
@@ -2007,7 +2007,7 @@ pub fn attribute_with<'a>(
     }
     if sources.options.lints & crate::lint::category_bit("exports") != 0 {
         let mut attr = Attr::new(&cx, false);
-        attr.lint_exports(&cx, &members);
+        attr.lint_exports(&cx, members);
         diagnostics.extend(attr.diags);
     }
     for (i, source) in header.methods.iter().enumerate() {

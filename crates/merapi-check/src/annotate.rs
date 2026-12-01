@@ -1501,7 +1501,7 @@ fn collect_annotations(
         check_annotation_decl(cx, attr, d);
         decl_diags.extend(attr.diags.drain(mark..));
     }
-    let members = sources.members(index);
+    let members = cx.members();
     let header = cx.header;
     let constants = sources.enum_constants(index);
     for (fi, source) in header.fields.iter().enumerate() {
