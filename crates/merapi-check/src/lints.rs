@@ -186,7 +186,7 @@ impl Attr<'_, '_> {
             return;
         };
         let module = model.class_module(cx.class);
-        let Ok(Some(minfo)) = model.module_info(module) else {
+        let Some(minfo) = crate::modules::effective_module_info(model, cx.sources, module) else {
             return;
         };
         let exported = minfo

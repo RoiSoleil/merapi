@@ -494,6 +494,7 @@ lints/exports
 lints/extraneous-semicolon-release17
 lints/identity
 lints/maxwarns
+lints/missing-explicit-ctor-module
 lints/notes-plural
 lints/nowarn
 lints/options-disabled
