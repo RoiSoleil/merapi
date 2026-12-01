@@ -841,11 +841,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Some(mt) => mt.capture(other),
                     None => other.clone(),
                 };
-                match iterable_class.and_then(|c| types.as_super(&types.upper_bound(&captured), c))
-                {
-                    Some(it) => {
+                let base = types.upper_bound(&captured);
+                match iterable_class.and_then(|c| types.as_super(&base, c).map(|it| (c, it))) {
+                    Some((iterable_class, it)) => {
                         iterable_mode = true;
                         Some(match it.as_class().and_then(|c| c.args.first()) {
+                            Some(a @ Type::Wildcard(w))
+                                if !matches!(**w, merapi_model::Wildcard::Extends(_)) =>
+                            {
+                                wildcard_formal_upper(types, &base, iterable_class)
+                                    .unwrap_or_else(|| types.upper_bound(a))
+                            }
                             Some(a) => types.upper_bound(a),
                             None => self.syms().object_type(),
                         })
@@ -2110,6 +2116,43 @@ pub fn attribute_with<'a>(
         annotate_diagnostics,
         validate_diagnostics,
     })
+}
+
+fn wildcard_formal_upper(types: &Types<'_>, base: &Type, target: ClassId) -> Option<Type> {
+    let mt = types.mt?;
+    let ct = match base {
+        Type::Class(ct) => ct,
+        Type::TypeVar(v) => {
+            return types
+                .type_var_bounds(*v)
+                .iter()
+                .find(|b| types.as_super(b, target).is_some())
+                .and_then(|b| wildcard_formal_upper(types, b, target));
+        }
+        Type::Intersection(i) => {
+            return i
+                .components
+                .iter()
+                .find(|b| types.as_super(b, target).is_some())
+                .and_then(|b| wildcard_formal_upper(types, b, target));
+        }
+        _ => return None,
+    };
+    let params = types.type_params(ct.class);
+    if params.is_empty() || params.len() != ct.args.len() {
+        return None;
+    }
+    let formal = Type::parameterized(
+        ct.class,
+        params.iter().map(|&v| Type::TypeVar(v)).collect(),
+        None,
+    );
+    let sup = types.as_super(&formal, target)?;
+    let Some(Type::TypeVar(f)) = sup.as_class()?.args.first() else {
+        return None;
+    };
+    let i = params.iter().position(|p| p == f)?;
+    matches!(ct.args[i], Type::Wildcard(_)).then(|| mt.type_var_upper(*f))
 }
 
 fn mentions_captured(t: &Type) -> bool {

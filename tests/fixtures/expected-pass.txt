@@ -2,6 +2,8 @@ basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/accessible-receiver-sites
 basic/eager-capture-lambda-return
+basic/foreach-intersection-wildcard-formal-bound
+basic/foreach-typevar-wildcard-formal-bound
 basic/inherited-inner-class-qualified-by-subclass
 basic/lambda-captured-return-slots
 basic/lambda-diamond-captured-arg
@@ -349,6 +351,7 @@ errors/extraneous-semicolon
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
+errors/foreach-typevar-wildcard-unsubstituted-bound
 errors/functional-thrown-nested-generic
 errors/generics-attr
 errors/generics-captures
