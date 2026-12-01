@@ -2,6 +2,7 @@ basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/accessible-receiver-sites
 basic/eager-capture-lambda-return
+basic/inherited-inner-class-qualified-by-subclass
 basic/lambda-captured-return-slots
 basic/lambda-diamond-captured-arg
 basic/receiver-intersection-site
@@ -368,6 +369,7 @@ errors/incompatible-types
 errors/inference-campaign-negatives
 errors/inference-errors
 errors/inference-family-negatives
+errors/inherited-inner-class-in-own-header
 errors/initializer-complete
 errors/interface-rules
 errors/intersection-bound-thrown

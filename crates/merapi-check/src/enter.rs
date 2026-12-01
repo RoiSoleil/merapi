@@ -4854,8 +4854,8 @@ impl TypeScope<'_> {
         {
             return None;
         }
-        let types = Types::new(self.model, &self.sources.syms);
-        crate::generics::TypeOps::as_super(&types, &Type::class(site), declared)
+        self.sources
+            .source_as_super(self.model, &Type::class(site), declared)
             .filter(Type::is_parameterized)
     }
 
