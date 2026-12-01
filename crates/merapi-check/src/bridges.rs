@@ -393,19 +393,19 @@ impl Bridges<'_> {
         let origin_interface = self.is_interface(origin);
         for site in self.sites(origin) {
             let members = self.members(site, depth);
-            for meth in members.iter().rev().cloned() {
+            for meth in members.iter().rev() {
                 if meth.name.as_str() == "<init>"
                     || meth.name.as_str() == "<clinit>"
                     || meth
                         .flags
                         .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
                     || meth.flags.contains(Flags::SYNTHETIC)
-                    || !self.is_member_of(&meth, origin)
+                    || !self.is_member_of(meth, origin)
                 {
                     continue;
                 }
-                let bridge = self.binary_implementation(&meth, origin, &own, depth);
-                let imp = self.implementation(&meth, origin, &own, depth);
+                let bridge = self.binary_implementation(meth, origin, &own, depth);
+                let imp = self.implementation(meth, origin, &own, depth);
                 let fresh = match (&bridge, &imp) {
                     (None, _) => true,
                     (Some(b), _) if b.owner == meth.owner && b.descriptor == meth.descriptor => {
@@ -421,16 +421,16 @@ impl Bridges<'_> {
                 match &imp {
                     Some(i)
                         if !bridge.as_ref().is_some_and(|b| same(b, i))
-                            && !same(i, &meth)
-                            && self.bridge_needed(&meth, i, origin) =>
+                            && !same(i, meth)
+                            && self.bridge_needed(meth, i, origin) =>
                     {
                         own.push((
-                            self.make_bridge(&meth, i, origin_interface, origin),
+                            self.make_bridge(meth, i, origin_interface, origin),
                             i.clone(),
                         ));
                     }
                     Some(i)
-                        if same(i, &meth)
+                        if same(i, meth)
                             && i.owner != origin
                             && !i.flags.contains(Flags::FINAL)
                             && meth.flags.contains(Flags::PUBLIC)
@@ -442,7 +442,7 @@ impl Bridges<'_> {
                                 .is_ok_and(|x| x.flags.contains(Flags::PUBLIC)) =>
                     {
                         own.push((
-                            self.make_bridge(&meth, i, origin_interface, origin),
+                            self.make_bridge(meth, i, origin_interface, origin),
                             i.clone(),
                         ));
                     }
