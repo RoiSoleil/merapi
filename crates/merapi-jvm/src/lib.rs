@@ -419,12 +419,79 @@ fn diagnostics(fields: Vec<String>) -> Vec<HostDiagnostic> {
         .collect()
 }
 
+static WORKING_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+static REHOME_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_working_dir(dir: Option<PathBuf>) {
+    REHOME_FAILED.store(false, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut slot) = WORKING_DIR.write() {
+        *slot = dir;
+    }
+}
+
+pub fn rehome_failed() -> bool {
+    REHOME_FAILED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(not(unix))]
+fn rehome(_env: &mut JNIEnv, _dir: &Path) -> jni::errors::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn rehome(env: &mut JNIEnv, dir: &Path) -> jni::errors::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(text) = dir.to_str() else {
+        return Err(jni::errors::Error::JavaException);
+    };
+    let file = env.find_class("java/io/File")?;
+    let io = env
+        .get_static_field(&file, "FS", "Ljava/io/FileSystem;")?
+        .l()?;
+    let name = env.new_string(text)?;
+    env.set_field(&io, "userDir", "Ljava/lang/String;", JValue::Object(&name))?;
+    let nio = env
+        .call_static_method(
+            "java/nio/file/FileSystems",
+            "getDefault",
+            "()Ljava/nio/file/FileSystem;",
+            &[],
+        )?
+        .l()?;
+    let bytes = env.byte_array_from_slice(dir.as_os_str().as_bytes())?;
+    env.set_field(&nio, "defaultDirectory", "[B", JValue::Object(&bytes))?;
+    env.set_field(
+        &nio,
+        "needToResolveAgainstDefaultDirectory",
+        "Z",
+        JValue::Bool(1),
+    )?;
+    let key = env.new_string("user.dir")?;
+    env.call_static_method(
+        "java/lang/System",
+        "setProperty",
+        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        &[JValue::Object(&key), JValue::Object(&name)],
+    )?;
+    Ok(())
+}
+
 fn run_process(
     env: &mut JNIEnv,
     loader: &GlobalRef,
     request: &HostRequest,
     capture: bool,
 ) -> jni::errors::Result<HostResult> {
+    let dir = WORKING_DIR.read().ok().and_then(|d| d.clone());
+    if let Some(dir) = dir
+        && rehome(env, &dir).is_err()
+    {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        REHOME_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let host = load_class(env, loader, "org.merapi.bridge.Host")?;
     let options = string_array(env, &request.options)?;
     let files = string_array(env, &request.files)?;

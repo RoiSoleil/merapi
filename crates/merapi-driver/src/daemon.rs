@@ -24,7 +24,10 @@ const STDOUT: u8 = 1;
 const STDERR: u8 = 2;
 const EXIT: u8 = 3;
 const REFUSE: u8 = 4;
+const ACK: u8 = 5;
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(10);
+const ACK_TIMEOUT: Duration = Duration::from_secs(5);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_SOCKET_PATH: usize = 100;
 
 fn setting(name: &str) -> Option<String> {
@@ -56,6 +59,48 @@ const PATH_FLAGS: &[&str] = &[
     "-endorseddirs",
     "--endorsed-dirs",
 ];
+
+const KEY_VARIABLES: &[&str] = &[
+    "CLASSPATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_MESSAGES",
+    "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS",
+];
+
+const PER_PROCESS_VM_OPTIONS: &[&str] = &[
+    "-Xlog",
+    "-verbose",
+    "-Xcheck",
+    "-Xdebug",
+    "-Xrunjdwp",
+    "-Xshare:dump",
+    "-javaagent",
+    "-agentlib",
+    "-agentpath",
+    "-XX:+Print",
+    "-XX:+Trace",
+    "-XX:+Log",
+    "-XX:+Verbose",
+    "-XX:+HeapDump",
+    "-XX:HeapDump",
+    "-XX:NativeMemoryTracking",
+    "-XX:OnError",
+    "-XX:OnOutOfMemoryError",
+    "-XX:+CrashOnOutOfMemoryError",
+    "-XX:+ExitOnOutOfMemoryError",
+    "-XX:ErrorFile",
+    "-XX:StartFlightRecording",
+    "-XX:FlightRecorderOptions",
+    "-XX:ArchiveClassesAtExit",
+    "-XX:+AutoCreateSharedArchive",
+];
+
+fn per_process(option: &str) -> bool {
+    PER_PROCESS_VM_OPTIONS.iter().any(|p| option.starts_with(p))
+}
 
 fn relative_list(value: &str) -> bool {
     let value = value.split_once('=').map_or(value, |(_, rest)| rest);
@@ -147,8 +192,20 @@ fn key(program: &str, args: &[String]) -> Option<String> {
     meta.len().hash(&mut hasher);
     meta.modified().ok().hash(&mut hasher);
     crate::pipeline::find_java_home().hash(&mut hasher);
-    options.vm_options().hash(&mut hasher);
-    crate::env::var_os("CLASSPATH").hash(&mut hasher);
+    let vm = options.vm_options();
+    let tool_options = ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS"]
+        .iter()
+        .filter_map(crate::env::var_os)
+        .map(|value| value.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let tokens = tool_options.iter().flat_map(|v| v.split_whitespace());
+    if vm.iter().map(String::as_str).chain(tokens).any(per_process) {
+        return None;
+    }
+    vm.hash(&mut hasher);
+    for name in KEY_VARIABLES {
+        (name, crate::env::var_os(name)).hash(&mut hasher);
+    }
     if cwd_dependent(&options) {
         std::env::current_dir().ok()?.hash(&mut hasher);
     }
@@ -161,7 +218,7 @@ fn uid() -> u32 {
 
 fn directory() -> Option<PathBuf> {
     let dir = match setting("MERAPI_DAEMON_DIR") {
-        Some(dir) => PathBuf::from(dir),
+        Some(dir) => std::path::absolute(dir).ok()?,
         None => match std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
             Some(runtime) => PathBuf::from(runtime).join("merapi"),
             None => std::env::temp_dir().join(format!("merapi-{}", uid())),
@@ -300,6 +357,16 @@ fn read_reply(input: &mut impl Read) -> std::io::Result<Reply> {
     }
 }
 
+fn open_files_limit() -> libc::c_int {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    let known = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0;
+    let cur = if known { limit.rlim_cur } else { 1024 };
+    libc::c_int::try_from(cur.min(65536)).unwrap_or(65536)
+}
+
 fn spawn(stem: &Path, socket: &Path) -> Option<UnixStream> {
     let _ = std::fs::remove_file(socket);
     let exe = std::env::current_exe().ok()?;
@@ -310,9 +377,14 @@ fn spawn(stem: &Path, socket: &Path) -> Option<UnixStream> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(log.map_or_else(std::process::Stdio::null, std::process::Stdio::from));
+    let limit = open_files_limit();
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             libc::setsid();
+            libc::chdir(c"/".as_ptr());
+            for fd in 3..limit {
+                libc::close(fd);
+            }
             Ok(())
         });
     }
@@ -330,8 +402,17 @@ fn spawn(stem: &Path, socket: &Path) -> Option<UnixStream> {
 }
 
 fn exchange(mut stream: UnixStream, request: &Request) -> std::io::Result<Reply> {
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     send_request(&mut stream, request)?;
-    read_reply(&mut std::io::BufReader::new(stream))
+    stream.set_read_timeout(Some(ACK_TIMEOUT))?;
+    let mut input = std::io::BufReader::new(stream);
+    let mut tag = [0];
+    input.read_exact(&mut tag)?;
+    if tag[0] != ACK {
+        return Ok(Reply::Refused);
+    }
+    input.get_ref().set_read_timeout(None)?;
+    read_reply(&mut input)
 }
 
 pub fn client(program: &str, args: &[String]) -> Option<i32> {
@@ -428,25 +509,81 @@ enum Served {
     Panicked,
 }
 
-fn handle(stream: UnixStream, key: &str) -> Served {
+struct Daemon {
+    key: String,
+    stem: PathBuf,
+    inode: Option<u64>,
+    disabled: AtomicBool,
+}
+
+fn signal(frames: &Frames, tag: u8) {
+    if let Ok(mut out) = frames.lock() {
+        let _ = out.write_all(&[tag]);
+        let _ = out.flush();
+    }
+}
+
+fn watch_hangup(stream: UnixStream, done: Arc<AtomicBool>, daemon: &Daemon) {
+    let (stem, inode) = (daemon.stem.clone(), daemon.inode);
+    let _ = std::thread::Builder::new()
+        .name("merapi-daemon-hangup".into())
+        .spawn(move || {
+            let fd = stream.as_raw_fd();
+            while !done.load(Ordering::Acquire) {
+                let mut poll = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                if unsafe { libc::poll(&mut poll, 1, 100) } <= 0 {
+                    continue;
+                }
+                let mut byte = [0u8; 1];
+                let peeked = unsafe {
+                    libc::recv(
+                        fd,
+                        byte.as_mut_ptr().cast(),
+                        1,
+                        libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                    )
+                };
+                let closed = peeked == 0
+                    || (peeked < 0
+                        && std::io::Error::last_os_error().kind()
+                            != std::io::ErrorKind::WouldBlock);
+                if closed && !done.load(Ordering::Acquire) {
+                    abort(&stem, inode);
+                }
+                if peeked > 0 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        });
+}
+
+fn handle(stream: UnixStream, daemon: &Daemon) -> Served {
     let Ok(reader) = stream.try_clone() else {
         return Served::Ok;
     };
     let Ok(request) = read_request(&mut std::io::BufReader::new(reader)) else {
         return Served::Ok;
     };
+    let watched = stream.try_clone();
     let frames: Frames = Arc::new(Mutex::new(BufWriter::with_capacity(64 * 1024, stream)));
-    let refuse = |frames: &Frames| {
-        if let Ok(mut out) = frames.lock() {
-            let _ = out.write_all(&[REFUSE]);
-            let _ = out.flush();
-        }
-    };
-    if request.key != key || std::env::set_current_dir(&request.cwd).is_err() {
-        refuse(&frames);
+    if request.key != daemon.key
+        || daemon.disabled.load(Ordering::Relaxed)
+        || std::env::set_current_dir(&request.cwd).is_err()
+    {
+        signal(&frames, REFUSE);
         return Served::Ok;
     }
+    signal(&frames, ACK);
+    let done = Arc::new(AtomicBool::new(false));
+    if let Ok(watched) = watched {
+        watch_hangup(watched, done.clone(), daemon);
+    }
     crate::env::set_override(Some(request.env));
+    merapi_jvm::set_working_dir(Some(request.cwd.clone()));
     let sink = frames.clone();
     merapi_jvm::set_err_sink(Some(Box::new(move |bytes: &[u8]| {
         frame(&sink, STDERR, bytes)
@@ -481,8 +618,16 @@ fn handle(stream: UnixStream, key: &str) -> Served {
         })
         .ok()
         .map(|handle| handle.join());
+    done.store(true, Ordering::Release);
     merapi_jvm::set_err_sink(None);
     crate::env::set_override(None);
+    let rehome_failed = merapi_jvm::rehome_failed();
+    merapi_jvm::set_working_dir(None);
+    if rehome_failed {
+        daemon.disabled.store(true, Ordering::Relaxed);
+        signal(&frames, REFUSE);
+        return Served::Ok;
+    }
     match result {
         Some(Ok(code)) => {
             if let Ok(mut out) = frames.lock() {
@@ -493,13 +638,13 @@ fn handle(stream: UnixStream, key: &str) -> Served {
             Served::Ok
         }
         _ => {
-            refuse(&frames);
+            signal(&frames, REFUSE);
             Served::Panicked
         }
     }
 }
 
-fn shutdown(stem: &Path, socket_inode: Option<u64>) -> ! {
+fn remove_files(stem: &Path, socket_inode: Option<u64>) {
     let socket = with_suffix(stem, ".sock");
     if socket_inode.is_some()
         && std::fs::symlink_metadata(&socket).map(|m| m.ino()).ok() == socket_inode
@@ -507,8 +652,17 @@ fn shutdown(stem: &Path, socket_inode: Option<u64>) -> ! {
         let _ = std::fs::remove_file(&socket);
     }
     let _ = std::fs::remove_file(with_suffix(stem, ".pid"));
+}
+
+fn shutdown(stem: &Path, socket_inode: Option<u64>) -> ! {
+    remove_files(stem, socket_inode);
     merapi_jvm::exit_process(0);
     std::process::exit(0)
+}
+
+fn abort(stem: &Path, socket_inode: Option<u64>) -> ! {
+    remove_files(stem, socket_inode);
+    unsafe { libc::_exit(1) }
 }
 
 pub fn serve(stem: PathBuf) -> i32 {
@@ -540,6 +694,13 @@ pub fn serve(stem: PathBuf) -> i32 {
     {
         let (stem, last, busy) = (stem.clone(), last.clone(), busy.clone());
         let tick = (idle / 4).clamp(Duration::from_millis(100), Duration::from_secs(5));
+        let idle_now = move || {
+            !busy.load(Ordering::Acquire)
+                && origin
+                    .elapsed()
+                    .saturating_sub(Duration::from_millis(last.load(Ordering::Acquire)))
+                    > idle
+        };
         let _ = std::thread::Builder::new()
             .name("merapi-daemon-watchdog".into())
             .spawn(move || {
@@ -549,26 +710,29 @@ pub fn serve(stem: PathBuf) -> i32 {
                         .map(|m| m.ino())
                         .ok()
                         != inode;
-                    let since = Duration::from_millis(last.load(Ordering::Relaxed));
-                    let idle_now = !busy.load(Ordering::Relaxed)
-                        && origin.elapsed().saturating_sub(since) > idle;
-                    if (gone || idle_now)
+                    if (gone || idle_now())
                         && let Some(_lock) = try_lock(&stem)
-                        && !busy.load(Ordering::Relaxed)
+                        && (gone || idle_now())
                     {
                         shutdown(&stem, inode);
                     }
                 }
             });
     }
+    let daemon = Daemon {
+        key,
+        stem: stem.clone(),
+        inode,
+        disabled: AtomicBool::new(false),
+    };
     for stream in listener.incoming() {
         let Ok(stream) = stream else {
             continue;
         };
-        busy.store(true, Ordering::Relaxed);
-        let served = handle(stream, &key);
-        last.store(origin.elapsed().as_millis() as u64, Ordering::Relaxed);
-        busy.store(false, Ordering::Relaxed);
+        busy.store(true, Ordering::Release);
+        let served = handle(stream, &daemon);
+        last.store(origin.elapsed().as_millis() as u64, Ordering::Release);
+        busy.store(false, Ordering::Release);
         let heavy = resident_bytes().is_some_and(|rss| rss > max_rss);
         if matches!(served, Served::Panicked) || heavy {
             shutdown(&stem, inode);

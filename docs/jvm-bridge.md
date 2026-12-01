@@ -379,20 +379,45 @@ forked path for now.
 - One daemon runs one compilation at a time, so the working directory (set with `chdir` per
   request) and the environment are its own. The client takes the first free slot
   (non-blocking `flock` on `<key>-<n>.lock`) and starts that slot's daemon (detached with
-  `setsid`) if its socket does not answer. When every slot is taken, it compiles in its own
+  `setsid`, in `/`, with every descriptor above 2 closed so that it holds none of the
+  client's pipes, such as a `make` jobserver or a CI wrapper waiting for EOF) if its socket
+  does not answer. When every slot is taken, it compiles in its own
   process. Parallel builds therefore get up to `MERAPI_DAEMON_MAX` daemons (default: the
   number of CPUs, at most 4).
 - The key covers Merapi's version and commit, the binary (path, size, time), the JDK found as
   for the host (`JAVA_HOME`, else the `PATH`), the `-J` options (also from
-  `JDK_JAVAC_OPTIONS` and `@argfiles`) and `CLASSPATH` (the host's `env.class.path`). Other
-  VM options, `-J-Xmx` included, therefore get their own daemons and never share a JVM
-  started differently. `--release` and `--system` do not change the host JVM and are not
-  part of the key. The JVM's `user.dir` is fixed when it starts, and the `toUri` of javac's
-  file objects resolves against it, so when a relative path can reach the host the key also
-  includes the working directory. That covers relative source files, `-d`, `-s`, `-h`, class,
-  source, processor and module paths, `--system`, `--patch-module`, boot class path options,
-  and no class path at all (javac then uses `.`). Maven and Gradle pass absolute paths, so the
-  modules of a build share a daemon.
+  `JDK_JAVAC_OPTIONS` and `@argfiles`), and the variables read when the JVM starts:
+  `CLASSPATH` (the host's `env.class.path`), `LANG`, `LC_ALL`, `LC_CTYPE`, `LC_MESSAGES` (the
+  JVM's default locale, so javac's messages, and its `stderr.encoding`), `JAVA_TOOL_OPTIONS`
+  and `_JAVA_OPTIONS`. Other VM options, `-J-Xmx` included, therefore get their own daemons
+  and never share a JVM started differently. VM options whose effect belongs to one process
+  keep the forked path: output written by the VM itself (`-Xlog`, `-verbose`,
+  `-XX:+Print*`, `-XX:+Trace*`, `-XX:+Log*`, `-XX:+Verbose*`, `-Xcheck`), agents and
+  debuggers (`-javaagent`, `-agentlib`, `-agentpath`, `-Xdebug`, `-Xrunjdwp`), crash and OOM
+  handling (`-XX:OnError`, `-XX:OnOutOfMemoryError`, `-XX:*HeapDump*`, `-XX:ErrorFile`,
+  `-XX:+CrashOnOutOfMemoryError`, `-XX:+ExitOnOutOfMemoryError`), recordings and archives
+  (`-XX:StartFlightRecording`, `-XX:FlightRecorderOptions`, `-XX:NativeMemoryTracking`,
+  `-XX:ArchiveClassesAtExit`, `-XX:+AutoCreateSharedArchive`, `-Xshare:dump`). This applies
+  whether they come from `-J` or from `JAVA_TOOL_OPTIONS`/`_JAVA_OPTIONS`. `--release` and
+  `--system` do not change the host JVM and are not part of the key. The rest of the
+  environment is not part of the key (it would differ between every two shells): Merapi's
+  own code reads the request's, but processors calling `System.getenv()` see the one of the
+  client that started the daemon.
+- The JVM caches `user.dir` when it starts (`java.io.UnixFileSystem.userDir`,
+  `sun.nio.fs.UnixFileSystem.defaultDirectory`, both final instance fields, checked on JDK 21 and 27).
+  Before every host run, the daemon points both at the request's directory through JNI
+  (which ignores `final`; neither class is one whose final fields HotSpot trusts), sets
+  `needToResolveAgainstDefaultDirectory`, and sets the `user.dir` property. Relative paths of
+  javac's file manager and `new File("x").getAbsolutePath()` or
+  `Paths.get("x").toAbsolutePath()` in processors then resolve as in a forked run
+  (`processors_do_not_leak_between_compilations` checks all three from two directories
+  sharing one daemon). On a JDK without these fields, the daemon answers that compilation
+  with a refusal (the client compiles it again in its own process) and refuses every
+  later one. As a second guard, the key also includes the working directory when a
+  relative path can reach the host. That covers relative source files, `-d`, `-s`, `-h`,
+  class, source, processor and module paths, `--system`, `--patch-module`, boot class path
+  options, and no class path at all (javac then uses `.`). Maven and Gradle pass absolute
+  paths, so the modules of a build share a daemon.
 - Sockets, locks, pid files and the daemon's log live in `MERAPI_DAEMON_DIR`, else
   `$XDG_RUNTIME_DIR/merapi`, else `/tmp/merapi-<uid>`. The directory must belong to the user
   and not be accessible to anyone else, and the socket paths must fit in `sun_path` (at most
@@ -403,10 +428,18 @@ forked path for now.
   `CLASSPATH`, `NO_COLOR`, `JAVA_HOME`... from it, without changing the daemon's own
   environment) and whether stderr is a terminal. The reply is the sequence of stdout and
   stderr writes in their order (stdout through a `LineWriter`, as Rust's `stdout`, so
-  `2>&1` interleaves as in the forked run), then the exit code. The client keeps the
-  writes until the exit code arrives: a stale socket, a daemon that dies or panics, or any
-  protocol error makes it compile in its own process with no partial output. It also
-  removes the socket of a daemon that failed, which then exits.
+  `2>&1` interleaves as in the forked run), then the exit code. The daemon acknowledges a
+  request as soon as it has read it. The client gives up on a daemon that takes more than 5
+  s to accept the request or to acknowledge it (stopped, deadlocked), but not during the
+  compilation itself, which may last minutes: a daemon that dies then closes the socket. The
+  client keeps the writes until the exit code arrives: a stale or silent socket, a daemon
+  that dies or panics, or any protocol error makes it compile in its own process with no
+  partial output. It also removes the socket of a daemon that failed, which then exits,
+  and the next client starts a new daemon in that slot.
+- When the client goes away during its compilation (Ctrl-C, `kill`, a build timeout), the
+  daemon exits at once instead of finishing it, as the forked compiler would have been
+  killed: it does not go on writing class files for a build that has stopped. Like a killed
+  `javac`, it can leave the class files it had already written.
 - Every compilation gets a new `JavacTask` from `ToolProvider`, so a new processor class
   loader, as `JavacProcessingEnvironment` creates and closes one per task. Processor
   classes, and their static fields, do not survive between compilations. The test
@@ -420,10 +453,13 @@ forked path for now.
   warm build, as much as the forked runs, against 26-33 s with C1 only. The daemon maps the
   CDS archive if there is one but never records it.
 - `System.err` of processors is forwarded to the request's stderr as it is written
-  (`Host.err`, a native method). `System.out` is captured as in the forked run.
+  (`Host.err`, a native method). `System.out` is captured as in the forked run. Output that
+  does not go through them, such as native code writing to the descriptors or threads a
+  processor leaves running after its compilation, ends in the daemon's log
+  (`<key>-<n>.log`).
 - Unavoidable differences from a forked run, all on the JVM side:
-  - `System.getenv()`, `user.dir` and the other system properties are those of the client
-    that started the daemon.
+  - `System.getenv()` and the system properties other than `user.dir` are those of the
+    client that started the daemon.
   - Warnings that a JVM prints once (for instance JDK 24+'s `sun.misc.Unsafe` warning, or
     the VM's own warnings about `-J` options) only appear in the daemon's first compilation
     or in its log.

@@ -95,6 +95,7 @@ fn counting_processor(jdk: &merapi_testkit::Jdk, root: &Path, tag: &str) -> Path
              import javax.lang.model.element.TypeElement;\n\
              import javax.tools.Diagnostic;\n\
              @SupportedAnnotationTypes(\"*\")\n\
+             @SupportedOptions(\"sleep\")\n\
              public class Counter extends AbstractProcessor {{\n\
              static int count;\n\
              public SourceVersion getSupportedSourceVersion() {{ return SourceVersion.latestSupported(); }}\n\
@@ -102,6 +103,8 @@ fn counting_processor(jdk: &merapi_testkit::Jdk, root: &Path, tag: &str) -> Path
              super.init(env);\n\
              count++;\n\
              env.getMessager().printMessage(Diagnostic.Kind.NOTE, \"{tag} count=\" + count);\n\
+             env.getMessager().printMessage(Diagnostic.Kind.NOTE, \"{tag} dirs \" + System.getProperty(\"user.dir\") + \" \" + new java.io.File(\"x\").getAbsolutePath() + \" \" + java.nio.file.Paths.get(\"x\").toAbsolutePath());\n\
+             if (env.getOptions().containsKey(\"sleep\")) {{ try {{ Thread.sleep(30000); }} catch (InterruptedException e) {{ }} }}\n\
              System.err.println(\"{tag} stderr \" + System.getProperty(\"user.dir\").isEmpty());\n\
              }}\n\
              public boolean process(Set<? extends TypeElement> a, RoundEnvironment r) {{ return false; }}\n\
@@ -206,7 +209,13 @@ fn processors_do_not_leak_between_compilations() {
         let a = run(&one, &first);
         assert!(a.contains("first count=1"), "{a}");
         assert!(!a.contains("second"), "{a}");
+        let dirs = |dir: &Path| {
+            let x = dir.join("x");
+            format!("dirs {} {} {}", dir.display(), x.display(), x.display())
+        };
+        assert!(a.contains(&format!("first {}", dirs(&one))), "{a}");
         let b = run(&two, &second);
+        assert!(b.contains(&format!("second {}", dirs(&two))), "{b}");
         assert!(b.contains("second count=1"), "{b}");
         assert!(!b.contains("first"), "{b}");
     }
@@ -306,4 +315,160 @@ fn stale_or_broken_daemons_fall_back() {
     same(&plain, &run(Some(&daemons)));
     broken.join().unwrap();
     assert!(!sockets[0].exists());
+}
+
+#[test]
+fn a_silent_daemon_is_left_after_the_ack_timeout() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let dir = project(
+        root.path(),
+        "w",
+        "package p;\npublic class A { int x = \"s\"; }\n",
+    );
+    let run = |daemons: Option<&Daemons>| {
+        merapi(&dir, &jdk, daemons)
+            .args(["--mode=javac", "-cp"])
+            .arg(&dir)
+            .arg("-d")
+            .arg(dir.join("out"))
+            .arg(dir.join("src/p/A.java"))
+            .output()
+            .unwrap()
+    };
+    let plain = run(None);
+    same(&plain, &run(Some(&daemons)));
+    let socket = daemons.files("sock").remove(0);
+    daemons.kill("-KILL");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let _ = std::fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let silent = std::thread::spawn(move || listener.accept().map(|(stream, _)| stream));
+    let started = std::time::Instant::now();
+    same(&plain, &run(Some(&daemons)));
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert!(!socket.exists());
+    drop(silent.join().unwrap());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_daemon_does_not_keep_the_client_descriptors() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let dir = project(root.path(), "w", "package p;\npublic class A {}\n");
+    let mut fds = [0; 2];
+    assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+    let inherited = fds[1];
+    let mut command = merapi(&dir, &jdk, Some(&daemons));
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut command, move || {
+            libc::fcntl(inherited, libc::F_SETFD, 0);
+            Ok(())
+        });
+    }
+    let status = command
+        .args(["--mode=javac", "-cp"])
+        .arg(&dir)
+        .arg("-d")
+        .arg(dir.join("out"))
+        .arg(dir.join("src/p/A.java"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(daemons.pids().len(), 1);
+    unsafe { libc::close(fds[1]) };
+    let mut poll = libc::pollfd {
+        fd: fds[0],
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    assert_eq!(unsafe { libc::poll(&mut poll, 1, 5000) }, 1);
+    let mut byte = [0u8; 1];
+    assert_eq!(
+        unsafe { libc::read(fds[0], byte.as_mut_ptr().cast(), 1) },
+        0
+    );
+    unsafe { libc::close(fds[0]) };
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_killed_client_stops_its_compilation() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let processor = counting_processor(&jdk, root.path(), "slow");
+    let dir = project(root.path(), "w", "package p;\npublic class A {}\n");
+    let mut client = merapi(&dir, &jdk, Some(&daemons))
+        .args(["--mode=javac", "-Asleep", "-processor", "Counter"])
+        .arg("-processorpath")
+        .arg(&processor)
+        .arg("-cp")
+        .arg(&dir)
+        .arg("-d")
+        .arg(dir.join("out"))
+        .arg(dir.join("src/p/A.java"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while daemons.pids().is_empty() && started.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let pid = daemons.pids().remove(0);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    client.kill().unwrap();
+    client.wait().unwrap();
+    let proc_dir = PathBuf::from(format!("/proc/{pid}"));
+    let started = std::time::Instant::now();
+    while proc_dir.exists() && started.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(!proc_dir.exists());
+    assert!(daemons.pids().is_empty());
+    assert!(!dir.join("out/p/A.class").exists());
+}
+
+#[test]
+fn per_process_vm_options_keep_the_forked_path() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let processor = counting_processor(&jdk, root.path(), "log");
+    let dir = project(root.path(), "w", "package p;\npublic class A {}\n");
+    let run = |daemons: Option<&Daemons>| {
+        merapi(&dir, &jdk, daemons)
+            .args(["--mode=javac", "-J-Xlog:os=info", "-processor", "Counter"])
+            .arg("-processorpath")
+            .arg(&processor)
+            .arg("-cp")
+            .arg(&dir)
+            .arg("-d")
+            .arg(dir.join("out"))
+            .arg(dir.join("src/p/A.java"))
+            .output()
+            .unwrap()
+    };
+    let plain = run(None);
+    assert!(plain.status.success(), "{}", text(&plain.stderr));
+    let served = run(Some(&daemons));
+    assert!(served.status.success());
+    assert!(
+        text(&served.stdout).contains("[os]"),
+        "{}",
+        text(&served.stdout)
+    );
+    assert!(daemons.pids().is_empty());
 }
