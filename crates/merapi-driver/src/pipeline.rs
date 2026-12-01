@@ -153,7 +153,33 @@ fn parse_file(
     )
 }
 
+static IDLE_POOLS: std::sync::Mutex<Vec<rayon::ThreadPool>> = std::sync::Mutex::new(Vec::new());
+
+pub fn in_own_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
+    let idle = IDLE_POOLS.lock().ok().and_then(|mut idle| idle.pop());
+    let pool = idle.or_else(|| {
+        rayon::ThreadPoolBuilder::new()
+            .stack_size(crate::WORKER_STACK_SIZE)
+            .build()
+            .ok()
+    });
+    let Some(pool) = pool else {
+        return work();
+    };
+    let result = pool.install(work);
+    let kept = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if let Ok(mut idle) = IDLE_POOLS.lock()
+        && idle.len() < kept
+    {
+        idle.push(pool);
+    }
+    result
+}
+
 pub(crate) fn build_pool(options: &Options) {
+    if rayon::current_thread_index().is_some() {
+        return;
+    }
     let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
     if let Some(jobs) = options.jobs {
         pool = pool.num_threads(jobs);
@@ -1382,6 +1408,38 @@ fn canonical_absolute(absolute: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_pool_runs_while_the_global_pool_is_busy() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let _ = rayon::ThreadPoolBuilder::new()
+            .stack_size(crate::WORKER_STACK_SIZE)
+            .build_global();
+        let stop = AtomicBool::new(false);
+        let busy = AtomicUsize::new(0);
+        let threads = rayon::current_num_threads();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                rayon::broadcast(|_| {
+                    busy.fetch_add(1, Ordering::SeqCst);
+                    while !stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                })
+            });
+            while busy.load(Ordering::SeqCst) < threads {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let (done, result) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                let sum: u64 = in_own_pool(|| (0..1000u64).into_par_iter().sum());
+                let _ = done.send(sum);
+            });
+            let sum = result.recv_timeout(std::time::Duration::from_secs(60));
+            stop.store(true, Ordering::SeqCst);
+            assert_eq!(sum, Ok(499_500));
+        });
+    }
 
     #[test]
     fn canonical_paths_do_not_follow_later_directory_changes() {

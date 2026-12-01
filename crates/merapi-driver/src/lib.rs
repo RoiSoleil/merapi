@@ -13,6 +13,8 @@ mod release;
 mod report;
 mod times;
 
+pub use pipeline::in_own_pool;
+
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 

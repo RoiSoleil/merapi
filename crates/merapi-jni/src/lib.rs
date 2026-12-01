@@ -61,10 +61,12 @@ pub fn compile(
         .name("merapi".to_string())
         .stack_size(merapi_driver::MAIN_STACK_SIZE)
         .spawn(move || {
-            merapi_jvm::set_attach(attach);
-            let result = merapi_driver::run_api("javac", args, java_home, listener, task);
-            merapi_jvm::set_attach(None);
-            result
+            merapi_driver::in_own_pool(move || {
+                merapi_jvm::set_attach(attach);
+                let result = merapi_driver::run_api("javac", args, java_home, listener, task);
+                merapi_jvm::set_attach(None);
+                result
+            })
         })
         .map_err(|e| e.to_string())
         .and_then(|handle| handle.join().map_err(|p| panic_text(&*p)));
