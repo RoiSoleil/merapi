@@ -77,6 +77,20 @@ pub const NOT_IMPLEMENTED: MessageKey = MessageKey {
     ecj: "{0} is not implemented yet",
 };
 
+pub const NO_JAVA_LANG: MessageKey = MessageKey {
+    code: "M0018",
+    merapi: "cannot find package `java.lang` in the platform classes",
+    javac: "Unable to find package java.lang in platform classes",
+    ecj: "Unable to find package java.lang in platform classes",
+};
+
+pub const SYSTEM_CLASS_WRONG_VERSION: MessageKey = MessageKey {
+    code: "M0019",
+    merapi: "cannot access `{0}`: bad class file `{1}` has version {2}, this compiler reads up to {3}",
+    javac: "cannot access {0}\n  bad class file: {1}\n    class file has wrong version {2}, should be {3}\n    Please remove or make sure it appears in the correct subdirectory of the classpath.",
+    ecj: "cannot access {0}\n  bad class file: {1}\n    class file has wrong version {2}, should be {3}",
+};
+
 pub const NO_JDK: MessageKey = MessageKey {
     code: "M0011",
     merapi: "cannot find a JDK: set JAVA_HOME or put `java` on the PATH",

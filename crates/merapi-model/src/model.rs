@@ -84,6 +84,7 @@ struct ModuleEntry {
     source_dirs: Vec<Arc<Directory>>,
     patch: Vec<u32>,
     output: Option<Arc<Directory>>,
+    system: bool,
 }
 
 impl ModuleEntry {
@@ -97,6 +98,7 @@ impl ModuleEntry {
             source_dirs: Vec::new(),
             patch: Vec::new(),
             output: None,
+            system: false,
         }
     }
 }
@@ -117,6 +119,7 @@ struct BinaryModule {
     name: Symbol,
     info: Option<ModuleInfo>,
     entry: u32,
+    system: bool,
 }
 
 struct Patch {
@@ -237,28 +240,36 @@ impl Model {
                 Err(e) => bad_class_path.push((path.clone(), e)),
             }
         }
-        let modular = options.platform.as_ref().is_some_and(Platform::is_modular);
+        let modular = options
+            .platform
+            .as_ref()
+            .map_or(options.modules.no_system, Platform::is_modular);
         let unnamed_entries = class_path.len();
         let mut binary_modules = Vec::new();
         let mut patches = Vec::new();
         let mut unnamed_jars = Vec::new();
         let mut source_outputs = Vec::new();
         if modular {
-            for found in modules::scan_module_path(
-                &options.modules.module_path,
-                options.multi_release,
-                &mut unnamed_jars,
-            ) {
-                let (name, info, entry) = match found {
-                    Found::Explicit { info, entry } => (info.name, Some(info), entry),
-                    Found::Automatic { name, entry } => (Symbol::intern(&name), None, entry),
-                };
-                binary_modules.push(BinaryModule {
-                    name,
-                    info,
-                    entry: class_path.len() as u32,
-                });
-                class_path.push(entry);
+            let paths = [
+                (&options.modules.upgrade_module_path, true),
+                (&options.modules.module_path, false),
+            ];
+            for (path, system) in paths {
+                for found in
+                    modules::scan_module_path(path, options.multi_release, &mut unnamed_jars)
+                {
+                    let (name, info, entry) = match found {
+                        Found::Explicit { info, entry } => (info.name, Some(info), entry),
+                        Found::Automatic { name, entry } => (Symbol::intern(&name), None, entry),
+                    };
+                    binary_modules.push(BinaryModule {
+                        name,
+                        info,
+                        entry: class_path.len() as u32,
+                        system,
+                    });
+                    class_path.push(entry);
+                }
             }
             for source in &options.modules.source_modules {
                 let output = source.output.as_deref().filter(|d| d.is_dir());
@@ -470,9 +481,15 @@ impl Model {
                 .iter()
                 .map(|m| m.name.as_str())
                 .collect();
+            let upgraded: FxHashSet<&str> = self
+                .binary_modules
+                .iter()
+                .filter(|b| b.system)
+                .map(|b| b.name.as_str())
+                .collect();
             if let Some(platform) = &self.platform {
                 for name in platform.modules().unwrap_or_default() {
-                    if sources.contains(name.as_str()) {
+                    if sources.contains(name.as_str()) || upgraded.contains(name.as_str()) {
                         continue;
                     }
                     let name = Symbol::intern(&name);
@@ -532,6 +549,7 @@ impl Model {
                 let mut entry = ModuleEntry::new(binary.name, kind);
                 let _ = entry.info.set(Ok(binary.info.clone()));
                 entry.entry = Some(binary.entry);
+                entry.system = binary.system;
                 for p in self.class_path[binary.entry as usize].packages() {
                     local_packages
                         .entry(Symbol::intern(&p))
@@ -595,6 +613,11 @@ impl Model {
 
     pub fn module_kind(&self, module: ModuleId) -> ModuleKind {
         self.module_entry(module).kind
+    }
+
+    pub fn is_system_module(&self, module: ModuleId) -> bool {
+        let entry = self.module_entry(module);
+        entry.kind == ModuleKind::Platform || entry.system
     }
 
     pub fn module_info(&self, module: ModuleId) -> Result<Option<&ModuleInfo>> {
@@ -786,12 +809,12 @@ impl Model {
                 .is_none_or(|r| r >= 11);
             let java_se = self
                 .module("java.se")
-                .filter(|m| self.module_kind(*m) == ModuleKind::Platform && observable_ok(m));
+                .filter(|m| self.is_system_module(*m) && observable_ok(m));
             if !all_api && let Some(se) = java_se {
                 enabled.push(se);
             }
             for m in self.modules() {
-                if self.module_kind(m) != ModuleKind::Platform || !observable_ok(&m) {
+                if !self.is_system_module(m) || !observable_ok(&m) {
                     continue;
                 }
                 let Ok(Some(info)) = self.module_info(m) else {
@@ -820,7 +843,7 @@ impl Model {
             let found: Vec<ModuleId> = match added {
                 modules::ALL_SYSTEM => self
                     .modules()
-                    .filter(|m| self.module_kind(*m) == ModuleKind::Platform && observable_ok(m))
+                    .filter(|m| self.is_system_module(*m) && observable_ok(m))
                     .collect(),
                 modules::ALL_MODULE_PATH => self
                     .modules()
@@ -828,7 +851,8 @@ impl Model {
                         matches!(
                             self.module_kind(*m),
                             ModuleKind::Binary | ModuleKind::Automatic
-                        ) && observable_ok(m)
+                        ) && !self.is_system_module(*m)
+                            && observable_ok(m)
                     })
                     .collect(),
                 "" | modules::ALL_DEFAULT => Vec::new(),

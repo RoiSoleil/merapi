@@ -538,3 +538,140 @@ fn single_module_matches_javac() {
     ];
     compare_all(&jdk, root, &cases);
 }
+
+#[test]
+fn upgrade_module_path_and_system_match_javac() {
+    let Some(jdk) = jdk::latest() else {
+        eprintln!("no JDK found: system module tests skipped");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    prebuild(
+        &jdk,
+        root,
+        "upgrade/java.compiler",
+        &[
+            (
+                "module-info.java",
+                "module java.compiler {\n    exports javax.lang.model;\n    exports extra;\n}\n",
+            ),
+            (
+                "javax/lang/model/Fake.java",
+                "package javax.lang.model;\npublic class Fake { }\n",
+            ),
+            (
+                "extra/Extra.java",
+                "package extra;\npublic class Extra { }\n",
+            ),
+        ],
+    );
+    let upgrade = root.join("prebuilt/upgrade").display().to_string();
+    let upgraded = "public class U {\n    javax.lang.model.Fake f;\n    extra.Extra e;\n}\n";
+    let sequenced = "public class S {\n    java.util.SequencedCollection<String> s;\n}\n";
+    let home = jdk.home.display().to_string();
+    let mut cases: Vec<(Fixture, Option<&str>)> = vec![
+        (
+            fixture(
+                root,
+                "upgrade",
+                &[("src/U.java", upgraded)],
+                &["--upgrade-module-path", &upgrade],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "upgrade-replaces",
+                &[(
+                    "src/V.java",
+                    "public class V {\n    javax.lang.model.SourceVersion v;\n}\n",
+                )],
+                &["--upgrade-module-path", &upgrade],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "upgrade-limit",
+                &[("src/U.java", upgraded)],
+                &[
+                    "--upgrade-module-path",
+                    &upgrade,
+                    "--limit-modules",
+                    "java.base",
+                ],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "upgrade-not-module-path",
+                &[("src/U.java", upgraded)],
+                &[
+                    "--upgrade-module-path",
+                    &upgrade,
+                    "--add-modules",
+                    "ALL-MODULE-PATH",
+                ],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "upgrade-named",
+                &[
+                    (
+                        "src/module-info.java",
+                        "module m {\n    requires java.compiler;\n}\n",
+                    ),
+                    (
+                        "src/m/W.java",
+                        "package m;\npublic class W {\n    extra.Extra e;\n    javax.lang.model.Fake f;\n    java.sql.Connection c;\n}\n",
+                    ),
+                ],
+                &["--upgrade-module-path", &upgrade],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "system-current",
+                &[("src/S.java", sequenced)],
+                &["--system", &home],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "system-not-a-jdk",
+                &[("src/S.java", sequenced)],
+                &["--system", &upgrade],
+            ),
+            None,
+        ),
+    ];
+    let others: Vec<String> = jdk::discover()
+        .into_iter()
+        .filter(|j| j.feature >= 9 && j.feature != jdk.feature)
+        .map(|j| j.home.display().to_string())
+        .collect();
+    for (i, other) in others.iter().enumerate() {
+        cases.push((
+            fixture(
+                root,
+                &format!("system-other-{i}"),
+                &[("src/S.java", sequenced)],
+                &["--system", other],
+            ),
+            None,
+        ));
+    }
+    compare_all(&jdk, root, &cases);
+}

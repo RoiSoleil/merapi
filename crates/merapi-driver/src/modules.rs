@@ -220,6 +220,8 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
     let m = &options.modules;
     let mut out = ModuleOptions {
         module_path: m.module_path.clone().unwrap_or_default(),
+        upgrade_module_path: m.upgrade_module_path.clone().unwrap_or_default(),
+        no_system: m.system.as_deref() == Some("none"),
         add_modules: m.add_modules.clone(),
         limit_modules: m.limit_modules.clone(),
         add_exports: m

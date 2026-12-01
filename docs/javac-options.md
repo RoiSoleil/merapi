@@ -38,9 +38,9 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 | `-s` | done | `Filer` source output. |
 | `--source`, `-source` | done | |
 | `--source-path`, `-sourcepath` | done | |
-| `--system` | partial | Validated, the running JDK image is used. |
+| `--system` | done | M6: the image of the given JDK, `none` for no system modules; checked like `Locations.SystemModulesLocationHandler`. |
 | `--target`, `-target` | done | |
-| `--upgrade-module-path` | partial | Parsed, not used for lookup. |
+| `--upgrade-module-path` | done | M6: its modules replace the system modules of the same name, like `ModuleFinder`. |
 | `-verbose` | accepted | No verbose output. |
 | `--version`, `-version`, `--full-version`, `-fullversion` | done | |
 | `-Werror` | done | `warnings found and -Werror specified` where `JavaCompiler.errorCount()` reports it. |

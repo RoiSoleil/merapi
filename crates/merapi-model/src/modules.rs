@@ -6,6 +6,8 @@ use crate::symbols::ModuleInfo;
 #[derive(Clone, Debug, Default)]
 pub struct ModuleOptions {
     pub module_path: Vec<PathBuf>,
+    pub upgrade_module_path: Vec<PathBuf>,
+    pub no_system: bool,
     pub source_modules: Vec<SourceModule>,
     pub add_modules: Vec<String>,
     pub limit_modules: Vec<String>,

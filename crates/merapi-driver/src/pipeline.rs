@@ -50,6 +50,14 @@ pub fn find_java_home() -> Option<PathBuf> {
     None
 }
 
+pub(crate) fn valid_system(home: &Path) -> bool {
+    let current = find_java_home().and_then(|h| std::fs::canonicalize(h).ok());
+    if current.is_some() && std::fs::canonicalize(home).ok() == current {
+        return true;
+    }
+    home.join("lib").join("jrt-fs.jar").is_file() && home.join("lib").join("modules").is_file()
+}
+
 pub(crate) fn release_value(home: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(home.join("release")).ok()?;
     let prefix = format!("{key}=");
@@ -371,9 +379,26 @@ pub fn compile(
             return reporter.finish();
         };
         let release = levels.release;
-        let platform = match release {
-            Some(r) if r != jdk => Platform::release(&java_home, r),
-            _ => Platform::current(&java_home),
+        let system = match options.modules.system.as_deref() {
+            Some("none") => None,
+            Some(home) => Some(PathBuf::from(home)),
+            None => Some(java_home.clone()),
+        };
+        if options.modules.system.is_some()
+            && let Some(feature) = system.as_deref().and_then(jdk_feature)
+            && feature > jdk
+        {
+            reporter.emit(&[Diagnostic::error(messages::SYSTEM_CLASS_WRONG_VERSION)
+                .arg("module-info")
+                .arg("/modules/java.base/module-info.class")
+                .arg(format!("{}.0", 44 + feature))
+                .arg(format!("{}.0", 44 + jdk))]);
+            return reporter.finish();
+        }
+        let platform = match (release, system) {
+            (Some(r), _) if r != jdk => Platform::release(&java_home, r).map(Some),
+            (_, Some(home)) => Platform::current(&home).map(Some),
+            (_, None) => Ok(None),
         };
         let platform = match platform {
             Ok(p) => p,
@@ -407,7 +432,7 @@ pub fn compile(
         }
         let setup = crate::modules::setup(options, &units, explicit, source_level >= 9);
         let mut model = match Model::new(ModelOptions {
-            platform: Some(platform),
+            platform,
             class_path,
             modules: setup.options.clone(),
             multi_release: Some(levels.target),
@@ -444,6 +469,14 @@ pub fn compile(
         structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
         structure.extend(crate::modules::structure_diagnostics(&model, &units));
         reporter.emit(&structure);
+        if options.modules.system.as_deref() == Some("none")
+            && source_level >= 9
+            && model.module("java.base").is_none()
+        {
+            reporter.emit(&[Diagnostic::error(messages::NO_JAVA_LANG)]);
+            reporter.flush();
+            return reporter.finish();
+        }
         if structure
             .iter()
             .any(|d| d.severity == merapi_diag::Severity::Error)

@@ -497,6 +497,16 @@ fn compile(
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
         return ExitCode::CommandLine;
     }
+    if let Some(home) = options.modules.system.as_deref()
+        && home != "none"
+        && !pipeline::valid_system(std::path::Path::new(home))
+    {
+        let diagnostic = Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)
+            .arg("--system")
+            .arg(home);
+        let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
+        return ExitCode::CommandLine;
+    }
     let mut module_sources = Vec::new();
     if let Some(list) = &options.modules.module {
         match modules::module_sources(options, list) {
