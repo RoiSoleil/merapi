@@ -1,0 +1,1 @@
+--module-source-path src/msp --patch-module a=src/extra/a --patch-module b=src/extra/b

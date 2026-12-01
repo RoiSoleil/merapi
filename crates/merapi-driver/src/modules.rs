@@ -268,6 +268,18 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
         let mut roots: Vec<String> = Vec::new();
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
+            if let Some((name, _)) = patch_dirs.iter().find(|(_, d)| path.starts_with(d)) {
+                file_modules[i] = Some(name.clone());
+                let on_msp = absolute_dirs.iter().any(|(n, _)| n == name);
+                if i < explicit {
+                    if on_msp && !roots.contains(name) {
+                        roots.push(name.clone());
+                    } else if !on_msp && !out.patch_roots.contains(name) {
+                        out.patch_roots.push(name.clone());
+                    }
+                }
+                continue;
+            }
             let found = absolute_dirs
                 .iter()
                 .filter(|(_, d)| path.starts_with(d))
