@@ -161,6 +161,36 @@ pub(crate) fn build_pool(options: &Options) {
     let _ = pool.build_global();
 }
 
+fn largest_first<I: Sync, T: Send + Sync>(
+    items: &[I],
+    size: impl Fn(&I) -> usize,
+    work: impl Fn(&I) -> T + Sync,
+) -> Vec<T> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(size(&items[i])));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: Vec<std::sync::OnceLock<T>> = (0..items.len())
+        .map(|_| std::sync::OnceLock::new())
+        .collect();
+    rayon::scope(|scope| {
+        for _ in 0..rayon::current_num_threads().min(items.len()) {
+            scope.spawn(|_| {
+                loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&i) = order.get(k) else {
+                        break;
+                    };
+                    let _ = slots[i].set(work(&items[i]));
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| slot.into_inner().expect("every item is processed"))
+        .collect()
+}
+
 fn path_warnings(options: &Options) -> Vec<Diagnostic> {
     use crate::options::SearchPathKind;
     use merapi_check::lint_messages as lm;
@@ -366,10 +396,11 @@ pub fn compile(
             .map(|&f| sources.get(f).path().to_path_buf())
             .collect();
         let pending = crate::processing::start(options, home, &paths);
-        let parsed: Vec<_> = files
-            .par_iter()
-            .map(|&file| parse_file(sources, file, source_level))
-            .collect();
+        let parsed = largest_first(
+            &files,
+            |file| sources.get(*file).text().len(),
+            |&file| parse_file(sources, file, source_level),
+        );
         for (file, unit, diagnostics) in parsed {
             parsed_cache.insert(file, (unit, diagnostics));
         }
@@ -449,6 +480,15 @@ pub fn compile(
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
     let mut discovery: Option<std::collections::HashSet<FileId>> = None;
+    let text_blocks = reporter
+        .lint
+        .is_enabled(merapi_check::lint::category_bit("text-blocks"));
+    let dangling = jdk >= 23
+        && reporter
+            .lint
+            .is_enabled(merapi_check::lint::category_bit("dangling-doc-comments"));
+    let mut lint_cache: std::collections::HashMap<FileId, (Vec<Diagnostic>, Vec<Diagnostic>)> =
+        std::collections::HashMap::new();
     loop {
         reporter.buffer = Some(Vec::new());
         reporter.emit(&implicit_diagnostics);
@@ -458,22 +498,41 @@ pub fn compile(
             .copied()
             .filter(|f| !parsed_cache.contains_key(f))
             .collect();
-        let fresh: Vec<_> = missing
-            .par_iter()
-            .map(|&file| parse_file(sources, file, source_level))
-            .collect();
+        let size = |file: &FileId| sources.get(*file).text().len();
+        let fresh = largest_first(&missing, size, |&file| {
+            parse_file(sources, file, source_level)
+        });
         for (file, unit, diagnostics) in fresh {
             parsed_cache.insert(file, (unit, diagnostics));
         }
+        if text_blocks || dangling {
+            let unlinted: Vec<FileId> = files
+                .iter()
+                .copied()
+                .filter(|f| !lint_cache.contains_key(f))
+                .collect();
+            let linted = largest_first(&unlinted, size, |&file| {
+                let (unit, diagnostics) = &parsed_cache[&file];
+                let root = merapi_syntax::SyntaxNode::new_root(unit.green.clone());
+                let mut all = diagnostics.clone();
+                let mut deferred = Vec::new();
+                if text_blocks {
+                    let warnings = merapi_check::lint::text_block_warnings(file, &root, jdk >= 26);
+                    if jdk >= 26 {
+                        deferred.extend(warnings);
+                    } else {
+                        all = merge_by_position(all, warnings);
+                    }
+                }
+                if dangling {
+                    deferred.extend(merapi_check::dangling_doc_comments(file, &root, jdk < 26));
+                }
+                (all, deferred)
+            });
+            lint_cache.extend(unlinted.into_iter().zip(linted));
+        }
         let mut syntax_errors = false;
         let mut deferred_lints: Vec<Diagnostic> = Vec::new();
-        let text_blocks = reporter
-            .lint
-            .is_enabled(merapi_check::lint::category_bit("text-blocks"));
-        let dangling = jdk >= 23
-            && reporter
-                .lint
-                .is_enabled(merapi_check::lint::category_bit("dangling-doc-comments"));
         let mut units = Vec::with_capacity(files.len());
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
@@ -481,27 +540,12 @@ pub fn compile(
             syntax_errors |= diagnostics
                 .iter()
                 .any(|d| d.severity == merapi_diag::Severity::Error);
-            if text_blocks || dangling {
-                let root = merapi_syntax::SyntaxNode::new_root(unit.green.clone());
-                let mut all = diagnostics.clone();
-                if text_blocks {
-                    let warnings = merapi_check::lint::text_block_warnings(*file, &root, jdk >= 26);
-                    if jdk >= 26 {
-                        deferred_lints.extend(warnings);
-                    } else {
-                        all = merge_by_position(all, warnings);
-                    }
+            match lint_cache.get(file) {
+                Some((all, deferred)) => {
+                    reporter.emit(all);
+                    deferred_lints.extend(deferred.iter().cloned());
                 }
-                if dangling {
-                    deferred_lints.extend(merapi_check::dangling_doc_comments(
-                        *file,
-                        &root,
-                        jdk < 26,
-                    ));
-                }
-                reporter.emit(&all);
-            } else {
-                reporter.emit(diagnostics);
+                None => reporter.emit(diagnostics),
             }
             units.push(ParsedFile {
                 file: unit.file,
