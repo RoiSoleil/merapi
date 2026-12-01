@@ -352,6 +352,11 @@ impl Types<'_> {
         if info.is_constructor() {
             return false;
         }
+        if let Some(other_info) = self.model.method(other)
+            && other_info.params.len() != info.params.len()
+        {
+            return false;
+        }
         let owner_type = self.declared_type(m.class);
         if self.is_overridable_in(other, m.class) && self.is_subclass(m.class, other.class) {
             let mt = self.method_type(&owner_type, m);
