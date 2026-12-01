@@ -333,6 +333,7 @@ errors/field-ambiguity-scopes
 errors/final-assign
 errors/final-fields-attr
 errors/flexible-ctor-errors
+errors/extraneous-semicolon
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
@@ -481,6 +482,7 @@ lints/capture-fbound-where
 lints/cast-polymorphic
 lints/deprecated-override
 lints/deprecated-types
+lints/extraneous-semicolon-release17
 lints/maxwarns
 lints/notes-plural
 lints/nowarn

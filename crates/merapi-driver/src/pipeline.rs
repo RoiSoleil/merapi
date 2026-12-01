@@ -85,6 +85,13 @@ fn parse_file(
     };
     let parse = merapi_syntax::parse_with(source.text(), options);
     let mut diagnostics = parse.diagnostics(file);
+    if source_level < 21 {
+        for d in &mut diagnostics {
+            if d.key.code == merapi_syntax::messages::EXTRANEOUS_SEMICOLON.code {
+                d.severity = merapi_diag::Severity::Warning;
+            }
+        }
+    }
     let (green, _, _) = parse.into_parts();
     let root = merapi_syntax::SyntaxNode::new_root(green.clone());
     let features = merapi_check::features::source_diagnostics(file, &root, source_level);
