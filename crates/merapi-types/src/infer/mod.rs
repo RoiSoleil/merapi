@@ -218,65 +218,6 @@ impl std::fmt::Debug for VarToken {
     }
 }
 
-#[derive(Default)]
-pub struct SlotCaptures {
-    vars: Vec<Vec<Arc<CapturedType>>>,
-    eager: Vec<(Type, Type)>,
-}
-
-pub type CaptureSlots = Arc<parking_lot::Mutex<SlotCaptures>>;
-
-pub(crate) fn eager_capture(slots: &CaptureSlots, from: &Type) -> Option<Type> {
-    slots
-        .lock()
-        .eager
-        .iter()
-        .find(|(f, _)| f == from)
-        .map(|(_, c)| c.clone())
-}
-
-pub(crate) fn record_eager_capture(slots: &CaptureSlots, from: &Type, captured: &Type) {
-    let mut s = slots.lock();
-    if s.eager.len() < SLOT_CAPTURES && !s.eager.iter().any(|(f, _)| f == from) {
-        s.eager.push((from.clone(), captured.clone()));
-    }
-}
-
-const SLOT_CAPTURES: usize = 32;
-
-#[derive(Clone)]
-pub(crate) struct CaptureSlot(CaptureSlots, usize);
-
-pub fn slots_mention(slots: &CaptureSlots, t: &Type) -> bool {
-    let (known, eager): (Vec<Arc<CapturedType>>, Vec<Type>) = {
-        let s = slots.lock();
-        (
-            s.vars.iter().flatten().cloned().collect(),
-            s.eager.iter().map(|(_, c)| c.clone()).collect(),
-        )
-    };
-    let mut ids: Vec<u64> = known.iter().map(|k| k.id()).collect();
-    for c in &eager {
-        crate::types::mentions(c, &mut |x| {
-            if let Type::Captured(cv) = x {
-                ids.push(cv.id());
-            }
-            false
-        });
-    }
-    !ids.is_empty()
-        && crate::types::mentions(
-            t,
-            &mut |x| matches!(x, Type::Captured(c) if ids.contains(&c.id())),
-        )
-}
-
-impl std::fmt::Debug for CaptureSlot {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "CaptureSlot({})", self.1)
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct VarData {
     pub(crate) var: InferVar,
@@ -286,7 +227,6 @@ pub(crate) struct VarData {
     bounds: [Vec<Type>; 3],
     pub(crate) inst: Option<Type>,
     actions: VecDeque<Action>,
-    slot: Option<CaptureSlot>,
 }
 
 impl VarData {
@@ -300,7 +240,6 @@ pub struct InferenceContext {
     vars: RefCell<Vec<VarData>>,
     created: RefCell<Vec<Arc<VarToken>>>,
     cache: RefCell<FxHashMap<(bool, Type, Type), bool>>,
-    anchored: std::cell::Cell<bool>,
     nested: RefCell<Vec<(u32, crate::resolve::NestedPoly)>>,
 }
 
@@ -313,7 +252,6 @@ impl InferenceContext {
             vars: RefCell::new(Vec::new()),
             created: RefCell::new(Vec::new()),
             cache: RefCell::new(FxHashMap::default()),
-            anchored: std::cell::Cell::new(false),
             nested: RefCell::new(Vec::new()),
         }
     }
@@ -324,17 +262,8 @@ impl InferenceContext {
             vars: RefCell::new(self.vars.borrow().clone()),
             created: RefCell::new(self.created.borrow().clone()),
             cache: RefCell::new(FxHashMap::default()),
-            anchored: std::cell::Cell::new(self.anchored.get()),
             nested: RefCell::new(self.nested.borrow().clone()),
         }
-    }
-
-    pub(crate) fn anchor(&self) {
-        self.anchored.set(true);
-    }
-
-    pub(crate) fn is_anchored(&self) -> bool {
-        self.anchored.get()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -422,7 +351,6 @@ impl InferenceContext {
             bounds: [Vec::new(), Vec::new(), Vec::new()],
             inst: None,
             actions: VecDeque::new(),
-            slot: None,
         };
         {
             let mut vars = self.vars.borrow_mut();
@@ -517,12 +445,6 @@ impl InferenceContext {
         }
         d.actions
             .push_back(Action::PropagateBounds { t: bound, kind });
-    }
-
-    pub(crate) fn set_capture_slot(&self, v: InferVar, slots: CaptureSlots, index: usize) {
-        if let Some(idx) = self.index(v) {
-            self.vars.borrow_mut()[idx].slot = Some(CaptureSlot(slots, index));
-        }
     }
 
     pub(crate) fn set_throws(&self, v: InferVar) {
@@ -1096,36 +1018,9 @@ impl InferenceContext {
                     Some(Type::Captured(c)) => (c.wildcard.clone(), c.formal),
                     _ => (merapi_model::Wildcard::Unbounded, None),
                 };
-                let slot = self.var_data(v).and_then(|d| d.slot);
-                if let Some(CaptureSlot(slots, i)) = &slot {
-                    let known = slots.lock().vars.get(*i).cloned().unwrap_or_default();
-                    if let Some(c) = known.into_iter().find(|c| {
-                        std::mem::discriminant(&c.wildcard) == std::mem::discriminant(&wildcard)
-                            && c.formal == formal
-                            && types.is_same_type(c.upper(), &upper)
-                            && types.is_same_type(&c.lower, &lower)
-                    }) {
-                        let current = c.with_wildcard(wildcard);
-                        let mut s = slots.lock();
-                        if let Some(entries) = s.vars.get_mut(*i)
-                            && let Some(at) = entries.iter().position(|e| e.id() == c.id())
-                        {
-                            entries[at] = current.clone();
-                        }
-                        return Ok(Type::Captured(current));
-                    }
-                }
-                let c = CapturedType::new(wildcard, formal, upper, lower);
-                if let Some(CaptureSlot(slots, i)) = slot {
-                    let mut s = slots.lock();
-                    if s.vars.len() <= i {
-                        s.vars.resize(i + 1, Vec::new());
-                    }
-                    if s.vars[i].len() < SLOT_CAPTURES {
-                        s.vars[i].push(c.clone());
-                    }
-                }
-                Ok(Type::Captured(c))
+                Ok(Type::Captured(CapturedType::new(
+                    wildcard, formal, upper, lower,
+                )))
             }
         }
     }

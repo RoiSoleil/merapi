@@ -13,8 +13,6 @@ use crate::ir::*;
 use crate::messages;
 use crate::resolve::Cand;
 
-pub(crate) const SLOTS_MREF: u32 = 1;
-
 pub struct CallArgs<'c> {
     pub exprs: Vec<Expr>,
     pub types: Vec<ArgType<'c>>,
@@ -628,19 +626,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Outcome::Failed
             }
         }
-    }
-
-    pub(crate) fn capture_slots_at(
-        &self,
-        pos: merapi_span::TextSize,
-        role: u32,
-    ) -> merapi_types::CaptureSlots {
-        self.cx
-            .capture_slots
-            .borrow_mut()
-            .entry((pos, role))
-            .or_default()
-            .clone()
     }
 
     fn reattribute_poly(

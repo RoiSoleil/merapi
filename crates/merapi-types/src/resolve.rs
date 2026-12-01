@@ -813,13 +813,10 @@ pub struct PartialCall<'d> {
     poly: Vec<Option<PolyRecord<'d>>>,
     nodes: Vec<DeferredNode<'d>>,
     captured_ret: CaptureCache,
-    capture_slots: std::cell::RefCell<Option<CaptureSlots>>,
     key: std::cell::Cell<Option<u32>>,
 }
 
 type CaptureCache = std::cell::RefCell<Option<(Type, Type)>>;
-
-pub type CaptureSlots = crate::infer::CaptureSlots;
 
 impl PartialCall<'_> {
     pub fn return_type(&self, types: &Types) -> Type {
@@ -832,10 +829,6 @@ impl PartialCall<'_> {
 
     pub fn set_key(&self, key: u32) {
         self.key.set(Some(key));
-    }
-
-    pub fn set_capture_slots(&self, slots: CaptureSlots) {
-        *self.capture_slots.borrow_mut() = Some(slots);
     }
 
     pub fn thrown_types(&self, types: &Types) -> Vec<Type> {
@@ -933,9 +926,7 @@ impl<'a> Ri<'a> {
     }
 
     fn outer_nonempty(&self) -> bool {
-        self.outer()
-            .iter()
-            .any(|ic| !ic.is_empty() || ic.is_anchored())
+        self.outer().iter().any(|ic| !ic.is_empty())
     }
 }
 
@@ -1244,7 +1235,6 @@ impl Types<'_> {
                     poly,
                     nodes: std::mem::take(&mut nodes),
                     captured_ret: Default::default(),
-                    capture_slots: Default::default(),
                     key: Default::default(),
                 })));
             }
@@ -1286,7 +1276,7 @@ impl Types<'_> {
                 if !warn.has_non_silent_unchecked() {
                     let should_propagate = self.should_propagate(&mt.ret, &ri, &ic);
                     let new_ret = self
-                        .generate_return_constraints(&ri, &mt, &ic, None, None)
+                        .generate_return_constraints(&ri, &mt, &ic, None)
                         .map_err(MethodCheckError::Inference)?;
                     mt.ret = new_ret;
                     if should_propagate {
@@ -1328,43 +1318,8 @@ impl Types<'_> {
         })
     }
 
-    pub fn instantiate_in_context(
-        &self,
-        partial: &Rc<PartialCall<'_>>,
-        formal: &Type,
-    ) -> Result<Instantiated, MethodCheckDetail> {
-        let outer = InferenceContext::new(self);
-        outer.anchor();
-        let mut warn = Warner::new();
-        let rec = self.check_poly_call(
-            partial,
-            formal,
-            false,
-            &[&outer],
-            None,
-            DeferredMode::Check,
-            &mut warn,
-        )?;
-        if matches!(rec, PolyRecord::Propagated { .. }) {
-            outer
-                .solve(self, &mut warn)
-                .map_err(MethodCheckDetail::Inference)?;
-        }
-        let mut inst = self.finish_root(&rec, &outer);
-        inst.unchecked = warn.has_non_silent_unchecked();
-        Ok(inst)
-    }
-
     fn finish_poly(&self, rec: &PolyRecord, ic: &InferenceContext) -> Instantiated {
         self.finish_nested(&rec.detach(), ic)
-    }
-
-    fn finish_root(&self, rec: &PolyRecord, ic: &InferenceContext) -> Instantiated {
-        let mut inst = self.finish_poly(rec, ic);
-        if matches!(rec, PolyRecord::Propagated { .. }) {
-            inst.nested = self.finish_records(ic);
-        }
-        inst
     }
 
     fn finish_records(&self, ic: &InferenceContext) -> Vec<(u32, Instantiated)> {
@@ -1463,7 +1418,6 @@ impl Types<'_> {
         mt: &MethodType,
         ic: &InferenceContext,
         cache: Option<&CaptureCache>,
-        slots: Option<&CaptureSlots>,
     ) -> Result<Type, InferenceError> {
         let outer = ri.outer();
         let mut from = mt.ret.clone();
@@ -1490,9 +1444,6 @@ impl Types<'_> {
                         VarKind::Captured,
                         true,
                     );
-                    if let Some(s) = slots {
-                        ic.set_capture_slot(vars[i], s.clone(), i);
-                    }
                 }
                 from = self.subst(&from, &caps, &var_types);
             }
@@ -1507,9 +1458,9 @@ impl Types<'_> {
                     self.object_type()
                 }
             }
-            Ri::Assign(pt) => self.return_target(&mut qtype, &from, pt, ri, ic, cache, slots)?,
+            Ri::Assign(pt) => self.return_target(&mut qtype, &from, pt, ri, ic, cache)?,
             Ri::Arg { formal, .. } => {
-                self.return_target(&mut qtype, &from, formal, ri, ic, cache, slots)?
+                self.return_target(&mut qtype, &from, formal, ri, ic, cache)?
             }
         };
         let mut ics: Vec<&InferenceContext> = vec![ic];
@@ -1552,14 +1503,13 @@ impl Types<'_> {
         ri: &Ri,
         ic: &InferenceContext,
         cache: Option<&CaptureCache>,
-        slots: Option<&CaptureSlots>,
     ) -> Result<Type, InferenceError> {
         if let Type::Infer(v) = qtype
             && ic.owns(*v)
         {
             let v = *v;
             if self.needs_eager_instantiation(v, pt, ic) {
-                return self.reference_to_target_constraint(v, pt, ri, ic, cache, slots);
+                return self.reference_to_target_constraint(v, pt, ri, ic, cache);
             }
             return Ok(pt.clone());
         }
@@ -1592,28 +1542,11 @@ impl Types<'_> {
         ri: &Ri,
         ic: &InferenceContext,
         cache: Option<&CaptureCache>,
-        slots: Option<&CaptureSlots>,
     ) -> Result<Type, InferenceError> {
         let mut w = Warner::new();
         ic.solve_vars(self, &[v], &mut w)?;
         let inst = ic.as_inst_type(self, &Type::Infer(v));
-        let captured = match slots.and_then(|s| crate::infer::eager_capture(s, &inst)) {
-            Some(c) => {
-                if let Some(cell) = cache {
-                    *cell.borrow_mut() = Some((inst.clone(), c.clone()));
-                }
-                c
-            }
-            None => {
-                let c = self.cached_capture(cache, &inst);
-                if let Some(s) = slots
-                    && c != inst
-                {
-                    crate::infer::record_eager_capture(s, &inst, &c);
-                }
-                c
-            }
-        };
+        let captured = self.cached_capture(cache, &inst);
         let mut w2 = Warner::new();
         if self.is_convertible_in(&captured, to, &mut w2, ri.outer()) {
             Ok(self.object_type())
@@ -2013,22 +1946,6 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
-        let slots = partial.capture_slots.borrow().clone();
-        if outer.is_empty()
-            && let Some(slots) = slots
-            && crate::infer::slots_mention(&slots, formal)
-        {
-            let context = InferenceContext::new(self);
-            context.anchor();
-            let rec =
-                self.check_poly_call(partial, formal, strict, &[&context], None, mode, warn)?;
-            if matches!(rec, PolyRecord::Propagated { .. }) {
-                context
-                    .solve(self, warn)
-                    .map_err(MethodCheckDetail::Inference)?;
-            }
-            return Ok(PolyRecord::Solved(self.finish_root(&rec, &context)));
-        }
         let nested = partial.ic.duplicate();
         let ri = Ri::Arg {
             ics: outer,
@@ -2044,13 +1961,7 @@ impl Types<'_> {
         if !partial.unchecked {
             let should_propagate = self.should_propagate(&mt.ret, &ri, &nested);
             let new_ret = self
-                .generate_return_constraints(
-                    &ri,
-                    &mt,
-                    &nested,
-                    Some(&partial.captured_ret),
-                    partial.capture_slots.borrow().as_ref(),
-                )
+                .generate_return_constraints(&ri, &mt, &nested, Some(&partial.captured_ret))
                 .map_err(MethodCheckDetail::Inference)?;
             mt.ret = new_ret;
             if should_propagate {
@@ -2198,7 +2109,6 @@ impl Types<'_> {
                 poly,
                 nodes,
                 captured_ret: Default::default(),
-                capture_slots: Default::default(),
                 key: Default::default(),
             })),
         }

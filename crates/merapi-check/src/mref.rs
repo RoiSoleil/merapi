@@ -125,6 +125,10 @@ pub(crate) const CAPTURE_RESULT: u32 = 1;
 pub(crate) const CAPTURE_ARG: u32 = 2;
 const CAPTURE_PARAM: u32 = 3;
 
+fn mref_key(pos: TextSize) -> u32 {
+    u32::from(pos) | 0x8000_0000
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn mref_qualifier(&mut self, m: &ast::MethodRef) -> Option<Qual> {
         let q = m.qualifier()?;
@@ -762,7 +766,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             mt.check_method(&cap, m, &args, targs, l.phase, target)
         };
         if let Ok(Instantiation::Partial(p)) = &r {
-            p.set_capture_slots(self.capture_slots_at(pos, crate::infer::SLOTS_MREF));
+            p.set_key(mref_key(pos));
         }
         Some(r)
     }
@@ -914,33 +918,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             ),
             Kind::ArrayClone => MethodType::new(Vec::new(), lookup.site.clone(), Vec::new()),
             _ => {
-                let inst = match self.mref_instantiate_checked(
-                    &lookup,
-                    targs.as_deref(),
-                    target,
-                    pos,
-                ) {
+                let forced = self
+                    .nested_insts
+                    .get(&mref_key(pos))
+                    .filter(|i| i.method == lookup.method)
+                    .cloned();
+                let inst = match forced
+                    .map(|i| Ok(Instantiation::Done(Box::new(i))))
+                    .or_else(|| {
+                        self.mref_instantiate_checked(&lookup, targs.as_deref(), target, pos)
+                    }) {
                     Some(Ok(i)) => Some(i),
                     Some(Err(e)) if !void => {
                         let checked =
                             |i: &Instantiation| !matches!(i, Instantiation::Done(d) if d.unchecked);
-                        let nested = self
-                            .recaptured_instance(&lookup, targs.as_deref(), &desc.ret, pos)
-                            .filter(checked);
                         targeted_error = Some(e);
-                        nested.or_else(|| {
-                            self.target_free_return(&lookup)
-                                .then(|| {
-                                    self.mref_instantiate(
-                                        &lookup,
-                                        targs.as_deref(),
-                                        Target::None,
-                                        pos,
-                                    )
-                                })
-                                .flatten()
-                                .filter(checked)
-                        })
+                        self.target_free_return(&lookup)
+                            .then(|| {
+                                self.mref_instantiate(&lookup, targs.as_deref(), Target::None, pos)
+                            })
+                            .flatten()
+                            .filter(checked)
                     }
                     _ => None,
                 };
@@ -1111,27 +1109,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.types().take_capture_where()
         );
         self.error(messages::FUNCTIONAL_PROB, at, &[msg, frag]);
-    }
-
-    fn recaptured_instance(
-        &self,
-        lookup: &Lookup,
-        targs: Option<&[Type]>,
-        ret: &Type,
-        pos: TextSize,
-    ) -> Option<Instantiation<'static>> {
-        let mt = self.types().mt?;
-        let slots = self.capture_slots_at(pos, crate::infer::SLOTS_MREF);
-        if !merapi_types::slots_mention(&slots, ret) {
-            return None;
-        }
-        let Some(Instantiation::Partial(p)) =
-            self.mref_instantiate(lookup, targs, Target::AnyPoly, pos)
-        else {
-            return None;
-        };
-        let inst = mt.instantiate_in_context(&p, ret).ok()?;
-        Some(Instantiation::Done(Box::new(inst)))
     }
 
     fn target_free_return(&self, lookup: &Lookup) -> bool {
