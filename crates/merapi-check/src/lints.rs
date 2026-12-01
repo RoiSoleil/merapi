@@ -602,12 +602,61 @@ impl Attr<'_, '_> {
         node: &SyntaxNode,
     ) {
         self.warn_deprecated_class(class, pos, node);
+        self.check_auxiliary(class, pos, node);
         if !self.constant_only && crate::lint::is_proprietary(self.model(), class) {
             let simple = self.types().simple_name(class);
             let simple = simple.rsplit('.').next().unwrap_or_default().to_string();
             let at = self.span_at(pos, node);
             self.diags
                 .push(crate::lint::proprietary_warning(&simple, at));
+        }
+    }
+
+    fn check_auxiliary(&mut self, class: ClassId, pos: merapi_span::TextSize, node: &SyntaxNode) {
+        use merapi_model::Flags;
+        let bit = crate::lint::category_bit("auxiliaryclass");
+        let options = &self.cx.sources.options;
+        if self.constant_only || options.lints & bit == 0 {
+            return;
+        }
+        let model = self.model();
+        let Ok(info) = model.complete(class) else {
+            return;
+        };
+        if info.nesting != merapi_model::Nesting::TopLevel || info.flags.contains(Flags::PUBLIC) {
+            return;
+        }
+        let simple = info.simple_name.as_str();
+        let sources = self.cx.sources;
+        let file = match sources.class_index(class) {
+            Some(i) => {
+                let data = &sources.files[sources.classes()[i].file];
+                if data.file == self.cx.file || data.path.file_stem().is_some_and(|s| s == simple) {
+                    return;
+                }
+                merapi_diag::display_path(&data.path)
+            }
+            None => match info.source_file {
+                Some(sf)
+                    if sf.as_str().ends_with(".java")
+                        && sf.as_str() != format!("{simple}.java") =>
+                {
+                    sf.to_string()
+                }
+                _ => return,
+            },
+        };
+        if model.class_package(class) != model.class_package(self.cx.class) {
+            return;
+        }
+        let at = self.span_at(pos, node);
+        let args = [simple.to_string(), file];
+        if options.javac >= 25 {
+            self.warn("auxiliaryclass", lm::AUXILIARY_CLASS_ACCESSED, at, &args);
+        } else if self.suppress & bit == 0 {
+            let mut d = merapi_diag::Diagnostic::warning(lm::AUXILIARY_CLASS_ACCESSED).at(at);
+            d.args = args.to_vec();
+            self.diags.push(d);
         }
     }
 

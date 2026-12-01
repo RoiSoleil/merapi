@@ -342,3 +342,10 @@ pub const TRAILING_WHITE_SPACE_WILL_BE_REMOVED_ROOT: MessageKey = MessageKey {
     javac: "trailing white space will be removed",
     ecj: "trailing white space will be removed",
 };
+
+pub const AUXILIARY_CLASS_ACCESSED: MessageKey = MessageKey {
+    code: "W4041",
+    merapi: "auxiliary class `{0}` in {1} should not be accessed from outside its own source file",
+    javac: "auxiliary class {0} in {1} should not be accessed from outside its own source file",
+    ecj: "auxiliary class {0} in {1} should not be accessed from outside its own source file",
+};

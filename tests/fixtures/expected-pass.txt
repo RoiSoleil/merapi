@@ -484,6 +484,7 @@ errors/xdiags-verbose
 errors/xplugin-not-found
 errors/yield-call
 lints/anonymous-class-positions
+lints/auxiliaryclass
 lints/capture-fbound-where
 lints/cast-polymorphic
 lints/deprecated-override
