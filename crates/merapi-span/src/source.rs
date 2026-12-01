@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::RwLock;
 use text_size::{TextRange, TextSize};
@@ -36,18 +36,22 @@ pub struct SourceFile {
     id: FileId,
     path: PathBuf,
     text: Arc<str>,
-    line_starts: Vec<TextSize>,
+    line_starts: OnceLock<Vec<TextSize>>,
 }
 
 impl SourceFile {
     fn new(id: FileId, path: PathBuf, text: Arc<str>) -> SourceFile {
-        let line_starts = compute_line_starts(&text);
         SourceFile {
             id,
             path,
             text,
-            line_starts,
+            line_starts: OnceLock::new(),
         }
+    }
+
+    fn line_starts(&self) -> &[TextSize] {
+        self.line_starts
+            .get_or_init(|| compute_line_starts(&self.text))
     }
 
     pub fn id(&self) -> FileId {
@@ -63,20 +67,20 @@ impl SourceFile {
     }
 
     pub fn line_count(&self) -> usize {
-        self.line_starts.len()
+        self.line_starts().len()
     }
 
     pub fn line_index(&self, offset: TextSize) -> usize {
-        match self.line_starts.binary_search(&offset) {
+        match self.line_starts().binary_search(&offset) {
             Ok(index) => index,
             Err(index) => index - 1,
         }
     }
 
     pub fn line_range(&self, line_index: usize) -> TextRange {
-        let start = self.line_starts[line_index];
-        let end = self
-            .line_starts
+        let line_starts = self.line_starts();
+        let start = line_starts[line_index];
+        let end = line_starts
             .get(line_index + 1)
             .copied()
             .unwrap_or_else(|| TextSize::of(&*self.text));
@@ -91,7 +95,7 @@ impl SourceFile {
 
     pub fn line_col(&self, offset: TextSize) -> LineCol {
         let line_index = self.line_index(offset);
-        let start = self.line_starts[line_index];
+        let start = self.line_starts()[line_index];
         let prefix = &self.text[TextRange::new(start, offset)];
         LineCol {
             line: line_index as u32 + 1,

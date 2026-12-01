@@ -537,17 +537,30 @@ fn compile(
         let _ = write!(out.stderr, "{}", usage_text(options.mode));
         return ExitCode::CommandLine;
     }
+    pipeline::build_pool(options);
+    let loaded: Vec<_> = {
+        use rayon::prelude::*;
+        paths
+            .par_iter()
+            .map(|path| {
+                std::fs::read(path).map(|bytes| match charset.decode(&bytes) {
+                    Ok(text) => Ok(std::sync::Arc::<str>::from(text)),
+                    Err(unmappable) => Err((bytes, unmappable)),
+                })
+            })
+            .collect()
+    };
     let mut status = ExitCode::Ok;
     let mut files = Vec::new();
-    for path in &paths {
+    for (path, read) in paths.iter().zip(loaded) {
         let shown = merapi_diag::display_path(path);
-        let diagnostic = match std::fs::read(path) {
-            Ok(bytes) => match charset.decode(&bytes) {
+        let diagnostic = match read {
+            Ok(decoded) => match decoded {
                 Ok(text) => {
                     files.push(sources.add(path.clone(), text));
                     continue;
                 }
-                Err(unmappable) => {
+                Err((bytes, unmappable)) => {
                     let valid = charset
                         .decode(&bytes[..unmappable.offset])
                         .unwrap_or_default();

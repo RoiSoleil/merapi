@@ -153,6 +153,14 @@ fn parse_file(
     )
 }
 
+pub(crate) fn build_pool(options: &Options) {
+    let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
+    if let Some(jobs) = options.jobs {
+        pool = pool.num_threads(jobs);
+    }
+    let _ = pool.build_global();
+}
+
 fn path_warnings(options: &Options) -> Vec<Diagnostic> {
     use crate::options::SearchPathKind;
     use merapi_check::lint_messages as lm;
@@ -309,11 +317,6 @@ pub fn compile(
         }
         crate::release::Outcome::Fail => return ExitCode::CommandLine,
     };
-    let mut pool = rayon::ThreadPoolBuilder::new().stack_size(crate::WORKER_STACK_SIZE);
-    if let Some(jobs) = options.jobs {
-        pool = pool.num_threads(jobs);
-    }
-    let _ = pool.build_global();
     let mut times = crate::times::Times::new(options.times);
     times.mark("setup");
     let mut files: Vec<FileId> = files.to_vec();
