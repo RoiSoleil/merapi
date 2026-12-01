@@ -99,6 +99,7 @@ pub struct Header {
     pub methods: Vec<MethodSource>,
     pub fields: Vec<FieldSource>,
     pub diagnostics: Vec<Diagnostic>,
+    pub where_pending: Vec<(usize, Vec<Type>)>,
     pub throws_pending: Vec<(Type, Type, Span)>,
     pub record: Option<RecordHeader>,
 }
@@ -229,6 +230,36 @@ pub fn node_span(file: FileId, pos: TextSize, node: &SyntaxNode) -> Span {
 
 pub fn token_span(file: FileId, token: &SyntaxToken) -> Span {
     Span::new(file, token.text_range())
+}
+
+fn javac_type_pos(node: &SyntaxNode) -> TextSize {
+    match node.kind() {
+        ARRAY_TYPE => {
+            let mut element = node.clone();
+            while element.kind() == ARRAY_TYPE {
+                match element.first_child() {
+                    Some(child) => element = child,
+                    None => break,
+                }
+            }
+            let end = element.text_range().end();
+            node.descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == L_BRACK && t.text_range().start() >= end)
+                .map_or_else(|| crate::attr::start(node), |t| t.text_range().start())
+        }
+        CLASS_TYPE => match node
+            .children_with_tokens()
+            .filter(|e| !e.kind().is_trivia())
+            .last()
+        {
+            Some(rowan::NodeOrToken::Node(args)) if args.kind() == TYPE_ARGUMENTS => {
+                crate::attr::start(&args)
+            }
+            _ => crate::lints::type_name_pos(node),
+        },
+        _ => crate::attr::start(node),
+    }
 }
 
 pub fn first_token(node: &SyntaxNode, kind: merapi_syntax::SyntaxKind) -> Option<SyntaxToken> {
@@ -2251,6 +2282,7 @@ impl Sources {
             return Err(Error::new(ErrorKind::Cycle, "cyclic inheritance"));
         }
         let mut diagnostics = Vec::new();
+        let mut where_pending = Vec::new();
         let mut throws_pending = Vec::new();
         let types = Types::new(model, &self.syms);
         let mut scope = self.type_scope(model, index);
@@ -3077,16 +3109,26 @@ impl Sources {
                         &methods[ci].params,
                     );
                     let generated_sig = local_sig(&types, &type_vars, id, &[], name, &params);
+                    let shown: Vec<Type> = methods[ci]
+                        .type_params
+                        .iter()
+                        .map(|v| Type::TypeVar(*v))
+                        .chain(methods[ci].params.iter().cloned())
+                        .collect();
+                    where_pending.push((diagnostics.len(), shown));
                     diagnostics.push(
                         Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE)
                             .arg(generated_sig)
                             .arg(declared.clone())
                             .at(Span::new(
                                 file.file,
-                                TextRange::empty(self.class_pos(index)),
+                                TextRange::empty(self.generated_record_member_pos(
+                                    index,
+                                    decl.as_ref(),
+                                    !matches!(r.canonical, Some((_, CanonicalKind::Implicit))),
+                                )),
                             )),
                     );
-                    continue;
                 }
                 methods.push(MethodInfo {
                     name: Symbol::intern(name),
@@ -3169,6 +3211,7 @@ impl Sources {
             methods: method_sources,
             fields: field_sources,
             diagnostics,
+            where_pending,
             throws_pending,
             record,
         });
@@ -3455,6 +3498,41 @@ impl Sources {
         self.throws_diagnostics_in(model, header, None)
     }
 
+    pub fn header_diagnostics(&self, model: &Model, header: &Header) -> Vec<Diagnostic> {
+        let mut out = header.diagnostics.clone();
+        if !header.where_pending.is_empty() {
+            let types = Types::new(model, &self.syms);
+            for (i, shown) in &header.where_pending {
+                let d = out[*i].clone();
+                out[*i] = d.arg(types.where_clause(shown));
+            }
+        }
+        out
+    }
+
+    fn generated_record_member_pos(
+        &self,
+        index: usize,
+        decl: Option<&ast::TypeDecl>,
+        explicit_canonical: bool,
+    ) -> TextSize {
+        let last = match decl {
+            Some(ast::TypeDecl::RecordDecl(d)) => d.header().and_then(|h| h.components().last()),
+            _ => None,
+        };
+        let Some(c) = last else {
+            return self.class_pos(index);
+        };
+        let pos = if explicit_canonical {
+            c.name().map(|t| t.text_range().start())
+        } else if let Some(t) = first_token(c.syntax(), ELLIPSIS) {
+            Some(t.text_range().start())
+        } else {
+            c.ty().map(|t| javac_type_pos(t.syntax()))
+        };
+        pos.unwrap_or_else(|| self.class_pos(index))
+    }
+
     pub fn throws_diagnostics_in(
         &self,
         model: &Model,
@@ -3511,7 +3589,7 @@ impl Sources {
             }
             out.extend(self.supers(model, index).diagnostics.iter().cloned());
             if let Some(header) = self.header(model, index) {
-                out.extend(header.diagnostics.iter().cloned());
+                out.extend(self.header_diagnostics(model, header));
             }
         }
         for (slot, file) in import_slots.into_iter().rev() {

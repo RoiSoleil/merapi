@@ -445,6 +445,7 @@ errors/record-accessor-override
 errors/record-compact-abrupt
 errors/record-component-qualified-annotation
 errors/record-equals-erasure-clash
+errors/record-equals-erasure-clash-position
 errors/record-errors
 errors/record-generic-equals-erasure-clash
 errors/release-invalid

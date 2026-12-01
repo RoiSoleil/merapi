@@ -150,7 +150,7 @@ pub const ALREADY_DEFINED_FIELD: MessageKey = MessageKey {
 pub const NAME_CLASH_SAME_ERASURE: MessageKey = MessageKey {
     code: "M2643",
     merapi: "name clash: `{0}` and `{1}` have the same erasure",
-    javac: "name clash: {0} and {1} have the same erasure",
+    javac: "name clash: {0} and {1} have the same erasure{2}",
     ecj: "Erasure of method {1} is the same as another method in this type",
 };
 

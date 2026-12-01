@@ -1619,7 +1619,7 @@ pub fn attribute_with<'a>(
         crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
     ) {
         diagnostics.extend(sources.supers(model, index).diagnostics.iter().cloned());
-        diagnostics.extend(header.diagnostics.iter().cloned());
+        diagnostics.extend(sources.header_diagnostics(model, header));
     }
     let decl = sources.decl(index);
     let is_enum = sources.is_enum(index);

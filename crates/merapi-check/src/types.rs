@@ -512,6 +512,74 @@ impl<'a> Types<'a> {
         }
     }
 
+    pub fn where_clause(&self, tys: &[Type]) -> String {
+        let mut vars = Vec::new();
+        for t in tys {
+            self.collect_type_vars(t, &mut vars);
+        }
+        if vars.is_empty() {
+            return String::new();
+        }
+        let model = self.model;
+        let names: Vec<String> = vars
+            .iter()
+            .map(|v| self.display(&Type::TypeVar(*v)))
+            .collect();
+        let mut out = if vars.len() == 1 {
+            format!("\n  where {} is a type-variable:", names[0])
+        } else {
+            format!("\n  where {} are type-variables:", names.join(","))
+        };
+        for (v, name) in vars.iter().zip(&names) {
+            let Some(info) = model.type_var_info(*v) else {
+                continue;
+            };
+            let bounds: Vec<Type> = info.bounds().cloned().collect();
+            let bounds = if bounds.is_empty() {
+                "Object".to_string()
+            } else {
+                self.display_list(&bounds)
+            };
+            let owner = match info.owner {
+                merapi_model::TypeVarOwner::Class(c) => {
+                    format!("{} {}", self.symbol_kind_name(c), self.class_display(c))
+                }
+                merapi_model::TypeVarOwner::Method(m) => match model.method(m) {
+                    Some(mi) => {
+                        let tvars: Vec<Type> =
+                            mi.type_params.iter().map(|v| Type::TypeVar(*v)).collect();
+                        let name = if mi.is_constructor() {
+                            self.simple_name(m.class)
+                        } else {
+                            mi.name.to_string()
+                        };
+                        let mut params = self.display_list(&mi.params);
+                        if mi.is_varargs() && params.ends_with("[]") {
+                            params.truncate(params.len() - 2);
+                            params.push_str("...");
+                        }
+                        format!(
+                            "{} <{}>{}({})",
+                            if mi.is_constructor() {
+                                "constructor"
+                            } else {
+                                "method"
+                            },
+                            self.display_list(&tvars),
+                            name,
+                            params
+                        )
+                    }
+                    None => String::new(),
+                },
+            };
+            out.push_str(&format!(
+                "\n    {name} extends {bounds} declared in {owner}"
+            ));
+        }
+        out
+    }
+
     pub fn display_list(&self, types: &[Type]) -> String {
         types
             .iter()
