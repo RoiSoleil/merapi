@@ -614,7 +614,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn line_of(&self, pos: TextSize) -> u16 {
-        self.source.line_col(pos).line.min(u16::MAX as u32) as u16
+        (self.source.line_index(pos) + 1).min(u16::MAX as usize) as u16
     }
 
     pub fn stat_begin(&mut self, pos: TextSize) {
