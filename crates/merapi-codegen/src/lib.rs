@@ -195,6 +195,7 @@ pub fn generate(
         0x1DFF
     };
     let mut uses_indy = false;
+    let mut member_refs = rustc_hash::FxHashMap::default();
     for m in &unit.methods {
         let is_static = m.flags.contains(Flags::STATIC);
         let code = match &m.body {
@@ -210,6 +211,7 @@ pub fn generate(
                     ctor,
                     m.ret.clone(),
                 );
+                g.member_refs = std::mem::take(&mut member_refs);
                 g.enter_table(&m.locals);
                 for &p in &m.params {
                     g.param(p);
@@ -230,6 +232,7 @@ pub fn generate(
                 if let Some(what) = g.internal_error {
                     return Err(WriteError::Internal(what));
                 }
+                member_refs = std::mem::take(&mut g.member_refs);
                 let (code, indy) = g.finish();
                 uses_indy |= indy;
                 Some(code)
@@ -330,6 +333,7 @@ pub fn generate(
             false,
             Type::Void,
         );
+        g.member_refs = std::mem::take(&mut member_refs);
         if unit.uses_assert {
             let top = merapi_check::outermost_class(model, unit.class);
             g.gen_assertions_init(unit.decl_pos, model.class_name(top));

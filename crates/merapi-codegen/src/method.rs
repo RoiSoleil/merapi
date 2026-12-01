@@ -145,6 +145,7 @@ pub struct MethodGen<'a, 'u> {
     pub opts: &'a CodegenOptions,
     pub pool: &'a mut ConstantPoolBuilder,
     pub uses_indy: bool,
+    pub member_refs: FxHashMap<(MemberRef, bool), u16>,
     code: CodeBuilder,
     tables: Vec<Table<'u>>,
     next_reg: u16,
@@ -312,6 +313,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             opts,
             pool,
             uses_indy: false,
+            member_refs: FxHashMap::default(),
             code: {
                 let mut code = CodeBuilder::new();
                 code.compress_catch_table = true;
@@ -1594,8 +1596,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn member_ref(&mut self, m: &MemberRef, field: bool) -> u16 {
+        if let Some(&i) = self.member_refs.get(&(*m, field)) {
+            return i;
+        }
         let owner = self.model.class_name(m.owner);
-        if field {
+        let i = if field {
             self.pool
                 .field_ref(owner.as_str(), m.name.as_str(), m.descriptor.as_str())
         } else if m.owner_is_interface {
@@ -1604,7 +1609,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         } else {
             self.pool
                 .method_ref(owner.as_str(), m.name.as_str(), m.descriptor.as_str())
-        }
+        };
+        self.member_refs.insert((*m, field), i);
+        i
     }
 
     fn convert(&mut self, from: PrimitiveType, to: PrimitiveType) {
