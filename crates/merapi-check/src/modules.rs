@@ -364,6 +364,30 @@ pub fn directives(
                     flags |= ACC_STATIC_PHASE;
                 }
                 let dep = model.module(target.as_str());
+                if dep.is_some_and(|d| model.module_kind(d) == merapi_model::ModuleKind::Automatic)
+                {
+                    let transitive_bit = crate::lint::category_bit("requires-transitive-automatic");
+                    let transitive =
+                        r.is_transitive() && cx.sources.options.lints & transitive_bit != 0;
+                    let (key, lint) = if transitive {
+                        (
+                            crate::lint_messages::REQUIRES_TRANSITIVE_AUTOMATIC,
+                            "requires-transitive-automatic",
+                        )
+                    } else {
+                        (
+                            crate::lint_messages::REQUIRES_AUTOMATIC,
+                            "requires-automatic",
+                        )
+                    };
+                    let options = &cx.sources.options;
+                    let d = Diagnostic::warning(key).at(name_span(file, &n));
+                    if options.javac >= 25 {
+                        diagnostics.push(d.lint(lint));
+                    } else if options.lints & crate::lint::category_bit(lint) != 0 {
+                        diagnostics.push(d);
+                    }
+                }
                 out.requires
                     .push((target, flags, dep.and_then(module_version)));
             }

@@ -356,3 +356,17 @@ pub const OUTPUT_FILE_CLASH: MessageKey = MessageKey {
     javac: "output file written more than once: {0}",
     ecj: "output file written more than once: {0}",
 };
+
+pub const REQUIRES_AUTOMATIC: MessageKey = MessageKey {
+    code: "W4043",
+    merapi: "requires directive for an automatic module",
+    javac: "requires directive for an automatic module",
+    ecj: "requires directive for an automatic module",
+};
+
+pub const REQUIRES_TRANSITIVE_AUTOMATIC: MessageKey = MessageKey {
+    code: "W4044",
+    merapi: "requires transitive directive for an automatic module",
+    javac: "requires transitive directive for an automatic module",
+    ecj: "requires transitive directive for an automatic module",
+};

@@ -498,6 +498,7 @@ lints/overloads
 lints/override-interfaces
 lints/override-unchecked-ret
 lints/rawtypes-class-argument
+lints/requires-automatic
 lints/serial-overrides
 lints/source8-internal-api
 lints/sun-proprietary
