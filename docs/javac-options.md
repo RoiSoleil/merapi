@@ -83,46 +83,48 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 
 Defaults, `@SuppressWarnings` support and the aggregated notes follow `Lint.LintCategory` and
 `compiler.properties` flags. "done" means the javac checks of the category are implemented and
-compared with javac 27 by fixtures under `tests/fixtures/lints`.
+compared with javac 21, 25 and 27 by fixtures under `tests/fixtures/lints` (exact stderr).
+Expensive checks (this-escape, overloads, exports, text-blocks, dangling-doc-comments, path,
+output-file-clash) only run when their category is enabled.
 
 | Category | Default | Status | Notes |
 |---|---|---|---|
-| `auxiliaryclass` | off | planned | |
+| `auxiliaryclass` | off | done | `Check.checkForBadAuxiliaryClassAccess` on type names; untagged before javac 25 like javac 21. |
 | `cast` | off | done | |
-| `classfile` | off | planned | Class file reading warnings. |
-| `dangling-doc-comments` | off | planned | |
+| `classfile` | off | planned | `ClassReader` warnings (unknown enum constants, missing annotation methods, inconsistent `InnerClasses`). |
+| `dangling-doc-comments` | off | done | `JavacParser` comment queue replayed on the CST (javac 23+), deferred to the declaration's attribution. |
 | `dep-ann` | on (source 9+) | done | Javadoc `@deprecated` is read. |
 | `deprecation` | off, aggregated | done | Members and types, signatures before bodies; `deprecated.annotation.has.no.effect` planned. |
 | `divzero` | off | done | |
 | `empty` | off | done | |
-| `exports` | off | planned | |
+| `exports` | off | done | `Check.checkLeaksNotAccessible`; `@Documented` annotations and implicit record accessors not scanned. |
 | `fallthrough` | off | done | |
 | `finally` | off | done | |
-| `identity` (`synchronization`) | on | planned | |
+| `identity` (`synchronization`) | on | partial | `synchronized` on value-based classes (`synchronization` before javac 25); `@RequiresIdentity` checks planned. |
 | `incubating` | on | done | M6. |
 | `lossy-conversions` | off | done | Compound assignments and shift counts. |
 | `missing-explicit-ctor` | off | done | |
 | `module` | on | partial | M6 warnings. |
-| `opens` | on | planned | |
+| `opens` | on | done | `package.empty.or.not.found` (M6). |
 | `options` | on for javac's default-enabled warnings | done | |
-| `output-file-clash` | off | planned | |
-| `overloads` | off | planned | |
-| `overrides` | off | partial | `equals` without `hashCode`; varargs overriding planned. |
-| `path` | off | planned | |
+| `output-file-clash` | off | done | Canonical paths of written class files, like `BaseFileManager.newOutputToPath`. |
+| `overloads` | off | done | `Check.checkPotentiallyAmbiguousOverloads`. |
+| `overrides` | off | done | `equals` without `hashCode`, varargs overriding. |
+| `path` | off | partial | Class path, source path and module path elements (`Locations.SearchPath.addFile`); manifest `Class-Path` not checked. |
 | `preview` | on | partial | Preview notes. |
 | `processing` | off | done | Reported by the javac host. |
 | `rawtypes` | off | done | |
 | `removal` | on, aggregated | done | |
-| `requires-automatic`, `requires-transitive-automatic` | off / on | planned | |
-| `restricted` | off | planned | |
-| `serial` | off | partial | Classes: serialVersionUID, serialPersistentFields, instance fields, constructors; method shapes, enums, records and interfaces planned. |
+| `requires-automatic`, `requires-transitive-automatic` | off / on | done | `Check.checkModuleRequires` with `Log`'s fallback; untagged before javac 25. |
+| `restricted` | off | done | Calls of `@Restricted` methods. |
+| `serial` | off | partial | Classes: serialVersionUID, serialPersistentFields, instance fields, constructors, serialization method shapes, `Externalizable`; enums, records, interfaces and value classes planned. |
 | `static` | off | done | |
 | `strictfp` | on (source 17+) | done | |
-| `text-blocks` | off | planned | |
-| `this-escape` | off | planned | |
+| `text-blocks` | off | done | `TextBlockSupport.checkWhitespace`; suppressible from javac 26. |
+| `this-escape` | off | done | `ThisEscapeAnalyzer`, javac 21/22 and 25+ algorithms (23/24 emulated as 25). |
 | `try` | off | done | |
 | `unchecked` | off, aggregated | done | |
-| `varargs` | off | partial | Redundant `@SafeVarargs`; unsafe use of the varargs parameter planned. |
+| `varargs` | off | done | Redundant `@SafeVarargs`, unsafe use of the varargs parameter. |
 | `sun.proprietary` (not a category) | always | done | Strict: not affected by `-nowarn`, `-Xmaxwarns` or `@SuppressWarnings`. |
 
 ## Reporting
