@@ -118,6 +118,65 @@ fn parse_file(
     )
 }
 
+fn path_warnings(options: &Options) -> Vec<Diagnostic> {
+    use merapi_check::lint_messages as lm;
+    let mut out = Vec::new();
+    let class_path: Vec<PathBuf> = if options.class_path.is_empty() {
+        std::env::var_os("CLASSPATH")
+            .map(|cp| std::env::split_paths(&cp).collect())
+            .unwrap_or_default()
+    } else {
+        options.class_path.clone()
+    };
+    let lists = [
+        Some(class_path),
+        options.source_path.clone(),
+        options.modules.module_path.clone(),
+    ];
+    for (i, list) in lists.iter().enumerate() {
+        let Some(list) = list else { continue };
+        let mut seen: Vec<&PathBuf> = Vec::new();
+        for path in list {
+            if path.as_os_str().is_empty() || seen.contains(&path) {
+                continue;
+            }
+            seen.push(path);
+            let shown = merapi_diag::display_path(path);
+            let warning = |key| Diagnostic::warning(key).lint("path").arg(shown.clone());
+            if !path.exists() {
+                out.push(warning(lm::PATH_ELEMENT_NOT_FOUND));
+                continue;
+            }
+            if i == 2 || !path.is_file() {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let lower = name.to_ascii_lowercase();
+            if name.ends_with(".jmod")
+                || name == "modules"
+                || lower.ends_with(".jar")
+                || lower.ends_with(".zip")
+            {
+                continue;
+            }
+            let mut magic = [0u8; 4];
+            let zip = std::fs::File::open(path)
+                .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+                .is_ok()
+                && (magic == *b"PK\x03\x04" || magic == *b"PK\x05\x06");
+            out.push(warning(if zip {
+                lm::UNEXPECTED_ARCHIVE_FILE
+            } else {
+                lm::INVALID_ARCHIVE_FILE
+            }));
+        }
+    }
+    out
+}
+
 fn merge_by_position(syntax: Vec<Diagnostic>, features: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let pos = |d: &Diagnostic| d.primary.as_ref().map(|l| u32::from(l.span.range.start()));
     let mut out = Vec::with_capacity(syntax.len() + features.len());
@@ -191,6 +250,12 @@ pub fn compile(
         .min(JAVA_FEATURE);
     let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref());
     reporter.emit(&validation);
+    if reporter
+        .lint
+        .is_enabled(merapi_check::lint::category_bit("path"))
+    {
+        reporter.emit(&path_warnings(options));
+    }
     let levels = match outcome {
         crate::release::Outcome::Ok(levels) => {
             reporter.lint = crate::lints::LintConfig::new(&options.flags, levels.source);

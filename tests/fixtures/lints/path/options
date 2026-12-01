@@ -1,0 +1,1 @@
+-Xlint:path -cp missing:options:src/P.java:missing.jar:missing -sourcepath nosrc

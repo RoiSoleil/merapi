@@ -497,6 +497,7 @@ lints/options-disabled
 lints/overloads
 lints/override-interfaces
 lints/override-unchecked-ret
+lints/path
 lints/rawtypes-class-argument
 lints/requires-automatic
 lints/serial-overrides

@@ -370,3 +370,24 @@ pub const REQUIRES_TRANSITIVE_AUTOMATIC: MessageKey = MessageKey {
     javac: "requires transitive directive for an automatic module",
     ecj: "requires transitive directive for an automatic module",
 };
+
+pub const PATH_ELEMENT_NOT_FOUND: MessageKey = MessageKey {
+    code: "W4046",
+    merapi: "bad path element \"{0}\": no such file or directory",
+    javac: "bad path element \"{0}\": no such file or directory",
+    ecj: "bad path element \"{0}\": no such file or directory",
+};
+
+pub const UNEXPECTED_ARCHIVE_FILE: MessageKey = MessageKey {
+    code: "W4047",
+    merapi: "Unexpected extension for archive file: {0}",
+    javac: "Unexpected extension for archive file: {0}",
+    ecj: "Unexpected extension for archive file: {0}",
+};
+
+pub const INVALID_ARCHIVE_FILE: MessageKey = MessageKey {
+    code: "W4048",
+    merapi: "Unexpected file on path: {0}",
+    javac: "Unexpected file on path: {0}",
+    ecj: "Unexpected file on path: {0}",
+};
