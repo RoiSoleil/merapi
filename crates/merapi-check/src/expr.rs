@@ -1658,7 +1658,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::error(pos);
         }
-        self.warn_unsafe_varargs_use(&v);
         let syms = self.syms();
         let ok = match (&v.ty, &target) {
             (Type::Primitive(a), Type::Primitive(b)) => {
@@ -1677,6 +1676,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::INCONVERTIBLE_CAST, at, &args);
             return Expr::error(pos);
         }
+        self.warn_unsafe_varargs_use(&v, &target);
         if v.ty.is_reference()
             && target.is_reference()
             && self.types().is_castable_conv(&v.ty, &target)

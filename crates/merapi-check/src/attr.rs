@@ -1251,8 +1251,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.types().is_subtype_unchecked(s, t) == crate::generics::Conversion::Unchecked
     }
 
-    pub fn warn_unsafe_varargs_use(&mut self, e: &Expr) {
+    pub fn warn_unsafe_varargs_use(&mut self, e: &Expr, target: &Type) {
         if let Some(p) = self.unsafe_varargs
+            && matches!(target, Type::Class(_) | Type::Array(_))
             && matches!(e.kind, ExprKind::Local(l) if l == p)
             && e.ty == self.locals[p.index()].ty
         {
@@ -1273,26 +1274,39 @@ impl<'a, 'c> Attr<'a, 'c> {
         phase: u8,
         args: &[Expr],
     ) {
-        if self.unsafe_varargs.is_none() {
+        if self.unsafe_varargs.is_none() || args.is_empty() {
             return;
         }
-        let last = cand.params.len().saturating_sub(1);
+        let (_, declared) = self.declared_signature(cand);
+        let last = declared.len().saturating_sub(1);
         let varargs = cand.flags.contains(Flags::VARARGS);
         for (i, a) in args.iter().enumerate() {
-            if !(varargs && phase < 3 && i == last) {
-                self.warn_unsafe_varargs_use(a);
-            }
+            let target = if varargs && i >= last {
+                if phase < 3 {
+                    continue;
+                }
+                match declared.last() {
+                    Some(Type::Array(elem)) => (**elem).clone(),
+                    _ => continue,
+                }
+            } else {
+                match declared.get(i) {
+                    Some(t) => t.clone(),
+                    None => continue,
+                }
+            };
+            self.warn_unsafe_varargs_use(a, &target);
         }
     }
 
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
-        self.warn_unsafe_varargs_use(&e);
         if let Some(key) = self.conversion_error(&e, target) {
             let at = self.span_of(node);
             let args = [self.display(&e.ty), self.display(target)];
             self.error(key, at, &args);
             return Expr::new(e.kind, Type::Error, e.pos);
         }
+        self.warn_unsafe_varargs_use(&e, target);
         if self.is_unchecked_conversion(&e.ty, target) {
             let at = self.span_of(node);
             let args = [self.display(&e.ty), self.display(target)];

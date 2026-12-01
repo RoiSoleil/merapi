@@ -147,7 +147,8 @@ impl Attr<'_, '_> {
         let cx = self.cx;
         let info = cx.info;
         let model = self.model();
-        if cx.sources.options.source < 9
+        if cx.sources.options.lints & crate::lint::category_bit("missing-explicit-ctor") == 0
+            || cx.sources.options.source < 9
             || info.flags.contains(Flags::ENUM)
             || info
                 .superclass_id()

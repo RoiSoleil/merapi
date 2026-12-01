@@ -35,7 +35,7 @@ impl Attr<'_, '_> {
         );
     }
 
-    fn declared_signature(&self, cand: &Cand) -> (Vec<Type>, Vec<Type>) {
+    pub(crate) fn declared_signature(&self, cand: &Cand) -> (Vec<Type>, Vec<Type>) {
         let model = self.model();
         model
             .methods_named(cand.owner, cand.name.as_str())

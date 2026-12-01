@@ -7,7 +7,6 @@ use crate::lint_messages as lm;
 
 struct Exports {
     current: ModuleId,
-    in_export_to: Box<[merapi_span::Symbol]>,
 }
 
 impl Attr<'_, '_> {
@@ -36,7 +35,7 @@ impl Attr<'_, '_> {
         false
     }
 
-    fn module_info_of(&self, module: ModuleId) -> Option<ModuleInfo> {
+    fn module_info_of(&self, module: ModuleId) -> Option<std::sync::Arc<ModuleInfo>> {
         crate::modules::effective_module_info(self.model(), self.cx.sources, module)
     }
 
@@ -58,15 +57,14 @@ impl Attr<'_, '_> {
     fn reaches_transitively(&self, from: ModuleId, target: ModuleId) -> bool {
         let model = self.model();
         let mut todo = vec![from];
-        let mut seen = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
         while let Some(current) = todo.pop() {
             if current == target {
                 return true;
             }
-            if seen.contains(&current) || seen.len() > 512 {
+            if !seen.insert(current) || seen.len() > 512 {
                 continue;
             }
-            seen.push(current);
             if model.module_kind(current) == ModuleKind::Automatic {
                 continue;
             }
@@ -95,7 +93,7 @@ impl Attr<'_, '_> {
         let model = self.model();
         let module = model.class_module(what);
         let kind = match model.complete(what) {
-            Ok(i) if i.flags.contains(Flags::ANNOTATION) => "@interface",
+            Ok(i) if i.flags.contains(Flags::ANNOTATION) => "class",
             Ok(i) if i.flags.contains(Flags::ENUM) => "enum",
             Ok(i) if i.flags.contains(Flags::RECORD) => "record",
             Ok(i) if i.is_interface() => "interface",
@@ -117,9 +115,7 @@ impl Attr<'_, '_> {
             self.warn("exports", lm::LEAKS_NOT_ACCESSIBLE_UNEXPORTED, at, &args);
             return;
         };
-        if let Some(to) = export
-            && (ex.in_export_to.is_empty() || !ex.in_export_to.iter().all(|m| to.contains(m)))
-        {
+        if export.is_some() {
             self.warn(
                 "exports",
                 lm::LEAKS_NOT_ACCESSIBLE_UNEXPORTED_QUALIFIED,
@@ -181,15 +177,90 @@ impl Attr<'_, '_> {
         node: &SyntaxNode,
         in_super: bool,
     ) {
-        let qualifier = node.children().find(|n| n.kind() == SyntaxKind::CLASS_TYPE);
-        if let Some(q) = &qualifier
-            && let Ok(Nesting::Member { outer }) = self.model().complete(class).map(|i| i.nesting)
-        {
-            self.exported_class_ref(ex, outer, q, in_super);
-            return;
+        let qualifier = node
+            .children()
+            .find(|n| n.kind() == SyntaxKind::CLASS_TYPE)
+            .and_then(ast::ClassType::cast);
+        if let Some(q) = qualifier {
+            let qt = ast::Type::ClassType(q);
+            let mut ignored = Vec::new();
+            let resolved = self.scope.resolve_type(&qt, &mut ignored);
+            if matches!(resolved, Type::Class(_)) {
+                self.exported_type_as(ex, &qt, &resolved, in_super);
+                return;
+            }
         }
+        let _ = class;
         let pos = crate::lints::type_name_pos(node);
         self.check_visible(ex, class, in_super, pos, node);
+    }
+
+    fn exported_annotations(
+        &mut self,
+        ex: &Exports,
+        annotations: impl Iterator<Item = ast::Annotation>,
+    ) {
+        for a in annotations {
+            let Some(name) = a.name() else {
+                continue;
+            };
+            let tokens: Vec<_> = name.segments().collect();
+            let segments: Vec<String> = tokens
+                .iter()
+                .map(|t| ast::token_name(t).to_string())
+                .collect();
+            let Some(class) = self.scope.resolve_dotted(&segments, a.syntax()) else {
+                continue;
+            };
+            let documented = self
+                .model()
+                .complete(class)
+                .is_ok_and(|i| i.annotation_meta.documented);
+            if !documented {
+                continue;
+            }
+            let mut first_type = None;
+            for i in 0..segments.len() {
+                if let Some(c) = self.scope.resolve_dotted(&segments[..=i], a.syntax()) {
+                    first_type = Some((i, c));
+                    break;
+                }
+            }
+            if let Some((i, c)) = first_type {
+                let pos = if i == 0 {
+                    tokens[0].text_range().start()
+                } else {
+                    let mut dot = tokens[i].text_range().start();
+                    for t in name
+                        .syntax()
+                        .children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                    {
+                        if t.kind() == SyntaxKind::DOT
+                            && t.text_range().end() <= tokens[i].text_range().start()
+                        {
+                            dot = t.text_range().start();
+                        }
+                    }
+                    dot
+                };
+                let node = a.syntax().clone();
+                self.check_visible(ex, c, false, pos, &node);
+            }
+            if let Some(args) = a.args() {
+                self.exported_expr_types(ex, args.syntax());
+            }
+        }
+    }
+
+    fn exported_expr_types(&mut self, ex: &Exports, node: &SyntaxNode) {
+        for n in node.descendants() {
+            if let Some(cl) = ast::ClassLiteral::cast(n.clone())
+                && let Some(t) = cl.class_type()
+            {
+                self.exported_type(ex, &t, false);
+            }
+        }
     }
 
     pub(crate) fn lint_exports(&mut self, cx: &ClassCx<'_>, members: &[ast::Member]) {
@@ -210,10 +281,7 @@ impl Attr<'_, '_> {
         if !current_export.to.is_empty() {
             return;
         }
-        let ex = Exports {
-            current: module,
-            in_export_to: current_export.to.clone(),
-        };
+        let ex = Exports { current: module };
         let Some(decl) = cx.sources.decl(cx.index) else {
             return;
         };
@@ -228,6 +296,8 @@ impl Attr<'_, '_> {
             ast::TypeDecl::EnumDecl(d) => (None, None, d.implements_clause()),
             _ => (None, None, None),
         };
+        let class_mods = crate::enter::decl_modifiers(&decl);
+        self.exported_annotations(&ex, class_mods.iter().flat_map(|m| m.annotations()));
         for p in tps.iter().flat_map(|t| t.params()) {
             for b in p.bounds() {
                 self.exported_type(&ex, &b, false);
@@ -238,6 +308,13 @@ impl Attr<'_, '_> {
         }
         for t in implements.iter().flat_map(|e| e.types()) {
             self.exported_type(&ex, &t, true);
+        }
+        if let ast::TypeDecl::RecordDecl(r) = &decl {
+            for c in r.header().iter().flat_map(|h| h.components()) {
+                if let Some(t) = c.ty() {
+                    self.exported_type(&ex, &t, false);
+                }
+            }
         }
         let header = cx.header;
         for (mi, member) in members.iter().enumerate() {
@@ -257,6 +334,10 @@ impl Attr<'_, '_> {
                     if api {
                         self.suppress |=
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
+                        self.exported_annotations(
+                            &ex,
+                            f.modifiers().iter().flat_map(|m| m.annotations()),
+                        );
                         if let Some(t) = f.ty() {
                             self.exported_type(&ex, &t, false);
                         }
@@ -295,21 +376,43 @@ impl Attr<'_, '_> {
                         _ => continue,
                     };
                     self.suppress |= crate::lint::decl_suppressions(member.syntax(), mods.as_ref());
+                    self.exported_annotations(&ex, mods.iter().flat_map(|m| m.annotations()));
+                    if let Some(r) = ret {
+                        self.exported_type(&ex, &r, false);
+                    }
                     for p in tps.iter().flat_map(|t| t.params()) {
                         for b in p.bounds() {
                             self.exported_type(&ex, &b, false);
                         }
                     }
-                    if let Some(r) = ret {
-                        self.exported_type(&ex, &r, false);
+                    if let Some(recv) = params.as_ref().and_then(|l| l.receiver()) {
+                        let annotations: Vec<ast::Annotation> = recv
+                            .syntax()
+                            .descendants()
+                            .filter_map(ast::Annotation::cast)
+                            .collect();
+                        self.exported_annotations(&ex, annotations.into_iter());
+                        if let Some(t) = recv.syntax().children().find_map(ast::Type::cast) {
+                            self.exported_type(&ex, &t, false);
+                        }
                     }
                     for p in params.iter().flat_map(|l| l.params()) {
+                        self.exported_annotations(
+                            &ex,
+                            p.modifiers().iter().flat_map(|m| m.annotations()),
+                        );
                         if let Some(t) = p.ty() {
                             self.exported_type(&ex, &t, false);
                         }
                     }
                     for t in throws.iter().flat_map(|t| t.types()) {
                         self.exported_type(&ex, &t, false);
+                    }
+                    if let ast::Member::MethodDecl(m) = member
+                        && let Some(d) = m.default_value()
+                    {
+                        let node = d.syntax().clone();
+                        self.exported_expr_types(&ex, &node);
                     }
                 }
                 _ => {}

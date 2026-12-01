@@ -15,6 +15,7 @@ class V {
         sink(args);
         sinkArray(args);
         Object c = (Object) args;
+        java.util.Objects.requireNonNull(args, "args");
         return args;
     }
 
@@ -22,6 +23,10 @@ class V {
     static Object n(List<String>... lists) {
         Object[] a = lists;
         return lists;
+    }
+
+    public <T> void notTrusted(T... args) {
+        Object o = args;
     }
 
     static <T> Object plain(T... args) {

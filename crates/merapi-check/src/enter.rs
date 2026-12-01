@@ -185,7 +185,8 @@ pub struct Sources {
     cycles: OnceLock<crate::cycles::Cycles>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
-    pub module_infos: parking_lot::Mutex<FxHashMap<ModuleId, Option<merapi_model::ModuleInfo>>>,
+    pub module_infos:
+        parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
     pub anon_next: FxHashMap<usize, u32>,
     pub syms: Symtab,
     pub options: CheckOptions,

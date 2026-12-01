@@ -249,20 +249,26 @@ pub fn compile(
         .unwrap_or(JAVA_FEATURE)
         .min(JAVA_FEATURE);
     let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref());
+    let path_lint = reporter
+        .lint
+        .is_enabled(merapi_check::lint::category_bit("path"));
+    let option_error = validation
+        .iter()
+        .any(|d| d.key == messages::INVALID_SOURCE || d.key == messages::INVALID_TARGET);
+    if path_lint && !matches!(outcome, crate::release::Outcome::Usage) {
+        reporter.emit(&path_warnings(options));
+    }
     reporter.emit(&validation);
     let levels = match outcome {
         crate::release::Outcome::Ok(levels) => {
             reporter.lint = crate::lints::LintConfig::new(&options.flags, levels.source);
-            if reporter
-                .lint
-                .is_enabled(merapi_check::lint::category_bit("path"))
-            {
-                reporter.emit(&path_warnings(options));
-            }
             levels
         }
         crate::release::Outcome::Usage => {
             let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
+            if path_lint && option_error {
+                reporter.emit(&path_warnings(options));
+            }
             return ExitCode::CommandLine;
         }
         crate::release::Outcome::Fail => return ExitCode::CommandLine,
@@ -647,7 +653,6 @@ pub fn compile(
                 })
                 .collect(),
         );
-        reporter.emit(&deferred_lints);
         reporter.emit(&entered.diagnostics);
         let header_diags = sources_db.complete_all(&model);
         reporter.emit(&header_diags);
@@ -839,6 +844,24 @@ pub fn compile(
             })
             .collect();
         for ((i, a), flow) in attributed.into_iter().zip(flows) {
+            if !deferred_lints.is_empty()
+                && let Some(node) = sources_db.class_node(i)
+            {
+                let file = sources_db.files[sources_db.classes()[i].file].file;
+                let range = node.text_range();
+                let (mine, rest): (Vec<Diagnostic>, Vec<Diagnostic>) =
+                    std::mem::take(&mut deferred_lints)
+                        .into_iter()
+                        .partition(|d| {
+                            let label = d.secondary.first().or(d.primary.as_ref());
+                            label.is_some_and(|l| {
+                                let at = l.span.range.start();
+                                l.span.file == file && (at == range.start() || range.contains(at))
+                            })
+                        });
+                deferred_lints = rest;
+                reporter.emit(&mine);
+            }
             reporter.emit(&a.diagnostics);
             if let Some(node) = sources_db.class_node(i) {
                 let file = sources_db.files[sources_db.classes()[i].file].file;

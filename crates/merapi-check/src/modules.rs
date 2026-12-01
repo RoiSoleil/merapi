@@ -46,24 +46,25 @@ pub fn effective_module_info(
     model: &Model,
     sources: &crate::enter::Sources,
     module: ModuleId,
-) -> Option<ModuleInfo> {
+) -> Option<std::sync::Arc<ModuleInfo>> {
     if module == ModuleId::UNNAMED {
         return None;
-    }
-    if let Ok(Some(info)) = model.module_info(module) {
-        return Some(info.clone());
     }
     if let Some(cached) = sources.module_infos.lock().get(&module) {
         return cached.clone();
     }
-    let info = sources
-        .files
-        .iter()
-        .filter(|f| f.module == module && f.path.ends_with("module-info.java"))
-        .find_map(|f| {
-            let root = SyntaxNode::new_root(f.green.clone());
-            ast::CompilationUnit::cast(root).and_then(|cu| module_info_from_syntax(&cu))
-        });
+    let info = match model.module_info(module) {
+        Ok(Some(info)) => Some(info.clone()),
+        _ => sources
+            .files
+            .iter()
+            .filter(|f| f.module == module && f.path.ends_with("module-info.java"))
+            .find_map(|f| {
+                let root = SyntaxNode::new_root(f.green.clone());
+                ast::CompilationUnit::cast(root).and_then(|cu| module_info_from_syntax(&cu))
+            }),
+    }
+    .map(std::sync::Arc::new);
     sources.module_infos.lock().insert(module, info.clone());
     info
 }

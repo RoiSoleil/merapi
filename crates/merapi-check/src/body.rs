@@ -281,7 +281,13 @@ pub fn method(
             ));
         }
     }
-    if minfo.is_varargs()
+    let trust_me_allowed = is_ctor
+        || minfo.flags.intersects(merapi_model::Flags(
+            merapi_model::Flags::STATIC.0 | merapi_model::Flags::FINAL.0,
+        ))
+        || (minfo.flags.contains(merapi_model::Flags::PRIVATE) && cx.sources.options.source >= 9);
+    if trust_me_allowed
+        && minfo.is_varargs()
         && minfo.flags.contains(merapi_model::Flags::SAFE_VARARGS)
         && let Some(Type::Array(elem)) = minfo.params.last()
         && !crate::generics::TypeOps::is_reifiable(attr.types(), elem)
