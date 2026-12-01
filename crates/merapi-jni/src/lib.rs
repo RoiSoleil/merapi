@@ -62,10 +62,15 @@ pub fn compile(
         .stack_size(merapi_driver::MAIN_STACK_SIZE)
         .spawn(move || {
             merapi_driver::in_own_pool(move || {
+                struct Detach;
+                impl Drop for Detach {
+                    fn drop(&mut self) {
+                        merapi_jvm::set_attach(None);
+                    }
+                }
                 merapi_jvm::set_attach(attach);
-                let result = merapi_driver::run_api("javac", args, java_home, listener, task);
-                merapi_jvm::set_attach(None);
-                result
+                let _detach = Detach;
+                merapi_driver::run_api("javac", args, java_home, listener, task)
             })
         })
         .map_err(|e| e.to_string())
