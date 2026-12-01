@@ -442,6 +442,9 @@ pub fn generate(
 }
 
 fn descriptor_classes(d: &[u8], out: &mut Vec<Vec<u8>>) {
+    if !d.contains(&b'$') && !d.contains(&b'.') {
+        return;
+    }
     let mut p = SigScan { d, i: 0, out };
     if p.peek() == Some(b'<') {
         p.formals();
