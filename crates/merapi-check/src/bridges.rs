@@ -1,5 +1,5 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 use merapi_model::{ClassId, Flags, MethodId, Model, Type};
 use merapi_span::{Symbol, TextSize};
@@ -25,8 +25,25 @@ struct M {
     tvars: Vec<merapi_model::TypeVarId>,
 }
 
+type Shared<V> = parking_lot::RwLock<FxHashMap<ClassId, Arc<V>>>;
+
+#[derive(Default)]
+pub(crate) struct BridgeCache {
+    declared: Shared<Vec<M>>,
+    members: Shared<Vec<M>>,
+    computed: Shared<Vec<(M, M)>>,
+}
+
+fn shared_get<V>(map: &Shared<V>, c: ClassId) -> Option<Arc<V>> {
+    map.read().get(&c).map(Arc::clone)
+}
+
+fn shared_put<V>(map: &Shared<V>, c: ClassId, v: &Arc<V>) {
+    map.write().entry(c).or_insert_with(|| Arc::clone(v));
+}
+
 struct MembersWithOwn<'o> {
-    base: Rc<Vec<M>>,
+    base: Arc<Vec<M>>,
     own: &'o [(M, M)],
 }
 
@@ -40,19 +57,44 @@ struct Bridges<'a> {
     model: &'a Model,
     types: &'a Types<'a>,
     sources: &'a crate::enter::Sources,
-    declared: RefCell<FxHashMap<ClassId, Rc<Vec<M>>>>,
-    members: RefCell<FxHashMap<ClassId, Rc<Vec<M>>>>,
+    declared: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
+    members: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
+    truncated: Cell<bool>,
 }
 
 const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
 
 impl Bridges<'_> {
-    fn declared(&self, c: ClassId) -> Rc<Vec<M>> {
+    fn shared(&self) -> Option<&BridgeCache> {
+        (self.types.mt.is_some() && !self.truncated.get()).then_some(&self.sources.bridges)
+    }
+
+    fn declared(&self, c: ClassId) -> Arc<Vec<M>> {
         if let Some(v) = self.declared.borrow().get(&c) {
-            return Rc::clone(v);
+            return Arc::clone(v);
         }
-        let v = Rc::new(self.declared_uncached(c));
-        self.declared.borrow_mut().insert(c, Rc::clone(&v));
+        let v = match self.shared().and_then(|s| shared_get(&s.declared, c)) {
+            Some(v) => v,
+            None => {
+                let v = Arc::new(self.declared_uncached(c));
+                if let Some(s) = self.shared() {
+                    shared_put(&s.declared, c, &v);
+                }
+                v
+            }
+        };
+        self.declared.borrow_mut().insert(c, Arc::clone(&v));
+        v
+    }
+
+    fn computed(&self, c: ClassId, depth: usize) -> Arc<Vec<(M, M)>> {
+        if let Some(v) = self.shared().and_then(|s| shared_get(&s.computed, c)) {
+            return v;
+        }
+        let v = Arc::new(self.compute(c, depth));
+        if let Some(s) = self.shared() {
+            shared_put(&s.computed, c, &v);
+        }
         v
     }
 
@@ -83,17 +125,30 @@ impl Bridges<'_> {
             .collect()
     }
 
-    fn members(&self, c: ClassId, depth: usize) -> Rc<Vec<M>> {
+    fn members(&self, c: ClassId, depth: usize) -> Arc<Vec<M>> {
         if let Some(v) = self.members.borrow().get(&c) {
-            return Rc::clone(v);
+            return Arc::clone(v);
         }
-        if depth >= 32 || self.sources.class_index(c).is_none() {
+        if self.sources.class_index(c).is_none() {
             return self.declared(c);
         }
-        let mut out = (*self.declared(c)).clone();
-        out.extend(self.compute(c, depth + 1).into_iter().map(|(b, _)| b));
-        let v = Rc::new(out);
-        self.members.borrow_mut().insert(c, Rc::clone(&v));
+        if depth >= 32 {
+            self.truncated.set(true);
+            return self.declared(c);
+        }
+        let v = match self.shared().and_then(|s| shared_get(&s.members, c)) {
+            Some(v) => v,
+            None => {
+                let mut out = (*self.declared(c)).clone();
+                out.extend(self.computed(c, depth + 1).iter().map(|(b, _)| b.clone()));
+                let v = Arc::new(out);
+                if let Some(s) = self.shared() {
+                    shared_put(&s.members, c, &v);
+                }
+                v
+            }
+        };
+        self.members.borrow_mut().insert(c, Arc::clone(&v));
         v
     }
 
@@ -420,10 +475,11 @@ pub fn bridges(
         sources,
         declared: RefCell::new(FxHashMap::default()),
         members: RefCell::new(FxHashMap::default()),
+        truncated: Cell::new(false),
     };
-    let own = b.compute(class, 0);
+    let own = b.computed(class, 0);
     let superclass = b.superclass(class);
-    own.into_iter()
+    own.iter()
         .map(|(m, imp)| {
             let impl_desc = imp.descriptor;
             let impl_owner = imp.owner;
