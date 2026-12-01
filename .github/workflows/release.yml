@@ -62,10 +62,7 @@ jobs:
             build=target/release-jni/build
           fi
           mkdir -p target/java "natives/${{ matrix.target }}"
-          api=$(find "$(dirname "$build")" -name merapi-api.jar -path '*merapi-jni*' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)
-          if [ -z "$api" ]; then
-            api=$(find "$(dirname "$build")" -name merapi-api.jar -path '*merapi-jni*' | head -n 1)
-          fi
+          api=$(find "$(dirname "$build")" -name merapi-api.jar -path '*merapi-jni*' -exec ls -t {} + | head -n 1 || true)
           [ -n "$api" ] || { echo "merapi-api.jar not found under $(dirname "$build")"; exit 1; }
           cp "$api" target/java/merapi-api.jar
           for jni in libmerapi_jni.so libmerapi_jni.dylib merapi_jni.dll; do
