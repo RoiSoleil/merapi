@@ -337,6 +337,7 @@ dependencies = [
  "merapi-testkit",
  "merapi-types",
  "parking_lot",
+ "rayon",
  "rowan",
  "rustc-hash 2.1.3",
 ]

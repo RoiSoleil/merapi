@@ -219,6 +219,18 @@ pub struct Model {
 thread_local! {
     static COMPLETING: RefCell<Vec<(u64, ClassId)>> = const { RefCell::new(Vec::new()) };
     static BUSY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SPECULATION: std::cell::Cell<Speculation> = const { std::cell::Cell::new(Speculation::Off) };
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Speculation {
+    Off,
+    On,
+    Aborted,
+}
+
+pub fn speculation_aborted() -> bool {
+    SPECULATION.with(|s| s.get() == Speculation::Aborted)
 }
 
 fn split_package(internal: &str) -> &str {
@@ -1455,6 +1467,17 @@ impl Model {
         if let Some(done) = cell.get() {
             return done.as_ref().map_err(Clone::clone);
         }
+        if SPECULATION.with(|s| s.get() != Speculation::Off)
+            && COMPLETING.with(|c| !c.borrow().is_empty())
+            && matches!(self.source(class), ClassSource::Source(_))
+        {
+            SPECULATION.with(|s| s.set(Speculation::Aborted));
+            BUSY.with(|b| b.set(b.get() + 1));
+            return Err(Error::new(
+                ErrorKind::Busy,
+                format!("{} is completed by another speculation", entry.name),
+            ));
+        }
         let key = (self.id, class);
         if COMPLETING.with(|c| c.borrow().contains(&key)) {
             return Err(Error::new(
@@ -1489,6 +1512,14 @@ impl Model {
         drop(lock);
         drop(guard);
         done.as_ref().map_err(Clone::clone)
+    }
+
+    pub fn complete_speculatively(&self, class: ClassId) -> bool {
+        SPECULATION.with(|s| s.set(Speculation::On));
+        let done = self.complete(class).is_ok();
+        let aborted = speculation_aborted();
+        SPECULATION.with(|s| s.set(Speculation::Off));
+        done && !aborted
     }
 
     fn do_complete(&self, class: ClassId, entry: &ClassEntry) -> Result<ClassInfo> {

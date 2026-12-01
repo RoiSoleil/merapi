@@ -17,6 +17,7 @@ pub use ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};
 pub use members::FieldLookup;
 pub use model::{
     ClassSource, Model, ModelOptions, ModuleGraph, ModuleKind, PackageAccess, SourceCompleter,
+    speculation_aborted,
 };
 pub use modules::{
     ALL_DEFAULT, ALL_MODULE_PATH, ALL_SYSTEM, ALL_UNNAMED, AddExports, AddReads, ModuleOptions,

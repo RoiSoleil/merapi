@@ -1322,7 +1322,7 @@ impl Sources {
             return cached.clone();
         }
         let (out, complete) = self.compute_permitted(model, index);
-        if complete {
+        if complete && !merapi_model::speculation_aborted() {
             let _ = class.permitted.set(out.clone());
         }
         out
@@ -3176,6 +3176,9 @@ impl Sources {
                     .collect()
             })
             .unwrap_or_default();
+        if merapi_model::speculation_aborted() {
+            return Err(Error::new(ErrorKind::Busy, "speculation aborted"));
+        }
         let _ = class.header.set(Header {
             methods: method_sources,
             fields: field_sources,
@@ -3489,6 +3492,7 @@ impl Sources {
     }
 
     pub fn complete_all(&self, model: &Model) -> Vec<Diagnostic> {
+        let parallel = rayon::current_num_threads() > 1;
         let mut out = Vec::new();
         let mut import_slots = Vec::new();
         for file in 0..self.files.len() {
@@ -3497,6 +3501,18 @@ impl Sources {
         }
         let eager =
             |c: &SourceClass| c.supported && matches!(c.kind, NestKind::Top | NestKind::Member);
+        let roots: Vec<usize> = (0..self.classes().len())
+            .filter(|&index| eager(&self.classes()[index]) && !self.inside_local(index))
+            .collect();
+        for &index in &roots {
+            self.supers(model, index);
+        }
+        if parallel {
+            use rayon::prelude::*;
+            roots.par_iter().for_each(|&index| {
+                model.complete_speculatively(self.classes()[index].id);
+            });
+        }
         for index in 0..self.classes().len() {
             if !eager(&self.classes()[index]) || self.inside_local(index) {
                 continue;

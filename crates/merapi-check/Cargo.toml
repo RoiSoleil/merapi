@@ -13,6 +13,7 @@ merapi-types = { path = "../merapi-types" }
 merapi-span = { version = "0.1.0", path = "../merapi-span" }
 merapi-syntax = { path = "../merapi-syntax" }
 parking_lot = "0.12.5"
+rayon = "1.10"
 rowan = "0.16.1"
 rustc-hash = "2.1.1"
 
