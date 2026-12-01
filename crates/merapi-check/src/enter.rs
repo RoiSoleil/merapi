@@ -3745,6 +3745,9 @@ fn doc_deprecated(text: &str) -> bool {
     let Some(body) = text.strip_prefix("/**") else {
         return false;
     };
+    if !body.contains("@deprecated") {
+        return false;
+    }
     let body = body.strip_suffix("*/").unwrap_or(body);
     body.split('\n').any(|line| {
         let line = line.trim_start().trim_start_matches('*').trim_start();
