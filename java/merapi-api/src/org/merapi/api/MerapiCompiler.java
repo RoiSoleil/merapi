@@ -74,9 +74,23 @@ public final class MerapiCompiler implements JavaCompiler {
             MerapiNative.load();
             return true;
         } catch (LinkageError | RuntimeException e) {
+            if (MerapiNative.explicit()) {
+                throw new IllegalStateException("cannot load the Merapi native library set by -Dmerapi.library or "
+                        + "MERAPI_LIBRARY", e);
+            }
             if (!warned) {
                 warned = true;
-                System.err.println("warning: Merapi's native library cannot be loaded, javac compiles instead: " + e);
+                StringBuilder text = new StringBuilder("warning: Merapi's native library cannot be loaded, javac "
+                        + "compiles instead: " + e);
+                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                    if (cause != e) {
+                        text.append(NL).append("  caused by: ").append(cause);
+                    }
+                    for (Throwable suppressed : cause.getSuppressed()) {
+                        text.append(NL).append("  ").append(suppressed);
+                    }
+                }
+                System.err.println(text);
             }
             return false;
         }

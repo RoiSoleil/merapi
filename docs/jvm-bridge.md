@@ -299,15 +299,21 @@ JVM (Maven, a Gradle daemon, an IDE).
   CRC and size of the jar entry, read from the jar's directory without inflating the library.
   On POSIX systems `jni` and its subdirectories are created `0700` and must belong to the
   current user and not be writable by others (the temporary root too, as it sits in a shared
-  directory); an extracted or copied library is reused when the size and time recorded next to
+  directory), and the cache root must not be writable by others unless it is sticky and the
+  user's (the user is looked up by `user.name`, else is the owner of a file Merapi creates, for
+  uids without a passwd entry); an extracted or copied library is reused when the size and time recorded next to
   it after writing it still match, so it is not read again by each class loader. On Windows the
   per-user `LOCALAPPDATA` or `TEMP` is relied upon. When `System.load` reports that the library
   is already loaded in another class loader (another Maven plug-in realm loading `merapi-api`),
   a numbered copy under `jni/<key>-copies/<n>/` is loaded (at most 64), since a JNI library is
-  bound to one class loader; copies are reused by later builds. Directories are touched when
+  bound to one class loader; copies are reused by later builds. The key of an extracted library
+  is its own; a library given by `-Dmerapi.library` or `MERAPI_LIBRARY` is keyed by a SHA-256 of
+  its content, so a rebuilt library never reuses an old copy. Directories are touched when
   used, and those of other libraries unused for 30 days are removed.
-- If the library cannot be loaded at all, `MerapiCompiler` prints one warning and hands every
-  compilation to `JavacTool`, so a build never fails because of Merapi's native side.
+- If the library cannot be loaded at all, `MerapiCompiler` prints one warning with its causes and
+  hands every compilation to `JavacTool`, so a build never fails because of Merapi's native
+  side; a library given explicitly by `-Dmerapi.library` or `MERAPI_LIBRARY` that cannot be
+  loaded is an error instead, as it is a configuration mistake.
   From JDK 24 `System.load` prints the restricted-method warning unless the JVM runs with
   `--enable-native-access=ALL-UNNAMED`.
 - The compilation is handed to the JDK's `JavacTool` whenever Merapi cannot honour it natively:

@@ -136,7 +136,10 @@ for mode in $modes; do
       args+=(-Pmerapi)
       cache=("MERAPI_CACHE_DIR=$library_cache")
       ;;
-    fork) args+=(-Pfork "-Dmerapi.executable=$work/bin/javac") ;;
+    fork)
+      args+=(-Pfork "-Dmerapi.executable=$work/bin/javac")
+      cache=("MERAPI_CACHE_DIR=$library_cache")
+      ;;
   esac
   best=""
   for ((run = 0; run < runs; run++)); do

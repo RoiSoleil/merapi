@@ -182,12 +182,16 @@ jobs:
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            prerelease=false
+            [ -n "$flags" ] && prerelease=true
+            gh release edit "$GITHUB_REF_NAME" --title "Merapi $GITHUB_REF_NAME" --notes-file .github/release-notes.md --prerelease="$prerelease"
           else
             gh release create "$GITHUB_REF_NAME" dist/* $flags --title "Merapi $GITHUB_REF_NAME" --notes-file .github/release-notes.md
           fi
       - name: Publish merapi-maven to Maven Central
         if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-') && env.CENTRAL_TOKEN_USERNAME != '' && env.CENTRAL_TOKEN_PASSWORD != '' && env.MAVEN_GPG_PASSPHRASE != ''
         run: |
+          set -o pipefail
           version="${GITHUB_REF_NAME#v}"
           token=$(printf '%s:%s' "$CENTRAL_TOKEN_USERNAME" "$CENTRAL_TOKEN_PASSWORD" | base64 -w0)
           state=$(curl -sf -H "Authorization: Bearer $token" \
@@ -196,7 +200,13 @@ jobs:
             echo "::notice::io.github.roisoleil:merapi-maven:$version is already on Maven Central"
             exit 0
           fi
-          mvn -B -Pcentral -f java/merapi-maven/pom.xml deploy -Dmerapi.natives="$PWD/natives"
+          if ! mvn -B -Pcentral -f java/merapi-maven/pom.xml deploy -Dmerapi.natives="$PWD/natives" 2>&1 | tee deploy.log; then
+            if grep -qiE 'already exists|already been published|PUBLISHING|PENDING|VALIDATED' deploy.log; then
+              echo "::notice::io.github.roisoleil:merapi-maven:$version is already deployed to Maven Central and being published"
+              exit 0
+            fi
+            exit 1
+          fi
       - name: Skip Maven Central
         if: startsWith(github.ref, 'refs/tags/') && (contains(github.ref_name, '-') || env.CENTRAL_TOKEN_USERNAME == '' || env.CENTRAL_TOKEN_PASSWORD == '' || env.MAVEN_GPG_PASSPHRASE == '')
         run: echo "::notice::merapi-maven was not published on Maven Central (pre-release tag or missing secrets)"
