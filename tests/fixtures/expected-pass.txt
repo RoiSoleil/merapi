@@ -1,6 +1,7 @@
 basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/accessible-receiver-sites
+basic/eager-capture-lambda-return
 basic/lambda-captured-return-slots
 basic/lambda-diamond-captured-arg
 basic/receiver-intersection-site
@@ -310,6 +311,7 @@ errors/deprecation-for-removal
 errors/deref-array
 errors/diamond-anonymous
 errors/duplicate-class
+errors/eager-capture-lambda-return
 errors/eager-deferred-check-failure
 errors/eager-deferred-check-scope
 errors/early-construction-method

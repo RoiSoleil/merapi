@@ -218,7 +218,29 @@ impl std::fmt::Debug for VarToken {
     }
 }
 
-pub type CaptureSlots = Arc<parking_lot::Mutex<Vec<Vec<Arc<CapturedType>>>>>;
+#[derive(Default)]
+pub struct SlotCaptures {
+    vars: Vec<Vec<Arc<CapturedType>>>,
+    eager: Vec<(Type, Type)>,
+}
+
+pub type CaptureSlots = Arc<parking_lot::Mutex<SlotCaptures>>;
+
+pub fn eager_capture(slots: &CaptureSlots, from: &Type) -> Option<Type> {
+    slots
+        .lock()
+        .eager
+        .iter()
+        .find(|(f, _)| f == from)
+        .map(|(_, c)| c.clone())
+}
+
+pub(crate) fn record_eager_capture(slots: &CaptureSlots, from: &Type, captured: &Type) {
+    let mut s = slots.lock();
+    if s.eager.len() < SLOT_CAPTURES && !s.eager.iter().any(|(f, _)| f == from) {
+        s.eager.push((from.clone(), captured.clone()));
+    }
+}
 
 const SLOT_CAPTURES: usize = 32;
 
@@ -226,11 +248,26 @@ const SLOT_CAPTURES: usize = 32;
 pub(crate) struct CaptureSlot(CaptureSlots, usize);
 
 pub fn slots_mention(slots: &CaptureSlots, t: &Type) -> bool {
-    let known: Vec<Arc<CapturedType>> = slots.lock().iter().flatten().cloned().collect();
-    !known.is_empty()
+    let (known, eager): (Vec<Arc<CapturedType>>, Vec<Type>) = {
+        let s = slots.lock();
+        (
+            s.vars.iter().flatten().cloned().collect(),
+            s.eager.iter().map(|(_, c)| c.clone()).collect(),
+        )
+    };
+    let mut ids: Vec<u64> = known.iter().map(|k| k.id()).collect();
+    for c in &eager {
+        crate::types::mentions(c, &mut |x| {
+            if let Type::Captured(cv) = x {
+                ids.push(cv.id());
+            }
+            false
+        });
+    }
+    !ids.is_empty()
         && crate::types::mentions(
             t,
-            &mut |x| matches!(x, Type::Captured(c) if known.iter().any(|k| k.id() == c.id())),
+            &mut |x| matches!(x, Type::Captured(c) if ids.contains(&c.id())),
         )
 }
 
@@ -1043,7 +1080,7 @@ impl InferenceContext {
                 };
                 let slot = self.var_data(v).and_then(|d| d.slot);
                 if let Some(CaptureSlot(slots, i)) = &slot {
-                    let known = slots.lock().get(*i).cloned().unwrap_or_default();
+                    let known = slots.lock().vars.get(*i).cloned().unwrap_or_default();
                     if let Some(c) = known.into_iter().find(|c| {
                         std::mem::discriminant(&c.wildcard) == std::mem::discriminant(&wildcard)
                             && c.formal == formal
@@ -1052,7 +1089,7 @@ impl InferenceContext {
                     }) {
                         let current = c.with_wildcard(wildcard);
                         let mut s = slots.lock();
-                        if let Some(entries) = s.get_mut(*i)
+                        if let Some(entries) = s.vars.get_mut(*i)
                             && let Some(at) = entries.iter().position(|e| e.id() == c.id())
                         {
                             entries[at] = current.clone();
@@ -1063,11 +1100,11 @@ impl InferenceContext {
                 let c = CapturedType::new(wildcard, formal, upper, lower);
                 if let Some(CaptureSlot(slots, i)) = slot {
                     let mut s = slots.lock();
-                    if s.len() <= i {
-                        s.resize(i + 1, Vec::new());
+                    if s.vars.len() <= i {
+                        s.vars.resize(i + 1, Vec::new());
                     }
-                    if s[i].len() < SLOT_CAPTURES {
-                        s[i].push(c.clone());
+                    if s.vars[i].len() < SLOT_CAPTURES {
+                        s.vars[i].push(c.clone());
                     }
                 }
                 Ok(Type::Captured(c))

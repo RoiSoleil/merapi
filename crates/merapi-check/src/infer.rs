@@ -305,6 +305,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn arg_capture(&self, e: &Expr) -> Type {
+        if matches!(e.ty, Type::Class(_))
+            && let Some(slots) = self.cx.capture_slots.borrow().get(&(e.pos, SLOTS_CALL))
+            && let Some(c) = merapi_types::eager_capture(slots, &e.ty)
+        {
+            return c;
+        }
         if matches!(e.ty, Type::Class(_)) {
             self.mref_capture(e.pos, crate::mref::CAPTURE_ARG, &e.ty)
         } else {
@@ -493,12 +499,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.finish_failed_call(None, false, cargs);
                     return Outcome::Failed;
                 };
+                let call_slots = (diamond.is_none() && name != "<init>")
+                    .then(|| self.capture_slots_at(call_at.range.start(), SLOTS_CALL));
                 let target = if poly {
                     Target::AnyPoly
                 } else {
-                    match &expected {
-                        Some(t) => Target::Assign(t),
-                        None => Target::None,
+                    match (&expected, &call_slots) {
+                        (Some(t), Some(s)) => Target::AssignAt(t, s),
+                        (Some(t), None) => Target::Assign(t),
+                        (None, _) => Target::None,
                     }
                 };
                 let inst = match diamond {

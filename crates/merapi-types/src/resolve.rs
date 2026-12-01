@@ -802,6 +802,7 @@ pub enum Target<'a> {
     Applicability,
     None,
     Assign(&'a Type),
+    AssignAt(&'a Type, &'a CaptureSlots),
     AnyPoly,
 }
 
@@ -809,7 +810,7 @@ pub enum Target<'a> {
 enum Ri<'a> {
     Applicability,
     None,
-    Assign(&'a Type),
+    Assign(&'a Type, Option<&'a CaptureSlots>),
     AnyPoly,
     Arg {
         ics: &'a [&'a InferenceContext],
@@ -823,7 +824,8 @@ impl<'a> From<Target<'a>> for Ri<'a> {
         match t {
             Target::Applicability => Ri::Applicability,
             Target::None => Ri::None,
-            Target::Assign(t) => Ri::Assign(t),
+            Target::Assign(t) => Ri::Assign(t, None),
+            Target::AssignAt(t, s) => Ri::Assign(t, Some(s)),
             Target::AnyPoly => Ri::AnyPoly,
         }
     }
@@ -841,6 +843,13 @@ impl<'a> Ri<'a> {
         match self {
             Ri::Applicability => DeferredMode::Speculative,
             _ => DeferredMode::Check,
+        }
+    }
+
+    fn assign_slots(&self) -> Option<&'a CaptureSlots> {
+        match self {
+            Ri::Assign(_, s) => *s,
+            _ => None,
         }
     }
 
@@ -1194,7 +1203,7 @@ impl Types<'_> {
                 if !warn.has_non_silent_unchecked() {
                     let should_propagate = self.should_propagate(&mt.ret, &ri, &ic);
                     let new_ret = self
-                        .generate_return_constraints(&ri, &mt, &ic, None, None)
+                        .generate_return_constraints(&ri, &mt, &ic, None, ri.assign_slots())
                         .map_err(MethodCheckError::Inference)?;
                     mt.ret = new_ret;
                     if should_propagate {
@@ -1388,9 +1397,9 @@ impl Types<'_> {
                     self.object_type()
                 }
             }
-            Ri::Assign(pt) => self.return_target(&mut qtype, &from, pt, ri, ic, cache)?,
+            Ri::Assign(pt, _) => self.return_target(&mut qtype, &from, pt, ri, ic, cache, slots)?,
             Ri::Arg { formal, .. } => {
-                self.return_target(&mut qtype, &from, formal, ri, ic, cache)?
+                self.return_target(&mut qtype, &from, formal, ri, ic, cache, slots)?
             }
         };
         let mut ics: Vec<&InferenceContext> = vec![ic];
@@ -1424,6 +1433,7 @@ impl Types<'_> {
         Ok(from)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn return_target(
         &self,
         qtype: &mut Type,
@@ -1432,13 +1442,14 @@ impl Types<'_> {
         ri: &Ri,
         ic: &InferenceContext,
         cache: Option<&CaptureCache>,
+        slots: Option<&CaptureSlots>,
     ) -> Result<Type, InferenceError> {
         if let Type::Infer(v) = qtype
             && ic.owns(*v)
         {
             let v = *v;
             if self.needs_eager_instantiation(v, pt, ic) {
-                return self.reference_to_target_constraint(v, pt, ri, ic, cache);
+                return self.reference_to_target_constraint(v, pt, ri, ic, cache, slots);
             }
             return Ok(pt.clone());
         }
@@ -1471,11 +1482,23 @@ impl Types<'_> {
         ri: &Ri,
         ic: &InferenceContext,
         cache: Option<&CaptureCache>,
+        slots: Option<&CaptureSlots>,
     ) -> Result<Type, InferenceError> {
         let mut w = Warner::new();
         ic.solve_vars(self, &[v], &mut w)?;
         let inst = ic.as_inst_type(self, &Type::Infer(v));
-        let captured = self.cached_capture(cache, &inst);
+        let captured = match slots.and_then(|s| crate::infer::eager_capture(s, &inst)) {
+            Some(c) => c,
+            None => {
+                let c = self.cached_capture(cache, &inst);
+                if let Some(s) = slots
+                    && c != inst
+                {
+                    crate::infer::record_eager_capture(s, &inst, &c);
+                }
+                c
+            }
+        };
         let mut w2 = Warner::new();
         if self.is_convertible_in(&captured, to, &mut w2, ri.outer()) {
             Ok(self.object_type())
@@ -2147,7 +2170,7 @@ impl Types<'_> {
         };
         let args: Vec<ArgType> = actuals.iter().cloned().map(ArgType::Standalone).collect();
         let target = match expected {
-            Some(t) => Ri::Assign(t),
+            Some(t) => Ri::Assign(t, None),
             None => Ri::None,
         };
         for phase in [Phase::Basic, Phase::Box] {
