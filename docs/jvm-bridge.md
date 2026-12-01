@@ -288,13 +288,20 @@ JVM (Maven, a Gradle daemon, an IDE).
     `--add-opens` (Error Prone) need them on that JVM, as with `JavacTool`
     (`.mvn/jvm.config`).
   `-Dmerapi.attach=false` restores the previous behaviour: compilations with processors or
-  plug-ins are then handed to `JavacTool`.
-- The native library is loaded once per class loader: a second class loader (another Maven
-  plug-in realm) that loads `merapi-api` gets a copy of the library in the temporary directory,
-  since a JNI library can be bound to one class loader only. When neither `-Dmerapi.library`,
+  plug-ins are then handed to `JavacTool`, as they also are when the host cannot be set up in
+  the JVM (no `jdk.compiler`, no bridge, `implAddOpens` missing in a future JDK).
+- The native library is loaded once per class loader. When neither `-Dmerapi.library`,
   `MERAPI_LIBRARY` nor a library next to the jar is found, the library embedded in the jar
   (`org/merapi/api/native/<os>-<arch>/`, as in `merapi-maven.jar`) is extracted to
-  `MERAPI_CACHE_DIR` (else `<java.io.tmpdir>/merapi-<user>`) under a name keyed by its hash.
+  `jni/<sha-256>/` under Merapi's cache directory (`MERAPI_CACHE_DIR`, else the platform cache
+  directory as for the CDS archive, else `<java.io.tmpdir>/merapi-<user>`). On POSIX systems
+  the cache directory and `jni` must belong to the current user and not be writable by others
+  (they are created `0700`), and an extracted file is used only when its SHA-256 is the
+  embedded library's; on Windows the per-user `LOCALAPPDATA` is relied upon. When `System.load`
+  reports that the library is already loaded in another class loader (another Maven plug-in
+  realm loading `merapi-api`), a numbered copy under `jni/<sha-256>-copies/<n>/` is loaded,
+  since a JNI library is bound to one class loader; copies are reused by later builds, and
+  directories of other libraries older than 30 days are removed.
   From JDK 24 `System.load` prints the restricted-method warning unless the JVM runs with
   `--enable-native-access=ALL-UNNAMED`.
 - The compilation is handed to the JDK's `JavacTool` whenever Merapi cannot honour it natively:

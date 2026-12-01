@@ -193,6 +193,7 @@ fn processors_run_in_the_calling_jvm() {
             ))
             .arg(format!("-Dmerapi.library={}", library.display()))
             .arg(format!("-Dmerapi.attach={attach}"))
+            .env("MERAPI_CACHE_DIR", dir.path().join("cache"))
             .arg("AttachCheck")
             .arg(dir.path().join(format!("work-{attach}")))
             .arg(&processors)
@@ -229,6 +230,15 @@ fn processors_run_in_the_calling_jvm() {
     assert!(
         attached.contains("diagnostic WARNING A.java 4 warned A\n"),
         "{attached}"
+    );
+    let copies: Vec<_> = std::fs::read_dir(dir.path().join("cache").join("jni"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        copies.len() == 1 && copies[0].ends_with("-copies"),
+        "{copies:?}"
     );
     let delegated = run(false);
     assert!(
