@@ -20,6 +20,19 @@ pub fn source_field_constant(
     index: usize,
     field: usize,
 ) -> Option<Const> {
+    let info = model.complete(sources.classes()[index].id).ok()?;
+    let finfo = info.fields.get(field)?;
+    if !finfo.flags.contains(Flags::FINAL)
+        || !(finfo.ty.is_primitive() || sources.syms.is_string(&finfo.ty))
+    {
+        return None;
+    }
+    if let Some(v) = sources
+        .field_constant_cell(index, field)
+        .and_then(|cell| cell.get())
+    {
+        return v.clone();
+    }
     let outers = if sources.inside_local(index) {
         Vec::new()
     } else {
