@@ -1166,10 +1166,20 @@ impl Attr<'_, '_> {
         }
         let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), Vec<usize>> =
             rustc_hash::FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
+        let lookup = (!self.types().is_interface(site)
+            && ids.iter().any(|m| self.types().is_interface(m.class)))
+        .then(|| self.interface_lookup(site));
         for id in ids {
             let Some(info) = model.method(id) else {
                 continue;
             };
+            if let Some((abstract_ok, default_ok)) = &lookup
+                && self.types().is_interface(id.class)
+                && !abstract_ok.contains(&id.class)
+                && !(default_ok.contains(&id.class) && self.declares_default(id.class))
+            {
+                continue;
+            }
             if info
                 .flags
                 .intersects(Flags(Flags::BRIDGE.0 | Flags::SYNTHETIC.0))
@@ -1285,6 +1295,60 @@ impl Attr<'_, '_> {
         }
         self.merge_intersection_thrown(site_ty, site, name, &mut out);
         (out, hidden)
+    }
+
+    fn interface_lookup(
+        &self,
+        site: ClassId,
+    ) -> (
+        rustc_hash::FxHashSet<ClassId>,
+        rustc_hash::FxHashSet<ClassId>,
+    ) {
+        let model = self.model();
+        let mut abstract_ok = rustc_hash::FxHashSet::default();
+        let mut default_ok = rustc_hash::FxHashSet::default();
+        let mut phase_abstract = true;
+        let mut chain = vec![site];
+        chain.extend(model.superclass_chain(site).unwrap_or_default());
+        for class in chain {
+            let Ok(info) = model.complete(class) else {
+                continue;
+            };
+            if !info.flags.intersects(Flags(
+                Flags::ABSTRACT.0 | Flags::INTERFACE.0 | Flags::ENUM.0,
+            )) {
+                phase_abstract = false;
+            }
+            let direct: Vec<ClassId> = info
+                .interfaces
+                .iter()
+                .filter_map(|t| t.class_id())
+                .collect();
+            for iface in direct {
+                let target = if phase_abstract {
+                    &mut abstract_ok
+                } else {
+                    &mut default_ok
+                };
+                for c in model.self_and_supertypes(iface).unwrap_or_default() {
+                    if self.types().is_interface(c) {
+                        target.insert(c);
+                    }
+                }
+            }
+        }
+        (abstract_ok, default_ok)
+    }
+
+    fn declares_default(&self, iface: ClassId) -> bool {
+        self.model().complete(iface).is_ok_and(|info| {
+            info.methods.iter().any(|m| {
+                m.flags.contains(Flags::DEFAULT)
+                    || !m.flags.intersects(Flags(
+                        Flags::ABSTRACT.0 | Flags::STATIC.0 | Flags::PRIVATE.0,
+                    )) && m.name.as_str() != "<clinit>"
+            })
+        })
     }
 
     fn merge_intersection_thrown(

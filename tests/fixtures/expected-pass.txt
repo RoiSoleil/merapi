@@ -244,6 +244,7 @@ basic/strictfp-release8
 basic/string-compound-release8
 basic/strings
 basic/super-call-concrete
+basic/super-call-concrete-over-raw-override
 basic/switch-expr-basic
 basic/switch-expr-stack
 basic/switch-expression-poly-arg
