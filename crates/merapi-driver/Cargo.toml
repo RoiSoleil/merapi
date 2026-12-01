@@ -28,6 +28,9 @@ rayon = "1.10"
 merapi-span = { version = "0.1.0", path = "../merapi-span" }
 mimalloc = { version = "0.1.52", default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [lints]
 workspace = true
 

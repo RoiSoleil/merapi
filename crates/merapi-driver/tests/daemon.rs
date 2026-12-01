@@ -1,0 +1,309 @@
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Daemons(PathBuf);
+
+impl Daemons {
+    fn new(root: &Path) -> Daemons {
+        let dir = root.join("daemons");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        Daemons(dir)
+    }
+
+    fn files(&self, ext: &str) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&self.0)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == ext))
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn pids(&self) -> Vec<String> {
+        self.files("pid")
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .map(|s| s.trim().to_string())
+            .collect()
+    }
+
+    fn kill(&self, signal: &str) {
+        for pid in self.pids() {
+            let _ = Command::new("kill")
+                .args([signal, &pid])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+}
+
+impl Drop for Daemons {
+    fn drop(&mut self) {
+        self.kill("-TERM");
+    }
+}
+
+fn jdk() -> Option<merapi_testkit::Jdk> {
+    merapi_testkit::jdk::latest().filter(|j| j.feature >= 21)
+}
+
+fn merapi(dir: &Path, jdk: &merapi_testkit::Jdk, daemons: Option<&Daemons>) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+    command
+        .current_dir(dir)
+        .env("JAVA_HOME", &jdk.home)
+        .env("MERAPI_CACHE_DIR", dir.join("cache"))
+        .env_remove("CLASSPATH")
+        .env_remove("JDK_JAVAC_OPTIONS")
+        .env_remove("MERAPI_DAEMON");
+    if let Some(daemons) = daemons {
+        command
+            .env("MERAPI_DAEMON", "1")
+            .env("MERAPI_DAEMON_DIR", &daemons.0)
+            .env("MERAPI_DAEMON_IDLE", "60");
+    }
+    command
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn same(a: &Output, b: &Output) {
+    assert_eq!(text(&a.stderr), text(&b.stderr));
+    assert_eq!(text(&a.stdout), text(&b.stdout));
+    assert_eq!(a.status.code(), b.status.code());
+}
+
+fn counting_processor(jdk: &merapi_testkit::Jdk, root: &Path, tag: &str) -> PathBuf {
+    let src = root.join(format!("proc-{tag}-src"));
+    let out = root.join(format!("proc-{tag}"));
+    std::fs::create_dir_all(&src).unwrap();
+    let file = src.join("Counter.java");
+    std::fs::write(
+        &file,
+        format!(
+            "import java.util.Set;\n\
+             import javax.annotation.processing.*;\n\
+             import javax.lang.model.SourceVersion;\n\
+             import javax.lang.model.element.TypeElement;\n\
+             import javax.tools.Diagnostic;\n\
+             @SupportedAnnotationTypes(\"*\")\n\
+             public class Counter extends AbstractProcessor {{\n\
+             static int count;\n\
+             public SourceVersion getSupportedSourceVersion() {{ return SourceVersion.latestSupported(); }}\n\
+             public synchronized void init(ProcessingEnvironment env) {{\n\
+             super.init(env);\n\
+             count++;\n\
+             env.getMessager().printMessage(Diagnostic.Kind.NOTE, \"{tag} count=\" + count);\n\
+             System.err.println(\"{tag} stderr \" + System.getProperty(\"user.dir\").isEmpty());\n\
+             }}\n\
+             public boolean process(Set<? extends TypeElement> a, RoundEnvironment r) {{ return false; }}\n\
+             }}\n"
+        ),
+    )
+    .unwrap();
+    let status = Command::new(jdk.javac())
+        .arg("-d")
+        .arg(&out)
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    out
+}
+
+fn project(root: &Path, name: &str, body: &str) -> PathBuf {
+    let dir = root.join(name);
+    std::fs::create_dir_all(dir.join("src/p")).unwrap();
+    std::fs::write(dir.join("src/p/A.java"), body).unwrap();
+    dir
+}
+
+#[test]
+fn output_and_exit_code_match_the_in_process_run() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let processor = counting_processor(&jdk, root.path(), "X");
+    let dir = project(
+        root.path(),
+        "w",
+        "package p;\npublic class A { java.util.List l = new java.util.ArrayList(); void m() { int x = \"s\"; } }\n",
+    );
+    let run = |daemons: Option<&Daemons>| {
+        merapi(&dir, &jdk, daemons)
+            .args(["--mode=javac", "-Xlint:all", "-processor", "Counter"])
+            .arg("-processorpath")
+            .arg(&processor)
+            .arg("-cp")
+            .arg(&processor)
+            .arg("-d")
+            .arg(dir.join("out"))
+            .arg(dir.join("src/p/A.java"))
+            .output()
+            .unwrap()
+    };
+    let plain = run(None);
+    assert_eq!(plain.status.code(), Some(1), "{}", text(&plain.stderr));
+    assert!(text(&plain.stderr).contains("X count=1"));
+    assert!(text(&plain.stderr).contains("X stderr false"));
+    assert!(daemons.pids().is_empty());
+    let cold = run(Some(&daemons));
+    same(&plain, &cold);
+    assert_eq!(daemons.pids().len(), 1);
+    let warm = run(Some(&daemons));
+    same(&plain, &warm);
+    assert_eq!(daemons.pids().len(), 1);
+    let version = |daemons: Option<&Daemons>| {
+        merapi(&dir, &jdk, daemons)
+            .arg("-version")
+            .output()
+            .unwrap()
+    };
+    same(&version(None), &version(Some(&daemons)));
+}
+
+#[test]
+fn processors_do_not_leak_between_compilations() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let first = counting_processor(&jdk, root.path(), "first");
+    let second = counting_processor(&jdk, root.path(), "second");
+    let one = project(root.path(), "one", "package p;\npublic class A {}\n");
+    let two = project(
+        root.path(),
+        "two",
+        "package p;\npublic class A { int f; }\n",
+    );
+    let run = |dir: &Path, processor: &Path| {
+        let output = merapi(dir, &jdk, Some(&daemons))
+            .args(["--mode=javac", "-processor", "Counter"])
+            .arg("-processorpath")
+            .arg(processor)
+            .arg("-cp")
+            .arg(dir)
+            .arg("-d")
+            .arg(dir.join("out"))
+            .arg(dir.join("src/p/A.java"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stderr)
+    };
+    for _ in 0..2 {
+        let a = run(&one, &first);
+        assert!(a.contains("first count=1"), "{a}");
+        assert!(!a.contains("second"), "{a}");
+        let b = run(&two, &second);
+        assert!(b.contains("second count=1"), "{b}");
+        assert!(!b.contains("first"), "{b}");
+    }
+    assert_eq!(daemons.pids().len(), 1);
+    assert!(one.join("out/p/A.class").is_file());
+    assert!(two.join("out/p/A.class").is_file());
+}
+
+#[test]
+fn relative_paths_follow_each_working_directory() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let processor = counting_processor(&jdk, root.path(), "rel");
+    let one = project(
+        root.path(),
+        "one",
+        "package p;\npublic class A { int one; }\n",
+    );
+    let two = project(
+        root.path(),
+        "two",
+        "package p;\npublic class A { int two; }\n",
+    );
+    let run = |dir: &Path, daemons: Option<&Daemons>| {
+        merapi(dir, &jdk, daemons)
+            .args([
+                "--mode=javac",
+                "-processor",
+                "Counter",
+                "-d",
+                "out",
+                "-cp",
+                ".",
+            ])
+            .arg("-processorpath")
+            .arg(&processor)
+            .arg("src/p/A.java")
+            .output()
+            .unwrap()
+    };
+    for dir in [&one, &two, &one] {
+        let plain = run(dir, None);
+        let _ = std::fs::remove_dir_all(dir.join("out"));
+        let served = run(dir, Some(&daemons));
+        same(&plain, &served);
+        assert!(dir.join("out/p/A.class").is_file());
+    }
+    assert!(!root.path().join("out").exists());
+    assert_eq!(daemons.pids().len(), 2);
+    let class = std::fs::read(two.join("out/p/A.class")).unwrap();
+    assert!(class.windows(3).any(|w| w == b"two"));
+}
+
+#[test]
+fn stale_or_broken_daemons_fall_back() {
+    let Some(jdk) = jdk() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let daemons = Daemons::new(root.path());
+    let dir = project(
+        root.path(),
+        "w",
+        "package p;\npublic class A { int x = \"s\"; }\n",
+    );
+    let run = |daemons: Option<&Daemons>| {
+        merapi(&dir, &jdk, daemons)
+            .args(["--mode=javac", "-cp"])
+            .arg(&dir)
+            .arg("-d")
+            .arg(dir.join("out"))
+            .arg(dir.join("src/p/A.java"))
+            .output()
+            .unwrap()
+    };
+    let plain = run(None);
+    assert_eq!(plain.status.code(), Some(1));
+    same(&plain, &run(Some(&daemons)));
+    let sockets = daemons.files("sock");
+    assert_eq!(sockets.len(), 1);
+    daemons.kill("-KILL");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(sockets[0].exists());
+    same(&plain, &run(Some(&daemons)));
+    daemons.kill("-KILL");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let _ = std::fs::remove_file(&sockets[0]);
+    let listener = std::os::unix::net::UnixListener::bind(&sockets[0]).unwrap();
+    let broken = std::thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            drop(stream);
+        }
+    });
+    same(&plain, &run(Some(&daemons)));
+    broken.join().unwrap();
+    assert!(!sockets[0].exists());
+}

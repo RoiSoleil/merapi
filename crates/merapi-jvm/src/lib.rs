@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
-use jni::objects::{GlobalRef, JClass, JObject, JObjectArray, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::{JNIEnv, JavaVM, sys};
 
 mod bridge {
@@ -433,12 +433,13 @@ fn run_process(
         .call_static_method(
             host,
             "process",
-            "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Z)[Ljava/lang/Object;",
+            "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;ZZ)[Ljava/lang/Object;",
             &[
                 JValue::Object(&options),
                 JValue::Object(&files),
                 JValue::Object(&names),
                 JValue::Bool(u8::from(capture)),
+                JValue::Bool(u8::from(capture && forwarding())),
             ],
         )?
         .l()?;
@@ -573,15 +574,50 @@ extern "system" fn early_callback<'l>(
     }
 }
 
+pub type ErrSink = Box<dyn Fn(&[u8]) + Send + Sync>;
+
+static ERR_SINK: std::sync::RwLock<Option<ErrSink>> = std::sync::RwLock::new(None);
+
+static FORWARDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn forwarding() -> bool {
+    FORWARDING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_err_sink(sink: Option<ErrSink>) {
+    FORWARDING.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut slot) = ERR_SINK.write() {
+        *slot = sink;
+    }
+}
+
+extern "system" fn err_callback<'l>(env: JNIEnv<'l>, _class: JClass<'l>, bytes: JByteArray<'l>) {
+    let Ok(bytes) = env.convert_byte_array(&bytes) else {
+        return;
+    };
+    if let Ok(slot) = ERR_SINK.read()
+        && let Some(sink) = slot.as_ref()
+    {
+        sink(&bytes);
+    }
+}
+
 fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Result<()> {
     let host = load_class(env, loader, "org.merapi.bridge.Host")?;
     env.register_native_methods(
         host,
-        &[jni::NativeMethod {
-            name: "early".into(),
-            sig: "([Ljava/lang/Object;)V".into(),
-            fn_ptr: early_callback as *mut c_void,
-        }],
+        &[
+            jni::NativeMethod {
+                name: "early".into(),
+                sig: "([Ljava/lang/Object;)V".into(),
+                fn_ptr: early_callback as *mut c_void,
+            },
+            jni::NativeMethod {
+                name: "err".into(),
+                sig: "([B)V".into(),
+                fn_ptr: err_callback as *mut c_void,
+            },
+        ],
     )
 }
 

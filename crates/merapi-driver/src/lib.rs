@@ -1,5 +1,8 @@
 pub mod argfile;
+#[cfg(unix)]
+pub mod daemon;
 pub mod encoding;
+pub mod env;
 mod headers;
 mod lints;
 mod modules;
@@ -24,6 +27,12 @@ pub const WORKER_STACK_SIZE: usize = MAIN_STACK_SIZE;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const COMMIT: &str = env!("MERAPI_COMMIT");
 pub const JAVA_FEATURE: u32 = 27;
+
+static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn serving() -> bool {
+    SERVING.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ExitCode {
@@ -108,7 +117,7 @@ impl<W: Write> Write for LineSeparated<W> {
 }
 
 fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool) -> Format {
-    let color = terminal && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+    let color = terminal && crate::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
     match requested {
         DiagnosticsFormat::Human => Format::Human { color },
         DiagnosticsFormat::Javac => Format::Javac,
@@ -260,7 +269,7 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     let mut mode = last_mode(&expanded).unwrap_or(program_mode);
     let mut all_args = Vec::new();
     if mode != Mode::Ecj {
-        if let Some(value) = std::env::var_os("JDK_JAVAC_OPTIONS") {
+        if let Some(value) = crate::env::var_os("JDK_JAVAC_OPTIONS") {
             let value = value.to_string_lossy();
             let tokens = match argfile::tokenize_env(&value) {
                 Ok(tokens) => tokens,

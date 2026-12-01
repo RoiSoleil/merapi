@@ -117,6 +117,20 @@ public final class Host {
 
     private static native void early(Object[] partial);
 
+    private static native void err(byte[] bytes);
+
+    static final class ErrForwarder extends java.io.OutputStream {
+        @Override
+        public void write(int b) {
+            err(new byte[] {(byte) b});
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+            err(Arrays.copyOfRange(b, off, off + len));
+        }
+    }
+
 
 
     private static boolean fromProcessor(Throwable t) {
@@ -156,7 +170,8 @@ public final class Host {
         };
     }
 
-    public static Object[] process(String[] options, String[] files, String[] classNames, boolean capture) {
+    public static Object[] process(String[] options, String[] files, String[] classNames, boolean capture,
+            boolean forwardErr) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         Collector collector = new Collector();
         StringWriter out = new StringWriter();
@@ -175,6 +190,10 @@ public final class Host {
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
         if (capture) {
             System.setOut(new PrintStream(stdout, true));
+        }
+        PrintStream savedErr = System.err;
+        if (forwardErr) {
+            System.setErr(new PrintStream(new ErrForwarder(), true, savedErr.charset()));
         }
         try {
             standard = compiler.getStandardFileManager(collector, null, null);
@@ -269,6 +288,10 @@ public final class Host {
             System.out.flush();
             if (capture) {
                 System.setOut(savedOut);
+            }
+            if (forwardErr) {
+                System.err.flush();
+                System.setErr(savedErr);
             }
             if (standard != null) {
                 try {

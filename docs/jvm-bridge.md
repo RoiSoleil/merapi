@@ -359,3 +359,92 @@ Immutables, and one using them all with test sources, plus `COPIES` copies of th
 files) with the in-process `javac`, Merapi in the Maven JVM and Merapi forked; it checks that the
 program runs, that `javap -p -s -constants` shapes are `javac`'s and that in-process and forked
 Merapi write the same bytes, and prints the best build time of each mode.
+
+## 9. CLI daemon
+
+Each forked `javac` (Maven `<fork>true</fork>`, toolchains, Gradle's forked alias) otherwise
+starts the host JVM again, and most of that JVM's CPU goes to the JIT compiling javac and the
+processors again. With `MERAPI_DAEMON=1` (also `true`, `yes`, `on`), `merapi` on Unix hands the
+compilation to a per-user daemon that keeps the host JVM, its loaded and JIT-compiled JDK and
+bridge classes, between compilations. It is off by default. A process outliving the build,
+CPU spent outside the forked process (profilers and `time` of the build only see the client)
+and the JVM-side differences below are not what a `javac` user expects. Windows keeps the
+forked path for now.
+
+- References: Gradle's compiler daemons (`WorkerDaemonClientsManager` reuses an idle daemon
+  with compatible fork options and starts another when all are busy) and the former `sjavac`
+  server of the JDK (`com.sun.tools.sjavac.client.SjavacClient` starts the server in the
+  background when its port file is missing; `server.RequestHandler` streams the log back as
+  typed lines followed by `LINE_TYPE_RC`; `server.IdleResetSjavac` stops it when idle).
+- One daemon runs one compilation at a time, so the working directory (set with `chdir` per
+  request) and the environment are its own. The client takes the first free slot
+  (non-blocking `flock` on `<key>-<n>.lock`) and starts that slot's daemon (detached with
+  `setsid`) if its socket does not answer. When every slot is taken, it compiles in its own
+  process. Parallel builds therefore get up to `MERAPI_DAEMON_MAX` daemons (default: the
+  number of CPUs, at most 4).
+- The key covers Merapi's version and commit, the binary (path, size, time), the JDK found as
+  for the host (`JAVA_HOME`, else the `PATH`), the `-J` options (also from
+  `JDK_JAVAC_OPTIONS` and `@argfiles`) and `CLASSPATH` (the host's `env.class.path`). Other
+  VM options, `-J-Xmx` included, therefore get their own daemons and never share a JVM
+  started differently. `--release` and `--system` do not change the host JVM and are not
+  part of the key. The JVM's `user.dir` is fixed when it starts, and the `toUri` of javac's
+  file objects resolves against it, so when a relative path can reach the host the key also
+  includes the working directory. That covers relative source files, `-d`, `-s`, `-h`, class,
+  source, processor and module paths, `--system`, `--patch-module`, boot class path options,
+  and no class path at all (javac then uses `.`). Maven and Gradle pass absolute paths, so the
+  modules of a build share a daemon.
+- Sockets, locks, pid files and the daemon's log live in `MERAPI_DAEMON_DIR`, else
+  `$XDG_RUNTIME_DIR/merapi`, else `/tmp/merapi-<uid>`. The directory must belong to the user
+  and not be accessible to anyone else, and the socket paths must fit in `sun_path` (at most
+  100 bytes here), otherwise the daemon is not used.
+- The request carries `argv[0]` (so the `javac`/`ecj` aliases keep their mode), the
+  arguments as given (argument files are read by the daemon, in the client's directory), the
+  working directory, the whole environment (the driver reads `JDK_JAVAC_OPTIONS`,
+  `CLASSPATH`, `NO_COLOR`, `JAVA_HOME`... from it, without changing the daemon's own
+  environment) and whether stderr is a terminal. The reply is the sequence of stdout and
+  stderr writes in their order (stdout through a `LineWriter`, as Rust's `stdout`, so
+  `2>&1` interleaves as in the forked run), then the exit code. The client keeps the
+  writes until the exit code arrives: a stale socket, a daemon that dies or panics, or any
+  protocol error makes it compile in its own process with no partial output. It also
+  removes the socket of a daemon that failed, which then exits.
+- Every compilation gets a new `JavacTask` from `ToolProvider`, so a new processor class
+  loader, as `JavacProcessingEnvironment` creates and closes one per task. Processor
+  classes, and their static fields, do not survive between compilations. The test
+  `processors_do_not_leak_between_compilations` checks this with a processor that counts its
+  `init` calls in a static field. JDK and bridge classes stay loaded and compiled. The
+  daemon's host always runs with C1 only (`-XX:TieredStopAtLevel=1`, whatever the number of
+  sources or plug-ins, so that every request asks for the same VM; `-J` can override it and
+  then gets its own daemon). The processors' classes are loaded again by every compilation,
+  so C2 recompiles them every time. On a generated 20-module Maven build (Lombok, MapStruct
+  and Immutables, 40 files per module, forked), the tiered daemon spent 70-90 s of CPU per
+  warm build, as much as the forked runs, against 26-33 s with C1 only. The daemon maps the
+  CDS archive if there is one but never records it.
+- `System.err` of processors is forwarded to the request's stderr as it is written
+  (`Host.err`, a native method). `System.out` is captured as in the forked run.
+- Unavoidable differences from a forked run, all on the JVM side:
+  - `System.getenv()`, `user.dir` and the other system properties are those of the client
+    that started the daemon.
+  - Warnings that a JVM prints once (for instance JDK 24+'s `sun.misc.Unsafe` warning, or
+    the VM's own warnings about `-J` options) only appear in the daemon's first compilation
+    or in its log.
+  - State that processors put outside their class loader survives between compilations:
+    system properties, `java.util.logging` configuration, threads they start, thread-locals
+    of the host thread, caches in JDK classes. This also keeps their class loaders alive.
+  - Identity hash codes depend on the JVM's history. A fresh JVM repeats them from one run
+    to the next, a long-lived one does not. Processors that order their work by them can
+    report in another order than the forked run. On Hippo4j, Lombok's "Generating
+    equals/hashCode" warnings came out in a different order within a module (the same
+    warnings, and byte-identical class files). javac used in process through `javax.tools`
+    behaves the same way.
+- Measurements (12 CPUs shared with other jobs, Maven 3.9 forking the `javac` alias, JDK 21,
+  best of three warm builds; CPU counts the Maven tree and the daemon):
+  - Hippo4j: 77 modules, Lombok. Forked: 60-70 s wall, 127-138 s CPU. Daemon: 24 s wall,
+    53 s CPU. javac forked: 94-142 s wall, 339-419 s CPU.
+  - The generated 20-module build above. Forked: 33-45 s wall, 57-71 s CPU. Daemon: 19-20 s
+    wall, 30-31 s CPU.
+  - The first build also starts the daemon and costs about as much as a forked build.
+- The daemon exits after `MERAPI_DAEMON_IDLE` seconds without a compilation (default 600).
+  It also exits when its socket is removed or replaced, after a compilation that leaves it
+  above `MERAPI_DAEMON_MAX_RSS` MB of resident memory (default 4096), and after a panic. It
+  takes the slot's lock before exiting when idle, so it never leaves while a client holds the
+  slot.

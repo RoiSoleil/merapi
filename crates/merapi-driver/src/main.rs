@@ -22,6 +22,15 @@ fn main() {
             }
         }
     }
+    #[cfg(unix)]
+    {
+        if let Some(stem) = std::env::var_os(merapi_driver::daemon::SERVE) {
+            std::process::exit(merapi_driver::daemon::serve(stem.into()));
+        }
+        if let Some(code) = merapi_driver::daemon::client(&program, &converted) {
+            std::process::exit(code);
+        }
+    }
     let code = std::thread::Builder::new()
         .name("merapi".to_string())
         .stack_size(merapi_driver::MAIN_STACK_SIZE)

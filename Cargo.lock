@@ -377,6 +377,7 @@ name = "merapi-driver"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "libc",
  "merapi-check",
  "merapi-classfile",
  "merapi-codegen",

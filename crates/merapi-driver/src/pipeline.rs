@@ -25,13 +25,13 @@ pub fn find_java_home() -> Option<PathBuf> {
     if let Some(home) = JAVA_HOME_OVERRIDE.with(|h| h.borrow().clone()) {
         return is_jdk(&home).then_some(home);
     }
-    if let Some(home) = std::env::var_os("JAVA_HOME") {
+    if let Some(home) = crate::env::var_os("JAVA_HOME") {
         let home = PathBuf::from(home);
         if is_jdk(&home) {
             return Some(home);
         }
     }
-    let path = std::env::var_os("PATH")?;
+    let path = crate::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
         for tool in ["javac", "java"] {
             let candidate = dir.join(tool);
@@ -201,7 +201,7 @@ fn path_warnings(options: &Options) -> Vec<Diagnostic> {
         .map(|(kind, value)| (*kind, std::env::split_paths(value).collect()))
         .collect();
     if !lists.iter().any(|(kind, _)| *kind == SearchPathKind::Class)
-        && let Some(cp) = std::env::var_os("CLASSPATH")
+        && let Some(cp) = crate::env::var_os("CLASSPATH")
     {
         lists.push((SearchPathKind::Class, std::env::split_paths(&cp).collect()));
     }
@@ -359,7 +359,7 @@ pub fn compile(
     let requested = options.processing_enabled() || !options.plugins.is_empty() || implicit;
     let search_path = || -> Vec<PathBuf> {
         if options.class_path.is_empty() {
-            match std::env::var_os("CLASSPATH") {
+            match crate::env::var_os("CLASSPATH") {
                 Some(cp) => std::env::split_paths(&cp).collect(),
                 None => vec![PathBuf::from(".")],
             }
@@ -611,7 +611,7 @@ pub fn compile(
         let preview = options.flags.iter().any(|f| f == "--enable-preview");
         let source = source_level;
         let class_path = if options.class_path.is_empty() {
-            match std::env::var_os("CLASSPATH") {
+            match crate::env::var_os("CLASSPATH") {
                 Some(cp) => std::env::split_paths(&cp).collect(),
                 None => vec![PathBuf::from(".")],
             }
