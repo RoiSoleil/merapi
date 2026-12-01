@@ -1110,7 +1110,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         body: &LambdaBody<'_>,
         ret: &Type,
         pos: u32,
-    ) -> Result<Vec<(TextSize, Vec<Type>)>, MethodCheckDetail> {
+    ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let mut call_thrown = Vec::new();
         let void = matches!(ret, Type::Void);
         if body.expression {
@@ -1126,7 +1126,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 if let Some(r) = r
                     && let Some(ArgType::Call(p)) = &r.arg
                 {
-                    call_thrown.push((r.at, cx.check_statement_call(p)?));
+                    call_thrown.push((u32::from(r.at), cx.check_statement_call(p)?));
                 }
                 return Ok(call_thrown);
             }
@@ -1134,9 +1134,9 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 && let Some(arg) = &r.arg
             {
                 let thrown = self
-                    .check_return_arg(cx, arg, ret)
+                    .check_return_arg(cx, arg, ret, r.at)
                     .map_err(|d| self.wrap_return(r.pos, d))?;
-                call_thrown.push((r.at, thrown));
+                call_thrown.extend(thrown);
             }
             return Ok(call_thrown);
         }
@@ -1156,9 +1156,9 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 }
                 (Some(arg), false) => {
                     let thrown = self
-                        .check_return_arg(cx, arg, ret)
+                        .check_return_arg(cx, arg, ret, r.at)
                         .map_err(|d| self.wrap_return(r.pos, d))?;
-                    call_thrown.push((r.at, thrown));
+                    call_thrown.extend(thrown);
                 }
                 (None, true) => {}
             }
@@ -1177,11 +1177,12 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         cx: &mut ArgCheck<'_, '_>,
         arg: &ArgType<'_>,
         ret: &Type,
-    ) -> Result<Vec<Type>, MethodCheckDetail> {
+        at: TextSize,
+    ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let strict = std::mem::replace(&mut cx.strict, false);
         let checked = cx.check_nested_thrown(arg, ret);
         cx.strict = strict;
-        checked
+        Ok(vec![(u32::from(at), checked?)])
     }
 }
 
@@ -1376,7 +1377,10 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
         if cx.mode != DeferredMode::Speculative && cx.is_free_any(&desc.throws) {
             let mut pending: rustc_hash::FxHashMap<TextSize, Vec<Type>> = Default::default();
             for (at, thrown) in call_thrown {
-                pending.entry(at).or_default().extend(thrown);
+                pending
+                    .entry(TextSize::from(at))
+                    .or_default()
+                    .extend(thrown);
             }
             let thrown =
                 crate::exc::lambda_thrown(self.env.cx.file, self.env.types(), &body.body, &pending);

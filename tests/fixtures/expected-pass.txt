@@ -204,6 +204,7 @@ basic/qualified-super-field
 basic/qualified-super-field-compound
 basic/qualified-super-field-write
 basic/qualified-this-field-named-like-class
+basic/review-intersection-qualified-this
 basic/qualified-super-method-ref
 basic/qualified-this-field-in-lambda
 basic/raw-explicit-type-arg
@@ -367,6 +368,7 @@ errors/lambda-diamond-captured-arg
 errors/lambda-errors
 errors/lambda-flow
 errors/lambda-pending-call-thrown
+errors/lambda-pending-infer-caught
 errors/lambda-functional-anno
 errors/lambda-receiver-capture
 errors/lambda-review-flow

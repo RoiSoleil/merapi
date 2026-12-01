@@ -2062,7 +2062,7 @@ impl Attr<'_, '_> {
         }
         match t {
             Type::Captured(c) => {
-                if seen.contains(&c.id()) {
+                if seen.contains(&c.id()) || seen.len() > 64 {
                     return self.syms().object_type();
                 }
                 seen.push(c.id());
@@ -2106,6 +2106,9 @@ impl Attr<'_, '_> {
                 },
                 merapi_model::Wildcard::Unbounded => a.clone(),
             },
+            Type::Captured(c) if seen.contains(&c.id()) => {
+                Type::Wildcard(Arc::new(merapi_model::Wildcard::Unbounded))
+            }
             _ => {
                 let u = self.upward_depth(a, seen);
                 if u != self.syms().object_type() {

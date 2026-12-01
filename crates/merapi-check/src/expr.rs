@@ -231,15 +231,35 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn type_named(&mut self, e: &ast::Expr) -> Option<Resolved> {
-        let ast::Expr::NameExpr(n) = e else {
-            return None;
-        };
-        let name = ast::token_name(&n.name()?).to_string();
-        match self.scope.lookup_type(&name, e.syntax()) {
-            crate::enter::Lookup::Found(c) => {
-                let node = e.syntax();
-                self.check_class_ref(c, pref(node), node);
-                Some(Resolved::Type(c))
+        let node = e.syntax();
+        match e {
+            ast::Expr::NameExpr(n) => {
+                let tok = n.name()?;
+                let name = ast::token_name(&tok).to_string();
+                match self.scope.lookup_type(&name, node) {
+                    crate::enter::Lookup::Found(c) => {
+                        self.check_class_ref(c, pref(node), node);
+                        Some(Resolved::Type(c))
+                    }
+                    crate::enter::Lookup::Ambiguous(a, b) => {
+                        let args = self.cx.sources.ambiguity_args(self.model(), &name, a, b);
+                        let at = self.span_at(tok.text_range().start(), node);
+                        self.error(messages::REF_AMBIGUOUS, at, &args);
+                        Some(Resolved::Error)
+                    }
+                    crate::enter::Lookup::TypeVar(v, _) => Some(Resolved::TypeVar(v)),
+                    _ => None,
+                }
+            }
+            ast::Expr::FieldAccess(f) => {
+                let recv = f.receiver()?;
+                let name = ast::token_name(&f.name()?).to_string();
+                let Some(Resolved::Type(c)) = self.type_named(&recv) else {
+                    return None;
+                };
+                let m = self.cx.scope.member_type(c, &name)?;
+                self.check_class_ref(m, pref(node), node);
+                Some(Resolved::Type(m))
             }
             _ => None,
         }
@@ -674,6 +694,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 .intersect_thrown(&cands[i].thrown, &f.thrown)
                                 .into_boxed_slice();
                             cands[i] = f;
+                        }
+                        Some(i)
+                            if cands[i].flags.contains(Flags::ABSTRACT)
+                                && f.flags.contains(Flags::ABSTRACT) =>
+                        {
+                            cands[i].thrown = self
+                                .intersect_thrown(&cands[i].thrown, &f.thrown)
+                                .into_boxed_slice();
                         }
                         Some(_) => {}
                     }

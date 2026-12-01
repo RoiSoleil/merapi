@@ -114,6 +114,16 @@ impl<'u, 't> Exc<'u, 't> {
             .is_some_and(|c| c == syms.throwable || c == syms.exception)
     }
 
+    fn mark_pending(&mut self, pos: TextSize, t: Type) {
+        if matches!(t, Type::Infer(_)) {
+            if !self.thrown.contains(&t) {
+                self.thrown.push(t);
+            }
+        } else {
+            self.mark_thrown(pos, &t, Kind::Normal);
+        }
+    }
+
     fn mark_thrown(&mut self, pos: TextSize, ty: &Type, kind: Kind) {
         if self.is_unchecked(ty) || !self.sub(ty, &Type::class(self.types.syms.throwable)) {
             return;
@@ -157,20 +167,6 @@ impl<'u, 't> Exc<'u, 't> {
     }
 
     fn expr(&mut self, e: &'u Expr) {
-        if !self.pending_seen.contains(&e.pos)
-            && let Some(thrown) = self.pending_calls.get(&e.pos)
-        {
-            self.pending_seen.push(e.pos);
-            for t in thrown.clone() {
-                if matches!(t, Type::Infer(_)) {
-                    if !self.thrown.contains(&t) {
-                        self.thrown.push(t);
-                    }
-                } else {
-                    self.mark_thrown(e.pos, &t, Kind::Normal);
-                }
-            }
-        }
         match &e.kind {
             ExprKind::Const
             | ExprKind::Null
@@ -181,7 +177,16 @@ impl<'u, 't> Exc<'u, 't> {
             | ExprKind::AssertionsDisabled
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. } => {}
-            ExprKind::Error => {}
+            ExprKind::Error => {
+                if !self.pending_seen.contains(&e.pos)
+                    && let Some(thrown) = self.pending_calls.get(&e.pos)
+                {
+                    self.pending_seen.push(e.pos);
+                    for t in thrown.clone() {
+                        self.mark_pending(e.pos, t);
+                    }
+                }
+            }
             ExprKind::NullCheck(a) | ExprKind::Guarded(a) => self.expr(a),
             ExprKind::Bootstrap(call) => {
                 for a in &call.args {
@@ -842,19 +847,6 @@ pub(crate) fn lambda_thrown(
         pending_seen: Vec::new(),
     };
     x.stats(&body.stmts);
-    for (at, thrown) in pending_calls {
-        if !x.pending_seen.contains(at) {
-            for t in thrown {
-                if matches!(t, Type::Infer(_)) {
-                    if !x.thrown.contains(t) {
-                        x.thrown.push(t.clone());
-                    }
-                } else {
-                    x.thrown = x.incl(t, &x.thrown);
-                }
-            }
-        }
-    }
     x.thrown
 }
 
