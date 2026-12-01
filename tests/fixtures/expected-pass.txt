@@ -520,6 +520,7 @@ lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed
 lints/unchecked-override-where
 lints/varargs
+lints/varargs-unsafe
 lints/werror-custom
 lints/werror-plain
 lints/where-numbering

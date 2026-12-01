@@ -281,6 +281,13 @@ pub fn method(
             ));
         }
     }
+    if minfo.is_varargs()
+        && minfo.flags.contains(merapi_model::Flags::SAFE_VARARGS)
+        && let Some(Type::Array(elem)) = minfo.params.last()
+        && !crate::generics::TypeOps::is_reifiable(attr.types(), elem)
+    {
+        attr.unsafe_varargs = params.last().copied();
+    }
     let mut kind = MethodKind::Method;
     let body = body_node.map(|b| {
         if !is_ctor {

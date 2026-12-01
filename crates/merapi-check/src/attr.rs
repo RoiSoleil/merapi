@@ -100,6 +100,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) scopes: Vec<Vec<LocalId>>,
     pub is_static: bool,
     pub ret: Option<Type>,
+    pub unsafe_varargs: Option<crate::ir::LocalId>,
     pub owner_desc: (&'static str, String),
     pub(crate) targets: Vec<Target>,
     pub in_ctor: bool,
@@ -200,6 +201,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             scopes: vec![Vec::new()],
             is_static,
             ret: None,
+            unsafe_varargs: None,
             owner_desc: ("class", cx.types.simple_name(cx.class)),
             targets: Vec::new(),
             in_ctor: false,
@@ -1249,7 +1251,42 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.types().is_subtype_unchecked(s, t) == crate::generics::Conversion::Unchecked
     }
 
+    pub fn warn_unsafe_varargs_use(&mut self, e: &Expr) {
+        if let Some(p) = self.unsafe_varargs
+            && matches!(e.kind, ExprKind::Local(l) if l == p)
+            && e.ty == self.locals[p.index()].ty
+        {
+            let name = self.locals[p.index()].name.to_string();
+            let at = merapi_span::Span::new(self.cx.file, merapi_span::TextRange::empty(e.pos));
+            self.warn(
+                "varargs",
+                crate::lint_messages::VARARGS_UNSAFE_USE_VARARGS_PARAM,
+                at,
+                &[name],
+            );
+        }
+    }
+
+    pub fn warn_unsafe_varargs_args(
+        &mut self,
+        cand: &crate::resolve::Cand,
+        phase: u8,
+        args: &[Expr],
+    ) {
+        if self.unsafe_varargs.is_none() {
+            return;
+        }
+        let last = cand.params.len().saturating_sub(1);
+        let varargs = cand.flags.contains(Flags::VARARGS);
+        for (i, a) in args.iter().enumerate() {
+            if !(varargs && phase < 3 && i == last) {
+                self.warn_unsafe_varargs_use(a);
+            }
+        }
+    }
+
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
+        self.warn_unsafe_varargs_use(&e);
         if let Some(key) = self.conversion_error(&e, target) {
             let at = self.span_of(node);
             let args = [self.display(&e.ty), self.display(target)];

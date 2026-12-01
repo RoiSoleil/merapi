@@ -949,6 +949,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.ret = ret;
             args
         } else {
+            self.warn_unsafe_varargs_args(&cand, phase, &args);
             self.convert_args(&cand, phase, args, pos)
         };
         let super_call = matches!(site, Site::Super);
@@ -1309,6 +1310,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let param_types: Box<[Type]> = cand.params.clone().into();
                 self.check_deprecated_cand(&cand, at);
                 self.check_call_args(&cand, phase, &args, None, at);
+                self.warn_unsafe_varargs_args(&cand, phase, &args);
                 let args = self.convert_args(&cand, phase, args, pos);
                 let member = MemberRef {
                     owner: site,
@@ -1656,6 +1658,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::error(pos);
         }
+        self.warn_unsafe_varargs_use(&v);
         let syms = self.syms();
         let ok = match (&v.ty, &target) {
             (Type::Primitive(a), Type::Primitive(b)) => {
