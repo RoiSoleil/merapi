@@ -281,7 +281,44 @@ impl Attr<'_, '_> {
             .iter()
             .any(|f| f.name.as_str() == "serialPersistentFields");
         let positions = field_positions(members);
-        for (fi, f) in info.fields.iter().enumerate() {
+        let header = self.cx.header;
+        let mut elems: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+        for (mi, member) in members.iter().enumerate() {
+            match member {
+                ast::Member::FieldDecl(_) => {
+                    for (fi, fs) in header.fields.iter().enumerate() {
+                        if fs.member == mi {
+                            elems.push((Some(fi), None));
+                        }
+                    }
+                }
+                ast::Member::MethodDecl(_) => {
+                    if let Some(i) = header
+                        .methods
+                        .iter()
+                        .position(|m| *m == crate::enter::MethodSource::Declared { member: mi })
+                    {
+                        elems.push((None, Some(i)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for fi in 0..info.fields.len() {
+            if !elems.iter().any(|(f, _)| *f == Some(fi)) {
+                elems.push((Some(fi), None));
+            }
+        }
+        let externalizable = self.serializable(&self.cx.this_type, "java/io/Externalizable");
+        for (field, method) in elems {
+            if let Some(mi) = method {
+                self.serial_method(mi, members, node, externalizable);
+                continue;
+            }
+            let Some(fi) = field else {
+                continue;
+            };
+            let f = &info.fields[fi];
             if f.flags.contains(Flags::SYNTHETIC) {
                 continue;
             }
@@ -338,9 +375,152 @@ impl Attr<'_, '_> {
                     if osf.is_none_or(|t| !self.types().is_same_type(&f.ty, &t)) {
                         self.warn("serial", lm::OSF_ARRAY_SPF, fat, &[]);
                     }
+                    if externalizable {
+                        self.warn(
+                            "serial",
+                            lm::INEFFECTUAL_SERIAL_FIELD_EXTERNALIZABLE,
+                            fat,
+                            &[],
+                        );
+                    }
+                    let init = header
+                        .fields
+                        .get(fi)
+                        .and_then(|fs| match members.get(fs.member) {
+                            Some(ast::Member::FieldDecl(d)) => d
+                                .declarators()
+                                .nth(fs.declarator)
+                                .and_then(|v| v.initializer()),
+                            _ => None,
+                        });
+                    if let Some(init) = init
+                        && crate::lambda::strip_parens(&init).syntax().text() == "null"
+                    {
+                        let at = self.span_at(start(init.syntax()), init.syntax());
+                        self.warn("serial", lm::SPF_NULL_INIT, at, &[]);
+                    }
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn serial_method(
+        &mut self,
+        mi: usize,
+        members: &[ast::Member],
+        node: &SyntaxNode,
+        externalizable: bool,
+    ) {
+        use merapi_model::Flags;
+        let Some(m) = self.cx.info.methods.get(mi) else {
+            return;
+        };
+        let name = m.name.as_str();
+        if !matches!(
+            name,
+            "writeObject" | "writeReplace" | "readObject" | "readObjectNoData" | "readResolve"
+        ) {
+            return;
+        }
+        let member = match self.cx.header.methods.get(mi) {
+            Some(crate::enter::MethodSource::Declared { member }) => members.get(*member),
+            _ => None,
+        };
+        let Some(member) = member else {
+            return;
+        };
+        let at = self.span_at(name_pos(member.syntax()), node);
+        let shown = name.to_string();
+        let one = std::slice::from_ref(&shown);
+        let find = |this: &Self, n: &str| this.model().find(n).map(Type::class);
+        let private_instance = matches!(name, "writeObject" | "readObject" | "readObjectNoData");
+        if private_instance {
+            if !m.flags.contains(Flags::PRIVATE) {
+                self.warn("serial", lm::SERIAL_METHOD_NOT_PRIVATE, at, one);
+            }
+            if m.flags.contains(Flags::STATIC) {
+                self.warn("serial", lm::SERIAL_METHOD_STATIC, at, one);
+            }
+        } else if m
+            .flags
+            .intersects(Flags(Flags::STATIC.0 | Flags::ABSTRACT.0))
+        {
+            self.warn("serial", lm::SERIAL_CONCRETE_INSTANCE_METHOD, at, one);
+        }
+        let expected = if private_instance {
+            Type::Void
+        } else {
+            Type::class(self.syms().object)
+        };
+        if !self.types().is_same_type(&expected, &m.ret) {
+            let args = [shown.clone(), self.display(&m.ret), self.display(&expected)];
+            self.warn(
+                "serial",
+                lm::SERIAL_METHOD_UNEXPECTED_RETURN_TYPE,
+                at,
+                &args,
+            );
+        }
+        let arg_type = match name {
+            "writeObject" => Some("java/io/ObjectOutputStream"),
+            "readObject" => Some("java/io/ObjectInputStream"),
+            _ => None,
+        };
+        match arg_type {
+            Some(arg) => {
+                if m.params.len() != 1 {
+                    let args = [shown.clone(), m.params.len().to_string()];
+                    self.warn("serial", lm::SERIAL_METHOD_ONE_ARG, at, &args);
+                } else if let Some(t) = find(self, arg)
+                    && !self.types().is_same_type(&m.params[0], &t)
+                {
+                    let args = [shown.clone(), self.display(&t), self.display(&m.params[0])];
+                    self.warn("serial", lm::SERIAL_METHOD_PARAMETER_TYPE, at, &args);
+                }
+            }
+            None => {
+                if !m.params.is_empty() {
+                    let first = match member {
+                        ast::Member::MethodDecl(d) => d
+                            .parameters()
+                            .and_then(|l| l.params().next())
+                            .and_then(|p| p.name())
+                            .map(|t| t.text_range().start()),
+                        _ => None,
+                    };
+                    let pat = first.map(|p| self.span_at(p, node)).unwrap_or(at);
+                    self.warn("serial", lm::SERIAL_METHOD_NO_ARGS, pat, one);
+                }
+            }
+        }
+        let declared: &[&str] = match name {
+            "writeObject" => &["java/io/IOException"],
+            "readObject" => &["java/io/IOException", "java/lang/ClassNotFoundException"],
+            _ => &["java/io/ObjectStreamException"],
+        };
+        let unchecked: Vec<Type> = ["java/lang/RuntimeException", "java/lang/Error"]
+            .iter()
+            .filter_map(|n| find(self, n))
+            .collect();
+        let declared: Vec<Type> = declared.iter().filter_map(|n| find(self, n)).collect();
+        for t in m.throws.iter() {
+            if unchecked.iter().any(|u| self.types().is_subtype(t, u)) {
+                continue;
+            }
+            if !declared.iter().any(|d| self.types().is_subtype(t, d)) {
+                let args = [shown.clone(), self.display(t)];
+                self.warn("serial", lm::SERIAL_METHOD_UNEXPECTED_EXCEPTION, at, &args);
+                break;
+            }
+        }
+        if private_instance && externalizable {
+            self.warn(
+                "serial",
+                lm::INEFFECTUAL_SERIAL_METHOD_EXTERNALIZABLE,
+                at,
+                one,
+            );
         }
     }
 

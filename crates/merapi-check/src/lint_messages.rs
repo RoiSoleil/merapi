@@ -440,3 +440,80 @@ pub const LEAKS_NOT_ACCESSIBLE_UNEXPORTED_QUALIFIED: MessageKey = MessageKey {
     javac: "{0} {1} in module {2} may not be visible to all clients that require this module",
     ecj: "{0} {1} in module {2} may not be visible to all clients that require this module",
 };
+
+pub const INEFFECTUAL_SERIAL_FIELD_EXTERNALIZABLE: MessageKey = MessageKey {
+    code: "W4055",
+    merapi: "serialPersistentFields is not effective in an Externalizable class",
+    javac: "serialPersistentFields is not effective in an Externalizable class",
+    ecj: "serialPersistentFields is not effective in an Externalizable class",
+};
+
+pub const SPF_NULL_INIT: MessageKey = MessageKey {
+    code: "W4056",
+    merapi: "serialPersistentFields ineffective if initialized to null.\n  Initialize to an empty array to indicate no fields",
+    javac: "serialPersistentFields ineffective if initialized to null.\n  Initialize to an empty array to indicate no fields",
+    ecj: "serialPersistentFields ineffective if initialized to null.\n  Initialize to an empty array to indicate no fields",
+};
+
+pub const SERIAL_METHOD_NOT_PRIVATE: MessageKey = MessageKey {
+    code: "W4057",
+    merapi: "serialization-related method {0} not declared private",
+    javac: "serialization-related method {0} not declared private",
+    ecj: "serialization-related method {0} not declared private",
+};
+
+pub const SERIAL_METHOD_STATIC: MessageKey = MessageKey {
+    code: "W4058",
+    merapi: "serialization-related method {0} declared static; must instead be an instance method to be effective",
+    javac: "serialization-related method {0} declared static; must instead be an instance method to be effective",
+    ecj: "serialization-related method {0} declared static; must instead be an instance method to be effective",
+};
+
+pub const SERIAL_CONCRETE_INSTANCE_METHOD: MessageKey = MessageKey {
+    code: "W4059",
+    merapi: "serialization-related method {0} must be a concrete instance method to be effective, neither abstract nor static",
+    javac: "serialization-related method {0} must be a concrete instance method to be effective, neither abstract nor static",
+    ecj: "serialization-related method {0} must be a concrete instance method to be effective, neither abstract nor static",
+};
+
+pub const SERIAL_METHOD_UNEXPECTED_RETURN_TYPE: MessageKey = MessageKey {
+    code: "W4060",
+    merapi: "serialization-related method {0} declared with a return type of {1} rather than expected type {2}.\n  As declared, the method will be ineffective for serialization",
+    javac: "serialization-related method {0} declared with a return type of {1} rather than expected type {2}.\n  As declared, the method will be ineffective for serialization",
+    ecj: "serialization-related method {0} declared with a return type of {1} rather than expected type {2}.\n  As declared, the method will be ineffective for serialization",
+};
+
+pub const SERIAL_METHOD_ONE_ARG: MessageKey = MessageKey {
+    code: "W4061",
+    merapi: "to be effective serialization-related method {0} must have exactly one parameter rather than {1} parameters",
+    javac: "to be effective serialization-related method {0} must have exactly one parameter rather than {1} parameters",
+    ecj: "to be effective serialization-related method {0} must have exactly one parameter rather than {1} parameters",
+};
+
+pub const SERIAL_METHOD_PARAMETER_TYPE: MessageKey = MessageKey {
+    code: "W4062",
+    merapi: "sole parameter of serialization-related method {0} must have type {1} to be effective rather than type {2}",
+    javac: "sole parameter of serialization-related method {0} must have type {1} to be effective rather than type {2}",
+    ecj: "sole parameter of serialization-related method {0} must have type {1} to be effective rather than type {2}",
+};
+
+pub const SERIAL_METHOD_NO_ARGS: MessageKey = MessageKey {
+    code: "W4063",
+    merapi: "to be effective serialization-related method {0} must have no parameters",
+    javac: "to be effective serialization-related method {0} must have no parameters",
+    ecj: "to be effective serialization-related method {0} must have no parameters",
+};
+
+pub const SERIAL_METHOD_UNEXPECTED_EXCEPTION: MessageKey = MessageKey {
+    code: "W4064",
+    merapi: "serialization-related method {0} declared to throw an unexpected type {1}",
+    javac: "serialization-related method {0} declared to throw an unexpected type {1}",
+    ecj: "serialization-related method {0} declared to throw an unexpected type {1}",
+};
+
+pub const INEFFECTUAL_SERIAL_METHOD_EXTERNALIZABLE: MessageKey = MessageKey {
+    code: "W4065",
+    merapi: "serialization-related method {0} is not effective in an Externalizable class",
+    javac: "serialization-related method {0} is not effective in an Externalizable class",
+    ecj: "serialization-related method {0} is not effective in an Externalizable class",
+};
