@@ -41,6 +41,9 @@ pub struct ClassCx<'a> {
     pub(crate) mref_unchecked:
         std::cell::RefCell<std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
     members: std::cell::OnceCell<Vec<ast::Member>>,
+    pub(crate) clash_members:
+        std::cell::OnceCell<Vec<(Symbol, merapi_model::MethodId, &'a merapi_model::MethodInfo)>>,
+    pub(crate) clashed: std::cell::RefCell<Vec<usize>>,
 }
 
 impl ClassCx<'_> {
@@ -1485,6 +1488,8 @@ impl<'a> ClassCx<'a> {
             mref_captures: Default::default(),
             mref_unchecked: Default::default(),
             members: std::cell::OnceCell::new(),
+            clash_members: Default::default(),
+            clashed: Default::default(),
         })
     }
 

@@ -157,8 +157,22 @@ pub const NAME_CLASH_SAME_ERASURE: MessageKey = MessageKey {
 pub const NAME_CLASH_SAME_ERASURE_NO_OVERRIDE: MessageKey = MessageKey {
     code: "M2644",
     merapi: "name clash: `{0}({1})` in `{2}` and `{3}({4})` in `{5}` have the same erasure, yet neither overrides the other",
-    javac: "name clash: {0}({1}) in {2} and {3}({4}) in {5} have the same erasure, yet neither overrides the other",
+    javac: "name clash: {0}({1}) in {2} and {3}({4}) in {5} have the same erasure, yet neither overrides the other{6}",
     ecj: "Name clash: The method {0}({1}) of type {2} has the same erasure as {3}({4}) of type {5} but does not override it",
+};
+
+pub const NAME_CLASH_SAME_ERASURE_NO_OVERRIDE_1: MessageKey = MessageKey {
+    code: "M2648",
+    merapi: "name clash: {0} `{1}` has two methods with the same erasure, yet neither overrides the other: `{2}({3})` in `{4}` and `{5}({6})` in `{7}`",
+    javac: "name clash: {0} {1} has two methods with the same erasure, yet neither overrides the other\n  first method:  {2}({3}) in {4}\n  second method: {5}({6}) in {7}{8}",
+    ecj: "Name clash: The method {2}({3}) of type {4} has the same erasure as {5}({6}) of type {7} but does not override it",
+};
+
+pub const NAME_CLASH_SAME_ERASURE_NO_HIDE: MessageKey = MessageKey {
+    code: "M2649",
+    merapi: "name clash: `{0}` in `{1}` and `{2}` in `{3}` have the same erasure, yet neither hides the other",
+    javac: "name clash: {0} in {1} and {2} in {3} have the same erasure, yet neither hides the other{4}",
+    ecj: "Name clash: The method {0} of type {1} has the same erasure as {2} of type {3} but does not hide it",
 };
 
 pub const ALREADY_DEFINED_METHOD: MessageKey = MessageKey {

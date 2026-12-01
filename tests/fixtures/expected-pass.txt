@@ -166,6 +166,7 @@ basic/mref-unchecked-erased-return
 basic/mref-unchecked-lint
 basic/multi-class-file
 basic/multicatch-lub
+basic/name-clash-overriding-generic
 basic/nested-access
 basic/nested-access-boxed
 basic/nested-access-boxed-release8
@@ -400,6 +401,9 @@ errors/mref-unchecked-lint-candidates
 errors/mref-unchecked-lint-recovery
 errors/mref-unchecked-lint-verbose
 errors/multi-class-order
+errors/name-clash-generic-superclass-levels
+errors/name-clash-two-inherited-methods
+errors/name-clash-via-interface
 errors/names-and-throws
 errors/nested-attr
 errors/nested-call-eager-capture-once

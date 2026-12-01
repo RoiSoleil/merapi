@@ -3086,35 +3086,6 @@ impl Sources {
                                 TextRange::empty(self.class_pos(index)),
                             )),
                     );
-                    let at = match method_sources[ci] {
-                        MethodSource::Declared { member } => self
-                            .members(index)
-                            .into_iter()
-                            .nth(member)
-                            .and_then(|m| match m {
-                                ast::Member::MethodDecl(d) => d.name(),
-                                _ => None,
-                            }),
-                        _ => None,
-                    };
-                    let shown = |ps: &[Type]| {
-                        ps.iter()
-                            .map(|p| local_display(&types, &type_vars, id, p))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    };
-                    if let Some(tok) = at {
-                        diagnostics.push(
-                            Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
-                                .arg(name)
-                                .arg(shown(&methods[ci].params))
-                                .arg(class.simple_name.as_str())
-                                .arg(name)
-                                .arg(shown(&params))
-                                .arg("Record")
-                                .at(token_span(file.file, &tok)),
-                        );
-                    }
                     continue;
                 }
                 methods.push(MethodInfo {

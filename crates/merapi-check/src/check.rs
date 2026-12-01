@@ -8,7 +8,7 @@ use crate::enter::{MethodSource, node_span};
 use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
-use merapi_types::Warner;
+use merapi_types::{MethodType, Warner};
 use rustc_hash::FxHashSet;
 
 struct Meth<'m> {
@@ -36,6 +36,74 @@ fn protection(flags: Flags) -> u8 {
     } else {
         2
     }
+}
+
+struct SubSig<'t> {
+    mt: &'t merapi_types::Types<'t>,
+    sym: MethodId,
+    sym_plain: bool,
+    sym_arity: usize,
+    sym_key: &'static str,
+    sym_ty: Option<(Type, MethodType)>,
+    done: Vec<(MethodId, bool)>,
+}
+
+impl<'t> SubSig<'t> {
+    fn new(mt: &'t merapi_types::Types<'t>, m: &Meth<'_>) -> Self {
+        SubSig {
+            mt,
+            sym: m.id(),
+            sym_plain: plain_method(m.info),
+            sym_arity: m.info.params.len(),
+            sym_key: erased_params(m.info),
+            sym_ty: None,
+            done: Vec::new(),
+        }
+    }
+
+    fn get(&mut self, c: MethodId, cinfo: &MethodInfo) -> bool {
+        if c == self.sym {
+            return true;
+        }
+        if cinfo.params.len() != self.sym_arity {
+            return false;
+        }
+        if self.sym_plain && plain_method(cinfo) {
+            return erased_params(cinfo) == self.sym_key;
+        }
+        if let Some(&(_, r)) = self.done.iter().find(|(id, _)| *id == c) {
+            return r;
+        }
+        let (mt, sym) = (self.mt, self.sym);
+        let (site, sym_ty) = self.sym_ty.get_or_insert_with(|| {
+            let site = mt.declared_type(sym.class);
+            let ty = mt
+                .declared_method_type(sym)
+                .unwrap_or_else(|| mt.method_type(&site, sym));
+            (site, ty)
+        });
+        let r = mt.is_sub_signature(sym_ty, &mt.method_type(site, c));
+        self.done.push((c, r));
+        r
+    }
+}
+
+fn erased_params(info: &MethodInfo) -> &'static str {
+    let d = info.descriptor.as_str();
+    &d[..d.find(')').unwrap_or(d.len())]
+}
+
+fn plain(t: &Type) -> bool {
+    match t {
+        Type::Primitive(_) => true,
+        Type::Class(c) => c.args.is_empty() && c.outer.as_ref().is_none_or(plain),
+        Type::Array(e) => plain(e),
+        _ => false,
+    }
+}
+
+fn plain_method(m: &MethodInfo) -> bool {
+    m.type_params.is_empty() && m.params.iter().all(plain)
 }
 
 pub(crate) fn type_params_prefix(types: &crate::types::Types<'_>, tvars: &[TypeVarId]) -> String {
@@ -743,6 +811,224 @@ impl ClassCx<'_> {
         sites
     }
 
+    fn clash_members(&self, mt: &merapi_types::Types<'_>) -> &[(Symbol, MethodId, &MethodInfo)] {
+        self.clash_members.get_or_init(|| {
+            let mut out = Vec::new();
+            let mut seen = FxHashSet::default();
+            let mut stack = vec![self.class];
+            let site_interface = self.info.is_interface();
+            while let Some(c) = stack.pop() {
+                if !seen.insert(c) {
+                    continue;
+                }
+                let Ok(info) = self.model.complete(c) else {
+                    continue;
+                };
+                let owner_interface = info.is_interface();
+                for (i, o) in info.methods.iter().enumerate().rev() {
+                    let f = o.flags;
+                    if o.is_constructor() || f.contains(Flags::SYNTHETIC) {
+                        continue;
+                    }
+                    let id = MethodId {
+                        class: c,
+                        index: i as u32,
+                    };
+                    let inherited = if c == self.class {
+                        true
+                    } else if f.contains(Flags::PUBLIC) {
+                        !owner_interface || !f.contains(Flags::STATIC)
+                    } else if f.contains(Flags::PRIVATE) {
+                        false
+                    } else if f.contains(Flags::PROTECTED) {
+                        !site_interface
+                    } else {
+                        mt.is_inherited_in(id, self.class)
+                    };
+                    if inherited {
+                        out.push((o.name, id, o));
+                    }
+                }
+                stack.extend(info.interfaces.iter().filter_map(Type::class_id));
+                let sup = if info.is_interface() {
+                    Some(self.syms.object)
+                } else {
+                    info.superclass_id()
+                };
+                stack.extend(sup);
+            }
+            out.sort_by_key(|&(name, _, _)| name);
+            out
+        })
+    }
+
+    fn clash_flagged(&self, index: usize) -> bool {
+        if self.clashed.borrow().contains(&index) {
+            return true;
+        }
+        let m = &self.info.methods[index];
+        let key = erased_params(m);
+        self.info.methods[..index]
+            .iter()
+            .any(|o| o.name == m.name && !o.is_constructor() && erased_params(o) == key)
+    }
+
+    fn check_clashes(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        pos: TextSize,
+        m: &Meth<'_>,
+        sub: &mut SubSig<'_>,
+    ) {
+        let mt = sub.mt;
+        let members = self.clash_members(mt);
+        let name = m.info.name;
+        let start = members.partition_point(|&(s, _, _)| s < name);
+        let end = start + members[start..].partition_point(|&(s, _, _)| s == name);
+        if end - start < 2 {
+            return;
+        }
+        let cands: Vec<(MethodId, &MethodInfo)> = members[start..end]
+            .iter()
+            .filter(|&&(_, id, _)| id.class != self.class || !self.clash_flagged(id.index as usize))
+            .map(|&(_, id, info)| (id, info))
+            .collect();
+        if cands.len() < 2 {
+            return;
+        }
+        let n = cands.len();
+        let key = erased_params(m.info);
+        let keys: Vec<&str> = cands.iter().map(|(_, o)| erased_params(o)).collect();
+        let is_static = m.info.flags.contains(Flags::STATIC);
+        let sym = m.id();
+        let needed: Vec<bool> = if is_static {
+            (0..n)
+                .map(|a| keys[a] == key && !self.is_interface_class(cands[a].0.class))
+                .collect()
+        } else {
+            let paired: Vec<bool> = (0..n)
+                .map(|a| (0..n).any(|b| b != a && keys[b] == keys[a]))
+                .collect();
+            if !paired.contains(&true) {
+                return;
+            }
+            let erased: Vec<Type> = m
+                .info
+                .params
+                .iter()
+                .map(|p| p.erasure(self.model))
+                .collect();
+            let eligible: Vec<bool> = (0..n)
+                .map(|a| {
+                    let (c, cinfo) = cands[a];
+                    c == sym
+                        || (paired[a]
+                            && cinfo.params.len() == erased.len()
+                            && cinfo
+                                .params
+                                .iter()
+                                .zip(&erased)
+                                .all(|(p, e)| !plain(p) || p == e))
+                })
+                .collect();
+            (0..n)
+                .map(|a| paired[a] && (0..n).any(|b| eligible[b] && keys[b] == keys[a]))
+                .collect()
+        };
+        if !needed.contains(&true) {
+            return;
+        }
+        let subsig: Vec<bool> = (0..n)
+            .map(|a| !needed[a] || sub.get(cands[a].0, cands[a].1))
+            .collect();
+        let at = Span::new(self.file, TextRange::empty(pos));
+        if is_static {
+            for (a, &(s, sinfo)) in cands.iter().enumerate() {
+                if !needed[a] || subsig[a] {
+                    continue;
+                }
+                let other = Meth {
+                    owner: s.class,
+                    index: s.index as usize,
+                    info: sinfo,
+                };
+                let shown: Vec<Type> = [m.info, sinfo]
+                    .into_iter()
+                    .flat_map(|i| {
+                        i.type_params
+                            .iter()
+                            .map(|v| Type::TypeVar(*v))
+                            .chain(i.params.iter().cloned())
+                    })
+                    .collect();
+                let (sym_desc, other_desc, where_clause) =
+                    self.types.with_distinct_type_vars(&shown, || {
+                        (
+                            self.method_desc(m),
+                            self.method_desc(&other),
+                            crate::attr::Attr::new(self, false).where_clause(&shown),
+                        )
+                    });
+                out.push(
+                    Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_HIDE)
+                        .arg(sym_desc)
+                        .arg(self.owner_name(m.owner))
+                        .arg(other_desc)
+                        .arg(self.owner_name(s.class))
+                        .arg(where_clause)
+                        .at(at),
+                );
+                return;
+            }
+            return;
+        }
+        for (a, &(m1, _)) in cands.iter().enumerate() {
+            if !needed[a] || (m1 != sym && !(subsig[a] && mt.is_overridable_in(m1, self.class))) {
+                continue;
+            }
+            for (b, &(m2, _)) in cands.iter().enumerate() {
+                if b == a || keys[b] != keys[a] || subsig[b] {
+                    continue;
+                }
+                let name = m.info.name.as_str();
+                let d = if m1 == sym {
+                    Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
+                } else {
+                    Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE_1)
+                        .arg(if self.is_interface_class(self.class) {
+                            "interface"
+                        } else {
+                            "class"
+                        })
+                        .arg(self.types.simple_name(self.class))
+                };
+                let site = mt.declared_type(self.class);
+                let p1 = mt.method_type(&site, m1).params;
+                let p2 = mt.method_type(&site, m2).params;
+                let shown: Vec<Type> = p1.iter().chain(p2.iter()).cloned().collect();
+                let (s1, s2, where_clause) = self.types.with_distinct_type_vars(&shown, || {
+                    (
+                        self.types.display_list(&p1),
+                        self.types.display_list(&p2),
+                        crate::attr::Attr::new(self, false).where_clause(&shown),
+                    )
+                });
+                out.push(
+                    d.arg(name)
+                        .arg(s1)
+                        .arg(self.owner_name(m1.class))
+                        .arg(name)
+                        .arg(s2)
+                        .arg(self.owner_name(m2.class))
+                        .arg(where_clause)
+                        .at(at),
+                );
+                self.clashed.borrow_mut().push(m.index);
+                return;
+            }
+        }
+    }
+
     pub fn check_method_override(&self, index: usize, member: &ast::Member) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let Some(minfo) = self.info.methods.get(index) else {
@@ -762,6 +1048,10 @@ impl ClassCx<'_> {
             info: minfo,
         };
         let pos = self.method_pos(index).unwrap_or_else(|| self.class_pos());
+        let mut sub = self.types.mt.map(|mt| SubSig::new(mt, &m));
+        if let Some(sub) = &mut sub {
+            self.check_clashes(&mut out, pos, &m, sub);
+        }
         let accessor = self.info.flags.contains(Flags::RECORD)
             && minfo.params.is_empty()
             && self
@@ -782,9 +1072,14 @@ impl ClassCx<'_> {
                     index: oindex,
                     info: other,
                 };
-                if self.overrides(&m, &other, self.class)
-                    && !other.info.flags.contains(Flags::ABSTRACT)
-                {
+                let overrides = match &mut sub {
+                    Some(sub) => {
+                        sub.mt.is_overridable_in(other.id(), self.class)
+                            && sub.get(other.id(), other.info)
+                    }
+                    None => self.overrides(&m, &other, self.class),
+                };
+                if overrides && !other.info.flags.contains(Flags::ABSTRACT) {
                     self.check_override_pair(&mut out, pos, &m, &other);
                 }
             }
