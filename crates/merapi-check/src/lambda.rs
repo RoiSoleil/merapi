@@ -1171,7 +1171,10 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         ret: &Type,
         thrown: &mut Vec<Type>,
     ) -> Result<(), MethodCheckDetail> {
-        thrown.extend(cx.check_nested_thrown(arg, ret)?);
+        let strict = std::mem::replace(&mut cx.strict, false);
+        let checked = cx.check_nested_thrown(arg, ret);
+        cx.strict = strict;
+        thrown.extend(checked?);
         Ok(())
     }
 }

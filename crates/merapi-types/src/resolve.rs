@@ -257,7 +257,12 @@ impl ArgCheck<'_, '_> {
     pub fn check_nested(&mut self, arg: &ArgType<'_>, req: &Type) -> Result<(), MethodCheckDetail> {
         match arg {
             ArgType::Standalone(found) => {
-                if self.assignable(found, req, None) {
+                let ok = if self.strict {
+                    self.compatible(found, req)
+                } else {
+                    self.assignable(found, req, None)
+                };
+                if ok {
                     Ok(())
                 } else {
                     Err(MethodCheckDetail::InconvertibleTypes {
@@ -268,14 +273,22 @@ impl ArgCheck<'_, '_> {
             }
             ArgType::Call(partial) => self
                 .types
-                .check_poly_call(partial, req, false, self.ics, None, self.mode, self.warn)
+                .check_poly_call(
+                    partial,
+                    req,
+                    self.strict,
+                    self.ics,
+                    None,
+                    self.mode,
+                    self.warn,
+                )
                 .map(|_| ()),
             ArgType::Deferred(d) => {
                 let formal = self.as_inst_type(req);
                 let mut cx = ArgCheck {
                     types: self.types,
                     ics: self.ics,
-                    strict: false,
+                    strict: self.strict,
                     phase: self.phase,
                     warn: self.warn,
                     mode: self.mode,

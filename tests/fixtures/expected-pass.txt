@@ -247,6 +247,7 @@ basic/switch-expr-stack
 basic/switch-expression-poly-arg
 basic/switch-expression-poly-args
 basic/switch-expression-arg
+basic/switch-arg-strict-phase
 basic/switch-int
 basic/switch-map-name
 basic/switch-string
@@ -444,6 +445,7 @@ errors/static-ondemand-filters
 errors/static-ondemand-private-only
 errors/static-via-type-variable
 errors/super-method-ref-prologue
+errors/switch-arg-ambiguous
 errors/switch-expr-attr
 errors/switch-expr-flow
 errors/switch-expression-poly-arg
