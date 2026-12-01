@@ -912,7 +912,7 @@ impl ClassCx<'_> {
                                 .params
                                 .iter()
                                 .zip(&erased)
-                                .all(|(p, e)| !plain(p) || p == e))
+                                .all(|(p, e)| !plain(p) || p.erasure(self.model) == *e))
                 })
                 .collect();
             (0..n)
