@@ -487,6 +487,7 @@ lints/anonymous-class-positions
 lints/auxiliaryclass
 lints/capture-fbound-where
 lints/cast-polymorphic
+lints/dangling-doc-comments
 lints/deprecated-override
 lints/deprecated-types
 lints/extraneous-semicolon-release17

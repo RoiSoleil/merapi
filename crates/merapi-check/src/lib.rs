@@ -11,6 +11,7 @@ mod capture;
 mod check;
 mod constfold;
 mod cycles;
+mod dangling;
 mod enter;
 mod enums;
 mod exc;
@@ -51,6 +52,7 @@ pub mod walk;
 
 pub use access::private_access;
 pub use attr::{Attributed, attribute};
+pub use dangling::dangling_doc_comments;
 pub use enter::{
     CheckOptions, Entered, NestKind, ParsedFile, SourceClass, Sources, enter, needs_signature,
 };

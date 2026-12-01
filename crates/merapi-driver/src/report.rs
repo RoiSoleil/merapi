@@ -4,7 +4,7 @@ use merapi_check::lint::{self, LintSet};
 use merapi_check::lint_messages as lm;
 use merapi_check::messages as cm;
 use merapi_diag::{Diagnostic, Emitter, MessageKey, Severity, messages};
-use merapi_span::{FileId, SourceMap, TextRange};
+use merapi_span::{FileId, SourceMap, TextRange, TextSize};
 
 use crate::lints::LintConfig;
 use crate::options::Options;
@@ -178,6 +178,13 @@ pub(crate) fn source_level_key(d: &Diagnostic) -> Option<String> {
     .then(|| d.args.first().cloned().unwrap_or_default())
 }
 
+fn lint_position(d: &Diagnostic, label: &merapi_diag::Label) -> TextSize {
+    match d.secondary.first() {
+        Some(s) if lint::flags(d).secondary_lint => s.span.range.start(),
+        _ => label.span.range.start(),
+    }
+}
+
 pub struct Late {
     pub stdout: String,
     pub output: String,
@@ -271,11 +278,11 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         let Some(tree) = self.trees.get(&file) else {
             return false;
         };
+        let at = lint_position(d, label);
         let ranges = self
             .suppressed
             .entry(file)
             .or_insert_with(|| lint::suppression_ranges(tree));
-        let at = label.span.range.start();
         ranges
             .iter()
             .any(|(range, set)| set & bit != 0 && (range.start() == at || range.contains(at)))
@@ -297,7 +304,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         if !lint::suppressible(category) || lint::flags(d).root {
             return false;
         }
-        let at = label.span.range.start();
+        let at = lint_position(d, label);
         self.decls.iter().any(|(file, range, done)| {
             !done && *file == label.span.file && (at == range.start() || range.contains(at))
         })

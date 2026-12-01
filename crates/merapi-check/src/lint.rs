@@ -119,6 +119,7 @@ pub struct DiagFlags {
     pub default_enabled: bool,
     pub strict: bool,
     pub root: bool,
+    pub secondary_lint: bool,
 }
 
 pub fn flags(d: &Diagnostic) -> DiagFlags {
@@ -130,6 +131,12 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
     {
         return DiagFlags {
             root: true,
+            ..DiagFlags::default()
+        };
+    }
+    if *key == crate::lint_messages::DANGLING_DOC_COMMENT {
+        return DiagFlags {
+            secondary_lint: true,
             ..DiagFlags::default()
         };
     }
@@ -146,6 +153,7 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
             default_enabled: true,
             strict: false,
             root: false,
+            secondary_lint: false,
         },
         Some("deprecation")
             if *key != crate::lint_messages::DEPRECATED_ANNOTATION_HAS_NO_EFFECT =>
@@ -156,6 +164,7 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
                 default_enabled: true,
                 strict: false,
                 root: false,
+                secondary_lint: false,
             }
         }
         Some("options") => DiagFlags {

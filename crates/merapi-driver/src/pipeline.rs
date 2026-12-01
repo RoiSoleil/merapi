@@ -421,6 +421,10 @@ pub fn compile(
         let text_blocks = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("text-blocks"));
+        let dangling = jdk >= 23
+            && reporter
+                .lint
+                .is_enabled(merapi_check::lint::category_bit("dangling-doc-comments"));
         let mut units = Vec::with_capacity(files.len());
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
@@ -428,10 +432,17 @@ pub fn compile(
             syntax_errors |= diagnostics
                 .iter()
                 .any(|d| d.severity == merapi_diag::Severity::Error);
-            if text_blocks {
+            if text_blocks || dangling {
                 let root = merapi_syntax::SyntaxNode::new_root(unit.green.clone());
-                let warnings = merapi_check::lint::text_block_warnings(*file, &root, jdk >= 26);
-                reporter.emit(&merge_by_position(diagnostics.clone(), warnings));
+                let mut all = diagnostics.clone();
+                if text_blocks {
+                    let warnings = merapi_check::lint::text_block_warnings(*file, &root, jdk >= 26);
+                    all = merge_by_position(all, warnings);
+                }
+                if dangling {
+                    all.extend(merapi_check::dangling_doc_comments(*file, &root, jdk < 26));
+                }
+                reporter.emit(&all);
             } else {
                 reporter.emit(diagnostics);
             }

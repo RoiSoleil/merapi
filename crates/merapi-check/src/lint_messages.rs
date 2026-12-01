@@ -371,6 +371,13 @@ pub const REQUIRES_TRANSITIVE_AUTOMATIC: MessageKey = MessageKey {
     ecj: "requires transitive directive for an automatic module",
 };
 
+pub const DANGLING_DOC_COMMENT: MessageKey = MessageKey {
+    code: "W4045",
+    merapi: "documentation comment is not attached to any declaration",
+    javac: "documentation comment is not attached to any declaration",
+    ecj: "documentation comment is not attached to any declaration",
+};
+
 pub const PATH_ELEMENT_NOT_FOUND: MessageKey = MessageKey {
     code: "W4046",
     merapi: "bad path element \"{0}\": no such file or directory",
