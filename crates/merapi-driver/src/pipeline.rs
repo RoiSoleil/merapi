@@ -81,6 +81,49 @@ fn jdk_feature(home: &Path) -> Option<u32> {
     }
 }
 
+type LoadedModuleInfo = (PathBuf, FileId, ParsedFile, Vec<Diagnostic>);
+
+fn copy_unit(unit: &ParsedFile) -> ParsedFile {
+    ParsedFile {
+        file: unit.file,
+        path: unit.path.clone(),
+        green: unit.green.clone(),
+        module: unit.module,
+    }
+}
+
+fn load_source(
+    sources: &SourceMap,
+    charset: crate::encoding::Charset,
+    path: &Path,
+) -> Result<(FileId, Option<Diagnostic>), Box<Diagnostic>> {
+    let shown = merapi_diag::display_path(path);
+    let bytes = std::fs::read(absolute(path)).map_err(|e| {
+        Box::new(
+            Diagnostic::error(messages::ERROR_READING_FILE)
+                .arg(shown.clone())
+                .arg(e.to_string()),
+        )
+    })?;
+    Ok(match charset.decode(&bytes) {
+        Ok(text) => (sources.add(path.to_path_buf(), text), None),
+        Err(unmappable) => {
+            let valid = charset
+                .decode(&bytes[..unmappable.offset])
+                .unwrap_or_default();
+            let offset = merapi_span::TextSize::of(valid.as_str());
+            let file = sources.add(path.to_path_buf(), charset.decode_lossy(&bytes));
+            let span = merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
+            let diagnostic = Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
+                .arg(format!("{:X}", unmappable.byte))
+                .arg(charset.name())
+                .arg(shown)
+                .at(span);
+            (file, Some(diagnostic))
+        }
+    })
+}
+
 fn parse_file(
     sources: &SourceMap,
     file: FileId,
@@ -541,10 +584,22 @@ pub fn compile(
                     .unwrap_or_else(|| PathBuf::from(".")),
             );
         }
+        let loaded: std::cell::RefCell<Option<LoadedModuleInfo>> = std::cell::RefCell::new(None);
         let parse_module_info = |path: &Path| {
-            let text = std::fs::read_to_string(path)?;
-            let id = sources.add(path.to_path_buf(), text);
-            let (_, unit, diagnostics) = parse_file(sources, id, source_level);
+            let key = canonical(path);
+            let (id, unit, diagnostics) = match implicit_rewritten
+                .get(&key)
+                .and_then(|id| parsed_cache.get(id).map(|parsed| (*id, parsed)))
+            {
+                Some((id, (unit, diagnostics))) => (id, copy_unit(unit), diagnostics.clone()),
+                None => {
+                    let (id, unmappable) = load_source(sources, charset, path)?;
+                    let (_, unit, mut diagnostics) = parse_file(sources, id, source_level);
+                    diagnostics.extend(unmappable);
+                    (id, unit, diagnostics)
+                }
+            };
+            *loaded.borrow_mut() = Some((key, id, copy_unit(&unit), diagnostics.clone()));
             Ok((unit, diagnostics))
         };
         let setup = crate::modules::setup(
@@ -555,6 +610,10 @@ pub fn compile(
             (44 + jdk) as u16,
             &parse_module_info,
         );
+        if let Some((key, id, unit, diagnostics)) = loaded.into_inner() {
+            implicit_rewritten.insert(key, id);
+            parsed_cache.entry(id).or_insert((unit, diagnostics));
+        }
         if let Some(parsed) = &setup.unparsable {
             let (unit, diagnostics) = &**parsed;
             reporter.add_tree(unit.file, &unit.green);
@@ -740,39 +799,17 @@ pub fn compile(
                 continue;
             }
             known.insert(key.clone(), None);
-            let shown = merapi_diag::display_path(&path);
             let file = if let Some(&file) = implicit_rewritten.get(&key) {
                 file
             } else {
-                let bytes = match std::fs::read(absolute(&path)) {
-                    Ok(bytes) => bytes,
-                    Err(e) => {
-                        implicit_diagnostics.push(
-                            Diagnostic::error(messages::ERROR_READING_FILE)
-                                .arg(shown)
-                                .arg(e.to_string()),
-                        );
-                        continue;
-                    }
-                };
-                match charset.decode(&bytes) {
-                    Ok(text) => sources.add(path.clone(), text),
-                    Err(unmappable) => {
-                        let valid = charset
-                            .decode(&bytes[..unmappable.offset])
-                            .unwrap_or_default();
-                        let offset = merapi_span::TextSize::of(valid.as_str());
-                        let file = sources.add(path.clone(), charset.decode_lossy(&bytes));
-                        let span =
-                            merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
-                        implicit_diagnostics.push(
-                            Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
-                                .arg(format!("{:X}", unmappable.byte))
-                                .arg(charset.name())
-                                .arg(shown)
-                                .at(span),
-                        );
+                match load_source(sources, charset, &path) {
+                    Ok((file, unmappable)) => {
+                        implicit_diagnostics.extend(unmappable);
                         file
+                    }
+                    Err(diagnostic) => {
+                        implicit_diagnostics.push(*diagnostic);
+                        continue;
                     }
                 }
             };

@@ -204,6 +204,7 @@ pub struct Model {
     package_ids: RwLock<FxHashMap<(ModuleId, Symbol), PackageId>>,
     visible: RwLock<FxHashMap<(ModuleId, Symbol), PackageId>>,
     package_modules: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
+    output_owners: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
     hidden_packages: RwLock<FxHashMap<Symbol, bool>>,
     platform_packages: OnceLock<Box<[Symbol]>>,
     classes: AppendVec<ClassEntry>,
@@ -314,6 +315,7 @@ impl Model {
             package_ids: RwLock::new(FxHashMap::default()),
             visible: RwLock::new(FxHashMap::default()),
             package_modules: RwLock::new(FxHashMap::default()),
+            output_owners: RwLock::new(FxHashMap::default()),
             hidden_packages: RwLock::new(FxHashMap::default()),
             platform_packages: OnceLock::new(),
             classes: AppendVec::new(),
@@ -1011,7 +1013,7 @@ impl Model {
     pub fn find_in_any_module(&self, internal: &str) -> Option<ClassId> {
         let package = Symbol::intern(split_package(internal));
         let mut modules = self.candidates(package).to_vec();
-        for m in self.output_owners(package) {
+        for &m in self.output_owners(package).iter() {
             if !modules.contains(&m) {
                 modules.push(m);
             }
@@ -1051,7 +1053,7 @@ impl Model {
                     self.package_exists(pid)
                 }
             })
-            .or_else(|| self.output_owners(sym).into_iter().find(|&m| m != from));
+            .or_else(|| self.output_owners(sym).iter().copied().find(|&m| m != from));
         let owner = match owner {
             Some(owner) => owner,
             None if from != ModuleId::UNNAMED
@@ -1064,11 +1066,11 @@ impl Model {
         if !self.reads(from).contains(&owner) || !self.in_graph(owner) {
             return Some(PackageAccess::DoesNotRead(owner));
         }
-        let qualified = self
-            .module_info(owner)
-            .ok()
-            .flatten()
-            .is_some_and(|i| i.exports.iter().any(|e| e.package == sym));
+        let qualified = self.module_info(owner).ok().flatten().is_some_and(|i| {
+            i.exports
+                .iter()
+                .any(|e| e.package == sym && !e.to.is_empty())
+        });
         Some(if qualified {
             PackageAccess::NotExportedTo(owner)
         } else {
@@ -1162,21 +1164,36 @@ impl Model {
         let reads = self.reads(from);
         candidates
             .iter()
+            .chain(self.output_owners(package).iter())
             .copied()
-            .find(|&m| reads.contains(&m) && self.in_graph(m) && self.exports(m, package, from))
-            .or_else(|| self.output_package(from, package).then_some(from))
+            .find(|&m| {
+                m != from
+                    && reads.contains(&m)
+                    && self.in_graph(m)
+                    && self.exports(m, package, from)
+            })
             .or_else(|| {
                 (from != ModuleId::UNNAMED
                     && reads.contains(&ModuleId::UNNAMED)
                     && self.package_exists(self.package_sym(ModuleId::UNNAMED, package)))
                 .then_some(ModuleId::UNNAMED)
             })
+            .or_else(|| self.output_package(from, package).then_some(from))
     }
 
-    fn output_owners(&self, package: Symbol) -> Vec<ModuleId> {
-        self.modules()
+    fn output_owners(&self, package: Symbol) -> Arc<[ModuleId]> {
+        if let Some(found) = self.output_owners.read().get(&package) {
+            return found.clone();
+        }
+        let owners: Arc<[ModuleId]> = self
+            .modules()
             .filter(|&m| self.output_package(m, package))
-            .collect()
+            .collect();
+        self.output_owners
+            .write()
+            .entry(package)
+            .or_insert(owners)
+            .clone()
     }
 
     fn output_package(&self, module: ModuleId, package: Symbol) -> bool {

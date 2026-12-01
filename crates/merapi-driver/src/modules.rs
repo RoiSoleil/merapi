@@ -16,7 +16,7 @@ pub struct Setup {
     pub unparsable: Option<Box<(ParsedFile, Vec<Diagnostic>)>>,
 }
 
-pub type Parse<'a> = dyn Fn(&Path) -> std::io::Result<(ParsedFile, Vec<Diagnostic>)> + 'a;
+pub type Parse<'a> = dyn Fn(&Path) -> Result<(ParsedFile, Vec<Diagnostic>), Box<Diagnostic>> + 'a;
 
 enum SingleModule {
     Found(ModuleInfo, bool),
@@ -395,7 +395,7 @@ pub fn setup(
             single_module(options, units, info, false, &mut out, &mut file_modules);
         }
     } else if let Some(found) = allowed
-        .then(|| find_single_module(options, max_major, parse))
+        .then(|| find_single_module(options, max_major, parse, &mut diagnostics))
         .flatten()
     {
         match found {
@@ -467,23 +467,40 @@ fn modified(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-fn bad_class_reason(bytes: &[u8], max_major: u16) -> Option<String> {
+enum Version {
+    Supported,
+    Newer(u16),
+    Bad(String),
+}
+
+fn class_version(bytes: &[u8], max_major: u16) -> Version {
     if !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
-        return Some("illegal start of class file".to_string());
+        return Version::Bad("illegal start of class file".to_string());
     }
     if bytes.len() < 8 {
-        return Some(format!("class file truncated at offset {}", bytes.len()));
+        return Version::Bad(format!("class file truncated at offset {}", bytes.len()));
     }
     let minor = u16::from_be_bytes([bytes[4], bytes[5]]);
     let major = u16::from_be_bytes([bytes[6], bytes[7]]);
-    (major > max_major)
-        .then(|| format!("class file has wrong version {major}.{minor}, should be {max_major}.0"))
+    if major < 53 {
+        return Version::Bad(format!("bad major version number for module: {major}"));
+    }
+    if major == max_major + 1 && minor != 0xFFFF {
+        return Version::Newer(major);
+    }
+    if major > max_major {
+        return Version::Bad(format!(
+            "class file has wrong version {major}.{minor}, should be {max_major}.0"
+        ));
+    }
+    Version::Supported
 }
 
 fn find_single_module(
     options: &Options,
     max_major: u16,
     parse: &Parse<'_>,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Option<SingleModule> {
     let source = options
         .source_path
@@ -516,12 +533,31 @@ fn find_single_module(
             Ok(bytes) => bytes,
             Err(e) => return unreadable(&class, e),
         };
-        let reason = match bad_class_reason(&bytes, max_major) {
-            Some(reason) => reason,
-            None => match merapi_model::read_module_info(&bytes) {
-                Ok(info) => return Some(SingleModule::Found(info, true)),
-                Err(_) => format!("class file truncated at offset {}", bytes.len()),
-            },
+        let newer = match class_version(&bytes, max_major) {
+            Version::Bad(reason) => {
+                return Some(SingleModule::Unreadable(
+                    Diagnostic::error(messages::BAD_CLASS_FILE)
+                        .arg("module-info")
+                        .arg(shown(&class))
+                        .arg(reason),
+                ));
+            }
+            Version::Newer(major) => Some(major),
+            Version::Supported => None,
+        };
+        let reason = match merapi_model::read_module_info(&bytes) {
+            Ok(info) => {
+                if let Some(major) = newer {
+                    warnings.push(
+                        Diagnostic::warning(messages::BIG_MAJOR_VERSION)
+                            .arg(shown(&class))
+                            .arg(major.to_string())
+                            .arg(max_major.to_string()),
+                    );
+                }
+                return Some(SingleModule::Found(info, true));
+            }
+            Err(reason) => reason,
         };
         return Some(SingleModule::Unreadable(
             Diagnostic::error(messages::BAD_CLASS_FILE)
@@ -533,7 +569,7 @@ fn find_single_module(
     let source = source?;
     let (unit, diagnostics) = match parse(&source) {
         Ok(parsed) => parsed,
-        Err(e) => return unreadable(&source, e),
+        Err(diagnostic) => return Some(SingleModule::Unreadable(*diagnostic)),
     };
     if diagnostics
         .iter()

@@ -91,6 +91,13 @@ pub const BAD_CLASS_FILE: MessageKey = MessageKey {
     ecj: "cannot access {0}\n  bad class file: {1}\n    {2}",
 };
 
+pub const BIG_MAJOR_VERSION: MessageKey = MessageKey {
+    code: "M0021",
+    merapi: "{0}: major version {1} is newer than {2}, the highest major version this compiler supports",
+    javac: "{0}: major version {1} is newer than {2}, the highest major version supported by this compiler.\n  It is recommended that the compiler be upgraded.",
+    ecj: "{0}: major version {1} is newer than {2}, the highest major version supported by this compiler.",
+};
+
 pub const BAD_SOURCE_NO_MODULE: MessageKey = MessageKey {
     code: "M0020",
     merapi: "cannot access `{0}`: bad source file `{1}` does not contain a module declaration",

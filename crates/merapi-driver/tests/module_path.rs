@@ -540,6 +540,35 @@ fn single_module_matches_javac() {
         ("msp/a/a/A.java", "package a;\npublic class A { }\n"),
     ];
     let uses_internal = "package b;\npublic class B {\n    a.internal.X x;\n}\n";
+    let latin1 = root.join("source-path-latin1/msrc/module-info.java");
+    std::fs::create_dir_all(latin1.parent().unwrap()).unwrap();
+    let mut bytes = b"/* caf".to_vec();
+    bytes.push(0xE9);
+    bytes.extend_from_slice(b" */\nmodule app {\n    requires java.sql;\n    exports app;\n}\n");
+    std::fs::write(&latin1, bytes).unwrap();
+    write(
+        &root.join("source-path-latin1"),
+        "msrc/app/Helper.java",
+        helper,
+    );
+    let exports_gen = "module a {\n    exports a;\n    exports a.gen;\n}\n";
+    prebuild(
+        &jdk,
+        root,
+        "multi-gen/a",
+        &[
+            ("module-info.java", exports_gen),
+            ("a/A.java", "package a;\npublic class A { }\n"),
+            ("a/gen/G.java", "package a.gen;\npublic class G { }\n"),
+        ],
+    );
+    let newer = root.join("prebuilt/newer");
+    copy_tree(&root.join("prebuilt/plain"), &newer);
+    let info_class = newer.join("module-info.class");
+    let mut class = std::fs::read(&info_class).unwrap();
+    let major = (45 + jdk.feature) as u16;
+    class[6..8].copy_from_slice(&major.to_be_bytes());
+    std::fs::write(&info_class, class).unwrap();
     let mods = root.join("prebuilt/lib").display().to_string();
     let uses_x =
         "package app;\npublic class U {\n    int f() {\n        return B.I.x();\n    }\n}\n";
@@ -740,6 +769,41 @@ fn single_module_matches_javac() {
                 &["--module-source-path", "msp"],
             ),
             Some("multi-stale"),
+        ),
+        (
+            fixture(
+                root,
+                "source-path-latin1",
+                &[("msrc/app/Main.java", main)],
+                &["-sourcepath", "msrc", "-encoding", "ISO-8859-1"],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "multi-output-exported",
+                &[
+                    ("msp/a/module-info.java", exports_gen),
+                    msp_a[1],
+                    ("msp/b/module-info.java", "module b {\n    requires a;\n}\n"),
+                    (
+                        "msp/b/b/B.java",
+                        "package b;\npublic class B {\n    a.gen.G g;\n}\n",
+                    ),
+                ],
+                &["--module-source-path", "msp"],
+            ),
+            Some("multi-gen"),
+        ),
+        (
+            fixture(
+                root,
+                "class-output-newer-major",
+                &[("src/app/Main.java", main)],
+                &[],
+            ),
+            Some("newer"),
         ),
         (
             fixture(
