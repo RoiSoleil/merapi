@@ -85,6 +85,15 @@ pub trait DeferredArg {
         self.check(cx, formal).map(|()| Vec::new())
     }
 
+    fn check_thrown_at(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+    ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
+        self.check_thrown(cx, formal)
+            .map(|thrown| vec![(u32::MAX, thrown)])
+    }
+
     fn more_specific(&self, _cx: &SpecificCx<'_, '_>, _s: &Type, _t: &Type) -> Option<bool> {
         None
     }
@@ -299,6 +308,34 @@ impl ArgCheck<'_, '_> {
                     d.check(&mut cx, &formal)
                 }
             }
+        }
+    }
+
+    pub fn check_nested_thrown_at(
+        &mut self,
+        arg: &ArgType<'_>,
+        req: &Type,
+        at: u32,
+    ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
+        match arg {
+            ArgType::Call(partial) => Ok(vec![(at, self.check_nested_call_thrown(partial, req)?)]),
+            ArgType::Deferred(d) => {
+                let formal = self.as_inst_type(req);
+                let mut cx = ArgCheck {
+                    types: self.types,
+                    ics: self.ics,
+                    strict: false,
+                    phase: self.phase,
+                    warn: self.warn,
+                    mode: self.mode,
+                };
+                if self.mode == DeferredMode::Speculative && d.stuck(&cx, &formal).overload {
+                    d.check_structural(&mut cx, &formal).map(|()| Vec::new())
+                } else {
+                    d.check_thrown_at(&mut cx, &formal)
+                }
+            }
+            ArgType::Standalone(_) => self.check_nested(arg, req).map(|()| Vec::new()),
         }
     }
 

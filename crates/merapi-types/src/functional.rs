@@ -334,6 +334,12 @@ impl Types<'_> {
         if !info.flags.contains(Flags::ABSTRACT) || info.flags.contains(Flags::DEFAULT) {
             return false;
         }
+        if info.flags.contains(Flags::SYNTHETIC)
+            && !info.flags.contains(Flags::BRIDGE)
+            && !info.name.as_str().starts_with("lambda$")
+        {
+            return false;
+        }
         if info.is_constructor() || info.is_static_init() {
             return false;
         }

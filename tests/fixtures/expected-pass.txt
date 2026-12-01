@@ -121,6 +121,7 @@ basic/lambda-nested-poly-eager-rollback
 basic/lambda-nested-poly-postponed
 basic/lambda-pending-call-thrown
 basic/lambda-pending-call-thrown-catch
+basic/lambda-switch-pending-thrown
 basic/lambda-poly-campaign-shapes
 basic/lambda-receiver-capture
 basic/lambda-return-array-access
@@ -204,6 +205,7 @@ basic/qualified-super-field
 basic/qualified-super-field-compound
 basic/qualified-super-field-write
 basic/qualified-this-field-named-like-class
+basic/qualified-this-package-name
 basic/review-intersection-qualified-this
 basic/qualified-super-method-ref
 basic/qualified-this-field-in-lambda

@@ -1022,6 +1022,22 @@ impl DeferredArg for ConditionalArg<'_> {
         Ok(thrown)
     }
 
+    fn check_thrown_at(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+    ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
+        let mut thrown = Vec::new();
+        for (i, b) in self.branches.iter().enumerate() {
+            let at = self.positions.get(i).copied().unwrap_or(u32::MAX);
+            thrown.extend(
+                cx.check_nested_thrown_at(b, formal, at)
+                    .map_err(|e| self.at_branch(i, e))?,
+            );
+        }
+        Ok(thrown)
+    }
+
     fn more_specific(
         &self,
         cx: &merapi_types::SpecificCx<'_, '_>,
@@ -1180,9 +1196,9 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         at: TextSize,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let strict = std::mem::replace(&mut cx.strict, false);
-        let checked = cx.check_nested_thrown(arg, ret);
+        let checked = cx.check_nested_thrown_at(arg, ret, u32::from(at));
         cx.strict = strict;
-        Ok(vec![(u32::from(at), checked?)])
+        checked
     }
 }
 

@@ -254,12 +254,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::FieldAccess(f) => {
                 let recv = f.receiver()?;
                 let name = ast::token_name(&f.name()?).to_string();
-                let Some(Resolved::Type(c)) = self.type_named(&recv) else {
-                    return None;
-                };
-                let m = self.cx.scope.member_type(c, &name)?;
-                self.check_class_ref(m, pref(node), node);
-                Some(Resolved::Type(m))
+                match self.type_named(&recv) {
+                    Some(Resolved::Type(c)) => {
+                        let m = self.cx.scope.member_type(c, &name)?;
+                        self.check_class_ref(m, pref(node), node);
+                        Some(Resolved::Type(m))
+                    }
+                    Some(Resolved::Error) => Some(Resolved::Error),
+                    Some(_) => None,
+                    None => {
+                        let path = dotted_name(e)?.replace('.', "/");
+                        let file_index = self.cx.scope.file_index;
+                        let c = self.cx.sources.find(self.model(), file_index, &path)?;
+                        if !self.class_accessible(c) {
+                            return None;
+                        }
+                        self.check_class_ref(c, pref(node), node);
+                        Some(Resolved::Type(c))
+                    }
+                }
             }
             _ => None,
         }
@@ -2676,4 +2689,15 @@ fn pending_call(receiver: Option<Expr>, args: Vec<Expr>, ty: Type, pos: TextSize
         ty,
         pos,
     )
+}
+
+fn dotted_name(e: &ast::Expr) -> Option<String> {
+    match e {
+        ast::Expr::NameExpr(n) => Some(ast::token_name(&n.name()?).to_string()),
+        ast::Expr::FieldAccess(f) => {
+            let recv = dotted_name(&f.receiver()?)?;
+            Some(format!("{recv}.{}", ast::token_name(&f.name()?)))
+        }
+        _ => None,
+    }
 }

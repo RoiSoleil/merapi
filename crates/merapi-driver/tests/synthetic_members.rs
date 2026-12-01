@@ -68,7 +68,7 @@ fn synthetic_abstract_class_file_methods_are_not_members() {
     library(root);
     std::fs::write(
         root.join("Main.java"),
-        "public final class Main extends p.WithTimers {\n    public static void main(String[] args) {\n        System.out.println(new Main().timers());\n    }\n}\n",
+        "public final class Main extends p.WithTimers {\n    public static void main(String[] args) {\n        p.Timers lambda = () -> 3;\n        System.out.println(new Main().timers() + lambda.timers());\n    }\n}\n",
     )
     .unwrap();
     let run = |command: &mut Command, out: &str| {

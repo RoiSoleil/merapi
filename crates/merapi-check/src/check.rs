@@ -678,7 +678,10 @@ impl ClassCx<'_> {
                 continue;
             }
             for (index, absm) in linfo.methods.iter().enumerate().rev() {
-                if !absm.flags.contains(Flags::ABSTRACT) || absm.flags.contains(Flags::STATIC) {
+                if !absm.flags.contains(Flags::ABSTRACT)
+                    || absm.flags.contains(Flags::STATIC)
+                    || is_unentered_synthetic(absm)
+                {
                     continue;
                 }
                 let abs = Meth {

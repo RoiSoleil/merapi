@@ -847,6 +847,17 @@ pub(crate) fn lambda_thrown(
         pending_seen: Vec::new(),
     };
     x.stats(&body.stmts);
+    if let Some(thrown) = pending_calls.get(&TextSize::from(u32::MAX)) {
+        for t in thrown {
+            if matches!(t, Type::Infer(_)) {
+                if !x.thrown.contains(t) {
+                    x.thrown.push(t.clone());
+                }
+            } else {
+                x.thrown = x.incl(t, &x.thrown);
+            }
+        }
+    }
     x.thrown
 }
 
