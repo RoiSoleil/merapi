@@ -347,8 +347,7 @@ pub fn compile(
         }
         crate::release::Outcome::Fail => return ExitCode::CommandLine,
     };
-    let mut times = crate::times::Times::new(options.times);
-    times.mark("setup");
+    reporter.times.mark("setup");
     let mut files: Vec<FileId> = files.to_vec();
     let mut generated_classes = false;
     let mut implicit_rewritten: std::collections::HashMap<PathBuf, FileId> =
@@ -404,7 +403,7 @@ pub fn compile(
         for (file, unit, diagnostics) in parsed {
             parsed_cache.insert(file, (unit, diagnostics));
         }
-        times.mark("parse");
+        reporter.times.mark("parse");
         let mut known = crate::processing::Files::new(sources, &files, charset);
         match crate::processing::finish(options, home, pending, &mut known, &mut reporter) {
             crate::processing::Outcome::Stop(code) => return code,
@@ -465,7 +464,7 @@ pub fn compile(
                     }
                 }
                 crate::processing::emit_report(report, &mut reporter);
-                times.mark("processing");
+                reporter.times.mark("processing");
                 if let Some(pending) = late {
                     let files = known.clone();
                     reporter.late = Some(Box::new(move || crate::processing::late(pending, files)));
@@ -554,7 +553,7 @@ pub fn compile(
                 module: merapi_model::ModuleId::UNNAMED,
             });
         }
-        times.mark("parse");
+        reporter.times.mark("parse");
         if syntax_errors && options.should_stop.should_stop(CompileState::Enter, true) {
             if enter_only {
                 reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
@@ -740,7 +739,7 @@ pub fn compile(
         }
         let file_modules: std::collections::HashMap<FileId, merapi_model::ModuleId> =
             units.iter().map(|u| (u.file, u.module)).collect();
-        times.mark("model");
+        reporter.times.mark("model");
         let entered = merapi_check::enter(
             &model,
             units,
@@ -769,10 +768,10 @@ pub fn compile(
                 .collect(),
         );
         reporter.emit(&entered.diagnostics);
-        times.mark("enter");
+        reporter.times.mark("enter");
         let header_diags = sources_db.complete_all(&model);
         reporter.emit(&header_diags);
-        times.mark("complete");
+        reporter.times.mark("complete");
         if enter_only {
             reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
             return reporter.finish();
@@ -833,7 +832,7 @@ pub fn compile(
             .into_iter()
             .map(|slot| slot.into_inner().flatten())
             .collect();
-        times.mark("attribute");
+        reporter.times.mark("attribute");
         let mut added = std::collections::HashSet::new();
         let mut all_enter = true;
         for (name, path) in model.requested_sources() {
@@ -945,7 +944,7 @@ pub fn compile(
                 })
             })
             .collect();
-        times.mark("flow");
+        reporter.times.mark("flow");
         let mut attributed_files = std::collections::HashSet::new();
         for ((i, a), flow) in attributed.into_iter().zip(flows) {
             if !deferred_lints.is_empty()
@@ -1005,10 +1004,10 @@ pub fn compile(
         reporter.emit(&leftovers);
         reporter.drain_late();
         if reporter.error_count() > 0 || reporter.late_failed() {
-            times.report(reporter.out.stderr, "report");
+            reporter.times.mark("report");
             return reporter.finish();
         }
-        times.mark("report");
+        reporter.times.mark("report");
         todo.par_iter_mut().for_each(|unit| {
             merapi_check::translate_class(&types, unit);
             merapi_check::transpatterns::trans_patterns(&types, unit, major_version);
@@ -1048,7 +1047,7 @@ pub fn compile(
             .par_iter_mut()
             .for_each(|units| merapi_check::private_access(&model, units, major_version, jdk));
         let mut todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
-        times.mark("lower");
+        reporter.times.mark("lower");
         if let Some(dir) = header_dir(options) {
             let native = model.find("java/lang/annotation/Native");
             let all: Vec<&merapi_check::ir::ClassUnit> = todo.iter().collect();
@@ -1172,7 +1171,7 @@ pub fn compile(
                     .arg(e.to_string())]),
             }
         }
-        times.report(reporter.out.stderr, "generate");
+        reporter.times.mark("generate");
         let code = reporter.finish();
         if SkipTeardown::get() {
             std::mem::forget(todo);

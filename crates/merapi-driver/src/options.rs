@@ -588,13 +588,13 @@ impl Options {
                 "--mode=",
                 "--diagnostics=",
                 "--jobs=",
-                "--times",
                 "-J",
                 "-proc:",
                 "-implicit:",
             ]
             .iter()
-            .any(|p| arg.starts_with(p));
+            .any(|p| arg.starts_with(p))
+                || arg == "--times";
             let dropped = merapi_only
                 || arg == "-Werror"
                 || arg.starts_with("-Werror:")
@@ -627,9 +627,10 @@ impl Options {
                 }
                 continue;
             }
-            let merapi_only = ["--mode=", "--diagnostics=", "--jobs=", "--times", "-J"]
+            let merapi_only = ["--mode=", "--diagnostics=", "--jobs=", "-J"]
                 .iter()
-                .any(|p| arg.starts_with(p));
+                .any(|p| arg.starts_with(p))
+                || arg == "--times";
             if merapi_only
                 || self.sources.iter().any(|s| s.as_os_str() == arg.as_str())
                 || self.class_names.contains(arg)

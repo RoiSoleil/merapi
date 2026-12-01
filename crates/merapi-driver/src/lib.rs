@@ -689,6 +689,34 @@ mod tests {
     }
 
     #[test]
+    fn times_are_reported_on_success_and_on_syntax_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("Good.java");
+        std::fs::write(&good, "class Good {}\n").unwrap();
+        let bad = dir.path().join("Bad.java");
+        std::fs::write(&bad, "class Bad {\n").unwrap();
+        let out = dir.path().join("out");
+        for (file, code) in [(&good, ExitCode::Ok), (&bad, ExitCode::Error)] {
+            let (got, _, stderr) = run_capture(
+                "javac",
+                &[
+                    "--times",
+                    "-d",
+                    out.to_str().unwrap(),
+                    file.to_str().unwrap(),
+                ],
+            );
+            assert_eq!(got, code, "{stderr}");
+            assert_eq!(stderr.matches("[merapi times]").count(), 1, "{stderr}");
+        }
+        let (_, _, stderr) = run_capture(
+            "javac",
+            &["-d", out.to_str().unwrap(), good.to_str().unwrap()],
+        );
+        assert!(!stderr.contains("[merapi times]"), "{stderr}");
+    }
+
+    #[test]
     fn missing_and_unreadable_files() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("Missing.java");

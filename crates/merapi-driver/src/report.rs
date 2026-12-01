@@ -220,6 +220,7 @@ pub struct Reporter<'e, 'o, 'w> {
     pub rewritten: std::collections::HashMap<FileId, FileId>,
     pub late: Option<LateHost<'e>>,
     late_exit: Option<ExitCode>,
+    pub times: crate::times::Times,
 }
 
 impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
@@ -255,6 +256,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             rewritten: std::collections::HashMap::new(),
             late: None,
             late_exit: None,
+            times: crate::times::Times::new(options.times),
         }
     }
 
@@ -510,6 +512,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         self.drain_late();
         if let Some(exit) = self.late_exit {
             self.flush();
+            self.times.report(self.out.stderr, "finish");
             return exit;
         }
         self.flush();
@@ -543,6 +546,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 let _ = writeln!(self.out.stderr, "{text}");
             }
         }
+        self.times.report(self.out.stderr, "finish");
         if self.emitter.error_count() > 0 {
             ExitCode::Error
         } else {
