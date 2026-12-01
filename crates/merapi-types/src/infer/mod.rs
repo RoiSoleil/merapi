@@ -226,7 +226,7 @@ pub struct SlotCaptures {
 
 pub type CaptureSlots = Arc<parking_lot::Mutex<SlotCaptures>>;
 
-pub fn eager_capture(slots: &CaptureSlots, from: &Type) -> Option<Type> {
+pub(crate) fn eager_capture(slots: &CaptureSlots, from: &Type) -> Option<Type> {
     slots
         .lock()
         .eager
@@ -301,6 +301,7 @@ pub struct InferenceContext {
     created: RefCell<Vec<Arc<VarToken>>>,
     cache: RefCell<FxHashMap<(bool, Type, Type), bool>>,
     anchored: std::cell::Cell<bool>,
+    nested: RefCell<Vec<(u32, crate::resolve::NestedPoly)>>,
 }
 
 type IResult<T> = Result<T, InferenceError>;
@@ -313,6 +314,7 @@ impl InferenceContext {
             created: RefCell::new(Vec::new()),
             cache: RefCell::new(FxHashMap::default()),
             anchored: std::cell::Cell::new(false),
+            nested: RefCell::new(Vec::new()),
         }
     }
 
@@ -323,6 +325,7 @@ impl InferenceContext {
             created: RefCell::new(self.created.borrow().clone()),
             cache: RefCell::new(FxHashMap::default()),
             anchored: std::cell::Cell::new(self.anchored.get()),
+            nested: RefCell::new(self.nested.borrow().clone()),
         }
     }
 
@@ -629,6 +632,21 @@ impl InferenceContext {
                 theirs.push(d);
             }
         }
+        for (key, n) in self.nested.borrow().iter() {
+            that.record_nested(*key, n.clone());
+        }
+    }
+
+    pub(crate) fn record_nested(&self, key: u32, n: crate::resolve::NestedPoly) {
+        let mut nested = self.nested.borrow_mut();
+        match nested.iter_mut().find(|(k, _)| *k == key) {
+            Some(slot) => slot.1 = n,
+            None => nested.push((key, n)),
+        }
+    }
+
+    pub(crate) fn nested_records(&self) -> Vec<(u32, crate::resolve::NestedPoly)> {
+        self.nested.borrow().clone()
     }
 
     pub(crate) fn var_data(&self, v: InferVar) -> Option<VarData> {

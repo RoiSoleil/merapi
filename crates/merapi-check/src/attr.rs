@@ -120,6 +120,8 @@ pub struct Attr<'a, 'c> {
     pub(crate) boolean_or_numeric_cache:
         rustc_hash::FxHashMap<(merapi_span::TextRange, merapi_syntax::SyntaxKind), bool>,
     pub forced: Option<Box<merapi_types::Instantiated>>,
+    pub(crate) nested_insts: rustc_hash::FxHashMap<u32, merapi_types::Instantiated>,
+    pub(crate) resolved: Option<Vec<(u32, merapi_types::Instantiated)>>,
     pub(crate) lambda: Option<crate::lambda::LambdaCx<'c>>,
     pub(crate) speculative: bool,
     labeled_loop: bool,
@@ -220,6 +222,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly_args: Default::default(),
             boolean_or_numeric_cache: Default::default(),
             forced: None,
+            nested_insts: Default::default(),
+            resolved: None,
             lambda: None,
             speculative: false,
             labeled_loop: false,

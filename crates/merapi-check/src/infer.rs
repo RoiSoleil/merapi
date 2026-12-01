@@ -13,9 +13,7 @@ use crate::ir::*;
 use crate::messages;
 use crate::resolve::Cand;
 
-pub(crate) const SLOTS_CALL: u32 = 0;
 pub(crate) const SLOTS_MREF: u32 = 1;
-pub(crate) const SLOTS_CTOR: u32 = 2;
 
 pub struct CallArgs<'c> {
     pub exprs: Vec<Expr>,
@@ -305,12 +303,6 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn arg_capture(&self, e: &Expr) -> Type {
-        if matches!(e.ty, Type::Class(_))
-            && let Some(slots) = self.cx.capture_slots.borrow().get(&(e.pos, SLOTS_CALL))
-            && let Some(c) = merapi_types::eager_capture(slots, &e.ty)
-        {
-            return c;
-        }
         if matches!(e.ty, Type::Class(_)) {
             self.mref_capture(e.pos, crate::mref::CAPTURE_ARG, &e.ty)
         } else {
@@ -468,6 +460,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly,
             forced,
         } = ctx;
+        let key = u32::from(call_at.range.start());
+        let forced = match forced {
+            None if !poly => self.nested_insts.get(&key).cloned().map(Box::new),
+            f => f,
+        };
         if let Some(i) = forced
             && let Some(m) = i.method
             && let Some(mut cand) = cands.iter().find(|c| c.method == Some(m)).cloned()
@@ -479,7 +476,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.infer = false;
             cand.bad_type_args = None;
             let phase = if i.varargs { 3 } else { 2 };
-            self.reattribute_poly(&cand, phase, cargs, &i.poly_args);
+            if let Some((from, to)) = &i.captured_ret {
+                self.cx.mref_captures.borrow_mut().insert(
+                    (
+                        call_at.range.start(),
+                        crate::mref::CAPTURE_ARG,
+                        from.clone(),
+                    ),
+                    to.clone(),
+                );
+            }
+            self.reattribute_poly(&cand, phase, cargs, &i.poly_args, &i.nested);
+            if let Some(log) = self.resolved.as_mut() {
+                log.push((key, *i));
+            }
             return Outcome::Selected(Box::new(cand), phase);
         }
         if cargs.has_error() {
@@ -499,39 +509,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.finish_failed_call(None, false, cargs);
                     return Outcome::Failed;
                 };
-                let call_slots = (diamond.is_none() && name != "<init>")
-                    .then(|| self.capture_slots_at(call_at.range.start(), SLOTS_CALL));
                 let target = if poly {
                     Target::AnyPoly
                 } else {
-                    match (&expected, &call_slots) {
-                        (Some(t), Some(s)) => Target::AssignAt(t, s),
-                        (Some(t), None) => Target::Assign(t),
-                        (None, _) => Target::None,
+                    match &expected {
+                        Some(t) => Target::Assign(t),
+                        None => Target::None,
                     }
                 };
                 let inst = match diamond {
                     Some(c) => mt.check_diamond(c, None, m, &cargs.types, res.phase, target),
                     None => mt.check_method(&site, m, &cargs.types, targs, res.phase, target),
-                };
-                let inst = match (inst, &expected) {
-                    (
-                        Err(
-                            e @ MethodCheckError::Inference(
-                                merapi_types::InferenceError::NoConformingInstance { .. },
-                            ),
-                        ),
-                        Some(t),
-                    ) if !poly && diamond.is_none() && name != "<init>" => {
-                        let call = call_at.range.start();
-                        match self
-                            .captured_return_instance(&site, m, cargs, targs, res.phase, t, call)
-                        {
-                            Some(i) => Ok(Instantiation::Done(i)),
-                            None => Err(e),
-                        }
-                    }
-                    (inst, _) => inst,
                 };
                 match inst {
                     Ok(Instantiation::Done(i)) => {
@@ -542,25 +530,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         cand.infer = false;
                         cand.bad_type_args = None;
                         let phase = phase_number(res.phase);
-                        self.reattribute_poly(&cand, phase, cargs, &i.poly_args);
+                        self.reattribute_poly(&cand, phase, cargs, &i.poly_args, &i.nested);
+                        if let Some(log) = self.resolved.as_mut() {
+                            log.push((key, *i));
+                        }
                         Outcome::Selected(Box::new(cand), phase)
                     }
                     Ok(Instantiation::Partial(p)) => {
                         let ret = p.return_type(mt);
-                        p.set_capture_slots(self.capture_slots_at(
-                            call_at.range.start(),
-                            if diamond.is_some() || name == "<init>" {
-                                SLOTS_CTOR
-                            } else {
-                                SLOTS_CALL
-                            },
-                        ));
-                        if diamond.is_none() && name != "<init>" {
-                            let call = call_at.range.start();
-                            p.seed_return_capture(|t| {
-                                self.mref_capture(call, crate::mref::CAPTURE_ARG, t)
-                            });
-                        }
+                        p.set_key(key);
                         self.last_partial = Some(Rc::clone(&p));
                         Outcome::Partial(ret)
                     }
@@ -665,36 +643,28 @@ impl<'a, 'c> Attr<'a, 'c> {
             .clone()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn captured_return_instance(
-        &self,
-        site: &Type,
-        m: merapi_model::MethodId,
-        cargs: &CallArgs<'c>,
-        targs: Option<&[Type]>,
-        phase: merapi_types::Phase,
-        target: &Type,
-        call: merapi_span::TextSize,
-    ) -> Option<Box<merapi_types::Instantiated>> {
-        let mt = self.types().mt?;
-        if mt.return_mentions_own_type_params(m) {
-            return None;
+    fn reattribute_poly(
+        &mut self,
+        cand: &Cand,
+        phase: u8,
+        cargs: &mut CallArgs,
+        polys: &[Option<merapi_types::PolyInstantiation>],
+        nested: &[(u32, merapi_types::Instantiated)],
+    ) {
+        let mut installed = Vec::new();
+        for (k, i) in nested {
+            if let std::collections::hash_map::Entry::Vacant(v) = self.nested_insts.entry(*k) {
+                v.insert(i.clone());
+                installed.push(*k);
+            }
         }
-        let Ok(Instantiation::Done(i)) =
-            mt.check_method(site, m, &cargs.types, targs, phase, Target::None)
-        else {
-            return None;
-        };
-        if i.unchecked {
-            return None;
+        self.reattribute_args(cand, phase, cargs, polys);
+        for k in installed {
+            self.nested_insts.remove(&k);
         }
-        let key = (call, crate::mref::CAPTURE_ARG, i.method_type.ret.clone());
-        let captured = self.cx.mref_captures.borrow().get(&key).cloned()?;
-        let mut w = merapi_types::Warner::new();
-        (mt.is_assignable(&captured, target, None, &mut w) && !w.has_unchecked()).then_some(i)
     }
 
-    fn reattribute_poly(
+    fn reattribute_args(
         &mut self,
         cand: &Cand,
         phase: u8,

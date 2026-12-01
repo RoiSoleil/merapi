@@ -405,6 +405,14 @@ impl ArgCheck<'_, '_> {
         Ok(nested.as_inst_types(self.types, &thrown))
     }
 
+    pub fn record_resolved(&self, resolved: &[(u32, Instantiated)]) {
+        if let Some(ic) = self.ics.first() {
+            for (key, inst) in resolved {
+                ic.record_nested(*key, NestedPoly::Solved(inst.clone()));
+            }
+        }
+    }
+
     pub fn origin(&self, t: &Type) -> Type {
         let mut t = t.clone();
         for ic in self.ics {
@@ -739,6 +747,8 @@ pub struct Instantiated {
     pub unchecked: bool,
     pub varargs: bool,
     pub poly_args: Vec<Option<PolyInstantiation>>,
+    pub nested: Vec<(u32, Instantiated)>,
+    pub captured_ret: Option<(Type, Type)>,
 }
 
 #[derive(Clone, Debug)]
@@ -760,6 +770,39 @@ enum PolyRecord<'d> {
     Solved(Instantiated),
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum NestedPoly {
+    Propagated {
+        method: Option<MethodId>,
+        mt: MethodType,
+        ivars: Vec<InferVar>,
+        varargs: bool,
+        poly: Vec<Option<NestedPoly>>,
+        captured_ret: Option<(Type, Type)>,
+    },
+    Solved(Instantiated),
+}
+
+impl PolyRecord<'_> {
+    fn detach(&self) -> NestedPoly {
+        match self {
+            PolyRecord::Solved(i) => NestedPoly::Solved(i.clone()),
+            PolyRecord::Propagated { partial, mt } => NestedPoly::Propagated {
+                method: partial.method,
+                mt: mt.clone(),
+                ivars: partial.ivars.clone(),
+                varargs: partial.varargs,
+                poly: partial
+                    .poly
+                    .iter()
+                    .map(|r| r.as_ref().map(PolyRecord::detach))
+                    .collect(),
+                captured_ret: partial.captured_ret.borrow().clone(),
+            },
+        }
+    }
+}
+
 pub struct PartialCall<'d> {
     pub method: Option<MethodId>,
     mt: MethodType,
@@ -771,6 +814,7 @@ pub struct PartialCall<'d> {
     nodes: Vec<DeferredNode<'d>>,
     captured_ret: CaptureCache,
     capture_slots: std::cell::RefCell<Option<CaptureSlots>>,
+    key: std::cell::Cell<Option<u32>>,
 }
 
 type CaptureCache = std::cell::RefCell<Option<(Type, Type)>>;
@@ -786,18 +830,12 @@ impl PartialCall<'_> {
         self.unchecked
     }
 
-    pub fn set_capture_slots(&self, slots: CaptureSlots) {
-        *self.capture_slots.borrow_mut() = Some(slots);
+    pub fn set_key(&self, key: u32) {
+        self.key.set(Some(key));
     }
 
-    pub fn seed_return_capture(&self, capture: impl FnOnce(&Type) -> Type) {
-        if self.unchecked || self.ic.free(&self.mt.ret) {
-            return;
-        }
-        let captured = capture(&self.mt.ret);
-        if captured != self.mt.ret {
-            *self.captured_ret.borrow_mut() = Some((self.mt.ret.clone(), captured));
-        }
+    pub fn set_capture_slots(&self, slots: CaptureSlots) {
+        *self.capture_slots.borrow_mut() = Some(slots);
     }
 
     pub fn thrown_types(&self, types: &Types) -> Vec<Type> {
@@ -852,7 +890,6 @@ pub enum Target<'a> {
     Applicability,
     None,
     Assign(&'a Type),
-    AssignAt(&'a Type, &'a CaptureSlots),
     AnyPoly,
 }
 
@@ -860,7 +897,7 @@ pub enum Target<'a> {
 enum Ri<'a> {
     Applicability,
     None,
-    Assign(&'a Type, Option<&'a CaptureSlots>),
+    Assign(&'a Type),
     AnyPoly,
     Arg {
         ics: &'a [&'a InferenceContext],
@@ -874,8 +911,7 @@ impl<'a> From<Target<'a>> for Ri<'a> {
         match t {
             Target::Applicability => Ri::Applicability,
             Target::None => Ri::None,
-            Target::Assign(t) => Ri::Assign(t, None),
-            Target::AssignAt(t, s) => Ri::Assign(t, Some(s)),
+            Target::Assign(t) => Ri::Assign(t),
             Target::AnyPoly => Ri::AnyPoly,
         }
     }
@@ -893,13 +929,6 @@ impl<'a> Ri<'a> {
         match self {
             Ri::Applicability => DeferredMode::Speculative,
             _ => DeferredMode::Check,
-        }
-    }
-
-    fn assign_slots(&self) -> Option<&'a CaptureSlots> {
-        match self {
-            Ri::Assign(_, s) => *s,
-            _ => None,
         }
     }
 
@@ -934,6 +963,7 @@ enum Raw<'d> {
         type_args: Vec<Type>,
         poly: Vec<Option<PolyRecord<'d>>>,
         unchecked: bool,
+        nested: Vec<(u32, Instantiated)>,
     },
     Partial(Rc<PartialCall<'d>>),
     Propagated {
@@ -1126,6 +1156,7 @@ impl Types<'_> {
                 type_args: targs.to_vec(),
                 poly,
                 unchecked: warn.has_non_silent_unchecked(),
+                nested: self.finish_records(&ic),
             });
         }
         if sig.tvars.is_empty() {
@@ -1149,6 +1180,7 @@ impl Types<'_> {
                 type_args: Vec::new(),
                 poly,
                 unchecked: warn.has_non_silent_unchecked(),
+                nested: self.finish_records(&ic),
             });
         }
         let ic = InferenceContext::new(self);
@@ -1213,6 +1245,7 @@ impl Types<'_> {
                     nodes: std::mem::take(&mut nodes),
                     captured_ret: Default::default(),
                     capture_slots: Default::default(),
+                    key: Default::default(),
                 })));
             }
             Ri::Applicability => {}
@@ -1253,7 +1286,7 @@ impl Types<'_> {
                 if !warn.has_non_silent_unchecked() {
                     let should_propagate = self.should_propagate(&mt.ret, &ri, &ic);
                     let new_ret = self
-                        .generate_return_constraints(&ri, &mt, &ic, None, ri.assign_slots())
+                        .generate_return_constraints(&ri, &mt, &ic, None, None)
                         .map_err(MethodCheckError::Inference)?;
                     mt.ret = new_ret;
                     if should_propagate {
@@ -1291,6 +1324,7 @@ impl Types<'_> {
             type_args,
             poly,
             unchecked: warn.has_non_silent_unchecked(),
+            nested: self.finish_records(&ic),
         })
     }
 
@@ -1316,15 +1350,41 @@ impl Types<'_> {
                 .solve(self, &mut warn)
                 .map_err(MethodCheckDetail::Inference)?;
         }
-        let mut inst = self.finish_poly(&rec, &outer);
+        let mut inst = self.finish_root(&rec, &outer);
         inst.unchecked = warn.has_non_silent_unchecked();
         Ok(inst)
     }
 
     fn finish_poly(&self, rec: &PolyRecord, ic: &InferenceContext) -> Instantiated {
+        self.finish_nested(&rec.detach(), ic)
+    }
+
+    fn finish_root(&self, rec: &PolyRecord, ic: &InferenceContext) -> Instantiated {
+        let mut inst = self.finish_poly(rec, ic);
+        if matches!(rec, PolyRecord::Propagated { .. }) {
+            inst.nested = self.finish_records(ic);
+        }
+        inst
+    }
+
+    fn finish_records(&self, ic: &InferenceContext) -> Vec<(u32, Instantiated)> {
+        ic.nested_records()
+            .iter()
+            .map(|(key, n)| (*key, self.finish_nested(n, ic)))
+            .collect()
+    }
+
+    fn finish_nested(&self, rec: &NestedPoly, ic: &InferenceContext) -> Instantiated {
         match rec {
-            PolyRecord::Solved(i) => i.clone(),
-            PolyRecord::Propagated { partial, mt } => {
+            NestedPoly::Solved(i) => i.clone(),
+            NestedPoly::Propagated {
+                method,
+                mt,
+                ivars,
+                varargs,
+                poly,
+                captured_ret,
+            } => {
                 let inst = MethodType {
                     tvars: Box::new([]),
                     bounds: None,
@@ -1333,25 +1393,25 @@ impl Types<'_> {
                     throws: ic.as_inst_types(self, &mt.throws).into_boxed_slice(),
                 };
                 Instantiated {
-                    method: partial.method,
+                    method: *method,
                     method_type: inst.clone(),
                     inferred: inst,
-                    type_args: partial
-                        .ivars
+                    type_args: ivars
                         .iter()
                         .map(|&v| ic.as_inst_type(self, &Type::Infer(v)))
                         .collect(),
                     unchecked: false,
-                    varargs: partial.varargs,
-                    poly_args: partial
-                        .poly
+                    varargs: *varargs,
+                    poly_args: poly
                         .iter()
                         .map(|r| {
                             r.as_ref().map(|r| PolyInstantiation {
-                                instantiated: Box::new(self.finish_poly(r, ic)),
+                                instantiated: Box::new(self.finish_nested(r, ic)),
                             })
                         })
                         .collect(),
+                    nested: Vec::new(),
+                    captured_ret: captured_ret.clone(),
                 }
             }
         }
@@ -1447,7 +1507,7 @@ impl Types<'_> {
                     self.object_type()
                 }
             }
-            Ri::Assign(pt, _) => self.return_target(&mut qtype, &from, pt, ri, ic, cache, slots)?,
+            Ri::Assign(pt) => self.return_target(&mut qtype, &from, pt, ri, ic, cache, slots)?,
             Ri::Arg { formal, .. } => {
                 self.return_target(&mut qtype, &from, formal, ri, ic, cache, slots)?
             }
@@ -1967,7 +2027,7 @@ impl Types<'_> {
                     .solve(self, warn)
                     .map_err(MethodCheckDetail::Inference)?;
             }
-            return Ok(PolyRecord::Solved(self.finish_poly(&rec, &context)));
+            return Ok(PolyRecord::Solved(self.finish_root(&rec, &context)));
         }
         let nested = partial.ic.duplicate();
         let ri = Ri::Arg {
@@ -2002,10 +2062,14 @@ impl Types<'_> {
                             .map_err(|e| e.into_detail(self))?,
                     }
                 }
-                return Ok(PolyRecord::Propagated {
+                let rec = PolyRecord::Propagated {
                     partial: partial.clone(),
                     mt,
-                });
+                };
+                if let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
+                    o.record_nested(key, rec.detach());
+                }
+                return Ok(rec);
             }
         }
         complete_nested(self, &nested, pending, mode, warn).map_err(|e| e.into_detail(self))?;
@@ -2053,7 +2117,12 @@ impl Types<'_> {
                     })
                 })
                 .collect(),
+            nested: self.finish_records(&nested),
+            captured_ret: partial.captured_ret.borrow().clone(),
         };
+        if let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
+            o.record_nested(key, NestedPoly::Solved(instantiated.clone()));
+        }
         Ok(PolyRecord::Solved(instantiated))
     }
 
@@ -2086,6 +2155,7 @@ impl Types<'_> {
                 type_args,
                 poly,
                 unchecked,
+                nested,
             } => {
                 let inferred = mt.clone();
                 if unchecked {
@@ -2108,6 +2178,8 @@ impl Types<'_> {
                             })
                         })
                         .collect(),
+                    nested,
+                    captured_ret: None,
                 }))
             }
             Raw::Propagated {
@@ -2127,6 +2199,7 @@ impl Types<'_> {
                 nodes,
                 captured_ret: Default::default(),
                 capture_slots: Default::default(),
+                key: Default::default(),
             })),
         }
     }
@@ -2225,7 +2298,7 @@ impl Types<'_> {
         };
         let args: Vec<ArgType> = actuals.iter().cloned().map(ArgType::Standalone).collect();
         let target = match expected {
-            Some(t) => Ri::Assign(t, None),
+            Some(t) => Ri::Assign(t),
             None => Ri::None,
         };
         for phase in [Phase::Basic, Phase::Box] {

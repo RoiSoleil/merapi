@@ -36,6 +36,7 @@ pub(crate) struct LambdaBody<'c> {
     pub can_complete: bool,
     pub returns: Vec<SpecReturn<'c>>,
     pub expr_stmt: bool,
+    pub resolved: Vec<(u32, merapi_types::Instantiated)>,
 }
 
 pub(crate) struct TargetInfo {
@@ -537,6 +538,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             can_complete,
             returns: cx.map(|c| c.returns).unwrap_or_default(),
             expr_stmt,
+            resolved: Vec::new(),
         }
     }
 
@@ -1118,7 +1120,10 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
     fn explicit_body(&self, explicit: &[Type]) -> &LambdaBody<'c> {
         self.explicit_body.get_or_init(|| {
             let mut a = self.env.fork();
-            a.lambda_body(&self.node, explicit, &Type::Error, true)
+            a.resolved = Some(Vec::new());
+            let mut body = a.lambda_body(&self.node, explicit, &Type::Error, true);
+            body.resolved = a.resolved.take().unwrap_or_default();
+            body
         })
     }
 
@@ -1395,15 +1400,20 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
             None => desc.params.iter().map(|p| cx.as_inst_type(p)).collect(),
         };
         let ret = desc.ret.clone();
-        let fresh;
+        let mut fresh;
         let body = match &self.explicit {
             Some(ex) => self.explicit_body(ex),
             None => {
                 let mut a = self.env.fork();
+                a.resolved = Some(Vec::new());
                 fresh = a.lambda_body(&self.node, &param_types, &ret, true);
+                fresh.resolved = a.resolved.take().unwrap_or_default();
                 &fresh
             }
         };
+        if cx.mode != DeferredMode::Speculative && !cx.is_free_any(&param_types) {
+            cx.record_resolved(&body.resolved);
+        }
         let call_thrown = self.check_returns(cx, body, &ret, pos)?;
         if cx.mode != DeferredMode::Speculative && cx.is_free_any(&desc.throws) {
             let mut pending: rustc_hash::FxHashMap<TextSize, Vec<Type>> = Default::default();
