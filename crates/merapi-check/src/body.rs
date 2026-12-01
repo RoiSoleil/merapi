@@ -14,6 +14,10 @@ thread_local! {
     static EVALUATING: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
 }
 
+fn constant_candidate(finfo: &merapi_model::FieldInfo, syms: &crate::types::Symtab) -> bool {
+    finfo.flags.contains(Flags::FINAL) && (finfo.ty.is_primitive() || syms.is_string(&finfo.ty))
+}
+
 pub fn source_field_constant(
     model: &Model,
     sources: &Sources,
@@ -21,10 +25,7 @@ pub fn source_field_constant(
     field: usize,
 ) -> Option<Const> {
     let info = model.complete(sources.classes()[index].id).ok()?;
-    let finfo = info.fields.get(field)?;
-    if !finfo.flags.contains(Flags::FINAL)
-        || !(finfo.ty.is_primitive() || sources.syms.is_string(&finfo.ty))
-    {
+    if !constant_candidate(info.fields.get(field)?, &sources.syms) {
         return None;
     }
     if let Some(v) = sources
@@ -44,9 +45,7 @@ pub fn source_field_constant(
 
 pub fn field_constant(cx: &ClassCx<'_>, field: usize) -> Option<Const> {
     let finfo = cx.info.fields.get(field)?;
-    if !finfo.flags.contains(Flags::FINAL)
-        || !(finfo.ty.is_primitive() || cx.syms.is_string(&finfo.ty))
-    {
+    if !constant_candidate(finfo, cx.syms) {
         return None;
     }
     let cell = cx.sources.field_constant_cell(cx.index, field)?;
