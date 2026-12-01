@@ -187,7 +187,10 @@ place of the original file (a delombok inside the host, `org.merapi.bridge.Reemi
 - Fallback: if a unit cannot be re-emitted (an exception while printing) or Merapi cannot parse
   the re-emitted text, javac compiles the whole program in the host with the user's command line
   (processors and plug-ins run again there), so the result is javac's; in `merapi` mode a note
-  says which unit caused it.
+  says which unit caused it and why. In-process (javax.tools, Maven `compilerId=merapi`) the
+  note is always reported, even with `-nowarn` like a javac mandatory note, to the
+  `DiagnosticListener` as a `NOTE` (code `M0135`) or else to the error stream; notes never
+  count for `-Werror`. The `javac` command keeps javac's output and prints no note.
 
 `lombok.config` is honoured by Lombok itself. Lombok releases that do not support the running
 JDK fail exactly as with javac (Lombok 1.18.46 on JDK 27).

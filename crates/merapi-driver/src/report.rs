@@ -378,6 +378,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
     }
 
+    pub fn emit_mandatory(&mut self, d: &Diagnostic) {
+        self.write(d);
+    }
+
     fn warning(&mut self, d: &Diagnostic) {
         if let Some(bit) = d.lint.map(lint::category_bit)
             && bit != 0

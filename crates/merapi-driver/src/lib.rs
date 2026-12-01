@@ -442,6 +442,10 @@ thread_local! {
     static COLLECTED: std::cell::RefCell<Vec<merapi_diag::Collected>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn in_process() -> bool {
+    COLLECTING.with(|c| c.get().is_some())
+}
+
 pub struct ApiResult {
     pub exit: i32,
     pub stdout: String,

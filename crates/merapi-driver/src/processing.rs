@@ -72,10 +72,13 @@ pub(crate) fn javac_compile(
     files: &mut Files<'_>,
     reporter: &mut Reporter<'_, '_, '_>,
 ) -> ExitCode {
-    if options.mode == merapi_diag::Mode::Merapi {
-        reporter.emit(&[Diagnostic::new(Severity::Note, messages::JAVAC_FALLBACK)
-            .arg(merapi_diag::display_path(&reason.0))
-            .arg(reason.1)]);
+    let note = Diagnostic::new(Severity::Note, messages::JAVAC_FALLBACK)
+        .arg(merapi_diag::display_path(&reason.0))
+        .arg(reason.1);
+    if crate::in_process() {
+        reporter.emit_mandatory(&note);
+    } else if options.mode == merapi_diag::Mode::Merapi {
+        reporter.emit(&[note]);
     }
     let config = VmConfig {
         java_home: java_home.to_path_buf(),

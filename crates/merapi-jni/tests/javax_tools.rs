@@ -270,3 +270,61 @@ fn processors_run_in_the_calling_jvm() {
         "{delegated}"
     );
 }
+
+#[test]
+fn javac_fallback_is_reported() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    let library = library().unwrap_or_else(build_library);
+    let processors = merapi_testkit::processors::shared().expect("test processors");
+    let dir = tempfile::tempdir().unwrap();
+    let check = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/FallbackCheck.java");
+    let classes = dir.path().join("check");
+    let status = Command::new(jdk.javac())
+        .arg("-d")
+        .arg(&classes)
+        .arg(&check)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let mut java = Command::new(jdk.java());
+    for package in ["code", "processing", "tree", "util"] {
+        java.arg(format!(
+            "--add-exports=jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED"
+        ));
+    }
+    let output = java
+        .arg("-cp")
+        .arg(format!(
+            "{}{separator}{}",
+            merapi_jni::API_JAR,
+            classes.display()
+        ))
+        .arg(format!("-Dmerapi.library={}", library.display()))
+        .env("MERAPI_CACHE_DIR", dir.path().join("cache"))
+        .arg("FallbackCheck")
+        .arg(dir.path().join("work"))
+        .arg(&processors)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let note = "the changes annotation processors made to ";
+    let reason = "Odd.java cannot be compiled by Merapi (";
+    assert!(
+        stdout.contains(&format!("run 0 true\nNote: {note}")),
+        "{stdout}"
+    );
+    assert!(stdout.contains("task true true\n"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("diagnostic NOTE M0135 {note}")),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches(reason).count(), 2, "{stdout}");
+}
