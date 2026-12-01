@@ -13,6 +13,13 @@ pub struct Setup {
     pub file_modules: Vec<Option<String>>,
     pub multi: bool,
     pub diagnostics: Vec<Diagnostic>,
+    pub unparsable: Option<PathBuf>,
+}
+
+enum SingleModule {
+    Found(ModuleInfo, bool),
+    Unreadable(Diagnostic),
+    Unparsable(PathBuf),
 }
 
 fn module_specific(value: &str) -> Option<(&str, &str)> {
@@ -245,6 +252,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
         ..ModuleOptions::default()
     };
     let mut diagnostics = Vec::new();
+    let mut unparsable = None;
     let mut file_modules: Vec<Option<String>> = vec![None; units.len()];
     let version = options.module_version.as_deref().map(Symbol::intern);
     let patch_dirs: Vec<(String, PathBuf)> = out
@@ -326,6 +334,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
             file_modules,
             multi,
             diagnostics,
+            unparsable: None,
         };
     }
     let declared: Vec<usize> = units
@@ -348,24 +357,28 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
         if let Some(mut info) = merapi_check::modules::module_info_from_syntax(&root(&units[first]))
         {
             info.version = version;
+            diagnostics.extend(check_source_location(options, units, &patch_dirs, &info));
             single_module(options, units, info, false, &mut out, &mut file_modules);
-            diagnostics.extend(check_source_location(options, units, &patch_dirs));
         }
-    } else if let Some((info, from_class)) = allowed.then(|| find_single_module(options)).flatten()
-    {
-        let mut info = info;
-        if !from_class {
-            info.version = version;
+    } else if let Some(found) = allowed.then(|| find_single_module(options)).flatten() {
+        match found {
+            SingleModule::Found(mut info, from_class) => {
+                if !from_class {
+                    info.version = version;
+                }
+                diagnostics.extend(check_source_location(options, units, &patch_dirs, &info));
+                single_module(
+                    options,
+                    units,
+                    info,
+                    from_class,
+                    &mut out,
+                    &mut file_modules,
+                );
+            }
+            SingleModule::Unreadable(diagnostic) => diagnostics.push(diagnostic),
+            SingleModule::Unparsable(path) => unparsable = Some(path),
         }
-        single_module(
-            options,
-            units,
-            info,
-            from_class,
-            &mut out,
-            &mut file_modules,
-        );
-        diagnostics.extend(check_source_location(options, units, &patch_dirs));
     } else if !patch_dirs.is_empty() {
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
@@ -386,6 +399,7 @@ pub fn setup(options: &Options, units: &[ParsedFile], explicit: usize, allowed: 
         file_modules,
         multi,
         diagnostics,
+        unparsable,
     }
 }
 
@@ -416,7 +430,7 @@ fn modified(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-fn find_single_module(options: &Options) -> Option<(ModuleInfo, bool)> {
+fn find_single_module(options: &Options) -> Option<SingleModule> {
     let source = options
         .source_path
         .iter()
@@ -434,33 +448,67 @@ fn find_single_module(options: &Options) -> Option<(ModuleInfo, bool)> {
             !options.flags.iter().any(|f| f == "-Xprefer:source") && modified(s) <= modified(c)
         }
     };
+    let shown = |path: &Path| merapi_diag::display_path(path);
     if from_class {
-        let bytes = std::fs::read(class?).ok()?;
-        Some((merapi_model::read_module_info(&bytes)?, true))
-    } else {
-        Some((parse_module_info(&source?)?, false))
+        let class = class?;
+        let bytes = std::fs::read(&class).unwrap_or_default();
+        let reason = if !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+            "illegal start of class file".to_string()
+        } else {
+            match merapi_model::read_module_info(&bytes) {
+                Ok(info) => return Some(SingleModule::Found(info, true)),
+                Err(reason) => reason,
+            }
+        };
+        return Some(SingleModule::Unreadable(
+            Diagnostic::error(messages::BAD_CLASS_FILE)
+                .arg("module-info")
+                .arg(shown(&class))
+                .arg(reason),
+        ));
     }
+    let source = source?;
+    let text = std::fs::read_to_string(&source).unwrap_or_default();
+    let parse = merapi_syntax::parse_with(&text, merapi_syntax::ParseOptions::for_path(&source));
+    let (green, errors, _) = parse.into_parts();
+    let root = ast::CompilationUnit::cast_root(merapi_syntax::SyntaxNode::new_root(green));
+    if !errors.is_empty() {
+        return Some(SingleModule::Unparsable(source));
+    }
+    Some(
+        match merapi_check::modules::module_info_from_syntax(&root) {
+            Some(info) => SingleModule::Found(info, false),
+            None => SingleModule::Unreadable(
+                Diagnostic::error(messages::BAD_SOURCE_NO_MODULE)
+                    .arg("module-info")
+                    .arg(shown(&source)),
+            ),
+        },
+    )
 }
 
 fn check_source_location(
     options: &Options,
     units: &[ParsedFile],
     patch_dirs: &[(String, PathBuf)],
+    info: &ModuleInfo,
 ) -> Vec<Diagnostic> {
     let Some(source_path) = &options.source_path else {
         return Vec::new();
     };
-    let generated = options
-        .flags
-        .windows(2)
-        .rfind(|w| w[0] == "-s")
-        .map(|w| PathBuf::from(&w[1]));
     let mut allowed: Vec<PathBuf> = source_path.iter().map(|d| absolute(d)).collect();
-    allowed.extend(patch_dirs.iter().map(|(_, d)| d.clone()));
     allowed.extend(
-        generated
-            .or_else(|| options.output_dir.clone())
-            .map(|d| absolute(&d)),
+        patch_dirs
+            .iter()
+            .filter(|(name, _)| name == info.name.as_str())
+            .map(|(_, d)| d.clone()),
+    );
+    allowed.extend(
+        options
+            .source_output
+            .as_ref()
+            .or(options.output_dir.as_ref())
+            .map(|d| absolute(d)),
     );
     units
         .iter()

@@ -523,7 +523,20 @@ impl Model {
                     crate::classpath::collect_packages(dir, dir, "java", &mut packages);
                 }
                 if let Some(e) = entry.entry {
-                    packages.extend(self.class_path[e as usize].packages());
+                    let exported = |p: &String| {
+                        source
+                            .info
+                            .exports
+                            .iter()
+                            .chain(&source.info.opens)
+                            .any(|x| x.package.as_str() == p)
+                    };
+                    packages.extend(
+                        self.class_path[e as usize]
+                            .packages()
+                            .into_iter()
+                            .filter(exported),
+                    );
                 }
                 packages.sort();
                 packages.dedup();
@@ -1135,11 +1148,22 @@ impl Model {
             .iter()
             .copied()
             .find(|&m| reads.contains(&m) && self.in_graph(m) && self.exports(m, package, from))
+            .or_else(|| self.output_package(from, package).then_some(from))
             .or_else(|| {
                 (from != ModuleId::UNNAMED
                     && reads.contains(&ModuleId::UNNAMED)
                     && self.package_exists(self.package_sym(ModuleId::UNNAMED, package)))
                 .then_some(ModuleId::UNNAMED)
+            })
+    }
+
+    fn output_package(&self, module: ModuleId, package: Symbol) -> bool {
+        let entry = self.module_entry(module);
+        entry.kind == ModuleKind::Source
+            && entry.entry.is_some_and(|e| {
+                !self.class_path[e as usize]
+                    .classes(package.as_str())
+                    .is_empty()
             })
     }
 
@@ -1325,19 +1349,18 @@ impl Model {
         {
             return ClassSource::ClassPath(i);
         }
+        if module.kind == ModuleKind::Source
+            && let Some(e) = module.entry
+            && self.class_path[e as usize].contains(name)
+        {
+            return ClassSource::ClassPath(e);
+        }
         if !module.source_dirs.is_empty()
             && let Some(source) =
                 crate::classpath::find_file(&module.source_dirs, &format!("{name}.java"))
         {
-            let output = module
-                .entry
-                .filter(|_| module.kind == ModuleKind::Source)
-                .map(|e| &self.class_path[e as usize])
-                .filter(|cp| cp.contains(name));
-            if self.source_wins(&source, output, name) {
-                self.request_source(entry.name, source);
-                return ClassSource::Missing;
-            }
+            self.request_source(entry.name, source);
+            return ClassSource::Missing;
         }
         if let Some(e) = module.entry {
             if self.class_path[e as usize].contains(name) {

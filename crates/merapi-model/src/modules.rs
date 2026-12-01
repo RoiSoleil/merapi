@@ -244,8 +244,8 @@ pub fn parse_add_exports(value: &str) -> Option<AddExports> {
     })
 }
 
-pub fn read_module_info(bytes: &[u8]) -> Option<ModuleInfo> {
-    crate::reader::read_module_info(bytes).ok()
+pub fn read_module_info(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
+    crate::reader::read_module_info(bytes).map_err(|e| e.message)
 }
 
 pub fn parse_add_reads(value: &str) -> Option<AddReads> {

@@ -109,6 +109,7 @@ pub struct Options {
     pub sources: Vec<PathBuf>,
     pub class_names: Vec<String>,
     pub source_path: Option<Vec<PathBuf>>,
+    pub source_output: Option<PathBuf>,
     pub module_version: Option<String>,
     pub should_stop: ShouldStop,
     pub pkginfo: PkgInfo,
@@ -636,6 +637,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         sources: Vec::new(),
         class_names: Vec::new(),
         source_path: None,
+        source_output: None,
         module_version: None,
         should_stop: ShouldStop::default(),
         pkginfo: PkgInfo::Legacy,
@@ -712,7 +714,16 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 "-target" | "--target" => options.target = Some(value),
                 "-encoding" => options.encoding = Some(value),
                 "-sourcepath" | "--source-path" => {
-                    options.source_path = Some(std::env::split_paths(&value).collect());
+                    options.source_path = Some(
+                        std::env::split_paths(&value)
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .collect(),
+                    );
+                }
+                "-s" => {
+                    options.source_output = Some(PathBuf::from(&value));
+                    options.flags.push(arg);
+                    options.flags.push(value);
                 }
                 "--module-version" => {
                     if value.is_empty() {

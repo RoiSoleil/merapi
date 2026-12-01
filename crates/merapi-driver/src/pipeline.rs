@@ -388,20 +388,31 @@ pub fn compile(
             && let Some(feature) = system.as_deref().and_then(jdk_feature)
             && feature > jdk
         {
-            reporter.emit(&[Diagnostic::error(messages::SYSTEM_CLASS_WRONG_VERSION)
+            reporter.emit(&[Diagnostic::error(messages::BAD_CLASS_FILE)
                 .arg("module-info")
                 .arg("/modules/java.base/module-info.class")
-                .arg(format!("{}.0", 44 + feature))
-                .arg(format!("{}.0", 44 + jdk))]);
+                .arg(format!(
+                    "class file has wrong version {}.0, should be {}.0",
+                    44 + feature,
+                    44 + jdk
+                ))]);
             return reporter.finish();
         }
-        let platform = match (release, system) {
+        let from_release = release.is_some_and(|r| r != jdk);
+        let platform = match (release, &system) {
             (Some(r), _) if r != jdk => Platform::release(&java_home, r).map(Some),
-            (_, Some(home)) => Platform::current(&home).map(Some),
+            (_, Some(home)) => Platform::current(home).map(Some),
             (_, None) => Ok(None),
         };
         let platform = match platform {
             Ok(p) => p,
+            Err(e) if !from_release && options.modules.system.is_some() => {
+                let home = system.unwrap_or_default();
+                reporter.emit(&[Diagnostic::error(messages::ERROR_READING_FILE)
+                    .arg(merapi_diag::display_path(&home))
+                    .arg(e.to_string())]);
+                return reporter.finish();
+            }
             Err(_) => {
                 let shown = options.release.clone().unwrap_or_default();
                 reporter.emit(&[Diagnostic::error(messages::RELEASE_NOT_SUPPORTED)
@@ -431,6 +442,15 @@ pub fn compile(
             );
         }
         let setup = crate::modules::setup(options, &units, explicit, source_level >= 9);
+        if let Some(path) = &setup.unparsable {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let id = sources.add(path.clone(), text);
+            let (_, unit, diagnostics) = parse_file(sources, id, source_level);
+            reporter.add_tree(id, &unit.green);
+            reporter.emit(&diagnostics);
+            reporter.flush();
+            return reporter.finish();
+        }
         let mut model = match Model::new(ModelOptions {
             platform,
             class_path,

@@ -84,11 +84,18 @@ pub const NO_JAVA_LANG: MessageKey = MessageKey {
     ecj: "Unable to find package java.lang in platform classes",
 };
 
-pub const SYSTEM_CLASS_WRONG_VERSION: MessageKey = MessageKey {
+pub const BAD_CLASS_FILE: MessageKey = MessageKey {
     code: "M0019",
-    merapi: "cannot access `{0}`: bad class file `{1}` has version {2}, this compiler reads up to {3}",
-    javac: "cannot access {0}\n  bad class file: {1}\n    class file has wrong version {2}, should be {3}\n    Please remove or make sure it appears in the correct subdirectory of the classpath.",
-    ecj: "cannot access {0}\n  bad class file: {1}\n    class file has wrong version {2}, should be {3}",
+    merapi: "cannot access `{0}`: bad class file `{1}`: {2}",
+    javac: "cannot access {0}\n  bad class file: {1}\n    {2}\n    Please remove or make sure it appears in the correct subdirectory of the classpath.",
+    ecj: "cannot access {0}\n  bad class file: {1}\n    {2}",
+};
+
+pub const BAD_SOURCE_NO_MODULE: MessageKey = MessageKey {
+    code: "M0020",
+    merapi: "cannot access `{0}`: bad source file `{1}` does not contain a module declaration",
+    javac: "cannot access {0}\n  bad source file: {1}\n    file does not contain module declaration\n    Please remove or make sure it appears in the correct subdirectory of the sourcepath.",
+    ecj: "cannot access {0}\n  bad source file: {1}\n    file does not contain module declaration",
 };
 
 pub const NO_JDK: MessageKey = MessageKey {

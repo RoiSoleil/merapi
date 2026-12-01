@@ -396,6 +396,13 @@ fn copy_tree(from: &Path, to: &Path) {
             copy_tree(&entry.path(), &target);
         } else {
             std::fs::copy(entry.path(), &target).unwrap();
+            let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+            std::fs::File::options()
+                .write(true)
+                .open(&target)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
         }
     }
 }
@@ -461,6 +468,54 @@ fn single_module_matches_javac() {
         "plain",
         &[("module-info.java", plain), ("app/Helper.java", helper)],
     );
+    prebuild(
+        &jdk,
+        root,
+        "lib/m",
+        &[
+            ("module-info.java", "module m {\n    exports q;\n}\n"),
+            ("q/X.java", "package q;\npublic class X { }\n"),
+        ],
+    );
+    prebuild(
+        &jdk,
+        root,
+        "stale",
+        &[
+            ("module-info.java", plain),
+            ("app/Helper.java", helper),
+            ("q/Old.java", "package q;\npublic class Old { }\n"),
+        ],
+    );
+    let nested = |method: &str| {
+        format!(
+            "package app;\npublic class B {{\n    public static class I {{\n        public static int {method}() {{ return 1; }}\n    }}\n}}\n"
+        )
+    };
+    let old_nested = nested("x");
+    prebuild(
+        &jdk,
+        root,
+        "nested",
+        &[("module-info.java", plain), ("app/B.java", &old_nested)],
+    );
+    std::fs::create_dir_all(root.join("prebuilt/bad")).unwrap();
+    std::fs::write(root.join("prebuilt/bad/module-info.class"), b"not a class").unwrap();
+    write(
+        &root.join("class-output-wins"),
+        "msrc/module-info.java",
+        plain,
+    );
+    write(
+        &root.join("class-output-wins"),
+        "msrc/app/B.java",
+        &nested("y"),
+    );
+    write(&root.join("empty-source"), "msrc/module-info.java", "\n");
+    let mods = root.join("prebuilt/lib").display().to_string();
+    let uses_x =
+        "package app;\npublic class U {\n    int f() {\n        return B.I.x();\n    }\n}\n";
+    let uses_q = "package app;\npublic class Main {\n    q.X x;\n}\n";
     for (name, info) in [
         ("source-path", reads),
         ("source-path-not-read", plain),
@@ -535,8 +590,107 @@ fn single_module_matches_javac() {
             ),
             Some("plain"),
         ),
+        (
+            fixture(
+                root,
+                "class-output-wins",
+                &[("msrc/app/U.java", uses_x)],
+                &["-sourcepath", "msrc"],
+            ),
+            Some("nested"),
+        ),
+        (
+            fixture(
+                root,
+                "stale-package",
+                &[
+                    ("src/module-info.java", "module app {\n    requires m;\n}\n"),
+                    ("src/app/Main.java", uses_q),
+                ],
+                &["--module-path", &mods],
+            ),
+            Some("stale"),
+        ),
+        (
+            fixture(
+                root,
+                "stale-package-clean",
+                &[
+                    ("src/module-info.java", "module app {\n    requires m;\n}\n"),
+                    ("src/app/Main.java", uses_q),
+                ],
+                &["--module-path", &mods],
+            ),
+            None,
+        ),
+        (
+            fixture(root, "bad-class", &[("src/app/Main.java", main)], &[]),
+            Some("bad"),
+        ),
+        (
+            fixture(
+                root,
+                "empty-source",
+                &[("msrc/app/Main.java", main)],
+                &["-sourcepath", "msrc"],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "empty-source-path",
+                &[
+                    ("src/module-info.java", explicit),
+                    ("src/app/Main.java", main),
+                ],
+                &["-sourcepath", ""],
+            ),
+            None,
+        ),
+        (
+            fixture(
+                root,
+                "other-patch",
+                &[
+                    ("src/module-info.java", explicit),
+                    ("src/app/Main.java", main),
+                    (
+                        "extra/java/util/Extra.java",
+                        "package java.util;\npublic class Extra { }\n",
+                    ),
+                ],
+                &["-sourcepath", "src", "--patch-module", "java.base=extra"],
+            ),
+            None,
+        ),
     ];
     compare_all(&jdk, root, &cases);
+}
+
+#[test]
+fn unparsable_single_module_is_reported() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    write(root, "msrc/module-info.java", "module app { requires ; }\n");
+    let main = write(
+        root,
+        "msrc/app/Main.java",
+        "package app;\npublic class Main { }\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .env("JAVA_HOME", &jdk.home)
+        .current_dir(root)
+        .args(["-sourcepath", "msrc", "-d", "out"])
+        .arg(&main)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("module-info.java:1: error"), "{stderr}");
 }
 
 #[test]
