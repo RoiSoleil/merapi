@@ -533,6 +533,7 @@ modules/add-exports
 modules/add-exports-release
 modules/add-modules-missing
 modules/add-reads
+modules/add-reads-automatic
 modules/add-reads-missing
 modules/bad-option-value
 modules/directive-errors

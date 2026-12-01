@@ -1,0 +1,1 @@
+--module-path lib --add-modules autoa --add-reads m=autoa

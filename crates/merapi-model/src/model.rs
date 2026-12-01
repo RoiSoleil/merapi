@@ -687,11 +687,18 @@ impl Model {
                     } else {
                         self.module(target)
                     };
-                    if let Some(id) = id
-                        && id != module
-                        && !out.contains(&id)
-                    {
-                        out.push(id);
+                    let Some(id) = id else {
+                        continue;
+                    };
+                    let mut work = vec![id];
+                    while let Some(m) = work.pop() {
+                        if m == module || out.contains(&m) {
+                            continue;
+                        }
+                        out.push(m);
+                        if m != ModuleId::UNNAMED {
+                            work.extend(self.requires(m, true));
+                        }
                     }
                 }
             }
