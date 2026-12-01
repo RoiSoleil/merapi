@@ -976,6 +976,11 @@ impl DeferredArg for ConditionalArg<'_> {
                         out.vars.push(v);
                     }
                 }
+                for v in s.deps {
+                    if !out.deps.contains(&v) {
+                        out.deps.push(v);
+                    }
+                }
                 out.overload |= s.overload;
             }
         }
@@ -1227,6 +1232,7 @@ pub(crate) fn stuck_vars_of(
     e: &ast::Expr,
     pt: &Type,
     out: &mut Vec<InferVar>,
+    deps: &mut Vec<InferVar>,
 ) {
     let push_free = |t: &Type, out: &mut Vec<InferVar>| {
         for v in cx.free_vars(t) {
@@ -1238,15 +1244,15 @@ pub(crate) fn stuck_vars_of(
     match strip_parens(e) {
         ast::Expr::ConditionalExpr(c) => {
             if let Some(t) = c.then_expr() {
-                stuck_vars_of(cx, &t, pt, out);
+                stuck_vars_of(cx, &t, pt, out, deps);
             }
             if let Some(t) = c.else_expr() {
-                stuck_vars_of(cx, &t, pt, out);
+                stuck_vars_of(cx, &t, pt, out, deps);
             }
         }
         ast::Expr::SwitchExpr(sw) => {
             for r in crate::switch::switch_results(&sw) {
-                stuck_vars_of(cx, &r, pt, out);
+                stuck_vars_of(cx, &r, pt, out, deps);
             }
         }
         ast::Expr::LambdaExpr(l) => {
@@ -1257,19 +1263,23 @@ pub(crate) fn stuck_vars_of(
             let Ok(desc) = cx.types.find_descriptor_type(pt) else {
                 return;
             };
-            if is_implicit(&l) {
+            if is_implicit(&l) && desc.params.iter().any(|p| !cx.free_vars(p).is_empty()) {
                 for p in desc.params.iter() {
                     push_free(p, out);
                 }
+                push_free(&desc.ret, deps);
+                for t in desc.throws.iter() {
+                    push_free(t, deps);
+                }
             }
             if let Some(b) = l.body_expr() {
-                stuck_vars_of(cx, &b, &desc.ret, out);
+                stuck_vars_of(cx, &b, &desc.ret, out, deps);
             } else {
                 let mut rets = Vec::new();
                 let mut void = false;
                 lambda_returns(&l, &mut rets, &mut void);
                 for r in rets {
-                    stuck_vars_of(cx, &r, &desc.ret, out);
+                    stuck_vars_of(cx, &r, &desc.ret, out, deps);
                 }
             }
         }
@@ -1281,8 +1291,14 @@ pub(crate) fn stuck_vars_of(
             let Ok(desc) = cx.types.find_descriptor_type(pt) else {
                 return;
             };
-            for p in desc.params.iter() {
-                push_free(p, out);
+            if desc.params.iter().any(|p| !cx.free_vars(p).is_empty()) {
+                for p in desc.params.iter() {
+                    push_free(p, out);
+                }
+                push_free(&desc.ret, deps);
+                for t in desc.throws.iter() {
+                    push_free(t, deps);
+                }
             }
         }
         _ => {}
@@ -1301,14 +1317,38 @@ pub(crate) fn is_implicit(l: &ast::LambdaExpr) -> bool {
 impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut vars = Vec::new();
-        stuck_vars_of(
-            cx,
-            &ast::Expr::LambdaExpr(self.node.clone()),
-            formal,
-            &mut vars,
-        );
+        let mut deps = Vec::new();
+        match &self.explicit {
+            Some(explicit) if !cx.is_inference_var(formal) => {
+                if let Ok(desc) = cx.types.find_descriptor_type(formal) {
+                    for r in &self.explicit_body(explicit).returns {
+                        if let Some(ArgType::Deferred(d)) = &r.arg {
+                            let s = d.stuck(cx, &desc.ret);
+                            for v in s.vars {
+                                if !vars.contains(&v) {
+                                    vars.push(v);
+                                }
+                            }
+                            for v in s.deps {
+                                if !deps.contains(&v) {
+                                    deps.push(v);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => stuck_vars_of(
+                cx,
+                &ast::Expr::LambdaExpr(self.node.clone()),
+                formal,
+                &mut vars,
+                &mut deps,
+            ),
+        }
         Stuck {
             vars,
+            deps,
             overload: self.implicit(),
         }
     }

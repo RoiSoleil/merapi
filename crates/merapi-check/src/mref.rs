@@ -2024,6 +2024,7 @@ impl MethodRefArg<'_, '_> {
 impl DeferredArg for MethodRefArg<'_, '_> {
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut vars = Vec::new();
+        let mut deps = Vec::new();
         if cx.is_inference_var(formal) {
             vars.extend(cx.free_vars(formal));
         } else if !self.is_exact()
@@ -2036,9 +2037,19 @@ impl DeferredArg for MethodRefArg<'_, '_> {
                     }
                 }
             }
+            if !vars.is_empty() {
+                for t in std::iter::once(&desc.ret).chain(desc.throws.iter()) {
+                    for v in cx.free_vars(t) {
+                        if !deps.contains(&v) {
+                            deps.push(v);
+                        }
+                    }
+                }
+            }
         }
         Stuck {
             vars,
+            deps,
             overload: !self.is_exact(),
         }
     }

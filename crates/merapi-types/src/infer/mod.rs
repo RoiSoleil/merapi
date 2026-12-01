@@ -946,6 +946,15 @@ impl InferenceContext {
         graph::solve(self, types, warn, None)
     }
 
+    pub(crate) fn pick_stuck(
+        &self,
+        types: &Types,
+        warn: &mut Warner,
+        stuck: &[(&[InferVar], &[InferVar])],
+    ) -> IResult<usize> {
+        graph::pick_stuck(self, types, warn, stuck)
+    }
+
     pub(crate) fn solve_vars(
         &self,
         types: &Types,

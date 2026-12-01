@@ -64,6 +64,7 @@ fn complete_nested(
 #[derive(Clone, Debug, Default)]
 pub struct Stuck {
     pub vars: Vec<InferVar>,
+    pub deps: Vec<InferVar>,
     pub overload: bool,
 }
 
@@ -225,6 +226,7 @@ struct DeferredNode<'d> {
     strict: bool,
     phase: Phase,
     stuck: Vec<InferVar>,
+    deps: Vec<InferVar>,
 }
 
 pub struct ArgCheck<'a, 'm> {
@@ -1824,6 +1826,7 @@ impl Types<'_> {
                         strict,
                         phase,
                         stuck: stuck.vars,
+                        deps: stuck.deps,
                     });
                 } else {
                     d.check(&mut cx, formal)?;
@@ -1902,7 +1905,17 @@ impl Types<'_> {
                 progress = true;
             }
             if !progress {
-                let node = &nodes[0];
+                let pick = if nodes.len() > 1 {
+                    let stuck: Vec<(&[InferVar], &[InferVar])> = nodes
+                        .iter()
+                        .map(|n| (n.stuck.as_slice(), n.deps.as_slice()))
+                        .collect();
+                    ic.pick_stuck(self, warn, &stuck)
+                        .map_err(MethodCheckError::Inference)?
+                } else {
+                    0
+                };
+                let node = &nodes[pick];
                 let vars: Vec<InferVar> = node
                     .stuck
                     .iter()

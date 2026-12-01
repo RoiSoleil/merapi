@@ -254,6 +254,7 @@ basic/strictfp
 basic/strictfp-release8
 basic/string-compound-release8
 basic/strings
+basic/stuck-lambda-pick-order
 basic/super-call-concrete
 basic/super-call-concrete-over-raw-override
 basic/switch-expr-basic

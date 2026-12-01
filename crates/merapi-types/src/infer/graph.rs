@@ -101,6 +101,39 @@ impl Graph {
         Graph { nodes, order }
     }
 
+    fn find_node(&self, v: InferVar) -> Option<usize> {
+        self.order
+            .iter()
+            .copied()
+            .find(|&n| self.nodes[n].data.contains(&v))
+    }
+
+    fn closure(&self, n: usize) -> Vec<usize> {
+        let mut seen = vec![n];
+        let mut i = 0;
+        while i < seen.len() {
+            for &d in &self.nodes[seen[i]].deps {
+                if !seen.contains(&d) {
+                    seen.push(d);
+                }
+            }
+            i += 1;
+        }
+        seen
+    }
+
+    fn can_influence(&self, outputs: &[InferVar], inputs: &[InferVar]) -> bool {
+        inputs.iter().any(|&input| {
+            self.find_node(input).is_some_and(|n| {
+                let closure = self.closure(n);
+                outputs
+                    .iter()
+                    .filter_map(|&o| self.find_node(o))
+                    .any(|o| closure.contains(&o))
+            })
+        })
+    }
+
     fn delete(&mut self, n: usize) {
         self.order.retain(|&x| x != n);
         for node in self.nodes.iter_mut() {
@@ -216,6 +249,33 @@ fn tarjan(nodes: &[Node]) -> Vec<Vec<usize>> {
         }
     }
     st.sccs
+}
+
+pub(super) fn pick_stuck(
+    ic: &InferenceContext,
+    types: &Types,
+    warn: &mut Warner,
+    stuck: &[(&[InferVar], &[InferVar])],
+) -> Result<usize, InferenceError> {
+    ic.do_incorporation(types, warn)?;
+    let graph = Graph::new(ic);
+    let nodes: Vec<Node> = stuck
+        .iter()
+        .enumerate()
+        .map(|(i, (inputs, _))| Node {
+            data: Vec::new(),
+            deps: stuck
+                .iter()
+                .enumerate()
+                .filter(|&(j, (_, outputs))| i != j && graph.can_influence(outputs, inputs))
+                .map(|(j, _)| j)
+                .collect(),
+        })
+        .collect();
+    Ok(match tarjan(&nodes).first() {
+        Some(scc) if scc.len() == 1 => scc[0],
+        _ => 0,
+    })
 }
 
 pub(super) fn solve(
