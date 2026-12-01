@@ -33,8 +33,13 @@ if [[ ! -f "$mapstruct_jar" ]]; then
   mapstruct_jar="$HOME/.m2/repository/org/mapstruct/mapstruct/$mapstruct_version/mapstruct-$mapstruct_version.jar"
 fi
 
-"${maven[@]}" -f "$root/java/merapi-maven/pom.xml" clean install \
-  "-Dmerapi.native=$library_dir" "-Dmerapi.platform=$platform"
+mkdir -p "$work/natives/$platform"
+for library in libmerapi_jni.so libmerapi_jni.dylib merapi_jni.dll; do
+  if [[ -f "$library_dir/$library" ]]; then
+    cp "$library_dir/$library" "$work/natives/$platform/"
+  fi
+done
+"${maven[@]}" -f "$root/java/merapi-maven/pom.xml" clean install "-Dmerapi.natives=$work/natives"
 rm -rf "$root/java/merapi-maven/target"
 
 generate_big() {

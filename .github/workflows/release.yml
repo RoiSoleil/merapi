@@ -61,10 +61,13 @@ jobs:
             cargo build --profile release-jni -p merapi-jni --lib
             build=target/release-jni/build
           fi
-          mkdir -p target/java
+          mkdir -p target/java "natives/${{ matrix.target }}"
           cp "$(ls -t $build/merapi-jni-*/out/merapi-api.jar | head -n 1)" target/java/merapi-api.jar
-          mvn -B -f java/merapi-maven/pom.xml package -Dmerapi.native=../../target/release-jni -Dmerapi.platform=${{ matrix.target }}
-          cp java/merapi-maven/target/merapi-maven-*.jar target/java/merapi-maven.jar
+          for jni in libmerapi_jni.so libmerapi_jni.dylib merapi_jni.dll; do
+            if [ -f "target/release-jni/$jni" ]; then
+              cp "target/release-jni/$jni" "natives/${{ matrix.target }}/"
+            fi
+          done
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -75,7 +78,7 @@ jobs:
           ln -s merapi "dist/$name/javac"
           cp scripts/merapi-jdk.sh README.md LICENSE "dist/$name/"
           mkdir -p "dist/$name/lib"
-          cp target/java/merapi-api.jar target/java/merapi-maven.jar "dist/$name/lib/"
+          cp target/java/merapi-api.jar "dist/$name/lib/"
           case "${{ matrix.target }}" in
             macos-*) cp target/release-jni/libmerapi_jni.dylib "dist/$name/lib/" ;;
             *) cp target/release-jni/libmerapi_jni.so "dist/$name/lib/" ;;
@@ -93,7 +96,6 @@ jobs:
           Copy-Item LICENSE "dist/$name/"
           New-Item -ItemType Directory -Force "dist/$name/lib" | Out-Null
           Copy-Item target/java/merapi-api.jar "dist/$name/lib/"
-          Copy-Item target/java/merapi-maven.jar "dist/$name/lib/"
           Copy-Item target/release-jni/merapi_jni.dll "dist/$name/lib/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
       - uses: actions/upload-artifact@v4
@@ -102,17 +104,71 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jni-${{ matrix.target }}
+          path: natives/
 
   publish:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || (github.ref == 'refs/heads/main' && needs.build.result == 'cancelled')) }}
     runs-on: ubuntu-latest
+    env:
+      CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
+      CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+      MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          server-id: central
+          server-username: CENTRAL_TOKEN_USERNAME
+          server-password: CENTRAL_TOKEN_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: '{linux,macos,windows}-*'
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          path: natives
+          pattern: jni-*
+          merge-multiple: true
+      - name: Build merapi-maven.jar with every native library
+        run: |
+          missing=""
+          for t in linux-x86_64 linux-aarch64 macos-aarch64 macos-x86_64 windows-x86_64; do
+            ls natives/$t/*merapi_jni.* >/dev/null 2>&1 || missing="$missing $t"
+          done
+          if [ -n "$missing" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::no native library for:$missing"
+            exit 1
+          fi
+          echo "$missing" > natives-missing.txt
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            mvn -B -f java/merapi-maven/pom.xml org.codehaus.mojo:versions-maven-plugin:2.18.0:set \
+              -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
+          fi
+          mvn -B -f java/merapi-maven/pom.xml package -Dmerapi.natives="$PWD/natives"
+          jar=$(ls java/merapi-maven/target/merapi-maven-*.jar | grep -v -e sources -e javadoc)
+          mkdir -p repack
+          for archive in dist/*.tar.gz; do
+            name=$(basename "$archive" .tar.gz)
+            tar -xzf "$archive" -C repack
+            cp "$jar" "repack/$name/lib/merapi-maven.jar"
+            tar -C repack -czf "$archive" "$name"
+          done
+          for archive in dist/*.zip; do
+            name=$(basename "$archive" .zip)
+            unzip -q "$archive" -d repack
+            cp "$jar" "repack/$name/lib/merapi-maven.jar"
+            rm "$archive"
+            (cd repack && zip -qr "../$archive" "$name")
+          done
       - if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,6 +176,12 @@ jobs:
           flags=""
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* $flags --title "Merapi $GITHUB_REF_NAME" --notes-file .github/release-notes.md
+      - name: Publish merapi-maven to Maven Central
+        if: startsWith(github.ref, 'refs/tags/') && env.CENTRAL_TOKEN_USERNAME != '' && env.CENTRAL_TOKEN_PASSWORD != '' && env.MAVEN_GPG_PASSPHRASE != ''
+        run: mvn -B -Pcentral -f java/merapi-maven/pom.xml deploy -Dmerapi.natives="$PWD/natives"
+      - name: Skip Maven Central
+        if: startsWith(github.ref, 'refs/tags/') && (env.CENTRAL_TOKEN_USERNAME == '' || env.CENTRAL_TOKEN_PASSWORD == '' || env.MAVEN_GPG_PASSPHRASE == '')
+        run: echo "::notice::Maven Central secrets are not set; merapi-maven was not published"
       - if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,6 +196,10 @@ jobs:
             echo
             if [ -n "$missing" ]; then
               echo "**Not built for this commit** (no GitHub runner was available):$missing."
+              echo
+            fi
+            if [ -n "$(cat natives-missing.txt)" ]; then
+              echo "**\`lib/merapi-maven.jar\` has no native library for:**$(cat natives-missing.txt)."
               echo
             fi
             tail -n +2 .github/release-notes.md

@@ -71,7 +71,7 @@
               </configuration>
               <dependencies>
                 <dependency>
-                  <groupId>org.merapi</groupId>
+                  <groupId>io.github.roisoleil</groupId>
                   <artifactId>merapi-maven</artifactId>
                   <version>${merapi.version}</version>
                 </dependency>

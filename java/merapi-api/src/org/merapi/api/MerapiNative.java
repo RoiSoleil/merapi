@@ -288,7 +288,14 @@ final class MerapiNative {
             if (embedded != null) {
                 loadFile(embedded);
             } else {
-                System.loadLibrary("merapi_jni");
+                try {
+                    System.loadLibrary("merapi_jni");
+                } catch (UnsatisfiedLinkError e) {
+                    UnsatisfiedLinkError missing = new UnsatisfiedLinkError("no Merapi native library for "
+                            + platform() + ": not in this jar nor next to it, set -Dmerapi.library or MERAPI_LIBRARY");
+                    missing.initCause(e);
+                    throw missing;
+                }
             }
         }
         loaded = true;

@@ -325,7 +325,12 @@ builds for the in-process `javac`, the task is created as `JavaxToolsCompiler.co
 does (standard file manager with the source encoding, `getTask(null, fileManager, collector,
 args, null, units)`), and diagnostics become `CompilerMessage`s through the same code. Fork mode
 (`<fork>true</fork>`, toolchains) still runs an executable. The jar also contains `merapi-api`
-and the native library of the release archive's platform (`org/merapi/api/native/<platform>/`).
+and the native libraries of every platform the release was built for
+(`org/merapi/api/native/<os>-<arch>/`): the release workflow builds a single jar from the
+libraries of all its jobs, ships it in every archive and, for `v*` tags, publishes it on Maven
+Central as `io.github.roisoleil:merapi-maven` (sources and javadoc jars, GPG signatures, through
+the Central Portal's `central-publishing-maven-plugin`). For `latest`, platforms whose job did not
+run are listed in the release notes and missing from the jar.
 The component class is compiled for Java 8, as Sisu's index scanner in Maven 3.9 cannot read
 newer class files; it loads `MerapiCompiler` (Java 21) reflectively.
 

@@ -4,13 +4,40 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>org.merapi</groupId>
+  <groupId>io.github.roisoleil</groupId>
   <artifactId>merapi-maven</artifactId>
   <version>0.1.0</version>
   <packaging>jar</packaging>
   <name>Merapi compiler for the Maven compiler plug-in</name>
   <description>The merapi compilerId of maven-compiler-plugin 3.x: Merapi in the Maven JVM through javax.tools.</description>
   <url>https://github.com/RoiSoleil/merapi</url>
+
+  <licenses>
+    <license>
+      <name>Eclipse Public License - v 2.0</name>
+      <url>https://www.eclipse.org/legal/epl-2.0/</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+
+  <developers>
+    <developer>
+      <id>RoiSoleil</id>
+      <name>Hélios GILLES</name>
+      <url>https://github.com/RoiSoleil</url>
+    </developer>
+  </developers>
+
+  <scm>
+    <connection>scm:git:https://github.com/RoiSoleil/merapi.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/RoiSoleil/merapi.git</developerConnection>
+    <url>https://github.com/RoiSoleil/merapi</url>
+  </scm>
+
+  <issueManagement>
+    <system>GitHub</system>
+    <url>https://github.com/RoiSoleil/merapi/issues</url>
+  </issueManagement>
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -133,7 +160,7 @@
       <id>native</id>
       <activation>
         <property>
-          <name>merapi.native</name>
+          <name>merapi.natives</name>
         </property>
       </activation>
       <build>
@@ -145,15 +172,77 @@
             <directory>../merapi-api/resources</directory>
           </resource>
           <resource>
-            <directory>${merapi.native}</directory>
-            <targetPath>org/merapi/api/native/${merapi.platform}</targetPath>
+            <directory>${merapi.natives}</directory>
+            <targetPath>org/merapi/api/native</targetPath>
             <includes>
-              <include>libmerapi_jni.so</include>
-              <include>libmerapi_jni.dylib</include>
-              <include>merapi_jni.dll</include>
+              <include>*/libmerapi_jni.so</include>
+              <include>*/libmerapi_jni.dylib</include>
+              <include>*/merapi_jni.dll</include>
             </includes>
           </resource>
         </resources>
+      </build>
+    </profile>
+    <profile>
+      <id>central</id>
+      <build>
+        <plugins>
+          <plugin>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>3.12.0</version>
+            <configuration>
+              <doclint>none</doclint>
+              <quiet>true</quiet>
+            </configuration>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.7</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+                <configuration>
+                  <bestPractices>true</bestPractices>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.8.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>true</autoPublish>
+              <waitUntil>published</waitUntil>
+            </configuration>
+          </plugin>
+        </plugins>
       </build>
     </profile>
   </profiles>

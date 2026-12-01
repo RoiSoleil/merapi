@@ -41,13 +41,13 @@ javac  -d out $(find src -name '*.java')      # the javac alias: javac-identical
 
 ### In the Maven JVM (recommended)
 
-Merapi runs inside Maven's own JVM, like the default in-process `javac`: no process is started per module, and annotation processors run in the already warm JVM. Install the artifact shipped in `lib/` once in your local repository (it carries its POM, `org.merapi:merapi-maven:0.1.0`):
+Merapi runs inside Maven's own JVM, like the default in-process `javac`: no process is started per module, and annotation processors run in the already warm JVM. The artifact `io.github.roisoleil:merapi-maven` is published on Maven Central for each release (one jar with the native libraries of every platform). For the `latest` build, or without access to Central, install the jar shipped in `lib/` (it carries its POM) in your local repository:
 
 ```sh
 mvn install:install-file -Dfile=/path/to/merapi/lib/merapi-maven.jar
 ```
 
-then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later:
+then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later, with the version of your Merapi release (`0.1.0` for `latest`):
 
 ```xml
 <plugin>
@@ -59,7 +59,7 @@ then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later:
   </configuration>
   <dependencies>
     <dependency>
-      <groupId>org.merapi</groupId>
+      <groupId>io.github.roisoleil</groupId>
       <artifactId>merapi-maven</artifactId>
       <version>0.1.0</version>
     </dependency>
