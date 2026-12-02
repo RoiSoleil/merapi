@@ -347,6 +347,12 @@ pub fn compile(
         .and_then(jdk_feature)
         .unwrap_or(JAVA_FEATURE)
         .min(JAVA_FEATURE);
+    let lint_javac = if options.mode == merapi_diag::Mode::Ecj {
+        JAVA_FEATURE
+    } else {
+        jdk
+    };
+    reporter.set_javac(options, JAVA_FEATURE, lint_javac);
     let task = JAVAX_TOOLS_TASK.with(|t| t.get());
     let (validation, outcome) = crate::release::validate(options, jdk, java_home.as_deref(), task);
     let path_lint = !task
@@ -362,7 +368,7 @@ pub fn compile(
     reporter.emit(&validation);
     let levels = match outcome {
         crate::release::Outcome::Ok(levels) => {
-            reporter.lint = crate::lints::LintConfig::new(&options.flags, levels.source);
+            reporter.set_javac(options, levels.source, lint_javac);
             levels
         }
         crate::release::Outcome::Usage => {

@@ -240,7 +240,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 .flags
                 .iter()
                 .any(|f| f == "-XDsuppressNotes" || f.starts_with("-XDsuppressNotes=")),
-            lint: LintConfig::new(&options.flags, crate::JAVA_FEATURE),
+            lint: LintConfig::new(&options.flags, crate::JAVA_FEATURE, crate::JAVA_FEATURE),
             limits: Limits::new(&options.flags),
             suppressed_errors: 0,
             suppressed_warnings: 0,
@@ -263,6 +263,11 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             late_exit: None,
             times: crate::times::Times::new(options.times),
         }
+    }
+
+    pub fn set_javac(&mut self, options: &Options, source: u32, javac: u32) {
+        self.lint = LintConfig::new(&options.flags, source, javac);
+        self.emit_warnings = self.lint.emit_warnings(&options.flags, javac);
     }
 
     pub fn set_decls(&mut self, decls: Vec<(FileId, TextRange)>) {

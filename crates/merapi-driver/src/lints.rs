@@ -66,22 +66,26 @@ pub fn valid_choices(list: &str) -> bool {
     })
 }
 
+const NOWARN_AS_XLINT_NONE: u32 = 24;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LintConfig {
     pub enabled: LintSet,
     pub disabled: LintSet,
     pub werror_nonlint: bool,
     pub werror: LintSet,
+    pub none: bool,
 }
 
 impl LintConfig {
-    pub fn new(flags: &[String], source: u32) -> LintConfig {
+    pub fn new(flags: &[String], source: u32, javac: u32) -> LintConfig {
         let mut xlint = Custom::default();
         let mut werror = Custom::default();
         let mut preview = false;
         for flag in flags {
             match flag.as_str() {
                 "-Xlint" => xlint.plain = true,
+                "-nowarn" if javac <= NOWARN_AS_XLINT_NONE => xlint.none = true,
                 "-Werror" => werror.plain = true,
                 "-deprecation" => xlint.enabled |= lint::DEPRECATION,
                 "-warnunchecked" => xlint.enabled |= lint::UNCHECKED,
@@ -109,6 +113,15 @@ impl LintConfig {
             },
             werror_nonlint: werror.plain || werror.all,
             werror: werror.categories(0, lint::ALL),
+            none: xlint.none,
+        }
+    }
+
+    pub fn emit_warnings(&self, flags: &[String], javac: u32) -> bool {
+        if javac <= NOWARN_AS_XLINT_NONE {
+            !self.none
+        } else {
+            !flags.iter().any(|f| f == "-nowarn")
         }
     }
 
@@ -127,7 +140,7 @@ mod tests {
 
     fn config(flags: &[&str]) -> LintConfig {
         let flags: Vec<String> = flags.iter().map(|s| s.to_string()).collect();
-        LintConfig::new(&flags, 27)
+        LintConfig::new(&flags, 27, 27)
     }
 
     #[test]

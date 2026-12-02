@@ -524,6 +524,7 @@ lints/maxwarns
 lints/missing-explicit-ctor-module
 lints/notes-plural
 lints/nowarn
+lints/nowarn-removal
 lints/options-disabled
 lints/overloads
 lints/override-interfaces
