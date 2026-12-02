@@ -161,12 +161,8 @@ pub(crate) fn scan_module_path(
     release: Option<u32>,
     errors: &mut Vec<PathBuf>,
 ) -> Vec<Found> {
-    let mut out: Vec<Found> = Vec::new();
-    let push = |found: Found, out: &mut Vec<Found>| {
-        if !out.iter().any(|f| f.name() == found.name()) {
-            out.push(found);
-        }
-    };
+    use rayon::prelude::*;
+    let mut candidates: Vec<PathBuf> = Vec::new();
     for path in paths {
         if path.is_dir() && crate::classpath::exact_file(path, "module-info.class").is_none() {
             let Ok(children) = std::fs::read_dir(path) else {
@@ -174,19 +170,29 @@ pub(crate) fn scan_module_path(
             };
             let mut children: Vec<PathBuf> = children.flatten().map(|e| e.path()).collect();
             children.sort();
-            for child in children {
+            candidates.extend(children.into_iter().filter(|child| {
                 let is_jar = child.extension().is_some_and(|e| e == "jar");
-                if ((is_jar && child.is_file())
-                    || crate::classpath::exact_file(&child, "module-info.class").is_some())
-                    && let Some(found) = open_module(&child, release, errors)
-                {
-                    push(found, &mut out);
-                }
-            }
+                (is_jar && child.is_file())
+                    || crate::classpath::exact_file(child, "module-info.class").is_some()
+            }));
             continue;
         }
-        if let Some(found) = open_module(path, release, errors) {
-            push(found, &mut out);
+        candidates.push(path.clone());
+    }
+    let opened: Vec<(Option<Found>, Vec<PathBuf>)> = candidates
+        .par_iter()
+        .map(|path| {
+            let mut failed = Vec::new();
+            (open_module(path, release, &mut failed), failed)
+        })
+        .collect();
+    let mut out: Vec<Found> = Vec::new();
+    for (found, failed) in opened {
+        errors.extend(failed);
+        if let Some(found) = found
+            && !out.iter().any(|f| f.name() == found.name())
+        {
+            out.push(found);
         }
     }
     out
