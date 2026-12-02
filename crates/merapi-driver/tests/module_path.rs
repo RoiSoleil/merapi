@@ -187,6 +187,7 @@ fn fixture(root: &Path, name: &str, files: &[(&str, &str)], options: &[&str]) ->
         main: None,
         program_args: Vec::new(),
         min_jdk: None,
+        max_jdk: None,
         exact_stderr: false,
     }
 }

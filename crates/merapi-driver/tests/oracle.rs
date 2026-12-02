@@ -55,7 +55,7 @@ fn fixtures_match_javac() {
                     let Some(fixture) = fixtures.get(index) else {
                         break;
                     };
-                    let outcome = if fixture.min_jdk.is_some_and(|min| jdk.feature < min) {
+                    let outcome = if !fixture.supports(jdk.feature) {
                         None
                     } else {
                         let dir = work.path().join(index.to_string());
@@ -95,7 +95,7 @@ fn fixtures_match_javac() {
         }
     }
     eprintln!(
-        "oracle {}: {passed}/{} fixtures match ({skipped} need a newer JDK)",
+        "oracle {}: {passed}/{} fixtures match ({skipped} need another JDK)",
         jdk.version,
         fixtures.len() - skipped
     );

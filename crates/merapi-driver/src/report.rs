@@ -42,6 +42,14 @@ const REMOVAL_NOTES: NoteKeys = NoteKeys {
     recompile: lm::REMOVAL_RECOMPILE,
 };
 
+const PREVIEW_NOTES: NoteKeys = NoteKeys {
+    filename: cm::PREVIEW_FILENAME,
+    filename_additional: cm::PREVIEW_FILENAME_ADDITIONAL,
+    plural: cm::PREVIEW_PLURAL,
+    plural_additional: cm::PREVIEW_PLURAL_ADDITIONAL,
+    recompile: cm::PREVIEW_RECOMPILE,
+};
+
 const UNCHECKED_NOTES: NoteKeys = NoteKeys {
     filename: cm::UNCHECKED_FILENAME,
     filename_additional: lm::UNCHECKED_FILENAME_ADDITIONAL,
@@ -173,6 +181,7 @@ pub(crate) fn source_level_key(d: &Diagnostic) -> Option<String> {
         cm::FEATURE_NOT_SUPPORTED_IN_SOURCE.code,
         cm::FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL.code,
         cm::PREVIEW_FEATURE_DISABLED_PLURAL.code,
+        cm::PREVIEW_FEATURE_DISABLED.code,
     ]
     .contains(&code)
     .then(|| d.args.first().cloned().unwrap_or_default())
@@ -216,7 +225,9 @@ pub struct Reporter<'e, 'o, 'w> {
     trees: std::collections::HashMap<FileId, merapi_check::Green>,
     suppressed: std::collections::HashMap<FileId, Vec<(TextRange, LintSet)>>,
     pending: Vec<Diagnostic>,
-    pub preview: (Vec<FileId>, u32),
+    preview: Aggregator,
+    preview_version: u32,
+    pub preview_files: Vec<FileId>,
     pub buffer: Option<Vec<Diagnostic>>,
     pub rewritten: std::collections::HashMap<FileId, FileId>,
     pub late: Option<LateHost<'e>>,
@@ -256,7 +267,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             trees: std::collections::HashMap::new(),
             suppressed: std::collections::HashMap::new(),
             pending: Vec::new(),
-            preview: (Vec::new(), 0),
+            preview: Aggregator::default(),
+            preview_version: 0,
+            preview_files: Vec::new(),
             buffer: None,
             rewritten: std::collections::HashMap::new(),
             late: None,
@@ -267,6 +280,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn set_javac(&mut self, options: &Options, source: u32, javac: u32) {
         self.lint = LintConfig::new(&options.flags, source, javac);
+        self.preview_version = javac;
         self.emit_warnings = self.lint.emit_warnings(&options.flags, javac);
     }
 
@@ -378,6 +392,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             return;
         }
         for d in diagnostics {
+            if (d.key == cm::PREVIEW_FEATURE_USE || d.key == cm::PREVIEW_FEATURE_USE_PLURAL)
+                && let Some(label) = &d.primary
+                && !self.preview_files.contains(&label.span.file)
+            {
+                self.preview_files.push(label.span.file);
+            }
             match d.severity {
                 Severity::Warning => self.warning(d),
                 Severity::Error => self.error(d),
@@ -420,6 +440,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 Some("deprecation") => Some(&mut self.deprecation),
                 Some("removal") => Some(&mut self.removal),
                 Some("unchecked") => Some(&mut self.unchecked),
+                Some("preview") => Some(&mut self.preview),
                 _ => None,
             };
             if let Some(agg) = aggregator
@@ -487,23 +508,23 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
     }
 
-    fn preview_notes(&mut self) {
-        let (files, version) = std::mem::take(&mut self.preview);
-        if files.is_empty() {
-            return;
+    pub fn uses_preview(&mut self, file: FileId) {
+        if !self.preview_files.contains(&file) {
+            self.preview_files.push(file);
+            self.preview.aggregate(Some(file), false, true);
         }
-        let first = if files.len() == 1 {
-            let path = merapi_diag::display_path(self.sources.get(files[0]).path());
-            Diagnostic::new(Severity::Note, cm::PREVIEW_FILENAME)
-                .arg(path)
-                .arg(version.to_string())
-        } else {
-            Diagnostic::new(Severity::Note, cm::PREVIEW_PLURAL)
-                .arg(String::new())
-                .arg(version.to_string())
-        };
-        self.write(&first);
-        self.write(&Diagnostic::new(Severity::Note, cm::PREVIEW_RECOMPILE));
+    }
+
+    fn preview_notes(&mut self) {
+        let version = self.preview_version.to_string();
+        for mut note in self.preview.notes(&PREVIEW_NOTES, self.sources) {
+            if note.key == cm::PREVIEW_FILENAME || note.key == cm::PREVIEW_FILENAME_ADDITIONAL {
+                note = note.arg(version.clone());
+            } else if note.key != cm::PREVIEW_RECOMPILE {
+                note = note.arg(String::new()).arg(version.clone());
+            }
+            self.write(&note);
+        }
     }
 
     pub fn late_failed(&self) -> bool {

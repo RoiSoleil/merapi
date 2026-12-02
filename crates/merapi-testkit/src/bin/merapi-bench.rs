@@ -36,7 +36,7 @@ fn main() {
     );
     println!("|---|---|---|---|");
     for (index, fixture) in Fixture::discover(&root).iter().enumerate() {
-        if fixture.min_jdk.is_some_and(|min| jdk.feature < min) {
+        if !fixture.supports(jdk.feature) {
             continue;
         }
         let mut medians = Vec::new();

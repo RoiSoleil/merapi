@@ -25,6 +25,62 @@ pub enum Feature {
     UnnamedVariables,
     FlexibleConstructors,
     ModuleImports,
+    StringTemplates,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Lang {
+    pub source: u32,
+    pub javac: u32,
+    pub preview: bool,
+}
+
+impl Lang {
+    pub fn new(source: u32, javac: u32, preview: bool) -> Lang {
+        Lang {
+            source,
+            javac,
+            preview,
+        }
+    }
+
+    pub fn string_templates(self) -> bool {
+        Feature::StringTemplates.preview_in(self.javac)
+    }
+
+    pub fn needs_check(self, f: Feature) -> bool {
+        f.preview_in(self.javac) || !f.allowed_in(self.source)
+    }
+
+    pub fn check(self, f: Feature, at: Span) -> Option<Diagnostic> {
+        if f.preview_in(self.javac) {
+            let name = f.name_in(self.javac);
+            if !self.preview {
+                let key = if f.plural() {
+                    messages::PREVIEW_FEATURE_DISABLED_PLURAL
+                } else {
+                    messages::PREVIEW_FEATURE_DISABLED
+                };
+                return Some(Diagnostic::error(key).arg(name).at(at));
+            }
+            if self.source < self.javac {
+                return Some(
+                    Diagnostic::error(messages::FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL)
+                        .arg(name)
+                        .arg(self.source.to_string())
+                        .arg(self.javac.to_string())
+                        .at(at),
+                );
+            }
+            let key = if f.plural() {
+                messages::PREVIEW_FEATURE_USE_PLURAL
+            } else {
+                messages::PREVIEW_FEATURE_USE
+            };
+            return Some(Diagnostic::warning(key).arg(name).lint("preview").at(at));
+        }
+        (!f.allowed_in(self.source)).then(|| f.diagnostic(self.source, at))
+    }
 }
 
 impl Feature {
@@ -42,6 +98,22 @@ impl Feature {
             Feature::CaseNull | Feature::PatternSwitch | Feature::RecordPatterns => 21,
             Feature::UnnamedVariables => 22,
             Feature::ImplicitClasses | Feature::FlexibleConstructors | Feature::ModuleImports => 25,
+            Feature::StringTemplates => u32::MAX,
+        }
+    }
+
+    pub fn preview_in(self, javac: u32) -> bool {
+        match self {
+            Feature::UnnamedVariables | Feature::ImplicitClasses => javac == 21,
+            Feature::StringTemplates => matches!(javac, 21 | 22),
+            _ => false,
+        }
+    }
+
+    pub fn name_in(self, javac: u32) -> &'static str {
+        match self {
+            Feature::ImplicitClasses if javac == 21 => "unnamed classes",
+            _ => self.name(),
         }
     }
 
@@ -64,6 +136,7 @@ impl Feature {
             Feature::UnnamedVariables => "unnamed variables",
             Feature::FlexibleConstructors => "flexible constructors",
             Feature::ModuleImports => "module imports",
+            Feature::StringTemplates => "string templates",
         }
     }
 
@@ -107,6 +180,7 @@ impl Feature {
 struct Scan {
     file: FileId,
     source: u32,
+    lang: Lang,
     out: Vec<Diagnostic>,
     kinds: Vec<merapi_syntax::SyntaxKind>,
     index: Vec<usize>,
@@ -119,9 +193,9 @@ fn kind_of(raw: rowan::SyntaxKind) -> merapi_syntax::SyntaxKind {
 
 impl Scan {
     fn report(&mut self, f: Feature, pos: TextSize) {
-        if !f.allowed_in(self.source) {
-            let at = Span::new(self.file, TextRange::empty(pos));
-            self.out.push(f.diagnostic(self.source, at));
+        let at = Span::new(self.file, TextRange::empty(pos));
+        if let Some(d) = self.lang.check(f, at) {
+            self.out.push(d);
         }
     }
 
@@ -153,7 +227,14 @@ impl Scan {
                     )
                 });
                 if named {
-                    self.report(Feature::UnnamedVariables, t.text_range().start());
+                    let pos = if t.parent().is_some_and(|p| p.kind() == MATCH_ALL_PATTERN) {
+                        std::iter::successors(t.next_token(), |x| x.next_token())
+                            .find(|x| !x.kind().is_trivia())
+                            .map_or(t.text_range().end(), |x| x.text_range().start())
+                    } else {
+                        t.text_range().start()
+                    };
+                    self.report(Feature::UnnamedVariables, pos);
                 }
             }
             _ => {}
@@ -161,7 +242,7 @@ impl Scan {
     }
 
     fn allows(&self, f: Feature) -> bool {
-        f.allowed_in(self.source)
+        !self.lang.needs_check(f)
     }
 
     fn ancestor(&self, up: usize) -> Option<merapi_syntax::SyntaxKind> {
@@ -417,10 +498,11 @@ fn first_token_pos(n: &SyntaxNode) -> TextSize {
     crate::attr::start(n)
 }
 
-pub fn source_diagnostics(file: FileId, root: &SyntaxNode, source: u32) -> Vec<Diagnostic> {
+pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Diagnostic> {
     let mut scan = Scan {
         file,
-        source,
+        source: lang.source,
+        lang,
         out: Vec::new(),
         kinds: vec![root.kind()],
         index: vec![0],

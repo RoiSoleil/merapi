@@ -119,9 +119,10 @@ fn load_source(
 fn parse_file(
     sources: &SourceMap,
     file: FileId,
-    source_level: u32,
+    lang: merapi_check::features::Lang,
 ) -> (FileId, ParsedFile, Vec<Diagnostic>) {
     let source = sources.get(file);
+    let source_level = lang.source;
     let options = ParseOptions {
         no_yield_statements: source_level < 14,
         ..ParseOptions::for_path(source.path())
@@ -137,7 +138,7 @@ fn parse_file(
     }
     let (green, _, _) = parse.into_parts();
     let root = merapi_syntax::SyntaxNode::new_root(green.clone());
-    let features = merapi_check::features::source_diagnostics(file, &root, source_level);
+    let features = merapi_check::features::source_diagnostics(file, &root, lang);
     if !features.is_empty() {
         diagnostics = merge_by_position(diagnostics, features);
     }
@@ -386,6 +387,11 @@ pub fn compile(
     let mut implicit_rewritten: std::collections::HashMap<PathBuf, FileId> =
         std::collections::HashMap::new();
     let source_level = levels.source;
+    let lang = merapi_check::features::Lang::new(
+        source_level,
+        jdk,
+        options.flags.iter().any(|f| f == "--enable-preview"),
+    );
     let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
         std::collections::HashMap::new();
     let implicit = jdk < 23 && !options.processing_requested() && !options.proc_mode_is("none");
@@ -431,7 +437,7 @@ pub fn compile(
         let parsed = largest_first(
             &files,
             |file| sources.get(*file).text().len(),
-            |&file| parse_file(sources, file, source_level),
+            |&file| parse_file(sources, file, lang),
         );
         for (file, unit, diagnostics) in parsed {
             parsed_cache.insert(file, (unit, diagnostics));
@@ -473,7 +479,7 @@ pub fn compile(
                     let path = sources.get(original).path().to_path_buf();
                     let id = sources.add(path.clone(), text);
                     reporter.rewritten.insert(id, original);
-                    let (_, unit, diagnostics) = parse_file(sources, id, source_level);
+                    let (_, unit, diagnostics) = parse_file(sources, id, lang);
                     if diagnostics
                         .iter()
                         .any(|d| d.severity == merapi_diag::Severity::Error)
@@ -531,9 +537,7 @@ pub fn compile(
             .filter(|f| !parsed_cache.contains_key(f))
             .collect();
         let size = |file: &FileId| sources.get(*file).text().len();
-        let fresh = largest_first(&missing, size, |&file| {
-            parse_file(sources, file, source_level)
-        });
+        let fresh = largest_first(&missing, size, |&file| parse_file(sources, file, lang));
         for (file, unit, diagnostics) in fresh {
             parsed_cache.insert(file, (unit, diagnostics));
         }
@@ -675,7 +679,7 @@ pub fn compile(
                 Some((id, (unit, diagnostics))) => (id, unit.clone(), diagnostics.clone()),
                 None => {
                     let (id, _) = load_source(sources, charset, path)?;
-                    let (_, unit, diagnostics) = parse_file(sources, id, source_level);
+                    let (_, unit, diagnostics) = parse_file(sources, id, lang);
                     (id, unit, diagnostics)
                 }
             };
@@ -1048,17 +1052,12 @@ pub fn compile(
             merapi_check::translate_class(&types, unit);
             merapi_check::transpatterns::trans_patterns(&types, unit, major_version);
         });
-        let mut preview_files: Vec<merapi_span::FileId> = Vec::new();
+        reporter.flush();
         for u in todo.iter().filter(|u| u.preview) {
-            if !preview_files.contains(&u.file) {
-                preview_files.push(u.file);
-            }
+            reporter.uses_preview(u.file);
         }
         for u in todo.iter_mut() {
-            u.preview = preview_files.contains(&u.file);
-        }
-        if !preview_files.is_empty() {
-            reporter.preview = (preview_files, jdk);
+            u.preview = reporter.preview_files.contains(&u.file);
         }
         let mut nests: Vec<Vec<merapi_check::ir::ClassUnit>> = Vec::new();
         let mut nest_of: std::collections::HashMap<merapi_model::ClassId, usize> =

@@ -84,7 +84,11 @@ pub fn run(jdk: &Jdk, classes: &Path, fixture: &Fixture) -> std::io::Result<Opti
     let Some(main) = &fixture.main else {
         return Ok(None);
     };
-    let output = Command::new(jdk.java())
+    let mut command = Command::new(jdk.java());
+    if fixture.options.iter().any(|o| o == "--enable-preview") {
+        command.arg("--enable-preview");
+    }
+    let output = command
         .current_dir(&fixture.dir)
         .arg("-Xshare:auto")
         .arg("-Xverify:all")

@@ -134,6 +134,17 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
             ..DiagFlags::default()
         };
     }
+    if *key == crate::messages::PREVIEW_FEATURE_USE
+        || *key == crate::messages::PREVIEW_FEATURE_USE_PLURAL
+    {
+        return DiagFlags {
+            aggregate: true,
+            mandatory: true,
+            default_enabled: true,
+            root: true,
+            ..DiagFlags::default()
+        };
+    }
     if *key == crate::lint_messages::DANGLING_DOC_COMMENT {
         return DiagFlags {
             secondary_lint: true,

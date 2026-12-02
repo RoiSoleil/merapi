@@ -1631,6 +1631,41 @@ pub const PREVIEW_FEATURE_DISABLED_PLURAL: MessageKey = MessageKey {
     ecj: "{0} is a preview feature and disabled by default. Use --enable-preview to enable",
 };
 
+pub const PREVIEW_FEATURE_DISABLED: MessageKey = MessageKey {
+    code: "M2650",
+    merapi: "{0} is a preview feature and is disabled by default (use --enable-preview to enable {0})",
+    javac: "{0} is a preview feature and is disabled by default.\n  (use --enable-preview to enable {0})",
+    ecj: "{0} is a preview feature and disabled by default. Use --enable-preview to enable",
+};
+
+pub const PREVIEW_FEATURE_USE: MessageKey = MessageKey {
+    code: "W4066",
+    merapi: "{0} is a preview feature and may be removed in a future release",
+    javac: "{0} is a preview feature and may be removed in a future release.",
+    ecj: "You are using a preview language feature that may or may not be supported in a future release",
+};
+
+pub const PREVIEW_FEATURE_USE_PLURAL: MessageKey = MessageKey {
+    code: "W4067",
+    merapi: "{0} are a preview feature and may be removed in a future release",
+    javac: "{0} are a preview feature and may be removed in a future release.",
+    ecj: "You are using a preview language feature that may or may not be supported in a future release",
+};
+
+pub const PREVIEW_FILENAME_ADDITIONAL: MessageKey = MessageKey {
+    code: "N4010",
+    merapi: "{0} has additional uses of preview features of Java SE {1}.",
+    javac: "{0} has additional uses of preview features of Java SE {1}.",
+    ecj: "{0} has additional uses of preview features of Java SE {1}.",
+};
+
+pub const PREVIEW_PLURAL_ADDITIONAL: MessageKey = MessageKey {
+    code: "N4011",
+    merapi: "Some input files additionally use preview features of Java SE {1}.",
+    javac: "Some input files additionally use preview features of Java SE {1}.",
+    ecj: "Some input files additionally use preview features of Java SE {1}.",
+};
+
 pub const VAR_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     code: "M2317",
     merapi: "`var` is not allowed here",

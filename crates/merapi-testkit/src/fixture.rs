@@ -9,6 +9,7 @@ pub struct Fixture {
     pub main: Option<String>,
     pub program_args: Vec<String>,
     pub min_jdk: Option<u32>,
+    pub max_jdk: Option<u32>,
     pub exact_stderr: bool,
 }
 
@@ -56,8 +57,16 @@ impl Fixture {
             min_jdk: read_tokens(&dir.join("min-jdk"))
                 .first()
                 .and_then(|t| t.parse().ok()),
+            max_jdk: read_tokens(&dir.join("max-jdk"))
+                .first()
+                .and_then(|t| t.parse().ok()),
             exact_stderr: dir.join("exact-stderr").is_file(),
         })
+    }
+
+    pub fn supports(&self, feature: u32) -> bool {
+        self.min_jdk.is_none_or(|min| feature >= min)
+            && self.max_jdk.is_none_or(|max| feature <= max)
     }
 
     pub fn discover(root: &Path) -> Vec<Fixture> {

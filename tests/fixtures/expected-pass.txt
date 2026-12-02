@@ -622,3 +622,6 @@ processing/rounds
 processing/werror
 basic/diamond-binary-class-throws-var
 errors/diamond-source-class-throws-var
+basic/preview21-unnamed-variables
+basic/preview21-unnamed-variables-notes
+errors/preview21-unnamed-variables-disabled
