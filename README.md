@@ -1,5 +1,9 @@
 # Merapi
 
+<!-- bmc-badge:start -->
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/heliosgillr)
+<!-- bmc-badge:end -->
+
 Merapi is a Java compiler written in Rust that aims to be a drop-in replacement for `javac`: same command line, same class files, same diagnostics, much faster.
 
 > **Preview.** Merapi is not finished. It compiles most real projects it was validated on (about 93% of the first 800 projects of the [ecj-non-regression-test](https://github.com/RoiSoleil/ecj-non-regression-test) corpus build with it, with the same test results as `javac`), but it still has known gaps. Always keep a `javac` build to compare with, and please report what fails.
