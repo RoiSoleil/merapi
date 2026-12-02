@@ -438,6 +438,9 @@ pub fn setup(
                 None => {}
             }
         }
+        if let [_] = out.patch_roots.as_slice() {
+            out.patch_output = options.output_dir.clone();
+        }
         if let [root] = out.patch_roots.as_slice()
             && !out.unnamed_root
         {

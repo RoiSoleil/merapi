@@ -293,8 +293,19 @@ impl Model {
                     class_path.push(entry);
                 }
             }
+            let patch_output = options
+                .modules
+                .patch_roots
+                .first()
+                .zip(options.modules.patch_output.as_ref());
             for (module, paths) in &options.modules.patch {
                 let mut entries = Vec::new();
+                if let Some((_, dir)) = patch_output.filter(|&(root, _)| root == module)
+                    && let Ok(Some(entry)) = Entry::open(dir, options.multi_release)
+                {
+                    entries.push(class_path.len() as u32);
+                    class_path.push(entry);
+                }
                 for path in paths {
                     if let Ok(Some(entry)) = Entry::open(path, options.multi_release) {
                         entries.push(class_path.len() as u32);

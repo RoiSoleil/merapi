@@ -499,6 +499,16 @@ fn single_module_matches_javac() {
         "nested",
         &[("module-info.java", plain), ("app/B.java", &old_nested)],
     );
+    prebuild(
+        &jdk,
+        root,
+        "patch-output",
+        &[(
+            "q/K.java",
+            "package q;\npublic class K { public static int k() { return 1; } }\n",
+        )],
+    );
+    let lib_modules = root.join("prebuilt/lib").display().to_string();
     std::fs::create_dir_all(root.join("prebuilt/bad")).unwrap();
     std::fs::write(root.join("prebuilt/bad/module-info.class"), b"not a class").unwrap();
     write(
@@ -839,6 +849,18 @@ fn single_module_matches_javac() {
                 &["--module-source-path", "msp", "--patch-module", "a=msp/b"],
             ),
             None,
+        ),
+        (
+            fixture(
+                root,
+                "patched-class-output",
+                &[(
+                    "test/q/T.java",
+                    "package q;\npublic class T {\n    int v = K.k();\n}\n",
+                )],
+                &["--module-path", &lib_modules, "--patch-module", "m=test"],
+            ),
+            Some("patch-output"),
         ),
     ];
     compare_all(&jdk, root, &cases);

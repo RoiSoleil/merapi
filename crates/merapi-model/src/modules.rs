@@ -15,6 +15,7 @@ pub struct ModuleOptions {
     pub add_reads: Vec<AddReads>,
     pub patch: Vec<(String, Vec<PathBuf>)>,
     pub patch_roots: Vec<String>,
+    pub patch_output: Option<PathBuf>,
     pub unnamed_root: bool,
 }
 
