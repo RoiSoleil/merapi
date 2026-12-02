@@ -1,7 +1,9 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use merapi_model::{ClassId, Flags, InferVar, MethodId, PrimitiveType, Type, TypeVarId};
+use merapi_model::{
+    ClassId, ClassSource, Flags, InferVar, MethodId, PrimitiveType, Type, TypeVarId, TypeVarOwner,
+};
 
 use crate::infer::{BoundKind, InferenceContext, InferenceError, VarKind};
 use crate::methods::{MemberSubst, MethodType};
@@ -1103,6 +1105,18 @@ impl Types<'_> {
         Some(sig)
     }
 
+    fn binary_class_throws_var(&self, tv: TypeVarId) -> bool {
+        let Some(TypeVarOwner::Class(class)) = self.model.type_var_info(tv).map(|i| i.owner) else {
+            return false;
+        };
+        if matches!(self.model.source(class), ClassSource::Source(_)) {
+            return false;
+        }
+        let var = Type::TypeVar(tv);
+        self.info(class)
+            .is_some_and(|i| i.methods.iter().any(|m| m.throws.contains(&var)))
+    }
+
     fn diamond_sig(&self, class: ClassId, ctor: MethodId, outer: Option<&Type>) -> Option<CallSig> {
         let info = self.model.method(ctor)?;
         let mut tvars = self.own_type_params(class).to_vec();
@@ -1236,7 +1250,8 @@ impl Types<'_> {
         let mt = self.subst_method_type(&decl, &from, &to);
         for (i, &tv) in sig.tvars.iter().enumerate() {
             let bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
-            let throws = sig.throws.iter().any(|t| t == &Type::TypeVar(tv));
+            let throws = sig.throws.iter().any(|t| t == &Type::TypeVar(tv))
+                || self.binary_class_throws_var(tv);
             let kind = if throws {
                 VarKind::Throws
             } else {
