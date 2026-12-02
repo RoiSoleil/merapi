@@ -199,6 +199,7 @@ pub struct Reporter<'e, 'o, 'w> {
     pub out: &'o mut Output<'w>,
     sources: &'e SourceMap,
     emit_warnings: bool,
+    suppress_notes: bool,
     pub lint: LintConfig,
     limits: Limits,
     suppressed_errors: usize,
@@ -235,6 +236,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             out,
             sources,
             emit_warnings: !options.flags.iter().any(|f| f == "-nowarn"),
+            suppress_notes: options
+                .flags
+                .iter()
+                .any(|f| f == "-XDsuppressNotes" || f.starts_with("-XDsuppressNotes=")),
             lint: LintConfig::new(&options.flags, crate::JAVA_FEATURE),
             limits: Limits::new(&options.flags),
             suppressed_errors: 0,
@@ -326,6 +331,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
     }
 
     fn write(&mut self, d: &Diagnostic) {
+        if d.severity == Severity::Note && self.suppress_notes {
+            return;
+        }
         if d.severity == Severity::Warning {
             match d.lint.map(lint::category_bit).filter(|b| *b != 0) {
                 Some(bit) => self.lint_warnings |= bit,
