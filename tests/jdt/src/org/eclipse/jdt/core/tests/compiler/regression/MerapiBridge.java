@@ -1,0 +1,209 @@
+package org.eclipse.jdt.core.tests.compiler.regression;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public final class MerapiBridge {
+	static final String BINARY = System.getProperty("merapi.binary");
+	static final String JAVA_HOME = System.getProperty("merapi.java.home", System.getProperty("java.home"));
+	static final long TIMEOUT = Long.getLong("merapi.timeout", 60);
+	private static final Pattern HEADER = Pattern.compile("\\A\\d+\\. (ERROR|WARNING|INFO) in (.*?) \\(at line (\\d+)\\)\n", Pattern.DOTALL);
+	private static final Pattern HEADER_NO_LINE = Pattern.compile("\\A\\d+\\. (ERROR|WARNING|INFO) in (.*?)\n", Pattern.DOTALL);
+
+	private MerapiBridge() {
+	}
+
+	public static boolean enabled() {
+		return BINARY != null;
+	}
+
+	public static final class Result {
+		public int exit;
+		public String stdout;
+		public String stderr;
+		public String problemLog;
+		public boolean hasErrors;
+	}
+
+	public static Result run(List<String> arguments, File workingDirectory) {
+		List<String> command = new ArrayList<>();
+		command.add(BINARY);
+		command.add("--mode=ecj");
+		command.addAll(arguments);
+		ProcessBuilder builder = new ProcessBuilder(command);
+		builder.environment().put("JAVA_HOME", JAVA_HOME);
+		if (workingDirectory != null) {
+			builder.directory(workingDirectory);
+		}
+		Result result = new Result();
+		try {
+			Process process = builder.start();
+			process.getOutputStream().close();
+			byte[][] streams = new byte[2][];
+			Thread errReader = new Thread(() -> streams[1] = readAll(process.getErrorStream()));
+			errReader.start();
+			streams[0] = readAll(process.getInputStream());
+			if (!process.waitFor(TIMEOUT, TimeUnit.SECONDS)) {
+				process.destroyForcibly();
+				throw new IllegalStateException("merapi timed out: " + command);
+			}
+			errReader.join();
+			result.exit = process.exitValue();
+			result.stdout = new String(streams[0], StandardCharsets.UTF_8);
+			result.stderr = new String(streams[1], StandardCharsets.UTF_8);
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException(e);
+		}
+		return result;
+	}
+
+	private static byte[] readAll(InputStream in) {
+		try {
+			return in.readAllBytes();
+		} catch (IOException e) {
+			return new byte[0];
+		}
+	}
+
+	public static boolean runBatch(PrintWriter out, PrintWriter err, List<String> arguments) {
+		Result result = run(arguments, null);
+		out.print(result.stdout);
+		out.flush();
+		err.print(result.stderr);
+		err.flush();
+		return result.exit == 0;
+	}
+
+	public static Result compile(String[] testFiles, String[] classpaths, Map<String, String> options, String outputDir,
+			boolean proceedOnError) {
+		Path sources;
+		try {
+			sources = Files.createTempDirectory("merapi-jdt");
+			List<String> arguments = new ArrayList<>();
+			Properties properties = new Properties();
+			for (Map.Entry<String, String> entry : options.entrySet()) {
+				if (entry.getValue() != null) {
+					properties.put(entry.getKey(), entry.getValue());
+				}
+			}
+			Path prefs = sources.resolve("merapi.prefs");
+			try (OutputStream stream = Files.newOutputStream(prefs)) {
+				properties.store(stream, null);
+			}
+			arguments.add("-properties");
+			arguments.add(prefs.toString());
+			if (proceedOnError) {
+				arguments.add("-proceedOnError");
+			}
+			StringBuilder classpath = new StringBuilder();
+			if (classpaths != null) {
+				for (String entry : classpaths) {
+					if (isJdkLibrary(entry)) {
+						continue;
+					}
+					if (classpath.length() > 0) {
+						classpath.append(File.pathSeparatorChar);
+					}
+					classpath.append(entry);
+				}
+			}
+			if (classpath.length() > 0) {
+				arguments.add("-classpath");
+				arguments.add(classpath.toString());
+			}
+			new File(outputDir).mkdirs();
+			arguments.add("-d");
+			arguments.add(outputDir);
+			Path root = sources.resolve("src");
+			for (int i = 0; i < testFiles.length; i += 2) {
+				Path file = root.resolve(testFiles[i]);
+				Files.createDirectories(file.getParent());
+				Files.writeString(file, testFiles[i + 1], StandardCharsets.UTF_8);
+				arguments.add(file.toString());
+			}
+			Result result = run(arguments, root.toFile());
+			result.problemLog = problemLog(result.stdout + result.stderr, root.toString() + File.separator);
+			result.hasErrors = result.problemLog.contains(". ERROR in ") || (result.exit != 0 && result.problemLog.isEmpty());
+			if (result.exit != 0 && result.problemLog.isEmpty()) {
+				result.problemLog = result.stdout + result.stderr;
+			}
+			deleteTree(sources);
+			return result;
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	private static boolean isJdkLibrary(String entry) {
+		String home = System.getProperty("java.home");
+		return entry.startsWith(home) || entry.endsWith("jrt-fs.jar");
+	}
+
+	static String problemLog(String output, String sourceRoot) {
+		Map<String, List<String>> units = new LinkedHashMap<>();
+		String[] entries = output.replace("\r\n", "\n").split("----------\n");
+		for (String entry : entries) {
+			Matcher matcher = HEADER.matcher(entry);
+			String severity;
+			String path;
+			String rest;
+			if (matcher.find()) {
+				severity = matcher.group(1);
+				path = matcher.group(2);
+				rest = " (at line " + matcher.group(3) + ")\n" + entry.substring(matcher.end());
+			} else {
+				Matcher noLine = HEADER_NO_LINE.matcher(entry);
+				if (!noLine.find()) {
+					continue;
+				}
+				severity = noLine.group(1);
+				path = noLine.group(2);
+				rest = "\n" + entry.substring(noLine.end());
+			}
+			if (path.startsWith(sourceRoot)) {
+				path = path.substring(sourceRoot.length());
+			}
+			path = path.replace('/', '\\');
+			units.computeIfAbsent(path, k -> new ArrayList<>()).add(severity + " in " + path + rest);
+		}
+		StringBuilder log = new StringBuilder();
+		for (List<String> problems : units.values()) {
+			log.append("----------\n");
+			int count = 0;
+			for (String problem : problems) {
+				log.append(++count).append(". ").append(problem);
+				if (!problem.endsWith("\n")) {
+					log.append('\n');
+				}
+				log.append("----------\n");
+			}
+		}
+		return log.toString();
+	}
+
+	private static void deleteTree(Path root) {
+		try (var walk = Files.walk(root)) {
+			walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+		} catch (IOException e) {
+			root.toFile().deleteOnExit();
+		}
+	}
+}

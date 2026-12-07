@@ -1,0 +1,113 @@
+--- a/org/eclipse/jdt/core/tests/compiler/regression/AbstractBatchCompilerTest.java
++++ b/org/eclipse/jdt/core/tests/compiler/regression/AbstractBatchCompilerTest.java
+@@ -668,6 +668,8 @@
+ 	protected boolean invokeCompiler(PrintWriter out, PrintWriter err, Object extraArguments, TestCompilationProgress compilationProgress) {
+ 		try {
+ 			final String[] tokenizedCommandLine = Main.tokenize((String) extraArguments);
++			if (MerapiBridge.enabled())
++				return MerapiBridge.runBatch(out, err, java.util.Arrays.asList(tokenizedCommandLine));
+ 			return new Main(out, err, false, null /* customDefaultOptions */, compilationProgress /* compilationProgress*/).compile(tokenizedCommandLine);
+ 		} catch (RuntimeException e) {
+ 			System.out.println(getClass().getName() + '#' + getName());
+@@ -722,7 +724,9 @@
+ 			}
+ 			try {
+ 				final String[] tokenizeCommandLine = Main.tokenize(commandLine);
+-				compileOK = batchCompiler.compile(tokenizeCommandLine);
++				compileOK = MerapiBridge.enabled()
++						? MerapiBridge.runBatch(out, err, java.util.Arrays.asList(tokenizeCommandLine))
++						: batchCompiler.compile(tokenizeCommandLine);
+ 			} catch (RuntimeException e) {
+ 				compileOK = false;
+ 				System.out.println(getClass().getName() + '#' + getName());
+--- a/org/eclipse/jdt/core/tests/compiler/regression/AbstractNullAnnotationTest.java
++++ b/org/eclipse/jdt/core/tests/compiler/regression/AbstractNullAnnotationTest.java
+@@ -90,6 +90,8 @@
+ 			this.LIBS = new String[len+1];
+ 			System.arraycopy(defaultLibs, 0, this.LIBS, 0, len);
+ 			this.LIBS[len] = getAnnotationLibPath();
++			if (System.getProperty("merapi.jdt.annotation") != null)
++				return;
+ 
+ 			Bundle[] bundles = FrameworkUtil.getBundle(this.getClass()).getBundleContext().getBundles();
+ 			File bundleFile = Arrays.stream(bundles)
+@@ -103,6 +105,8 @@
+ 	}
+ 
+ 	protected String getAnnotationLibPath() throws IOException {
++		if (System.getProperty("merapi.jdt.annotation") != null)
++			return System.getProperty("merapi.jdt.annotation");
+ 		Bundle bundle = Platform.getBundle("org.eclipse.jdt.annotation");
+ 		File bundleFile = FileLocator.getBundleFileLocation(bundle).get();
+ 		if (bundleFile.isDirectory())
+@@ -112,6 +116,8 @@
+ 	}
+ 
+ 	public static String getAnnotationV1LibPath() throws IOException {
++		if (System.getProperty("merapi.jdt.annotation.v1") != null)
++			return System.getProperty("merapi.jdt.annotation.v1");
+ 		URL libEntry = Platform.getBundle("org.eclipse.jdt.core.tests.compiler").getEntry("/lib/org.eclipse.jdt.annotation_1.2.100.v20241001-0914.jar");
+ 		return FileLocator.toFileURL(libEntry).getPath();
+ 	}
+--- a/org/eclipse/jdt/core/tests/compiler/regression/AbstractRegressionTest.java
++++ b/org/eclipse/jdt/core/tests/compiler/regression/AbstractRegressionTest.java
+@@ -1890,6 +1890,10 @@
+ 		int len = defaultLibs.length;
+ 		String[] libs = new String[len+1];
+ 		System.arraycopy(defaultLibs, 0, libs, 0, len);
++		if (System.getProperty("merapi.jdt.annotation") != null) {
++			libs[len] = System.getProperty("merapi.jdt.annotation");
++			return libs;
++		}
+ 		Bundle[] bundles = Platform.getBundles("org.eclipse.jdt.annotation", "[2.0.0,3.0.0)");
+ 		File bundleFile = FileLocator.getBundleFileLocation(bundles[0]).get();
+ 		if (bundleFile.isDirectory())
+@@ -3628,6 +3632,31 @@
+ 		if (customOptions != null) {
+ 			options.putAll(customOptions);
+ 		}
++		if (MerapiBridge.enabled()) {
++			this.classpaths = classLibraries == null ? getDefaultClassPaths() : classLibraries;
++			MerapiBridge.Result merapi = MerapiBridge.compile(testFiles, this.classpaths, options, OUTPUT_DIR, true);
++			requestor.problemLog = merapi.problemLog;
++			requestor.hasErrors = merapi.hasErrors;
++			String[] merapiLogs = null;
++			if (expectedCompilerLog != null) {
++				merapiLogs = new String[] {Util.convertToIndependantLineDelimiter(expectedCompilerLog)};
++			} else if (alternateCompilerLogs != null) {
++				merapiLogs = new String[alternateCompilerLogs.length];
++				for (int i = 0; i < alternateCompilerLogs.length; i++)
++					merapiLogs[i] = Util.convertToIndependantLineDelimiter(alternateCompilerLogs[i]);
++			}
++			if (merapiLogs != null) {
++				checkCompilerLog(testFiles, requestor, merapiLogs, null);
++			}
++			if (expectingCompilerErrors) {
++				if (!requestor.hasErrors) {
++					logTestFiles(true, testFiles);
++					fail("Unexpected success");
++				}
++			} else if (requestor.hasErrors) {
++				assertEquals("Unexpected failure", "", requestor.problemLog);
++			}
++		} else {
+ 		CompilerOptions compilerOptions = new CompilerOptions(options);
+ 		compilerOptions.performMethodsFullRecovery = performStatementsRecovery;
+ 		compilerOptions.performStatementsRecovery = performStatementsRecovery;
+@@ -3688,6 +3717,7 @@
+ 				}
+ 			}
+ 		}
++		}
+ 		if (!requestor.hasErrors || forceExecution) {
+ 			String sourceFile = testFiles[0];
+ 
+@@ -4310,6 +4340,8 @@
+ 	 * Returns the OS path to the directory that contains this plugin.
+ 	 */
+ 	protected String getCompilerTestsPluginDirectoryPath() {
++		if (System.getProperty("merapi.jdt.tests") != null)
++			return System.getProperty("merapi.jdt.tests");
+ 		try {
+ 			URL platformURL = Platform.getBundle("org.eclipse.jdt.core.tests.compiler").getEntry("/");
+ 			return new File(FileLocator.toFileURL(platformURL).getFile()).getAbsolutePath();
