@@ -503,6 +503,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let vars = self.scopes.pop().unwrap_or_default();
         let initialized = (saved.0 as usize..self.lvar.len())
             .any(|slot| self.lvar[slot].is_some() && self.state.is_defined(slot));
+        let fresh_label = self
+            .frames
+            .last()
+            .map(|f| f.0)
+            .filter(|l| self.fresh_at == self.insns && self.fresh.contains(l));
         if initialized {
             let deferred = std::mem::take(&mut self.deferred_breaks);
             for l in &deferred {
@@ -555,8 +560,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             && at == self.insns
             && self.alive
             && self.pending_goto.is_none()
-            && self.fresh_at == self.insns
-            && self.fresh.contains(&label)
+            && (self.fresh_at == self.insns && self.fresh.contains(&label)
+                || fresh_label == Some(label))
         {
             self.frame_here(label);
         }

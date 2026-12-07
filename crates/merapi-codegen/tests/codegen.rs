@@ -167,3 +167,36 @@ fn indy_concat_splits_at_200_slots() {
         .count();
     assert_eq!(indy, 3, "{code:x?}");
 }
+
+fn code_attr(bytes: &[u8], method: &str, attr: &str) -> Vec<u8> {
+    let cf = ClassFile::parse(bytes).unwrap();
+    let cp = &cf.constant_pool;
+    let m = cf
+        .methods
+        .iter()
+        .find(|m| m.name(cp).unwrap() == method)
+        .unwrap();
+    let code = m.code(cp).unwrap().unwrap();
+    code.attributes
+        .iter()
+        .find(|a| a.name(cp).unwrap() == attr)
+        .map(|a| a.data.to_vec())
+        .unwrap_or_default()
+}
+
+#[test]
+fn block_end_lines_and_frames_follow_javac() {
+    let src = "class A {\n    static int m(java.util.List<String> l, int n) {\n        int total = 0;\n        for (String s : l) {\n            int len = s.length();\n            total += len;\n        }\n        if (n > 2) {\n            int a = n * 2;\n            total += a;\n        } else {\n            total--;\n        }\n        return total;\n    }\n}\n";
+    let Some(classes) = compile(src, 65) else {
+        return;
+    };
+    let table: Vec<u16> = code_attr(&classes[0], "m", "LineNumberTable")
+        .chunks(2)
+        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+        .collect();
+    let lines: Vec<u16> = table[1..].chunks(2).map(|e| e[1]).collect();
+    assert_eq!(lines, [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14]);
+    let frames = code_attr(&classes[0], "m", "StackMapTable");
+    assert_eq!(&frames[..3], [0, 4, 253]);
+    assert_eq!(frames[9], 250);
+}
