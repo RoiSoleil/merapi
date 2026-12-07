@@ -317,6 +317,8 @@ errors/cyclic-check-member-of-cycle
 errors/cyclic-inheritance
 errors/cyclic-packages
 errors/cyclic-path
+errors/cyclic-static-imports
+errors/cyclic-static-single-imports
 errors/da-finals
 errors/da-locals
 errors/deprecation-for-removal
