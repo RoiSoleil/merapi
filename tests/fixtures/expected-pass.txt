@@ -632,3 +632,4 @@ errors/preview21-string-templates-disabled
 errors/preview21-string-template-syntax
 errors/preview21-string-template-exceptions
 errors/string-templates-removed
+basic/preview21-preview-api

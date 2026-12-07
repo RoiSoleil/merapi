@@ -283,7 +283,23 @@ fn scan_annotations(
                     }
                 }
             }
-            PREVIEW_FEATURE => out.0 |= Flags::PREVIEW_API,
+            PREVIEW_FEATURE => {
+                let mut reflective = false;
+                for pair in a.elements.iter() {
+                    let pair = pair.map_err(fmt_err)?;
+                    let name = cp.utf8(pair.name_index).map_err(fmt_err)?;
+                    if name.as_bytes() == b"reflective"
+                        && let ElementValue::Const { tag: b'Z', index } = pair.value
+                        && let Ok(Constant::Integer(v)) = cp.get(index)
+                        && v != 0
+                    {
+                        reflective = true;
+                    }
+                }
+                if !reflective {
+                    out.0 |= Flags::PREVIEW_API;
+                }
+            }
             VALUE_BASED => out.0 |= Flags::VALUE_BASED,
             RESTRICTED => out.0 |= Flags::RESTRICTED,
             SAFE_VARARGS => out.0 |= Flags::SAFE_VARARGS,
