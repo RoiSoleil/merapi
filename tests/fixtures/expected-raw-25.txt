@@ -225,6 +225,7 @@ basic/record-accessor-override
 basic/record-basic
 basic/record-compact-abrupt
 basic/record-component-qualified-annotation
+basic/record-constructor-order
 basic/record-equals-overload
 basic/record-features
 basic/record-header-member-type
