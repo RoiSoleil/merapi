@@ -236,21 +236,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.class_or_array_required(pat.syntax(), &pattern.ty);
             }
             self.bindings = Bindings::default();
+            if removed && expr_ty.is_primitive() {
+                self.bindings.when_true = std::mem::take(&mut self.pattern_bindings);
+            }
             return Expr::new(ExprKind::Error, bool_ty, pos);
         }
         let pattern = self.pattern(pat, &expr_ty);
         let bindings = std::mem::take(&mut self.pattern_bindings);
-        if pattern.ty.is_primitive() && removed {
+        let rejected = pattern.ty.is_primitive() && removed;
+        if rejected {
             self.class_or_array_required(pat.syntax(), &pattern.ty);
-            self.bindings = Bindings::default();
-            return Expr::new(ExprKind::Error, bool_ty, pos);
-        }
-        if pattern.ty.is_primitive() && !expr_ty.is_primitive() {
+        } else if pattern.ty.is_primitive() && !expr_ty.is_primitive() {
             self.check_preview_primitive(pat.syntax());
         }
         let mut target = pattern.ty.clone();
         let is_record = matches!(pattern.kind, PatternKind::Record { .. });
-        let mut failed = v.is_error() || matches!(target, Type::Error);
+        let mut failed = rejected || v.is_error() || matches!(target, Type::Error);
         if !failed && !target.is_primitive() && !self.types().is_reifiable(&target) {
             let at = self.span_of(e.syntax());
             if !self.castable_pattern(at, &expr_ty, &target) {
