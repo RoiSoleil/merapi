@@ -269,10 +269,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         let prev = std::mem::replace(&mut self.select_super, superref);
         let (mut cands, _, cap) =
             self.method_candidates_at(pos, CAPTURE_SITE, site, class, name, targs);
-        if cands.is_empty()
-            && let Type::TypeVar(v) = site
-        {
-            for (i, b) in self.flat_bounds(*v, 0).iter().enumerate() {
+        if cands.is_empty() {
+            let bounds = match site {
+                Type::TypeVar(v) => self.flat_bounds(*v, 0),
+                Type::Intersection(i) => i.explicit_components().to_vec(),
+                _ => Vec::new(),
+            };
+            for (i, b) in bounds.iter().enumerate() {
                 let Some(c) = self.types().erasure(b).class_id() else {
                     continue;
                 };
