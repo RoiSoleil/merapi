@@ -66,6 +66,62 @@ pub(crate) fn render(diagnostic: &Diagnostic, message: &str, sources: &SourceMap
     out
 }
 
+pub(crate) fn render_raw(diagnostic: &Diagnostic, message: &str, sources: &SourceMap) -> String {
+    let mut out = String::new();
+    match &diagnostic.primary {
+        Some(label) => {
+            let file = sources.get(label.span.file);
+            let text = file.text();
+            let start = u32::from(label.span.range.start()) as usize;
+            let position = file.line_col(label.span.range.start());
+            let line_start =
+                u32::from(file.line_range(position.line as usize - 1).start()) as usize;
+            let mut column = 0u32;
+            for c in text.get(line_start..start).unwrap_or_default().chars() {
+                column = if c == '\t' {
+                    column / 8 * 8 + 8
+                } else {
+                    column + c.len_utf16() as u32
+                };
+            }
+            let name = file
+                .path()
+                .file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_default();
+            let _ = write!(out, "{}:{}:{}: ", name, position.line, column + 1);
+        }
+        None => out.push_str("- "),
+    }
+    match &diagnostic.primary {
+        Some(label) if message.contains(crate::catalog::POSITION_MARK) => {
+            let file = sources.get(label.span.file);
+            let line = file.line_col(label.span.range.start()).line;
+            let mut parts = message.split(crate::catalog::POSITION_MARK);
+            out.push_str(parts.next().unwrap_or_default());
+            while let (Some(offset), Some(text)) = (parts.next(), parts.next()) {
+                let offset = offset.parse::<u32>().unwrap_or_default();
+                let position = file.line_col(merapi_span::TextSize::from(offset));
+                let line_start = u32::from(file.line_range(position.line as usize - 1).start());
+                let column = file
+                    .text()
+                    .get(line_start as usize..offset as usize)
+                    .map_or(0, |t| t.chars().count())
+                    + 1;
+                if position.line == line {
+                    let _ = write!(out, "@{column}");
+                } else {
+                    let _ = write!(out, "@{}:{column}", position.line);
+                }
+                out.push_str(text);
+            }
+        }
+        _ => out.push_str(message),
+    }
+    out.push('\n');
+    out
+}
+
 pub(crate) fn summary(errors: usize, warnings: usize) -> String {
     let mut out = String::new();
     if errors > 0 {

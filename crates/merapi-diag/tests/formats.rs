@@ -6,6 +6,7 @@ const CANNOT_FIND_METHOD: MessageKey = MessageKey {
     merapi: "cannot find method `{0}` in class `{1}`",
     javac: "cannot find symbol\n  symbol:   method {0}()\n  location: class {1}",
     ecj: "The method {0}() is undefined for the type {1}",
+    raw: "compiler.err.cant.resolve.location.args: kindname.method, {0}, , , (compiler.misc.location: kindname.class, {1}, null)",
 };
 
 fn fixture() -> (SourceMap, Diagnostic) {
@@ -32,6 +33,18 @@ fn javac_format_matches_javac() {
     assert_eq!(
         out,
         "A.java:3: error: cannot find symbol\n\t\tfoo();\n\t\t^\n  symbol:   method foo()\n  location: class A\n1 error\n"
+    );
+}
+
+#[test]
+fn raw_format_matches_raw_diagnostic_formatter() {
+    let (sources, diagnostic) = fixture();
+    let mut emitter = Emitter::new(Mode::Javac, Format::Raw);
+    let out = emitter.emit(&diagnostic, &sources) + &emitter.summary();
+    assert_eq!(
+        out,
+        "A.java:3:17: compiler.err.cant.resolve.location.args: kindname.method, foo, , , \
+         (compiler.misc.location: kindname.class, A, null)\n1 error\n"
     );
 }
 

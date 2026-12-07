@@ -2,10 +2,11 @@ mod catalog;
 mod diagnostic;
 mod emitter;
 pub mod messages;
+mod misc;
 mod platform;
 mod render;
 
-pub use catalog::{MessageKey, format_message};
+pub use catalog::{MessageKey, format_message, format_raw, raw_kind_name, raw_position};
 pub use diagnostic::{Diagnostic, Label, Severity};
 pub use emitter::{Collected, Emitter, Format, Mode};
 pub use platform::{

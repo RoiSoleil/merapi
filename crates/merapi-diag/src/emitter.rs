@@ -33,6 +33,7 @@ impl Mode {
 pub enum Format {
     Human { color: bool },
     Javac,
+    Raw,
     Ecj,
 }
 
@@ -165,6 +166,13 @@ impl Emitter {
             Severity::Info => self.infos += 1,
             Severity::Note => self.notes += 1,
         }
+        if self.format == Format::Raw && !diagnostic.key.raw.is_empty() && !self.listener {
+            let message = crate::catalog::format_raw(diagnostic.key.raw, &diagnostic.args);
+            if let Some(list) = &mut self.collected {
+                list.push(collected(diagnostic, &message, sources));
+            }
+            return render::javac::render_raw(diagnostic, &message, sources);
+        }
         let mut message =
             crate::catalog::format_message(diagnostic.key.template(self.mode), &diagnostic.args);
         if self.mode != Mode::Ecj {
@@ -178,7 +186,7 @@ impl Emitter {
         }
         match self.format {
             Format::Human { color } => render::human::render(diagnostic, &message, sources, color),
-            Format::Javac => render::javac::render(diagnostic, &message, sources),
+            Format::Javac | Format::Raw => render::javac::render(diagnostic, &message, sources),
             Format::Ecj => {
                 let unit = diagnostic.primary.as_ref().map(|label| label.span.file);
                 let opens_unit = self.ecj_unit != Some(unit);
@@ -195,7 +203,7 @@ impl Emitter {
         }
         match self.format {
             Format::Human { color } => render::human::summary(self.errors, self.warnings, color),
-            Format::Javac => render::javac::summary(self.errors, self.warnings),
+            Format::Javac | Format::Raw => render::javac::summary(self.errors, self.warnings),
             Format::Ecj => {
                 render::ecj::summary(self.errors, self.warnings, self.infos + self.notes)
             }

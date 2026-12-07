@@ -5,6 +5,7 @@ pub const ILLEGAL_CHAR: MessageKey = MessageKey {
     merapi: "illegal character `{0}`",
     javac: "illegal character: '{0}'",
     ecj: "Syntax error on token \"Invalid Character\", delete this token",
+    raw: "compiler.err.illegal.char: {0}",
 };
 
 pub const UNCLOSED_STR_LIT: MessageKey = MessageKey {
@@ -12,6 +13,7 @@ pub const UNCLOSED_STR_LIT: MessageKey = MessageKey {
     merapi: "unterminated string literal",
     javac: "unclosed string literal",
     ecj: "String literal is not properly closed by a double-quote",
+    raw: "compiler.err.unclosed.str.lit",
 };
 
 pub const UNCLOSED_CHAR_LIT: MessageKey = MessageKey {
@@ -19,6 +21,7 @@ pub const UNCLOSED_CHAR_LIT: MessageKey = MessageKey {
     merapi: "unterminated character literal",
     javac: "unclosed character literal",
     ecj: "Invalid character constant",
+    raw: "compiler.err.unclosed.char.lit",
 };
 
 pub const EMPTY_CHAR_LIT: MessageKey = MessageKey {
@@ -26,6 +29,7 @@ pub const EMPTY_CHAR_LIT: MessageKey = MessageKey {
     merapi: "empty character literal",
     javac: "empty character literal",
     ecj: "Invalid character constant",
+    raw: "compiler.err.empty.char.lit",
 };
 
 pub const ILLEGAL_LINE_END_IN_CHAR_LIT: MessageKey = MessageKey {
@@ -33,6 +37,7 @@ pub const ILLEGAL_LINE_END_IN_CHAR_LIT: MessageKey = MessageKey {
     merapi: "line terminator in character literal",
     javac: "illegal line end in character literal",
     ecj: "Invalid character constant",
+    raw: "compiler.err.illegal.line.end.in.char.lit",
 };
 
 pub const CHAR_LITERAL_MULTIPLE_SURROGATES: MessageKey = MessageKey {
@@ -40,6 +45,7 @@ pub const CHAR_LITERAL_MULTIPLE_SURROGATES: MessageKey = MessageKey {
     merapi: "character literal contains more than one UTF-16 code unit",
     javac: "character literal contains more than one UTF-16 code unit",
     ecj: "Invalid character constant",
+    raw: "compiler.err.illegal.char.literal.multiple.surrogates",
 };
 
 pub const UNCLOSED_COMMENT: MessageKey = MessageKey {
@@ -47,6 +53,7 @@ pub const UNCLOSED_COMMENT: MessageKey = MessageKey {
     merapi: "unterminated block comment",
     javac: "unclosed comment",
     ecj: "Unexpected end of comment",
+    raw: "compiler.err.unclosed.comment",
 };
 
 pub const UNCLOSED_TEXT_BLOCK: MessageKey = MessageKey {
@@ -54,6 +61,7 @@ pub const UNCLOSED_TEXT_BLOCK: MessageKey = MessageKey {
     merapi: "unterminated text block",
     javac: "unclosed text block",
     ecj: "Text block is not properly closed with the delimiter",
+    raw: "compiler.err.unclosed.text.block",
 };
 
 pub const ILLEGAL_TEXT_BLOCK_OPEN: MessageKey = MessageKey {
@@ -61,6 +69,7 @@ pub const ILLEGAL_TEXT_BLOCK_OPEN: MessageKey = MessageKey {
     merapi: "text block opening delimiter must be followed by a line terminator",
     javac: "illegal text block open delimiter sequence, missing line terminator",
     ecj: "Syntax error on token \"\"\"\"\", delete this token",
+    raw: "compiler.err.illegal.text.block.open",
 };
 
 pub const ILLEGAL_ESC_CHAR: MessageKey = MessageKey {
@@ -68,6 +77,7 @@ pub const ILLEGAL_ESC_CHAR: MessageKey = MessageKey {
     merapi: "unknown escape sequence",
     javac: "illegal escape character",
     ecj: "Invalid escape sequence (valid ones are  \\b  \\t  \\n  \\f  \\r  \\\"  \\'  \\\\ )",
+    raw: "compiler.err.illegal.esc.char",
 };
 
 pub const ILLEGAL_UNICODE_ESC: MessageKey = MessageKey {
@@ -75,6 +85,7 @@ pub const ILLEGAL_UNICODE_ESC: MessageKey = MessageKey {
     merapi: "invalid unicode escape",
     javac: "illegal unicode escape",
     ecj: "Invalid unicode",
+    raw: "compiler.err.illegal.unicode.esc",
 };
 
 pub const MALFORMED_FP_LIT: MessageKey = MessageKey {
@@ -82,6 +93,7 @@ pub const MALFORMED_FP_LIT: MessageKey = MessageKey {
     merapi: "malformed floating-point literal",
     javac: "malformed floating-point literal",
     ecj: "Invalid float literal number",
+    raw: "compiler.err.malformed.fp.lit",
 };
 
 pub const INVALID_HEX_NUMBER: MessageKey = MessageKey {
@@ -89,6 +101,7 @@ pub const INVALID_HEX_NUMBER: MessageKey = MessageKey {
     merapi: "hexadecimal literal has no digits",
     javac: "hexadecimal numbers must contain at least one hexadecimal digit",
     ecj: "Invalid hex literal number",
+    raw: "compiler.err.invalid.hex.number",
 };
 
 pub const INVALID_BINARY_NUMBER: MessageKey = MessageKey {
@@ -96,6 +109,7 @@ pub const INVALID_BINARY_NUMBER: MessageKey = MessageKey {
     merapi: "binary literal has no digits",
     javac: "binary numbers must contain at least one binary digit",
     ecj: "Invalid binary literal number (only '0' and '1' are expected)",
+    raw: "compiler.err.invalid.binary.number",
 };
 
 pub const ILLEGAL_UNDERSCORE: MessageKey = MessageKey {
@@ -103,6 +117,7 @@ pub const ILLEGAL_UNDERSCORE: MessageKey = MessageKey {
     merapi: "underscores must be placed between digits",
     javac: "illegal underscore",
     ecj: "Underscores have to be located within digits",
+    raw: "compiler.err.illegal.underscore",
 };
 
 pub const ILLEGAL_NONASCII_DIGIT: MessageKey = MessageKey {
@@ -110,6 +125,7 @@ pub const ILLEGAL_NONASCII_DIGIT: MessageKey = MessageKey {
     merapi: "non-ASCII digit in numeric literal",
     javac: "illegal non-ASCII digit",
     ecj: "Invalid digit (valid ones are 0..9)",
+    raw: "compiler.err.illegal.nonascii.digit",
 };
 
 pub const ILLEGAL_DOT: MessageKey = MessageKey {
@@ -117,6 +133,7 @@ pub const ILLEGAL_DOT: MessageKey = MessageKey {
     merapi: "unexpected `..`",
     javac: "illegal '.'",
     ecj: "Syntax error on token \".\", delete this token",
+    raw: "compiler.err.illegal.dot",
 };
 
 pub const INT_NUMBER_TOO_LARGE: MessageKey = MessageKey {
@@ -124,6 +141,7 @@ pub const INT_NUMBER_TOO_LARGE: MessageKey = MessageKey {
     merapi: "integer literal `{0}` is too large for type `{1}`",
     javac: "integer number too large",
     ecj: "The literal {0} of type {1} is out of range ",
+    raw: "compiler.err.int.number.too.large",
 };
 
 pub const FP_NUMBER_TOO_LARGE: MessageKey = MessageKey {
@@ -131,6 +149,7 @@ pub const FP_NUMBER_TOO_LARGE: MessageKey = MessageKey {
     merapi: "floating-point literal `{0}` is too large for type `{1}`",
     javac: "floating-point number too large",
     ecj: "The literal {0} of type {1} is out of range ",
+    raw: "compiler.err.fp.number.too.large",
 };
 
 pub const FP_NUMBER_TOO_SMALL: MessageKey = MessageKey {
@@ -138,6 +157,7 @@ pub const FP_NUMBER_TOO_SMALL: MessageKey = MessageKey {
     merapi: "floating-point literal `{0}` is too small for type `{1}`",
     javac: "floating-point number too small",
     ecj: "The literal {0} of type {1} is out of range ",
+    raw: "compiler.err.fp.number.too.small",
 };
 
 pub const ILLEGAL_DIGIT_IN_OCTAL_LITERAL: MessageKey = MessageKey {
@@ -145,6 +165,7 @@ pub const ILLEGAL_DIGIT_IN_OCTAL_LITERAL: MessageKey = MessageKey {
     merapi: "invalid digit in octal literal",
     javac: "illegal digit in an octal literal",
     ecj: "Invalid octal literal number",
+    raw: "compiler.err.illegal.digit.in.octal.literal",
 };
 
 pub const ILLEGAL_DIGIT_IN_BINARY_LITERAL: MessageKey = MessageKey {
@@ -152,6 +173,7 @@ pub const ILLEGAL_DIGIT_IN_BINARY_LITERAL: MessageKey = MessageKey {
     merapi: "invalid digit in binary literal",
     javac: "illegal digit in a binary literal",
     ecj: "Invalid binary literal number (only '0' and '1' are expected)",
+    raw: "compiler.err.illegal.digit.in.binary.literal",
 };
 
 pub const EXPECTED: MessageKey = MessageKey {
@@ -159,6 +181,7 @@ pub const EXPECTED: MessageKey = MessageKey {
     merapi: "expected {0}, found {1}",
     javac: "{0} expected",
     ecj: "Syntax error on token \"{2}\", {3} expected",
+    raw: "compiler.err.expected: {0}",
 };
 
 pub const EXPECTED2: MessageKey = MessageKey {
@@ -166,6 +189,7 @@ pub const EXPECTED2: MessageKey = MessageKey {
     merapi: "expected {0} or {1}, found {2}",
     javac: "{0} or {1} expected",
     ecj: "Syntax error on token \"{3}\", {4} expected",
+    raw: "compiler.err.expected2: {0}, {1}",
 };
 
 pub const EXPECTED3: MessageKey = MessageKey {
@@ -173,6 +197,7 @@ pub const EXPECTED3: MessageKey = MessageKey {
     merapi: "expected {0}, {1} or {2}, found {3}",
     javac: "{0}, {1}, or {2} expected",
     ecj: "Syntax error on token \"{4}\", {5} expected",
+    raw: "compiler.err.expected3: {0}, {1}, {2}",
 };
 
 pub const EXPECTED4: MessageKey = MessageKey {
@@ -180,6 +205,7 @@ pub const EXPECTED4: MessageKey = MessageKey {
     merapi: "expected {0}, {1}, {2} or {3}, found {4}",
     javac: "{0}, {1}, {2}, or {3} expected",
     ecj: "Syntax error on token \"{5}\", {6} expected",
+    raw: "compiler.err.expected4: {0}, {1}, {2}, {3}",
 };
 
 pub const PREMATURE_EOF: MessageKey = MessageKey {
@@ -187,6 +213,7 @@ pub const PREMATURE_EOF: MessageKey = MessageKey {
     merapi: "unexpected end of file",
     javac: "reached end of file while parsing",
     ecj: "Unexpected end of file",
+    raw: "compiler.err.premature.eof",
 };
 
 pub const ILLEGAL_START_OF_EXPR: MessageKey = MessageKey {
@@ -194,6 +221,7 @@ pub const ILLEGAL_START_OF_EXPR: MessageKey = MessageKey {
     merapi: "expected an expression, found {0}",
     javac: "illegal start of expression",
     ecj: "Syntax error on token \"{1}\", delete this token",
+    raw: "compiler.err.illegal.start.of.expr",
 };
 
 pub const ILLEGAL_START_OF_STMT: MessageKey = MessageKey {
@@ -201,6 +229,7 @@ pub const ILLEGAL_START_OF_STMT: MessageKey = MessageKey {
     merapi: "expected a statement, found {0}",
     javac: "illegal start of statement",
     ecj: "Syntax error on token \"{1}\", delete this token",
+    raw: "compiler.err.illegal.start.of.stmt",
 };
 
 pub const ILLEGAL_START_OF_TYPE: MessageKey = MessageKey {
@@ -208,6 +237,7 @@ pub const ILLEGAL_START_OF_TYPE: MessageKey = MessageKey {
     merapi: "expected a type, found {0}",
     javac: "illegal start of type",
     ecj: "Syntax error on token \"{1}\", delete this token",
+    raw: "compiler.err.illegal.start.of.type",
 };
 
 pub const NOT_STMT: MessageKey = MessageKey {
@@ -215,6 +245,7 @@ pub const NOT_STMT: MessageKey = MessageKey {
     merapi: "this expression cannot be used as a statement",
     javac: "not a statement",
     ecj: "Syntax error, insert \"AssignmentOperator Expression\" to complete Expression",
+    raw: "compiler.err.not.stmt",
 };
 
 pub const ELSE_WITHOUT_IF: MessageKey = MessageKey {
@@ -222,6 +253,7 @@ pub const ELSE_WITHOUT_IF: MessageKey = MessageKey {
     merapi: "`else` without a matching `if`",
     javac: "'else' without 'if'",
     ecj: "Syntax error on token \"else\", delete this token",
+    raw: "compiler.err.else.without.if",
 };
 
 pub const CATCH_WITHOUT_TRY: MessageKey = MessageKey {
@@ -229,6 +261,7 @@ pub const CATCH_WITHOUT_TRY: MessageKey = MessageKey {
     merapi: "`catch` without a matching `try`",
     javac: "'catch' without 'try'",
     ecj: "Syntax error on token \"catch\", delete this token",
+    raw: "compiler.err.catch.without.try",
 };
 
 pub const FINALLY_WITHOUT_TRY: MessageKey = MessageKey {
@@ -236,6 +269,7 @@ pub const FINALLY_WITHOUT_TRY: MessageKey = MessageKey {
     merapi: "`finally` without a matching `try`",
     javac: "'finally' without 'try'",
     ecj: "Syntax error on token \"finally\", delete this token",
+    raw: "compiler.err.finally.without.try",
 };
 
 pub const TRY_WITHOUT_CATCH_FINALLY_OR_RESOURCES: MessageKey = MessageKey {
@@ -243,6 +277,7 @@ pub const TRY_WITHOUT_CATCH_FINALLY_OR_RESOURCES: MessageKey = MessageKey {
     merapi: "`try` needs a `catch`, a `finally` or resources",
     javac: "'try' without 'catch', 'finally' or resource declarations",
     ecj: "Syntax error, insert \"Finally\" to complete TryStatement",
+    raw: "compiler.err.try.without.catch.finally.or.resource.decls",
 };
 
 pub const ORPHANED: MessageKey = MessageKey {
@@ -250,6 +285,7 @@ pub const ORPHANED: MessageKey = MessageKey {
     merapi: "`{0}` outside of a switch",
     javac: "orphaned {0}",
     ecj: "Syntax error on token \"{0}\", delete this token",
+    raw: "compiler.err.orphaned: {0}",
 };
 
 pub const CLASS_METHOD_OR_FIELD_EXPECTED: MessageKey = MessageKey {
@@ -257,6 +293,7 @@ pub const CLASS_METHOD_OR_FIELD_EXPECTED: MessageKey = MessageKey {
     merapi: "expected a class, interface, enum, record, method or field declaration, found {0}",
     javac: "class, interface, annotation type, enum, record, method or field expected",
     ecj: "Syntax error on token \"{1}\", delete this token",
+    raw: "compiler.err.class.method.or.field.expected",
 };
 
 pub const CLASS_OR_INTERFACE_EXPECTED: MessageKey = MessageKey {
@@ -264,6 +301,7 @@ pub const CLASS_OR_INTERFACE_EXPECTED: MessageKey = MessageKey {
     merapi: "expected a class, interface, enum or record declaration, found {0}",
     javac: "class, interface, enum, or record expected",
     ecj: "Syntax error on token \"{1}\", delete this token",
+    raw: "compiler.err.expected4: kindname.class, kindname.interface, kindname.enum, kindname.record",
 };
 
 pub const EXPECTED_MODULE_OR_OPEN: MessageKey = MessageKey {
@@ -271,6 +309,7 @@ pub const EXPECTED_MODULE_OR_OPEN: MessageKey = MessageKey {
     merapi: "expected `module` or `open`, found {0}",
     javac: "'module' or 'open' expected",
     ecj: "Syntax error on token \"{1}\", delete this token",
+    raw: "compiler.err.expected.module.or.open",
 };
 
 pub const EXPECTED_MODULE: MessageKey = MessageKey {
@@ -278,6 +317,7 @@ pub const EXPECTED_MODULE: MessageKey = MessageKey {
     merapi: "expected `module` after `open`",
     javac: "expected 'module'",
     ecj: "Syntax error on token \"open\", module expected",
+    raw: "compiler.err.expected.module",
 };
 
 pub const INVALID_MODULE_DIRECTIVE: MessageKey = MessageKey {
@@ -285,6 +325,7 @@ pub const INVALID_MODULE_DIRECTIVE: MessageKey = MessageKey {
     merapi: "expected a module directive or `}}`, found {0}",
     javac: "module directive keyword or '}' expected",
     ecj: "Syntax error on token \"{1}\", delete this token",
+    raw: "compiler.err.invalid.module.directive",
 };
 
 pub const STATEMENT_NOT_EXPECTED: MessageKey = MessageKey {
@@ -292,6 +333,7 @@ pub const STATEMENT_NOT_EXPECTED: MessageKey = MessageKey {
     merapi: "statements are only allowed inside methods and initializers",
     javac: "statements not expected outside of methods and initializers",
     ecj: "Syntax error on token \"{0}\", delete this token",
+    raw: "compiler.err.statement.not.expected",
 };
 
 pub const INVALID_METH_DECL_RET_TYPE_REQ: MessageKey = MessageKey {
@@ -299,6 +341,7 @@ pub const INVALID_METH_DECL_RET_TYPE_REQ: MessageKey = MessageKey {
     merapi: "missing return type in method declaration",
     javac: "invalid method declaration; return type required",
     ecj: "Return type for the method is missing",
+    raw: "compiler.err.invalid.meth.decl.ret.type.req",
 };
 
 pub const REPEATED_MODIFIER: MessageKey = MessageKey {
@@ -306,6 +349,7 @@ pub const REPEATED_MODIFIER: MessageKey = MessageKey {
     merapi: "repeated modifier `{0}`",
     javac: "repeated modifier",
     ecj: "Duplicate modifier for the type {0}",
+    raw: "compiler.err.repeated.modifier",
 };
 
 pub const DOT_CLASS_EXPECTED: MessageKey = MessageKey {
@@ -313,6 +357,7 @@ pub const DOT_CLASS_EXPECTED: MessageKey = MessageKey {
     merapi: "expected `.class` after a primitive or array type",
     javac: "'.class' expected",
     ecj: "Syntax error, insert \". class\" to complete Expression",
+    raw: "compiler.err.dot.class.expected",
 };
 
 pub const ARRAY_DIMENSION_MISSING: MessageKey = MessageKey {
@@ -320,6 +365,7 @@ pub const ARRAY_DIMENSION_MISSING: MessageKey = MessageKey {
     merapi: "array creation needs a dimension or an initializer",
     javac: "array dimension missing",
     ecj: "Variable must provide either dimension expressions or an array initializer",
+    raw: "compiler.err.array.dimension.missing",
 };
 
 pub const ARRAY_CREATION_BOTH_DIMENSION_AND_INITIALIZATION: MessageKey = MessageKey {
@@ -327,6 +373,7 @@ pub const ARRAY_CREATION_BOTH_DIMENSION_AND_INITIALIZATION: MessageKey = Message
     merapi: "array creation cannot have both dimension expressions and an initializer",
     javac: "array creation with both dimension expression and initialization is illegal",
     ecj: "Cannot define dimension expressions when an array initializer is provided",
+    raw: "compiler.err.illegal.array.creation.both.dimension.and.initialization",
 };
 
 pub const ENUM_CONSTANT_EXPECTED: MessageKey = MessageKey {
@@ -334,6 +381,7 @@ pub const ENUM_CONSTANT_EXPECTED: MessageKey = MessageKey {
     merapi: "expected an enum constant",
     javac: "enum constant expected here",
     ecj: "Syntax error, insert \"enum Identifier\" to complete EnumHeader",
+    raw: "compiler.err.enum.constant.expected",
 };
 
 pub const ENUM_CONSTANT_NOT_EXPECTED: MessageKey = MessageKey {
@@ -341,6 +389,7 @@ pub const ENUM_CONSTANT_NOT_EXPECTED: MessageKey = MessageKey {
     merapi: "enum constants must come before the other members",
     javac: "enum constant not expected here",
     ecj: "Syntax error on token \"{0}\", delete this token",
+    raw: "compiler.err.enum.constant.not.expected",
 };
 
 pub const VARARGS_MUST_BE_LAST: MessageKey = MessageKey {
@@ -348,6 +397,7 @@ pub const VARARGS_MUST_BE_LAST: MessageKey = MessageKey {
     merapi: "the variable-arity parameter must be the last parameter",
     javac: "varargs parameter must be the last parameter",
     ecj: "The variable argument type {0} of the method {1} must be the last parameter",
+    raw: "compiler.err.varargs.must.be.last",
 };
 
 pub const DEFAULT_LABEL_NOT_ALLOWED: MessageKey = MessageKey {
@@ -355,6 +405,7 @@ pub const DEFAULT_LABEL_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "`default` can only follow `null` in a case label",
     javac: "default label not allowed here",
     ecj: "Syntax error on token \"default\", delete this token",
+    raw: "compiler.err.default.label.not.allowed",
 };
 
 pub const SWITCH_CASE_UNEXPECTED_STATEMENT: MessageKey = MessageKey {
@@ -362,6 +413,7 @@ pub const SWITCH_CASE_UNEXPECTED_STATEMENT: MessageKey = MessageKey {
     merapi: "a switch rule body must be an expression, a block or a throw statement",
     javac: "unexpected statement in case, expected is an expression, a block or a throw statement",
     ecj: "Syntax error on token \"{0}\", delete this token",
+    raw: "compiler.err.switch.case.unexpected.statement",
 };
 
 pub const GUARD_NOT_ALLOWED: MessageKey = MessageKey {
@@ -369,6 +421,7 @@ pub const GUARD_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "guards are only allowed on case labels with a pattern",
     javac: "guards are only allowed for case with a pattern",
     ecj: "Syntax error on token \"when\", delete this token",
+    raw: "compiler.err.guard.not.allowed",
 };
 
 pub const EXTRANEOUS_SEMICOLON: MessageKey = MessageKey {
@@ -376,6 +429,7 @@ pub const EXTRANEOUS_SEMICOLON: MessageKey = MessageKey {
     merapi: "extra semicolon between import declarations",
     javac: "extraneous semicolon",
     ecj: "Syntax error on token \";\", delete this token",
+    raw: "compiler.err.extraneous.semicolon",
 };
 
 pub const VARIABLE_NOT_ALLOWED: MessageKey = MessageKey {
@@ -383,6 +437,7 @@ pub const VARIABLE_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "variable declaration not allowed here",
     javac: "variable declaration not allowed here",
     ecj: "Syntax error on token \"{0}\", delete this token",
+    raw: "compiler.err.variable.not.allowed",
 };
 
 pub const CLASS_NOT_ALLOWED: MessageKey = MessageKey {
@@ -390,6 +445,7 @@ pub const CLASS_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "class, interface or enum declaration not allowed here",
     javac: "class, interface or enum declaration not allowed here",
     ecj: "Syntax error on token \"{0}\", delete this token",
+    raw: "compiler.err.class.not.allowed",
 };
 
 pub const BAD_INITIALIZER: MessageKey = MessageKey {
@@ -397,6 +453,7 @@ pub const BAD_INITIALIZER: MessageKey = MessageKey {
     merapi: "the variable of an enhanced for loop must be a declaration",
     javac: "bad initializer for {0}",
     ecj: "Syntax error, insert \"VariableDeclaratorId\" to complete EnhancedForStatementHeaderInit",
+    raw: "compiler.err.bad.initializer: {0}",
 };
 
 pub const ANNOTATION_MISSING_ELEMENT_VALUE: MessageKey = MessageKey {
@@ -404,6 +461,7 @@ pub const ANNOTATION_MISSING_ELEMENT_VALUE: MessageKey = MessageKey {
     merapi: "missing element value in annotation array",
     javac: "annotation is missing element value",
     ecj: "Syntax error on token \",\", delete this token",
+    raw: "compiler.err.annotation.missing.element.value",
 };
 
 pub const INVALID_LAMBDA_PARAMETER_DECLARATION: MessageKey = MessageKey {
@@ -411,6 +469,7 @@ pub const INVALID_LAMBDA_PARAMETER_DECLARATION: MessageKey = MessageKey {
     merapi: "invalid lambda parameter declaration: {0}",
     javac: "invalid lambda parameter declaration\n({0})",
     ecj: "'var' cannot be mixed with non-var parameters",
+    raw: "compiler.err.invalid.lambda.parameter.declaration: {0:frag}",
 };
 
 pub const NO_ANNOTATIONS_ON_DOT_CLASS: MessageKey = MessageKey {
@@ -418,6 +477,7 @@ pub const NO_ANNOTATIONS_ON_DOT_CLASS: MessageKey = MessageKey {
     merapi: "annotations are not allowed on the type of a class literal",
     javac: "no annotations are allowed in the type of a class literal",
     ecj: "Syntax error, type annotations are illegal here",
+    raw: "compiler.err.no.annotations.on.dot.class",
 };
 
 pub const ASSERT_AS_IDENTIFIER: MessageKey = MessageKey {
@@ -425,6 +485,7 @@ pub const ASSERT_AS_IDENTIFIER: MessageKey = MessageKey {
     merapi: "`assert` is a keyword and cannot be used as an identifier",
     javac: "as of release 1.4, 'assert' is a keyword, and may not be used as an identifier",
     ecj: "'assert' should not be used as an identifier, since it is a reserved keyword from source level 1.4 on",
+    raw: "compiler.err.assert.as.identifier",
 };
 
 pub const ENUM_AS_IDENTIFIER: MessageKey = MessageKey {
@@ -432,6 +493,7 @@ pub const ENUM_AS_IDENTIFIER: MessageKey = MessageKey {
     merapi: "`enum` is a keyword and cannot be used as an identifier",
     javac: "as of release 5, 'enum' is a keyword, and may not be used as an identifier",
     ecj: "'enum' should not be used as an identifier, since it is a reserved keyword from source level 1.5 on",
+    raw: "compiler.err.enum.as.identifier",
 };
 
 pub const THIS_AS_IDENTIFIER: MessageKey = MessageKey {
@@ -439,6 +501,7 @@ pub const THIS_AS_IDENTIFIER: MessageKey = MessageKey {
     merapi: "`this` can only name the receiver parameter, which must be the first parameter of a method",
     javac: "as of release 8, 'this' is allowed as the parameter name for the receiver type only\nwhich has to be the first parameter, and cannot be a lambda parameter",
     ecj: "Syntax error on token \"this\", Identifier expected",
+    raw: "compiler.err.this.as.identifier",
 };
 
 pub const WRONG_RECEIVER: MessageKey = MessageKey {
@@ -446,6 +509,7 @@ pub const WRONG_RECEIVER: MessageKey = MessageKey {
     merapi: "the receiver parameter must be named `this` or `Outer.this`",
     javac: "wrong receiver parameter name",
     ecj: "The explicit 'this' parameter is expected to be qualified with {0}",
+    raw: "compiler.err.wrong.receiver",
 };
 
 pub const VARARGS_AND_RECEIVER: MessageKey = MessageKey {
@@ -453,6 +517,7 @@ pub const VARARGS_AND_RECEIVER: MessageKey = MessageKey {
     merapi: "the receiver parameter cannot be variable-arity",
     javac: "varargs notation not allowed on receiver parameter",
     ecj: "Syntax error on token \"...\", delete this token",
+    raw: "compiler.err.varargs.and.receiver",
 };
 
 pub const ARRAY_AND_RECEIVER: MessageKey = MessageKey {
@@ -460,6 +525,7 @@ pub const ARRAY_AND_RECEIVER: MessageKey = MessageKey {
     merapi: "array brackets are not allowed after the receiver parameter",
     javac: "legacy array notation not allowed on receiver parameter",
     ecj: "Syntax error on token \"[\", delete this token",
+    raw: "compiler.err.array.and.receiver",
 };
 
 pub const INITIALIZER_NOT_ALLOWED: MessageKey = MessageKey {
@@ -467,6 +533,7 @@ pub const INITIALIZER_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "interfaces cannot declare initializers",
     javac: "initializers not allowed in interfaces",
     ecj: "The interface {0} cannot define an initializer",
+    raw: "compiler.err.initializer.not.allowed",
 };
 
 pub const INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS: MessageKey = MessageKey {
@@ -474,6 +541,7 @@ pub const INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS: MessageKey = MessageKey {
     merapi: "records cannot declare instance initializers",
     javac: "instance initializers not allowed in records",
     ecj: "Instance Initializer is not allowed in a record declaration",
+    raw: "compiler.err.instance.initializer.not.allowed.in.records",
 };
 
 pub const RECORD_CANNOT_DECLARE_INSTANCE_FIELDS: MessageKey = MessageKey {
@@ -481,6 +549,7 @@ pub const RECORD_CANNOT_DECLARE_INSTANCE_FIELDS: MessageKey = MessageKey {
     merapi: "records cannot declare instance fields; use a record component instead",
     javac: "field declaration must be static\n  (consider replacing field with record component)",
     ecj: "Instance fields may not be declared in a record class",
+    raw: "compiler.err.record.cannot.declare.instance.fields",
 };
 
 pub const ENUM_CANT_BE_GENERIC: MessageKey = MessageKey {
@@ -488,6 +557,7 @@ pub const ENUM_CANT_BE_GENERIC: MessageKey = MessageKey {
     merapi: "enums cannot have type parameters",
     javac: "enums cannot be generic",
     ecj: "Syntax error, enum declaration cannot have type parameters",
+    raw: "compiler.err.enum.cant.be.generic",
 };
 
 pub const INVALID_YIELD: MessageKey = MessageKey {
@@ -495,6 +565,7 @@ pub const INVALID_YIELD: MessageKey = MessageKey {
     merapi: "`yield` is a restricted identifier; qualify the method call with a receiver or a type name",
     javac: "invalid use of a restricted identifier 'yield'\n  (to invoke a method called yield, qualify the yield with a receiver or type name)",
     ecj: "restricted identifier yield not allowed here - method calls need to be qualified",
+    raw: "compiler.err.invalid.yield",
 };
 
 pub const RECORD_CANT_DECLARE_FIELD_MODIFIERS: MessageKey = MessageKey {
@@ -502,6 +573,7 @@ pub const RECORD_CANT_DECLARE_FIELD_MODIFIERS: MessageKey = MessageKey {
     merapi: "record components cannot have modifiers",
     javac: "record components cannot have modifiers",
     ecj: "A record component {0} cannot have modifiers",
+    raw: "compiler.err.record.cant.declare.field.modifiers",
 };
 
 pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
@@ -509,6 +581,7 @@ pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
     merapi: "a `permits` clause requires the `sealed` modifier",
     javac: "invalid permits clause\n({0})",
     ecj: "A type declaration {1} that has a permits clause should have a sealed modifier",
+    raw: "compiler.err.invalid.permits.clause: {0:frag}",
 };
 
 pub const RESTRICTED_TYPE_NOT_ALLOWED: MessageKey = MessageKey {
@@ -516,6 +589,7 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "`{0}` is a restricted identifier and cannot name a type",
     javac: "'{0}' not allowed here\nas of release {1}, '{0}' is a restricted type name and cannot be used for type declarations",
     ecj: "'{0}' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java {1}",
+    raw: "compiler.err.restricted.type.not.allowed: {0}, {1}",
 };
 
 pub const RESTRICTED_TYPE_NOT_ALLOWED_HERE: MessageKey = MessageKey {
@@ -523,6 +597,7 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     merapi: "`{0}` cannot be used as a type here",
     javac: "'{0}' is not allowed here",
     ecj: "'{0}' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java {1}",
+    raw: "compiler.err.restricted.type.not.allowed.here: {0}",
 };
 
 pub const RESTRICTED_TYPE_NOT_ALLOWED_ARRAY: MessageKey = MessageKey {
@@ -530,6 +605,7 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED_ARRAY: MessageKey = MessageKey {
     merapi: "`{0}` cannot be the element type of an array",
     javac: "'{0}' is not allowed as an element type of an array",
     ecj: "'var' is not allowed as an element type of an array",
+    raw: "compiler.err.restricted.type.not.allowed.array: {0}",
 };
 
 pub const RESTRICTED_TYPE_NOT_ALLOWED_COMPOUND: MessageKey = MessageKey {
@@ -537,6 +613,7 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED_COMPOUND: MessageKey = MessageKey {
     merapi: "`{0}` cannot declare several variables at once",
     javac: "'{0}' is not allowed in a compound declaration",
     ecj: "'var' is not allowed in a compound declaration",
+    raw: "compiler.err.restricted.type.not.allowed.compound: {0}",
 };
 
 pub const STRING_TEMPLATE_NOT_WELL_FORMED: MessageKey = MessageKey {
@@ -544,6 +621,7 @@ pub const STRING_TEMPLATE_NOT_WELL_FORMED: MessageKey = MessageKey {
     merapi: "string template is not well formed",
     javac: "string template is not well formed",
     ecj: "string template is not well formed",
+    raw: "compiler.err.string.template.is.not.well.formed",
 };
 
 pub const TEXT_BLOCK_TEMPLATE_NOT_WELL_FORMED: MessageKey = MessageKey {
@@ -551,6 +629,7 @@ pub const TEXT_BLOCK_TEMPLATE_NOT_WELL_FORMED: MessageKey = MessageKey {
     merapi: "text block template is not well formed",
     javac: "text block template is not well formed",
     ecj: "text block template is not well formed",
+    raw: "compiler.err.text.block.template.is.not.well.formed",
 };
 
 pub const PROCESSOR_MISSING_FROM_STRING_TEMPLATE: MessageKey = MessageKey {
@@ -558,6 +637,7 @@ pub const PROCESSOR_MISSING_FROM_STRING_TEMPLATE: MessageKey = MessageKey {
     merapi: "a string template expression needs a processor",
     javac: "processor missing from string template expression",
     ecj: "processor missing from string template expression",
+    raw: "compiler.err.processor.missing.from.string.template.expression",
 };
 
 pub const ALL: &[MessageKey] = &[

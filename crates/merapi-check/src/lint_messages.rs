@@ -5,6 +5,7 @@ pub const REDUNDANT_CAST: MessageKey = MessageKey {
     merapi: "redundant cast to `{0}`",
     javac: "redundant cast to {0}",
     ecj: "Unnecessary cast to type {0}",
+    raw: "compiler.warn.redundant.cast: {0}",
 };
 
 pub const STATIC_NOT_QUALIFIED_BY_TYPE: MessageKey = MessageKey {
@@ -12,6 +13,7 @@ pub const STATIC_NOT_QUALIFIED_BY_TYPE: MessageKey = MessageKey {
     merapi: "static {0} should be qualified by type name `{1}` instead of by an expression",
     javac: "static {0} should be qualified by type name, {1}, instead of by an expression",
     ecj: "The static {0} should be accessed in a static way",
+    raw: "compiler.warn.static.not.qualified.by.type: {0:kind}, {1}",
 };
 
 pub const STATIC_NOT_QUALIFIED_BY_TYPE2: MessageKey = MessageKey {
@@ -19,6 +21,7 @@ pub const STATIC_NOT_QUALIFIED_BY_TYPE2: MessageKey = MessageKey {
     merapi: "static {0} should not be used as a member of an anonymous class",
     javac: "static {0} should not be used as a member of an anonymous class",
     ecj: "The static {0} should be accessed in a static way",
+    raw: "compiler.warn.static.not.qualified.by.type2: {0:kind}",
 };
 
 pub const DIV_ZERO: MessageKey = MessageKey {
@@ -26,6 +29,7 @@ pub const DIV_ZERO: MessageKey = MessageKey {
     merapi: "division by zero",
     javac: "division by zero",
     ecj: "Division by zero",
+    raw: "compiler.warn.div.zero",
 };
 
 pub const EMPTY_IF: MessageKey = MessageKey {
@@ -33,6 +37,7 @@ pub const EMPTY_IF: MessageKey = MessageKey {
     merapi: "empty statement after `if`",
     javac: "empty statement after if",
     ecj: "Empty control-flow statement",
+    raw: "compiler.warn.empty.if",
 };
 
 pub const POSSIBLE_FALL_THROUGH: MessageKey = MessageKey {
@@ -40,6 +45,7 @@ pub const POSSIBLE_FALL_THROUGH: MessageKey = MessageKey {
     merapi: "possible fall-through into case",
     javac: "possible fall-through into case",
     ecj: "Switch case may be entered by falling through previous case",
+    raw: "compiler.warn.possible.fall-through.into.case",
 };
 
 pub const FINALLY_CANNOT_COMPLETE: MessageKey = MessageKey {
@@ -47,6 +53,7 @@ pub const FINALLY_CANNOT_COMPLETE: MessageKey = MessageKey {
     merapi: "`finally` clause cannot complete normally",
     javac: "finally clause cannot complete normally",
     ecj: "finally block does not complete normally",
+    raw: "compiler.warn.finally.cannot.complete",
 };
 
 pub const MISSING_DEPRECATED_ANNOTATION: MessageKey = MessageKey {
@@ -54,6 +61,7 @@ pub const MISSING_DEPRECATED_ANNOTATION: MessageKey = MessageKey {
     merapi: "deprecated item is not annotated with `@Deprecated`",
     javac: "deprecated item is not annotated with @Deprecated",
     ecj: "The deprecated item should be annotated with @Deprecated",
+    raw: "compiler.warn.missing.deprecated.annotation",
 };
 
 pub const DEPRECATED_ANNOTATION_HAS_NO_EFFECT: MessageKey = MessageKey {
@@ -61,6 +69,7 @@ pub const DEPRECATED_ANNOTATION_HAS_NO_EFFECT: MessageKey = MessageKey {
     merapi: "`@Deprecated` annotation has no effect on this {0} declaration",
     javac: "@Deprecated annotation has no effect on this {0} declaration",
     ecj: "@Deprecated annotation has no effect on this {0} declaration",
+    raw: "compiler.warn.deprecated.annotation.has.no.effect: {0:kind}",
 };
 
 pub const OVERRIDE_EQUALS_BUT_NOT_HASHCODE: MessageKey = MessageKey {
@@ -68,6 +77,7 @@ pub const OVERRIDE_EQUALS_BUT_NOT_HASHCODE: MessageKey = MessageKey {
     merapi: "class `{0}` overrides `equals`, but neither it nor any superclass overrides `hashCode`",
     javac: "Class {0} overrides equals, but neither it nor any superclass overrides hashCode method",
     ecj: "The type {0} should also implement hashCode() since it overrides Object.equals()",
+    raw: "compiler.warn.override.equals.but.not.hashcode: {0}",
 };
 
 pub const OVERRIDE_VARARGS_MISSING: MessageKey = MessageKey {
@@ -75,6 +85,7 @@ pub const OVERRIDE_VARARGS_MISSING: MessageKey = MessageKey {
     merapi: "{0}; overridden method has no `...`",
     javac: "{0}; overridden method has no '...'",
     ecj: "{0}; overridden method has no '...'",
+    raw: "compiler.warn.override.varargs.missing: {0:frag}",
 };
 
 pub const OVERRIDE_VARARGS_EXTRA: MessageKey = MessageKey {
@@ -82,6 +93,7 @@ pub const OVERRIDE_VARARGS_EXTRA: MessageKey = MessageKey {
     merapi: "{0}; overriding method is missing `...`",
     javac: "{0}; overriding method is missing '...'",
     ecj: "{0}; overriding method is missing '...'",
+    raw: "compiler.warn.override.varargs.extra: {0:frag}",
 };
 
 pub const MISSING_SVUID: MessageKey = MessageKey {
@@ -89,6 +101,7 @@ pub const MISSING_SVUID: MessageKey = MessageKey {
     merapi: "serializable class `{0}` has no definition of `serialVersionUID`",
     javac: "serializable class {0} has no definition of serialVersionUID",
     ecj: "The serializable class {0} does not declare a static final serialVersionUID field of type long",
+    raw: "compiler.warn.missing.SVUID: {0}",
 };
 
 pub const CONSTANT_SVUID: MessageKey = MessageKey {
@@ -96,6 +109,7 @@ pub const CONSTANT_SVUID: MessageKey = MessageKey {
     merapi: "`serialVersionUID` must be constant in class `{0}`",
     javac: "serialVersionUID must be constant in class {0}",
     ecj: "serialVersionUID must be constant in class {0}",
+    raw: "compiler.warn.constant.SVUID: {0}",
 };
 
 pub const IMPROPER_SVUID: MessageKey = MessageKey {
@@ -103,6 +117,7 @@ pub const IMPROPER_SVUID: MessageKey = MessageKey {
     merapi: "`serialVersionUID` must be declared `static final` in class `{0}`",
     javac: "serialVersionUID must be declared static final in class {0}",
     ecj: "serialVersionUID must be declared static final in class {0}",
+    raw: "compiler.warn.improper.SVUID: {0}",
 };
 
 pub const LONG_SVUID: MessageKey = MessageKey {
@@ -110,6 +125,7 @@ pub const LONG_SVUID: MessageKey = MessageKey {
     merapi: "`serialVersionUID` must be of type `long` in class `{0}`",
     javac: "serialVersionUID must be of type long in class {0}",
     ecj: "serialVersionUID must be of type long in class {0}",
+    raw: "compiler.warn.long.SVUID: {0}",
 };
 
 pub const VARARGS_UNSAFE_USE_VARARGS_PARAM: MessageKey = MessageKey {
@@ -117,6 +133,7 @@ pub const VARARGS_UNSAFE_USE_VARARGS_PARAM: MessageKey = MessageKey {
     merapi: "varargs method could cause heap pollution from non-reifiable varargs parameter `{0}`",
     javac: "Varargs method could cause heap pollution from non-reifiable varargs parameter {0}",
     ecj: "Type safety: Potential heap pollution via varargs parameter {0}",
+    raw: "compiler.warn.varargs.unsafe.use.varargs.param: {0}",
 };
 
 pub const VARARGS_REDUNDANT_TRUSTME_ANNO: MessageKey = MessageKey {
@@ -124,6 +141,7 @@ pub const VARARGS_REDUNDANT_TRUSTME_ANNO: MessageKey = MessageKey {
     merapi: "redundant `{0}` annotation: {1}",
     javac: "Redundant {0} annotation. {1}",
     ecj: "Redundant {0} annotation. {1}",
+    raw: "compiler.warn.varargs.redundant.trustme.anno: {0}, {1:frag}",
 };
 
 pub const TRY_EXPLICIT_CLOSE_CALL: MessageKey = MessageKey {
@@ -131,6 +149,7 @@ pub const TRY_EXPLICIT_CLOSE_CALL: MessageKey = MessageKey {
     merapi: "explicit call to `close()` on an auto-closeable resource",
     javac: "explicit call to close() on an auto-closeable resource",
     ecj: "explicit call to close() on an auto-closeable resource",
+    raw: "compiler.warn.try.explicit.close.call",
 };
 
 pub const TRY_RESOURCE_NOT_REFERENCED: MessageKey = MessageKey {
@@ -138,6 +157,7 @@ pub const TRY_RESOURCE_NOT_REFERENCED: MessageKey = MessageKey {
     merapi: "auto-closeable resource `{0}` is never referenced in the body of its `try` statement",
     javac: "auto-closeable resource {0} is never referenced in body of corresponding try statement",
     ecj: "auto-closeable resource {0} is never referenced in body of corresponding try statement",
+    raw: "compiler.warn.try.resource.not.referenced: {0}",
 };
 
 pub const TRY_RESOURCE_THROWS_INTERRUPTED_EXC: MessageKey = MessageKey {
@@ -145,6 +165,7 @@ pub const TRY_RESOURCE_THROWS_INTERRUPTED_EXC: MessageKey = MessageKey {
     merapi: "auto-closeable resource `{0}` has a member method `close()` that could throw `InterruptedException`",
     javac: "auto-closeable resource {0} has a member method close() that could throw InterruptedException",
     ecj: "auto-closeable resource {0} has a member method close() that could throw InterruptedException",
+    raw: "compiler.warn.try.resource.throws.interrupted.exc: {0}",
 };
 
 pub const TRY_RESOURCE_CAN_THROW_INTERRUPTED_EXC: MessageKey = MessageKey {
@@ -152,6 +173,7 @@ pub const TRY_RESOURCE_CAN_THROW_INTERRUPTED_EXC: MessageKey = MessageKey {
     merapi: "`close()` method can throw `InterruptedException` in auto-closeable class `{0}`",
     javac: "close() method can throw InterruptedException in auto-closeable class {0}",
     ecj: "close() method can throw InterruptedException in auto-closeable class {0}",
+    raw: "compiler.warn.try.resource.can.throw.interrupted.exc: {0}",
 };
 
 pub const MISSING_EXPLICIT_CTOR: MessageKey = MessageKey {
@@ -159,6 +181,7 @@ pub const MISSING_EXPLICIT_CTOR: MessageKey = MessageKey {
     merapi: "class `{0}` in exported package `{1}` declares no explicit constructors, thereby exposing a default constructor to clients of module `{2}`",
     javac: "class {0} in exported package {1} declares no explicit constructors, thereby exposing a default constructor to clients of module {2}",
     ecj: "class {0} in exported package {1} declares no explicit constructors, thereby exposing a default constructor to clients of module {2}",
+    raw: "compiler.warn.missing-explicit-ctor: {0}, {1}, {2}",
 };
 
 pub const POSSIBLE_LOSS_OF_PRECISION: MessageKey = MessageKey {
@@ -166,6 +189,7 @@ pub const POSSIBLE_LOSS_OF_PRECISION: MessageKey = MessageKey {
     merapi: "implicit cast from `{0}` to `{1}` in compound assignment is possibly lossy",
     javac: "implicit cast from {0} to {1} in compound assignment is possibly lossy",
     ecj: "implicit cast from {0} to {1} in compound assignment is possibly lossy",
+    raw: "compiler.warn.possible.loss.of.precision: {0}, {1}",
 };
 
 pub const BIT_SHIFT_OUT_OF_RANGE: MessageKey = MessageKey {
@@ -173,6 +197,7 @@ pub const BIT_SHIFT_OUT_OF_RANGE: MessageKey = MessageKey {
     merapi: "shifting `{0}` by {1} bits is equivalent to shifting by {2} bit(s)",
     javac: "shifting {0} by {1} bits is equivalent to shifting by {2} bit(s)",
     ecj: "shifting {0} by {1} bits is equivalent to shifting by {2} bit(s)",
+    raw: "compiler.warn.bit.shift.out.of.range: {0}, {1}, {2}",
 };
 
 pub const EXTERNALIZABLE_MISSING_PUBLIC_NO_ARG_CTOR: MessageKey = MessageKey {
@@ -180,6 +205,7 @@ pub const EXTERNALIZABLE_MISSING_PUBLIC_NO_ARG_CTOR: MessageKey = MessageKey {
     merapi: "an `Externalizable` class needs a public no-arg constructor",
     javac: "an Externalizable class needs a public no-arg constructor",
     ecj: "an Externalizable class needs a public no-arg constructor",
+    raw: "compiler.warn.externalizable.missing.public.no.arg.ctor",
 };
 
 pub const SERIALIZABLE_MISSING_ACCESS_NO_ARG_CTOR: MessageKey = MessageKey {
@@ -187,6 +213,7 @@ pub const SERIALIZABLE_MISSING_ACCESS_NO_ARG_CTOR: MessageKey = MessageKey {
     merapi: "cannot access a no-arg constructor in the first non-serializable superclass `{0}`",
     javac: "cannot access a no-arg constructor in first non-serializable superclass {0}",
     ecj: "cannot access a no-arg constructor in first non-serializable superclass {0}",
+    raw: "compiler.warn.serializable.missing.access.no.arg.ctor: {0}",
 };
 
 pub const NON_SERIALIZABLE_INSTANCE_FIELD: MessageKey = MessageKey {
@@ -194,6 +221,7 @@ pub const NON_SERIALIZABLE_INSTANCE_FIELD: MessageKey = MessageKey {
     merapi: "non-transient instance field of a serializable class declared with a non-serializable type",
     javac: "non-transient instance field of a serializable class declared with a non-serializable type",
     ecj: "non-transient instance field of a serializable class declared with a non-serializable type",
+    raw: "compiler.warn.non.serializable.instance.field",
 };
 
 pub const NON_SERIALIZABLE_INSTANCE_FIELD_ARRAY: MessageKey = MessageKey {
@@ -201,6 +229,7 @@ pub const NON_SERIALIZABLE_INSTANCE_FIELD_ARRAY: MessageKey = MessageKey {
     merapi: "non-transient instance field of a serializable class declared with an array having a non-serializable base component type `{0}`",
     javac: "non-transient instance field of a serializable class declared with an array having a non-serializable base component type {0}",
     ecj: "non-transient instance field of a serializable class declared with an array having a non-serializable base component type {0}",
+    raw: "compiler.warn.non.serializable.instance.field.array: {0}",
 };
 
 pub const IMPROPER_SPF: MessageKey = MessageKey {
@@ -208,6 +237,7 @@ pub const IMPROPER_SPF: MessageKey = MessageKey {
     merapi: "`serialPersistentFields` must be declared `private static final` to be effective",
     javac: "serialPersistentFields must be declared private static final to be effective",
     ecj: "serialPersistentFields must be declared private static final to be effective",
+    raw: "compiler.warn.improper.SPF",
 };
 
 pub const OSF_ARRAY_SPF: MessageKey = MessageKey {
@@ -215,6 +245,7 @@ pub const OSF_ARRAY_SPF: MessageKey = MessageKey {
     merapi: "`serialPersistentFields` must be of type `java.io.ObjectStreamField[]` to be effective",
     javac: "serialPersistentFields must be of type java.io.ObjectStreamField[] to be effective",
     ecj: "serialPersistentFields must be of type java.io.ObjectStreamField[] to be effective",
+    raw: "compiler.warn.OSF.array.SPF",
 };
 
 pub const SUN_PROPRIETARY: MessageKey = MessageKey {
@@ -222,6 +253,7 @@ pub const SUN_PROPRIETARY: MessageKey = MessageKey {
     merapi: "`{0}` is internal proprietary API and may be removed in a future release",
     javac: "{0} is internal proprietary API and may be removed in a future release",
     ecj: "Discouraged access: {0} is internal proprietary API and may be removed in a future release",
+    raw: "compiler.warn.sun.proprietary: {0}",
 };
 
 pub const DEPRECATED_FILENAME_ADDITIONAL: MessageKey = MessageKey {
@@ -229,6 +261,7 @@ pub const DEPRECATED_FILENAME_ADDITIONAL: MessageKey = MessageKey {
     merapi: "{0} has additional uses or overrides of a deprecated API.",
     javac: "{0} has additional uses or overrides of a deprecated API.",
     ecj: "{0} has additional uses or overrides of a deprecated API.",
+    raw: "compiler.note.deprecated.filename.additional: {0:file}",
 };
 
 pub const DEPRECATED_PLURAL_ADDITIONAL: MessageKey = MessageKey {
@@ -236,6 +269,7 @@ pub const DEPRECATED_PLURAL_ADDITIONAL: MessageKey = MessageKey {
     merapi: "Some input files additionally use or override a deprecated API.",
     javac: "Some input files additionally use or override a deprecated API.",
     ecj: "Some input files additionally use or override a deprecated API.",
+    raw: "compiler.note.deprecated.plural.additional",
 };
 
 pub const REMOVAL_FILENAME: MessageKey = MessageKey {
@@ -243,6 +277,7 @@ pub const REMOVAL_FILENAME: MessageKey = MessageKey {
     merapi: "{0} uses or overrides a deprecated API that is marked for removal.",
     javac: "{0} uses or overrides a deprecated API that is marked for removal.",
     ecj: "{0} uses or overrides a deprecated API that is marked for removal.",
+    raw: "compiler.note.removal.filename: {0:file}",
 };
 
 pub const REMOVAL_PLURAL: MessageKey = MessageKey {
@@ -250,6 +285,7 @@ pub const REMOVAL_PLURAL: MessageKey = MessageKey {
     merapi: "Some input files use or override a deprecated API that is marked for removal.",
     javac: "Some input files use or override a deprecated API that is marked for removal.",
     ecj: "Some input files use or override a deprecated API that is marked for removal.",
+    raw: "compiler.note.removal.plural",
 };
 
 pub const REMOVAL_RECOMPILE: MessageKey = MessageKey {
@@ -257,6 +293,7 @@ pub const REMOVAL_RECOMPILE: MessageKey = MessageKey {
     merapi: "Recompile with -Xlint:removal for details.",
     javac: "Recompile with -Xlint:removal for details.",
     ecj: "Recompile with -Xlint:removal for details.",
+    raw: "compiler.note.removal.recompile",
 };
 
 pub const REMOVAL_FILENAME_ADDITIONAL: MessageKey = MessageKey {
@@ -264,6 +301,7 @@ pub const REMOVAL_FILENAME_ADDITIONAL: MessageKey = MessageKey {
     merapi: "{0} has additional uses or overrides of a deprecated API that is marked for removal.",
     javac: "{0} has additional uses or overrides of a deprecated API that is marked for removal.",
     ecj: "{0} has additional uses or overrides of a deprecated API that is marked for removal.",
+    raw: "compiler.note.removal.filename.additional: {0:file}",
 };
 
 pub const REMOVAL_PLURAL_ADDITIONAL: MessageKey = MessageKey {
@@ -271,6 +309,7 @@ pub const REMOVAL_PLURAL_ADDITIONAL: MessageKey = MessageKey {
     merapi: "Some input files additionally use or override a deprecated API that is marked for removal.",
     javac: "Some input files additionally use or override a deprecated API that is marked for removal.",
     ecj: "Some input files additionally use or override a deprecated API that is marked for removal.",
+    raw: "compiler.note.removal.plural.additional",
 };
 
 pub const UNCHECKED_FILENAME_ADDITIONAL: MessageKey = MessageKey {
@@ -278,6 +317,7 @@ pub const UNCHECKED_FILENAME_ADDITIONAL: MessageKey = MessageKey {
     merapi: "{0} has additional unchecked or unsafe operations.",
     javac: "{0} has additional unchecked or unsafe operations.",
     ecj: "{0} has additional unchecked or unsafe operations.",
+    raw: "compiler.note.unchecked.filename.additional: {0:file}",
 };
 
 pub const UNCHECKED_PLURAL_ADDITIONAL: MessageKey = MessageKey {
@@ -285,6 +325,7 @@ pub const UNCHECKED_PLURAL_ADDITIONAL: MessageKey = MessageKey {
     merapi: "Some input files additionally use unchecked or unsafe operations.",
     javac: "Some input files additionally use unchecked or unsafe operations.",
     ecj: "Some input files additionally use unchecked or unsafe operations.",
+    raw: "compiler.note.unchecked.plural.additional",
 };
 
 pub const OVERRIDE_UNCHECKED_RET: MessageKey = MessageKey {
@@ -292,6 +333,7 @@ pub const OVERRIDE_UNCHECKED_RET: MessageKey = MessageKey {
     merapi: "{0}: return type requires an unchecked conversion from `{1}` to `{2}`",
     javac: "{0}\n  return type requires unchecked conversion from {1} to {2}{7}",
     ecj: "Type safety: The return type {8} for {3}({4}) from the type {5} needs unchecked conversion to conform to {9} from the type {6}",
+    raw: "compiler.warn.override.unchecked.ret: {0:frag}, {1}, {2}",
 };
 
 pub const POSSIBLE_THIS_ESCAPE: MessageKey = MessageKey {
@@ -299,6 +341,7 @@ pub const POSSIBLE_THIS_ESCAPE: MessageKey = MessageKey {
     merapi: "possible `this` escape before subclass is fully initialized",
     javac: "possible 'this' escape before subclass is fully initialized",
     ecj: "possible 'this' escape before subclass is fully initialized",
+    raw: "compiler.warn.possible.this.escape",
 };
 
 pub const POSSIBLE_THIS_ESCAPE_LOCATION: MessageKey = MessageKey {
@@ -306,6 +349,7 @@ pub const POSSIBLE_THIS_ESCAPE_LOCATION: MessageKey = MessageKey {
     merapi: "previous possible `this` escape happens here via invocation",
     javac: "previous possible 'this' escape happens here via invocation",
     ecj: "previous possible 'this' escape happens here via invocation",
+    raw: "compiler.warn.possible.this.escape.location",
 };
 
 pub const POTENTIALLY_AMBIGUOUS_OVERLOAD: MessageKey = MessageKey {
@@ -313,6 +357,7 @@ pub const POTENTIALLY_AMBIGUOUS_OVERLOAD: MessageKey = MessageKey {
     merapi: "{0} in {1} is potentially ambiguous with {2} in {3}",
     javac: "{0} in {1} is potentially ambiguous with {2} in {3}",
     ecj: "{0} in {1} is potentially ambiguous with {2} in {3}",
+    raw: "compiler.warn.potentially.ambiguous.overload: {0}, {1}, {2}, {3}",
 };
 
 pub const INCONSISTENT_WHITE_SPACE_INDENTATION: MessageKey = MessageKey {
@@ -320,6 +365,7 @@ pub const INCONSISTENT_WHITE_SPACE_INDENTATION: MessageKey = MessageKey {
     merapi: "inconsistent white space indentation",
     javac: "inconsistent white space indentation",
     ecj: "inconsistent white space indentation",
+    raw: "compiler.warn.inconsistent.white.space.indentation",
 };
 
 pub const TRAILING_WHITE_SPACE_WILL_BE_REMOVED: MessageKey = MessageKey {
@@ -327,6 +373,7 @@ pub const TRAILING_WHITE_SPACE_WILL_BE_REMOVED: MessageKey = MessageKey {
     merapi: "trailing white space will be removed",
     javac: "trailing white space will be removed",
     ecj: "trailing white space will be removed",
+    raw: "compiler.warn.trailing.white.space.will.be.removed",
 };
 
 pub const INCONSISTENT_WHITE_SPACE_INDENTATION_ROOT: MessageKey = MessageKey {
@@ -334,6 +381,7 @@ pub const INCONSISTENT_WHITE_SPACE_INDENTATION_ROOT: MessageKey = MessageKey {
     merapi: "inconsistent white space indentation",
     javac: "inconsistent white space indentation",
     ecj: "inconsistent white space indentation",
+    raw: "compiler.warn.inconsistent.white.space.indentation",
 };
 
 pub const TRAILING_WHITE_SPACE_WILL_BE_REMOVED_ROOT: MessageKey = MessageKey {
@@ -341,6 +389,7 @@ pub const TRAILING_WHITE_SPACE_WILL_BE_REMOVED_ROOT: MessageKey = MessageKey {
     merapi: "trailing white space will be removed",
     javac: "trailing white space will be removed",
     ecj: "trailing white space will be removed",
+    raw: "compiler.warn.trailing.white.space.will.be.removed",
 };
 
 pub const AUXILIARY_CLASS_ACCESSED: MessageKey = MessageKey {
@@ -348,6 +397,7 @@ pub const AUXILIARY_CLASS_ACCESSED: MessageKey = MessageKey {
     merapi: "auxiliary class `{0}` in {1} should not be accessed from outside its own source file",
     javac: "auxiliary class {0} in {1} should not be accessed from outside its own source file",
     ecj: "auxiliary class {0} in {1} should not be accessed from outside its own source file",
+    raw: "compiler.warn.auxiliary.class.accessed.from.outside.of.its.source.file: {0}, {1:file}",
 };
 
 pub const OUTPUT_FILE_CLASH: MessageKey = MessageKey {
@@ -355,6 +405,7 @@ pub const OUTPUT_FILE_CLASH: MessageKey = MessageKey {
     merapi: "output file written more than once: {0}",
     javac: "output file written more than once: {0}",
     ecj: "output file written more than once: {0}",
+    raw: "compiler.warn.output.file.clash: {0}",
 };
 
 pub const REQUIRES_AUTOMATIC: MessageKey = MessageKey {
@@ -362,6 +413,7 @@ pub const REQUIRES_AUTOMATIC: MessageKey = MessageKey {
     merapi: "requires directive for an automatic module",
     javac: "requires directive for an automatic module",
     ecj: "requires directive for an automatic module",
+    raw: "compiler.warn.requires.automatic",
 };
 
 pub const REQUIRES_TRANSITIVE_AUTOMATIC: MessageKey = MessageKey {
@@ -369,6 +421,7 @@ pub const REQUIRES_TRANSITIVE_AUTOMATIC: MessageKey = MessageKey {
     merapi: "requires transitive directive for an automatic module",
     javac: "requires transitive directive for an automatic module",
     ecj: "requires transitive directive for an automatic module",
+    raw: "compiler.warn.requires.transitive.automatic",
 };
 
 pub const DANGLING_DOC_COMMENT: MessageKey = MessageKey {
@@ -376,6 +429,7 @@ pub const DANGLING_DOC_COMMENT: MessageKey = MessageKey {
     merapi: "documentation comment is not attached to any declaration",
     javac: "documentation comment is not attached to any declaration",
     ecj: "documentation comment is not attached to any declaration",
+    raw: "compiler.warn.dangling.doc.comment",
 };
 
 pub const PATH_ELEMENT_NOT_FOUND: MessageKey = MessageKey {
@@ -383,6 +437,7 @@ pub const PATH_ELEMENT_NOT_FOUND: MessageKey = MessageKey {
     merapi: "bad path element \"{0}\": no such file or directory",
     javac: "bad path element \"{0}\": no such file or directory",
     ecj: "bad path element \"{0}\": no such file or directory",
+    raw: "compiler.warn.path.element.not.found: {0}",
 };
 
 pub const UNEXPECTED_ARCHIVE_FILE: MessageKey = MessageKey {
@@ -390,6 +445,7 @@ pub const UNEXPECTED_ARCHIVE_FILE: MessageKey = MessageKey {
     merapi: "Unexpected extension for archive file: {0}",
     javac: "Unexpected extension for archive file: {0}",
     ecj: "Unexpected extension for archive file: {0}",
+    raw: "compiler.warn.unexpected.archive.file: {0}",
 };
 
 pub const INVALID_ARCHIVE_FILE: MessageKey = MessageKey {
@@ -397,6 +453,7 @@ pub const INVALID_ARCHIVE_FILE: MessageKey = MessageKey {
     merapi: "Unexpected file on path: {0}",
     javac: "Unexpected file on path: {0}",
     ecj: "Unexpected file on path: {0}",
+    raw: "compiler.warn.invalid.archive.file: {0}",
 };
 
 pub const ATTEMPT_TO_SYNCHRONIZE_ON_VALUE_BASED: MessageKey = MessageKey {
@@ -404,6 +461,7 @@ pub const ATTEMPT_TO_SYNCHRONIZE_ON_VALUE_BASED: MessageKey = MessageKey {
     merapi: "attempt to synchronize on an instance of a value-based class",
     javac: "attempt to synchronize on an instance of a value-based class",
     ecj: "attempt to synchronize on an instance of a value-based class",
+    raw: "compiler.warn.attempt.to.synchronize.on.instance.of.value.based.class",
 };
 
 pub const RESTRICTED_METHOD: MessageKey = MessageKey {
@@ -411,6 +469,7 @@ pub const RESTRICTED_METHOD: MessageKey = MessageKey {
     merapi: "`{0}.{1}` is a restricted method",
     javac: "{0}.{1} is a restricted method.\n  (Restricted methods are unsafe and, if used incorrectly, might crash the Java runtime or corrupt memory)",
     ecj: "{0}.{1} is a restricted method.",
+    raw: "compiler.warn.restricted.method: {0}, {1}",
 };
 
 pub const LEAKS_NOT_ACCESSIBLE: MessageKey = MessageKey {
@@ -418,6 +477,7 @@ pub const LEAKS_NOT_ACCESSIBLE: MessageKey = MessageKey {
     merapi: "{0} {1} in module {2} is not accessible to clients that require this module",
     javac: "{0} {1} in module {2} is not accessible to clients that require this module",
     ecj: "{0} {1} in module {2} is not accessible to clients that require this module",
+    raw: "compiler.warn.leaks.not.accessible: {0:kind}, {1}, {2}",
 };
 
 pub const LEAKS_NOT_ACCESSIBLE_UNEXPORTED: MessageKey = MessageKey {
@@ -425,6 +485,7 @@ pub const LEAKS_NOT_ACCESSIBLE_UNEXPORTED: MessageKey = MessageKey {
     merapi: "{0} {1} in module {2} is not exported",
     javac: "{0} {1} in module {2} is not exported",
     ecj: "{0} {1} in module {2} is not exported",
+    raw: "compiler.warn.leaks.not.accessible.unexported: {0:kind}, {1}, {2}",
 };
 
 pub const LEAKS_NOT_ACCESSIBLE_NOT_REQUIRED_TRANSITIVE: MessageKey = MessageKey {
@@ -432,6 +493,7 @@ pub const LEAKS_NOT_ACCESSIBLE_NOT_REQUIRED_TRANSITIVE: MessageKey = MessageKey 
     merapi: "{0} {1} in module {2} is not indirectly exported using 'requires transitive'",
     javac: "{0} {1} in module {2} is not indirectly exported using 'requires transitive'",
     ecj: "{0} {1} in module {2} is not indirectly exported using 'requires transitive'",
+    raw: "compiler.warn.leaks.not.accessible.not.required.transitive: {0:kind}, {1}, {2}",
 };
 
 pub const LEAKS_NOT_ACCESSIBLE_UNEXPORTED_QUALIFIED: MessageKey = MessageKey {
@@ -439,6 +501,7 @@ pub const LEAKS_NOT_ACCESSIBLE_UNEXPORTED_QUALIFIED: MessageKey = MessageKey {
     merapi: "{0} {1} in module {2} may not be visible to all clients that require this module",
     javac: "{0} {1} in module {2} may not be visible to all clients that require this module",
     ecj: "{0} {1} in module {2} may not be visible to all clients that require this module",
+    raw: "compiler.warn.leaks.not.accessible.unexported.qualified: {0:kind}, {1}, {2}",
 };
 
 pub const INEFFECTUAL_SERIAL_FIELD_EXTERNALIZABLE: MessageKey = MessageKey {
@@ -446,6 +509,7 @@ pub const INEFFECTUAL_SERIAL_FIELD_EXTERNALIZABLE: MessageKey = MessageKey {
     merapi: "serialPersistentFields is not effective in an Externalizable class",
     javac: "serialPersistentFields is not effective in an Externalizable class",
     ecj: "serialPersistentFields is not effective in an Externalizable class",
+    raw: "compiler.warn.ineffectual.serial.field.externalizable",
 };
 
 pub const SPF_NULL_INIT: MessageKey = MessageKey {
@@ -453,6 +517,7 @@ pub const SPF_NULL_INIT: MessageKey = MessageKey {
     merapi: "serialPersistentFields ineffective if initialized to null.\n  Initialize to an empty array to indicate no fields",
     javac: "serialPersistentFields ineffective if initialized to null.\n  Initialize to an empty array to indicate no fields",
     ecj: "serialPersistentFields ineffective if initialized to null.\n  Initialize to an empty array to indicate no fields",
+    raw: "compiler.warn.SPF.null.init",
 };
 
 pub const SERIAL_METHOD_NOT_PRIVATE: MessageKey = MessageKey {
@@ -460,6 +525,7 @@ pub const SERIAL_METHOD_NOT_PRIVATE: MessageKey = MessageKey {
     merapi: "serialization-related method {0} not declared private",
     javac: "serialization-related method {0} not declared private",
     ecj: "serialization-related method {0} not declared private",
+    raw: "compiler.warn.serial.method.not.private: {0}",
 };
 
 pub const SERIAL_METHOD_STATIC: MessageKey = MessageKey {
@@ -467,6 +533,7 @@ pub const SERIAL_METHOD_STATIC: MessageKey = MessageKey {
     merapi: "serialization-related method {0} declared static; must instead be an instance method to be effective",
     javac: "serialization-related method {0} declared static; must instead be an instance method to be effective",
     ecj: "serialization-related method {0} declared static; must instead be an instance method to be effective",
+    raw: "compiler.warn.serial.method.static: {0}",
 };
 
 pub const SERIAL_CONCRETE_INSTANCE_METHOD: MessageKey = MessageKey {
@@ -474,6 +541,7 @@ pub const SERIAL_CONCRETE_INSTANCE_METHOD: MessageKey = MessageKey {
     merapi: "serialization-related method {0} must be a concrete instance method to be effective, neither abstract nor static",
     javac: "serialization-related method {0} must be a concrete instance method to be effective, neither abstract nor static",
     ecj: "serialization-related method {0} must be a concrete instance method to be effective, neither abstract nor static",
+    raw: "compiler.warn.serial.concrete.instance.method: {0}",
 };
 
 pub const SERIAL_METHOD_UNEXPECTED_RETURN_TYPE: MessageKey = MessageKey {
@@ -481,6 +549,7 @@ pub const SERIAL_METHOD_UNEXPECTED_RETURN_TYPE: MessageKey = MessageKey {
     merapi: "serialization-related method {0} declared with a return type of {1} rather than expected type {2}.\n  As declared, the method will be ineffective for serialization",
     javac: "serialization-related method {0} declared with a return type of {1} rather than expected type {2}.\n  As declared, the method will be ineffective for serialization",
     ecj: "serialization-related method {0} declared with a return type of {1} rather than expected type {2}.\n  As declared, the method will be ineffective for serialization",
+    raw: "compiler.warn.serial.method.unexpected.return.type: {0}, {1}, {2}",
 };
 
 pub const SERIAL_METHOD_ONE_ARG: MessageKey = MessageKey {
@@ -488,6 +557,7 @@ pub const SERIAL_METHOD_ONE_ARG: MessageKey = MessageKey {
     merapi: "to be effective serialization-related method {0} must have exactly one parameter rather than {1} parameters",
     javac: "to be effective serialization-related method {0} must have exactly one parameter rather than {1} parameters",
     ecj: "to be effective serialization-related method {0} must have exactly one parameter rather than {1} parameters",
+    raw: "compiler.warn.serial.method.one.arg: {0}, {1}",
 };
 
 pub const SERIAL_METHOD_PARAMETER_TYPE: MessageKey = MessageKey {
@@ -495,6 +565,7 @@ pub const SERIAL_METHOD_PARAMETER_TYPE: MessageKey = MessageKey {
     merapi: "sole parameter of serialization-related method {0} must have type {1} to be effective rather than type {2}",
     javac: "sole parameter of serialization-related method {0} must have type {1} to be effective rather than type {2}",
     ecj: "sole parameter of serialization-related method {0} must have type {1} to be effective rather than type {2}",
+    raw: "compiler.warn.serial.method.parameter.type: {0}, {1}, {2}",
 };
 
 pub const SERIAL_METHOD_NO_ARGS: MessageKey = MessageKey {
@@ -502,6 +573,7 @@ pub const SERIAL_METHOD_NO_ARGS: MessageKey = MessageKey {
     merapi: "to be effective serialization-related method {0} must have no parameters",
     javac: "to be effective serialization-related method {0} must have no parameters",
     ecj: "to be effective serialization-related method {0} must have no parameters",
+    raw: "compiler.warn.serial.method.no.args: {0}",
 };
 
 pub const SERIAL_METHOD_UNEXPECTED_EXCEPTION: MessageKey = MessageKey {
@@ -509,6 +581,7 @@ pub const SERIAL_METHOD_UNEXPECTED_EXCEPTION: MessageKey = MessageKey {
     merapi: "serialization-related method {0} declared to throw an unexpected type {1}",
     javac: "serialization-related method {0} declared to throw an unexpected type {1}",
     ecj: "serialization-related method {0} declared to throw an unexpected type {1}",
+    raw: "compiler.warn.serial.method.unexpected.exception: {0}, {1}",
 };
 
 pub const INEFFECTUAL_SERIAL_METHOD_EXTERNALIZABLE: MessageKey = MessageKey {
@@ -516,6 +589,7 @@ pub const INEFFECTUAL_SERIAL_METHOD_EXTERNALIZABLE: MessageKey = MessageKey {
     merapi: "serialization-related method {0} is not effective in an Externalizable class",
     javac: "serialization-related method {0} is not effective in an Externalizable class",
     ecj: "serialization-related method {0} is not effective in an Externalizable class",
+    raw: "compiler.warn.ineffectual.serial.method.externalizable: {0}",
 };
 
 pub const ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED: MessageKey = MessageKey {

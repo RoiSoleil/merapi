@@ -5,6 +5,7 @@ pub const CANT_RESOLVE_VAR: MessageKey = MessageKey {
     merapi: "cannot find variable `{0}` in {1}",
     javac: "cannot find symbol\n  symbol:   variable {0}\n  location: {1}",
     ecj: "{0} cannot be resolved to a variable",
+    raw: "compiler.err.cant.resolve.location: kindname.variable, {0}, , , {1:loc}",
 };
 
 pub const CANT_RESOLVE_TYPE: MessageKey = MessageKey {
@@ -12,6 +13,7 @@ pub const CANT_RESOLVE_TYPE: MessageKey = MessageKey {
     merapi: "cannot find class `{0}` in {1}",
     javac: "cannot find symbol\n  symbol:   class {0}\n  location: {1}",
     ecj: "{0} cannot be resolved to a type",
+    raw: "compiler.err.cant.resolve.location: kindname.class, {0}, , , {1:loc}",
 };
 
 pub const CANT_RESOLVE_TYPE_NO_LOCATION: MessageKey = MessageKey {
@@ -19,6 +21,7 @@ pub const CANT_RESOLVE_TYPE_NO_LOCATION: MessageKey = MessageKey {
     merapi: "cannot find class `{0}`",
     javac: "cannot find symbol\n  symbol: class {0}",
     ecj: "{0} cannot be resolved to a type",
+    raw: "compiler.err.cant.resolve: kindname.class, {0}, , ",
 };
 
 pub const CANT_RESOLVE_METHOD: MessageKey = MessageKey {
@@ -26,6 +29,7 @@ pub const CANT_RESOLVE_METHOD: MessageKey = MessageKey {
     merapi: "cannot find method `{0}({1})` in {2}",
     javac: "cannot find symbol\n  symbol:   method {0}({1})\n  location: {2}",
     ecj: "The method {0}({1}) is undefined for the type {3}",
+    raw: "compiler.err.cant.resolve.location.args: kindname.method, {0}, , {1}, {2:loc}",
 };
 
 pub const PACKAGE_DOES_NOT_EXIST: MessageKey = MessageKey {
@@ -33,6 +37,7 @@ pub const PACKAGE_DOES_NOT_EXIST: MessageKey = MessageKey {
     merapi: "package `{0}` does not exist",
     javac: "package {0} does not exist",
     ecj: "{0} cannot be resolved",
+    raw: "compiler.err.doesnt.exist: {0}",
 };
 
 pub const INCOMPATIBLE_TYPES: MessageKey = MessageKey {
@@ -40,6 +45,7 @@ pub const INCOMPATIBLE_TYPES: MessageKey = MessageKey {
     merapi: "mismatched types: `{0}` cannot be converted to `{1}`",
     javac: "incompatible types: {0} cannot be converted to {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.inconvertible.types: {0}, {1})",
 };
 
 pub const POSSIBLE_LOSS: MessageKey = MessageKey {
@@ -47,6 +53,7 @@ pub const POSSIBLE_LOSS: MessageKey = MessageKey {
     merapi: "mismatched types: converting `{0}` to `{1}` may lose precision",
     javac: "incompatible types: possible lossy conversion from {0} to {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.possible.loss.of.precision: {0}, {1})",
 };
 
 pub const INCONVERTIBLE_CAST: MessageKey = MessageKey {
@@ -54,6 +61,7 @@ pub const INCONVERTIBLE_CAST: MessageKey = MessageKey {
     merapi: "cannot cast `{0}` to `{1}`",
     javac: "incompatible types: {0} cannot be converted to {1}",
     ecj: "Cannot cast from {0} to {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.inconvertible.types: {0}, {1})",
 };
 
 pub const MISSING_RETURN: MessageKey = MessageKey {
@@ -61,6 +69,7 @@ pub const MISSING_RETURN: MessageKey = MessageKey {
     merapi: "missing return statement in a method returning `{0}`",
     javac: "missing return statement",
     ecj: "This method must return a result of type {0}",
+    raw: "compiler.err.missing.ret.stmt",
 };
 
 pub const UNREACHABLE: MessageKey = MessageKey {
@@ -68,6 +77,7 @@ pub const UNREACHABLE: MessageKey = MessageKey {
     merapi: "unreachable statement",
     javac: "unreachable statement",
     ecj: "Unreachable code",
+    raw: "compiler.err.unreachable.stmt",
 };
 
 pub const CANT_APPLY_METHOD: MessageKey = MessageKey {
@@ -75,6 +85,7 @@ pub const CANT_APPLY_METHOD: MessageKey = MessageKey {
     merapi: "method `{0}` of {2} `{3}` cannot be applied to `({5})`: {6}",
     javac: "method {0} in {2} {3} cannot be applied to given types;\n  required: {4}\n  found:    {5}\n  reason: {6}",
     ecj: "The method {0}({4}) in the type {3} is not applicable for the arguments ({5})",
+    raw: "compiler.err.cant.apply.symbol: kindname.method, {0}, {4:args}, {5:args}, {2:kind}, {3}, {6:frag}",
 };
 
 pub const CANT_APPLY_CTOR: MessageKey = MessageKey {
@@ -82,6 +93,7 @@ pub const CANT_APPLY_CTOR: MessageKey = MessageKey {
     merapi: "constructor `{0}` of {2} `{3}` cannot be applied to `({5})`: {6}",
     javac: "constructor {0} in {2} {3} cannot be applied to given types;\n  required: {4}\n  found:    {5}\n  reason: {6}",
     ecj: "The constructor {0}({5}) is undefined",
+    raw: "compiler.err.cant.apply.symbol: kindname.constructor, {0}, {4:args}, {5:args}, {2:kind}, {3}, {6:frag}",
 };
 
 pub const CANT_APPLY_SYMBOLS: MessageKey = MessageKey {
@@ -89,6 +101,7 @@ pub const CANT_APPLY_SYMBOLS: MessageKey = MessageKey {
     merapi: "no applicable {0} `{1}` for `({2})`{3}",
     javac: "no suitable {0} found for {1}({2}){3}",
     ecj: "The {0} {1}({2}) is undefined for the type {4}",
+    raw: "compiler.err.cant.apply.symbols: {0:kind}, {1}, {2:args}{3}",
 };
 
 pub const REF_AMBIGUOUS: MessageKey = MessageKey {
@@ -96,6 +109,7 @@ pub const REF_AMBIGUOUS: MessageKey = MessageKey {
     merapi: "call to `{0}` is ambiguous: both {1} in {2} and {3} in {4} match",
     javac: "reference to {0} is ambiguous\n  both {1} in {2} and {3} in {4} match",
     ecj: "The method {0}({5}) is ambiguous for the type {2}",
+    raw: "compiler.err.ref.ambiguous: {0}, {1:ks}, {2}, {3:ks}, {4}",
 };
 
 pub const BAD_BINARY_OPERANDS: MessageKey = MessageKey {
@@ -103,6 +117,7 @@ pub const BAD_BINARY_OPERANDS: MessageKey = MessageKey {
     merapi: "operator `{0}` cannot be applied to `{1}` and `{2}`",
     javac: "bad operand types for binary operator '{0}'\n  first type:  {1}\n  second type: {2}",
     ecj: "The operator {0} is undefined for the argument type(s) {1}, {2}",
+    raw: "compiler.err.operator.cant.be.applied.1: {0}, {1}, {2}",
 };
 
 pub const BAD_UNARY_OPERAND: MessageKey = MessageKey {
@@ -110,6 +125,7 @@ pub const BAD_UNARY_OPERAND: MessageKey = MessageKey {
     merapi: "operator `{0}` cannot be applied to `{1}`",
     javac: "bad operand type {1} for unary operator '{0}'",
     ecj: "The operator {0} is undefined for the argument type(s) {1}",
+    raw: "compiler.err.operator.cant.be.applied: {0}, {1}",
 };
 
 pub const INCOMPARABLE_TYPES: MessageKey = MessageKey {
@@ -117,6 +133,7 @@ pub const INCOMPARABLE_TYPES: MessageKey = MessageKey {
     merapi: "`{0}` and `{1}` cannot be compared",
     javac: "incomparable types: {0} and {1}",
     ecj: "Incompatible operand types {0} and {1}",
+    raw: "compiler.err.incomparable.types: {0}, {1}",
 };
 
 pub const NON_STATIC_VAR: MessageKey = MessageKey {
@@ -124,6 +141,7 @@ pub const NON_STATIC_VAR: MessageKey = MessageKey {
     merapi: "instance variable `{0}` used in a static context",
     javac: "non-static variable {0} cannot be referenced from a static context",
     ecj: "Cannot make a static reference to the non-static field {0}",
+    raw: "compiler.err.non-static.cant.be.ref: kindname.variable, {0}",
 };
 
 pub const NON_STATIC_METHOD: MessageKey = MessageKey {
@@ -131,6 +149,7 @@ pub const NON_STATIC_METHOD: MessageKey = MessageKey {
     merapi: "instance method `{0}({1})` used in a static context",
     javac: "non-static method {0}({1}) cannot be referenced from a static context",
     ecj: "Cannot make a static reference to the non-static method {0}({1}) from the type {2}",
+    raw: "compiler.err.non-static.cant.be.ref: kindname.method, {0}({1})",
 };
 
 pub const ALREADY_DEFINED_LOCAL: MessageKey = MessageKey {
@@ -138,6 +157,7 @@ pub const ALREADY_DEFINED_LOCAL: MessageKey = MessageKey {
     merapi: "variable `{0}` is already defined in {1} `{2}`",
     javac: "variable {0} is already defined in {1} {2}",
     ecj: "Duplicate local variable {0}",
+    raw: "compiler.err.already.defined: kindname.variable, {0}, {1:kind}, {2}",
 };
 
 pub const ALREADY_DEFINED_FIELD: MessageKey = MessageKey {
@@ -145,6 +165,7 @@ pub const ALREADY_DEFINED_FIELD: MessageKey = MessageKey {
     merapi: "field `{0}` is already defined in {1} `{2}`",
     javac: "variable {0} is already defined in {1} {2}",
     ecj: "Duplicate field {2}.{0}",
+    raw: "compiler.err.already.defined: kindname.variable, {0}, {1:kind}, {2}",
 };
 
 pub const NAME_CLASH_SAME_ERASURE: MessageKey = MessageKey {
@@ -152,6 +173,7 @@ pub const NAME_CLASH_SAME_ERASURE: MessageKey = MessageKey {
     merapi: "name clash: `{0}` and `{1}` have the same erasure",
     javac: "name clash: {0} and {1} have the same erasure{2}",
     ecj: "Erasure of method {1} is the same as another method in this type",
+    raw: "compiler.err.name.clash.same.erasure: {0}, {1}",
 };
 
 pub const NAME_CLASH_SAME_ERASURE_NO_OVERRIDE: MessageKey = MessageKey {
@@ -159,6 +181,7 @@ pub const NAME_CLASH_SAME_ERASURE_NO_OVERRIDE: MessageKey = MessageKey {
     merapi: "name clash: `{0}({1})` in `{2}` and `{3}({4})` in `{5}` have the same erasure, yet neither overrides the other",
     javac: "name clash: {0}({1}) in {2} and {3}({4}) in {5} have the same erasure, yet neither overrides the other{6}",
     ecj: "Name clash: The method {0}({1}) of type {2} has the same erasure as {3}({4}) of type {5} but does not override it",
+    raw: "compiler.err.name.clash.same.erasure.no.override: {0}, {1}, {2}, {3}, {4}, {5}",
 };
 
 pub const NAME_CLASH_SAME_ERASURE_NO_OVERRIDE_1: MessageKey = MessageKey {
@@ -166,6 +189,7 @@ pub const NAME_CLASH_SAME_ERASURE_NO_OVERRIDE_1: MessageKey = MessageKey {
     merapi: "name clash: {0} `{1}` has two methods with the same erasure, yet neither overrides the other: `{2}({3})` in `{4}` and `{5}({6})` in `{7}`",
     javac: "name clash: {0} {1} has two methods with the same erasure, yet neither overrides the other\n  first method:  {2}({3}) in {4}\n  second method: {5}({6}) in {7}{8}",
     ecj: "Name clash: The method {2}({3}) of type {4} has the same erasure as {5}({6}) of type {7} but does not override it",
+    raw: "compiler.err.name.clash.same.erasure.no.override.1: {0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}",
 };
 
 pub const NAME_CLASH_SAME_ERASURE_NO_HIDE: MessageKey = MessageKey {
@@ -173,6 +197,7 @@ pub const NAME_CLASH_SAME_ERASURE_NO_HIDE: MessageKey = MessageKey {
     merapi: "name clash: `{0}` in `{1}` and `{2}` in `{3}` have the same erasure, yet neither hides the other",
     javac: "name clash: {0} in {1} and {2} in {3} have the same erasure, yet neither hides the other{4}",
     ecj: "Name clash: The method {0} of type {1} has the same erasure as {2} of type {3} but does not hide it",
+    raw: "compiler.err.name.clash.same.erasure.no.hide: {0}, {1}, {2}, {3}",
 };
 
 pub const ALREADY_DEFINED_METHOD: MessageKey = MessageKey {
@@ -180,6 +205,7 @@ pub const ALREADY_DEFINED_METHOD: MessageKey = MessageKey {
     merapi: "{0} `{1}` is already defined in {2} `{3}`",
     javac: "{0} {1} is already defined in {2} {3}",
     ecj: "Duplicate method {1} in type {3}",
+    raw: "compiler.err.already.defined: {0:kind}, {1}, {2:kind}, {3}",
 };
 
 pub const DUPLICATE_CLASS: MessageKey = MessageKey {
@@ -187,6 +213,7 @@ pub const DUPLICATE_CLASS: MessageKey = MessageKey {
     merapi: "class `{0}` is defined more than once",
     javac: "duplicate class: {0}",
     ecj: "The type {0} is already defined",
+    raw: "compiler.err.duplicate.class: {0}",
 };
 
 pub const CLASS_PUBLIC_IN_FILE: MessageKey = MessageKey {
@@ -194,6 +221,7 @@ pub const CLASS_PUBLIC_IN_FILE: MessageKey = MessageKey {
     merapi: "public {0} `{1}` must be declared in a file named `{1}.java`",
     javac: "{0} {1} is public, should be declared in a file named {1}.java",
     ecj: "The public type {1} must be defined in its own file",
+    raw: "compiler.err.class.public.should.be.in.file: {0:kind}, {1}",
 };
 
 pub const CANT_DEREF: MessageKey = MessageKey {
@@ -201,6 +229,7 @@ pub const CANT_DEREF: MessageKey = MessageKey {
     merapi: "`{0}` is a primitive type and has no members",
     javac: "{0} cannot be dereferenced",
     ecj: "Cannot invoke {1} on the primitive type {0}",
+    raw: "compiler.err.cant.deref: {0}",
 };
 
 pub const ARRAY_REQUIRED: MessageKey = MessageKey {
@@ -208,6 +237,7 @@ pub const ARRAY_REQUIRED: MessageKey = MessageKey {
     merapi: "cannot index a value of type `{0}`",
     javac: "array required, but {0} found",
     ecj: "The type of the expression must be an array type but it resolved to {0}",
+    raw: "compiler.err.array.req.but.found: {0}",
 };
 
 pub const BREAK_OUTSIDE: MessageKey = MessageKey {
@@ -215,6 +245,7 @@ pub const BREAK_OUTSIDE: MessageKey = MessageKey {
     merapi: "`break` outside of a loop or switch",
     javac: "break outside switch or loop",
     ecj: "break cannot be used outside of a loop or a switch",
+    raw: "compiler.err.break.outside.switch.loop",
 };
 
 pub const CONT_OUTSIDE: MessageKey = MessageKey {
@@ -222,6 +253,7 @@ pub const CONT_OUTSIDE: MessageKey = MessageKey {
     merapi: "`continue` outside of a loop",
     javac: "continue outside of loop",
     ecj: "continue cannot be used outside of a loop",
+    raw: "compiler.err.cont.outside.loop",
 };
 
 pub const UNDEF_LABEL: MessageKey = MessageKey {
@@ -229,6 +261,7 @@ pub const UNDEF_LABEL: MessageKey = MessageKey {
     merapi: "undefined label `{0}`",
     javac: "undefined label: {0}",
     ecj: "The label {0} is missing",
+    raw: "compiler.err.undef.label: {0}",
 };
 
 pub const NOT_LOOP_LABEL: MessageKey = MessageKey {
@@ -236,6 +269,7 @@ pub const NOT_LOOP_LABEL: MessageKey = MessageKey {
     merapi: "label `{0}` does not label a loop",
     javac: "not a loop label: {0}",
     ecj: "continue cannot be used outside of a loop",
+    raw: "compiler.err.not.loop.label: {0}",
 };
 
 pub const UNEXPECTED_RETURN_VALUE: MessageKey = MessageKey {
@@ -243,6 +277,7 @@ pub const UNEXPECTED_RETURN_VALUE: MessageKey = MessageKey {
     merapi: "a `void` method cannot return a value",
     javac: "incompatible types: unexpected return value",
     ecj: "Void methods cannot return a value",
+    raw: "compiler.err.prob.found.req: (compiler.misc.unexpected.ret.val)",
 };
 
 pub const MISSING_RETURN_VALUE: MessageKey = MessageKey {
@@ -250,6 +285,7 @@ pub const MISSING_RETURN_VALUE: MessageKey = MessageKey {
     merapi: "missing return value in a method returning `{0}`",
     javac: "incompatible types: missing return value",
     ecj: "This method must return a result of type {0}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.missing.ret.val)",
 };
 
 pub const VOID_NOT_ALLOWED: MessageKey = MessageKey {
@@ -257,6 +293,7 @@ pub const VOID_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "a `void` expression cannot be used as a value",
     javac: "'void' type not allowed here",
     ecj: "Type mismatch: cannot convert from void to Object",
+    raw: "compiler.err.void.not.allowed.here",
 };
 
 pub const ABSTRACT_INSTANTIATION: MessageKey = MessageKey {
@@ -264,6 +301,7 @@ pub const ABSTRACT_INSTANTIATION: MessageKey = MessageKey {
     merapi: "`{0}` is abstract and cannot be instantiated",
     javac: "{0} is abstract; cannot be instantiated",
     ecj: "Cannot instantiate the type {0}",
+    raw: "compiler.err.abstract.cant.be.instantiated: {0}",
 };
 
 pub const CANT_ASSIGN_FINAL: MessageKey = MessageKey {
@@ -271,6 +309,7 @@ pub const CANT_ASSIGN_FINAL: MessageKey = MessageKey {
     merapi: "cannot assign to {0} variable `{1}`",
     javac: "cannot assign a value to {0} variable {1}",
     ecj: "The final local variable {1} cannot be assigned. It must be blank and not using a compound assignment",
+    raw: "compiler.err.cant.assign.val.to.var: {0}, {1}",
 };
 
 pub const CANT_ASSIGN_FINAL_FIELD: MessageKey = MessageKey {
@@ -278,6 +317,7 @@ pub const CANT_ASSIGN_FINAL_FIELD: MessageKey = MessageKey {
     merapi: "cannot assign to {0} field `{1}`",
     javac: "cannot assign a value to {0} variable {1}",
     ecj: "The final field {2}.{1} cannot be assigned",
+    raw: "compiler.err.cant.assign.val.to.var: {0}, {1}",
 };
 
 pub const TRY_RESOURCE_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
@@ -285,6 +325,7 @@ pub const TRY_RESOURCE_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
     merapi: "cannot assign to try-with-resources variable `{0}`",
     javac: "auto-closeable resource {0} may not be assigned",
     ecj: "The resource {0} of a try-with-resources statement cannot be assigned",
+    raw: "compiler.err.try.resource.may.not.be.assigned: {0}",
 };
 
 pub const VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED: MessageKey = MessageKey {
@@ -292,6 +333,7 @@ pub const VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED: MessageKey = MessageKey {
     merapi: "variable `{0}` might not have been initialized",
     javac: "variable {0} might not have been initialized",
     ecj: "The local variable {0} may not have been initialized",
+    raw: "compiler.err.var.might.not.have.been.initialized: {0}",
 };
 
 pub const FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED: MessageKey = MessageKey {
@@ -299,6 +341,7 @@ pub const FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED: MessageKey = MessageKey {
     merapi: "final field `{0}` might not have been initialized",
     javac: "variable {0} might not have been initialized",
     ecj: "The blank final field {0} may not have been initialized",
+    raw: "compiler.err.var.might.not.have.been.initialized: {0}",
 };
 
 pub const VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR: MessageKey = MessageKey {
@@ -306,6 +349,7 @@ pub const VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR: MessageKey = MessageKey {
     merapi: "final field `{0}` is not initialized by the default constructor",
     javac: "variable {0} not initialized in the default constructor",
     ecj: "The blank final field {0} may not have been initialized",
+    raw: "compiler.err.var.not.initialized.in.default.constructor: {0}",
 };
 
 pub const VAR_MIGHT_ALREADY_BE_ASSIGNED: MessageKey = MessageKey {
@@ -313,6 +357,7 @@ pub const VAR_MIGHT_ALREADY_BE_ASSIGNED: MessageKey = MessageKey {
     merapi: "final variable `{0}` might already have been assigned",
     javac: "variable {0} might already have been assigned",
     ecj: "The final local variable {0} may already have been assigned",
+    raw: "compiler.err.var.might.already.be.assigned: {0}",
 };
 
 pub const FIELD_MIGHT_ALREADY_BE_ASSIGNED: MessageKey = MessageKey {
@@ -320,6 +365,7 @@ pub const FIELD_MIGHT_ALREADY_BE_ASSIGNED: MessageKey = MessageKey {
     merapi: "final field `{0}` might already have been assigned",
     javac: "variable {0} might already have been assigned",
     ecj: "The final field {0} may already have been assigned",
+    raw: "compiler.err.var.might.already.be.assigned: {0}",
 };
 
 pub const VAR_MIGHT_BE_ASSIGNED_IN_LOOP: MessageKey = MessageKey {
@@ -327,6 +373,7 @@ pub const VAR_MIGHT_BE_ASSIGNED_IN_LOOP: MessageKey = MessageKey {
     merapi: "final variable `{0}` might be assigned in a loop",
     javac: "variable {0} might be assigned in loop",
     ecj: "The final local variable {0} may already have been assigned",
+    raw: "compiler.err.var.might.be.assigned.in.loop: {0}",
 };
 
 pub const FIELD_MIGHT_BE_ASSIGNED_IN_LOOP: MessageKey = MessageKey {
@@ -334,6 +381,7 @@ pub const FIELD_MIGHT_BE_ASSIGNED_IN_LOOP: MessageKey = MessageKey {
     merapi: "final field `{0}` might be assigned in a loop",
     javac: "variable {0} might be assigned in loop",
     ecj: "The final field {0} may already have been assigned",
+    raw: "compiler.err.var.might.be.assigned.in.loop: {0}",
 };
 
 pub const FINAL_PARAMETER_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
@@ -341,6 +389,7 @@ pub const FINAL_PARAMETER_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
     merapi: "cannot assign to final parameter `{0}`",
     javac: "final parameter {0} may not be assigned",
     ecj: "The final local variable {0} cannot be assigned. It must be blank and not using a compound assignment",
+    raw: "compiler.err.final.parameter.may.not.be.assigned: {0}",
 };
 
 pub const MULTICATCH_PARAMETER_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
@@ -348,6 +397,7 @@ pub const MULTICATCH_PARAMETER_MAY_NOT_BE_ASSIGNED: MessageKey = MessageKey {
     merapi: "cannot assign to multi-catch parameter `{0}`",
     javac: "multi-catch parameter {0} may not be assigned",
     ecj: "The parameter {0} of a multi-catch block cannot be assigned",
+    raw: "compiler.err.multicatch.parameter.may.not.be.assigned: {0}",
 };
 
 pub const NOT_A_VARIABLE: MessageKey = MessageKey {
@@ -355,6 +405,7 @@ pub const NOT_A_VARIABLE: MessageKey = MessageKey {
     merapi: "the left-hand side of an assignment must be a variable",
     javac: "unexpected type\n  required: variable\n  found:    value",
     ecj: "The left-hand side of an assignment must be a variable",
+    raw: "compiler.err.type.found.req: kindname.value, kindname.variable",
 };
 
 pub const CANT_INFER_NULL: MessageKey = MessageKey {
@@ -362,6 +413,7 @@ pub const CANT_INFER_NULL: MessageKey = MessageKey {
     merapi: "cannot infer the type of `{0}` from `null`",
     javac: "cannot infer type for local variable {0}\n  (variable initializer is 'null')",
     ecj: "Cannot infer type for local variable initialized to 'null'",
+    raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.cant.infer.null)",
 };
 
 pub const CANT_INFER_NO_INIT: MessageKey = MessageKey {
@@ -369,6 +421,7 @@ pub const CANT_INFER_NO_INIT: MessageKey = MessageKey {
     merapi: "`var` requires an initializer for `{0}`",
     javac: "cannot infer type for local variable {0}\n  (cannot use 'var' on variable without initializer)",
     ecj: "Cannot use 'var' on variable without initializer",
+    raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.missing.init)",
 };
 
 pub const PRIVATE_ACCESS: MessageKey = MessageKey {
@@ -376,6 +429,7 @@ pub const PRIVATE_ACCESS: MessageKey = MessageKey {
     merapi: "`{0}` is private in `{1}`",
     javac: "{0} has private access in {1}",
     ecj: "The member {0} of the type {1} is not visible",
+    raw: "compiler.err.report.access: {0}, private, {1}",
 };
 
 pub const NOT_PUBLIC_ACCESS: MessageKey = MessageKey {
@@ -383,6 +437,7 @@ pub const NOT_PUBLIC_ACCESS: MessageKey = MessageKey {
     merapi: "`{0}` is not public in `{1}` and cannot be accessed from outside its package",
     javac: "{0} is not public in {1}; cannot be accessed from outside package",
     ecj: "The member {0} of the type {1} is not visible",
+    raw: "compiler.err.not.def.public.cant.access: {0}, {1}",
 };
 
 pub const NON_STATIC_THIS: MessageKey = MessageKey {
@@ -390,6 +445,7 @@ pub const NON_STATIC_THIS: MessageKey = MessageKey {
     merapi: "`{0}` used in a static context",
     javac: "non-static variable {0} cannot be referenced from a static context",
     ecj: "Cannot use {0} in a static context",
+    raw: "compiler.err.non-static.cant.be.ref: kindname.variable, {0}",
 };
 
 pub const CALL_MUST_BE_FIRST: MessageKey = MessageKey {
@@ -397,6 +453,7 @@ pub const CALL_MUST_BE_FIRST: MessageKey = MessageKey {
     merapi: "`{0}(...)` must be the first statement of a constructor",
     javac: "explicit constructor invocation may only appear within a constructor body",
     ecj: "Constructor call must be the first statement in a constructor",
+    raw: "compiler.err.call.must.only.appear.in.ctor",
 };
 
 pub const DOES_NOT_OVERRIDE_ABSTRACT: MessageKey = MessageKey {
@@ -404,6 +461,7 @@ pub const DOES_NOT_OVERRIDE_ABSTRACT: MessageKey = MessageKey {
     merapi: "`{0}` must implement abstract method `{1}` of `{2}`",
     javac: "{0} is not abstract and does not override abstract method {1} in {2}",
     ecj: "The type {0} must implement the inherited abstract method {2}.{1}",
+    raw: "compiler.err.does.not.override.abstract: {0}, {1}, {2}",
 };
 
 pub const LABEL_IN_USE: MessageKey = MessageKey {
@@ -411,6 +469,7 @@ pub const LABEL_IN_USE: MessageKey = MessageKey {
     merapi: "label `{0}` is already in use",
     javac: "label {0} already in use",
     ecj: "Duplicate label {0}",
+    raw: "compiler.err.label.already.in.use: {0}",
 };
 
 pub const CANT_RESOLVE_STATIC_IMPORT: MessageKey = MessageKey {
@@ -418,6 +477,7 @@ pub const CANT_RESOLVE_STATIC_IMPORT: MessageKey = MessageKey {
     merapi: "cannot find static member `{0}` in {1}",
     javac: "cannot find symbol\n  symbol:   static {0}\n  location: {1}",
     ecj: "The import {2} cannot be resolved",
+    raw: "compiler.err.cant.resolve.location: kindname.static, {0}, , , {1:loc}",
 };
 
 pub const IMPORT_CANT_RESOLVE: MessageKey = MessageKey {
@@ -425,6 +485,7 @@ pub const IMPORT_CANT_RESOLVE: MessageKey = MessageKey {
     merapi: "cannot find class `{0}` in {1}",
     javac: "cannot find symbol\n  symbol:   class {0}\n  location: {1}",
     ecj: "The import {2} cannot be resolved",
+    raw: "compiler.err.cant.resolve.location: kindname.class, {0}, , , {1:loc}",
 };
 
 pub const ILLEGAL_INITIALIZER: MessageKey = MessageKey {
@@ -432,6 +493,7 @@ pub const ILLEGAL_INITIALIZER: MessageKey = MessageKey {
     merapi: "an array initializer cannot be used for `{0}`",
     javac: "illegal initializer for {0}",
     ecj: "Type mismatch: cannot convert from {0}[] to {0}",
+    raw: "compiler.err.illegal.initializer.for.type: {0}",
 };
 
 pub const CYCLIC_INHERITANCE: MessageKey = MessageKey {
@@ -439,6 +501,7 @@ pub const CYCLIC_INHERITANCE: MessageKey = MessageKey {
     merapi: "cyclic inheritance involving `{0}`",
     javac: "cyclic inheritance involving {0}",
     ecj: "Cycle detected: the type {0} cannot extend/implement itself or one of its own member types",
+    raw: "compiler.err.cyclic.inheritance: {0}",
 };
 
 pub const NO_INTERFACE_EXPECTED: MessageKey = MessageKey {
@@ -446,6 +509,7 @@ pub const NO_INTERFACE_EXPECTED: MessageKey = MessageKey {
     merapi: "a class cannot extend an interface",
     javac: "no interface expected here",
     ecj: "The type {0} cannot be the superclass of {1}; a superclass must be a class",
+    raw: "compiler.err.no.intf.expected.here",
 };
 
 pub const INTERFACE_EXPECTED: MessageKey = MessageKey {
@@ -453,6 +517,7 @@ pub const INTERFACE_EXPECTED: MessageKey = MessageKey {
     merapi: "only interfaces can be implemented",
     javac: "interface expected here",
     ecj: "The type {0} cannot be a superinterface of {1}; a superinterface must be an interface",
+    raw: "compiler.err.intf.expected.here",
 };
 
 pub const CANT_INHERIT_FINAL: MessageKey = MessageKey {
@@ -460,6 +525,7 @@ pub const CANT_INHERIT_FINAL: MessageKey = MessageKey {
     merapi: "cannot extend final class `{0}`",
     javac: "cannot inherit from final {0}",
     ecj: "The type {1} cannot subclass the final class {0}",
+    raw: "compiler.err.cant.inherit.from.final: {0}",
 };
 
 pub const MISSING_METHOD_BODY: MessageKey = MessageKey {
@@ -467,6 +533,15 @@ pub const MISSING_METHOD_BODY: MessageKey = MessageKey {
     merapi: "method `{0}` in `{1}` is missing a body, or should be declared abstract",
     javac: "method {0} in {1} is missing a method body, or should be declared abstract",
     ecj: "This method requires a body instead of a semicolon",
+    raw: "compiler.err.missing.meth.body.or.decl.abstract: {0}, {1}",
+};
+
+pub const MISSING_METHOD_BODY_LEGACY: MessageKey = MessageKey {
+    code: "M2050",
+    merapi: "method `{0}` in `{1}` is missing a body, or should be declared abstract",
+    javac: "missing method body, or declare abstract",
+    ecj: "This method requires a body instead of a semicolon",
+    raw: "compiler.err.missing.meth.body.or.decl.abstract",
 };
 
 pub const ABSTRACT_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
@@ -474,6 +549,7 @@ pub const ABSTRACT_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
     merapi: "an abstract method cannot have a body",
     javac: "abstract methods cannot have a body",
     ecj: "Abstract methods do not specify a body",
+    raw: "compiler.err.abstract.meth.cant.have.body",
 };
 
 pub const INC_NOT_VARIABLE: MessageKey = MessageKey {
@@ -481,6 +557,7 @@ pub const INC_NOT_VARIABLE: MessageKey = MessageKey {
     merapi: "the operand of `{0}` must be a variable",
     javac: "unexpected type\n  required: variable\n  found:    value",
     ecj: "Invalid argument to operation ++/--",
+    raw: "compiler.err.type.found.req: kindname.value, kindname.variable",
 };
 
 pub const INITIALIZER_MUST_COMPLETE: MessageKey = MessageKey {
@@ -488,6 +565,7 @@ pub const INITIALIZER_MUST_COMPLETE: MessageKey = MessageKey {
     merapi: "this initializer cannot complete normally",
     javac: "initializer must be able to complete normally",
     ecj: "Initializer does not complete normally",
+    raw: "compiler.err.initializer.must.be.able.to.complete.normally",
 };
 
 pub const UNREPORTED_EXCEPTION: MessageKey = MessageKey {
@@ -495,6 +573,7 @@ pub const UNREPORTED_EXCEPTION: MessageKey = MessageKey {
     merapi: "unreported exception `{0}`: it must be caught or declared to be thrown",
     javac: "unreported exception {0}; must be caught or declared to be thrown",
     ecj: "Unhandled exception type {0}",
+    raw: "compiler.err.unreported.exception.need.to.catch.or.throw: {0}",
 };
 
 pub const UNREPORTED_EXCEPTION_DEFAULT_CTOR: MessageKey = MessageKey {
@@ -502,6 +581,7 @@ pub const UNREPORTED_EXCEPTION_DEFAULT_CTOR: MessageKey = MessageKey {
     merapi: "unreported exception `{0}` in the default constructor",
     javac: "unreported exception {0} in default constructor",
     ecj: "Default constructor cannot handle exception type {0} thrown by implicit super constructor. Must define an explicit constructor",
+    raw: "compiler.err.unreported.exception.default.constructor: {0}",
 };
 
 pub const UNREPORTED_EXCEPTION_IMPLICIT_CLOSE: MessageKey = MessageKey {
@@ -509,6 +589,7 @@ pub const UNREPORTED_EXCEPTION_IMPLICIT_CLOSE: MessageKey = MessageKey {
     merapi: "unreported exception `{0}` thrown by the implicit call to close() on resource `{1}`",
     javac: "unreported exception {0}; must be caught or declared to be thrown\n  exception thrown from implicit call to close() on resource variable '{1}'",
     ecj: "Unhandled exception type {0} thrown by automatic close() invocation on {1}",
+    raw: "compiler.err.unreported.exception.implicit.close: {0}, {1}",
 };
 
 pub const EXCEPT_ALREADY_CAUGHT: MessageKey = MessageKey {
@@ -516,6 +597,7 @@ pub const EXCEPT_ALREADY_CAUGHT: MessageKey = MessageKey {
     merapi: "exception `{0}` has already been caught",
     javac: "exception {0} has already been caught",
     ecj: "Unreachable catch block for {0}. It is already handled by the catch block for {0}",
+    raw: "compiler.err.except.already.caught: {0}",
 };
 
 pub const EXCEPT_NEVER_THROWN: MessageKey = MessageKey {
@@ -523,6 +605,7 @@ pub const EXCEPT_NEVER_THROWN: MessageKey = MessageKey {
     merapi: "exception `{0}` is never thrown in the body of the try statement",
     javac: "exception {0} is never thrown in body of corresponding try statement",
     ecj: "Unreachable catch block for {0}. This exception is never thrown from the try statement body",
+    raw: "compiler.err.except.never.thrown.in.try: {0}",
 };
 
 pub const UNREACHABLE_CATCH: MessageKey = MessageKey {
@@ -530,6 +613,7 @@ pub const UNREACHABLE_CATCH: MessageKey = MessageKey {
     merapi: "unreachable catch clause: thrown type `{0}` has already been caught",
     javac: "unreachable catch clause\n  thrown type {0} has already been caught",
     ecj: "Unreachable catch block for {0}. It is already handled by the catch block for {0}",
+    raw: "compiler.warn.unreachable.catch: {0}",
 };
 
 pub const UNREACHABLE_CATCH1: MessageKey = MessageKey {
@@ -537,6 +621,7 @@ pub const UNREACHABLE_CATCH1: MessageKey = MessageKey {
     merapi: "unreachable catch clause: thrown types `{0}` have already been caught",
     javac: "unreachable catch clause\n  thrown types {0} have already been caught",
     ecj: "Unreachable catch block for {0}. It is already handled by the catch block for {0}",
+    raw: "compiler.warn.unreachable.catch.1: {0}",
 };
 
 pub const MULTICATCH_TYPES_MUST_BE_DISJOINT: MessageKey = MessageKey {
@@ -544,6 +629,7 @@ pub const MULTICATCH_TYPES_MUST_BE_DISJOINT: MessageKey = MessageKey {
     merapi: "alternatives in a multi-catch cannot be related by subclassing: `{0}` is a subclass of `{1}`",
     javac: "Alternatives in a multi-catch statement cannot be related by subclassing\n  Alternative {0} is a subclass of alternative {1}",
     ecj: "The exception {0} is already caught by the alternative {1}",
+    raw: "compiler.err.multicatch.types.must.be.disjoint: {0}, {1}",
 };
 
 pub const DUPLICATE_CASE_LABEL: MessageKey = MessageKey {
@@ -551,6 +637,7 @@ pub const DUPLICATE_CASE_LABEL: MessageKey = MessageKey {
     merapi: "duplicate case label",
     javac: "duplicate case label",
     ecj: "Duplicate case",
+    raw: "compiler.err.duplicate.case.label",
 };
 
 pub const DUPLICATE_DEFAULT_LABEL: MessageKey = MessageKey {
@@ -558,6 +645,7 @@ pub const DUPLICATE_DEFAULT_LABEL: MessageKey = MessageKey {
     merapi: "duplicate default label",
     javac: "duplicate default label",
     ecj: "The default case is already defined",
+    raw: "compiler.err.duplicate.default.label",
 };
 
 pub const CONST_EXPR_REQ: MessageKey = MessageKey {
@@ -565,6 +653,7 @@ pub const CONST_EXPR_REQ: MessageKey = MessageKey {
     merapi: "case labels must be constant expressions",
     javac: "constant expression required",
     ecj: "case expressions must be constant expressions",
+    raw: "compiler.err.const.expr.req",
 };
 
 pub const STRING_CONST_REQ: MessageKey = MessageKey {
@@ -572,6 +661,7 @@ pub const STRING_CONST_REQ: MessageKey = MessageKey {
     merapi: "case labels of a string switch must be constant strings",
     javac: "constant string expression required",
     ecj: "case expressions must be constant expressions",
+    raw: "compiler.err.string.const.req",
 };
 
 pub const CONSTANT_LABEL_NOT_COMPATIBLE: MessageKey = MessageKey {
@@ -579,6 +669,7 @@ pub const CONSTANT_LABEL_NOT_COMPATIBLE: MessageKey = MessageKey {
     merapi: "constant label of type `{0}` is not compatible with the selector type `{1}`",
     javac: "constant label of type {0} is not compatible with switch selector type {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.constant.label.not.compatible: {0}, {1}",
 };
 
 pub const TRY_NOT_APPLICABLE: MessageKey = MessageKey {
@@ -586,6 +677,7 @@ pub const TRY_NOT_APPLICABLE: MessageKey = MessageKey {
     merapi: "try-with-resources is not applicable to `{0}`: it does not implement `{1}`",
     javac: "incompatible types: try-with-resources not applicable to variable type\n    ({0} cannot be converted to {1})",
     ecj: "The resource type {0} does not implement java.lang.AutoCloseable",
+    raw: "compiler.err.prob.found.req: (compiler.misc.try.not.applicable.to.type: (compiler.misc.inconvertible.types: {0}, {1}))",
 };
 
 pub const TRY_WITH_RESOURCES_EXPR_NEEDS_VAR: MessageKey = MessageKey {
@@ -593,6 +685,7 @@ pub const TRY_WITH_RESOURCES_EXPR_NEEDS_VAR: MessageKey = MessageKey {
     merapi: "a try-with-resources resource must be a declaration or a variable",
     javac: "the try-with-resources resource must either be a variable declaration or an expression denoting\na reference to a final or effectively final variable",
     ecj: "The resource of a try-with-resources must be a variable declaration or a final or effectively final variable",
+    raw: "compiler.err.try.with.resources.expr.needs.var",
 };
 
 pub const TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR: MessageKey = MessageKey {
@@ -600,6 +693,7 @@ pub const TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR: MessageKey = MessageKey
     merapi: "variable `{0}` used as a try-with-resources resource is neither final nor effectively final",
     javac: "variable {0} used as a try-with-resources resource neither final nor effectively final",
     ecj: "Local variable {0} defined in an enclosing scope must be final or effectively final",
+    raw: "compiler.err.try.with.resources.expr.effectively.final.var: {0}",
 };
 
 pub const STRICTFP: MessageKey = MessageKey {
@@ -607,6 +701,7 @@ pub const STRICTFP: MessageKey = MessageKey {
     merapi: "`strictfp` has no effect: since release 17 all floating-point expressions are strict",
     javac: "as of release 17, all floating-point expressions are evaluated strictly and 'strictfp' is not required",
     ecj: "Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.",
+    raw: "compiler.warn.strictfp",
 };
 
 pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
@@ -614,6 +709,7 @@ pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
     merapi: "expected a reference type, found `{0}`",
     javac: "unexpected type\n  required: reference\n  found:    {0}",
     ecj: "{0} is not a valid type's argument for the synchronized statement",
+    raw: "compiler.err.type.found.req: {0:frag}, (compiler.misc.type.req.ref)",
 };
 
 pub const OVERRIDE_STATIC: MessageKey = MessageKey {
@@ -621,6 +717,7 @@ pub const OVERRIDE_STATIC: MessageKey = MessageKey {
     merapi: "{0}: the overriding method is static",
     javac: "{0}\n  overriding method is static",
     ecj: "This static method cannot hide the instance method from the supertype: {0}",
+    raw: "compiler.err.override.static: {0:frag}",
 };
 
 pub const OVERRIDE_METH: MessageKey = MessageKey {
@@ -628,6 +725,7 @@ pub const OVERRIDE_METH: MessageKey = MessageKey {
     merapi: "{0}: the overridden method is {1}",
     javac: "{0}\n  overridden method is {1}",
     ecj: "Cannot override the {1} method: {0}",
+    raw: "compiler.err.override.meth: {0:frag}, {1}",
 };
 
 pub const OVERRIDE_WEAKER_ACCESS: MessageKey = MessageKey {
@@ -635,6 +733,7 @@ pub const OVERRIDE_WEAKER_ACCESS: MessageKey = MessageKey {
     merapi: "{0}: attempting to assign weaker access privileges; was {1}",
     javac: "{0}\n  attempting to assign weaker access privileges; was {1}",
     ecj: "Cannot reduce the visibility of the inherited method: {0}",
+    raw: "compiler.err.override.weaker.access: {0:frag}, {1}",
 };
 
 pub const OVERRIDE_INCOMPATIBLE_RET: MessageKey = MessageKey {
@@ -642,6 +741,7 @@ pub const OVERRIDE_INCOMPATIBLE_RET: MessageKey = MessageKey {
     merapi: "{0}: return type `{1}` is not compatible with `{2}`",
     javac: "{0}\n  return type {1} is not compatible with {2}",
     ecj: "The return type is incompatible with {2}: {0}",
+    raw: "compiler.err.override.incompatible.ret: {0:frag}, {1}, {2}",
 };
 
 pub const OVERRIDE_METH_DOESNT_THROW: MessageKey = MessageKey {
@@ -649,6 +749,7 @@ pub const OVERRIDE_METH_DOESNT_THROW: MessageKey = MessageKey {
     merapi: "{0}: the overridden method does not throw `{1}`",
     javac: "{0}\n  overridden method does not throw {1}",
     ecj: "Exception {1} is not compatible with throws clause in {0}",
+    raw: "compiler.err.override.meth.doesnt.throw: {0:frag}, {1}",
 };
 
 pub const METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = MessageKey {
@@ -656,6 +757,15 @@ pub const METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = MessageKey {
     merapi: "method `{0}` is annotated with @Override but does not override or implement a supertype method",
     javac: "{0} in {1} does not override or implement a method from a supertype",
     ecj: "The method {0} must override or implement a supertype method",
+    raw: "compiler.err.method.does.not.override.superclass: {0}, {1}",
+};
+
+pub const METHOD_DOES_NOT_OVERRIDE_SUPERCLASS_LEGACY: MessageKey = MessageKey {
+    code: "M2135",
+    merapi: "method `{0}` is annotated with @Override but does not override or implement a supertype method",
+    javac: "method does not override or implement a method from a supertype",
+    ecj: "The method {0} must override or implement a supertype method",
+    raw: "compiler.err.method.does.not.override.superclass",
 };
 
 pub const STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE: MessageKey = MessageKey {
@@ -663,6 +773,7 @@ pub const STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE: MessageKey = Message
     merapi: "static method `{0}` in `{1}` cannot be annotated with @Override",
     javac: "static method {0} in {1} cannot be annotated with @Override",
     ecj: "The method must override or implement a supertype method",
+    raw: "compiler.err.static.methods.cannot.be.annotated.with.override: {0}, {1}",
 };
 
 pub const RECURSIVE_CTOR_INVOCATION: MessageKey = MessageKey {
@@ -670,6 +781,7 @@ pub const RECURSIVE_CTOR_INVOCATION: MessageKey = MessageKey {
     merapi: "recursive constructor invocation",
     javac: "recursive constructor invocation",
     ecj: "Recursive constructor invocation",
+    raw: "compiler.err.recursive.ctor.invocation",
 };
 
 pub const PROTECTED_ACCESS: MessageKey = MessageKey {
@@ -677,6 +789,7 @@ pub const PROTECTED_ACCESS: MessageKey = MessageKey {
     merapi: "`{0}` is protected in `{1}`",
     javac: "{0} has protected access in {1}",
     ecj: "The member {0} of the type {1} is not visible",
+    raw: "compiler.err.report.access: {0}, protected, {1}",
 };
 
 pub const CLASS_NOT_PUBLIC: MessageKey = MessageKey {
@@ -684,6 +797,7 @@ pub const CLASS_NOT_PUBLIC: MessageKey = MessageKey {
     merapi: "`{0}` is not public in `{1}` and cannot be accessed from outside its package",
     javac: "{0} is not public in {1}; cannot be accessed from outside package",
     ecj: "The type {0} is not visible",
+    raw: "compiler.err.not.def.public.cant.access: {0}, {1}",
 };
 
 pub const ABSTRACT_CANT_BE_ACCESSED_DIRECTLY: MessageKey = MessageKey {
@@ -691,6 +805,7 @@ pub const ABSTRACT_CANT_BE_ACCESSED_DIRECTLY: MessageKey = MessageKey {
     merapi: "abstract {0} `{1}` in `{2}` cannot be called directly",
     javac: "abstract {0} {1} in {2} cannot be accessed directly",
     ecj: "Cannot directly invoke the abstract method {1} for the type {2}",
+    raw: "compiler.err.abstract.cant.be.accessed.directly: {0:kind}, {1}, {2}",
 };
 
 pub const NO_ENCL_INSTANCE_IN_SCOPE: MessageKey = MessageKey {
@@ -698,6 +813,7 @@ pub const NO_ENCL_INSTANCE_IN_SCOPE: MessageKey = MessageKey {
     merapi: "no enclosing instance of type `{0}` is in scope",
     javac: "no enclosing instance of type {0} is in scope",
     ecj: "No enclosing instance of the type {0} is accessible in scope",
+    raw: "compiler.err.no.encl.instance.of.type.in.scope: {0}",
 };
 
 pub const CANT_REF_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
@@ -705,6 +821,7 @@ pub const CANT_REF_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
     merapi: "cannot reference `{0}` before the superclass constructor has been called",
     javac: "reference to {0} may only appear after an explicit constructor invocation",
     ecj: "Cannot refer to an instance field {0} while explicitly invoking a constructor",
+    raw: "compiler.err.cant.ref.before.ctor.called: {0}",
 };
 
 pub const MOD_NOT_ALLOWED_HERE: MessageKey = MessageKey {
@@ -712,6 +829,7 @@ pub const MOD_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     merapi: "modifier `{0}` is not allowed here",
     javac: "modifier {0} not allowed here",
     ecj: "Illegal modifier {0}; only public, abstract & final are permitted",
+    raw: "compiler.err.mod.not.allowed.here: {0}",
 };
 
 pub const ILLEGAL_COMBINATION_OF_MODIFIERS: MessageKey = MessageKey {
@@ -719,6 +837,7 @@ pub const ILLEGAL_COMBINATION_OF_MODIFIERS: MessageKey = MessageKey {
     merapi: "illegal combination of modifiers `{0}` and `{1}`",
     javac: "illegal combination of modifiers: {0} and {1}",
     ecj: "Illegal combination of modifiers: {0} and {1}",
+    raw: "compiler.err.illegal.combination.of.modifiers: {0}, {1}",
 };
 
 pub const INTF_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
@@ -726,6 +845,7 @@ pub const INTF_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
     merapi: "abstract interface methods cannot have a body",
     javac: "interface abstract methods cannot have body",
     ecj: "Abstract methods do not specify a body",
+    raw: "compiler.err.intf.meth.cant.have.body",
 };
 
 pub const NATIVE_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
@@ -733,6 +853,7 @@ pub const NATIVE_METH_CANT_HAVE_BODY: MessageKey = MessageKey {
     merapi: "native methods cannot have a body",
     javac: "native methods cannot have a body",
     ecj: "Native methods do not specify a body",
+    raw: "compiler.err.native.meth.cant.have.body",
 };
 
 pub const NOT_ENCL_CLASS: MessageKey = MessageKey {
@@ -740,6 +861,7 @@ pub const NOT_ENCL_CLASS: MessageKey = MessageKey {
     merapi: "`{0}` is not an enclosing class",
     javac: "not an enclosing class: {0}",
     ecj: "No enclosing instance of the type {0} is accessible in scope",
+    raw: "compiler.err.not.encl.class: {0}",
 };
 
 pub const ILLEGAL_DEFAULT_SUPER_CALL_REDUNDANT: MessageKey = MessageKey {
@@ -747,6 +869,7 @@ pub const ILLEGAL_DEFAULT_SUPER_CALL_REDUNDANT: MessageKey = MessageKey {
     merapi: "bad type qualifier `{0}` in a default super call: redundant interface `{0}` is extended by `{1}`",
     javac: "bad type qualifier {0} in default super call\n  redundant interface {0} is extended by {1}",
     ecj: "Illegal reference to super type {0}, cannot bypass the more specific direct super type {1}",
+    raw: "compiler.err.illegal.default.super.call: {0}, (compiler.misc.redundant.supertype: {0}, {1})",
 };
 
 pub const ILLEGAL_STATIC_INTF_METH_CALL: MessageKey = MessageKey {
@@ -754,6 +877,7 @@ pub const ILLEGAL_STATIC_INTF_METH_CALL: MessageKey = MessageKey {
     merapi: "static interface method called through an instance: use the type `{0}` instead",
     javac: "illegal static interface method call\n  the receiver expression should be replaced with the type qualifier '{0}'",
     ecj: "This static method of interface {0} can only be accessed as {0}.{1}",
+    raw: "compiler.err.illegal.static.intf.meth.call: {0}",
 };
 
 pub const DIFFERENT_CASE_KINDS: MessageKey = MessageKey {
@@ -761,6 +885,7 @@ pub const DIFFERENT_CASE_KINDS: MessageKey = MessageKey {
     merapi: "different case kinds used in the switch",
     javac: "different case kinds used in the switch",
     ecj: "Mixing of different kinds of case statements '->' and ':' is not allowed within a switch",
+    raw: "compiler.err.switch.mixing.case.types",
 };
 
 pub const WRONG_NUMBER_TYPE_ARGS: MessageKey = MessageKey {
@@ -768,6 +893,7 @@ pub const WRONG_NUMBER_TYPE_ARGS: MessageKey = MessageKey {
     merapi: "wrong number of type arguments: {0} required",
     javac: "wrong number of type arguments; required {0}",
     ecj: "Incorrect number of arguments for type {1}; it cannot be parameterized with arguments <{2}>",
+    raw: "compiler.err.wrong.number.type.args: {0}",
 };
 
 pub const TYPE_DOESNT_TAKE_PARAMS: MessageKey = MessageKey {
@@ -775,6 +901,7 @@ pub const TYPE_DOESNT_TAKE_PARAMS: MessageKey = MessageKey {
     merapi: "type `{0}` does not take type arguments",
     javac: "type {0} does not take parameters",
     ecj: "The type {0} is not generic; it cannot be parameterized with arguments <{1}>",
+    raw: "compiler.err.type.doesnt.take.params: {0}",
 };
 
 pub const TYPE_FOUND_REQ: MessageKey = MessageKey {
@@ -782,6 +909,7 @@ pub const TYPE_FOUND_REQ: MessageKey = MessageKey {
     merapi: "unexpected type: {1} required, found `{0}`",
     javac: "unexpected type\n  required: {1}\n  found:    {0}",
     ecj: "Syntax error, insert \"Dimensions\" to complete ReferenceType",
+    raw: "compiler.err.type.found.req: {0:frag}, {1:frag}",
 };
 
 pub const NOT_WITHIN_BOUNDS: MessageKey = MessageKey {
@@ -789,6 +917,7 @@ pub const NOT_WITHIN_BOUNDS: MessageKey = MessageKey {
     merapi: "type argument `{0}` is not within the bounds of type variable `{1}`",
     javac: "type argument {0} is not within bounds of type-variable {1}",
     ecj: "Bound mismatch: The type {0} is not a valid substitute for the bounded parameter <{1}>",
+    raw: "compiler.err.not.within.bounds: {0}, {1}",
 };
 
 pub const GENERIC_ARRAY_CREATION: MessageKey = MessageKey {
@@ -796,6 +925,7 @@ pub const GENERIC_ARRAY_CREATION: MessageKey = MessageKey {
     merapi: "cannot create an array of a non-reifiable type",
     javac: "generic array creation",
     ecj: "Cannot create a generic array of {0}",
+    raw: "compiler.err.generic.array.creation",
 };
 
 pub const NON_STATIC_TYPE_VAR: MessageKey = MessageKey {
@@ -803,6 +933,7 @@ pub const NON_STATIC_TYPE_VAR: MessageKey = MessageKey {
     merapi: "type variable `{0}` used in a static context",
     javac: "non-static type variable {0} cannot be referenced from a static context",
     ecj: "Cannot make a static reference to the non-static type {0}",
+    raw: "compiler.err.non-static.cant.be.ref: kindname.type.variable, {0}",
 };
 
 pub const TYPE_VAR_FOLLOWED_BY_BOUNDS: MessageKey = MessageKey {
@@ -810,6 +941,7 @@ pub const TYPE_VAR_FOLLOWED_BY_BOUNDS: MessageKey = MessageKey {
     merapi: "a type variable bound cannot be followed by other bounds",
     javac: "a type variable may not be followed by other bounds",
     ecj: "Cannot specify any additional bound {0} when first bound is a type parameter",
+    raw: "compiler.err.type.var.may.not.be.followed.by.other.bounds",
 };
 
 pub const INSTANCEOF_REIFIABLE_NOT_SAFE: MessageKey = MessageKey {
@@ -817,6 +949,7 @@ pub const INSTANCEOF_REIFIABLE_NOT_SAFE: MessageKey = MessageKey {
     merapi: "`{0}` cannot be safely cast to `{1}`",
     javac: "{0} cannot be safely cast to {1}",
     ecj: "Cannot perform instanceof check against parameterized type {1}. Use the form {1} instead since further generic type information will be erased at runtime",
+    raw: "compiler.err.instanceof.reifiable.not.safe: {0}, {1}",
 };
 
 pub const CANT_DEREF_TYPE_VAR: MessageKey = MessageKey {
@@ -824,6 +957,7 @@ pub const CANT_DEREF_TYPE_VAR: MessageKey = MessageKey {
     merapi: "cannot select from a type variable",
     javac: "cannot select from a type variable",
     ecj: "Illegal qualifier for {0}",
+    raw: "compiler.err.type.var.cant.be.deref",
 };
 
 pub const EXPLICIT_PARAM_BOUNDS: MessageKey = MessageKey {
@@ -831,6 +965,7 @@ pub const EXPLICIT_PARAM_BOUNDS: MessageKey = MessageKey {
     merapi: "explicit type argument `{5}` does not satisfy the bounds `{6}` of {0} `{1}`",
     javac: "{0} {1} in {2} {3} cannot be applied to given types;\n  required: {4}\n  found:    {7}\n  reason: explicit type argument {5} does not conform to declared bound(s) {6}",
     ecj: "Bound mismatch: The generic method {1}({4}) of type {3} is not applicable for the arguments ({7})",
+    raw: "compiler.err.cant.apply.symbol: {0:kind}, {1}, {4:args}, {7:args}, {2:kind}, {3}, (compiler.misc.explicit.param.do.not.conform.to.bounds: {5}, {6})",
 };
 
 pub const UNCHECKED_ASSIGN: MessageKey = MessageKey {
@@ -838,6 +973,7 @@ pub const UNCHECKED_ASSIGN: MessageKey = MessageKey {
     merapi: "unchecked conversion from `{0}` to `{1}`",
     javac: "unchecked conversion\n  required: {1}\n  found:    {0}",
     ecj: "Type safety: The expression of type {0} needs unchecked conversion to conform to {1}",
+    raw: "compiler.warn.prob.found.req: (compiler.misc.unchecked.assign), {0}, {1}",
 };
 
 pub const UNCHECKED_CALL_MBR_OF_RAW_TYPE: MessageKey = MessageKey {
@@ -845,6 +981,7 @@ pub const UNCHECKED_CALL_MBR_OF_RAW_TYPE: MessageKey = MessageKey {
     merapi: "unchecked call to `{0}` as a member of the raw type `{1}`",
     javac: "unchecked call to {0} as a member of the raw type {1}",
     ecj: "Type safety: The method {0} belongs to the raw type {1}. References to generic type {1} should be parameterized",
+    raw: "compiler.warn.unchecked.call.mbr.of.raw.type: {0}, {1}",
 };
 
 pub const UNCHECKED_ASSIGN_TO_VAR: MessageKey = MessageKey {
@@ -852,6 +989,7 @@ pub const UNCHECKED_ASSIGN_TO_VAR: MessageKey = MessageKey {
     merapi: "unchecked assignment to `{0}` as a member of the raw type `{1}`",
     javac: "unchecked assignment to variable {0} as member of raw type {1}",
     ecj: "Type safety: The field {0} from the raw type {1} is assigned a value. References to generic type {1} should be parameterized",
+    raw: "compiler.warn.unchecked.assign.to.var: {0}, {1}",
 };
 
 pub const UNCHECKED_CAST_TO_TYPE: MessageKey = MessageKey {
@@ -859,6 +997,7 @@ pub const UNCHECKED_CAST_TO_TYPE: MessageKey = MessageKey {
     merapi: "unchecked cast from `{0}` to `{1}`",
     javac: "unchecked cast\n  required: {1}\n  found:    {0}",
     ecj: "Type safety: Unchecked cast from {0} to {1}",
+    raw: "compiler.warn.prob.found.req: (compiler.misc.unchecked.cast.to.type), {0}, {1}",
 };
 
 pub const UNCHECKED_GENERIC_ARRAY_CREATION: MessageKey = MessageKey {
@@ -866,6 +1005,7 @@ pub const UNCHECKED_GENERIC_ARRAY_CREATION: MessageKey = MessageKey {
     merapi: "unchecked generic array creation for a varargs parameter of type `{0}`",
     javac: "unchecked generic array creation for varargs parameter of type {0}",
     ecj: "Type safety: A generic array of {0} is created for a varargs parameter",
+    raw: "compiler.warn.unchecked.generic.array.creation: {0}",
 };
 
 pub const RAW_CLASS_USE: MessageKey = MessageKey {
@@ -873,6 +1013,7 @@ pub const RAW_CLASS_USE: MessageKey = MessageKey {
     merapi: "raw type `{0}`: missing type arguments for generic class `{1}`",
     javac: "found raw type: {0}\n  missing type arguments for generic class {1}",
     ecj: "{0} is a raw type. References to generic type {1} should be parameterized",
+    raw: "compiler.warn.raw.class.use: {0}, {1}",
 };
 
 pub const UNCHECKED_FILENAME: MessageKey = MessageKey {
@@ -880,6 +1021,7 @@ pub const UNCHECKED_FILENAME: MessageKey = MessageKey {
     merapi: "{0} uses unchecked or unsafe operations.",
     javac: "{0} uses unchecked or unsafe operations.",
     ecj: "{0} uses unchecked or unsafe operations.",
+    raw: "compiler.note.unchecked.filename: {0:file}",
 };
 
 pub const UNCHECKED_PLURAL: MessageKey = MessageKey {
@@ -887,6 +1029,7 @@ pub const UNCHECKED_PLURAL: MessageKey = MessageKey {
     merapi: "Some input files use unchecked or unsafe operations.",
     javac: "Some input files use unchecked or unsafe operations.",
     ecj: "Some input files use unchecked or unsafe operations.",
+    raw: "compiler.note.unchecked.plural",
 };
 
 pub const UNCHECKED_RECOMPILE: MessageKey = MessageKey {
@@ -894,6 +1037,7 @@ pub const UNCHECKED_RECOMPILE: MessageKey = MessageKey {
     merapi: "Recompile with -Xlint:unchecked for details.",
     javac: "Recompile with -Xlint:unchecked for details.",
     ecj: "Recompile with -Xlint:unchecked for details.",
+    raw: "compiler.note.unchecked.recompile",
 };
 
 pub const DEPRECATED_FILENAME: MessageKey = MessageKey {
@@ -901,6 +1045,7 @@ pub const DEPRECATED_FILENAME: MessageKey = MessageKey {
     merapi: "{0} uses or overrides a deprecated API.",
     javac: "{0} uses or overrides a deprecated API.",
     ecj: "{0} uses or overrides a deprecated API.",
+    raw: "compiler.note.deprecated.filename: {0:file}",
 };
 
 pub const DEPRECATED_PLURAL: MessageKey = MessageKey {
@@ -908,6 +1053,7 @@ pub const DEPRECATED_PLURAL: MessageKey = MessageKey {
     merapi: "Some input files use or override a deprecated API.",
     javac: "Some input files use or override a deprecated API.",
     ecj: "Some input files use or override a deprecated API.",
+    raw: "compiler.note.deprecated.plural",
 };
 
 pub const PREVIEW_FILENAME: MessageKey = MessageKey {
@@ -915,6 +1061,7 @@ pub const PREVIEW_FILENAME: MessageKey = MessageKey {
     merapi: "{0} uses preview features of Java SE {1}.",
     javac: "{0} uses preview features of Java SE {1}.",
     ecj: "{0} uses preview features of Java SE {1}.",
+    raw: "compiler.note.preview.filename: {0:file}, DEFAULT",
 };
 
 pub const PREVIEW_PLURAL: MessageKey = MessageKey {
@@ -922,6 +1069,7 @@ pub const PREVIEW_PLURAL: MessageKey = MessageKey {
     merapi: "Some input files use preview features of Java SE {1}.",
     javac: "Some input files use preview features of Java SE {1}.",
     ecj: "Some input files use preview features of Java SE {1}.",
+    raw: "compiler.note.preview.plural: DEFAULT",
 };
 
 pub const PREVIEW_INVALID_RELEASE: MessageKey = MessageKey {
@@ -929,6 +1077,7 @@ pub const PREVIEW_INVALID_RELEASE: MessageKey = MessageKey {
     merapi: "invalid source release {0} with --enable-preview: preview language features are only supported for release {1}",
     javac: "invalid source release {0} with --enable-preview\n  (preview language features are only supported for release {1})",
     ecj: "Preview features enabled at an invalid source release level {0}, preview can be enabled only at source level {1}",
+    raw: "compiler.err.preview.not.latest: {0}, {1}",
 };
 
 pub const PREVIEW_WITHOUT_SOURCE: MessageKey = MessageKey {
@@ -936,6 +1085,7 @@ pub const PREVIEW_WITHOUT_SOURCE: MessageKey = MessageKey {
     merapi: "--enable-preview must be used with either -source or --release",
     javac: "--enable-preview must be used with either -source or --release",
     ecj: "--enable-preview must be used with either -source or --release",
+    raw: "compiler.err.preview.without.source.or.release",
 };
 
 pub const PREVIEW_RECOMPILE: MessageKey = MessageKey {
@@ -943,6 +1093,7 @@ pub const PREVIEW_RECOMPILE: MessageKey = MessageKey {
     merapi: "Recompile with -Xlint:preview for details.",
     javac: "Recompile with -Xlint:preview for details.",
     ecj: "Recompile with -Xlint:preview for details.",
+    raw: "compiler.note.preview.recompile",
 };
 
 pub const DEPRECATED_RECOMPILE: MessageKey = MessageKey {
@@ -950,6 +1101,7 @@ pub const DEPRECATED_RECOMPILE: MessageKey = MessageKey {
     merapi: "Recompile with -Xlint:deprecation for details.",
     javac: "Recompile with -Xlint:deprecation for details.",
     ecj: "Recompile with -Xlint:deprecation for details.",
+    raw: "compiler.note.deprecated.recompile",
 };
 
 pub const HAS_BEEN_DEPRECATED: MessageKey = MessageKey {
@@ -957,6 +1109,7 @@ pub const HAS_BEEN_DEPRECATED: MessageKey = MessageKey {
     merapi: "`{0}` in `{1}` has been deprecated",
     javac: "{0} in {1} has been deprecated{2}",
     ecj: "The {0} from the type {1} is deprecated",
+    raw: "compiler.warn.has.been.deprecated: {0}, {1}",
 };
 
 pub const UNCHECKED_METH_INVOCATION_APPLIED: MessageKey = MessageKey {
@@ -964,6 +1117,7 @@ pub const UNCHECKED_METH_INVOCATION_APPLIED: MessageKey = MessageKey {
     merapi: "unchecked invocation of {0} `{1}` in {2} `{3}`",
     javac: "unchecked method invocation: {0} {6} in {2} {3} is applied to given types\n  required: {4}\n  found:    {5}",
     ecj: "Type safety: Unchecked invocation {1}({5}) of the generic {0} {1}({4}) of type {3}",
+    raw: "compiler.warn.unchecked.meth.invocation.applied: {0:kind}, {6}, {4:args}, {5:args}, {2:kind}, {3}",
 };
 
 pub const HAS_BEEN_DEPRECATED_FOR_REMOVAL: MessageKey = MessageKey {
@@ -971,6 +1125,7 @@ pub const HAS_BEEN_DEPRECATED_FOR_REMOVAL: MessageKey = MessageKey {
     merapi: "`{0}` in `{1}` has been deprecated and marked for removal",
     javac: "{0} in {1} has been deprecated and marked for removal{2}",
     ecj: "The {0} from the type {1} has been deprecated and marked for removal",
+    raw: "compiler.warn.has.been.deprecated.for.removal: {0}, {1}",
 };
 
 pub const UNCHECKED_VARARGS_NON_REIFIABLE: MessageKey = MessageKey {
@@ -978,6 +1133,7 @@ pub const UNCHECKED_VARARGS_NON_REIFIABLE: MessageKey = MessageKey {
     merapi: "possible heap pollution from the parameterized varargs type `{0}`",
     javac: "Possible heap pollution from parameterized vararg type {0}",
     ecj: "Type safety: Potential heap pollution via varargs parameter {0}",
+    raw: "compiler.warn.unchecked.varargs.non.reifiable.type: {0}",
 };
 
 pub const CANT_APPLY_REASON: MessageKey = MessageKey {
@@ -985,6 +1141,7 @@ pub const CANT_APPLY_REASON: MessageKey = MessageKey {
     merapi: "{0} `{1}` of {2} `{3}` cannot be applied: {4}",
     javac: "{0} {1} in {2} {3} cannot be applied to given types;\n  reason: {4}",
     ecj: "The {0} {1} of type {3} is not applicable: {4}",
+    raw: "compiler.err.cant.apply.symbol.noargs: {0:kind}, {1}, {2:kind}, {3}, {4:frag}",
 };
 
 pub const CANT_APPLY_DIAMOND: MessageKey = MessageKey {
@@ -992,6 +1149,7 @@ pub const CANT_APPLY_DIAMOND: MessageKey = MessageKey {
     merapi: "cannot infer the type arguments of `{0}`",
     javac: "cannot infer type arguments for {0}",
     ecj: "Cannot infer type arguments for {0}",
+    raw: "compiler.err.cant.apply.diamond: {0}",
 };
 
 pub const CANT_APPLY_DIAMOND_1: MessageKey = MessageKey {
@@ -999,6 +1157,7 @@ pub const CANT_APPLY_DIAMOND_1: MessageKey = MessageKey {
     merapi: "cannot infer the type arguments of `{0}`: {1}",
     javac: "cannot infer type arguments for {0}\n  reason: {1}",
     ecj: "Cannot infer type arguments for {0}",
+    raw: "compiler.err.cant.apply.diamond.1: {0}, {1:frag}",
 };
 
 pub const PROB_FOUND_REQ: MessageKey = MessageKey {
@@ -1006,6 +1165,7 @@ pub const PROB_FOUND_REQ: MessageKey = MessageKey {
     merapi: "mismatched types: {0}",
     javac: "incompatible types: {0}",
     ecj: "Type mismatch: {0}",
+    raw: "compiler.err.prob.found.req: {0:frag}",
 };
 
 pub const FOREACH_NOT_APPLICABLE: MessageKey = MessageKey {
@@ -1013,6 +1173,7 @@ pub const FOREACH_NOT_APPLICABLE: MessageKey = MessageKey {
     merapi: "for-each needs an array or a `java.lang.Iterable`, found `{0}`",
     javac: "for-each not applicable to expression type\n  required: array or java.lang.Iterable\n  found:    {0}",
     ecj: "Can only iterate over an array or an instance of java.lang.Iterable",
+    raw: "compiler.err.foreach.not.applicable.to.type: {0}, (compiler.misc.type.req.array.or.iterable)",
 };
 
 pub const CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE: MessageKey = MessageKey {
@@ -1020,6 +1181,7 @@ pub const CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE: MessageKey = MessageKey {
     merapi: "cannot select a static class from a parameterized type",
     javac: "cannot select a static class from a parameterized type",
     ecj: "The member type {0} cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type {1}",
+    raw: "compiler.err.cant.select.static.class.from.param.type",
 };
 
 pub const ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = MessageKey {
@@ -1027,6 +1189,7 @@ pub const ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = Me
     merapi: "method does not override or implement a method from a supertype: {0}",
     javac: "method does not override or implement a method from a supertype\n  {0}",
     ecj: "The method {1} of type {2} must override or implement a supertype method",
+    raw: "compiler.err.anonymous.diamond.method.does.not.override.superclass: {0:frag}",
 };
 
 pub const ANON_CLASS_IMPL_INTF_NO_ARGS: MessageKey = MessageKey {
@@ -1034,6 +1197,7 @@ pub const ANON_CLASS_IMPL_INTF_NO_ARGS: MessageKey = MessageKey {
     merapi: "an anonymous class implementing an interface cannot have constructor arguments",
     javac: "anonymous class implements interface; cannot have arguments",
     ecj: "Anonymous class implements an interface; it cannot have arguments",
+    raw: "compiler.err.anon.class.impl.intf.no.args",
 };
 
 pub const ENCL_CLASS_REQUIRED: MessageKey = MessageKey {
@@ -1041,6 +1205,7 @@ pub const ENCL_CLASS_REQUIRED: MessageKey = MessageKey {
     merapi: "an enclosing instance that contains `{0}` is required",
     javac: "an enclosing instance that contains {0} is required",
     ecj: "No enclosing instance of type {0} is accessible. Must qualify the allocation with an enclosing instance of type {0} (e.g. x.new A() where x is an instance of {0}).",
+    raw: "compiler.err.encl.class.required: {0}",
 };
 
 pub const QUALIFIED_NEW_OF_STATIC_CLASS: MessageKey = MessageKey {
@@ -1048,6 +1213,7 @@ pub const QUALIFIED_NEW_OF_STATIC_CLASS: MessageKey = MessageKey {
     merapi: "qualified `new` of a static class",
     javac: "qualified new of static class",
     ecj: "Illegal enclosing instance specification for type {0}",
+    raw: "compiler.err.qualified.new.of.static.class",
 };
 
 pub const UNEXPECTED_LAMBDA: MessageKey = MessageKey {
@@ -1055,6 +1221,7 @@ pub const UNEXPECTED_LAMBDA: MessageKey = MessageKey {
     merapi: "lambda expression not expected here: it needs a functional interface target",
     javac: "lambda expression not expected here",
     ecj: "The target type of this expression must be a functional interface",
+    raw: "compiler.err.unexpected.lambda",
 };
 
 pub const UNEXPECTED_MREF: MessageKey = MessageKey {
@@ -1062,6 +1229,7 @@ pub const UNEXPECTED_MREF: MessageKey = MessageKey {
     merapi: "method reference not expected here: it needs a functional interface target",
     javac: "method reference not expected here",
     ecj: "The target type of this expression must be a functional interface",
+    raw: "compiler.err.unexpected.mref",
 };
 
 pub const FUNCTIONAL_PROB: MessageKey = MessageKey {
@@ -1069,6 +1237,7 @@ pub const FUNCTIONAL_PROB: MessageKey = MessageKey {
     merapi: "mismatched types: {0}",
     javac: "incompatible types: {0}",
     ecj: "{1}",
+    raw: "compiler.err.prob.found.req: {0:frag}",
 };
 
 pub const CANT_REF_NON_EFFECTIVELY_FINAL_VAR: MessageKey = MessageKey {
@@ -1076,6 +1245,7 @@ pub const CANT_REF_NON_EFFECTIVELY_FINAL_VAR: MessageKey = MessageKey {
     merapi: "local variable `{0}` is referenced from {1}, so it must be final or effectively final",
     javac: "local variables referenced from {1} must be final or effectively final",
     ecj: "Local variable {0} defined in an enclosing scope must be final or effectively final",
+    raw: "compiler.err.cant.ref.non.effectively.final.var: {0}, {1:frag}",
 };
 
 pub const BAD_FUNCTIONAL_INTF_ANNO: MessageKey = MessageKey {
@@ -1083,6 +1253,7 @@ pub const BAD_FUNCTIONAL_INTF_ANNO: MessageKey = MessageKey {
     merapi: "unexpected @FunctionalInterface annotation: {0}",
     javac: "Unexpected @FunctionalInterface annotation\n  {0}",
     ecj: "Invalid '@FunctionalInterface' annotation; {1} is not a functional interface",
+    raw: "compiler.err.bad.functional.intf.anno.1: {0:frag}",
 };
 
 pub const NOT_DEF_ACCESS_CLASS_INTF: MessageKey = MessageKey {
@@ -1090,6 +1261,7 @@ pub const NOT_DEF_ACCESS_CLASS_INTF: MessageKey = MessageKey {
     merapi: "`{1}.{0}` is defined in an inaccessible class or interface",
     javac: "{1}.{0} is defined in an inaccessible class or interface",
     ecj: "The type {1} is not visible",
+    raw: "compiler.err.not.def.access.class.intf.cant.access: {0}, {1}",
 };
 
 pub const INVALID_MREF: MessageKey = MessageKey {
@@ -1097,6 +1269,7 @@ pub const INVALID_MREF: MessageKey = MessageKey {
     merapi: "invalid {0} reference: {1}",
     javac: "invalid {0} reference\n  {1}",
     ecj: "{2}",
+    raw: "compiler.err.invalid.mref: {0:kind}, {1:frag}",
 };
 
 pub const LAMBDA_BODY_NEITHER_VALUE_NOR_VOID: MessageKey = MessageKey {
@@ -1104,6 +1277,7 @@ pub const LAMBDA_BODY_NEITHER_VALUE_NOR_VOID: MessageKey = MessageKey {
     merapi: "lambda body is neither value nor void compatible",
     javac: "lambda body is neither value nor void compatible",
     ecj: "Lambda expression's signature does not match the signature of the functional interface method",
+    raw: "compiler.err.lambda.body.neither.value.nor.void.compatible",
 };
 
 pub const INCOMPATIBLE_THROWN_MREF: MessageKey = MessageKey {
@@ -1111,6 +1285,7 @@ pub const INCOMPATIBLE_THROWN_MREF: MessageKey = MessageKey {
     merapi: "incompatible thrown types {0} in functional expression",
     javac: "incompatible thrown types {0} in functional expression",
     ecj: "Unhandled exception type {0}",
+    raw: "compiler.err.incompatible.thrown.types.in.mref: {0}",
 };
 
 pub const COMPRESSED_PROB: MessageKey = MessageKey {
@@ -1118,6 +1293,7 @@ pub const COMPRESSED_PROB: MessageKey = MessageKey {
     merapi: "mismatched types: {0}",
     javac: "incompatible types: {0}",
     ecj: "{1}",
+    raw: "compiler.err.prob.found.req: {0:frag}",
 };
 
 pub const COMPRESSED_DIAGS: MessageKey = MessageKey {
@@ -1125,6 +1301,7 @@ pub const COMPRESSED_DIAGS: MessageKey = MessageKey {
     merapi: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
     javac: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
     ecj: "Some messages have been simplified; recompile with -Xdiags:verbose to get full output",
+    raw: "compiler.note.compressed.diags",
 };
 
 pub const ENUM_CANT_BE_INSTANTIATED: MessageKey = MessageKey {
@@ -1132,6 +1309,7 @@ pub const ENUM_CANT_BE_INSTANTIATED: MessageKey = MessageKey {
     merapi: "enum classes may not be instantiated",
     javac: "enum classes may not be instantiated",
     ecj: "Cannot instantiate the type {0}",
+    raw: "compiler.err.enum.cant.be.instantiated",
 };
 
 pub const CALL_TO_SUPER_NOT_ALLOWED_IN_ENUM_CTOR: MessageKey = MessageKey {
@@ -1139,6 +1317,7 @@ pub const CALL_TO_SUPER_NOT_ALLOWED_IN_ENUM_CTOR: MessageKey = MessageKey {
     merapi: "call to `super` not allowed in an enum constructor",
     javac: "call to super not allowed in enum constructor",
     ecj: "Cannot invoke super constructor from enum constructor {0}",
+    raw: "compiler.err.call.to.super.not.allowed.in.enum.ctor",
 };
 
 pub const ENUM_NO_SUBCLASSING: MessageKey = MessageKey {
@@ -1146,6 +1325,7 @@ pub const ENUM_NO_SUBCLASSING: MessageKey = MessageKey {
     merapi: "classes cannot directly extend `java.lang.Enum`",
     javac: "classes cannot directly extend java.lang.Enum",
     ecj: "The type {0} may not subclass Enum explicitly",
+    raw: "compiler.err.enum.no.subclassing",
 };
 
 pub const ENUM_TYPES_NOT_EXTENSIBLE: MessageKey = MessageKey {
@@ -1153,6 +1333,7 @@ pub const ENUM_TYPES_NOT_EXTENSIBLE: MessageKey = MessageKey {
     merapi: "enum classes are not extensible",
     javac: "enum classes are not extensible",
     ecj: "The type {1} cannot subclass the final class {0}",
+    raw: "compiler.err.enum.types.not.extensible",
 };
 
 pub const ENUM_LABEL_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
@@ -1160,6 +1341,7 @@ pub const ENUM_LABEL_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
     merapi: "an enum switch constant case label must be an enumeration constant",
     javac: "an enum switch constant case label must be an enumeration constant",
     ecj: "The qualified case label {0} must be replaced with the unqualified enum constant {1}",
+    raw: "compiler.err.enum.label.must.be.enum.constant",
 };
 
 pub const INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD: MessageKey = MessageKey {
@@ -1167,6 +1349,7 @@ pub const INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD: MessageKey = MessageKey {
     merapi: "invalid {0} constructor in record `{1}`: {2}",
     javac: "invalid {0} constructor in record {1}\n  ({2})",
     ecj: "Invalid {0} constructor in record {1}: {2}",
+    raw: "compiler.err.invalid.canonical.constructor.in.record: {0:frag}, {1}, {2:frag}",
 };
 
 pub const INVALID_ACCESSOR_METHOD_IN_RECORD: MessageKey = MessageKey {
@@ -1174,6 +1357,7 @@ pub const INVALID_ACCESSOR_METHOD_IN_RECORD: MessageKey = MessageKey {
     merapi: "invalid accessor method in record `{0}`: {1}",
     javac: "invalid accessor method in record {0}\n  ({1})",
     ecj: "Invalid accessor method in record {0}: {1}",
+    raw: "compiler.err.invalid.accessor.method.in.record: {0}, {1:frag}",
 };
 
 pub const SEALED_CLASS_MUST_HAVE_SUBCLASSES: MessageKey = MessageKey {
@@ -1181,6 +1365,7 @@ pub const SEALED_CLASS_MUST_HAVE_SUBCLASSES: MessageKey = MessageKey {
     merapi: "sealed class must have subclasses",
     javac: "sealed class must have subclasses",
     ecj: "Sealed class or interface lacks the permits clause and no class or interface from the same compilation unit declares {0} as its direct superclass or superinterface",
+    raw: "compiler.err.sealed.class.must.have.subclasses",
 };
 
 pub const CANT_INHERIT_FROM_SEALED: MessageKey = MessageKey {
@@ -1188,6 +1373,7 @@ pub const CANT_INHERIT_FROM_SEALED: MessageKey = MessageKey {
     merapi: "class is not allowed to extend sealed class `{0}` (as it is not listed in its `permits` clause)",
     javac: "class is not allowed to extend sealed class: {0} (as it is not listed in its 'permits' clause)",
     ecj: "The class {1} cannot extend the class {0} as it is not a permitted subtype of {0}",
+    raw: "compiler.err.cant.inherit.from.sealed: {0}",
 };
 
 pub const NON_SEALED_SEALED_OR_FINAL_EXPECTED: MessageKey = MessageKey {
@@ -1195,6 +1381,7 @@ pub const NON_SEALED_SEALED_OR_FINAL_EXPECTED: MessageKey = MessageKey {
     merapi: "sealed, non-sealed or final modifiers expected",
     javac: "sealed, non-sealed or final modifiers expected",
     ecj: "The class {0} with a sealed direct superclass or a sealed direct superinterface {1} should be declared either final, sealed, or non-sealed",
+    raw: "compiler.err.non.sealed.sealed.or.final.expected",
 };
 
 pub const NON_SEALED_WITH_NO_SEALED_SUPERTYPE: MessageKey = MessageKey {
@@ -1202,6 +1389,7 @@ pub const NON_SEALED_WITH_NO_SEALED_SUPERTYPE: MessageKey = MessageKey {
     merapi: "non-sealed modifier not allowed here: class `{0}` does not have any sealed supertypes",
     javac: "non-sealed modifier not allowed here\n  (class {0} does not have any sealed supertypes)",
     ecj: "A class {0} declared as non-sealed should have either a sealed direct superclass or a sealed direct superinterface",
+    raw: "compiler.err.non.sealed.with.no.sealed.supertype: {0}",
 };
 
 pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
@@ -1209,6 +1397,7 @@ pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
     merapi: "invalid permits clause: {0}",
     javac: "invalid permits clause\n  ({0})",
     ecj: "Permitted type {0} does not declare {1} as a direct supertype",
+    raw: "compiler.err.invalid.permits.clause: {0:frag}",
 };
 
 pub const ANNOTATION_DECL_NOT_ALLOWED_HERE: MessageKey = MessageKey {
@@ -1216,6 +1405,7 @@ pub const ANNOTATION_DECL_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     merapi: "annotation interface declaration not allowed here",
     javac: "annotation interface declaration not allowed here",
     ecj: "The member annotation {0} can only be defined inside a top-level class or interface",
+    raw: "compiler.err.annotation.decl.not.allowed.here",
 };
 
 pub const NOT_ANNOTATION_TYPE: MessageKey = MessageKey {
@@ -1223,6 +1413,7 @@ pub const NOT_ANNOTATION_TYPE: MessageKey = MessageKey {
     merapi: "`{0}` is not an annotation interface",
     javac: "{0} is not an annotation interface",
     ecj: "{0} is not an annotation type",
+    raw: "compiler.err.not.annotation.type: {0}",
 };
 
 pub const ANNOTATION_VALUE_MUST_BE_NAME_VALUE: MessageKey = MessageKey {
@@ -1230,6 +1421,7 @@ pub const ANNOTATION_VALUE_MUST_BE_NAME_VALUE: MessageKey = MessageKey {
     merapi: "annotation values must be of the form `name=value`",
     javac: "annotation values must be of the form 'name=value'",
     ecj: "annotation values must be of the form 'name=value'",
+    raw: "compiler.err.annotation.value.must.be.name.value",
 };
 
 pub const NO_ANNOTATION_MEMBER: MessageKey = MessageKey {
@@ -1237,6 +1429,7 @@ pub const NO_ANNOTATION_MEMBER: MessageKey = MessageKey {
     merapi: "no annotation member `{0}` in `{1}`",
     javac: "no annotation member {0} in {1}",
     ecj: "The attribute {0} is undefined for the annotation type {1}",
+    raw: "compiler.err.no.annotation.member: {0}, {1}",
 };
 
 pub const ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE: MessageKey = MessageKey {
@@ -1244,6 +1437,7 @@ pub const ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE: MessageKey = MessageKey {
     merapi: "annotation value not of an allowable type",
     javac: "annotation value not of an allowable type",
     ecj: "The value for annotation attribute must be a constant expression",
+    raw: "compiler.err.annotation.value.not.allowable.type",
 };
 
 pub const NEW_NOT_ALLOWED_IN_ANNOTATION: MessageKey = MessageKey {
@@ -1251,6 +1445,7 @@ pub const NEW_NOT_ALLOWED_IN_ANNOTATION: MessageKey = MessageKey {
     merapi: "`new` not allowed in an annotation",
     javac: "'new' not allowed in an annotation",
     ecj: "The value for annotation attribute must be a constant expression",
+    raw: "compiler.err.new.not.allowed.in.annotation",
 };
 
 pub const ANNOTATION_VALUE_MUST_BE_ANNOTATION: MessageKey = MessageKey {
@@ -1258,6 +1453,7 @@ pub const ANNOTATION_VALUE_MUST_BE_ANNOTATION: MessageKey = MessageKey {
     merapi: "annotation value must be an annotation",
     javac: "annotation value must be an annotation",
     ecj: "The value for annotation attribute must be an annotation",
+    raw: "compiler.err.annotation.value.must.be.annotation",
 };
 
 pub const ANNOTATION_NOT_VALID_FOR_TYPE: MessageKey = MessageKey {
@@ -1265,6 +1461,7 @@ pub const ANNOTATION_NOT_VALID_FOR_TYPE: MessageKey = MessageKey {
     merapi: "annotation not valid for an element of type `{0}`",
     javac: "annotation not valid for an element of type {0}",
     ecj: "Type mismatch: cannot convert to {0}",
+    raw: "compiler.err.annotation.not.valid.for.type: {0}",
 };
 
 pub const EXPRESSION_NOT_ALLOWABLE_AS_ANNOTATION_VALUE: MessageKey = MessageKey {
@@ -1272,6 +1469,7 @@ pub const EXPRESSION_NOT_ALLOWABLE_AS_ANNOTATION_VALUE: MessageKey = MessageKey 
     merapi: "expression not allowed as annotation value",
     javac: "expression not allowed as annotation value",
     ecj: "The value for annotation attribute must be a constant expression",
+    raw: "compiler.err.expression.not.allowable.as.annotation.value",
 };
 
 pub const ATTRIBUTE_VALUE_MUST_BE_CONSTANT: MessageKey = MessageKey {
@@ -1279,6 +1477,7 @@ pub const ATTRIBUTE_VALUE_MUST_BE_CONSTANT: MessageKey = MessageKey {
     merapi: "element value must be a constant expression",
     javac: "element value must be a constant expression",
     ecj: "The value for annotation attribute must be a constant expression",
+    raw: "compiler.err.attribute.value.must.be.constant",
 };
 
 pub const ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL: MessageKey = MessageKey {
@@ -1286,6 +1485,7 @@ pub const ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL: MessageKey = MessageKey {
     merapi: "annotation value must be a class literal",
     javac: "annotation value must be a class literal",
     ecj: "The value for annotation attribute must be a class literal",
+    raw: "compiler.err.annotation.value.must.be.class.literal",
 };
 
 pub const ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
@@ -1293,6 +1493,7 @@ pub const ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
     merapi: "an enum annotation value must be an enum constant",
     javac: "an enum annotation value must be an enum constant",
     ecj: "The value for annotation attribute must be an enum constant expression",
+    raw: "compiler.err.enum.annotation.must.be.enum.constant",
 };
 
 pub const DUPLICATE_ANNOTATION_MEMBER_VALUE: MessageKey = MessageKey {
@@ -1300,6 +1501,7 @@ pub const DUPLICATE_ANNOTATION_MEMBER_VALUE: MessageKey = MessageKey {
     merapi: "duplicate element `{0}` in annotation @{1}",
     javac: "duplicate element '{0}' in annotation @{1}.",
     ecj: "Duplicate attribute {0} in annotation @{1}",
+    raw: "compiler.err.duplicate.annotation.member.value: {0}, {1}",
 };
 
 pub const ANNOTATION_MISSING_DEFAULT_VALUE: MessageKey = MessageKey {
@@ -1307,6 +1509,7 @@ pub const ANNOTATION_MISSING_DEFAULT_VALUE: MessageKey = MessageKey {
     merapi: "annotation @{0} is missing a default value for the element `{1}`",
     javac: "annotation @{0} is missing a default value for the element '{1}'",
     ecj: "The annotation @{0} must define the attribute {1}",
+    raw: "compiler.err.annotation.missing.default.value: {0}, {1}",
 };
 
 pub const ANNOTATION_MISSING_DEFAULT_VALUE_1: MessageKey = MessageKey {
@@ -1314,6 +1517,7 @@ pub const ANNOTATION_MISSING_DEFAULT_VALUE_1: MessageKey = MessageKey {
     merapi: "annotation @{0} is missing default values for elements {1}",
     javac: "annotation @{0} is missing default values for elements {1}",
     ecj: "The annotation @{0} must define the attributes {1}",
+    raw: "compiler.err.annotation.missing.default.value.1: {0}, {1}",
 };
 
 pub const ANNOTATION_TYPE_NOT_APPLICABLE: MessageKey = MessageKey {
@@ -1321,6 +1525,7 @@ pub const ANNOTATION_TYPE_NOT_APPLICABLE: MessageKey = MessageKey {
     merapi: "annotation interface not applicable to this kind of declaration",
     javac: "annotation interface not applicable to this kind of declaration",
     ecj: "The annotation @{0} is disallowed for this location",
+    raw: "compiler.err.annotation.type.not.applicable",
 };
 
 pub const ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE: MessageKey = MessageKey {
@@ -1328,6 +1533,7 @@ pub const ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE: MessageKey = MessageKey {
     merapi: "annotation @{0} not applicable in this type context",
     javac: "annotation @{0} not applicable in this type context",
     ecj: "The annotation @{0} is disallowed for this location",
+    raw: "compiler.err.annotation.type.not.applicable.to.type: {0}",
 };
 
 pub const DUPLICATE_ANNOTATION_MISSING_CONTAINER: MessageKey = MessageKey {
@@ -1335,6 +1541,7 @@ pub const DUPLICATE_ANNOTATION_MISSING_CONTAINER: MessageKey = MessageKey {
     merapi: "`{0}` is not a repeatable annotation interface",
     javac: "{0} is not a repeatable annotation interface",
     ecj: "Duplicate annotation of non-repeatable type @{0}. Only annotation types marked @Repeatable can be used multiple times at one target.",
+    raw: "compiler.err.duplicate.annotation.missing.container: {0}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION: MessageKey = MessageKey {
@@ -1342,6 +1549,7 @@ pub const INVALID_REPEATABLE_ANNOTATION: MessageKey = MessageKey {
     merapi: "duplicate annotation: `{0}` is annotated with an invalid @Repeatable annotation",
     javac: "duplicate annotation: {0} is annotated with an invalid @Repeatable annotation",
     ecj: "Duplicate annotation: {0} is annotated with an invalid @Repeatable annotation",
+    raw: "compiler.err.invalid.repeatable.annotation: {0}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_NO_VALUE: MessageKey = MessageKey {
@@ -1349,6 +1557,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NO_VALUE: MessageKey = MessageKey {
     merapi: "`{0}` is not a valid @Repeatable, no value element method declared",
     javac: "{0} is not a valid @Repeatable, no value element method declared",
     ecj: "The container annotation type @{0} must declare a member value()",
+    raw: "compiler.err.invalid.repeatable.annotation.no.value: {0}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_VALUE_RETURN: MessageKey = MessageKey {
@@ -1356,6 +1565,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_VALUE_RETURN: MessageKey = MessageKey {
     merapi: "containing annotation interface `{0}` must declare an element named `value` of type `{2}`",
     javac: "containing annotation interface ({0}) must declare an element named 'value' of type {2}",
     ecj: "The value method in the container annotation type @{0} must be of type {2} but is {1}",
+    raw: "compiler.err.invalid.repeatable.annotation.value.return: {0}, , {2}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_ELEM_NONDEFAULT: MessageKey = MessageKey {
@@ -1363,6 +1573,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_ELEM_NONDEFAULT: MessageKey = MessageKey
     merapi: "containing annotation interface `{0}` does not have a default value for element `{1}`",
     javac: "containing annotation interface ({0}) does not have a default value for element {1}",
     ecj: "The container annotation type @{0} must declare a default value for the annotation attribute '{1}'",
+    raw: "compiler.err.invalid.repeatable.annotation.elem.nondefault: {0}, {1}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_RETENTION: MessageKey = MessageKey {
@@ -1370,6 +1581,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_RETENTION: MessageKey = MessageKey {
     merapi: "retention of containing annotation interface `{0}` is shorter than the retention of repeatable annotation interface `{2}`",
     javac: "retention of containing annotation interface ({0}) is shorter than the retention of repeatable annotation interface ({2})",
     ecj: "Retention '{1}' of @{0} is shorter than the retention '{3}' of @{2}",
+    raw: "compiler.err.invalid.repeatable.annotation.retention: {0}, , {2}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_NOT_DOCUMENTED: MessageKey = MessageKey {
@@ -1377,6 +1589,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_DOCUMENTED: MessageKey = MessageKey 
     merapi: "repeatable annotation interface `{1}` is @Documented while containing annotation interface `{0}` is not",
     javac: "repeatable annotation interface ({1}) is @Documented while containing annotation interface ({0}) is not",
     ecj: "The repeatable annotation type @{1} is marked @Documented, but the container annotation type @{0} is not",
+    raw: "compiler.err.invalid.repeatable.annotation.not.documented: {0}, {1}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_NOT_INHERITED: MessageKey = MessageKey {
@@ -1384,6 +1597,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_INHERITED: MessageKey = MessageKey {
     merapi: "repeatable annotation interface `{1}` is @Inherited while containing annotation interface `{0}` is not",
     javac: "repeatable annotation interface ({1}) is @Inherited while containing annotation interface ({0}) is not",
     ecj: "The repeatable annotation type @{1} is marked @Inherited, but the container annotation type @{0} is not",
+    raw: "compiler.err.invalid.repeatable.annotation.not.inherited: {0}, {1}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_INCOMPATIBLE_TARGET: MessageKey = MessageKey {
@@ -1391,6 +1605,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_INCOMPATIBLE_TARGET: MessageKey = Messag
     merapi: "containing annotation interface `{0}` is applicable to more targets than repeatable annotation interface `{1}`",
     javac: "containing annotation interface ({0}) is applicable to more targets than repeatable annotation interface ({1})",
     ecj: "The container annotation type @{0} is allowed at targets where the repeatable annotation type @{1} is not",
+    raw: "compiler.err.invalid.repeatable.annotation.incompatible.target: {0}, {1}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_REPEATED_AND_CONTAINER_PRESENT: MessageKey = MessageKey {
@@ -1398,6 +1613,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_REPEATED_AND_CONTAINER_PRESENT: MessageK
     merapi: "container `{0}` must not be present at the same time as the element it contains",
     javac: "container {0} must not be present at the same time as the element it contains",
     ecj: "The repeatable annotation @{0} may not be present along with its container annotation",
+    raw: "compiler.err.invalid.repeatable.annotation.repeated.and.container.present: {0}",
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE: MessageKey = MessageKey {
@@ -1405,6 +1621,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE: MessageKey = MessageKey 
     merapi: "container `{0}` is not applicable to element `{1}`",
     javac: "container {0} is not applicable to element {1}",
     ecj: "The container annotation type @{0} is disallowed for this location",
+    raw: "compiler.err.invalid.repeatable.annotation.not.applicable: {0}, {1}",
 };
 
 pub const DUPLICATE_ANNOTATION_INVALID_REPEATED: MessageKey = MessageKey {
@@ -1412,6 +1629,7 @@ pub const DUPLICATE_ANNOTATION_INVALID_REPEATED: MessageKey = MessageKey {
     merapi: "annotation `{0}` is not a valid repeatable annotation",
     javac: "annotation {0} is not a valid repeatable annotation",
     ecj: "Duplicate annotation @{0}",
+    raw: "compiler.err.duplicate.annotation.invalid.repeated: {0}",
 };
 
 pub const REPEATED_ANNOTATION_TARGET: MessageKey = MessageKey {
@@ -1419,6 +1637,7 @@ pub const REPEATED_ANNOTATION_TARGET: MessageKey = MessageKey {
     merapi: "repeated annotation target",
     javac: "repeated annotation target",
     ecj: "Duplicate element {0} specified in annotation @Target",
+    raw: "compiler.err.repeated.annotation.target",
 };
 
 pub const CANT_EXTEND_INTF_ANNOTATION: MessageKey = MessageKey {
@@ -1426,6 +1645,7 @@ pub const CANT_EXTEND_INTF_ANNOTATION: MessageKey = MessageKey {
     merapi: "`extends` not allowed for @interfaces",
     javac: "'extends' not allowed for @interfaces",
     ecj: "Annotation type declaration cannot have an explicit superinterface",
+    raw: "compiler.err.cant.extend.intf.annotation",
 };
 
 pub const INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS: MessageKey = MessageKey {
@@ -1433,6 +1653,7 @@ pub const INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS: MessageKey = MessageKey {
     merapi: "annotation interface `{0}` cannot be generic",
     javac: "annotation interface {0} cannot be generic",
     ecj: "Annotation type declaration cannot have type parameters",
+    raw: "compiler.err.intf.annotation.cant.have.type.params: {0}",
 };
 
 pub const INTF_ANNOTATION_MEMBERS_CANT_HAVE_PARAMS: MessageKey = MessageKey {
@@ -1440,6 +1661,7 @@ pub const INTF_ANNOTATION_MEMBERS_CANT_HAVE_PARAMS: MessageKey = MessageKey {
     merapi: "elements in annotation interface declarations cannot declare formal parameters",
     javac: "elements in annotation interface declarations cannot declare formal parameters",
     ecj: "Annotation attributes cannot have parameters",
+    raw: "compiler.err.intf.annotation.members.cant.have.params",
 };
 
 pub const INTF_ANNOTATION_MEMBERS_CANT_HAVE_TYPE_PARAMS: MessageKey = MessageKey {
@@ -1447,6 +1669,7 @@ pub const INTF_ANNOTATION_MEMBERS_CANT_HAVE_TYPE_PARAMS: MessageKey = MessageKey
     merapi: "elements in annotation interface declarations cannot be generic methods",
     javac: "elements in annotation interface declarations cannot be generic methods",
     ecj: "Annotation attributes cannot be generic",
+    raw: "compiler.err.intf.annotation.members.cant.have.type.params",
 };
 
 pub const THROWS_NOT_ALLOWED_IN_INTF_ANNOTATION: MessageKey = MessageKey {
@@ -1454,6 +1677,7 @@ pub const THROWS_NOT_ALLOWED_IN_INTF_ANNOTATION: MessageKey = MessageKey {
     merapi: "throws clause not allowed in @interface members",
     javac: "throws clause not allowed in @interface members",
     ecj: "Annotation attributes cannot have a throws clause",
+    raw: "compiler.err.throws.not.allowed.in.intf.annotation",
 };
 
 pub const INTF_ANNOTATION_MEMBER_CLASH: MessageKey = MessageKey {
@@ -1461,6 +1685,7 @@ pub const INTF_ANNOTATION_MEMBER_CLASH: MessageKey = MessageKey {
     merapi: "annotation interface `{1}` declares an element with the same name as method `{0}`",
     javac: "annotation interface {1} declares an element with the same name as method {0}",
     ecj: "The annotation type {1} cannot override the method {0}",
+    raw: "compiler.err.intf.annotation.member.clash: {0}, {1}",
 };
 
 pub const INVALID_ANNOTATION_MEMBER_TYPE: MessageKey = MessageKey {
@@ -1468,6 +1693,7 @@ pub const INVALID_ANNOTATION_MEMBER_TYPE: MessageKey = MessageKey {
     merapi: "invalid type for annotation interface element",
     javac: "invalid type for annotation interface element",
     ecj: "Invalid type for annotation attribute; only primitive type, String, Class, annotation, enumeration are permitted or 1-dimensional arrays thereof",
+    raw: "compiler.err.invalid.annotation.member.type",
 };
 
 pub const CYCLIC_ANNOTATION_ELEMENT: MessageKey = MessageKey {
@@ -1475,6 +1701,7 @@ pub const CYCLIC_ANNOTATION_ELEMENT: MessageKey = MessageKey {
     merapi: "type of element `{0}` is cyclic",
     javac: "type of element {0} is cyclic",
     ecj: "Cycle detected: the annotation type {0} cannot contain attributes of the annotation type itself",
+    raw: "compiler.err.cyclic.annotation.element: {0}",
 };
 
 pub const DEFAULT_ALLOWED_IN_INTF_ANNOTATION_MEMBER: MessageKey = MessageKey {
@@ -1482,6 +1709,7 @@ pub const DEFAULT_ALLOWED_IN_INTF_ANNOTATION_MEMBER: MessageKey = MessageKey {
     merapi: "default value only allowed in an annotation interface declaration",
     javac: "default value only allowed in an annotation interface declaration",
     ecj: "Syntax error on token \"default\"",
+    raw: "compiler.err.default.allowed.in.intf.annotation.member",
 };
 
 pub const BAD_FUNCTIONAL_INTF_ANNO_NOT_TYPE: MessageKey = MessageKey {
@@ -1489,6 +1717,7 @@ pub const BAD_FUNCTIONAL_INTF_ANNO_NOT_TYPE: MessageKey = MessageKey {
     merapi: "unexpected @FunctionalInterface annotation",
     javac: "Unexpected @FunctionalInterface annotation",
     ecj: "The annotation @FunctionalInterface is disallowed for this location",
+    raw: "compiler.err.bad.functional.intf.anno",
 };
 
 pub const TYPE_ANNOTATION_INADMISSIBLE: MessageKey = MessageKey {
@@ -1496,6 +1725,7 @@ pub const TYPE_ANNOTATION_INADMISSIBLE: MessageKey = MessageKey {
     merapi: "{0} not expected here (to annotate a qualified type, write `{1}.{2}`)",
     javac: "{0} not expected here\n  (to annotate a qualified type, write {1}.{2})",
     ecj: "Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)",
+    raw: "compiler.err.type.annotation.inadmissible: {0:frag}, {1}, {2}",
 };
 
 pub const PKG_ANNOTATIONS_SB_IN_PACKAGE_INFO_JAVA: MessageKey = MessageKey {
@@ -1503,6 +1733,7 @@ pub const PKG_ANNOTATIONS_SB_IN_PACKAGE_INFO_JAVA: MessageKey = MessageKey {
     merapi: "package annotations should be in file package-info.java",
     javac: "package annotations should be in file package-info.java",
     ecj: "Package annotations must be in file package-info.java",
+    raw: "compiler.err.pkg.annotations.sb.in.package-info.java",
 };
 
 pub const RULE_COMPLETES_NORMALLY: MessageKey = MessageKey {
@@ -1510,6 +1741,7 @@ pub const RULE_COMPLETES_NORMALLY: MessageKey = MessageKey {
     merapi: "switch rule completes without providing a value: switch rules in switch expressions must either provide a value or throw",
     javac: "switch rule completes without providing a value\n  (switch rules in switch expressions must either provide a value or throw)",
     ecj: "A switch labeled block in a switch expression must yield a value or throw an an exception",
+    raw: "compiler.err.rule.completes.normally",
 };
 
 pub const SWITCH_EXPRESSION_COMPLETES_NORMALLY: MessageKey = MessageKey {
@@ -1517,6 +1749,7 @@ pub const SWITCH_EXPRESSION_COMPLETES_NORMALLY: MessageKey = MessageKey {
     merapi: "switch expression completes without providing a value: switch expressions must either provide a value or throw for all possible input values",
     javac: "switch expression completes without providing a value\n  (switch expressions must either provide a value or throw for all possible input values)",
     ecj: "A switch labeled block in a switch expression must yield a value or throw an an exception",
+    raw: "compiler.err.switch.expression.completes.normally",
 };
 
 pub const NOT_EXHAUSTIVE: MessageKey = MessageKey {
@@ -1524,6 +1757,7 @@ pub const NOT_EXHAUSTIVE: MessageKey = MessageKey {
     merapi: "the switch expression does not cover all possible input values",
     javac: "the switch expression does not cover all possible input values",
     ecj: "A Switch expression should cover all possible values",
+    raw: "compiler.err.not.exhaustive",
 };
 
 pub const NOT_EXHAUSTIVE_STATEMENT: MessageKey = MessageKey {
@@ -1531,6 +1765,7 @@ pub const NOT_EXHAUSTIVE_STATEMENT: MessageKey = MessageKey {
     merapi: "the switch statement does not cover all possible input values",
     javac: "the switch statement does not cover all possible input values",
     ecj: "An enhanced switch statement should be exhaustive; a default label expected",
+    raw: "compiler.err.not.exhaustive.statement",
 };
 
 pub const NOT_EXHAUSTIVE_DETAILS: MessageKey = MessageKey {
@@ -1538,6 +1773,7 @@ pub const NOT_EXHAUSTIVE_DETAILS: MessageKey = MessageKey {
     merapi: "the switch expression does not cover all possible input values: missing {0}",
     javac: "the switch expression does not cover all possible input values\n  missing patterns:\n{1}",
     ecj: "A Switch expression should cover all possible values",
+    raw: "compiler.err.not.exhaustive.details: {0}",
 };
 
 pub const NOT_EXHAUSTIVE_STATEMENT_DETAILS: MessageKey = MessageKey {
@@ -1545,6 +1781,7 @@ pub const NOT_EXHAUSTIVE_STATEMENT_DETAILS: MessageKey = MessageKey {
     merapi: "the switch statement does not cover all possible input values: missing {0}",
     javac: "the switch statement does not cover all possible input values\n  missing patterns:\n{1}",
     ecj: "An enhanced switch statement should be exhaustive; a default label expected",
+    raw: "compiler.err.not.exhaustive.statement.details: {0}",
 };
 
 pub const SWITCH_EXPRESSION_EMPTY: MessageKey = MessageKey {
@@ -1552,6 +1789,7 @@ pub const SWITCH_EXPRESSION_EMPTY: MessageKey = MessageKey {
     merapi: "switch expression does not have any case clauses",
     javac: "switch expression does not have any case clauses",
     ecj: "A switch expression should have a default case",
+    raw: "compiler.err.switch.expression.empty",
 };
 
 pub const SWITCH_EXPRESSION_NO_RESULT_EXPRESSIONS: MessageKey = MessageKey {
@@ -1559,6 +1797,7 @@ pub const SWITCH_EXPRESSION_NO_RESULT_EXPRESSIONS: MessageKey = MessageKey {
     merapi: "switch expression does not have any result expressions",
     javac: "switch expression does not have any result expressions",
     ecj: "A switch expression should have at least one result expression",
+    raw: "compiler.err.switch.expression.no.result.expressions",
 };
 
 pub const NO_SWITCH_EXPRESSION: MessageKey = MessageKey {
@@ -1566,6 +1805,7 @@ pub const NO_SWITCH_EXPRESSION: MessageKey = MessageKey {
     merapi: "`yield` outside of a switch expression",
     javac: "yield outside of switch expression",
     ecj: "yield outside of switch expression",
+    raw: "compiler.err.no.switch.expression",
 };
 
 pub const NO_SWITCH_EXPRESSION_QUALIFY: MessageKey = MessageKey {
@@ -1573,6 +1813,7 @@ pub const NO_SWITCH_EXPRESSION_QUALIFY: MessageKey = MessageKey {
     merapi: "`yield` outside of a switch expression: to invoke a method called yield, qualify the yield with a receiver or type name",
     javac: "yield outside of switch expression\n  (to invoke a method called yield, qualify the yield with a receiver or type name)",
     ecj: "yield outside of switch expression",
+    raw: "compiler.err.no.switch.expression.qualify",
 };
 
 pub const BREAK_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
@@ -1580,6 +1821,7 @@ pub const BREAK_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
     merapi: "attempt to break out of a switch expression",
     javac: "attempt to break out of a switch expression",
     ecj: "Breaking out of switch expressions not permitted",
+    raw: "compiler.err.break.outside.switch.expression",
 };
 
 pub const CONTINUE_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
@@ -1587,6 +1829,7 @@ pub const CONTINUE_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
     merapi: "attempt to continue out of a switch expression",
     javac: "attempt to continue out of a switch expression",
     ecj: "Continue out of switch expressions not permitted",
+    raw: "compiler.err.continue.outside.switch.expression",
 };
 
 pub const RETURN_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
@@ -1594,6 +1837,7 @@ pub const RETURN_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
     merapi: "attempt to return out of a switch expression",
     javac: "attempt to return out of a switch expression",
     ecj: "Return within switch expressions not permitted",
+    raw: "compiler.err.return.outside.switch.expression",
 };
 
 pub const INCOMPATIBLE_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
@@ -1601,6 +1845,7 @@ pub const INCOMPATIBLE_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
     merapi: "mismatched types in switch expression: `{0}` cannot be converted to `{1}`",
     javac: "incompatible types: bad type in switch expression\n    {0} cannot be converted to {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.incompatible.type.in.switch.expression: (compiler.misc.inconvertible.types: {0}, {1}))",
 };
 
 pub const INCOMPATIBLE_IN_CONDITIONAL: MessageKey = MessageKey {
@@ -1608,6 +1853,7 @@ pub const INCOMPATIBLE_IN_CONDITIONAL: MessageKey = MessageKey {
     merapi: "mismatched types in conditional expression: `{0}` cannot be converted to `{1}`",
     javac: "incompatible types: bad type in conditional expression\n    {0} cannot be converted to {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.incompatible.type.in.conditional: (compiler.misc.inconvertible.types: {0}, {1}))",
 };
 
 pub const POSSIBLE_LOSS_IN_CONDITIONAL: MessageKey = MessageKey {
@@ -1615,6 +1861,7 @@ pub const POSSIBLE_LOSS_IN_CONDITIONAL: MessageKey = MessageKey {
     merapi: "mismatched types in conditional expression: converting `{0}` to `{1}` may lose precision",
     javac: "incompatible types: bad type in conditional expression\n    possible lossy conversion from {0} to {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.incompatible.type.in.conditional: (compiler.misc.possible.loss.of.precision: {0}, {1}))",
 };
 
 pub const MATCH_BINDING_EXISTS: MessageKey = MessageKey {
@@ -1622,6 +1869,7 @@ pub const MATCH_BINDING_EXISTS: MessageKey = MessageKey {
     merapi: "illegal attempt to redefine an existing match binding",
     javac: "illegal attempt to redefine an existing match binding",
     ecj: "A pattern variable with the same name is already defined in the statement",
+    raw: "compiler.err.match.binding.exists",
 };
 
 pub const PREVIEW_FEATURE_DISABLED_PLURAL: MessageKey = MessageKey {
@@ -1629,6 +1877,7 @@ pub const PREVIEW_FEATURE_DISABLED_PLURAL: MessageKey = MessageKey {
     merapi: "{0} are a preview feature and are disabled by default (use --enable-preview to enable {0})",
     javac: "{0} are a preview feature and are disabled by default.\n  (use --enable-preview to enable {0})",
     ecj: "{0} is a preview feature and disabled by default. Use --enable-preview to enable",
+    raw: "compiler.err.preview.feature.disabled.plural: {0:frag}",
 };
 
 pub const PREVIEW_FEATURE_DISABLED: MessageKey = MessageKey {
@@ -1636,6 +1885,7 @@ pub const PREVIEW_FEATURE_DISABLED: MessageKey = MessageKey {
     merapi: "{0} is a preview feature and is disabled by default (use --enable-preview to enable {0})",
     javac: "{0} is a preview feature and is disabled by default.\n  (use --enable-preview to enable {0})",
     ecj: "{0} is a preview feature and disabled by default. Use --enable-preview to enable",
+    raw: "compiler.err.preview.feature.disabled: {0:frag}",
 };
 
 pub const PREVIEW_FEATURE_USE: MessageKey = MessageKey {
@@ -1643,6 +1893,7 @@ pub const PREVIEW_FEATURE_USE: MessageKey = MessageKey {
     merapi: "{0} is a preview feature and may be removed in a future release",
     javac: "{0} is a preview feature and may be removed in a future release.",
     ecj: "You are using a preview language feature that may or may not be supported in a future release",
+    raw: "compiler.warn.preview.feature.use: {0:frag}",
 };
 
 pub const PREVIEW_FEATURE_USE_PLURAL: MessageKey = MessageKey {
@@ -1650,6 +1901,7 @@ pub const PREVIEW_FEATURE_USE_PLURAL: MessageKey = MessageKey {
     merapi: "{0} are a preview feature and may be removed in a future release",
     javac: "{0} are a preview feature and may be removed in a future release.",
     ecj: "You are using a preview language feature that may or may not be supported in a future release",
+    raw: "compiler.warn.preview.feature.use.plural: {0:frag}",
 };
 
 pub const PREVIEW_FILENAME_ADDITIONAL: MessageKey = MessageKey {
@@ -1657,6 +1909,7 @@ pub const PREVIEW_FILENAME_ADDITIONAL: MessageKey = MessageKey {
     merapi: "{0} has additional uses of preview features of Java SE {1}.",
     javac: "{0} has additional uses of preview features of Java SE {1}.",
     ecj: "{0} has additional uses of preview features of Java SE {1}.",
+    raw: "compiler.note.preview.filename.additional: {0:file}, DEFAULT",
 };
 
 pub const PREVIEW_PLURAL_ADDITIONAL: MessageKey = MessageKey {
@@ -1664,6 +1917,7 @@ pub const PREVIEW_PLURAL_ADDITIONAL: MessageKey = MessageKey {
     merapi: "Some input files additionally use preview features of Java SE {1}.",
     javac: "Some input files additionally use preview features of Java SE {1}.",
     ecj: "Some input files additionally use preview features of Java SE {1}.",
+    raw: "compiler.note.preview.plural.additional: DEFAULT",
 };
 
 pub const NOT_A_PROCESSOR_TYPE: MessageKey = MessageKey {
@@ -1671,6 +1925,7 @@ pub const NOT_A_PROCESSOR_TYPE: MessageKey = MessageKey {
     merapi: "not a processor type: `{0}`",
     javac: "not a processor type: {0}",
     ecj: "not a processor type: {0}",
+    raw: "compiler.err.not.a.processor.type: {0}",
 };
 
 pub const PROCESSOR_TYPE_CANNOT_BE_A_RAW_TYPE: MessageKey = MessageKey {
@@ -1678,6 +1933,7 @@ pub const PROCESSOR_TYPE_CANNOT_BE_A_RAW_TYPE: MessageKey = MessageKey {
     merapi: "processor type cannot be a raw type: `{0}`",
     javac: "processor type cannot be a raw type: {0}",
     ecj: "processor type cannot be a raw type: {0}",
+    raw: "compiler.err.processor.type.cannot.be.a.raw.type: {0}",
 };
 
 pub const VAR_NOT_ALLOWED_HERE: MessageKey = MessageKey {
@@ -1685,6 +1941,7 @@ pub const VAR_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     merapi: "`var` is not allowed here",
     javac: "'var' is not allowed here",
     ecj: "'var' is not allowed here",
+    raw: "compiler.err.restricted.type.not.allowed.here: var",
 };
 
 pub const DECONSTRUCTION_PATTERN_VAR_NOT_ALLOWED: MessageKey = MessageKey {
@@ -1692,6 +1949,7 @@ pub const DECONSTRUCTION_PATTERN_VAR_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "deconstruction patterns can only be applied to records, `var` is not allowed",
     javac: "deconstruction patterns can only be applied to records, var is not allowed",
     ecj: "Only record types are permitted in a record pattern",
+    raw: "compiler.err.deconstruction.pattern.var.not.allowed",
 };
 
 pub const PATTERN_TYPE_CANNOT_INFER: MessageKey = MessageKey {
@@ -1699,6 +1957,7 @@ pub const PATTERN_TYPE_CANNOT_INFER: MessageKey = MessageKey {
     merapi: "cannot infer pattern type",
     javac: "cannot infer pattern type",
     ecj: "Cannot infer record pattern types for {0}",
+    raw: "compiler.err.pattern.type.cannot.infer",
 };
 
 pub const DECONSTRUCTION_PATTERN_ONLY_RECORDS: MessageKey = MessageKey {
@@ -1706,6 +1965,7 @@ pub const DECONSTRUCTION_PATTERN_ONLY_RECORDS: MessageKey = MessageKey {
     merapi: "deconstruction patterns can only be applied to records, `{0}` is not a record",
     javac: "deconstruction patterns can only be applied to records, {0} is not a record",
     ecj: "Only record types are permitted in a record pattern",
+    raw: "compiler.err.deconstruction.pattern.only.records: {0}",
 };
 
 pub const INCORRECT_NUMBER_OF_NESTED_PATTERNS: MessageKey = MessageKey {
@@ -1713,6 +1973,7 @@ pub const INCORRECT_NUMBER_OF_NESTED_PATTERNS: MessageKey = MessageKey {
     merapi: "incorrect number of nested patterns: required `{0}`, found `{1}`",
     javac: "incorrect number of nested patterns\n  required: {0}\n  found: {1}",
     ecj: "Record pattern should match the signature of the record declaration",
+    raw: "compiler.err.incorrect.number.of.nested.patterns: {0}, {1}",
 };
 
 pub const PATTERN_DOMINATED: MessageKey = MessageKey {
@@ -1720,6 +1981,7 @@ pub const PATTERN_DOMINATED: MessageKey = MessageKey {
     merapi: "this case label is dominated by a preceding case label",
     javac: "this case label is dominated by a preceding case label",
     ecj: "This case label is dominated by one of the preceding case labels",
+    raw: "compiler.err.pattern.dominated",
 };
 
 pub const DUPLICATE_UNCONDITIONAL_PATTERN: MessageKey = MessageKey {
@@ -1727,6 +1989,7 @@ pub const DUPLICATE_UNCONDITIONAL_PATTERN: MessageKey = MessageKey {
     merapi: "duplicate unconditional pattern",
     javac: "duplicate unconditional pattern",
     ecj: "Duplicate unconditional pattern",
+    raw: "compiler.err.duplicate.unconditional.pattern",
 };
 
 pub const UNCONDITIONAL_PATTERN_AND_DEFAULT: MessageKey = MessageKey {
@@ -1734,6 +1997,7 @@ pub const UNCONDITIONAL_PATTERN_AND_DEFAULT: MessageKey = MessageKey {
     merapi: "switch has both an unconditional pattern and a default label",
     javac: "switch has both an unconditional pattern and a default label",
     ecj: "Switch case cannot have both unconditional pattern and default label",
+    raw: "compiler.err.unconditional.pattern.and.default",
 };
 
 pub const GUARD_HAS_CONSTANT_EXPRESSION_FALSE: MessageKey = MessageKey {
@@ -1741,6 +2005,7 @@ pub const GUARD_HAS_CONSTANT_EXPRESSION_FALSE: MessageKey = MessageKey {
     merapi: "this case label has a guard that is a constant expression with value `false`",
     javac: "this case label has a guard that is a constant expression with value 'false'",
     ecj: "A case label guard cannot have a constant expression with value as 'false'",
+    raw: "compiler.err.guard.has.constant.expression.false",
 };
 
 pub const FLOWS_THROUGH_TO_PATTERN: MessageKey = MessageKey {
@@ -1748,6 +2013,7 @@ pub const FLOWS_THROUGH_TO_PATTERN: MessageKey = MessageKey {
     merapi: "illegal fall-through to a pattern: the previous case label is missing a break",
     javac: "illegal fall-through to a pattern\n  (the previous case label is missing a break)",
     ecj: "Illegal fall-through to a pattern",
+    raw: "compiler.err.flows.through.to.pattern",
 };
 
 pub const FLOWS_THROUGH_FROM_PATTERN: MessageKey = MessageKey {
@@ -1755,6 +2021,7 @@ pub const FLOWS_THROUGH_FROM_PATTERN: MessageKey = MessageKey {
     merapi: "illegal fall-through from a pattern: the current case label is missing a break",
     javac: "illegal fall-through from a pattern\n  (the current case label is missing a break)",
     ecj: "Illegal fall-through from a case label pattern",
+    raw: "compiler.err.flows.through.from.pattern",
 };
 
 pub const INVALID_CASE_LABEL_COMBINATION: MessageKey = MessageKey {
@@ -1762,6 +2029,7 @@ pub const INVALID_CASE_LABEL_COMBINATION: MessageKey = MessageKey {
     merapi: "invalid case label combination",
     javac: "invalid case label combination",
     ecj: "Cannot mix pattern with other case labels",
+    raw: "compiler.err.invalid.case.label.combination",
 };
 
 pub const PATTERN_OR_ENUM_REQ: MessageKey = MessageKey {
@@ -1769,6 +2037,7 @@ pub const PATTERN_OR_ENUM_REQ: MessageKey = MessageKey {
     merapi: "a pattern or enum constant is required",
     javac: "pattern or enum constant required",
     ecj: "Cannot mix pattern with other case labels",
+    raw: "compiler.err.pattern.or.enum.req",
 };
 
 pub const PATTERN_EXPECTED: MessageKey = MessageKey {
@@ -1776,6 +2045,7 @@ pub const PATTERN_EXPECTED: MessageKey = MessageKey {
     merapi: "type pattern expected",
     javac: "type pattern expected",
     ecj: "Cannot mix pattern with other case labels",
+    raw: "compiler.err.pattern.expected",
 };
 
 pub const CANNOT_ASSIGN_NOT_DECLARED_GUARD: MessageKey = MessageKey {
@@ -1783,6 +2053,7 @@ pub const CANNOT_ASSIGN_NOT_DECLARED_GUARD: MessageKey = MessageKey {
     merapi: "cannot assign to `{0}`, as it was not declared inside the guard",
     javac: "cannot assign to {0}, as it was not declared inside the guard",
     ecj: "Local variable {0} referenced from a guard must be final or effectively final",
+    raw: "compiler.err.cannot.assign.not.declared.guard: {0}",
 };
 
 pub const CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
@@ -1790,6 +2061,7 @@ pub const CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
     merapi: "assignment to initialized field `{0}` may only appear after an explicit constructor invocation",
     javac: "assignment to initialized field '{0}' may only appear after an explicit constructor invocation",
     ecj: "Cannot assign field '{0}' in an early construction context, because it has an initializer",
+    raw: "compiler.err.cant.assign.initialized.before.ctor.called: {0}",
 };
 
 pub const IS_PREVIEW: MessageKey = MessageKey {
@@ -1797,6 +2069,7 @@ pub const IS_PREVIEW: MessageKey = MessageKey {
     merapi: "`{0}` is a preview API and is disabled by default (use --enable-preview to enable preview APIs)",
     javac: "{0} is a preview API and is disabled by default.\n  (use --enable-preview to enable preview APIs)",
     ecj: "{0} is a preview API and disabled by default. Use --enable-preview to enable",
+    raw: "compiler.err.is.preview: {0}",
 };
 
 pub const IS_PREVIEW_WARN: MessageKey = MessageKey {
@@ -1804,6 +2077,7 @@ pub const IS_PREVIEW_WARN: MessageKey = MessageKey {
     merapi: "`{0}` is a preview API and may be removed in a future release",
     javac: "{0} is a preview API and may be removed in a future release.",
     ecj: "You are using an API that is part of a preview feature and may be removed in future",
+    raw: "compiler.warn.is.preview: {0}",
 };
 
 pub const IS_PREVIEW_REFLECTIVE: MessageKey = MessageKey {
@@ -1811,6 +2085,7 @@ pub const IS_PREVIEW_REFLECTIVE: MessageKey = MessageKey {
     merapi: "`{0}` is a reflective preview API and may be removed in a future release",
     javac: "{0} is a reflective preview API and may be removed in a future release.",
     ecj: "You are using an API that is part of a preview feature and may be removed in future",
+    raw: "compiler.warn.is.preview.reflective: {0}",
 };
 
 pub const UNNAMED_CLASS_PACKAGE: MessageKey = MessageKey {
@@ -1818,6 +2093,7 @@ pub const UNNAMED_CLASS_PACKAGE: MessageKey = MessageKey {
     merapi: "an unnamed class must not have a package declaration",
     javac: "unnamed class should not have package declaration",
     ecj: "Implicitly declared class must not have a package declaration",
+    raw: "compiler.err.unnamed.class.should.not.have.package.declaration",
 };
 
 pub const UNNAMED_CLASS_NO_MAIN: MessageKey = MessageKey {
@@ -1825,6 +2101,7 @@ pub const UNNAMED_CLASS_NO_MAIN: MessageKey = MessageKey {
     merapi: "an unnamed class must declare a `void main()` or `void main(String[] args)` method",
     javac: "unnamed class does not have main method in the form of void main() or void main(String[] args)",
     ecj: "Implicitly declared class must have a candidate main method",
+    raw: "compiler.err.unnamed.class.does.not.have.main.method",
 };
 
 pub const IMPLICIT_CLASS_PACKAGE: MessageKey = MessageKey {
@@ -1832,6 +2109,7 @@ pub const IMPLICIT_CLASS_PACKAGE: MessageKey = MessageKey {
     merapi: "a compact source file must not have a package declaration",
     javac: "compact source file should not have package declaration",
     ecj: "Implicitly declared class must not have a package declaration",
+    raw: "compiler.err.implicit.class.should.not.have.package.declaration",
 };
 
 pub const IMPLICIT_CLASS_NO_MAIN: MessageKey = MessageKey {
@@ -1839,6 +2117,7 @@ pub const IMPLICIT_CLASS_NO_MAIN: MessageKey = MessageKey {
     merapi: "a compact source file must declare a `void main()` or `void main(String[] args)` method",
     javac: "compact source file does not have main method in the form of void main() or void main(String[] args)",
     ecj: "Implicitly declared class must have a candidate main method",
+    raw: "compiler.err.implicit.class.does.not.have.main.method",
 };
 
 pub const MODULE_NOT_FOUND: MessageKey = MessageKey {
@@ -1846,6 +2125,7 @@ pub const MODULE_NOT_FOUND: MessageKey = MessageKey {
     merapi: "module `{0}` not found",
     javac: "module not found: {0}",
     ecj: "The import {0} cannot be resolved",
+    raw: "compiler.err.module.not.found: {0}",
 };
 
 pub const POSSIBLE_LOSS_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
@@ -1853,6 +2133,7 @@ pub const POSSIBLE_LOSS_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
     merapi: "mismatched types in switch expression: converting `{0}` to `{1}` may lose precision",
     javac: "incompatible types: bad type in switch expression\n    possible lossy conversion from {0} to {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.incompatible.type.in.switch.expression: (compiler.misc.possible.loss.of.precision: {0}, {1}))",
 };
 
 pub const RETURN_BEFORE_SUPERCLASS_INITIALIZED: MessageKey = MessageKey {
@@ -1860,6 +2141,7 @@ pub const RETURN_BEFORE_SUPERCLASS_INITIALIZED: MessageKey = MessageKey {
     merapi: "`return` not allowed before an explicit constructor invocation",
     javac: "'return' not allowed before explicit constructor invocation",
     ecj: "return statement not allowed in an early construction context",
+    raw: "compiler.err.return.before.superclass.initialized",
 };
 
 pub const FEATURE_NOT_SUPPORTED_IN_SOURCE: MessageKey = MessageKey {
@@ -1867,6 +2149,7 @@ pub const FEATURE_NOT_SUPPORTED_IN_SOURCE: MessageKey = MessageKey {
     merapi: "{0} is not supported in -source {1} (use -source {2} or higher to enable {0})",
     javac: "{0} is not supported in -source {1}\n  (use -source {2} or higher to enable {0})",
     ecj: "{0} is only available with source level {2} and above",
+    raw: "compiler.err.feature.not.supported.in.source: {0:frag}, {1}, {2}",
 };
 
 pub const FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL: MessageKey = MessageKey {
@@ -1874,6 +2157,7 @@ pub const FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL: MessageKey = MessageKey {
     merapi: "{0} are not supported in -source {1} (use -source {2} or higher to enable {0})",
     javac: "{0} are not supported in -source {1}\n  (use -source {2} or higher to enable {0})",
     ecj: "{0} are only available with source level {2} and above",
+    raw: "compiler.err.feature.not.supported.in.source.plural: {0:frag}, {1}, {2}",
 };
 
 pub const RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW: MessageKey = MessageKey {
@@ -1881,6 +2165,7 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW: MessageKey = MessageKey {
     merapi: "`{0}` may become a restricted type name in a future release",
     javac: "'{0}' may become a restricted type name in a future release and may be unusable for type declarations or as the element type of an array",
     ecj: "'{0}' is not a valid type name",
+    raw: "compiler.warn.restricted.type.not.allowed.preview: {0}",
 };
 
 pub const INVALID_YIELD_FUTURE: MessageKey = MessageKey {
@@ -1888,6 +2173,7 @@ pub const INVALID_YIELD_FUTURE: MessageKey = MessageKey {
     merapi: "`yield` may become a restricted identifier in a future release; qualify the method call with a receiver or a type name",
     javac: "'yield' may become a restricted identifier in a future release\n  (to invoke a method called yield, qualify the yield with a receiver or type name)",
     ecj: "restricted identifier yield not allowed here - method calls need to be qualified",
+    raw: "compiler.warn.invalid.yield",
 };
 
 pub const CANT_APPLY_DIAMOND_SOURCE: MessageKey = MessageKey {
@@ -1895,6 +2181,7 @@ pub const CANT_APPLY_DIAMOND_SOURCE: MessageKey = MessageKey {
     merapi: "cannot infer the type arguments of `{0}`: {1}",
     javac: "cannot infer type arguments for {0}\n  reason: {1}",
     ecj: "'<>' cannot be used with anonymous classes",
+    raw: "compiler.err.cant.apply.diamond.1: {0}, {1:frag}",
 };
 
 pub const PACKAGE_NOT_VISIBLE_DOES_NOT_READ: MessageKey = MessageKey {
@@ -1902,6 +2189,7 @@ pub const PACKAGE_NOT_VISIBLE_DOES_NOT_READ: MessageKey = MessageKey {
     merapi: "package `{0}` is not visible: it is declared in module `{1}`, but module `{2}` does not read it",
     javac: "package {0} is not visible\n  (package {0} is declared in module {1}, but module {2} does not read it)",
     ecj: "The package {0} is not accessible",
+    raw: "compiler.err.package.not.visible: {0}, (compiler.misc.not.def.access.does.not.read: {2}, {0}, {1})",
 };
 
 pub const PACKAGE_NOT_VISIBLE_NOT_IN_GRAPH: MessageKey = MessageKey {
@@ -1909,6 +2197,7 @@ pub const PACKAGE_NOT_VISIBLE_NOT_IN_GRAPH: MessageKey = MessageKey {
     merapi: "package `{0}` is not visible: it is declared in module `{1}`, which is not in the module graph",
     javac: "package {0} is not visible\n  (package {0} is declared in module {1}, which is not in the module graph)",
     ecj: "The package {0} is not accessible",
+    raw: "compiler.err.package.not.visible: {0}, (compiler.misc.not.def.access.does.not.read.from.unnamed: {0}, {1})",
 };
 
 pub const PACKAGE_NOT_VISIBLE_UNNAMED: MessageKey = MessageKey {
@@ -1916,6 +2205,7 @@ pub const PACKAGE_NOT_VISIBLE_UNNAMED: MessageKey = MessageKey {
     merapi: "package `{0}` is not visible: it is declared in the unnamed module, but module `{1}` does not read it",
     javac: "package {0} is not visible\n  (package {0} is declared in the unnamed module, but module {1} does not read it)",
     ecj: "The package {0} is not accessible",
+    raw: "compiler.err.package.not.visible: {0}, (compiler.misc.not.def.access.does.not.read.unnamed: {0}, {1})",
 };
 
 pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED: MessageKey = MessageKey {
@@ -1923,6 +2213,7 @@ pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED: MessageKey = MessageKey {
     merapi: "package `{0}` is not visible: it is declared in module `{1}`, which does not export it",
     javac: "package {0} is not visible\n  (package {0} is declared in module {1}, which does not export it)",
     ecj: "The package {0} is not accessible",
+    raw: "compiler.err.package.not.visible: {0}, (compiler.misc.not.def.access.not.exported: {0}, {1})",
 };
 
 pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO: MessageKey = MessageKey {
@@ -1930,6 +2221,7 @@ pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO: MessageKey = MessageKey {
     merapi: "package `{0}` is not visible: it is declared in module `{1}`, which does not export it to module `{2}`",
     javac: "package {0} is not visible\n  (package {0} is declared in module {1}, which does not export it to module {2})",
     ecj: "The package {0} is not accessible",
+    raw: "compiler.err.package.not.visible: {0}, (compiler.misc.not.def.access.not.exported.to.module: {0}, {1}, {2})",
 };
 
 pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO_UNNAMED: MessageKey = MessageKey {
@@ -1937,6 +2229,7 @@ pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO_UNNAMED: MessageKey = MessageKey {
     merapi: "package `{0}` is not visible: it is declared in module `{1}`, which does not export it to the unnamed module",
     javac: "package {0} is not visible\n  (package {0} is declared in module {1}, which does not export it to the unnamed module)",
     ecj: "The package {0} is not accessible",
+    raw: "compiler.err.package.not.visible: {0}, (compiler.misc.not.def.access.not.exported.to.module.from.unnamed: {0}, {1})",
 };
 
 pub const REQUIRED_MODULE_NOT_FOUND: MessageKey = MessageKey {
@@ -1944,6 +2237,7 @@ pub const REQUIRED_MODULE_NOT_FOUND: MessageKey = MessageKey {
     merapi: "module `{0}` not found",
     javac: "module not found: {0}",
     ecj: "{0} cannot be resolved to a module",
+    raw: "compiler.err.module.not.found: {0}",
 };
 
 pub const TARGET_MODULE_NOT_FOUND: MessageKey = MessageKey {
@@ -1951,6 +2245,7 @@ pub const TARGET_MODULE_NOT_FOUND: MessageKey = MessageKey {
     merapi: "module `{0}` not found",
     javac: "module not found: {0}",
     ecj: "{0} cannot be resolved to a module",
+    raw: "compiler.err.module.not.found: {0}",
 };
 
 pub const DUPLICATE_REQUIRES: MessageKey = MessageKey {
@@ -1958,6 +2253,7 @@ pub const DUPLICATE_REQUIRES: MessageKey = MessageKey {
     merapi: "duplicate `requires {0}`",
     javac: "duplicate requires: {0}",
     ecj: "Duplicate requires entry: {0}",
+    raw: "compiler.err.duplicate.requires: {0}",
 };
 
 pub const CONFLICTING_EXPORTS: MessageKey = MessageKey {
@@ -1965,6 +2261,7 @@ pub const CONFLICTING_EXPORTS: MessageKey = MessageKey {
     merapi: "duplicate or conflicting `exports {0}`",
     javac: "duplicate or conflicting exports: {0}",
     ecj: "Duplicate exports entry: {0}",
+    raw: "compiler.err.conflicting.exports: {0}",
 };
 
 pub const CONFLICTING_OPENS: MessageKey = MessageKey {
@@ -1972,6 +2269,7 @@ pub const CONFLICTING_OPENS: MessageKey = MessageKey {
     merapi: "duplicate or conflicting `opens {0}`",
     javac: "duplicate or conflicting opens: {0}",
     ecj: "Duplicate opens entry: {0}",
+    raw: "compiler.err.conflicting.opens: {0}",
 };
 
 pub const CONFLICTING_EXPORTS_TO_MODULE: MessageKey = MessageKey {
@@ -1979,6 +2277,7 @@ pub const CONFLICTING_EXPORTS_TO_MODULE: MessageKey = MessageKey {
     merapi: "duplicate or conflicting exports to module `{0}`",
     javac: "duplicate or conflicting exports to module: {0}",
     ecj: "Duplicate module {0}",
+    raw: "compiler.err.conflicting.exports.to.module: {0}",
 };
 
 pub const CONFLICTING_OPENS_TO_MODULE: MessageKey = MessageKey {
@@ -1986,6 +2285,7 @@ pub const CONFLICTING_OPENS_TO_MODULE: MessageKey = MessageKey {
     merapi: "duplicate or conflicting opens to module `{0}`",
     javac: "duplicate or conflicting opens to module: {0}",
     ecj: "Duplicate module {0}",
+    raw: "compiler.err.conflicting.opens.to.module: {0}",
 };
 
 pub const NO_OPENS_UNLESS_STRONG: MessageKey = MessageKey {
@@ -1993,6 +2293,7 @@ pub const NO_OPENS_UNLESS_STRONG: MessageKey = MessageKey {
     merapi: "`opens` is only allowed in modules that are not `open`",
     javac: "'opens' only allowed in strong modules",
     ecj: "opens statement is not allowed, as module {0} is declared open",
+    raw: "compiler.err.no.opens.unless.strong",
 };
 
 pub const DUPLICATE_USES: MessageKey = MessageKey {
@@ -2000,6 +2301,7 @@ pub const DUPLICATE_USES: MessageKey = MessageKey {
     merapi: "duplicate `uses {0}`",
     javac: "duplicate uses: {0}",
     ecj: "Duplicate uses entry: {0}",
+    raw: "compiler.err.duplicate.uses: {0}",
 };
 
 pub const DUPLICATE_PROVIDES: MessageKey = MessageKey {
@@ -2007,6 +2309,7 @@ pub const DUPLICATE_PROVIDES: MessageKey = MessageKey {
     merapi: "duplicate `provides {0} with {1}`",
     javac: "duplicate provides: service {0}, implementation {1}",
     ecj: "Duplicate service entry: {1}",
+    raw: "compiler.err.duplicate.provides: {0}, {1}",
 };
 
 pub const SERVICE_IMPLEMENTATION_IS_ABSTRACT: MessageKey = MessageKey {
@@ -2014,6 +2317,7 @@ pub const SERVICE_IMPLEMENTATION_IS_ABSTRACT: MessageKey = MessageKey {
     merapi: "the service implementation `{0}` is abstract",
     javac: "the service implementation is an abstract class: {0}",
     ecj: "Invalid service implementation {0}, the type must be a public, top-level, non-abstract class",
+    raw: "compiler.err.service.implementation.is.abstract: {0}",
 };
 
 pub const SERVICE_IMPLEMENTATION_NOT_SUBTYPE: MessageKey = MessageKey {
@@ -2021,6 +2325,7 @@ pub const SERVICE_IMPLEMENTATION_NOT_SUBTYPE: MessageKey = MessageKey {
     merapi: "the service implementation must be a subtype of the service, or have a public static no-args `provider` method returning it",
     javac: "the service implementation type must be a subtype of the service interface type, or have a public static no-args method named \"provider\" returning the service implementation",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.service.implementation.must.be.subtype.of.service.interface",
 };
 
 pub const SERVICE_IMPLEMENTATION_IS_INNER: MessageKey = MessageKey {
@@ -2028,6 +2333,7 @@ pub const SERVICE_IMPLEMENTATION_IS_INNER: MessageKey = MessageKey {
     merapi: "the service implementation `{0}` is an inner class",
     javac: "the service implementation is an inner class: {0}",
     ecj: "Invalid service implementation {0}, the type must be a public, top-level, non-abstract class",
+    raw: "compiler.err.service.implementation.is.inner: {0}",
 };
 
 pub const SERVICE_IMPLEMENTATION_NO_DEFAULT_CTOR: MessageKey = MessageKey {
@@ -2035,6 +2341,7 @@ pub const SERVICE_IMPLEMENTATION_NO_DEFAULT_CTOR: MessageKey = MessageKey {
     merapi: "the service implementation `{0}` does not have a default constructor",
     javac: "the service implementation does not have a default constructor: {0}",
     ecj: "The service implementation {0} must define a public static provider method or a no-arg constructor",
+    raw: "compiler.err.service.implementation.doesnt.have.a.no.args.constructor: {0}",
 };
 
 pub const SERVICE_IMPLEMENTATION_CTOR_NOT_PUBLIC: MessageKey = MessageKey {
@@ -2042,6 +2349,7 @@ pub const SERVICE_IMPLEMENTATION_CTOR_NOT_PUBLIC: MessageKey = MessageKey {
     merapi: "the no-args constructor of the service implementation `{0}` is not public",
     javac: "the no arguments constructor of the service implementation is not public: {0}",
     ecj: "The service implementation {0} must define a public static provider method or a no-arg constructor",
+    raw: "compiler.err.service.implementation.no.args.constructor.not.public: {0}",
 };
 
 pub const SERVICE_IMPLEMENTATION_NOT_IN_MODULE: MessageKey = MessageKey {
@@ -2049,6 +2357,7 @@ pub const SERVICE_IMPLEMENTATION_NOT_IN_MODULE: MessageKey = MessageKey {
     merapi: "the service implementation must be defined in the same module as the `provides` directive",
     javac: "service implementation must be defined in the same module as the provides directive",
     ecj: "Service implementation {0} is not defined in the module with the provides directive",
+    raw: "compiler.err.service.implementation.not.in.right.module",
 };
 
 pub const PACKAGE_EMPTY_OR_NOT_FOUND: MessageKey = MessageKey {
@@ -2056,6 +2365,7 @@ pub const PACKAGE_EMPTY_OR_NOT_FOUND: MessageKey = MessageKey {
     merapi: "package `{0}` is empty or does not exist",
     javac: "package is empty or does not exist: {0}",
     ecj: "The package {0} does not exist or is empty",
+    raw: "compiler.err.package.empty.or.not.found: {0}",
 };
 
 pub const CYCLIC_REQUIRES: MessageKey = MessageKey {
@@ -2063,6 +2373,7 @@ pub const CYCLIC_REQUIRES: MessageKey = MessageKey {
     merapi: "cyclic dependence involving `{0}`",
     javac: "cyclic dependence involving {0}",
     ecj: "Cycle exists in module dependencies, Module {0} requires itself via {0}",
+    raw: "compiler.err.cyclic.requires: {0}",
 };
 
 pub const MODULE_DECL_SB_IN_MODULE_INFO: MessageKey = MessageKey {
@@ -2070,6 +2381,7 @@ pub const MODULE_DECL_SB_IN_MODULE_INFO: MessageKey = MessageKey {
     merapi: "module declarations must be in a file named `module-info.java`",
     javac: "module declarations should be in a file named module-info.java",
     ecj: "Module declarations must be in a file named module-info.java",
+    raw: "compiler.err.module.decl.sb.in.module-info.java",
 };
 
 pub const FILE_SB_ON_SOURCE_OR_PATCH_PATH_FOR_MODULE: MessageKey = MessageKey {
@@ -2077,6 +2389,7 @@ pub const FILE_SB_ON_SOURCE_OR_PATCH_PATH_FOR_MODULE: MessageKey = MessageKey {
     merapi: "this file is not on the source path or on a patch path of its module",
     javac: "file should be on source path, or on patch path for module",
     ecj: "file should be on source path, or on patch path for module",
+    raw: "compiler.err.file.sb.on.source.or.patch.path.for.module",
 };
 
 pub const FILE_PATCHED_AND_MSP: MessageKey = MessageKey {
@@ -2084,6 +2397,7 @@ pub const FILE_PATCHED_AND_MSP: MessageKey = MessageKey {
     merapi: "this file is patched into module `{0}` but is on the module source path of module `{1}`",
     javac: "file accessible from both --patch-module and --module-source-path, but belongs to a different module on each path: {0}, {1}",
     ecj: "file accessible from both --patch-module and --module-source-path, but belongs to a different module on each path: {0}, {1}",
+    raw: "compiler.err.file.patched.and.msp: {0}, {1}",
 };
 
 pub const NOT_IN_MODULE_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
@@ -2091,6 +2405,7 @@ pub const NOT_IN_MODULE_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
     merapi: "this file is not in a module on the module source path",
     javac: "not in a module on the module source path",
     ecj: "not in a module on the module source path",
+    raw: "compiler.err.not.in.module.on.module.source.path",
 };
 
 pub const MODIFIER_NOT_ALLOWED_HERE_REQUIRES: MessageKey = MessageKey {
@@ -2098,6 +2413,7 @@ pub const MODIFIER_NOT_ALLOWED_HERE_REQUIRES: MessageKey = MessageKey {
     merapi: "modifier `{0}` is not allowed here",
     javac: "modifier {0} not allowed here",
     ecj: "Illegal modifier for the requires statement; only transitive and static are permitted",
+    raw: "compiler.err.mod.not.allowed.here: {0}",
 };
 
 pub const TOO_MANY_MODULES: MessageKey = MessageKey {
@@ -2105,6 +2421,7 @@ pub const TOO_MANY_MODULES: MessageKey = MessageKey {
     merapi: "too many module declarations found",
     javac: "too many module declarations found",
     ecj: "too many module declarations found",
+    raw: "compiler.err.too.many.modules",
 };
 
 pub const MODULE_NOT_FOUND_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
@@ -2112,6 +2429,7 @@ pub const MODULE_NOT_FOUND_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
     merapi: "module not found on the module source path",
     javac: "module not found on module source path",
     ecj: "module not found on module source path",
+    raw: "compiler.err.module.not.found.on.module.source.path",
 };
 
 pub const MODULE_NAME_MISMATCH: MessageKey = MessageKey {
@@ -2119,6 +2437,7 @@ pub const MODULE_NAME_MISMATCH: MessageKey = MessageKey {
     merapi: "module name `{0}` does not match the expected name `{1}`",
     javac: "module name {0} does not match expected name {1}",
     ecj: "module name {0} does not match expected name {1}",
+    raw: "compiler.err.module.name.mismatch: {0}, {1}",
 };
 
 pub const INCUBATING_MODULES: MessageKey = MessageKey {
@@ -2126,4 +2445,5 @@ pub const INCUBATING_MODULES: MessageKey = MessageKey {
     merapi: "using incubating module(s): {0}",
     javac: "using incubating module(s): {0}",
     ecj: "using incubating module(s): {0}",
+    raw: "compiler.warn.incubating.modules: {0}",
 };
