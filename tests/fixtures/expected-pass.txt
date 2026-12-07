@@ -695,3 +695,4 @@ errors/primitive-patterns-removed
 errors/switch-missing-cases
 errors/synchronized-null
 errors/value-classes-disabled
+basic/preview28-value-class-descriptors
