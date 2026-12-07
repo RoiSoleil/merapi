@@ -1,4 +1,5 @@
-use merapi_model::{ClassId, Flags, MethodId, Type, Wildcard};
+use merapi_model::{ClassId, ClassSource, Flags, MethodId, Type, Wildcard};
+use merapi_span::Symbol;
 use parking_lot::RwLock;
 use rustc_hash::FxHashMap;
 
@@ -164,6 +165,9 @@ impl Types<'_> {
                             .unwrap_or_else(|| self.method_type(&site, o)),
                     );
                     self.is_same_method_type(&oe, &erased)
+                        || (o.class != m.class
+                            && self.is_subclass(o.class, m.class)
+                            && self.bridged_in(o.class, name, info.descriptor))
                 });
                 if !dup {
                     out.push(m);
@@ -257,6 +261,15 @@ impl Types<'_> {
         let d = self.compute_descriptor(class);
         self.descriptors.map.write().insert(class, d.clone());
         d
+    }
+
+    fn bridged_in(&self, class: ClassId, name: Symbol, descriptor: Symbol) -> bool {
+        matches!(self.model.source(class), ClassSource::Source(_))
+            || self.info(class).is_some_and(|i| {
+                i.methods
+                    .iter()
+                    .any(|x| x.name == name && x.descriptor == descriptor)
+            })
     }
 
     fn closure_methods(&self, class: ClassId) -> Vec<MethodId> {

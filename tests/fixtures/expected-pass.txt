@@ -668,3 +668,4 @@ basic/preview21-nested-text-block-template-lint
 basic/record-pattern-type-var-bound
 basic/qualified-super-boxed-incdec
 basic/implicit-outer-instance-choice
+basic/lambda-bridges-bridged-interface
