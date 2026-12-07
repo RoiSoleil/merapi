@@ -215,6 +215,20 @@ impl Scan {
             TEXT_BLOCK if t.parent().is_none_or(|p| p.kind() != STRING_TEMPLATE) => {
                 self.report(Feature::TextBlocks, t.text_range().start())
             }
+            UNDERSCORE if self.case_underscore_rejected() => {
+                let top_level = t
+                    .parent()
+                    .filter(|p| p.kind() == MATCH_ALL_PATTERN)
+                    .and_then(|p| p.parent())
+                    .is_some_and(|p| p.kind() == CASE_PATTERN);
+                if top_level {
+                    let at = Span::new(self.file, TextRange::empty(t.text_range().start()));
+                    self.out.push(
+                        Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE)
+                            .at(at),
+                    );
+                }
+            }
             UNDERSCORE if self.source >= 9 => {
                 let named = t.parent().is_some_and(|p| {
                     matches!(
@@ -243,6 +257,10 @@ impl Scan {
         }
     }
 
+    fn case_underscore_rejected(&self) -> bool {
+        self.lang.javac >= 28 && Feature::UnnamedVariables.allowed_in(self.source)
+    }
+
     fn allows(&self, f: Feature) -> bool {
         !self.lang.needs_check(f)
     }
@@ -268,7 +286,10 @@ impl Scan {
     fn token_wanted(&self, kind: merapi_syntax::SyntaxKind) -> bool {
         match kind {
             TEXT_BLOCK => !self.allows(Feature::TextBlocks),
-            UNDERSCORE => self.source >= 9 && !self.allows(Feature::UnnamedVariables),
+            UNDERSCORE => {
+                (self.source >= 9 && !self.allows(Feature::UnnamedVariables))
+                    || self.case_underscore_rejected()
+            }
             _ => false,
         }
     }

@@ -712,6 +712,13 @@ pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
     raw: "compiler.err.type.found.req: {0:frag}, (compiler.misc.type.req.ref)",
 };
 
+pub const USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE: MessageKey = MessageKey {
+    code: "M2660",
+    merapi: "`_` is not allowed here: it can only name an unused variable",
+    javac: "underscore not allowed here",
+    ecj: "As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters",
+};
+
 pub const TYPE_FOUND_REQ_IDENTITY: MessageKey = MessageKey {
     code: "M2659",
     merapi: "expected an identity class type, found `{0}`",
