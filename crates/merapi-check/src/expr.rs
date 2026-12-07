@@ -77,6 +77,31 @@ impl<'a, 'c> Attr<'a, 'c> {
         v
     }
 
+    fn early_field_select(&mut self, this: &SyntaxNode, class: ClassId) -> bool {
+        if self.cx.sources.options.javac < 28 {
+            return false;
+        }
+        let Some(select) = this.parent().and_then(ast::FieldAccess::cast) else {
+            return false;
+        };
+        if select.receiver().map(|r| r.syntax().clone()).as_ref() != Some(this) {
+            return false;
+        }
+        let Some(name) = select.name() else {
+            return false;
+        };
+        let text = ast::token_name(&name);
+        let found = self
+            .lookup_field(class, &text, self.cx.class)
+            .found()
+            .is_some();
+        if found {
+            let at = self.this_at(select.syntax());
+            self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[text.to_string()]);
+        }
+        found
+    }
+
     fn expr_inner(&mut self, e: &ast::Expr) -> Expr {
         let node = e.syntax();
         let pos = pref(node);
@@ -104,6 +129,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 let at = self.this_at(node);
                                 let early = self.outer_level_early(c);
                                 self.this_unavailable(early, at);
+                                if early {
+                                    self.early_field_select(node, c);
+                                }
                                 return Expr::error(pos);
                             }
                             return Expr::new(ExprKind::OuterThis { class: c }, ty, pos);
@@ -127,7 +155,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
                     return Expr::error(pos);
                 }
-                if self.in_prologue && !self.early_lhs {
+                if self.in_prologue
+                    && !self.early_lhs
+                    && !self.early_field_select(node, self.cx.class)
+                {
                     let at = self.span_of(node);
                     self.error(
                         messages::CANT_REF_BEFORE_CTOR_CALLED,
