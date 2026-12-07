@@ -609,6 +609,9 @@ impl Attr<'_, '_> {
         pos: TextSize,
         at: Span,
     ) {
+        if self.init_field.is_none() && !(self.in_ctor && !self.is_static) {
+            return;
+        }
         let Some(info) = self.model().field(f) else {
             return;
         };

@@ -1498,6 +1498,7 @@ fn collect_annotations(
     } else if let Some(node) = &class_node
         && let Some(new) = node.ancestors().take(2).find_map(ast::NewExpr::cast)
         && let Some(ct) = new.ty()
+        && green_has_annotation(&ct.syntax().green())
     {
         let (st, target) = match (&info.superclass, info.interfaces.first()) {
             (Some(s), Some(i)) if s.class_id() == Some(cx.syms.object) => {
@@ -2216,4 +2217,13 @@ fn validate_repeatable(
             );
         }
     }
+}
+
+fn green_has_annotation(g: &rowan::GreenNodeData) -> bool {
+    g.children().any(|c| match c {
+        rowan::NodeOrToken::Node(n) => {
+            merapi_syntax::SyntaxKind::from_raw(n.kind().0) == ANNOTATION || green_has_annotation(n)
+        }
+        rowan::NodeOrToken::Token(_) => false,
+    })
 }

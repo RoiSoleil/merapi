@@ -41,6 +41,7 @@ pub struct ClassCx<'a> {
     pub(crate) mref_unchecked:
         std::cell::RefCell<std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
     members: std::cell::OnceCell<Vec<ast::Member>>,
+    field_positions: std::cell::OnceCell<Vec<Option<TextSize>>>,
     pub(crate) clash_members:
         std::cell::OnceCell<Vec<(Symbol, merapi_model::MethodId, &'a merapi_model::MethodInfo)>>,
     pub(crate) clashed: std::cell::RefCell<Vec<usize>>,
@@ -53,6 +54,18 @@ impl ClassCx<'_> {
     }
 
     pub fn field_pos(&self, field: usize) -> Option<TextSize> {
+        self.field_positions
+            .get_or_init(|| {
+                (0..self.header.fields.len())
+                    .map(|i| self.compute_field_pos(i))
+                    .collect()
+            })
+            .get(field)
+            .copied()
+            .flatten()
+    }
+
+    fn compute_field_pos(&self, field: usize) -> Option<TextSize> {
         let source = self.header.fields.get(field)?;
         let name = if source.member == usize::MAX {
             self.sources.enum_constants(self.index).get(field)?.name()
@@ -1556,6 +1569,7 @@ impl<'a> ClassCx<'a> {
             mref_captures: Default::default(),
             mref_unchecked: Default::default(),
             members: std::cell::OnceCell::new(),
+            field_positions: std::cell::OnceCell::new(),
             clash_members: Default::default(),
             clashed: Default::default(),
         })
@@ -1958,6 +1972,7 @@ pub fn attribute_with<'a>(
                     if let Some(init) = &init
                         && is_static
                         && constant.is_some()
+                        && green_has_ident(&init.syntax().green())
                     {
                         let mut attr = Attr::new(&cx, is_static);
                         attr.in_ctor = true;
@@ -2399,4 +2414,11 @@ impl Attr<'_, '_> {
             _ => None,
         }
     }
+}
+
+fn green_has_ident(g: &rowan::GreenNodeData) -> bool {
+    g.children().any(|c| match c {
+        rowan::NodeOrToken::Node(n) => green_has_ident(n),
+        rowan::NodeOrToken::Token(t) => merapi_syntax::SyntaxKind::from_raw(t.kind().0) == IDENT,
+    })
 }

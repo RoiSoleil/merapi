@@ -62,6 +62,7 @@ struct Bridges<'a> {
     truncated: Cell<bool>,
     active: RefCell<Vec<ClassId>>,
     subclass: RefCell<FxHashMap<(ClassId, ClassId), bool>>,
+    enclosing: RefCell<Option<(ClassId, Vec<ClassId>)>>,
 }
 
 const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
@@ -342,14 +343,20 @@ impl Bridges<'_> {
     }
 
     fn encloses(&self, outer: ClassId, inner: ClassId) -> bool {
+        if let Some((c, chain)) = &*self.enclosing.borrow()
+            && *c == inner
+        {
+            return chain.contains(&outer);
+        }
+        let mut chain = Vec::new();
         let mut c = self.sources.outer_class(self.model, inner);
         while let Some(o) = c {
-            if o == outer {
-                return true;
-            }
+            chain.push(o);
             c = self.sources.outer_class(self.model, o);
         }
-        false
+        let found = chain.contains(&outer);
+        *self.enclosing.borrow_mut() = Some((inner, chain));
+        found
     }
 
     fn binary_implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)]) -> Option<M> {
@@ -513,6 +520,7 @@ pub fn bridges(
         truncated: Cell::new(false),
         active: RefCell::new(Vec::new()),
         subclass: RefCell::new(FxHashMap::default()),
+        enclosing: RefCell::new(None),
     };
     let own = b.computed(class);
     let superclass = b.superclass(class);
