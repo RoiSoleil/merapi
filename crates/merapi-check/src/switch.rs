@@ -370,6 +370,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             )
         );
         if selector.ty.is_primitive() && !int_switch {
+            if self.primitive_patterns_removed() {
+                if let Some(at) = sel_at {
+                    let shown = self.display(&selector.ty);
+                    self.error(messages::SELECTOR_TYPE_NOT_ALLOWED, at, &[shown]);
+                }
+                return SelKind::Error;
+            }
             if let (Some(n), Some(at)) = (sel_node, sel_at) {
                 self.check_preview_primitive_at(n, at);
             }
@@ -624,11 +631,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let bindings = std::mem::take(&mut self.pattern_bindings);
                             let pat_at = self.span_at(start(p.syntax()), p.syntax());
                             let primary = pattern.ty.clone();
-                            if primary.is_primitive() {
-                                self.check_preview_primitive(p.syntax());
+                            if primary.is_primitive() && self.primitive_patterns_removed() {
+                                self.class_or_array_required(p.syntax(), &primary);
+                            } else if kind != SelKind::Error {
+                                if primary.is_primitive() {
+                                    self.check_preview_primitive(p.syntax());
+                                }
+                                let _ = self.castable_pattern(pat_at, &seltype, &primary);
                             }
-                            let castable = self.castable_pattern(pat_at, &seltype, &primary);
-                            let _ = castable;
                             lb.when_true = bindings;
                             if guard_bindings.is_none()
                                 && let Some(g) = label.guard().and_then(|g| g.expr())
@@ -965,6 +975,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     | PrimitiveType::Boolean
             )
         );
+        let lfdb = lfdb && !self.primitive_patterns_removed();
         if lfdb {
             self.check_preview_primitive(e.syntax());
         }

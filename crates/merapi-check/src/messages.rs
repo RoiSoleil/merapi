@@ -712,6 +712,27 @@ pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
     raw: "compiler.err.type.found.req: {0:frag}, (compiler.misc.type.req.ref)",
 };
 
+pub const TYPE_FOUND_REQ_CLASS_ARRAY: MessageKey = MessageKey {
+    code: "M2656",
+    merapi: "expected a class or array type, found `{0}`",
+    javac: "unexpected type\n  required: class or array\n  found:    {0}",
+    ecj: "Syntax error, insert \"Dimensions\" to complete ReferenceType",
+};
+
+pub const SELECTOR_TYPE_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M2657",
+    merapi: "selector type `{0}` is not allowed",
+    javac: "selector type {0} is not allowed",
+    ecj: "Cannot switch on a value of type {0}. Only convertible int values, strings or enum variables are permitted",
+};
+
+pub const PATTERN_NOT_APPLICABLE: MessageKey = MessageKey {
+    code: "M2658",
+    merapi: "mismatched types: a pattern of type `{1}` is not applicable at `{0}`",
+    javac: "incompatible types: pattern of type {1} is not applicable at {0}",
+    ecj: "Type mismatch: cannot convert from {0} to {1}",
+};
+
 pub const OVERRIDE_STATIC: MessageKey = MessageKey {
     code: "M2130",
     merapi: "{0}: the overriding method is static",

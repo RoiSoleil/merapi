@@ -1771,6 +1771,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
+        if (v.ty.is_primitive() || target.is_primitive()) && self.primitive_patterns_removed() {
+            if v.ty.is_primitive() {
+                let at = self.span_of(e.syntax());
+                let shown = self.display(&v.ty);
+                self.error(messages::TYPE_FOUND_REQ_REFERENCE, at, &[shown]);
+            }
+            if target.is_primitive() {
+                self.class_or_array_required(ty.syntax(), &target);
+            }
+            return Expr::new(ExprKind::Error, bool_ty(), pos);
+        }
         if v.ty.is_primitive() || target.is_primitive() {
             let at = if v.ty.is_primitive() {
                 e.syntax()

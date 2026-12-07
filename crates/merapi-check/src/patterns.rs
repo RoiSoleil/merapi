@@ -224,18 +224,27 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let v = self.value(&e);
         let expr_ty = v.ty.clone();
-        if expr_ty.is_primitive() {
+        let removed = self.primitive_patterns_removed();
+        if expr_ty.is_primitive() && !removed {
             self.check_preview_primitive(e.syntax());
         } else if !v.is_error() && !expr_ty.is_reference() {
             let at = self.span_of(e.syntax());
             let shown = self.display(&expr_ty);
             self.error(messages::TYPE_FOUND_REQ_REFERENCE, at, &[shown]);
-            let _ = self.pattern(pat, &Type::Error);
+            let pattern = self.pattern(pat, &Type::Error);
+            if removed && pattern.ty.is_primitive() {
+                self.class_or_array_required(pat.syntax(), &pattern.ty);
+            }
             self.bindings = Bindings::default();
             return Expr::new(ExprKind::Error, bool_ty, pos);
         }
         let pattern = self.pattern(pat, &expr_ty);
         let bindings = std::mem::take(&mut self.pattern_bindings);
+        if pattern.ty.is_primitive() && removed {
+            self.class_or_array_required(pat.syntax(), &pattern.ty);
+            self.bindings = Bindings::default();
+            return Expr::new(ExprKind::Error, bool_ty, pos);
+        }
         if pattern.ty.is_primitive() && !expr_ty.is_primitive() {
             self.check_preview_primitive(pat.syntax());
         }
@@ -293,6 +302,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             return false;
         }
         true
+    }
+
+    pub(crate) fn primitive_patterns_removed(&self) -> bool {
+        self.cx.sources.options.javac >= 28
+    }
+
+    pub(crate) fn class_or_array_required(&mut self, node: &SyntaxNode, ty: &Type) {
+        let at = self.span_of(node);
+        let shown = self.display(ty);
+        self.error(messages::TYPE_FOUND_REQ_CLASS_ARRAY, at, &[shown]);
     }
 
     pub(crate) fn check_preview_primitive(&mut self, node: &SyntaxNode) {
@@ -467,6 +486,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if self.types().is_castable_conv(&cty, &p.ty) == Conversion::No {
                             let args = [self.display(&cty), self.display(&p.ty)];
                             self.error(messages::INCOMPATIBLE_TYPES, pat_at, &args);
+                        } else if self.primitive_patterns_removed() {
+                            let args = [self.display(&cty), self.display(&p.ty)];
+                            self.error(messages::PATTERN_NOT_APPLICABLE, pat_at, &args);
                         } else {
                             self.check_preview_primitive(np.syntax());
                         }
