@@ -369,6 +369,9 @@ pub fn method(
                 merapi_model::Flags::RECORD.0 | merapi_model::Flags::VALUE_CLASS.0,
             ));
         let mut implicit_super = None;
+        attr.value_early = late_super
+            && explicit.is_none()
+            && cx.info.flags.contains(merapi_model::Flags::VALUE_CLASS);
         attr.scopes.push(Vec::new());
         let mut stmts_iter = all.into_iter();
         match explicit {

@@ -845,6 +845,16 @@ impl Rewriter<'_> {
 
 type CtorParams = Vec<(usize, Option<LocalId>, Vec<(u32, LocalId, LocalId)>)>;
 
+pub fn is_super_call(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Expr(e) => matches!(&e.kind,
+            ExprKind::Invoke { kind: InvokeKind::Special, method, .. }
+                if method.name.as_str() == "<init>"),
+        StmtKind::Block(b) => b.stmts.last().is_some_and(is_super_call),
+        _ => false,
+    }
+}
+
 fn outer_this_name(
     units: &[ClassUnit],
     instance_outer: &[Option<usize>],
@@ -1096,14 +1106,16 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
     for c in 0..units.len() {
         let caps = rw.captured[c].clone();
         let outer_field = rw.outer_this[c];
+        let value_class = units[c].flags.contains(Flags::VALUE_CLASS);
         let stores_outer = outer_field.is_some()
-            && (!optimize || rw.used[c] || serializable(model, units[c].class));
+            && (!optimize || rw.used[c] || serializable(model, units[c].class) || value_class);
+        let strict = if value_class { Flags::STRICT.0 } else { 0 };
         let unit = &mut units[c];
         for v in &caps {
             unit.fields.push(FieldUnit {
                 name: v.name,
                 descriptor: v.field.descriptor,
-                flags: Flags(Flags::FINAL.0 | Flags::SYNTHETIC.0),
+                flags: Flags(Flags::FINAL.0 | Flags::SYNTHETIC.0 | strict),
                 constant: None,
                 ty: v.ty.clone(),
                 has_init: false,
@@ -1115,7 +1127,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             unit.fields.push(FieldUnit {
                 name: f.name,
                 descriptor: f.descriptor,
-                flags: Flags(Flags::FINAL.0 | Flags::SYNTHETIC.0),
+                flags: Flags(Flags::FINAL.0 | Flags::SYNTHETIC.0 | strict),
                 constant: None,
                 ty: Type::class(rw.classes[instance_outer[c].unwrap_or(c)]),
                 has_init: false,
@@ -1232,10 +1244,15 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             if pre.is_empty() {
                 continue;
             }
-            let first = body.stmts.remove(0);
+            let at = if value_class {
+                body.stmts.iter().position(is_super_call).unwrap_or(0)
+            } else {
+                0
+            };
+            let first = body.stmts.remove(at);
             pre.push(first);
             body.stmts.insert(
-                0,
+                at,
                 Stmt {
                     kind: StmtKind::Block(Block {
                         stmts: pre,

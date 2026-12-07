@@ -139,6 +139,7 @@ pub struct Attr<'a, 'c> {
     pub class_header: bool,
     pub select_super: bool,
     pub in_prologue: bool,
+    pub value_early: bool,
     pub prologue_returned: bool,
     pub expected: Option<Type>,
     pub poly_mode: bool,
@@ -247,6 +248,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             class_header: false,
             select_super: false,
             in_prologue: false,
+            value_early: false,
             prologue_returned: false,
             expected: None,
             poly_mode: false,
@@ -1989,6 +1991,7 @@ pub fn attribute_with<'a>(
                         let mut attr = Attr::new(&cx, is_static);
                         attr.in_ctor = true;
                         attr.init_field = Some(Some(fi as u32));
+                        attr.value_early = !is_static && cx.info.flags.contains(Flags::VALUE_CLASS);
                         attr.suppress |=
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                         let value = attr.initializer(&init, &finfo.ty);

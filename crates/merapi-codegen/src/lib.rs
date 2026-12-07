@@ -2,10 +2,7 @@ mod annotations;
 mod method;
 mod state;
 
-use merapi_check::ir::{
-    ClassUnit, Const, ExprKind, Initializer, InvokeKind, MethodKind, ModuleDirectives, Stmt,
-    StmtKind,
-};
+use merapi_check::ir::{ClassUnit, Const, Initializer, MethodKind, ModuleDirectives, StmtKind};
 use merapi_classfile::write::{Attr, ClassBuilder, ModuleAttr, ModuleExport, WriteError};
 use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
@@ -242,7 +239,7 @@ pub fn generate(
                         }
                         for s in stmts.by_ref() {
                             g.gen_stmt(s);
-                            if !calls_this && is_super_call(s) {
+                            if !calls_this && merapi_check::lower::is_super_call(s) {
                                 gen_instance_inits(&mut g, unit, false);
                             }
                         }
@@ -474,7 +471,72 @@ pub fn generate(
     if !inner.is_empty() {
         cb.attributes.push(Attr::InnerClasses(inner));
     }
+    let loadable = loadable_descriptors(model, unit);
+    if !loadable.is_empty() {
+        let mut data = Vec::with_capacity(2 + 2 * loadable.len());
+        data.extend_from_slice(&(loadable.len() as u16).to_be_bytes());
+        for d in &loadable {
+            data.extend_from_slice(&cb.pool.utf8(d).to_be_bytes());
+        }
+        let name = cb.pool.utf8("LoadableDescriptors");
+        cb.attributes.push(Attr::Raw { name, data });
+    }
     cb.to_bytes()
+}
+
+fn loadable_descriptors(model: &Model, unit: &ClassUnit) -> Vec<String> {
+    let module = model.class_module(unit.class);
+    let own = model.class_name(unit.class);
+    let mut out: Vec<String> = Vec::new();
+    let mut consider = |name: &str| {
+        if name == own.as_str() {
+            return;
+        }
+        let descriptor = format!("L{name};");
+        if out.contains(&descriptor) {
+            return;
+        }
+        let loadable = model
+            .find_class(module, name)
+            .and_then(|c| model.complete(c).ok())
+            .is_some_and(|i| {
+                i.flags.contains(Flags::VALUE_CLASS) && i.flags.contains(Flags::FINAL)
+            });
+        if loadable {
+            out.push(descriptor);
+        }
+    };
+    let descriptors = unit
+        .fields
+        .iter()
+        .map(|f| f.descriptor)
+        .chain(unit.methods.iter().map(|m| m.descriptor));
+    for d in descriptors {
+        let d = d.as_str();
+        let mut i = 0;
+        let bytes = d.as_bytes();
+        while i < bytes.len() {
+            match bytes[i] {
+                b'L' => {
+                    let end = d[i..].find(';').map_or(bytes.len(), |e| i + e);
+                    consider(&d[i + 1..end]);
+                    i = end + 1;
+                }
+                b'[' => {
+                    while i < bytes.len() && bytes[i] == b'[' {
+                        i += 1;
+                    }
+                    if i < bytes.len() && bytes[i] == b'L' {
+                        i = d[i..].find(';').map_or(bytes.len(), |e| i + e) + 1;
+                    } else {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+    }
+    out
 }
 
 fn descriptor_classes(d: &[u8], out: &mut Vec<Vec<u8>>) {
@@ -814,12 +876,6 @@ fn enter_inner(model: &Model, c: merapi_model::ClassId, entered: &mut Vec<merapi
     if !entered.contains(&c) {
         entered.push(c);
     }
-}
-
-fn is_super_call(s: &Stmt) -> bool {
-    matches!(&s.kind, StmtKind::Expr(e) if matches!(&e.kind,
-        ExprKind::Invoke { kind: InvokeKind::Special, method, .. }
-            if method.name.as_str() == "<init>"))
 }
 
 fn gen_instance_inits<'u>(g: &mut MethodGen<'_, 'u>, unit: &'u ClassUnit, fields: bool) {

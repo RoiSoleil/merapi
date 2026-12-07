@@ -572,6 +572,17 @@ impl Attr<'_, '_> {
                             &[name.to_string()],
                         );
                     }
+                    if self.value_early
+                        && !self.early_lhs
+                        && constant.is_none()
+                        && field.class == self.cx.class
+                    {
+                        self.diags.push(
+                            merapi_diag::Diagnostic::error(merapi_diag::messages::NOT_IMPLEMENTED)
+                                .arg("reading a value class field before super() (local proxy variables)")
+                                .at(at),
+                        );
+                    }
                     Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
                 }
             };

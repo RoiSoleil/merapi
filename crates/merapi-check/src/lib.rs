@@ -33,7 +33,7 @@ pub mod lint;
 pub mod lint_messages;
 pub type Green = rowan::GreenNode;
 mod lints;
-mod lower;
+pub mod lower;
 pub mod messages;
 pub mod modules;
 mod mref;
