@@ -121,6 +121,7 @@ pub struct Options {
     pub plugins: Vec<Vec<String>>,
     pub args: Vec<String>,
     pub search_paths: Vec<(SearchPathKind, String)>,
+    pub ecj: Option<std::sync::Arc<crate::ecj::Config>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -677,6 +678,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         plugins: Vec::new(),
         args: args.clone(),
         search_paths: Vec::new(),
+        ecj: None,
     };
     let mut stop = StopPolicy::default();
     let mut args = args.into_iter();

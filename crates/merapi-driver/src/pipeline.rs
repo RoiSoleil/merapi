@@ -1289,6 +1289,7 @@ pub fn compile(
             source: debug.source,
         };
         let output_dir = options.output_dir.clone();
+        let no_output = options.ecj.as_ref().is_some_and(|ecj| ecj.no_output());
         let created_dirs: std::sync::Mutex<std::collections::HashSet<PathBuf>> =
             std::sync::Mutex::new(std::collections::HashSet::new());
         let results: Vec<_> = todo
@@ -1311,6 +1312,9 @@ pub fn compile(
                         )),
                 };
                 let written = bytes.map(|bytes| {
+                    if no_output {
+                        return Ok(());
+                    }
                     if let Some(parent) = path.parent() {
                         let known = created_dirs.lock().is_ok_and(|dirs| dirs.contains(parent));
                         if !known

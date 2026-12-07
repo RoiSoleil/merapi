@@ -233,6 +233,7 @@ pub struct Reporter<'e, 'o, 'w> {
     pub late: Option<LateHost<'e>>,
     late_exit: Option<ExitCode>,
     pub times: crate::times::Times,
+    ecj: Option<crate::ecj::report::EcjReport>,
 }
 
 impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
@@ -275,6 +276,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             late: None,
             late_exit: None,
             times: crate::times::Times::new(options.times),
+            ecj: options.ecj.clone().map(crate::ecj::report::EcjReport::new),
         }
     }
 
@@ -392,6 +394,19 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             return;
         }
         for d in diagnostics {
+            if self.ecj.is_some() {
+                let disabled = d.severity == Severity::Warning
+                    && d.lint
+                        .map(lint::category_bit)
+                        .is_some_and(|bit| bit != 0 && !self.lint.is_enabled(bit));
+                if !disabled
+                    && !self.suppressed_at(d)
+                    && let Some(ecj) = &mut self.ecj
+                {
+                    ecj.collect(d);
+                }
+                continue;
+            }
             if (d.key == cm::PREVIEW_FEATURE_USE || d.key == cm::PREVIEW_FEATURE_USE_PLURAL)
                 && let Some(label) = &d.primary
                 && !self.preview_files.contains(&label.span.file)
@@ -488,6 +503,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn error_count(&mut self) -> usize {
         self.flush();
+        if let Some(ecj) = &self.ecj {
+            return ecj.error_count();
+        }
         self.flush_pending();
         if self.emitter.error_count() == 0
             && self.emitter.warning_count() > 0
@@ -553,6 +571,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             return exit;
         }
         self.flush();
+        if self.ecj.is_some() {
+            return self.finish_ecj();
+        }
         for decl in &mut self.decls {
             decl.2 = true;
         }
@@ -585,6 +606,33 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
         self.times.report(self.out.stderr, "finish");
         if self.emitter.error_count() > 0 {
+            ExitCode::Error
+        } else {
+            ExitCode::Ok
+        }
+    }
+}
+
+impl Reporter<'_, '_, '_> {
+    fn finish_ecj(&mut self) -> ExitCode {
+        let Some(mut ecj) = self.ecj.take() else {
+            return ExitCode::Ok;
+        };
+        for d in ecj.drain() {
+            let text = self.emitter.emit(&d, self.sources);
+            let _ = write!(self.out.stderr, "{text}");
+        }
+        let _ = write!(self.out.stderr, "{}", self.emitter.summary());
+        let fail_on_warning = ecj.config().fail_on_warning && self.emitter.warning_count() > 0;
+        if fail_on_warning {
+            let _ = writeln!(
+                self.out.stderr,
+                "{}",
+                crate::ecj::bind("compile.failOnWarning", &[])
+            );
+        }
+        self.times.report(self.out.stderr, "finish");
+        if self.emitter.error_count() > 0 || fail_on_warning {
             ExitCode::Error
         } else {
             ExitCode::Ok

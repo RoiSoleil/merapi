@@ -1,6 +1,7 @@
 pub mod argfile;
 #[cfg(unix)]
 pub mod daemon;
+mod ecj;
 pub mod encoding;
 pub mod env;
 mod headers;
@@ -258,7 +259,19 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         out,
         sources: SourceMap::new(),
     };
-    let expanded = match argfile::expand(args) {
+    let mut ecj_config = None;
+    let expanded = if raw_mode == Mode::Ecj {
+        match ecj::prepare(args, early.out) {
+            ecj::Prepared::Compile(args, config) => {
+                ecj_config = Some(std::sync::Arc::new(*config));
+                Ok(args)
+            }
+            ecj::Prepared::Done(code) => return (code, Mode::Ecj),
+        }
+    } else {
+        argfile::expand(args)
+    };
+    let expanded = match expanded {
         Ok(expanded) => expanded,
         Err(error) => {
             let diagnostic = argfile_diagnostic(error);
@@ -310,7 +323,7 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     }
     all_args.extend(expanded);
     let requested_format = last_format(&all_args);
-    let options = match options::parse(mode, all_args) {
+    let mut options = match options::parse(mode, all_args) {
         Ok(options) => options,
         Err(diagnostic) => {
             return early.fail(
@@ -322,6 +335,7 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             );
         }
     };
+    options.ecj = ecj_config;
     let mode = options.mode;
     if !options.class_names.is_empty() && !options.processing_requested() {
         let diagnostic = Diagnostic::error(messages::CLASS_NAMES_WITHOUT_PROCESSING)
@@ -687,7 +701,7 @@ mod tests {
     #[test]
     fn parse_errors_use_the_requested_mode() {
         let (code, mode, stderr) = run_capture("merapi", &["--mode=ecj", "-bogus"]);
-        assert_eq!(code, ExitCode::CommandLine);
+        assert_eq!(code, ExitCode::Error);
         assert_eq!(mode, Mode::Ecj);
         assert!(
             stderr.starts_with("Unrecognized option : -bogus"),

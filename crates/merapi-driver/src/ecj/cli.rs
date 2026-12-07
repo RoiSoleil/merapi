@@ -1,0 +1,1648 @@
+use std::path::Path;
+
+use super::{DISABLED, ENABLED, ERROR, IGNORE, INFO, Settings, WARNING, bind, default_settings};
+
+const P: &str = "org.eclipse.jdt.core.compiler.problem.";
+const C: &str = "org.eclipse.jdt.core.compiler.";
+const NONE: &str = "none";
+pub const ENCODING: &str = "org.eclipse.jdt.core.encoding";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Compile,
+    Usage(&'static str),
+    Version,
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub settings: Settings,
+    pub action: Action,
+    pub files: Vec<String>,
+    pub encodings: Vec<Option<String>>,
+    pub destination: Option<String>,
+    pub classpaths: Vec<String>,
+    pub bootclasspaths: Vec<String>,
+    pub sourcepath: Option<String>,
+    pub module_path: Option<String>,
+    pub module_source_path: Option<String>,
+    pub extdirs: Option<Vec<String>>,
+    pub endorseddirs: Option<Vec<String>>,
+    pub release: Option<String>,
+    pub system: Option<String>,
+    pub add_exports: Vec<String>,
+    pub add_reads: Vec<String>,
+    pub add_modules: Vec<String>,
+    pub limit_modules: Vec<String>,
+    pub patch_modules: Vec<(String, String)>,
+    pub module_version: Option<String>,
+    pub enable_preview: bool,
+    pub proceed_on_error: bool,
+    pub fail_on_warning: bool,
+    pub verbose: bool,
+    pub show_progress: bool,
+    pub timing: bool,
+    pub show_version: bool,
+    pub log: Option<String>,
+    pub max_problems: Option<usize>,
+    pub repetitions: usize,
+    pub class_names: Vec<String>,
+    pub ignore_optional_folders: Vec<String>,
+    pub pending_errors: Vec<String>,
+    pub warnings: Vec<String>,
+    pub emacs: bool,
+}
+
+impl Config {
+    fn new() -> Config {
+        Config {
+            settings: default_settings(),
+            action: Action::Compile,
+            files: Vec::new(),
+            encodings: Vec::new(),
+            destination: None,
+            classpaths: Vec::new(),
+            bootclasspaths: Vec::new(),
+            sourcepath: None,
+            module_path: None,
+            module_source_path: None,
+            extdirs: None,
+            endorseddirs: None,
+            release: None,
+            system: None,
+            add_exports: Vec::new(),
+            add_reads: Vec::new(),
+            add_modules: Vec::new(),
+            limit_modules: Vec::new(),
+            patch_modules: Vec::new(),
+            module_version: None,
+            enable_preview: false,
+            proceed_on_error: false,
+            fail_on_warning: false,
+            verbose: false,
+            show_progress: false,
+            timing: false,
+            show_version: false,
+            log: None,
+            max_problems: None,
+            repetitions: 1,
+            class_names: Vec::new(),
+            ignore_optional_folders: Vec::new(),
+            pending_errors: Vec::new(),
+            warnings: Vec::new(),
+            emacs: false,
+        }
+    }
+
+    pub fn get(&self, key: &str) -> &str {
+        self.settings.get(key).map_or("", String::as_str)
+    }
+
+    pub fn no_output(&self) -> bool {
+        self.destination.as_deref() == Some(NONE)
+    }
+
+    pub fn source(&self) -> &str {
+        self.get("org.eclipse.jdt.core.compiler.source")
+    }
+
+    pub fn target(&self) -> &str {
+        self.get("org.eclipse.jdt.core.compiler.codegen.targetPlatform")
+    }
+
+    pub fn compliance(&self) -> &str {
+        self.get("org.eclipse.jdt.core.compiler.compliance")
+    }
+
+    fn put(&mut self, key: &str, value: &str) {
+        self.settings.insert(key.to_string(), value.to_string());
+    }
+
+    fn put_problem(&mut self, key: &str, value: &str) {
+        self.put(&format!("{P}{key}"), value);
+    }
+}
+
+pub fn version_to_level(version: &str) -> Option<u32> {
+    match version {
+        "1.1" => Some(1),
+        "1.2" => Some(2),
+        "1.3" => Some(3),
+        "1.4" => Some(4),
+        "1.5" => Some(5),
+        "1.6" => Some(6),
+        "1.7" => Some(7),
+        "1.8" => Some(8),
+        _ => version
+            .parse::<u32>()
+            .ok()
+            .filter(|v| (9..=LATEST).contains(v)),
+    }
+}
+
+pub const LATEST: u32 = 27;
+
+fn option_string_to_version(arg: &str) -> Option<String> {
+    let arg = arg.strip_suffix(".0").unwrap_or(arg);
+    match arg {
+        "1.8" | "8" => Some("1.8".to_string()),
+        "1.9" | "9" => Some("9".to_string()),
+        _ => {
+            let v = arg.parse::<u32>().ok()?;
+            (10..=LATEST)
+                .contains(&v)
+                .then(|| v.to_string())
+                .filter(|_| !arg.starts_with('0') && !arg.starts_with('+'))
+        }
+    }
+}
+
+fn is_unsupported(version: &str) -> bool {
+    matches!(
+        version,
+        "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7"
+    )
+}
+
+fn invalid(key: &str, args: &[&str]) -> String {
+    bind(key, args)
+}
+
+fn tokenize(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut has = false;
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                has = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if has {
+                    out.push(std::mem::take(&mut current));
+                    has = false;
+                }
+            }
+            c => {
+                current.push(c);
+                has = true;
+            }
+        }
+    }
+    if has {
+        out.push(current);
+    }
+    out
+}
+
+fn expand(args: Vec<String>) -> Result<Vec<String>, String> {
+    if !args.iter().any(|a| a.starts_with('@')) {
+        return Ok(args.into_iter().map(|a| a.trim().to_string()).collect());
+    }
+    let mut out = Vec::new();
+    for arg in args {
+        let arg = arg.trim().to_string();
+        if let Some(file) = arg.strip_prefix('@') {
+            let text = std::fs::read_to_string(file)
+                .map_err(|_| invalid("configure.invalidexpansionargumentname", &[&arg]))?;
+            let mut buffer = String::new();
+            for line in text.lines() {
+                let line = line.trim();
+                if !line.starts_with('#') {
+                    buffer.push_str(line);
+                    buffer.push(' ');
+                }
+            }
+            out.extend(tokenize(&buffer));
+        } else {
+            out.push(arg);
+        }
+    }
+    Ok(out)
+}
+
+fn bracket_balance(text: &str) -> i32 {
+    text.chars().fold(0, |n, c| match c {
+        '[' => n + 1,
+        ']' => n - 1,
+        _ => n,
+    })
+}
+
+fn process_paths(args: &[String], index: &mut usize, current: &str) -> Result<String, String> {
+    let mut count = bracket_balance(current);
+    if count == 0 {
+        return Ok(current.to_string());
+    }
+    if count > 1 {
+        return Err(invalid("configure.unexpectedBracket", &[current]));
+    }
+    let mut path = current.to_string();
+    loop {
+        *index += 1;
+        let Some(next) = args.get(*index) else {
+            return Err(invalid("configure.unexpectedBracket", &[current]));
+        };
+        for c in next.chars() {
+            match c {
+                '[' => {
+                    if count > 1 {
+                        return Err(invalid("configure.unexpectedBracket", &[next]));
+                    }
+                    count += 1;
+                }
+                ']' => count -= 1,
+                _ => {}
+            }
+        }
+        path.push(' ');
+        path.push_str(next);
+        if count == 0 {
+            return Ok(path);
+        }
+        if count < 0 {
+            return Err(invalid("configure.unexpectedBracket", &[next]));
+        }
+    }
+}
+
+pub fn path_entries(path: &str) -> Vec<String> {
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let mut entries = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0;
+    for c in path.chars() {
+        match c {
+            '[' => {
+                depth += 1;
+                current.push(c);
+            }
+            ']' => {
+                depth -= 1;
+                current.push(c);
+            }
+            c if c == separator && depth == 0 => entries.push(std::mem::take(&mut current)),
+            c => current.push(c),
+        }
+    }
+    entries.push(current);
+    entries
+        .into_iter()
+        .map(|e| match e.find('[') {
+            Some(at) => e[..at].to_string(),
+            None => e,
+        })
+        .filter(|e| !e.is_empty())
+        .collect()
+}
+
+pub fn configure(args: Vec<String>) -> Result<Config, String> {
+    let args = expand(args)?;
+    let mut config = Config::new();
+    let mut did_specify_compliance = false;
+    let mut did_specify_source = false;
+    let mut did_specify_target = false;
+    let mut did_specify_deprecation = false;
+    let mut disable_annotation_processing = false;
+    let mut print_usage: Option<&'static str> = None;
+    let mut enable_javadoc = false;
+    let mut warn_javadoc = false;
+    let mut warn_all_javadoc = false;
+    let mut primary_null_annotations_seen = false;
+    let mut specified_encodings: Vec<String> = Vec::new();
+    let mut custom_encoding: Option<String> = None;
+    let mut classpaths: Vec<String> = Vec::new();
+    let mut bootclasspaths: Vec<String> = Vec::new();
+    let mut index = 0usize;
+    while index < args.len() {
+        if let Some(encoding) = &custom_encoding {
+            let previous = if index > 0 { &args[index - 1] } else { "" };
+            return Err(invalid(
+                "configure.unexpectedCustomEncoding",
+                &[previous, encoding],
+            ));
+        }
+        let mut arg = args[index].clone();
+        let value = |index: &mut usize| -> Option<String> {
+            *index += 1;
+            args.get(*index).cloned()
+        };
+        if arg.starts_with("-nowarn") {
+            match arg.len() {
+                7 => disable_all(&mut config, Severity::Warning),
+                8 => return Err(invalid("configure.invalidNowarnOption", &[&arg])),
+                _ => {
+                    let start = arg.find('[').map_or(0, |i| i + 1);
+                    let end = arg.rfind(']');
+                    match end {
+                        Some(end) if start > 8 && start <= end && end == arg.len() - 1 => {
+                            let folders = &arg[start..end];
+                            if folders.is_empty() {
+                                return Err(invalid("configure.invalidNowarnOption", &[&arg]));
+                            }
+                            config.ignore_optional_folders.extend(path_entries(folders));
+                        }
+                        _ => return Err(invalid("configure.invalidNowarnOption", &[&arg])),
+                    }
+                }
+            }
+            index += 1;
+            continue;
+        }
+        if arg.starts_with('[') {
+            return Err(invalid("configure.unexpectedBracket", &[&arg]));
+        }
+        if arg.ends_with(']') {
+            let start = arg.find('[').map_or(0, |i| i + 1);
+            if start <= 1 {
+                return Err(invalid("configure.unexpectedBracket", &[&arg]));
+            }
+            let end = arg.len() - 1;
+            if start < end {
+                let encoding = arg[start..end].to_string();
+                if crate::encoding::Charset::for_java_name(&encoding).is_none() {
+                    return Err(invalid("configure.unsupportedEncoding", &[&encoding]));
+                }
+                custom_encoding = Some(encoding);
+            }
+            arg = arg[..start - 1].to_string();
+        }
+        if arg.ends_with(".java") {
+            config.files.push(arg);
+            config.encodings.push(custom_encoding.take());
+            index += 1;
+            continue;
+        }
+        let next = |index: &mut usize, what: &str| -> Result<String, String> {
+            value(index).ok_or_else(|| what.to_string())
+        };
+        match arg.as_str() {
+            "-log" => {
+                if config.log.is_some() {
+                    return Err(invalid("configure.duplicateLog", &[&arg]));
+                }
+                config.log = Some(next(&mut index, "")?);
+            }
+            "-repeat" => {
+                let v = next(&mut index, "")?;
+                match v.parse::<i64>() {
+                    Ok(n) if n > 0 => config.repetitions = n as usize,
+                    _ => return Err(invalid("configure.repetition", &[&v])),
+                }
+            }
+            "-maxProblems" => {
+                if config.max_problems.is_some() {
+                    return Err(invalid("configure.duplicateMaxProblems", &[&arg]));
+                }
+                let v = next(&mut index, "")?;
+                match v.parse::<i64>() {
+                    Ok(n) if n > 0 => {
+                        config.max_problems = Some(n as usize);
+                        config.put(&format!("{C}maxProblemPerUnit"), &v);
+                    }
+                    _ => return Err(invalid("configure.maxProblems", &[&v])),
+                }
+            }
+            "--release" => {
+                let v = next(&mut index, "")?;
+                let Some(level) = option_string_to_version(&v) else {
+                    return Err(invalid("configure.unsupportedReleaseVersion", &[&v]));
+                };
+                config.release = Some(v);
+                config.put(&format!("{C}compliance"), &level);
+                config.put(&format!("{C}source"), &level);
+                config.put(&format!("{C}codegen.targetPlatform"), &level);
+            }
+            "-source" => {
+                let v = next(&mut index, "")?;
+                if did_specify_source {
+                    return Err(invalid("configure.duplicateSource", &[&v]));
+                }
+                if config.release.is_some() {
+                    return Err(invalid("configure.unsupportedWithRelease", &["-source"]));
+                }
+                did_specify_source = true;
+                match option_string_to_version(&v) {
+                    Some(version) => config.put(&format!("{C}source"), &version),
+                    None => return Err(invalid("configure.source", &[&v])),
+                }
+            }
+            "-target" => {
+                let v = next(&mut index, "")?;
+                if did_specify_target {
+                    return Err(invalid("configure.duplicateTarget", &[&v]));
+                }
+                if config.release.is_some() {
+                    return Err(invalid("configure.unsupportedWithRelease", &["-target"]));
+                }
+                did_specify_target = true;
+                match option_string_to_version(&v) {
+                    Some(version) => config.put(&format!("{C}codegen.targetPlatform"), &version),
+                    None => return Err(invalid("configure.targetJDK", &[&v])),
+                }
+            }
+            "-encoding" => {
+                let v = next(&mut index, "")?;
+                if !specified_encodings.is_empty() && !specified_encodings.contains(&v) {
+                    let all = specified_encodings.join(", ");
+                    let key = if specified_encodings.len() > 1 {
+                        "configure.differentencodings"
+                    } else {
+                        "configure.differentencoding"
+                    };
+                    config.warnings.push(bind(key, &[&v, &all]));
+                }
+                if crate::encoding::Charset::for_java_name(&v).is_none() {
+                    return Err(invalid("configure.unsupportedEncoding", &[&v]));
+                }
+                if !specified_encodings.contains(&v) {
+                    specified_encodings.push(v.clone());
+                }
+                config.put(ENCODING, &v);
+            }
+            "-d" => {
+                if config.destination.is_some() {
+                    let mut message = arg.clone();
+                    if let Some(v) = args.get(index + 1) {
+                        message.push(' ');
+                        message.push_str(v);
+                    }
+                    return Err(invalid("configure.duplicateOutputPath", &[&message]));
+                }
+                config.destination = Some(next(&mut index, "")?);
+            }
+            "-classpath" | "-cp" => {
+                let v = next(&mut index, "")?;
+                classpaths.push(process_paths(&args, &mut index, &v)?);
+            }
+            "-bootclasspath" => {
+                if !bootclasspaths.is_empty() {
+                    let mut message = arg.clone();
+                    if let Some(v) = args.get(index + 1) {
+                        message.push(' ');
+                        message.push_str(v);
+                    }
+                    return Err(invalid("configure.duplicateBootClasspath", &[&message]));
+                }
+                let v = next(&mut index, "")?;
+                bootclasspaths.push(process_paths(&args, &mut index, &v)?);
+            }
+            "--enable-preview" => config.enable_preview = true,
+            "--system" => config.system = Some(next(&mut index, "")?),
+            "--module-path" | "-p" => {
+                let v = next(&mut index, "")?;
+                config.module_path = Some(process_paths(&args, &mut index, &v)?);
+            }
+            "--module-source-path" => {
+                if config.sourcepath.is_some() {
+                    return Err(invalid("configure.OneOfModuleOrSourcePath", &[]));
+                }
+                let v = next(&mut index, "")?;
+                config.module_source_path = Some(process_paths(&args, &mut index, &v)?);
+            }
+            "--add-exports" => config.add_exports.push(next(&mut index, "")?),
+            "--add-reads" => config.add_reads.push(next(&mut index, "")?),
+            "--add-modules" => {
+                let v = next(&mut index, "")?;
+                config
+                    .add_modules
+                    .extend(v.split(',').map(|m| m.trim().to_string()));
+            }
+            "--limit-modules" => {
+                let v = next(&mut index, "")?;
+                config
+                    .limit_modules
+                    .extend(v.split(',').map(|m| m.trim().to_string()));
+            }
+            "--patch-module" => {
+                let v = next(&mut index, "")?;
+                let parts: Vec<&str> = v.split('=').collect();
+                if parts.len() != 2 {
+                    return Err(invalid("configure.invalidSyntaxPatchModule", &[&v]));
+                }
+                let module = parts[0].trim().to_string();
+                if config.patch_modules.iter().any(|(m, _)| *m == module) {
+                    return Err(invalid("configure.duplicatePatchModule", &[&module]));
+                }
+                config
+                    .patch_modules
+                    .push((module, parts[1].trim().to_string()));
+            }
+            "--module-version" => config.module_version = Some(next(&mut index, "")?),
+            "-sourcepath" => {
+                if config.sourcepath.is_some() {
+                    let mut message = arg.clone();
+                    if let Some(v) = args.get(index + 1) {
+                        message.push(' ');
+                        message.push_str(v);
+                    }
+                    return Err(invalid("configure.duplicateSourcepath", &[&message]));
+                }
+                if config.module_source_path.is_some() {
+                    return Err(invalid("configure.OneOfModuleOrSourcePath", &[]));
+                }
+                let v = next(&mut index, "")?;
+                config.sourcepath = Some(process_paths(&args, &mut index, &v)?);
+            }
+            "-extdirs" | "-endorseddirs" => {
+                let extdirs = arg == "-extdirs";
+                let existing = if extdirs {
+                    &config.extdirs
+                } else {
+                    &config.endorseddirs
+                };
+                if existing.is_some() {
+                    let mut message = arg.clone();
+                    if let Some(v) = args.get(index + 1) {
+                        message.push(' ');
+                        message.push_str(v);
+                    }
+                    let key = if extdirs {
+                        "configure.duplicateExtDirs"
+                    } else {
+                        "configure.duplicateEndorsedDirs"
+                    };
+                    return Err(invalid(key, &[&message]));
+                }
+                let v = next(&mut index, "")?;
+                if v.contains("[-d") {
+                    let name = if extdirs { "-extdir" } else { "-endorseddirs" };
+                    return Err(invalid("configure.unexpectedDestinationPathEntry", &[name]));
+                }
+                let separator = if cfg!(windows) { ';' } else { ':' };
+                let dirs = v
+                    .split(separator)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if extdirs {
+                    config.extdirs = Some(dirs);
+                } else {
+                    config.endorseddirs = Some(dirs);
+                }
+            }
+            "-progress" => config.show_progress = true,
+            "-proceedOnError" => {
+                config.put_problem("fatalOptionalError", DISABLED);
+                config.proceed_on_error = true;
+            }
+            "-proceedOnError:Fatal" => {
+                config.put_problem("fatalOptionalError", ENABLED);
+                config.proceed_on_error = true;
+            }
+            "-failOnWarning" => config.fail_on_warning = true,
+            "-time" | "-time:detail" => config.timing = true,
+            "-version" | "-v" => {
+                config.action = Action::Version;
+                return Ok(config);
+            }
+            "-showversion" => config.show_version = true,
+            "-deprecation" => {
+                did_specify_deprecation = true;
+                config.put_problem("deprecation", WARNING);
+            }
+            "-help" | "-?" => print_usage = Some("misc.usage"),
+            "-help:warn" | "-?:warn" => print_usage = Some("misc.usage.warn"),
+            "-noExit" | "-inlineJSR" | "-O" | "-XprintProcessorInfo" | "-XprintRounds" => {}
+            "-verbose" => config.verbose = true,
+            "-referenceInfo" => {}
+            "-parameters" => config.put(&format!("{C}codegen.methodParameters"), "generate"),
+            "-genericsignature" => {
+                config.put(&format!("{C}codegen.lambda.genericSignature"), "generate")
+            }
+            "-preserveAllLocals" => config.put(&format!("{C}codegen.unusedLocal"), "preserve"),
+            "-enableJavadoc" => enable_javadoc = true,
+            "-Xemacs" => config.emacs = true,
+            "-processorpath" | "-processor" | "--processor-module-path" | "-s" => {
+                next(&mut index, "")?;
+            }
+            "-proc:only" => {
+                disable_annotation_processing = false;
+                config.put(&format!("{C}generateClassFiles"), DISABLED);
+            }
+            "-proc:none" => {
+                disable_annotation_processing = true;
+                config.put(&format!("{C}processAnnotations"), DISABLED);
+            }
+            "-proc:full" => {
+                disable_annotation_processing = false;
+                config.put(&format!("{C}generateClassFiles"), ENABLED);
+            }
+            "-classNames" => {
+                let v = next(&mut index, "")?;
+                config
+                    .class_names
+                    .extend(v.split(',').filter(|s| !s.is_empty()).map(str::to_string));
+            }
+            "-properties" => {
+                let v = next(&mut index, "")?;
+                initialize_warnings(&mut config, &v)?;
+            }
+            "-missingNullDefault" => config.put(
+                &format!("{C}annotation.missingNonNullByDefaultAnnotation"),
+                WARNING,
+            ),
+            "-annotationpath" => {
+                let v = next(&mut index, "")?;
+                if v.is_empty() || v.starts_with('-') {
+                    return Err(invalid("configure.missingAnnotationPath", &[&v]));
+                }
+            }
+            _ => {
+                if let Some(version) = arg.strip_prefix('-').and_then(option_string_to_version) {
+                    if did_specify_compliance {
+                        return Err(invalid("configure.duplicateCompliance", &[&arg]));
+                    }
+                    did_specify_compliance = true;
+                    config.put(&format!("{C}compliance"), &version);
+                } else if arg.starts_with("-g") {
+                    debug_option(&mut config, &arg)?;
+                } else if arg.starts_with("-info") {
+                    severity_option(
+                        &mut config,
+                        &arg,
+                        Severity::Info,
+                        &mut SeverityState {
+                            did_specify_deprecation,
+                            warn_javadoc: &mut warn_javadoc,
+                            warn_all_javadoc: &mut warn_all_javadoc,
+                            primary_null_annotations_seen: &mut primary_null_annotations_seen,
+                        },
+                    )?;
+                } else if arg.starts_with("-warn") {
+                    severity_option(
+                        &mut config,
+                        &arg,
+                        Severity::Warning,
+                        &mut SeverityState {
+                            did_specify_deprecation,
+                            warn_javadoc: &mut warn_javadoc,
+                            warn_all_javadoc: &mut warn_all_javadoc,
+                            primary_null_annotations_seen: &mut primary_null_annotations_seen,
+                        },
+                    )?;
+                } else if arg.starts_with("-err") {
+                    severity_option(
+                        &mut config,
+                        &arg,
+                        Severity::Error,
+                        &mut SeverityState {
+                            did_specify_deprecation,
+                            warn_javadoc: &mut warn_javadoc,
+                            warn_all_javadoc: &mut warn_all_javadoc,
+                            primary_null_annotations_seen: &mut primary_null_annotations_seen,
+                        },
+                    )?;
+                } else if arg.starts_with("-A") || arg.starts_with("-X") || arg.starts_with("-J") {
+                } else {
+                    let directory = arg.strip_suffix("[-d").unwrap_or(&arg).to_string();
+                    let destination = if directory.len() != arg.len() {
+                        let v = next(&mut index, "")?;
+                        match v.strip_suffix(']') {
+                            Some(d) => Some(d.to_string()),
+                            None => {
+                                return Err(invalid(
+                                    "configure.incorrectDestinationPathEntry",
+                                    &[&format!("[-d {v}")],
+                                ));
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let _ = destination;
+                    if !Path::new(&directory).is_dir() {
+                        return Err(invalid("configure.unrecognizedOption", &[&directory]));
+                    }
+                    let mut found = Vec::new();
+                    find_java_files(Path::new(&directory), &mut found);
+                    for file in found {
+                        config.files.push(file);
+                        config.encodings.push(custom_encoding.clone());
+                    }
+                    custom_encoding = None;
+                }
+            }
+        }
+        index += 1;
+    }
+    if config.enable_preview {
+        config.put_problem("enablePreviewFeatures", ENABLED);
+    }
+    if enable_javadoc {
+        config.put(&format!("{C}doc.comment.support"), ENABLED);
+    } else if warn_javadoc || warn_all_javadoc {
+        config.put(&format!("{C}doc.comment.support"), ENABLED);
+        config.put_problem("unusedParameterIncludeDocCommentReference", DISABLED);
+        config.put_problem(
+            "unusedDeclaredThrownExceptionIncludeDocCommentReference",
+            DISABLED,
+        );
+    }
+    if warn_javadoc {
+        config.put_problem("invalidJavadocTags", ENABLED);
+        config.put_problem("invalidJavadocTagsDeprecatedRef", ENABLED);
+        config.put_problem("invalidJavadocTagsNotVisibleRef", ENABLED);
+        config.put_problem("missingJavadocTagsVisibility", "private");
+    }
+    if let Some(section) = print_usage {
+        config.action = Action::Usage(section);
+        return Ok(config);
+    }
+    if config.files.is_empty() && config.class_names.is_empty() {
+        config.action = Action::Usage("misc.usage");
+        return Ok(config);
+    }
+    validate_options(
+        &mut config,
+        did_specify_compliance,
+        did_specify_source,
+        did_specify_target,
+    )?;
+    if !disable_annotation_processing {
+        config.put(&format!("{C}processAnnotations"), ENABLED);
+    }
+    if classpaths.is_empty() {
+        config.classpaths = vec![".".to_string()];
+    } else {
+        for path in &classpaths {
+            for entry in path_entries(path) {
+                if !Path::new(&entry).exists() {
+                    config
+                        .pending_errors
+                        .push(bind("configure.incorrectClasspath", &[&entry]));
+                } else {
+                    config.classpaths.push(entry);
+                }
+            }
+        }
+    }
+    for path in &bootclasspaths {
+        for entry in path_entries(path) {
+            if !Path::new(&entry).exists() {
+                config
+                    .pending_errors
+                    .push(bind("configure.incorrectClasspath", &[&entry]));
+            } else {
+                config.bootclasspaths.push(entry);
+            }
+        }
+    }
+    if specified_encodings.len() > 1 {
+        let all = specified_encodings.join(", ");
+        let current = config.get(ENCODING).to_string();
+        config
+            .warnings
+            .push(bind("configure.multipleencodings", &[&current, &all]));
+    }
+    Ok(config)
+}
+
+fn find_java_files(dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            find_java_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "java") {
+            out.push(path.to_string_lossy().into_owned());
+        }
+    }
+}
+
+fn initialize_warnings(config: &mut Config, file: &str) -> Result<(), String> {
+    let path = Path::new(file);
+    if !path.exists() {
+        return Err(invalid("configure.missingwarningspropertiesfile", &[file]));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|_| invalid("configure.ioexceptionwarningspropertiesfile", &[file]))?;
+    let properties = parse_properties(&String::from_utf8_lossy(&bytes));
+    for (key, value) in &properties {
+        if key.starts_with(C) {
+            config.put(key, value);
+        }
+    }
+    let has = |key: &str| properties.iter().any(|(k, _)| k == key);
+    if !has(&format!("{C}codegen.unusedLocal")) {
+        config.put(&format!("{C}codegen.unusedLocal"), "preserve");
+    }
+    if !has(&format!("{C}debug.localVariable")) {
+        config.put(&format!("{C}debug.localVariable"), "generate");
+    }
+    if !has(&format!("{C}doc.comment.support")) {
+        config.put(&format!("{C}doc.comment.support"), ENABLED);
+    }
+    if !has(&format!("{P}forbiddenReference")) {
+        config.put_problem("forbiddenReference", ERROR);
+    }
+    Ok(())
+}
+
+pub fn parse_properties(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut logical = String::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        if logical.is_empty()
+            && (trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!'))
+        {
+            continue;
+        }
+        let mut backslashes = 0;
+        for c in trimmed.chars().rev() {
+            if c == '\\' {
+                backslashes += 1;
+            } else {
+                break;
+            }
+        }
+        if backslashes % 2 == 1 {
+            logical.push_str(&trimmed[..trimmed.len() - 1]);
+            continue;
+        }
+        logical.push_str(trimmed);
+        let entry = std::mem::take(&mut logical);
+        out.push(split_property(&entry));
+        let _ = &mut lines;
+    }
+    if !logical.is_empty() {
+        out.push(split_property(&logical));
+    }
+    out
+}
+
+fn split_property(entry: &str) -> (String, String) {
+    let mut key = String::new();
+    let mut chars = entry.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(n) = chars.next() {
+                    key.push(unescape(n, &mut chars));
+                }
+            }
+            '=' | ':' => break,
+            c if c.is_whitespace() => {
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+                if matches!(chars.peek(), Some('=' | ':')) {
+                    chars.next();
+                }
+                break;
+            }
+            c => key.push(c),
+        }
+    }
+    while chars.peek().is_some_and(|c| c.is_whitespace()) {
+        chars.next();
+    }
+    let mut value = String::new();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(n) = chars.next() {
+                value.push(unescape(n, &mut chars));
+            }
+        } else {
+            value.push(c);
+        }
+    }
+    (key, value)
+}
+
+fn unescape(c: char, chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> char {
+    match c {
+        't' => '\t',
+        'n' => '\n',
+        'r' => '\r',
+        'f' => '\u{c}',
+        'u' => {
+            let hex: String = (0..4).filter_map(|_| chars.next()).collect();
+            u32::from_str_radix(&hex, 16)
+                .ok()
+                .and_then(char::from_u32)
+                .unwrap_or('?')
+        }
+        c => c,
+    }
+}
+
+fn debug_option(config: &mut Config, arg: &str) -> Result<(), String> {
+    let vars = format!("{C}debug.localVariable");
+    let lines = format!("{C}debug.lineNumber");
+    let source = format!("{C}debug.sourceFile");
+    if arg == "-g" {
+        for key in [&vars, &lines, &source] {
+            config.put(key, "generate");
+        }
+        return Ok(());
+    }
+    if arg.len() > 3 && arg.starts_with("-g:") {
+        for key in [&vars, &lines, &source] {
+            config.put(key, "do not generate");
+        }
+        if arg == "-g:none" {
+            return Ok(());
+        }
+        for token in arg[3..].split(',').filter(|t| !t.is_empty()) {
+            match token {
+                "vars" => config.put(&vars, "generate"),
+                "lines" => config.put(&lines, "generate"),
+                "source" => config.put(&source, "generate"),
+                _ => return Err(invalid("configure.invalidDebugOption", &[arg])),
+            }
+        }
+        return Ok(());
+    }
+    Err(invalid("configure.invalidDebugOption", &[arg]))
+}
+
+struct SeverityState<'a> {
+    did_specify_deprecation: bool,
+    warn_javadoc: &'a mut bool,
+    warn_all_javadoc: &'a mut bool,
+    primary_null_annotations_seen: &'a mut bool,
+}
+
+fn severity_option(
+    config: &mut Config,
+    arg: &str,
+    severity: Severity,
+    state: &mut SeverityState<'_>,
+) -> Result<(), String> {
+    let (prefix, configuration, option) = match severity {
+        Severity::Info => (
+            "-info",
+            "configure.invalidInfoConfiguration",
+            "configure.invalidInfoOption",
+        ),
+        Severity::Warning => (
+            "-warn",
+            "configure.invalidWarningConfiguration",
+            "configure.invalidWarningOption",
+        ),
+        Severity::Error => (
+            "-err",
+            "configure.invalidErrorConfiguration",
+            "configure.invalidErrorOption",
+        ),
+    };
+    if severity != Severity::Error && arg == format!("{prefix}:none") {
+        disable_all(config, severity);
+        return Ok(());
+    }
+    let colon = prefix.len();
+    if arg.len() <= colon + 1 {
+        return Err(invalid(configuration, &[arg]));
+    }
+    let rest = &arg[colon + 1..];
+    let (tokens, mut enabling) = match rest.chars().next() {
+        Some('+') => (&rest[1..], true),
+        Some('-') => (&rest[1..], false),
+        _ => {
+            disable_all(config, severity);
+            (rest, true)
+        }
+    };
+    if severity == Severity::Warning && state.did_specify_deprecation {
+        config.put_problem("deprecation", WARNING);
+    }
+    let mut count = 0;
+    for token in tokens.split(',').filter(|t| !t.is_empty()) {
+        count += 1;
+        let token = match token.chars().next() {
+            Some('+') => {
+                enabling = true;
+                &token[1..]
+            }
+            Some('-') => {
+                enabling = false;
+                &token[1..]
+            }
+            _ => token,
+        };
+        handle_token(config, token, enabling, severity, state)?;
+    }
+    if count == 0 {
+        return Err(invalid(option, &[arg]));
+    }
+    Ok(())
+}
+
+fn severity_value(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => ERROR,
+        Severity::Warning => WARNING,
+        Severity::Info => INFO,
+    }
+}
+
+fn set_severity(config: &mut Config, key: &str, severity: Option<Severity>, enabling: bool) {
+    let key = format!("{P}{key}");
+    match (enabling, severity) {
+        (true, Some(s)) => config.put(&key, severity_value(s)),
+        (false, Some(s)) => {
+            if config.get(&key) == severity_value(s) {
+                config.put(&key, IGNORE);
+            }
+        }
+        (_, None) => config.put(&key, IGNORE),
+    }
+}
+
+fn flag(config: &mut Config, key: &str, enabling: bool) {
+    config.put_problem(key, if enabling { ENABLED } else { DISABLED });
+}
+
+fn enable_all(config: &mut Config, severity: Severity) {
+    let value = severity_value(severity);
+    for v in config.settings.values_mut() {
+        if v == IGNORE {
+            *v = value.to_string();
+        }
+    }
+    config.put(&format!("{C}taskTags"), "");
+}
+
+fn disable_all(config: &mut Config, severity: Severity) {
+    let value = severity_value(severity);
+    for v in config.settings.values_mut() {
+        if v == value {
+            *v = IGNORE.to_string();
+        }
+    }
+    if severity == Severity::Warning {
+        disable_all(config, Severity::Info);
+    }
+}
+
+fn visibility(token: &str, enabling: bool) -> Option<String> {
+    let start = token.find('(')?;
+    let end = token.find(')')?;
+    if !enabling || start >= end {
+        return None;
+    }
+    let v = token[start + 1..end].trim();
+    matches!(v, "public" | "private" | "protected" | "default").then(|| v.to_string())
+}
+
+fn handle_token(
+    config: &mut Config,
+    token: &str,
+    enabling: bool,
+    severity: Severity,
+    state: &mut SeverityState<'_>,
+) -> Result<(), String> {
+    let s = Some(severity);
+    let sev = |config: &mut Config, keys: &[&str]| {
+        for key in keys {
+            set_severity(config, key, s, enabling);
+        }
+    };
+    match token {
+        "" => {}
+        "allDeprecation" => {
+            sev(config, &["deprecation", "terminalDeprecation"]);
+            flag(config, "deprecationInDeprecatedCode", enabling);
+            flag(
+                config,
+                "deprecationWhenOverridingDeprecatedMethod",
+                enabling,
+            );
+        }
+        "allJavadoc" => {
+            *state.warn_all_javadoc = enabling;
+            *state.warn_javadoc = enabling;
+            sev(
+                config,
+                &[
+                    "invalidJavadoc",
+                    "missingJavadocTags",
+                    "missingJavadocComments",
+                ],
+            );
+        }
+        "assertIdentifier" | "enumIdentifier" => {}
+        "allDeadCode" => {
+            sev(config, &["deadCode"]);
+            flag(config, "deadCodeInTrivialIfStatement", enabling);
+        }
+        "allOver-ann" => {
+            sev(config, &["missingOverrideAnnotation"]);
+            flag(
+                config,
+                "missingOverrideAnnotationForInterfaceMethodImplementation",
+                enabling,
+            );
+        }
+        "all-static-method" => sev(
+            config,
+            &[
+                "reportMethodCanBeStatic",
+                "reportMethodCanBePotentiallyStatic",
+            ],
+        ),
+        "all" => {
+            if enabling {
+                enable_all(config, severity);
+            } else {
+                disable_all(config, severity);
+            }
+        }
+        "boxing" => sev(config, &["autoboxing"]),
+        "constructorName" => sev(config, &["methodWithConstructorName"]),
+        "conditionAssign" => sev(config, &["possibleAccidentalBooleanAssignment"]),
+        "compareIdentical" => sev(config, &["comparingIdentical"]),
+        "charConcat" | "noImplicitStringConversion" => sev(config, &["noImplicitStringConversion"]),
+        "deprecation" => {
+            sev(config, &["deprecation"]);
+            config.put_problem("deprecationInDeprecatedCode", DISABLED);
+            config.put_problem("deprecationWhenOverridingDeprecatedMethod", DISABLED);
+        }
+        "dep-ann" => sev(config, &["missingDeprecatedAnnotation"]),
+        "discouraged" => sev(config, &["discouragedReference"]),
+        "deadCode" => {
+            sev(config, &["deadCode"]);
+            config.put_problem("deadCodeInTrivialIfStatement", DISABLED);
+        }
+        "enumSwitch" => sev(config, &["incompleteEnumSwitch"]),
+        "enumSwitchPedantic" => {
+            if enabling {
+                match severity {
+                    Severity::Error => sev(config, &["incompleteEnumSwitch"]),
+                    Severity::Warning => {
+                        if config.get(&format!("{P}incompleteEnumSwitch")) == IGNORE {
+                            sev(config, &["incompleteEnumSwitch"]);
+                        }
+                    }
+                    Severity::Info => {}
+                }
+            }
+            flag(config, "missingEnumCaseDespiteDefault", enabling);
+        }
+        "emptyBlock" => sev(config, &["undocumentedEmptyBlock"]),
+        "exports" => sev(config, &["APILeak"]),
+        "fieldHiding" => sev(config, &["fieldHiding"]),
+        "finalBound" => sev(config, &["finalParameterBound"]),
+        "finally" => sev(config, &["finallyBlockNotCompletingNormally"]),
+        "forbidden" => sev(config, &["forbiddenReference"]),
+        "fallthrough" => sev(config, &["fallthroughCase"]),
+        "hiding" => sev(
+            config,
+            &[
+                "hiddenCatchBlock",
+                "localVariableHiding",
+                "fieldHiding",
+                "typeParameterHiding",
+            ],
+        ),
+        "hashCode" => sev(config, &["missingHashCodeMethod"]),
+        "indirectStatic" => sev(config, &["indirectStaticAccess"]),
+        "inheritNullAnnot" => config.put(
+            &format!("{C}annotation.inheritNullAnnotations"),
+            if enabling { ENABLED } else { DISABLED },
+        ),
+        "intfNonInherited" | "interfaceNonInherited" => {
+            sev(config, &["incompatibleNonInheritedInterfaceMethod"])
+        }
+        "intfAnnotation" => sev(config, &["annotationSuperInterface"]),
+        "intfRedundant" | "redundantSuperinterface" => sev(config, &["redundantSuperinterface"]),
+        "includeAssertNull" => flag(config, "includeNullInfoFromAsserts", enabling),
+        "invalidJavadoc" => {
+            sev(config, &["invalidJavadoc"]);
+            flag(config, "invalidJavadocTags", enabling);
+            flag(config, "invalidJavadocTagsDeprecatedRef", enabling);
+            flag(config, "invalidJavadocTagsNotVisibleRef", enabling);
+            if enabling {
+                config.put(&format!("{C}doc.comment.support"), ENABLED);
+                config.put_problem("invalidJavadocTagsVisibility", "private");
+            }
+        }
+        "invalidJavadocTag" => flag(config, "invalidJavadocTags", enabling),
+        "invalidJavadocTagDep" => flag(config, "invalidJavadocTagsDeprecatedRef", enabling),
+        "invalidJavadocTagNotVisible" => flag(config, "invalidJavadocTagsNotVisibleRef", enabling),
+        t if t.starts_with("invalidJavadocTagVisibility") => match visibility(t, enabling) {
+            Some(v) => config.put_problem("invalidJavadocTagsVisibility", &v),
+            None => return Err(invalid("configure.invalidJavadocTagVisibility", &[t])),
+        },
+        "javadoc" => {
+            *state.warn_javadoc = enabling;
+            sev(config, &["invalidJavadoc", "missingJavadocTags"]);
+        }
+        "localHiding" => sev(config, &["localVariableHiding"]),
+        "maskedCatchBlock" | "maskedCatchBlocks" => sev(config, &["hiddenCatchBlock"]),
+        "missingJavadocTags" => {
+            sev(config, &["missingJavadocTags"]);
+            flag(config, "missingJavadocTagsOverriding", enabling);
+            flag(config, "missingJavadocTagsMethodTypeParameters", enabling);
+            if enabling {
+                config.put(&format!("{C}doc.comment.support"), ENABLED);
+                config.put_problem("missingJavadocTagsVisibility", "private");
+            }
+        }
+        "missingJavadocTagsOverriding" => flag(config, "missingJavadocTagsOverriding", enabling),
+        "missingJavadocTagsMethod" => {
+            flag(config, "missingJavadocTagsMethodTypeParameters", enabling)
+        }
+        t if t.starts_with("missingJavadocTagsVisibility") => match visibility(t, enabling) {
+            Some(v) => config.put_problem("missingJavadocTagsVisibility", &v),
+            None => return Err(invalid("configure.missingJavadocTagsVisibility", &[t])),
+        },
+        "missingJavadocComments" => {
+            sev(config, &["missingJavadocComments"]);
+            flag(config, "missingJavadocCommentsOverriding", enabling);
+            if enabling {
+                config.put(&format!("{C}doc.comment.support"), ENABLED);
+                config.put_problem("missingJavadocCommentsVisibility", "private");
+            }
+        }
+        "missingJavadocCommentsOverriding" => {
+            sev(config, &["missingJavadocComments"]);
+            flag(config, "missingJavadocCommentsOverriding", enabling);
+        }
+        t if t.starts_with("missingJavadocCommentsVisibility") => match visibility(t, enabling) {
+            Some(v) => config.put_problem("missingJavadocCommentsVisibility", &v),
+            None => return Err(invalid("configure.missingJavadocCommentsVisibility", &[t])),
+        },
+        "module" => sev(config, &["unstableAutoModuleName"]),
+        "nls" => sev(config, &["nonExternalizedStringLiteral"]),
+        "noEffectAssign" => sev(config, &["noEffectAssignment"]),
+        "null" => sev(
+            config,
+            &[
+                "nullReference",
+                "potentialNullReference",
+                "redundantNullCheck",
+            ],
+        ),
+        "nullDereference" => {
+            sev(config, &["nullReference"]);
+            if !enabling {
+                set_severity(config, "potentialNullReference", None, enabling);
+                set_severity(config, "redundantNullCheck", None, enabling);
+            }
+        }
+        "nullAnnotConflict" => sev(config, &["nullAnnotationInferenceConflict"]),
+        "nullAnnotRedundant" => sev(config, &["redundantNullAnnotation"]),
+        t if t.starts_with("nullAnnot") => {
+            let (start, end) = (t.find('('), t.find(')'));
+            if enabling
+                && let (Some(start), Some(end)) = (start, end)
+                && start < end
+            {
+                let primary = !*state.primary_null_annotations_seen;
+                let names = t[start + 1..end].trim();
+                let bad = || invalid("configure.invalidNullAnnot", &[t]);
+                let parts: Vec<&str> = names.splitn(3, '|').map(str::trim).collect();
+                if parts.len() < 3 {
+                    return Err(bad());
+                }
+                let (nullable, nonnull, default) = (parts[0], parts[1], parts[2]);
+                if primary && (nullable.is_empty() || nonnull.is_empty() || default.is_empty()) {
+                    return Err(bad());
+                }
+                if primary {
+                    *state.primary_null_annotations_seen = true;
+                    config.put(&format!("{C}annotation.nullable"), nullable);
+                    config.put(&format!("{C}annotation.nonnull"), nonnull);
+                    config.put(&format!("{C}annotation.nonnullbydefault"), default);
+                } else {
+                    for (key, name) in [
+                        ("nullable.secondary", nullable),
+                        ("nonnull.secondary", nonnull),
+                        ("nonnullbydefault.secondary", default),
+                    ] {
+                        if !name.is_empty() {
+                            let current = config.get(&format!("{C}annotation.{key}")).to_string();
+                            let list = if current.is_empty() {
+                                name.to_string()
+                            } else {
+                                format!("{current},{name}")
+                            };
+                            config.put(&format!("{C}annotation.{key}"), &list);
+                        }
+                    }
+                }
+            }
+            config.put(
+                &format!("{C}annotation.nullanalysis"),
+                if enabling { ENABLED } else { DISABLED },
+            );
+            sev(
+                config,
+                &[
+                    "nullSpecViolation",
+                    "nullAnnotationInferenceConflict",
+                    "nullUncheckedConversion",
+                    "redundantNullAnnotation",
+                ],
+            );
+        }
+        "nullUncheckedConversion" => sev(config, &["nullUncheckedConversion"]),
+        "nonnullNotRepeated" => sev(config, &["nonnullParameterAnnotationDropped"]),
+        "over-sync" | "syncOverride" => sev(config, &["missingSynchronizedOnInheritedMethod"]),
+        "over-ann" => {
+            sev(config, &["missingOverrideAnnotation"]);
+            config.put_problem(
+                "missingOverrideAnnotationForInterfaceMethodImplementation",
+                DISABLED,
+            );
+        }
+        "pkgDefaultMethod" | "packageDefaultMethod" => {
+            sev(config, &["overridingPackageDefaultMethod"])
+        }
+        "paramAssign" => sev(config, &["parameterAssignment"]),
+        "raw" => sev(config, &["rawTypeReference"]),
+        "resource" => sev(
+            config,
+            &[
+                "unclosedCloseable",
+                "potentiallyUnclosedCloseable",
+                "explicitlyClosedAutoCloseable",
+            ],
+        ),
+        "removal" => {
+            sev(config, &["terminalDeprecation"]);
+            config.put_problem("deprecationInDeprecatedCode", DISABLED);
+            config.put_problem("deprecationWhenOverridingDeprecatedMethod", DISABLED);
+        }
+        "specialParamHiding" => flag(config, "specialParameterHidingField", enabling),
+        "syntheticAccess" | "synthetic-access" => sev(config, &["syntheticAccessEmulation"]),
+        "staticReceiver" => sev(config, &["staticAccessReceiver"]),
+        "semicolon" => sev(config, &["emptyStatement"]),
+        "serial" => sev(config, &["missingSerialVersion"]),
+        "suppress" => match severity {
+            Severity::Warning => {
+                flag(config, "suppressWarnings", enabling);
+                config.put_problem("suppressOptionalErrors", DISABLED);
+            }
+            Severity::Error => {
+                flag(config, "suppressWarnings", enabling);
+                flag(config, "suppressOptionalErrors", enabling);
+            }
+            Severity::Info => {}
+        },
+        "static-access" => sev(config, &["staticAccessReceiver", "indirectStaticAccess"]),
+        "super" => sev(config, &["overridingMethodWithoutSuperInvocation"]),
+        "static-method" => sev(config, &["reportMethodCanBeStatic"]),
+        "switchDefault" => sev(config, &["missingDefaultCase"]),
+        "syntacticAnalysis" => flag(config, "syntacticNullAnalysisForFields", enabling),
+        t if t.starts_with("tasks") => {
+            let tags = match (t.find('('), t.find(')')) {
+                (Some(start), Some(end)) if start < end => {
+                    t[start + 1..end].trim().replace('|', ",")
+                }
+                _ => String::new(),
+            };
+            if tags.is_empty() {
+                return Err(invalid("configure.invalidTaskTag", &[t]));
+            }
+            config.put(&format!("{C}taskTags"), if enabling { &tags } else { "" });
+            sev(config, &["tasks"]);
+        }
+        "typeHiding" => sev(config, &["typeParameterHiding"]),
+        "unusedLocal" | "unusedLocals" => sev(config, &["unusedLocal"]),
+        "unusedArgument" | "unusedArguments" | "unusedParam" => sev(config, &["unusedParameter"]),
+        "unusedExceptionParam" => sev(config, &["unusedExceptionParameter"]),
+        "unusedImport" | "unusedImports" => sev(config, &["unusedImport"]),
+        "unusedAllocation" => sev(config, &["unusedObjectAllocation"]),
+        "unusedPrivate" => sev(config, &["unusedPrivateMember"]),
+        "unusedLabel" => sev(config, &["unusedLabel"]),
+        "uselessTypeCheck" => sev(config, &["unnecessaryTypeCheck"]),
+        "unchecked" | "unsafe" => sev(config, &["uncheckedTypeOperation"]),
+        "unlikelyCollectionMethodArgumentType" => {
+            sev(config, &["unlikelyCollectionMethodArgumentType"])
+        }
+        "unlikelyEqualsArgumentType" => sev(config, &["unlikelyEqualsArgumentType"]),
+        "unnecessaryElse" => sev(config, &["unnecessaryElse"]),
+        "unusedThrown" => sev(config, &["unusedDeclaredThrownException"]),
+        "unusedThrownWhenOverriding" => flag(
+            config,
+            "unusedDeclaredThrownExceptionWhenOverriding",
+            enabling,
+        ),
+        "unusedThrownIncludeDocComment" => flag(
+            config,
+            "unusedDeclaredThrownExceptionIncludeDocCommentReference",
+            enabling,
+        ),
+        "unusedThrownExemptExceptionThrowable" => flag(
+            config,
+            "unusedDeclaredThrownExceptionExemptExceptionAndThrowable",
+            enabling,
+        ),
+        "unqualifiedField" | "unqualified-field-access" => sev(config, &["unqualifiedFieldAccess"]),
+        "unused" => sev(
+            config,
+            &[
+                "deadCode",
+                "redundantSuperinterface",
+                "redundantSpecificationOfTypeArguments",
+                "unusedDeclaredThrownException",
+                "unusedExceptionParameter",
+                "unusedImport",
+                "unusedLabel",
+                "unusedLocal",
+                "unusedObjectAllocation",
+                "unusedParameter",
+                "unusedPrivateMember",
+                "unusedTypeArgumentsForMethodInvocation",
+                "unusedTypeParameter",
+            ],
+        ),
+        "unusedTypeParameter" => sev(config, &["unusedTypeParameter"]),
+        "unusedParamIncludeDoc" => flag(
+            config,
+            "unusedParameterIncludeDocCommentReference",
+            enabling,
+        ),
+        "unusedParamOverriding" => flag(config, "unusedParameterWhenOverridingConcrete", enabling),
+        "unusedParamImplementing" => {
+            flag(config, "unusedParameterWhenImplementingAbstract", enabling)
+        }
+        "unusedTypeArgs" => sev(
+            config,
+            &[
+                "unusedTypeArgumentsForMethodInvocation",
+                "redundantSpecificationOfTypeArguments",
+            ],
+        ),
+        "unavoidableGenericProblems" => flag(config, "unavoidableGenericTypeProblems", enabling),
+        "varargsCast" => sev(config, &["varargsArgumentNeedCast"]),
+        "warningToken" => sev(config, &["unhandledWarningToken", "unusedWarningToken"]),
+        _ => {
+            let key = match severity {
+                Severity::Info => "configure.invalidInfo",
+                Severity::Warning => "configure.invalidWarning",
+                Severity::Error => "configure.invalidError",
+            };
+            config.pending_errors.push(bind(key, &[token]));
+        }
+    }
+    Ok(())
+}
+
+fn validate_options(
+    config: &mut Config,
+    did_specify_compliance: bool,
+    did_specify_source: bool,
+    did_specify_target: bool,
+) -> Result<(), String> {
+    let compliance_key = format!("{C}compliance");
+    let source_key = format!("{C}source");
+    let target_key = format!("{C}codegen.targetPlatform");
+    if did_specify_compliance {
+        let version = config.get(&compliance_key).to_string();
+        if config.release.is_some() {
+            return Err(invalid("configure.unsupportedWithRelease", &[&version]));
+        }
+        if is_unsupported(&version) {
+            return Err(invalid(
+                "configure.unsupportedComplianceVersion",
+                &[&version, "1.8"],
+            ));
+        }
+        let level = version_to_level(&version).unwrap_or(8);
+        if level <= 10 {
+            if did_specify_source {
+                let source = config.get(&source_key).to_string();
+                let source_level = version_to_level(&source).unwrap_or(0);
+                if source_level <= level && source_level >= 8 && !did_specify_target {
+                    config.put(&target_key, &source);
+                }
+            } else {
+                config.put(&source_key, &version);
+                if !did_specify_target {
+                    config.put(&target_key, &version);
+                }
+            }
+        } else if !did_specify_target {
+            if did_specify_source {
+                let source = config.get(&source_key).to_string();
+                if version_to_level(&source).unwrap_or(0) >= 8 {
+                    config.put(&target_key, &source);
+                }
+            } else {
+                config.put(&source_key, &version);
+                config.put(&target_key, &version);
+            }
+        }
+    } else if did_specify_source {
+        let version = config.get(&source_key).to_string();
+        if is_unsupported(&version) {
+            return Err(invalid(
+                "configure.unsupportedSourceVersion",
+                &[&version, "1.8"],
+            ));
+        }
+        config.put(&compliance_key, &version);
+        if !did_specify_target {
+            config.put(&target_key, &version);
+        }
+    }
+    let source = config.get(&source_key).to_string();
+    let compliance = config.get(&compliance_key).to_string();
+    let compliance_level = version_to_level(&compliance).unwrap_or(8);
+    if version_to_level(&source).unwrap_or(8) > compliance_level {
+        return Err(invalid(
+            "configure.incompatibleComplianceForSource",
+            &[&compliance, &source],
+        ));
+    }
+    if config.enable_preview && compliance_level != LATEST {
+        return Err(invalid("configure.unsupportedPreview", &[]));
+    }
+    if did_specify_target {
+        let target = config.get(&target_key).to_string();
+        if is_unsupported(&target) {
+            return Err(invalid(
+                "configure.unsupportedTargetVersion",
+                &[&target, "1.8"],
+            ));
+        }
+        let target_level = version_to_level(&target).unwrap_or(8);
+        if version_to_level(&source).unwrap_or(8) >= 8 && target_level < 8 {
+            return Err(invalid(
+                "configure.incompatibleTargetForSource",
+                &[&target, "1.8"],
+            ));
+        }
+        if compliance_level < target_level {
+            return Err(invalid(
+                "configure.incompatibleComplianceForTarget",
+                &[&compliance, &target],
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn warn_tokens_follow_main() {
+        let config = configure(args(&["-warn:+unusedLocal,-deprecation", "X.java"])).unwrap();
+        assert_eq!(config.get(&format!("{P}unusedLocal")), WARNING);
+        assert_eq!(config.get(&format!("{P}deprecation")), IGNORE);
+        let config = configure(args(&["-warn:unusedPrivate", "X.java"])).unwrap();
+        assert_eq!(config.get(&format!("{P}unusedPrivateMember")), WARNING);
+        assert_eq!(config.get(&format!("{P}unusedLocal")), IGNORE);
+        let config = configure(args(&["-err:unusedLocal", "X.java"])).unwrap();
+        assert_eq!(config.get(&format!("{P}unusedLocal")), ERROR);
+        let config = configure(args(&["-warn:bogus", "X.java"])).unwrap();
+        assert_eq!(
+            config.pending_errors,
+            vec!["invalid warning token: 'bogus'. Ignoring warning and compiling".to_string()]
+        );
+    }
+
+    #[test]
+    fn compliance_drives_source_and_target() {
+        let config = configure(args(&["-11", "X.java"])).unwrap();
+        assert_eq!((config.source(), config.target()), ("11", "11"));
+        let config = configure(args(&["-source", "17", "X.java"])).unwrap();
+        assert_eq!(config.compliance(), "17");
+        let config = configure(args(&["X.java"])).unwrap();
+        assert_eq!(config.compliance(), "1.8");
+        assert_eq!(
+            configure(args(&["-1.5", "X.java"])).unwrap_err(),
+            "Unrecognized option : -1.5"
+        );
+        assert_eq!(
+            configure(args(&["-bogus"])).unwrap_err(),
+            "Unrecognized option : -bogus"
+        );
+    }
+
+    #[test]
+    fn properties_files() {
+        let parsed = parse_properties("# c\na.b = x\\\n  y\nc:d\\u0041\n");
+        assert_eq!(
+            parsed,
+            vec![
+                ("a.b".to_string(), "xy".to_string()),
+                ("c".to_string(), "dA".to_string())
+            ]
+        );
+    }
+}
