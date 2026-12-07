@@ -6,7 +6,7 @@ use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::Attr;
 use crate::generics::TypeOps;
-use crate::ir::{BootstrapArg, Const, Expr, ExprKind, IndyCall, MemberRef};
+use crate::ir::{BootstrapArg, Const, Expr, ExprKind, IndyCall, InvokeKind, MemberRef};
 use crate::messages;
 
 const MAX_INDY_CONCAT_ARG_SLOTS: usize = 200;
@@ -32,11 +32,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !p.is_error()
         {
             let types = self.types();
-            let base = types.upper_bound(&p.ty);
+            let captured = match types.mt {
+                Some(mt) => mt.capture(&p.ty),
+                None => p.ty.clone(),
+            };
+            let base = types.upper_bound(&captured);
             match processor_class.and_then(|c| types.as_super(&base, c)) {
                 Some(sup) => match sup.as_class().map(|c| c.args.clone()) {
                     Some(args) if args.len() == 2 => {
-                        result = types.upper_bound(&args[0]);
+                        result = match &args[0] {
+                            Type::Wildcard(_) => types.upper_bound(&args[0]),
+                            r => r.clone(),
+                        };
                         thrown = Some(types.upper_bound(&args[1]));
                     }
                     _ => {
@@ -302,14 +309,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             .erasure(&processor.ty)
             .class_id()
             .unwrap_or(processor_class);
-        let (cands, _) = self.method_candidates(&Type::class(site), site, "process", None);
-        let Some(cand) = cands.into_iter().find(|c| {
-            c.params.len() == 1
-                && c.descriptor.as_str() == "(Ljava/lang/StringTemplate;)Ljava/lang/Object;"
-        }) else {
-            return Expr::error(pos);
+        let owner_is_interface = self.types().is_interface(site);
+        let method = MemberRef {
+            owner: site,
+            name: Symbol::intern("process"),
+            descriptor: Symbol::intern("(Ljava/lang/StringTemplate;)Ljava/lang/Object;"),
+            owner_is_interface,
         };
-        let (kind, method) = self.invoke_kind(&cand, site, false);
+        let kind = if owner_is_interface {
+            InvokeKind::Interface
+        } else {
+            InvokeKind::Virtual
+        };
         let param_types: Box<[Type]> = Box::new([template.ty.clone()]);
         let call = Expr::new(
             ExprKind::Invoke {

@@ -185,6 +185,9 @@ pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
         CONDITIONAL_EXPR => token_of(node, |k| k == QUESTION),
         POSTFIX_EXPR => token_of(node, |k| matches!(k, PLUS2 | MINUS2)),
         ARRAY_ACCESS => token_of(node, |k| k == L_BRACK),
+        STRING_TEMPLATE => token_of(node, |k| {
+            matches!(k, STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN)
+        }),
         LOCAL_VAR_DECL => node
             .children()
             .find(|n| n.kind() == VARIABLE_DECLARATOR)
