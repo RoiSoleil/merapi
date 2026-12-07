@@ -130,7 +130,7 @@ fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool, raw: 
             _ => Format::for_mode(mode, color),
         },
     };
-    if raw && format == Format::Javac {
+    if raw && mode == Mode::Javac && format == Format::Javac {
         Format::Raw
     } else {
         format

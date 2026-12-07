@@ -175,7 +175,12 @@ impl Emitter {
             let message = if raw {
                 crate::catalog::format_raw(diagnostic.key.raw, &diagnostic.args)
             } else {
-                crate::catalog::format_message(diagnostic.key.javac, &diagnostic.args)
+                let mut message = crate::catalog::format_message(
+                    diagnostic.key.template(self.mode),
+                    &diagnostic.args,
+                );
+                message.push_str(&diagnostic.where_clause);
+                message
             };
             let message = render::javac::resolve_positions(diagnostic, &message, sources);
             if let Some(list) = &mut self.collected {
