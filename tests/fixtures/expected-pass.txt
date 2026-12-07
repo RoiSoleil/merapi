@@ -517,6 +517,7 @@ lints/auxiliaryclass
 lints/capture-fbound-where
 lints/cast-polymorphic
 lints/classfile
+lints/classfile-annotation-type
 lints/classfile-jar
 lints/dangling-doc-comments
 lints/deprecated-override

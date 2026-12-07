@@ -353,7 +353,13 @@ fn classfile_warnings(model: &Model, sources: &SourceMap, javac: u32) -> Vec<Dia
         let name = internal.rsplit('/').next().unwrap_or(internal);
         name.rsplit('$').next().unwrap_or(name).to_string()
     };
-    let file = |path: &PathBuf| sources.add(path.clone(), "");
+    let files: std::cell::RefCell<std::collections::HashMap<PathBuf, FileId>> = Default::default();
+    let file = |path: &PathBuf| {
+        *files
+            .borrow_mut()
+            .entry(path.clone())
+            .or_insert_with(|| sources.add(path.clone(), ""))
+    };
     let tagged = |d: Diagnostic, tag: bool| if tag { d.lint("classfile") } else { d };
     model
         .classfile_findings(javac >= 27)

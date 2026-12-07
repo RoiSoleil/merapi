@@ -34,6 +34,22 @@ pub(crate) struct AnnotationProxy {
     pairs: Vec<(String, Vec<ValueProxy>)>,
 }
 
+impl AnnotationProxy {
+    fn referenced(&self, out: &mut Vec<String>) {
+        if !self.ty.is_empty() {
+            out.push(self.ty.clone());
+        }
+        for (_, values) in &self.pairs {
+            for v in values {
+                match v {
+                    ValueProxy::Enum(t, _) => out.push(t.clone()),
+                    ValueProxy::Annotation(a) => a.referenced(out),
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum ValueProxy {
     Enum(String, String),
@@ -196,6 +212,26 @@ impl Model {
 
     pub fn classfile_findings(&self, drop_missing_annotations: bool) -> Vec<ClassfileFinding> {
         let mut failed: Vec<String> = Vec::new();
+        let mut loaded = 0;
+        loop {
+            let pending: Vec<String> = {
+                let notes = self.classfile_notes.lock();
+                if notes.len() == loaded {
+                    break;
+                }
+                let mut names = Vec::new();
+                for (_, _, n) in &notes[loaded..] {
+                    for a in &n.annotations {
+                        a.referenced(&mut names);
+                    }
+                }
+                loaded = notes.len();
+                names
+            };
+            for name in pending {
+                let _ = self.complete(self.enter_class(ModuleId::UNNAMED, &name));
+            }
+        }
         let mut recorded = std::mem::take(&mut *self.classfile_notes.lock());
         recorded.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
         let mut out = Vec::new();
