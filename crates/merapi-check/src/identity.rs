@@ -198,11 +198,7 @@ impl Attr<'_, '_> {
             .map(|a| crate::attr::pref(a.syntax()))
             .collect();
         let marks: Vec<bool> = (0..m.params.len())
-            .map(|i| {
-                m.parameters
-                    .get(i)
-                    .is_some_and(|p| p.flags.contains(Flags::REQUIRES_IDENTITY))
-            })
+            .map(|i| i < 64 && m.identity_params & (1 << i) != 0)
             .collect();
         let Some(last) = marks.len().checked_sub(1) else {
             return;
@@ -462,10 +458,8 @@ pub(crate) fn anonymous(cx: &crate::attr::ClassCx<'_>) -> Vec<merapi_diag::Diagn
     {
         let brace = crate::attr::start(&body);
         for (i, t) in anon.ctor_params.iter().enumerate() {
-            let marked = m
-                .parameters
-                .get(i.min(last))
-                .is_some_and(|p| p.flags.contains(Flags::REQUIRES_IDENTITY));
+            let k = i.min(last);
+            let marked = k < 64 && m.identity_params & (1 << k) != 0;
             if marked && attr.value_based(t) {
                 attr.identity_warn(brace);
             }

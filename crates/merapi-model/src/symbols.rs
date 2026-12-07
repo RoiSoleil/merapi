@@ -44,6 +44,7 @@ pub struct MethodInfo {
     pub parameters: Box<[ParameterInfo]>,
     pub generic_signature: bool,
     pub signature_throws: bool,
+    pub identity_params: u64,
 }
 
 impl MethodInfo {

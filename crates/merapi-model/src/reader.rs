@@ -880,30 +880,18 @@ fn read_class_inner(
             }
         };
         let param_count = params.len();
-        let mut parameters = if has_method_parameters {
+        let parameters = if has_method_parameters {
             align_parameters(parameters, param_count)
         } else {
             Box::new([])
         };
-        if !identity_params.is_empty() {
-            if parameters.len() != param_count {
-                parameters = vec![
-                    ParameterInfo {
-                        name: None,
-                        flags: Flags::default(),
-                    };
-                    param_count
-                ]
-                .into_boxed_slice();
-            }
-            for (i, total) in identity_params {
-                if let Some(p) = (i + param_count)
-                    .checked_sub(total)
-                    .and_then(|k| parameters.get_mut(k))
-                {
-                    p.flags |= Flags::REQUIRES_IDENTITY;
-                    mflags |= Flags::REQUIRES_IDENTITY;
-                }
+        let mut identity_mask = 0u64;
+        for (i, total) in identity_params {
+            if let Some(k) = (i + param_count).checked_sub(total)
+                && k < param_count.min(64)
+            {
+                identity_mask |= 1 << k;
+                mflags |= Flags::REQUIRES_IDENTITY;
             }
         }
         methods.push(MethodInfo {
@@ -917,6 +905,7 @@ fn read_class_inner(
             parameters,
             generic_signature: msig.is_some(),
             signature_throws,
+            identity_params: identity_mask,
         });
     }
 

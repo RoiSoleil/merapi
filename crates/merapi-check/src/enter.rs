@@ -2586,6 +2586,7 @@ impl Sources {
                 parameters: parameters.into_boxed_slice(),
                 generic_signature: component_types.iter().any(needs_signature),
                 signature_throws: false,
+                identity_params: 0,
             });
             method_sources.push(MethodSource::RecordCanonical);
         }
@@ -2632,6 +2633,7 @@ impl Sources {
                 parameters: Box::new([]),
                 generic_signature: false,
                 signature_throws: false,
+                identity_params: 0,
             });
             method_sources.push(MethodSource::EnumValues);
             let string = self.syms.string_type();
@@ -2652,6 +2654,7 @@ impl Sources {
                 }]),
                 generic_signature: false,
                 signature_throws: false,
+                identity_params: 0,
             });
             method_sources.push(MethodSource::EnumValueOf);
         }
@@ -2687,6 +2690,7 @@ impl Sources {
                 parameters: Box::new([]),
                 generic_signature: false,
                 signature_throws: false,
+                identity_params: 0,
             });
             method_sources.push(MethodSource::DefaultConstructor);
         } else if !has_ctor && !class.is_interface {
@@ -2707,6 +2711,7 @@ impl Sources {
                 parameters: Box::new([]),
                 generic_signature: false,
                 signature_throws: false,
+                identity_params: 0,
             });
             method_sources.push(MethodSource::DefaultConstructor);
         }
@@ -2910,6 +2915,7 @@ impl Sources {
                             parameters: parameters.into_boxed_slice(),
                             generic_signature,
                             signature_throws,
+                            identity_params: 0,
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3030,6 +3036,7 @@ impl Sources {
                             parameters: parameters.into_boxed_slice(),
                             generic_signature,
                             signature_throws,
+                            identity_params: 0,
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3095,6 +3102,7 @@ impl Sources {
                             parameters: parameters.into_boxed_slice(),
                             generic_signature: component_types.iter().any(needs_signature),
                             signature_throws: false,
+                            identity_params: 0,
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3213,6 +3221,7 @@ impl Sources {
                     parameters: Box::new([]),
                     generic_signature: false,
                     signature_throws: false,
+                    identity_params: 0,
                 });
                 method_sources.push(source);
             }
@@ -3232,6 +3241,7 @@ impl Sources {
                     parameters: Box::new([]),
                     generic_signature: needs_signature(ty),
                     signature_throws: false,
+                    identity_params: 0,
                 });
                 method_sources.push(MethodSource::RecordAccessor { component: i });
             }

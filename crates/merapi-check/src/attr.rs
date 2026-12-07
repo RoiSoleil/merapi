@@ -898,8 +898,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if let Some(d) = &decl
             && let Some(t) = d.ty()
-            && crate::identity::requires_identity(self.model(), &declared)
             && self.identity_on()
+            && crate::identity::requires_identity(self.model(), &declared)
         {
             let saved = self.suppress;
             self.suppress |= crate::lint::suppressions(d.modifiers().as_ref());
