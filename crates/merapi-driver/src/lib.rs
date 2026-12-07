@@ -284,6 +284,18 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             );
         }
     };
+    let expanded =
+        if ecj_config.is_none() && last_mode(&expanded).unwrap_or(program_mode) == Mode::Ecj {
+            match ecj::prepare(expanded, early.out) {
+                ecj::Prepared::Compile(args, config) => {
+                    ecj_config = Some(std::sync::Arc::new(*config));
+                    args
+                }
+                ecj::Prepared::Done(code) => return (code, Mode::Ecj),
+            }
+        } else {
+            expanded
+        };
     let mut mode = last_mode(&expanded).unwrap_or(program_mode);
     let mut all_args = Vec::new();
     if mode != Mode::Ecj {

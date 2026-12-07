@@ -218,6 +218,20 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
             cli::path_entries(path).join(separator),
         ]);
     }
+    if !config.bootclasspaths.is_empty() {
+        out.extend([
+            "-bootclasspath".to_string(),
+            config.bootclasspaths.join(separator),
+        ]);
+    }
+    for (flag, dirs) in [
+        ("-extdirs", &config.extdirs),
+        ("-endorseddirs", &config.endorseddirs),
+    ] {
+        if let Some(dirs) = dirs {
+            out.extend([flag.to_string(), dirs.join(separator)]);
+        }
+    }
     if let Some(path) = &config.module_path {
         out.extend(["--module-path".to_string(), path.clone()]);
     }
@@ -256,7 +270,8 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
             level(config.target()),
         ]),
     }
-    if let Some(encoding) = config.settings.get(cli::ENCODING) {
+    let file_encoding = config.encodings.iter().flatten().next();
+    if let Some(encoding) = file_encoding.or(config.settings.get(cli::ENCODING)) {
         out.extend(["-encoding".to_string(), encoding.clone()]);
     }
     if config.enable_preview {
@@ -334,6 +349,20 @@ pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
             Prepared::Done(crate::ExitCode::Ok)
         }
         cli::Action::Compile => {
+            let default = config.settings.get(cli::ENCODING);
+            let mut file_encodings = config.encodings.iter().flatten();
+            if let Some(first) = file_encodings.next()
+                && (file_encodings.any(|e| e != first)
+                    || config.encodings.iter().any(Option::is_none)
+                    || default.is_some_and(|d| d != first))
+            {
+                let _ = writeln!(
+                    out.stderr,
+                    "{}",
+                    bind("configure.unsupportedEncoding", &[&format!("[{first}]")])
+                );
+                return Prepared::Done(crate::ExitCode::Error);
+            }
             if config.show_version {
                 let _ = write!(out.stdout, "{}", version_text());
             }

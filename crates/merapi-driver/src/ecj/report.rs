@@ -28,6 +28,9 @@ impl EcjReport {
         if matches!(d.severity, Severity::Note) {
             return None;
         }
+        if d.severity == Severity::Error {
+            return Some(Severity::Error);
+        }
         let problem = problem_for_template(d.key.ecj);
         match problem.and_then(|p| p.option) {
             Some(option) => match self.config.get(option) {
@@ -37,7 +40,6 @@ impl EcjReport {
                 IGNORE => None,
                 _ => Some(d.severity),
             },
-            None if d.severity == Severity::Error => Some(Severity::Error),
             None if problem.is_some() => Some(d.severity),
             None => None,
         }
@@ -89,5 +91,24 @@ impl EcjReport {
             out.push(d);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use merapi_check::messages;
+
+    #[test]
+    fn errors_are_never_lowered() {
+        let mut config =
+            super::super::configure(vec!["-warn:none".into(), "X.java".into()]).unwrap();
+        config.settings.insert(
+            "org.eclipse.jdt.core.compiler.problem.forbiddenReference".into(),
+            IGNORE.into(),
+        );
+        let report = EcjReport::new(Arc::new(config));
+        let error = Diagnostic::error(messages::CANT_RESOLVE_TYPE);
+        assert_eq!(report.severity(&error), Some(Severity::Error));
     }
 }

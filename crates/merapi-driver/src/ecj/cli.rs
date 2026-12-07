@@ -5,6 +5,39 @@ use super::{DISABLED, ENABLED, ERROR, IGNORE, INFO, Settings, WARNING, bind, def
 const P: &str = "org.eclipse.jdt.core.compiler.problem.";
 const C: &str = "org.eclipse.jdt.core.compiler.";
 const NONE: &str = "none";
+const VALUE_OPTIONS: &[&str] = &[
+    "-log",
+    "-repeat",
+    "-maxProblems",
+    "--release",
+    "-source",
+    "-target",
+    "-encoding",
+    "-d",
+    "-classpath",
+    "-cp",
+    "-bootclasspath",
+    "--system",
+    "--module-path",
+    "-p",
+    "--module-source-path",
+    "--add-exports",
+    "--add-reads",
+    "--add-modules",
+    "--limit-modules",
+    "--patch-module",
+    "--module-version",
+    "-sourcepath",
+    "-extdirs",
+    "-endorseddirs",
+    "-processorpath",
+    "-processor",
+    "--processor-module-path",
+    "-s",
+    "-classNames",
+    "-properties",
+    "-annotationpath",
+];
 pub const ENCODING: &str = "org.eclipse.jdt.core.encoding";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -383,6 +416,9 @@ pub fn configure(args: Vec<String>) -> Result<Config, String> {
             config.encodings.push(custom_encoding.take());
             index += 1;
             continue;
+        }
+        if VALUE_OPTIONS.contains(&arg.as_str()) && index + 1 >= args.len() {
+            break;
         }
         let next = |index: &mut usize, what: &str| -> Result<String, String> {
             value(index).ok_or_else(|| what.to_string())
@@ -776,6 +812,23 @@ pub fn configure(args: Vec<String>) -> Result<Config, String> {
         did_specify_source,
         did_specify_target,
     )?;
+    if version_to_level(config.compliance()).unwrap_or(8) > 8 {
+        for (name, given) in [
+            ("-bootclasspath", !bootclasspaths.is_empty()),
+            (
+                "-extdirs",
+                config.extdirs.as_ref().is_some_and(|d| !d.is_empty()),
+            ),
+            (
+                "-endorseddirs",
+                config.endorseddirs.as_ref().is_some_and(|d| !d.is_empty()),
+            ),
+        ] {
+            if given {
+                return Err(invalid("configure.unsupportedOption", &[name]));
+            }
+        }
+    }
     if !disable_annotation_processing {
         config.put(&format!("{C}processAnnotations"), ENABLED);
     }
@@ -1639,6 +1692,14 @@ mod tests {
         assert_eq!(
             configure(args(&["-bogus"])).unwrap_err(),
             "Unrecognized option : -bogus"
+        );
+        assert_eq!(
+            configure(args(&["X.java", "-d"])).unwrap().destination,
+            None
+        );
+        assert_eq!(
+            configure(args(&["-11", "-bootclasspath", ".", "X.java"])).unwrap_err(),
+            "option -bootclasspath not supported at compliance level 9 and above"
         );
     }
 

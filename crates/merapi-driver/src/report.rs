@@ -427,6 +427,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
     }
 
     pub fn emit_mandatory(&mut self, d: &Diagnostic) {
+        if let Some(ecj) = &mut self.ecj {
+            ecj.collect(d);
+            return;
+        }
         self.write(d);
     }
 
