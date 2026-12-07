@@ -371,36 +371,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.constant_only {
             self.diags.extend(diags);
         }
-        self.note_preview_type(&t);
         t
-    }
-
-    pub(crate) fn note_preview_api(&self, class: ClassId, flags: Flags) {
-        if self.cx.preview
-            && (flags.contains(Flags::PREVIEW_API)
-                || self
-                    .model()
-                    .complete(class)
-                    .is_ok_and(|info| info.flags.contains(Flags::PREVIEW_API)))
-        {
-            self.cx.uses_preview.set(true);
-        }
-    }
-
-    fn note_preview_type(&self, t: &Type) {
-        if !self.cx.preview {
-            return;
-        }
-        match t {
-            Type::Class(c) => {
-                self.note_preview_api(c.class, Flags::default());
-                for a in c.args.iter() {
-                    self.note_preview_type(a);
-                }
-            }
-            Type::Array(e) => self.note_preview_type(e),
-            _ => {}
-        }
     }
 
     pub(crate) fn new_target(&mut self, label: Option<Symbol>, is_loop: bool) -> TargetId {

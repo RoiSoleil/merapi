@@ -511,7 +511,6 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
     pub fn uses_preview(&mut self, file: FileId) {
         if !self.preview_files.contains(&file) {
             self.preview_files.push(file);
-            self.preview.aggregate(Some(file), false, true);
         }
     }
 

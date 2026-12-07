@@ -465,7 +465,6 @@ impl Attr<'_, '_> {
         let name = info.name;
         let is_static = info.flags.contains(Flags::STATIC);
         let flags = info.flags;
-        self.note_preview_api(field.class, flags);
         let descriptor = info.descriptor;
         let declared = info.ty.clone();
         if let Some(r) = &receiver
@@ -1885,7 +1884,6 @@ impl Attr<'_, '_> {
         site: ClassId,
         super_call: bool,
     ) -> (InvokeKind, MemberRef) {
-        self.note_preview_api(c.owner, c.flags);
         let types = self.types();
         let object_member = c.owner == self.syms().object && !c.is_static();
         let via_interface = types.is_interface(site) && c.flags.contains(Flags::PUBLIC);

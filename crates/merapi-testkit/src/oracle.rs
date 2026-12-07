@@ -135,11 +135,17 @@ pub fn class_shapes(jdk: &Jdk, classes: &Path) -> std::io::Result<BTreeMap<Strin
             ],
         )?;
         let text = output.stdout;
-        let shape: String = text
-            .lines()
-            .filter(|line| !line.starts_with("Compiled from"))
-            .map(|line| format!("{line}\n"))
-            .collect();
+        let mut shape: String = std::fs::read(classes.join(&file))
+            .ok()
+            .and_then(|bytes| bytes.get(4..6).map(|m| u16::from_be_bytes([m[0], m[1]])))
+            .filter(|minor| *minor != 0)
+            .map(|minor| format!("minor version: {minor}\n"))
+            .unwrap_or_default();
+        shape.extend(
+            text.lines()
+                .filter(|line| !line.starts_with("Compiled from"))
+                .map(|line| format!("{line}\n")),
+        );
         shapes.insert(file.to_string_lossy().replace('\\', "/"), shape);
     }
     Ok(shapes)
@@ -295,7 +301,7 @@ struct OracleResult {
     run: Option<RunOutcome>,
 }
 
-const CACHE_FORMAT: u32 = 1;
+const CACHE_FORMAT: u32 = 2;
 
 fn hash_tree(dir: &Path, base: &Path, hasher: &mut impl std::hash::Hasher) {
     let Ok(entries) = std::fs::read_dir(dir) else {

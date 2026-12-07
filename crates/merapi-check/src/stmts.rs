@@ -93,7 +93,11 @@ impl Attr<'_, '_> {
                             }
                         } else {
                             let mut ty = match r.ty() {
-                                Some(t) => self.resolve_type_node(&t),
+                                Some(t) => {
+                                    let ty = self.resolve_type_node(&t);
+                                    self.validate_type(&t, &ty, true);
+                                    ty
+                                }
                                 None => Type::Error,
                             };
                             for _ in 0..d.dims() {

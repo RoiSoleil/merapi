@@ -1792,6 +1792,20 @@ pub const CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
     ecj: "Cannot assign field '{0}' in an early construction context, because it has an initializer",
 };
 
+pub const IS_PREVIEW: MessageKey = MessageKey {
+    code: "M2655",
+    merapi: "`{0}` is a preview API and is disabled by default (use --enable-preview to enable preview APIs)",
+    javac: "{0} is a preview API and is disabled by default.\n  (use --enable-preview to enable preview APIs)",
+    ecj: "{0} is a preview API and disabled by default. Use --enable-preview to enable",
+};
+
+pub const IS_PREVIEW_WARN: MessageKey = MessageKey {
+    code: "W4068",
+    merapi: "`{0}` is a preview API and may be removed in a future release",
+    javac: "{0} is a preview API and may be removed in a future release.",
+    ecj: "You are using an API that is part of a preview feature and may be removed in future",
+};
+
 pub const UNNAMED_CLASS_PACKAGE: MessageKey = MessageKey {
     code: "M2653",
     merapi: "an unnamed class must not have a package declaration",

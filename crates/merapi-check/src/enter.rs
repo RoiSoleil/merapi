@@ -1717,6 +1717,27 @@ impl Sources {
                     span(fid, dot_pos(class_segments - 2), import_end),
                 ));
             }
+            if class_segments >= 2
+                && self.class_index(class).is_none()
+                && model
+                    .complete(class)
+                    .is_ok_and(|i| i.flags.contains(Flags::PREVIEW_API))
+            {
+                let at = span(fid, dot_pos(class_segments - 2), import_end);
+                let simple = texts[class_segments - 1].clone();
+                if !self.options.preview {
+                    scope
+                        .diagnostics
+                        .push(Diagnostic::error(messages::IS_PREVIEW).arg(simple).at(at));
+                } else if import.is_static() {
+                    scope.diagnostics.push(
+                        Diagnostic::warning(messages::IS_PREVIEW_WARN)
+                            .arg(simple)
+                            .lint("preview")
+                            .at(at),
+                    );
+                }
+            }
             if import.is_static() {
                 if import.is_on_demand() {
                     scope.star_order.push((true, scope.static_on_demand.len()));
