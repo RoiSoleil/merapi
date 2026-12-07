@@ -465,6 +465,7 @@ lints/capture-fbound-where
 lints/cast-polymorphic
 lints/exports
 lints/identity
+lints/identity-requires
 lints/lambda-mref-raw-unchecked
 lints/missing-explicit-ctor-module
 lints/notes-plural
@@ -472,9 +473,11 @@ lints/nowarn-removal
 lints/options-disabled
 lints/overloads
 lints/path
+lints/path-manifest
 lints/path-order
 lints/rawtypes-class-argument
 lints/requires-automatic
+lints/serial-kinds
 lints/serial-methods
 lints/source8-internal-api
 lints/suppress
