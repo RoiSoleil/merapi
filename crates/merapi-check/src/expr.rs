@@ -97,7 +97,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             .is_some();
         if found {
             let at = self.this_at(select.syntax());
-            self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[text.to_string()]);
+            self.error(
+                messages::CANT_REF_BEFORE_CTOR_CALLED,
+                at,
+                &[text.to_string()],
+            );
         }
         found
     }
