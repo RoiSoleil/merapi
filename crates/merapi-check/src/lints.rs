@@ -55,19 +55,36 @@ pub(crate) fn signature_deprecations(
             _ => continue,
         };
         attr.suppress |= crate::lint::decl_suppressions(member.syntax(), mods.as_ref());
-        let mut ordered: Vec<ast::Type> = Vec::new();
-        for p in tps.iter().flat_map(|t| t.params()) {
-            ordered.extend(p.bounds());
+        let bounds: Vec<ast::Type> = tps
+            .iter()
+            .flat_map(|t| t.params())
+            .flat_map(|p| p.bounds())
+            .collect();
+        let params: Vec<ast::Type> = params
+            .iter()
+            .flat_map(|l| l.params())
+            .filter_map(|p| p.ty())
+            .collect();
+        let throws: Vec<ast::Type> = throws.iter().flat_map(|t| t.types()).collect();
+        let mut groups: Vec<Vec<merapi_diag::Diagnostic>> = Vec::new();
+        for group in [&bounds, &types, &params, &throws] {
+            for t in group {
+                attr.deprecated_in_type(t);
+            }
+            groups.push(std::mem::take(&mut attr.diags));
         }
-        for p in params.iter().flat_map(|l| l.params()) {
-            ordered.extend(p.ty());
+        let is_error = |d: &merapi_diag::Diagnostic| d.severity == merapi_diag::Severity::Error;
+        for i in [0, 2, 1, 3] {
+            out.extend(groups[i].iter().filter(|d| is_error(d)).cloned());
         }
-        ordered.append(&mut types);
-        ordered.extend(throws.iter().flat_map(|t| t.types()));
-        for t in &ordered {
-            attr.deprecated_in_type(t);
+        let warnings = if cx.sources.options.javac <= 25 {
+            [0, 1, 2, 3]
+        } else {
+            [0, 2, 1, 3]
+        };
+        for i in warnings {
+            out.extend(groups[i].iter().filter(|d| !is_error(d)).cloned());
         }
-        out.extend(attr.diags);
     }
     out
 }
