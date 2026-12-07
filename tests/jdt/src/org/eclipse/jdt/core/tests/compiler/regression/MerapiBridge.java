@@ -23,6 +23,7 @@ public final class MerapiBridge {
 	static final String JAVA_HOME = System.getProperty("merapi.java.home", System.getProperty("java.home"));
 	static final long TIMEOUT = Long.getLong("merapi.timeout", 30);
 	static final long MAX_RSS_KB = Long.getLong("merapi.max.rss.kb", 1_500_000);
+	static final String MEMORY_MAX = System.getProperty("merapi.memory.max", "2G");
 	private static final Pattern HEADER = Pattern.compile("\\A\\d+\\. (ERROR|WARNING|INFO) in (.*?) \\(at line (\\d+)\\)\n", Pattern.DOTALL);
 	private static final Pattern HEADER_NO_LINE = Pattern.compile("\\A\\d+\\. (ERROR|WARNING|INFO) in (.*?)\n", Pattern.DOTALL);
 
@@ -43,6 +44,10 @@ public final class MerapiBridge {
 
 	public static Result run(List<String> arguments, File workingDirectory) {
 		List<String> command = new ArrayList<>();
+		if (!MEMORY_MAX.isEmpty()) {
+			command.addAll(List.of("systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=" + MEMORY_MAX, "-p",
+					"MemorySwapMax=0"));
+		}
 		command.add(BINARY);
 		command.add("--mode=ecj");
 		command.addAll(arguments);
@@ -57,19 +62,25 @@ public final class MerapiBridge {
 			process.getOutputStream().close();
 			byte[][] streams = new byte[2][];
 			Thread errReader = new Thread(() -> streams[1] = readAll(process.getErrorStream()));
+			Thread outReader = new Thread(() -> streams[0] = readAll(process.getInputStream()));
 			errReader.start();
-			streams[0] = readAll(process.getInputStream());
+			outReader.start();
 			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT);
 			while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
 				if (System.nanoTime() > deadline || residentKilobytes(process.pid()) > MAX_RSS_KB) {
 					process.destroyForcibly();
 					process.waitFor();
 					errReader.join();
+					outReader.join();
 					throw new IllegalStateException("merapi timed out or ran out of memory: " + command);
 				}
 			}
 			errReader.join();
+			outReader.join();
 			result.exit = process.exitValue();
+			if (result.exit > 128 && result.exit != 255) {
+				throw new IllegalStateException("merapi was killed (exit " + result.exit + "): " + command);
+			}
 			result.stdout = new String(streams[0], StandardCharsets.UTF_8);
 			result.stderr = new String(streams[1], StandardCharsets.UTF_8);
 		} catch (IOException e) {
