@@ -515,6 +515,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.resolve(deferred);
             self.fresh.clear();
             self.flush_goto();
+            if self.alive {
+                self.mark_line();
+            }
         }
         if !vars.is_empty() {
             self.flush_goto();
@@ -972,7 +975,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 for s in &b.stmts {
                     self.gen_stmt(s);
                 }
+                self.stat_begin(b.end);
                 self.close_scope(saved);
+                self.pending_line = None;
             }
             StmtKind::If {
                 cond,
