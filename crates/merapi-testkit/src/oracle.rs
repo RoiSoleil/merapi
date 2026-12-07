@@ -391,14 +391,28 @@ fn oracle_result(
     Ok((result, compiled.elapsed))
 }
 
+fn is_count_line(line: &str) -> bool {
+    line.split_once(' ').is_some_and(|(count, noun)| {
+        count.parse::<u32>().is_ok() && matches!(noun, "error" | "errors" | "warning" | "warnings")
+    })
+}
+
 pub fn raw_diagnostic_lines(stderr: &str) -> Vec<String> {
-    let mut lines: Vec<String> = stderr
-        .lines()
-        .filter(|line| line.starts_with("- compiler.") || line.contains(": compiler."))
-        .map(str::to_string)
-        .collect();
-    lines.sort();
-    lines
+    let mut diagnostics: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in stderr.lines() {
+        if line.starts_with("- compiler.") || line.contains(": compiler.") {
+            diagnostics.push(line.to_string());
+            open = true;
+        } else if is_count_line(line) {
+            open = false;
+        } else if open && let Some(last) = diagnostics.last_mut() {
+            last.push('\n');
+            last.push_str(line);
+        }
+    }
+    diagnostics.sort();
+    diagnostics
 }
 
 pub fn compare_raw(
