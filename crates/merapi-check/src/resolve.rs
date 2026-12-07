@@ -1708,7 +1708,7 @@ impl Attr<'_, '_> {
     ) {
         let kind = if ctor { "constructor" } else { "method" };
         let shown = if ctor {
-            self.types().class_symbol(site)
+            self.types().simple_name(site)
         } else {
             name.to_string()
         };

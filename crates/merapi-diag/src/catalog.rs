@@ -68,6 +68,7 @@ fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
             }
             None => out.push_str(arg),
         },
+        "cands" => raw_candidates(out, arg),
         "frag" => match raw_fragment(arg, 0) {
             Some(fragment) => {
                 out.push('(');
@@ -125,6 +126,60 @@ pub fn format_raw(template: &str, args: &[String]) -> String {
         renumber_captures(&out)
     } else {
         out
+    }
+}
+
+fn raw_candidate(header: &str, reason: &str) -> Option<String> {
+    let (kind, rest) = split_kind(header.trim())?;
+    let signature = rest.strip_suffix(" is not applicable")?;
+    let open = signature.find('(')?;
+    let dot = signature[..open].rfind('.')?;
+    let (owner, member) = (&signature[..dot], &signature[dot + 1..]);
+    let reason = reason.trim();
+    let reason = reason
+        .strip_prefix('(')
+        .and_then(|r| r.strip_suffix(')'))
+        .unwrap_or(reason);
+    let reason = match raw_fragment(reason, 1) {
+        Some(fragment) => format!("({fragment})"),
+        None => reason.to_string(),
+    };
+    Some(format!(
+        "(compiler.misc.inapplicable.method: {kind}, {owner}, {member}, {reason})"
+    ))
+}
+
+fn raw_candidates(out: &mut String, arg: &str) {
+    let mut candidates = Vec::new();
+    let mut lines = arg
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .peekable();
+    while let Some(header) = lines.next() {
+        let mut reason = String::new();
+        while let Some(next) = lines.peek() {
+            if next.ends_with(" is not applicable") {
+                break;
+            }
+            if !reason.is_empty() {
+                reason.push('\n');
+            }
+            reason.push_str(next);
+            lines.next();
+        }
+        match raw_candidate(header, &reason) {
+            Some(candidate) => candidates.push(candidate),
+            None => {
+                out.push_str(arg);
+                return;
+            }
+        }
+    }
+    if !candidates.is_empty() {
+        out.push_str(",{");
+        out.push_str(&candidates.join(","));
+        out.push('}');
     }
 }
 
