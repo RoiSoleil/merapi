@@ -4870,7 +4870,8 @@ impl TypeScope<'_> {
                                 _ => qt,
                             };
                             explicit_outer = Some(qt);
-                        } else {
+                        } else if ct.type_arguments().is_none() || ct.annotations().next().is_none()
+                        {
                             diagnostics.push(
                                 Diagnostic::error(
                                     messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE,
