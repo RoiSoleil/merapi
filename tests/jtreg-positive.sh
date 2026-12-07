@@ -10,7 +10,7 @@ usage() {
 [ $# -ge 1 ] || usage
 MERAPI=$(realpath "$1")
 TESTS=$(realpath "${2:-$HOME/git/jdk/test/langtools/tools/javac}")
-JOBS=${3:-$(nproc)}
+JOBS=${3:-2}
 JDK=${JDK:-${JAVA_HOME:-}}
 [ -n "$JDK" ] && [ -x "$JDK/bin/javac" ] || { echo "set JDK or JAVA_HOME" >&2; exit 2; }
 OUT=${OUT:-$(mktemp -d)}
@@ -38,8 +38,12 @@ worker() {
         echo "negative $f"
         return
     fi
-    JAVA_HOME="$JDK" timeout 60 "$MERAPI" -nowarn -d "$d/m" "$f" > "$d/merapi.txt" 2>&1
+    JAVA_HOME="$JDK" systemd-run --user --scope -q -p MemoryMax=${MERAPI_MEMORY_MAX:-2G} -p MemorySwapMax=0 timeout 60 "$MERAPI" -nowarn -d "$d/m" "$f" > "$d/merapi.txt" 2>&1
     code=$?
+    if [ $code -eq 137 ] || [ $code -eq 9 ]; then
+        echo "memory $f"
+        return
+    fi
     if [ $code -ne 0 ]; then
         if grep -q 'panicked' "$d/merapi.txt" || [ $code -gt 2 ]; then
             echo "crash $f"
@@ -94,11 +98,11 @@ export MERAPI JDK OUT
 
 candidates | xargs -P "$JOBS" -I{} bash -c 'worker "$1"' _ {} > "$OUT/results.txt"
 
-for k in pass reject runfail crash unparsed later negative; do
+for k in pass reject runfail crash memory unparsed later negative; do
     printf '%-9s %s\n' "$k" "$(grep -c "^$k " "$OUT/results.txt")"
 done
 pass=$(grep -c '^pass ' "$OUT/results.txt")
-fail=$(grep -c -e '^reject ' -e '^runfail ' -e '^crash ' -e '^unparsed ' "$OUT/results.txt")
+fail=$(grep -c -e '^reject ' -e '^runfail ' -e '^crash ' -e '^memory ' -e '^unparsed ' "$OUT/results.txt")
 total=$((pass + fail))
 [ $total -gt 0 ] && echo "M2 pass rate: $pass/$total ($((100 * pass / total))%)"
 echo "results: $OUT/results.txt"
