@@ -469,6 +469,24 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    fn constant_variable(&self, id: LocalId) -> bool {
+        self.tables
+            .last()
+            .and_then(|t| t.vars.get(id.index()))
+            .is_some_and(|v| {
+                v.is_final
+                    && v.kind == VarKind::Local
+                    && match &v.ty {
+                        Type::Primitive(_) => true,
+                        Type::Class(c) => {
+                            c.args.is_empty()
+                                && self.model.class_name(c.class).as_str() == "java/lang/String"
+                        }
+                        _ => false,
+                    }
+            })
+    }
+
     fn local_ty(&self, id: LocalId) -> Type {
         self.tables
             .last()
@@ -936,6 +954,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         match &s.kind {
             StmtKind::Expr(e) => self.gen_discard(e),
             StmtKind::Local { local, init } => {
+                if !self.opts.vars
+                    && init.as_ref().is_some_and(|i| i.constant.is_some())
+                    && self.constant_variable(*local)
+                {
+                    return;
+                }
                 let slot = self.declare(*local, false);
                 if let Some(init) = init {
                     self.gen_expr(init);

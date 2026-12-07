@@ -678,3 +678,4 @@ errors/top-level-enum-record-modifiers
 errors/type-variable-deref
 errors/repeated-interface
 errors/var-below-source-10
+basic/final-constant-locals-not-stored
