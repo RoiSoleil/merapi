@@ -87,19 +87,44 @@ pub fn message_format(template: &str, args: &[&str]) -> String {
     out
 }
 
-fn by_template() -> &'static HashMap<&'static str, Vec<&'static Problem>> {
-    static MAP: OnceLock<HashMap<&'static str, Vec<&'static Problem>>> = OnceLock::new();
+fn template_key(template: &str) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template.replace("''", "'");
+    while let Some(open) = rest.find('{') {
+        let close = rest[open..].find('}').map(|c| open + c);
+        match close {
+            Some(close) if rest[open + 1..close].chars().all(|c| c.is_ascii_digit()) => {
+                out.push_str(&rest[..open]);
+                rest = rest[close + 1..].to_string();
+            }
+            _ => {
+                out.push_str(&rest[..=open]);
+                rest = rest[open + 1..].to_string();
+            }
+        }
+    }
+    out.push_str(&rest);
+    out.replace("()", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn by_template() -> &'static HashMap<String, Vec<&'static Problem>> {
+    static MAP: OnceLock<HashMap<String, Vec<&'static Problem>>> = OnceLock::new();
     MAP.get_or_init(|| {
-        let mut map: HashMap<&'static str, Vec<&'static Problem>> = HashMap::new();
+        let mut map: HashMap<String, Vec<&'static Problem>> = HashMap::new();
         for problem in tables::PROBLEMS {
-            map.entry(problem.template).or_default().push(problem);
+            map.entry(template_key(problem.template))
+                .or_default()
+                .push(problem);
         }
         map
     })
 }
 
 pub fn problem_for_template(template: &str) -> Option<&'static Problem> {
-    let candidates = by_template().get(template)?;
+    let candidates = by_template().get(&template_key(template))?;
     let relevant: Vec<&'static Problem> = candidates
         .iter()
         .copied()
