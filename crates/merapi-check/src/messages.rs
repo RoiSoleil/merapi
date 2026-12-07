@@ -1184,6 +1184,27 @@ pub const CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.cant.select.static.class.from.param.type",
 };
 
+pub const ILLEGAL_FORWARD_REF: MessageKey = MessageKey {
+    code: "M2295",
+    merapi: "illegal forward reference",
+    javac: "illegal forward reference",
+    ecj: "Cannot reference a field before it is defined",
+};
+
+pub const ILLEGAL_SELF_REF: MessageKey = MessageKey {
+    code: "M2296",
+    merapi: "self-reference in initializer",
+    javac: "self-reference in initializer",
+    ecj: "Cannot reference a field before it is defined",
+};
+
+pub const ILLEGAL_ENUM_STATIC_REF: MessageKey = MessageKey {
+    code: "M2297",
+    merapi: "illegal reference to static field from initializer",
+    javac: "illegal reference to static field from initializer",
+    ecj: "Cannot refer to the static enum field {0}.{1} within an initializer",
+};
+
 pub const ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = MessageKey {
     code: "M2511",
     merapi: "method does not override or implement a method from a supertype: {0}",

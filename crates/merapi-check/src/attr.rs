@@ -52,6 +52,19 @@ impl ClassCx<'_> {
             .get_or_init(|| self.sources.members(self.index))
     }
 
+    pub fn field_pos(&self, field: usize) -> Option<TextSize> {
+        let source = self.header.fields.get(field)?;
+        let name = if source.member == usize::MAX {
+            self.sources.enum_constants(self.index).get(field)?.name()
+        } else {
+            match self.members().get(source.member)? {
+                ast::Member::FieldDecl(f) => f.declarators().nth(source.declarator)?.name(),
+                _ => None,
+            }
+        };
+        name.map(|t| t.text_range().start())
+    }
+
     pub fn next_id(&self) -> u32 {
         let id = self.ids.get();
         self.ids.set(id + 1);
@@ -139,6 +152,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) preserved: Vec<(LocalId, usize)>,
     pub(crate) yields: Vec<crate::switch::YieldCx<'c>>,
     pub(crate) early_lhs: bool,
+    pub init_field: Option<Option<u32>>,
 }
 
 fn labels_loop(l: &ast::LabeledStmt) -> bool {
@@ -244,6 +258,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             preserved: Vec::new(),
             yields: Vec::new(),
             early_lhs: false,
+            init_field: None,
             scope: {
                 let mut s = cx.scope.clone();
                 s.static_ctx = is_static;
@@ -1844,6 +1859,7 @@ pub fn attribute_with<'a>(
                 .unwrap_or_else(|| start(constant.syntax()));
             let mut attr = Attr::new(&cx, true);
             attr.in_ctor = true;
+            attr.init_field = Some(Some(ordinal as u32));
             let value = attr.enum_constant(constant, ordinal);
             diagnostics.extend(attr.diags);
             let field = MemberRef {
@@ -1933,11 +1949,24 @@ pub fn attribute_with<'a>(
                         pos: field_pos,
                         block: None,
                     });
+                    if let Some(init) = &init
+                        && is_static
+                        && constant.is_some()
+                    {
+                        let mut attr = Attr::new(&cx, is_static);
+                        attr.in_ctor = true;
+                        attr.init_field = Some(Some(fi as u32));
+                        attr.suppress |=
+                            crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
+                        let _ = attr.initializer(init, &finfo.ty);
+                        diagnostics.extend(attr.diags);
+                    }
                     if let Some(init) = init
                         && (!is_static || constant.is_none())
                     {
                         let mut attr = Attr::new(&cx, is_static);
                         attr.in_ctor = true;
+                        attr.init_field = Some(Some(fi as u32));
                         attr.suppress |=
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                         let value = attr.initializer(&init, &finfo.ty);
@@ -2008,6 +2037,7 @@ pub fn attribute_with<'a>(
                 let is_static = init.is_static();
                 let mut attr = Attr::new(&cx, is_static);
                 attr.in_ctor = true;
+                attr.init_field = Some(None);
                 attr.owner_desc = (
                     if is_static {
                         "static initializer"

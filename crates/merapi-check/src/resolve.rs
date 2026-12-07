@@ -6,9 +6,11 @@ use merapi_model::{
 
 use crate::generics::{Conversion, TypeOps};
 use merapi_span::{Span, Symbol, TextSize};
+use merapi_syntax::SyntaxKind::{ASSIGN_EXPR, EQ, PAREN_EXPR};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::SyntaxToken;
 use merapi_syntax::ast;
+use merapi_syntax::ast::AstNode;
 
 use crate::attr::{Attr, ClassCx};
 use crate::enter::Lookup;
@@ -598,6 +600,46 @@ impl Attr<'_, '_> {
         e
     }
 
+    fn check_field_init(
+        &mut self,
+        f: FieldId,
+        constant: bool,
+        ident: bool,
+        tok: &SyntaxToken,
+        pos: TextSize,
+        at: Span,
+    ) {
+        let Some(info) = self.model().field(f) else {
+            return;
+        };
+        let is_static = info.flags.contains(Flags::STATIC);
+        let enum_static = is_static
+            && !constant
+            && self
+                .model()
+                .complete(f.class)
+                .is_ok_and(|c| c.flags.contains(Flags::ENUM));
+        if let Some(var) = self.init_field
+            && f.class == self.cx.class
+            && is_static == self.is_static
+            && (ident || enum_static)
+            && !assign_lhs(tok)
+        {
+            if var == Some(f.index) {
+                self.error(messages::ILLEGAL_SELF_REF, at, &[]);
+            } else if self.cx.field_pos(f.index as usize).is_some_and(|p| p > pos) {
+                self.error(messages::ILLEGAL_FORWARD_REF, at, &[]);
+            }
+        }
+        if enum_static
+            && self.in_ctor
+            && !self.is_static
+            && (f.class == self.cx.class || self.types().is_subclass(self.cx.class, f.class))
+        {
+            self.error(messages::ILLEGAL_ENUM_STATIC_REF, at, &[]);
+        }
+    }
+
     pub fn resolve_simple(
         &mut self,
         tok: &SyntaxToken,
@@ -634,6 +676,7 @@ impl Attr<'_, '_> {
                 .is_some_and(|i| self.accessible(f.class, i.flags, self.cx.class));
             if !inherited_private && visible {
                 let e = self.field_expr(self.cx.class, f, None, pos, at, false);
+                self.check_field_init(f, e.constant.is_some(), true, tok, pos, at);
                 return Resolved::Value(e);
             }
             inaccessible = Some((self.cx.class, f));
@@ -806,7 +849,9 @@ impl Attr<'_, '_> {
                     {
                         return Resolved::Type(m);
                     }
-                    return Resolved::Value(self.field_expr(c, f, None, pos, at, true));
+                    let e = self.field_expr(c, f, None, pos, at, true);
+                    self.check_field_init(f, e.constant.is_some(), false, tok, pos, at);
+                    return Resolved::Value(e);
                 }
                 if allow_type && let Some(m) = self.cx.scope.member_type(c, &name) {
                     return Resolved::Type(m);
@@ -1953,4 +1998,22 @@ impl Attr<'_, '_> {
         };
         (kind, member)
     }
+}
+
+fn assign_lhs(tok: &SyntaxToken) -> bool {
+    let Some(mut node) = tok.parent() else {
+        return false;
+    };
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            PAREN_EXPR => node = parent,
+            ASSIGN_EXPR => {
+                return ast::AssignExpr::cast(parent).is_some_and(|a| {
+                    a.op() == Some(EQ) && a.lhs().is_some_and(|l| *l.syntax() == node)
+                });
+            }
+            _ => return false,
+        }
+    }
+    false
 }
