@@ -2066,7 +2066,7 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
     }
 }
 
-fn type_tree_pos(node: &SyntaxNode) -> TextSize {
+pub(crate) fn type_tree_pos(node: &SyntaxNode) -> TextSize {
     let token = match node.kind() {
         ARRAY_TYPE => node
             .descendants_with_tokens()

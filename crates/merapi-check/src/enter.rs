@@ -2246,6 +2246,22 @@ impl Sources {
                 ast::TypeDecl::RecordDecl(d) => (None, d.implements_clause()),
                 _ => (None, None),
             };
+            let repeated =
+                |seen: &[Type], ty: &Type, node: &SyntaxNode, d: &mut Vec<Diagnostic>| -> bool {
+                    let dup = seen.iter().any(|s| s.class_id() == ty.class_id());
+                    if dup {
+                        let has_args = node.children().any(|c| c.kind() == TYPE_ARGUMENTS);
+                        let pos = match first_token(node, DOT) {
+                            Some(dot) if !has_args => dot.text_range().start(),
+                            _ => crate::annotate::type_tree_pos(node),
+                        };
+                        d.push(
+                            Diagnostic::error(messages::REPEATED_INTERFACE)
+                                .at(node_span(file.file, pos, node)),
+                        );
+                    }
+                    dup
+                };
             let check_super = |ty: &Type,
                                node: &SyntaxNode,
                                want_interface: bool,
@@ -2292,7 +2308,9 @@ impl Sources {
                 if let Some(ext) = extends {
                     for t in ext.types() {
                         let ty = scope.resolve_type(&t, &mut diagnostics);
-                        if check_super(&ty, t.syntax(), true, &mut diagnostics) {
+                        if check_super(&ty, t.syntax(), true, &mut diagnostics)
+                            && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics)
+                        {
                             interfaces.push(ty);
                         }
                     }
@@ -2309,7 +2327,9 @@ impl Sources {
                 if let Some(imp) = implements {
                     for t in imp.types() {
                         let ty = scope.resolve_type(&t, &mut diagnostics);
-                        if check_super(&ty, t.syntax(), true, &mut diagnostics) {
+                        if check_super(&ty, t.syntax(), true, &mut diagnostics)
+                            && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics)
+                        {
                             interfaces.push(ty);
                         }
                     }
@@ -3491,7 +3511,24 @@ impl Sources {
                 }
                 match &ty {
                     Type::Class(c) if self.source_flags(scope.model, c.class).0 => {
-                        interface_bounds.push(ty)
+                        let repeated = interface_bounds
+                            .iter()
+                            .chain(class_bound.iter())
+                            .any(|t| t.class_id() == Some(c.class));
+                        if repeated {
+                            let node = b.syntax();
+                            let has_args = node.children().any(|n| n.kind() == TYPE_ARGUMENTS);
+                            let pos = match first_token(node, DOT) {
+                                Some(dot) if !has_args => dot.text_range().start(),
+                                _ => crate::annotate::type_tree_pos(node),
+                            };
+                            diagnostics.push(
+                                Diagnostic::error(messages::REPEATED_INTERFACE)
+                                    .at(node_span(file, pos, node)),
+                            );
+                        } else {
+                            interface_bounds.push(ty)
+                        }
                     }
                     _ => diagnostics.push(
                         Diagnostic::error(messages::INTERFACE_EXPECTED)

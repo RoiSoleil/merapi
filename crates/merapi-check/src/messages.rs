@@ -1205,6 +1205,13 @@ pub const ILLEGAL_ENUM_STATIC_REF: MessageKey = MessageKey {
     ecj: "Cannot refer to the static enum field {0}.{1} within an initializer",
 };
 
+pub const REPEATED_INTERFACE: MessageKey = MessageKey {
+    code: "M2298",
+    merapi: "repeated interface",
+    javac: "repeated interface",
+    ecj: "Duplicate interface {0} for the type {1}",
+};
+
 pub const ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = MessageKey {
     code: "M2511",
     merapi: "method does not override or implement a method from a supertype: {0}",
