@@ -1,1 +1,1 @@
--Xlint:path -cp lib/plain.jar:lib/a.jar:lib/c.jar:lib/sub/nope.jar:missing -proc:none
+-Xlint:path -cp lib/plain.jar:lib/section.jar:lib/a.jar:lib/c.jar:lib/sub/nope.jar:missing -proc:none

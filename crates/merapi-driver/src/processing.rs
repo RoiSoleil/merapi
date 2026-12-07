@@ -338,6 +338,9 @@ fn class_path_value(manifest: &str) -> Option<String> {
     let mut joined: Vec<String> = Vec::new();
     for line in manifest.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            break;
+        }
         if let Some(rest) = line.strip_prefix(' ')
             && let Some(last) = joined.last_mut()
         {
@@ -713,6 +716,8 @@ mod tests {
             manifest_class_path(text),
             vec!["my lib.jar", "/opt/x.jar", "/opt/y+.jar"]
         );
+        let text = "Manifest-Version: 1.0\r\n\r\nName: x.txt\r\nClass-Path: in-section.jar\r\n";
+        assert!(manifest_class_path(text).is_empty());
         assert!(lists_providers(b"# none\n  p.Q # c\n"));
         assert!(!lists_providers(b"# none\n\n"));
     }
