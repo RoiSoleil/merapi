@@ -2116,6 +2116,18 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             return Ok(());
         };
         let mut ids = model.methods_named(class, &name).unwrap_or_default();
+        if ids.is_empty() {
+            let bounds = match site {
+                Type::TypeVar(v) => self.env.flat_bounds(*v, 0),
+                Type::Intersection(i) => i.explicit_components().to_vec(),
+                _ => Vec::new(),
+            };
+            for b in &bounds {
+                if let Some(c) = self.env.site_class(b) {
+                    ids.extend(model.methods_named(c, &name).unwrap_or_default());
+                }
+            }
+        }
         if cx.types.is_interface(class) {
             ids.extend(
                 model
