@@ -428,6 +428,15 @@ impl Rewriter<'_> {
             thrown: Box::new([]),
             param_types: param_types.into_boxed_slice(),
         };
+        if !matches!(kind, AccessKind::Method) && !e.ty.is_primitive() {
+            let stored = descriptor_types(self.model, &format!("(){}", target.descriptor)).1;
+            if stored != e.ty.erasure(self.model) {
+                let view = std::mem::replace(&mut e.ty, stored);
+                let pos = e.pos;
+                let call = std::mem::replace(e, Expr::new(ExprKind::Null, Type::Null, pos));
+                *e = Expr::new(ExprKind::CheckCast(Box::new(call)), view, pos);
+            }
+        }
     }
 
     fn expr(&mut self, ctx: &Ctx<'_>, e: &mut Expr) {
@@ -1283,6 +1292,13 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 pos,
             )
         };
+        let stored = |receiver: Box<Expr>| {
+            let mut f = field(receiver);
+            if !a.ret.is_primitive() {
+                f.ty = descriptor_types(model, &format!("(){}", a.target.descriptor)).1;
+            }
+            Box::new(f)
+        };
         let local1 = || {
             Box::new(Expr::new(
                 ExprKind::Local(LocalId(1)),
@@ -1304,7 +1320,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 ExprKind::CompoundAssign {
                     op,
                     operand,
-                    target: Box::new(field(receiver)),
+                    target: stored(receiver),
                     value: local1(),
                 },
                 a.ret.clone(),
@@ -1312,7 +1328,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             ),
             AccessKind::IncDec(increment, prefix, operand) => Expr::new(
                 ExprKind::IncDec {
-                    target: Box::new(field(receiver)),
+                    target: stored(receiver),
                     increment,
                     prefix,
                     operand,
