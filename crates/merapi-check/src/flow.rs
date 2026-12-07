@@ -122,6 +122,7 @@ struct Alive {
     pending: Vec<Jump>,
     facts: FlowFacts,
     legacy_exhaustive: bool,
+    missing_cases: bool,
 }
 
 enum Nested<'e> {
@@ -278,9 +279,15 @@ impl Alive {
                 messages::NOT_EXHAUSTIVE_STATEMENT_DETAILS
             };
             let lines: Vec<String> = missing.iter().map(|m| format!("      {m}")).collect();
+            let header = match (self.missing_cases, missing.len()) {
+                (false, _) => "missing patterns:",
+                (true, 1) => "missing case:",
+                (true, _) => "missing cases:",
+            };
             Diagnostic::error(key)
                 .arg(missing.join(", "))
                 .arg(lines.join("\n"))
+                .arg(header)
         };
         self.diagnostics.push(d.at(at));
     }
@@ -479,6 +486,7 @@ pub(crate) fn stmt_can_complete(file: FileId, s: &Stmt) -> bool {
         pending: Vec::new(),
         facts: FlowFacts::default(),
         legacy_exhaustive: false,
+        missing_cases: false,
     };
     flow.scan_stat(s);
     flow.alive != Liveness::Dead
@@ -494,6 +502,7 @@ pub(crate) fn breaks_to(file: FileId, s: &Stmt, target: TargetId) -> bool {
         pending: Vec::new(),
         facts: FlowFacts::default(),
         legacy_exhaustive: false,
+        missing_cases: false,
     };
     flow.scan_stat(s);
     flow.pending.contains(&Jump::Break(target))
@@ -509,6 +518,7 @@ pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
         pending: Vec::new(),
         facts: FlowFacts::default(),
         legacy_exhaustive: false,
+        missing_cases: false,
     };
     flow.stats(&block.stmts);
     flow.alive != Liveness::Dead
@@ -524,6 +534,7 @@ pub(crate) fn block_facts(file: FileId, block: &Block) -> FlowFacts {
         pending: Vec::new(),
         facts: FlowFacts::default(),
         legacy_exhaustive: false,
+        missing_cases: false,
     };
     flow.stats(&block.stmts);
     flow.facts
@@ -539,6 +550,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
         pending: Vec::new(),
         facts: FlowFacts::default(),
         legacy_exhaustive: types.syms.javac < 26,
+        missing_cases: types.syms.javac >= 28,
     };
     for statics in [true, false] {
         for entry in unit.init_order.iter().filter(|e| e.is_static == statics) {

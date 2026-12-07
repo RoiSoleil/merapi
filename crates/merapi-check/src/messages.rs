@@ -1803,7 +1803,7 @@ pub const NOT_EXHAUSTIVE_STATEMENT: MessageKey = MessageKey {
 pub const NOT_EXHAUSTIVE_DETAILS: MessageKey = MessageKey {
     code: "M2304",
     merapi: "the switch expression does not cover all possible input values: missing {0}",
-    javac: "the switch expression does not cover all possible input values\n  missing patterns:\n{1}",
+    javac: "the switch expression does not cover all possible input values\n  {2}\n{1}",
     ecj: "A Switch expression should cover all possible values",
     raw: "compiler.err.not.exhaustive.details: {0}",
 };
@@ -1827,7 +1827,7 @@ pub const NOT_EXHAUSTIVE_STATEMENT_LEGACY_DETAILS: MessageKey = MessageKey {
 pub const NOT_EXHAUSTIVE_STATEMENT_DETAILS: MessageKey = MessageKey {
     code: "M2305",
     merapi: "the switch statement does not cover all possible input values: missing {0}",
-    javac: "the switch statement does not cover all possible input values\n  missing patterns:\n{1}",
+    javac: "the switch statement does not cover all possible input values\n  {2}\n{1}",
     ecj: "An enhanced switch statement should be exhaustive; a default label expected",
     raw: "compiler.err.not.exhaustive.statement.details: {0}",
 };
