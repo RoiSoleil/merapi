@@ -1363,6 +1363,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn new_expr(&mut self, n: &ast::NewExpr) -> Expr {
         let node = n.syntax();
         let pos = start(node);
+        let ctx = self.take_call_context();
         let qualifier = match n.outer() {
             Some(o) => {
                 let v = self.value(&o);
@@ -1375,14 +1376,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => None,
         };
         if let Some(body) = n.body() {
-            let ctx = self.take_call_context();
             return self.anonymous_new(n, &body, qualifier, ctx);
         }
         let Some(ct) = n.ty() else {
             return Expr::error(pos);
         };
         let mut diags = Vec::new();
-        let ctx = self.take_call_context();
         let (created, diamond) = match &qualifier {
             Some(q) => self.qualified_member_type(q, &ct, &mut diags),
             None => self.scope.resolve_generic_class(&ct, &mut diags),
