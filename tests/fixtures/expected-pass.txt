@@ -683,3 +683,4 @@ basic/anonymous-extends-type-annotations
 basic/constant-true-assert-dropped
 basic/assertion-flag-field-order
 basic/bridges-of-nested-subclass-of-enclosing
+basic/diamond-anonymous-ctor-signature

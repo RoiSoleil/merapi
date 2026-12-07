@@ -118,7 +118,9 @@ impl Sources {
             lambda_proxies: Vec::new(),
             anon_init_thrown: Vec::new(),
             anon_ctor: class.kind == NestKind::Anonymous
-                && class.anon_info().is_some_and(|a| a.interfaces.is_empty()),
+                && class
+                    .anon_info()
+                    .is_some_and(|a| a.interfaces.is_empty() || a.diamond),
         }
     }
 
