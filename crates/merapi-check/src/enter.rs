@@ -1833,7 +1833,7 @@ impl Sources {
         }
     }
 
-    fn source_class_name(&self, index: usize) -> String {
+    pub(crate) fn source_class_name(&self, index: usize) -> String {
         let classes = self.classes();
         let mut current = &classes[index];
         let mut name = current.simple_name.to_string();

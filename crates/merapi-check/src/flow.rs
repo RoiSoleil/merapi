@@ -265,7 +265,12 @@ impl Alive {
                 (true, false) => messages::NOT_EXHAUSTIVE_LEGACY_DETAILS,
                 (false, false) => messages::NOT_EXHAUSTIVE_STATEMENT_LEGACY_DETAILS,
             };
-            Diagnostic::error(key).arg(missing.join(", "))
+            let d = Diagnostic::error(key);
+            if missing.is_empty() {
+                d
+            } else {
+                d.arg(missing.join(", "))
+            }
         } else {
             let key = if expression {
                 messages::NOT_EXHAUSTIVE_DETAILS

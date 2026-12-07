@@ -397,6 +397,18 @@ fn is_count_line(line: &str) -> bool {
     })
 }
 
+fn starts_plain_message(line: &str) -> bool {
+    ["error: ", "warning: ", "Note: ", "WARNING: "]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+        || line.split_once(": ").is_some_and(|(position, rest)| {
+            position
+                .rsplit_once(':')
+                .is_some_and(|(_, line)| line.parse::<u32>().is_ok())
+                && (rest.starts_with("error: ") || rest.starts_with("warning: "))
+        })
+}
+
 pub fn raw_diagnostic_lines(stderr: &str) -> Vec<String> {
     let mut diagnostics: Vec<String> = Vec::new();
     let mut open = false;
@@ -404,7 +416,7 @@ pub fn raw_diagnostic_lines(stderr: &str) -> Vec<String> {
         if line.starts_with("- compiler.") || line.contains(": compiler.") {
             diagnostics.push(line.to_string());
             open = true;
-        } else if is_count_line(line) {
+        } else if is_count_line(line) || starts_plain_message(line) {
             open = false;
         } else if open && let Some(last) = diagnostics.last_mut() {
             last.push('\n');
