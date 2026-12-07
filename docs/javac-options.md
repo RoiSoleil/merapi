@@ -72,7 +72,7 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 
 | Option | Status | Notes |
 |---|---|---|
-| `-XD<key>[=<value>]` | partial | `should-stop.*` honoured; `-XDrawDiagnostics` only disables compact diagnostics, the raw key format is not implemented. |
+| `-XD<key>[=<value>]` | partial | `should-stop.*` and `-XDrawDiagnostics` (see [Raw diagnostics](#raw-diagnostics)) honoured. |
 | `--should-stop` | done | |
 | `--debug`, `--diags` | accepted | |
 | `--multi-release`, `--preview-mode`, `--inherit-runtime-environment` | accepted | |
@@ -134,3 +134,32 @@ output-file-clash) only run when their category is enabled.
   this order need JDK 26 (`min-jdk`).
 - Deprecation, removal and unchecked notes follow `WarningAggregator`, including the
   `.additional` notes once `-Xmaxwarns` is reached.
+
+## Raw diagnostics
+
+`-XDrawDiagnostics` mirrors `RawDiagnosticFormatter`: every message of the catalogs
+(`merapi-diag`, `merapi-syntax`, `merapi-check` messages and lint messages) carries its
+`compiler.properties` key and the place of each argument in its `raw` template, and diagnostics
+print as `File.java:LINE:COL: <key>: <args>` (`- <key>: <args>` without a position), without
+source line, caret, `[lint]` prefix or where clause; nested fragments are printed in parentheses
+with their `compiler.misc` key, kinds as `kindname.*`, types and symbols by javac's base
+`Printer` (qualified names, `compiler.misc.type.captureof: N, ?`,
+`compiler.misc.anonymous.class: X`), deferred arguments as `@col` or `@line:col`. Raw
+diagnostics imply `-Xdiags:verbose` unless `-Xdiags:compact` is given, as in `Resolve`.
+Keys follow the javac version of the JDK in use where they differ (21/25 versus 26+).
+
+Coverage is measured by the `fixtures_raw_diagnostics_match_javac` oracle, which compiles every
+fixture with `-XDrawDiagnostics` on both compilers (exact stderr for `exact-stderr` fixtures, the
+sorted diagnostic lines otherwise); the matching fixtures are listed in
+`tests/fixtures/expected-raw-<feature>.txt` (regenerated with `MERAPI_ORACLE_WRITE_RAW=1`).
+
+Divergences:
+- Launcher messages printed by `Main`/`Log.printLines` (invalid flags, missing files, invalid
+  releases, `count.*.recompile`) stay plain text as in javac; Merapi-only messages (JVM bridge
+  unavailable, javac fallback, code generation failures, `--mode`) have no javac key and are
+  printed as plain text too.
+- Arguments are rebuilt from the localized fragments Merapi produces: a fragment that no
+  `compiler.misc` template matches is printed as text.
+- Where Merapi's verbose explanations differ from javac's (some inference and method reference
+  failures, candidate lists of `cant.apply.symbols`), the raw output differs as well.
+- The `DiagnosticListener` messages of the `javax.tools` bridge stay localized.
