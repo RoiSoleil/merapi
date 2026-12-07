@@ -404,6 +404,15 @@ impl Attr<'_, '_> {
         if matches!(ty, Type::Error) {
             return Expr::error(pos);
         }
+        let mut element = &ty;
+        while let Type::Array(e) = element {
+            element = e;
+        }
+        if matches!(element, Type::TypeVar(_)) {
+            let at = self.span_at(pos, node);
+            self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
+            return Expr::error(pos);
+        }
         if let Some(t) = c.class_type() {
             self.deprecated_in(&t, &ty);
         }

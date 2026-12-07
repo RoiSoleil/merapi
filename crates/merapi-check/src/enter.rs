@@ -4853,6 +4853,21 @@ impl TypeScope<'_> {
                 };
                 let name = ast::token_name(&tok).to_string();
                 let via_type_var = matches!(qt, Type::TypeVar(_));
+                if let Type::TypeVar(v) = &qt
+                    && self.header
+                    && Some(v.class) == self.class
+                {
+                    let at = match first_token(ct.syntax(), DOT) {
+                        Some(d) => span(
+                            self.file_id(),
+                            d.text_range().start(),
+                            ct.syntax().text_range().end(),
+                        ),
+                        None => token_span(self.file_id(), &tok),
+                    };
+                    diagnostics.push(Diagnostic::error(messages::CANT_DEREF_TYPE_VAR).at(at));
+                    return (Type::Error, false);
+                }
                 let qt = match &qt {
                     Type::TypeVar(v) => {
                         let bounds: Vec<Type> = self
