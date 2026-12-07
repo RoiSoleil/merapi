@@ -300,6 +300,7 @@ errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/bad-operands
+errors/candidate-scope-order
 errors/cant-resolve-method-args
 errors/cant-resolve-type
 errors/cant-resolve-var
@@ -314,6 +315,7 @@ errors/ctor-prologue
 errors/cyclic
 errors/cyclic-check-member-of-cycle
 errors/cyclic-inheritance
+errors/cyclic-packages
 errors/cyclic-path
 errors/da-finals
 errors/da-locals
@@ -389,6 +391,7 @@ errors/nested-capture-lambda
 errors/nested-flow
 errors/nested-static-anon
 errors/non-static
+errors/not-applicable
 errors/not-loop-label
 errors/ondemand-ambiguous-annotation
 errors/ondemand-ambiguous-expression
@@ -416,6 +419,7 @@ errors/record-accessor-override
 errors/record-equals-erasure-clash
 errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
+errors/record-pattern-raw-type-var
 errors/release-extdirs-conflict
 errors/release-invalid
 errors/release-option-conflict
@@ -454,6 +458,8 @@ errors/var-decl-not-allowed
 errors/var-upward-recursive-capture
 errors/void-value
 errors/wildcard-implicit-bound
+errors/xdiags-compact
+errors/xdiags-verbose
 errors/yield-call
 lints/anonymous-class-positions
 lints/auxiliaryclass

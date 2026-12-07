@@ -147,6 +147,9 @@ with their `compiler.misc` key, kinds as `kindname.*`, types and symbols by java
 `compiler.misc.anonymous.class: X`), deferred arguments as `@col` or `@line:col`. Raw
 diagnostics imply `-Xdiags:verbose` unless `-Xdiags:compact` is given, as in `Resolve`.
 Keys follow the javac version of the JDK in use where they differ (21/25 versus 26+).
+Raw output only replaces the javac format: the human and ECJ formats and `DiagnosticListener`
+messages stay localized. `-XDrawDiagnostics=<value>` is accepted, like javac's
+`options.isSet("rawDiagnostics")`.
 
 Coverage is measured by the `fixtures_raw_diagnostics_match_javac` oracle, which compiles every
 fixture with `-XDrawDiagnostics` on both compilers (exact stderr for `exact-stderr` fixtures, the
@@ -161,5 +164,4 @@ Divergences:
 - Arguments are rebuilt from the localized fragments Merapi produces: a fragment that no
   `compiler.misc` template matches is printed as text.
 - Where Merapi's verbose explanations differ from javac's (some inference and method reference
-  failures, candidate lists of `cant.apply.symbols`), the raw output differs as well.
-- The `DiagnosticListener` messages of the `javax.tools` bridge stay localized.
+  failures, declared signatures of constructor candidates), the raw output differs as well.
