@@ -1,0 +1,62 @@
+use std::path::Path;
+
+const PLAIN_TEXT: &[&str] = &[
+    "INVALID_FLAG",
+    "FILE_NOT_FOUND",
+    "REQUIRES_ARGUMENT",
+    "UNMATCHED_QUOTE",
+    "INVALID_MODE",
+    "NOT_IMPLEMENTED",
+    "NO_JDK",
+    "RELEASE_NOT_SUPPORTED",
+    "CODEGEN_FAILED",
+    "RELEASE_OPTION_CONFLICT",
+    "INVALID_SOURCE",
+    "INVALID_TARGET",
+    "HOST_MESSAGE",
+    "JVM_UNAVAILABLE",
+    "JAVAC_FALLBACK",
+    "NATIVE_HEADER_COLLISION",
+    "COUNT_ERROR_RECOMPILE",
+    "COUNT_WARN_RECOMPILE",
+];
+
+const CATALOGS: &[&str] = &[
+    "../merapi-diag/src/messages.rs",
+    "../merapi-syntax/src/messages.rs",
+    "../merapi-check/src/messages.rs",
+    "../merapi-check/src/lint_messages.rs",
+];
+
+#[test]
+fn every_message_has_a_javac_key_unless_printed_as_text() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut keys = 0;
+    let mut problems = Vec::new();
+    for catalog in CATALOGS {
+        let text = std::fs::read_to_string(root.join(catalog)).unwrap();
+        for item in text.split("pub const ").skip(1) {
+            let Some((name, rest)) = item.split_once(": MessageKey = MessageKey {") else {
+                continue;
+            };
+            keys += 1;
+            let Some(raw) = rest.split_once("raw: \"").map(|(_, r)| r) else {
+                problems.push(format!("{name}: no raw template"));
+                continue;
+            };
+            let empty = raw.starts_with('"');
+            let text_only = PLAIN_TEXT.contains(&name);
+            if empty && !text_only {
+                problems.push(format!("{name}: empty raw template"));
+            } else if !empty && text_only {
+                problems.push(format!(
+                    "{name}: listed as plain text but has a raw template"
+                ));
+            } else if !empty && !raw.starts_with("compiler.") {
+                problems.push(format!("{name}: raw template is not a compiler.* key"));
+            }
+        }
+    }
+    assert!(keys > 500, "only {keys} message keys found");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

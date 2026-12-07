@@ -66,6 +66,40 @@ pub(crate) fn render(diagnostic: &Diagnostic, message: &str, sources: &SourceMap
     out
 }
 
+pub(crate) fn resolve_positions(
+    diagnostic: &Diagnostic,
+    message: &str,
+    sources: &SourceMap,
+) -> String {
+    if !message.contains(crate::catalog::POSITION_MARK) {
+        return message.to_string();
+    }
+    let mut out = String::with_capacity(message.len());
+    let mut parts = message.split(crate::catalog::POSITION_MARK);
+    out.push_str(parts.next().unwrap_or_default());
+    while let (Some(offset), Some(text)) = (parts.next(), parts.next()) {
+        if let Some(label) = &diagnostic.primary {
+            let file = sources.get(label.span.file);
+            let line = file.line_col(label.span.range.start()).line;
+            let offset = offset.parse::<u32>().unwrap_or_default();
+            let position = file.line_col(merapi_span::TextSize::from(offset));
+            let line_start = u32::from(file.line_range(position.line as usize - 1).start());
+            let column = file
+                .text()
+                .get(line_start as usize..offset as usize)
+                .map_or(0, |t| t.encode_utf16().count())
+                + 1;
+            if position.line == line {
+                let _ = write!(out, "@{column}");
+            } else {
+                let _ = write!(out, "@{}:{column}", position.line);
+            }
+        }
+        out.push_str(text);
+    }
+    out
+}
+
 pub(crate) fn render_raw(diagnostic: &Diagnostic, message: &str, sources: &SourceMap) -> String {
     let mut out = String::new();
     match &diagnostic.primary {
@@ -93,31 +127,7 @@ pub(crate) fn render_raw(diagnostic: &Diagnostic, message: &str, sources: &Sourc
         }
         None => out.push_str("- "),
     }
-    match &diagnostic.primary {
-        Some(label) if message.contains(crate::catalog::POSITION_MARK) => {
-            let file = sources.get(label.span.file);
-            let line = file.line_col(label.span.range.start()).line;
-            let mut parts = message.split(crate::catalog::POSITION_MARK);
-            out.push_str(parts.next().unwrap_or_default());
-            while let (Some(offset), Some(text)) = (parts.next(), parts.next()) {
-                let offset = offset.parse::<u32>().unwrap_or_default();
-                let position = file.line_col(merapi_span::TextSize::from(offset));
-                let line_start = u32::from(file.line_range(position.line as usize - 1).start());
-                let column = file
-                    .text()
-                    .get(line_start as usize..offset as usize)
-                    .map_or(0, |t| t.chars().count())
-                    + 1;
-                if position.line == line {
-                    let _ = write!(out, "@{column}");
-                } else {
-                    let _ = write!(out, "@{}:{column}", position.line);
-                }
-                out.push_str(text);
-            }
-        }
-        _ => out.push_str(message),
-    }
+    out.push_str(message);
     out.push('\n');
     out
 }

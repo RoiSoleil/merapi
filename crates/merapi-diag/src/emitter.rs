@@ -139,6 +139,10 @@ impl Emitter {
         self.listener = listener;
     }
 
+    pub fn raw(&self) -> bool {
+        self.format == Format::Raw && !self.listener
+    }
+
     pub fn listener(&self) -> bool {
         self.listener
     }
@@ -166,12 +170,22 @@ impl Emitter {
             Severity::Info => self.infos += 1,
             Severity::Note => self.notes += 1,
         }
-        if self.format == Format::Raw && !diagnostic.key.raw.is_empty() && !self.listener {
-            let message = crate::catalog::format_raw(diagnostic.key.raw, &diagnostic.args);
+        if self.raw() {
+            let raw = !diagnostic.key.raw.is_empty();
+            let message = if raw {
+                crate::catalog::format_raw(diagnostic.key.raw, &diagnostic.args)
+            } else {
+                crate::catalog::format_message(diagnostic.key.javac, &diagnostic.args)
+            };
+            let message = render::javac::resolve_positions(diagnostic, &message, sources);
             if let Some(list) = &mut self.collected {
                 list.push(collected(diagnostic, &message, sources));
             }
-            return render::javac::render_raw(diagnostic, &message, sources);
+            return if raw {
+                render::javac::render_raw(diagnostic, &message, sources)
+            } else {
+                render::javac::render(diagnostic, &message, sources)
+            };
         }
         let mut message =
             crate::catalog::format_message(diagnostic.key.template(self.mode), &diagnostic.args);

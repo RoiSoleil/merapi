@@ -940,7 +940,7 @@ pub fn compile(
                 preview,
                 source,
                 compact_diags: compact_diags(options),
-                raw_diags: options.flags.iter().any(|f| f == "-XDrawDiagnostics"),
+                raw_diags: reporter.emitter.raw(),
                 javac: jdk,
                 lints: reporter.lint.enabled,
             },
@@ -1472,7 +1472,12 @@ fn compact_diags(options: &Options) -> bool {
             _ => {}
         }
     }
-    compact.unwrap_or_else(|| !options.flags.iter().any(|f| f == "-XDrawDiagnostics"))
+    compact.unwrap_or_else(|| {
+        !options
+            .flags
+            .iter()
+            .any(|f| crate::options::is_raw_diagnostics(f))
+    })
 }
 
 fn header_dir(options: &Options) -> Option<PathBuf> {

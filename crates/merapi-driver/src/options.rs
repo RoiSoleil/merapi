@@ -252,6 +252,11 @@ const JAVAC_FLAGS: &[&str] = &[
     "-Xjcov",
 ];
 
+pub fn is_raw_diagnostics(arg: &str) -> bool {
+    arg.strip_prefix("-XDrawDiagnostics")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+}
+
 const JAVAC_FLAG_PREFIXES: &[&str] = &[
     "-g:",
     "-Xlint:",

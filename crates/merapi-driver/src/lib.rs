@@ -138,7 +138,7 @@ fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool, raw: 
 }
 
 fn raw_diagnostics(args: &[String]) -> bool {
-    args.iter().any(|arg| arg == "-XDrawDiagnostics")
+    args.iter().any(|arg| options::is_raw_diagnostics(arg))
 }
 
 fn jdk_release(key: &str) -> Option<String> {
