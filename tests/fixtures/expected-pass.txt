@@ -390,6 +390,8 @@ errors/lambda-replay-target-mismatch
 errors/lambda-return-nested-stuck-mismatch
 errors/lambda-switch-pending-thrown
 errors/lambda-functional-anno
+errors/legacy-exhaustive-before-26
+errors/legacy-texts-before-26
 errors/lambda-receiver-capture
 errors/lambda-review-flow
 errors/lambda-review-functional
