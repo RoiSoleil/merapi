@@ -2204,6 +2204,13 @@ pub const FEATURE_NOT_SUPPORTED_IN_SOURCE_PLURAL: MessageKey = MessageKey {
     raw: "compiler.err.feature.not.supported.in.source.plural: {0:frag}, {1}, {2}",
 };
 
+pub const RESTRICTED_TYPE_NOT_ALLOWED_LATER: MessageKey = MessageKey {
+    code: "N2015",
+    merapi: "`{0}` is a restricted type name as of release {1}",
+    javac: "as of release {1}, '{0}' is a restricted type name and cannot be used for type declarations or as the element type of an array",
+    ecj: "'{0}' is not a valid type name",
+};
+
 pub const RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW: MessageKey = MessageKey {
     code: "N2013",
     merapi: "`{0}` may become a restricted type name in a future release",

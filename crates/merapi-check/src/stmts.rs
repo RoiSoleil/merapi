@@ -4,7 +4,7 @@ use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
-use crate::attr::{Attr, LocalInfo, is_var, pref, start};
+use crate::attr::{Attr, LocalInfo, pref, start};
 use crate::enter::node_span;
 use crate::ir::*;
 use crate::messages;
@@ -82,7 +82,7 @@ impl Attr<'_, '_> {
                         let at = node_span(self.cx.file, name_pos, &rnode);
                         let init_node = d.initializer();
                         let is_var_decl =
-                            matches!(r.ty(), Some(ast::Type::ClassType(c)) if is_var(&c));
+                            matches!(r.ty(), Some(ast::Type::ClassType(c)) if self.is_var_type(&c));
                         let (ty, init) = if is_var_decl {
                             match &init_node {
                                 Some(e) => {

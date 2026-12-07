@@ -309,6 +309,14 @@ impl Scan {
                     && !self.allows(Feature::VarSyntaxImplicitLambdas)
                     && self.ancestor(2) == Some(LAMBDA_EXPR)
             }
+            CLASS_TYPE => {
+                self.source < 10
+                    && g.children().count() == 1
+                    && g.children().any(|c| {
+                        c.as_token()
+                            .is_some_and(|t| kind_of(t.kind()) == IDENT && t.text() == "var")
+                    })
+            }
             _ => false,
         }
     }
@@ -454,6 +462,28 @@ impl Scan {
                         .arg("{")
                         .at(at),
                 );
+            }
+            CLASS_TYPE => {
+                let pos = match n.parent() {
+                    Some(p) if p.kind() == LOCAL_VAR_DECL => p
+                        .children()
+                        .find(|c| c.kind() == VARIABLE_DECLARATOR)
+                        .and_then(|d| child_token(&d, IDENT))
+                        .map(|t| t.text_range().start()),
+                    Some(p) if matches!(p.kind(), FIELD_DECL | TYPE_ARGUMENTS) => {
+                        Some(n.text_range().start())
+                    }
+                    _ => None,
+                };
+                if let Some(pos) = pos {
+                    let at = Span::new(self.file, TextRange::empty(pos));
+                    self.out.push(
+                        Diagnostic::warning(messages::RESTRICTED_TYPE_NOT_ALLOWED_LATER)
+                            .arg("var")
+                            .arg("10")
+                            .at(at),
+                    );
+                }
             }
             PARAMETER
                 if n.parent()

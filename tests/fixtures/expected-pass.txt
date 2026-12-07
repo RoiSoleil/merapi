@@ -677,3 +677,4 @@ errors/illegal-forward-and-enum-static-ref
 errors/top-level-enum-record-modifiers
 errors/type-variable-deref
 errors/repeated-interface
+errors/var-below-source-10

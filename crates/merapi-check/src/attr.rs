@@ -891,7 +891,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let declarator = decl.as_ref().and_then(|d| d.declarators().next());
         let name_tok = declarator.as_ref().and_then(|d| d.name());
         let declared = match decl.as_ref().and_then(|d| d.ty()) {
-            Some(ast::Type::ClassType(c)) if is_var(&c) => {
+            Some(ast::Type::ClassType(c)) if self.is_var_type(&c) => {
                 component.as_ref().map_or(Type::Error, |t| self.upward(t))
             }
             Some(t) => {
@@ -1115,7 +1115,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) {
         let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
         let ty_node = decl.ty();
-        let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if is_var(c));
+        let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if self.is_var_type(c));
         if !self.speculative {
             let name = decl
                 .declarators()
@@ -1448,6 +1448,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         }
+    }
+}
+
+impl Attr<'_, '_> {
+    pub(crate) fn is_var_type(&self, c: &ast::ClassType) -> bool {
+        is_var(c) && self.cx.sources.options.source >= 10
     }
 }
 
