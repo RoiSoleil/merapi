@@ -62,10 +62,20 @@ pub fn compile(
     fixture: &Fixture,
     out_dir: &Path,
 ) -> std::io::Result<CompileOutcome> {
+    compile_with(compiler, fixture, out_dir, &[])
+}
+
+pub fn compile_with(
+    compiler: &Compiler,
+    fixture: &Fixture,
+    out_dir: &Path,
+    extra: &[&str],
+) -> std::io::Result<CompileOutcome> {
     std::fs::create_dir_all(out_dir)?;
     let mut command = compiler.command();
     command
         .current_dir(&fixture.dir)
+        .args(extra)
         .arg("-d")
         .arg(out_dir)
         .args(crate::processors::expand(&fixture.options))
@@ -379,6 +389,79 @@ fn oracle_result(
         std::fs::rename(&temp, path)?;
     }
     Ok((result, compiled.elapsed))
+}
+
+pub fn raw_diagnostic_lines(stderr: &str) -> Vec<String> {
+    let mut lines: Vec<String> = stderr
+        .lines()
+        .filter(|line| line.starts_with("- compiler.") || line.contains(": compiler."))
+        .map(str::to_string)
+        .collect();
+    lines.sort();
+    lines
+}
+
+pub fn compare_raw(
+    oracle_jdk: &Jdk,
+    oracle: &Compiler,
+    candidate: &Compiler,
+    fixture: &Fixture,
+    work: &Path,
+    cache: Option<&Path>,
+) -> std::io::Result<Comparison> {
+    let cached = cache.map(|dir| {
+        let key = cache_key(oracle_jdk, oracle, fixture);
+        dir.join(format!("{key}.raw.txt"))
+    });
+    let (expected, oracle_time) = match cached
+        .as_ref()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+    {
+        Some(text) => (text, Duration::ZERO),
+        None => {
+            let compiled = compile_with(
+                oracle,
+                fixture,
+                &work.join("oracle"),
+                &["-XDrawDiagnostics"],
+            )?;
+            if let Some(path) = &cached {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+                std::fs::write(&temp, &compiled.stderr)?;
+                std::fs::rename(&temp, path)?;
+            }
+            (compiled.stderr, compiled.elapsed)
+        }
+    };
+    let actual = compile_with(
+        candidate,
+        fixture,
+        &work.join("candidate"),
+        &["-XDrawDiagnostics"],
+    )?;
+    let mut comparison = Comparison {
+        oracle_time,
+        candidate_time: actual.elapsed,
+        ..Comparison::default()
+    };
+    let same = if fixture.exact_stderr {
+        expected == actual.stderr
+    } else {
+        raw_diagnostic_lines(&expected) == raw_diagnostic_lines(&actual.stderr)
+    };
+    if !same {
+        comparison.mismatches.push(format!(
+            "raw diagnostics differ\n--- {} stderr\n{}--- {} stderr\n{}",
+            oracle.name(),
+            expected,
+            candidate.name(),
+            actual.stderr
+        ));
+    }
+    Ok(comparison)
 }
 
 pub fn compare(
