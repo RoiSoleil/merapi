@@ -2300,7 +2300,7 @@ impl Sources {
                             .arg(class.simple_name.as_str())
                             .at(node_span(file.file, pos, node)),
                     );
-                    return false;
+                    return true;
                 }
                 true
             };
