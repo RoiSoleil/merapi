@@ -1495,6 +1495,20 @@ fn collect_annotations(
             let found = cx.inner(attr, Some(t), &it, 0, TypeTarget::Supertype(i as u16));
             out.class_types.extend(found);
         }
+    } else if let Some(node) = &class_node
+        && let Some(new) = node.ancestors().take(2).find_map(ast::NewExpr::cast)
+        && let Some(ct) = new.ty()
+    {
+        let (st, target) = match (&info.superclass, info.interfaces.first()) {
+            (Some(s), Some(i)) if s.class_id() == Some(cx.syms.object) => {
+                (i.clone(), TypeTarget::Supertype(0))
+            }
+            (Some(s), _) => (s.clone(), TypeTarget::Supertype(u16::MAX)),
+            _ => (Type::Error, TypeTarget::Supertype(u16::MAX)),
+        };
+        let t = ast::Type::ClassType(ct);
+        let found = cx.inner(attr, Some(&t), &st, 0, target);
+        out.class_types.extend(found);
     }
     if is_annotation && let Some(ast::TypeDecl::AnnotationTypeDecl(d)) = &decl {
         let mark = attr.diags.len();
