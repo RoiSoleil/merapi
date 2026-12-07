@@ -783,7 +783,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         diamond: bool,
     ) {
         if diamond {
-            let shown = format!("{}<>", self.types().simple_name(site));
+            let shown = format!("{}<>", self.types().class_symbol(site));
             match failing {
                 [(c, e)] => {
                     let tvars: Vec<Type> = self
@@ -807,7 +807,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let kind = if ctor { "constructor" } else { "method" };
         let shown = if ctor {
-            self.types().simple_name(site)
+            self.types().class_symbol(site)
         } else {
             name.to_string()
         };
@@ -881,7 +881,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mut details = String::new();
         for (c, e) in failing {
-            let owner = self.types().simple_name(c.owner);
+            let owner = self.types().class_symbol(c.owner);
             let (desc, _) = self.method_desc(c);
             let sig = if ctor {
                 desc
@@ -893,7 +893,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.check_error_message(e)
             ));
         }
-        let location = self.types().simple_name(site);
+        let location = self.types().class_symbol(site);
         self.error(
             messages::CANT_APPLY_SYMBOLS,
             at,

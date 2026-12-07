@@ -247,8 +247,8 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
 
 impl Attr<'_, '_> {
     fn ambiguous_field(&mut self, a: FieldId, b: FieldId, name: &str, at: Span) {
-        let first = self.types().simple_name(a.class);
-        let second = self.types().simple_name(b.class);
+        let first = self.types().class_symbol(a.class);
+        let second = self.types().class_symbol(b.class);
         let var = format!("variable {name}");
         self.error(
             messages::REF_AMBIGUOUS,
@@ -471,7 +471,7 @@ impl Attr<'_, '_> {
             && !flags.contains(Flags::PRIVATE)
             && !self.site_type_accessible(&r.ty)
         {
-            let owner = self.types().simple_name(field.class);
+            let owner = self.types().class_symbol(field.class);
             self.error(
                 messages::NOT_DEF_ACCESS_CLASS_INTF,
                 at,
@@ -512,7 +512,7 @@ impl Attr<'_, '_> {
             } else {
                 Self::access_error_key(flags)
             };
-            let owner = self.types().simple_name(field.class);
+            let owner = self.types().class_symbol(field.class);
             self.error(key, at, &[name.to_string(), owner]);
             return Expr::error(pos);
         }
@@ -681,8 +681,8 @@ impl Attr<'_, '_> {
                 match star {
                     Some((_, prev)) if prev != f && ambiguous.is_none() => {
                         let var = format!("variable {name}");
-                        let first = self.types().simple_name(f.class);
-                        let second = self.types().simple_name(prev.class);
+                        let first = self.types().class_symbol(f.class);
+                        let second = self.types().class_symbol(prev.class);
                         self.error(
                             messages::REF_AMBIGUOUS,
                             at,
@@ -828,7 +828,7 @@ impl Attr<'_, '_> {
                             .field(f)
                             .is_some_and(|i| i.flags.contains(Flags::PRIVATE))
                         {
-                            let owner = self.types().simple_name(f.class);
+                            let owner = self.types().class_symbol(f.class);
                             self.error(messages::PRIVATE_ACCESS, at, &[name, owner]);
                             return Resolved::Error;
                         }
@@ -1708,7 +1708,7 @@ impl Attr<'_, '_> {
     ) {
         let kind = if ctor { "constructor" } else { "method" };
         let shown = if ctor {
-            self.types().simple_name(site)
+            self.types().class_symbol(site)
         } else {
             name.to_string()
         };
@@ -1793,7 +1793,7 @@ impl Attr<'_, '_> {
         }
         let mut details = String::new();
         for c in cands {
-            let owner = self.types().simple_name(c.owner);
+            let owner = self.types().class_symbol(c.owner);
             let sig = if ctor {
                 format!("{}({})", owner, self.types().display_list(&c.params))
             } else {
@@ -1809,7 +1809,7 @@ impl Attr<'_, '_> {
                 self.mismatch_reason(c, args)
             ));
         }
-        let location = self.types().simple_name(site);
+        let location = self.types().class_symbol(site);
         self.error(
             messages::CANT_APPLY_SYMBOLS,
             at,
@@ -1832,7 +1832,7 @@ impl Attr<'_, '_> {
                 "method"
             };
             let shown = if c.name.as_str() == "<init>" {
-                types.simple_name(c.owner)
+                types.class_symbol(c.owner)
             } else {
                 c.name.to_string()
             };
@@ -1841,9 +1841,9 @@ impl Attr<'_, '_> {
         let args = [
             name.to_string(),
             describe(a),
-            types.simple_name(a.owner),
+            types.class_symbol(a.owner),
             describe(b),
-            types.simple_name(b.owner),
+            types.class_symbol(b.owner),
             types.display_list(&a.params),
         ];
         self.error(messages::REF_AMBIGUOUS, at, &args);

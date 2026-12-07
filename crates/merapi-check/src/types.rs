@@ -53,10 +53,11 @@ pub struct Symtab {
     pub auto_closeable: ClassId,
     pub assertion_error: ClassId,
     pub class: ClassId,
+    pub raw: bool,
 }
 
 impl Symtab {
-    pub fn new(model: &Model) -> Symtab {
+    pub fn new(model: &Model, raw: bool) -> Symtab {
         let class = |name: &str| model.enter_class(ModuleId::UNNAMED, name);
         Symtab {
             object: model.object_class(),
@@ -71,6 +72,7 @@ impl Symtab {
             auto_closeable: class("java/lang/AutoCloseable"),
             assertion_error: class("java/lang/AssertionError"),
             class: class("java/lang/Class"),
+            raw,
         }
     }
 
@@ -454,6 +456,7 @@ impl<'a> Types<'a> {
                         out.push('.');
                         out.push_str(&self.simple_name(c.class));
                     }
+                    None if self.syms.raw => out.push_str(&self.raw_type_class_name(c.class)),
                     None => out.push_str(&self.type_class_display(c.class)),
                 }
                 if !c.args.is_empty() {
@@ -494,7 +497,15 @@ impl<'a> Types<'a> {
                         }
                     }
                 });
-                out.push_str(&format!("CAP#{n}"));
+                if self.syms.raw {
+                    out.push_str(&format!("compiler.misc.type.captureof: {n}, "));
+                    self.write_display(
+                        &Type::Wildcard(std::sync::Arc::new(c.wildcard.clone())),
+                        out,
+                    );
+                } else {
+                    out.push_str(&format!("CAP#{n}"));
+                }
             }
             Type::Intersection(i) => {
                 for (n, c) in i.components.iter().enumerate() {
@@ -504,7 +515,7 @@ impl<'a> Types<'a> {
                     self.write_display(c, out);
                 }
             }
-            Type::TypeVar(v) => match renamed(*v) {
+            Type::TypeVar(v) => match renamed(*v).filter(|_| !self.syms.raw) {
                 Some(name) => out.push_str(&name),
                 None => out.push_str(&ty.display(self.model)),
             },
@@ -513,6 +524,9 @@ impl<'a> Types<'a> {
     }
 
     pub fn where_clause(&self, tys: &[Type]) -> String {
+        if self.syms.raw {
+            return String::new();
+        }
         let mut vars = Vec::new();
         for t in tys {
             self.collect_type_vars(t, &mut vars);
@@ -629,7 +643,52 @@ impl<'a> Types<'a> {
         }
     }
 
+    pub fn class_symbol(&self, class: ClassId) -> String {
+        if self.syms.raw {
+            self.raw_class_name(class)
+        } else {
+            self.simple_name(class)
+        }
+    }
+
+    pub fn raw_type_class_name(&self, class: ClassId) -> String {
+        match self.model.complete(class) {
+            Ok(info) if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) => {
+                let sup = info.interfaces.first().or(info.superclass.as_ref());
+                format!(
+                    "compiler.misc.anonymous.class: {}",
+                    sup.map(|t| self.display(t)).unwrap_or_default()
+                )
+            }
+            _ => self.raw_class_name(class),
+        }
+    }
+
+    pub fn raw_class_name(&self, class: ClassId) -> String {
+        let Ok(info) = self.model.complete(class) else {
+            return self
+                .model
+                .class_name(class)
+                .as_str()
+                .replace(['/', '$'], ".");
+        };
+        match info.nesting {
+            merapi_model::Nesting::Anonymous { .. } => format!(
+                "compiler.misc.anonymous.class: {}",
+                info.name.as_str().replace('/', ".")
+            ),
+            merapi_model::Nesting::Member { outer } => {
+                format!("{}.{}", self.raw_class_name(outer), info.simple_name)
+            }
+            merapi_model::Nesting::Local { .. } => info.simple_name.to_string(),
+            merapi_model::Nesting::TopLevel => info.name.as_str().replace('/', "."),
+        }
+    }
+
     pub fn class_display(&self, class: ClassId) -> String {
+        if self.syms.raw {
+            return self.raw_class_name(class);
+        }
         let Ok(info) = self.model.complete(class) else {
             return self.simple_name(class);
         };

@@ -217,7 +217,7 @@ impl ClassCx<'_> {
             params.push_str("...");
         }
         if m.info.is_constructor() {
-            format!("{tvars}{}({params})", self.types.simple_name(m.owner))
+            format!("{tvars}{}({params})", self.types.class_symbol(m.owner))
         } else {
             format!("{tvars}{}({params})", m.info.name)
         }
@@ -467,7 +467,7 @@ impl ClassCx<'_> {
         out.push(
             Diagnostic::warning(key)
                 .arg(self.method_desc(other))
-                .arg(self.types.simple_name(other.owner))
+                .arg(self.types.class_symbol(other.owner))
                 .lint(category)
                 .at(at),
         );
@@ -988,7 +988,7 @@ impl ClassCx<'_> {
                             if self.sources.classes()[self.index].anon_info().is_some() {
                                 String::new()
                             } else {
-                                self.types.simple_name(self.class)
+                                self.types.class_symbol(self.class)
                             },
                         )
                 };
@@ -1081,10 +1081,14 @@ impl ClassCx<'_> {
             && !self.is_overrider(&m)
         {
             out.push(
-                Diagnostic::error(messages::METHOD_DOES_NOT_OVERRIDE_SUPERCLASS)
-                    .arg(self.method_desc(&m))
-                    .arg(self.types.class_display(self.class))
-                    .at(node_span(self.file, at, member.syntax())),
+                Diagnostic::error(if self.sources.options.javac < 26 {
+                    messages::METHOD_DOES_NOT_OVERRIDE_SUPERCLASS_LEGACY
+                } else {
+                    messages::METHOD_DOES_NOT_OVERRIDE_SUPERCLASS
+                })
+                .arg(self.method_desc(&m))
+                .arg(self.types.class_display(self.class))
+                .at(node_span(self.file, at, member.syntax())),
             );
         } else if annotation.is_none()
             && !minfo.flags.contains(Flags::PRIVATE)
@@ -1145,10 +1149,14 @@ impl ClassCx<'_> {
                         info: minfo,
                     };
                     out.push(
-                        Diagnostic::error(messages::MISSING_METHOD_BODY)
-                            .arg(self.method_desc(&m))
-                            .arg(self.types.simple_name(self.class))
-                            .at(at),
+                        Diagnostic::error(if self.sources.options.javac < 26 {
+                            messages::MISSING_METHOD_BODY_LEGACY
+                        } else {
+                            messages::MISSING_METHOD_BODY
+                        })
+                        .arg(self.method_desc(&m))
+                        .arg(self.types.class_symbol(self.class))
+                        .at(at),
                     );
                 }
             }

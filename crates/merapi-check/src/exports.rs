@@ -101,7 +101,7 @@ impl Attr<'_, '_> {
         };
         let args = [
             kind.to_string(),
-            self.types().simple_name(what),
+            self.types().class_symbol(what),
             model.module_name(module).to_string(),
         ];
         let at = self.span_at(pos, node);

@@ -88,7 +88,7 @@ fn method_owner_desc(cx: &ClassCx<'_>, name: &str, params: &[Type]) -> (&'static
             "constructor",
             format!(
                 "{}({})",
-                cx.types.simple_name(cx.class),
+                cx.types.class_symbol(cx.class),
                 cx.types.display_list(params)
             ),
         )

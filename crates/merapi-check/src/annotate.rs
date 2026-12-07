@@ -480,7 +480,7 @@ impl Attr<'_, '_> {
             );
         } else {
             let location = self.types().location(ty);
-            let simple = self.types().simple_name(ty);
+            let simple = self.types().class_symbol(ty);
             self.error(
                 messages::CANT_RESOLVE_METHOD,
                 at,
@@ -1300,7 +1300,7 @@ fn member_display(cx: &ClassCx<'_>, name: Symbol, params: &[Type]) -> String {
     if name.as_str() == "<init>" {
         format!(
             "{}({})",
-            cx.types.simple_name(cx.class),
+            cx.types.class_symbol(cx.class),
             cx.types.display_list(params)
         )
     } else {
@@ -1359,7 +1359,7 @@ impl ClassCx<'_> {
                     };
                     let simple = ty
                         .class_id()
-                        .map(|c| self.types.simple_name(c))
+                        .map(|c| self.types.class_symbol(c))
                         .unwrap_or_default();
                     let span = node_span(self.file, at, node);
                     attr.error(
@@ -1441,7 +1441,7 @@ fn collect_annotations(
     let is_annotation = info.flags.contains(Flags::ANNOTATION);
     if let Some(d) = &decl {
         let mods = crate::enter::decl_modifiers(d);
-        let shown = cx.types.simple_name(cx.class);
+        let shown = cx.types.class_symbol(cx.class);
         attr.class_header = true;
         let a = attr.annotate(
             mods.as_ref(),
@@ -1959,7 +1959,7 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
         && let Some(p) = tps.params().next()
     {
         let at = node_span(file, start(p.syntax()), p.syntax());
-        let shown = cx.types.simple_name(cx.class);
+        let shown = cx.types.class_symbol(cx.class);
         attr.error(
             messages::INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS,
             at,

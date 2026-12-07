@@ -130,7 +130,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 positions,
                 keys,
                 wrapper: "",
-                display: crate::lambda::pretty(&ast::Expr::SwitchExpr(sw.clone())),
+                display: self.deferred_display(&ast::Expr::SwitchExpr(sw.clone())),
             }))
         });
         Some((v, arg))

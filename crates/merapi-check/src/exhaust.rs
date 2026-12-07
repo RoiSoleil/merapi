@@ -84,6 +84,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return (true, Vec::new());
         }
         let _ = incomplete;
+        if self.cx.sources.options.javac < 26 {
+            return (false, Vec::new());
+        }
         let mut missing = self.missing_patterns(seltype, &patterns);
         let mut out: Vec<String> = Vec::new();
         for m in missing.drain(..) {
@@ -128,7 +131,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         match t {
             Type::TypeVar(_) => self.display(t),
             _ => match self.types().erasure(t).class_id() {
-                Some(c) => self.types().simple_name(c),
+                Some(c) => self.types().class_symbol(c),
                 None => self.display(&self.types().erasure(t)),
             },
         }

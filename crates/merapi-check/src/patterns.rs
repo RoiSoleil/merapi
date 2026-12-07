@@ -428,7 +428,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !matches!(ty, Type::Error) {
                     let shown = self
                         .types()
-                        .simple_name(ty.class_id().unwrap_or(self.cx.class));
+                        .class_symbol(ty.class_id().unwrap_or(self.cx.class));
                     let shown = match &ty {
                         Type::Class(_) => shown,
                         other => self.display(other),

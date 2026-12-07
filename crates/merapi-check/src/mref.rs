@@ -539,7 +539,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let class = self.site_class(&s.site).unwrap_or(self.syms().object);
         let ctor = name == "<init>";
         let shown_name = if ctor {
-            self.types().simple_name(class)
+            self.types().class_symbol(class)
         } else {
             name.to_string()
         };
@@ -592,7 +592,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     fragment: format!(
                         "{kind} {shown_name} in {} {} cannot be applied to given types\n  required: {required}\n  found:    {found}\n  reason: {}",
                         self.types().kind_name(list[0].class),
-                        self.types().simple_name(list[0].class),
+                        self.types().class_symbol(list[0].class),
                         crate::lambda::indent(&reason, 2)
                     ),
                     target: true,
@@ -618,13 +618,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let sig = if ctor {
                         format!(
                             "{}({})",
-                            self.types().simple_name(m.class),
+                            self.types().class_symbol(m.class),
                             self.types().display_list(&info.params)
                         )
                     } else {
                         format!(
                             "{}.{}({})",
-                            self.types().simple_name(m.class),
+                            self.types().class_symbol(m.class),
                             info.name,
                             self.types().display_list(&info.params)
                         )
@@ -665,14 +665,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             return String::new();
         };
         let name = if info.is_constructor() {
-            format!("constructor {}", self.types().simple_name(m.class))
+            format!("constructor {}", self.types().class_symbol(m.class))
         } else {
             format!("method {}", info.name)
         };
         format!(
             "{name}({}) in {}",
             self.types().display_list(&info.params),
-            self.types().simple_name(m.class)
+            self.types().class_symbol(m.class)
         )
     }
 
@@ -1064,7 +1064,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let ctor = info.is_constructor();
         let javac_name = info.name.to_string();
         let name = if ctor {
-            self.types().simple_name(m.class)
+            self.types().class_symbol(m.class)
         } else {
             javac_name.clone()
         };
@@ -1084,7 +1084,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         });
         let kind = if ctor { "constructor" } else { "method" };
         let owner_kind = self.types().kind_name(m.class).to_string();
-        let owner = self.types().simple_name(m.class);
+        let owner = self.types().class_symbol(m.class);
         self.warn(
             "unchecked",
             messages::UNCHECKED_METH_INVOCATION_APPLIED,
@@ -1158,7 +1158,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         let name = if info.is_constructor() {
-            self.types().simple_name(m.class)
+            self.types().class_symbol(m.class)
         } else {
             info.name.to_string()
         };
@@ -1379,7 +1379,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         Some(format!(
             "{}.{}({}) is defined in an inaccessible class or interface",
-            self.types().simple_name(method.class),
+            self.types().class_symbol(method.class),
             info.name,
             self.types().display_list(&info.params)
         ))
@@ -1769,13 +1769,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             targs,
             exact,
             array_ctor,
-            display: m
-                .syntax()
-                .text()
-                .to_string()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(""),
+            display: if self.types().syms.raw {
+                merapi_diag::raw_position(u32::from(crate::attr::pref(m.syntax())))
+            } else {
+                m.syntax()
+                    .text()
+                    .to_string()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join("")
+            },
         })))
     }
 

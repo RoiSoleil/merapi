@@ -223,7 +223,7 @@ impl Attr<'_, '_> {
             .any(|e| e.package.as_str() == package && e.to.is_empty());
         if exported {
             let args = [
-                self.types().simple_name(cx.class),
+                self.types().class_symbol(cx.class),
                 package.replace('/', "."),
                 model.module_name(module).to_string(),
             ];
@@ -858,7 +858,7 @@ impl Attr<'_, '_> {
                     model.class_name(self.cx.class).as_str().replace('/', ".")
                 )
             } else {
-                self.types().simple_name(self.cx.class)
+                self.types().class_symbol(self.cx.class)
             };
             self.warn(
                 "overrides",
@@ -1019,15 +1019,23 @@ impl Attr<'_, '_> {
             })
             .unwrap_or_default();
         if preview.contains(merapi_model::Flags::PREVIEW_API) {
-            let simple = self.types().simple_name(class);
-            let simple = simple.rsplit('.').next().unwrap_or_default().to_string();
+            let simple = self.types().class_symbol(class);
+            let simple = if self.types().syms.raw {
+                simple
+            } else {
+                simple.rsplit('.').next().unwrap_or_default().to_string()
+            };
             let at = self.span_at(pos, node);
             self.check_preview_api(preview, class, simple, at);
         }
         self.check_auxiliary(class, pos, node);
         if !self.constant_only && crate::lint::is_proprietary(self.model(), class) {
-            let simple = self.types().simple_name(class);
-            let simple = simple.rsplit('.').next().unwrap_or_default().to_string();
+            let simple = self.types().class_symbol(class);
+            let simple = if self.types().syms.raw {
+                simple
+            } else {
+                simple.rsplit('.').next().unwrap_or_default().to_string()
+            };
             let at = self.span_at(pos, node);
             self.diags
                 .push(crate::lint::proprietary_warning(&simple, at));
@@ -1076,7 +1084,12 @@ impl Attr<'_, '_> {
             return;
         }
         let at = self.span_at(pos, node);
-        let args = [simple.to_string(), file];
+        let shown = if self.types().syms.raw {
+            self.types().class_symbol(class)
+        } else {
+            simple.to_string()
+        };
+        let args = [shown, file];
         if options.javac >= 25 {
             self.warn("auxiliaryclass", lm::AUXILIARY_CLASS_ACCESSED, at, &args);
         } else if self.suppress & bit == 0 {
@@ -1101,7 +1114,7 @@ impl Attr<'_, '_> {
         }
         let model = self.model();
         let location = match model.complete(class).map(|i| i.nesting) {
-            Ok(merapi_model::Nesting::Member { outer }) => self.types().simple_name(outer),
+            Ok(merapi_model::Nesting::Member { outer }) => self.types().class_symbol(outer),
             _ => {
                 let name = model.class_name(class);
                 match name.as_str().rsplit_once('/') {
@@ -1110,8 +1123,12 @@ impl Attr<'_, '_> {
                 }
             }
         };
-        let simple = self.types().simple_name(class);
-        let simple = simple.rsplit('.').next().unwrap_or_default().to_string();
+        let simple = self.types().class_symbol(class);
+        let simple = if self.types().syms.raw {
+            simple
+        } else {
+            simple.rsplit('.').next().unwrap_or_default().to_string()
+        };
         let at = self.span_at(pos, node);
         if flags.contains(Flags::DEPRECATED_REMOVAL) {
             self.warn(
@@ -1153,7 +1170,7 @@ impl Attr<'_, '_> {
                 &[kind.to_string()],
             );
         } else {
-            let shown = self.types().simple_name(owner);
+            let shown = self.types().class_symbol(owner);
             self.warn(
                 "static",
                 lm::STATIC_NOT_QUALIFIED_BY_TYPE,

@@ -940,6 +940,7 @@ pub fn compile(
                 preview,
                 source,
                 compact_diags: compact_diags(options),
+                raw_diags: options.flags.iter().any(|f| f == "-XDrawDiagnostics"),
                 javac: jdk,
                 lints: reporter.lint.enabled,
             },

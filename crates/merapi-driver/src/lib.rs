@@ -119,9 +119,9 @@ impl<W: Write> Write for LineSeparated<W> {
     }
 }
 
-fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool) -> Format {
+fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool, raw: bool) -> Format {
     let color = terminal && crate::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
-    match requested {
+    let format = match requested {
         DiagnosticsFormat::Human => Format::Human { color },
         DiagnosticsFormat::Javac => Format::Javac,
         DiagnosticsFormat::Ecj => Format::Ecj,
@@ -129,7 +129,16 @@ fn select_format(mode: Mode, requested: DiagnosticsFormat, terminal: bool) -> Fo
             Mode::Merapi if !terminal => Format::Javac,
             _ => Format::for_mode(mode, color),
         },
+    };
+    if raw && format == Format::Javac {
+        Format::Raw
+    } else {
+        format
     }
+}
+
+fn raw_diagnostics(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "-XDrawDiagnostics")
 }
 
 fn jdk_release(key: &str) -> Option<String> {
@@ -218,6 +227,7 @@ enum Trailer {
 struct Early<'o, 'w> {
     out: &'o mut Output<'w>,
     sources: SourceMap,
+    raw: bool,
 }
 
 impl Early<'_, '_> {
@@ -229,7 +239,7 @@ impl Early<'_, '_> {
         trailer: Trailer,
         code: ExitCode,
     ) -> (ExitCode, Mode) {
-        let format = select_format(mode, format, self.out.stderr_is_terminal);
+        let format = select_format(mode, format, self.out.stderr_is_terminal, self.raw);
         let mut emitter = Emitter::new(mode, format);
         let _ = write!(
             self.out.stderr,
@@ -258,6 +268,7 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     let mut early = Early {
         out,
         sources: SourceMap::new(),
+        raw: false,
     };
     let mut ecj_config = None;
     let expanded = if raw_mode == Mode::Ecj {
@@ -334,6 +345,7 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         }
     }
     all_args.extend(expanded);
+    early.raw = raw_diagnostics(&all_args);
     let requested_format = last_format(&all_args);
     let mut options = match options::parse(mode, all_args) {
         Ok(options) => options,
@@ -376,7 +388,12 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
             }
         },
     };
-    let format = select_format(mode, options.diagnostics, early.out.stderr_is_terminal);
+    let format = select_format(
+        mode,
+        options.diagnostics,
+        early.out.stderr_is_terminal,
+        raw_diagnostics(&options.flags),
+    );
     let mut emitter = Emitter::new(mode, format);
     if let Some(listener) = COLLECTING.with(|c| c.get()) {
         emitter.collect(listener);

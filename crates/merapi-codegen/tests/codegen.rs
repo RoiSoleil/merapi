@@ -30,6 +30,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             preview: false,
             source: 27,
             compact_diags: true,
+            raw_diags: false,
             javac: 27,
             lints: 0,
         },

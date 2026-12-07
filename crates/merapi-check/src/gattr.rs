@@ -56,7 +56,7 @@ impl Attr<'_, '_> {
         let (tvars, params) = self.declared_signature(cand);
         let declared = self.types().display_list(&params);
         let name = if cand.name.as_str() == "<init>" {
-            self.types().simple_name(cand.owner)
+            self.types().class_symbol(cand.owner)
         } else {
             cand.name.to_string()
         };
@@ -94,7 +94,7 @@ impl Attr<'_, '_> {
     fn invocation_names(&self, cand: &Cand) -> (bool, String, String) {
         let ctor = cand.name.as_str() == "<init>";
         let name = if ctor {
-            self.types().simple_name(cand.owner)
+            self.types().class_symbol(cand.owner)
         } else {
             cand.name.to_string()
         };
@@ -172,7 +172,7 @@ impl Attr<'_, '_> {
             });
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
-            let owner = self.types().simple_name(cand.owner);
+            let owner = self.types().class_symbol(cand.owner);
             self.warn(
                 "unchecked",
                 messages::UNCHECKED_METH_INVOCATION_APPLIED,
@@ -202,7 +202,7 @@ impl Attr<'_, '_> {
             };
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
-            let owner = self.types().simple_name(cand.owner);
+            let owner = self.types().class_symbol(cand.owner);
             self.warn(
                 "unchecked",
                 messages::UNCHECKED_METH_INVOCATION_APPLIED,
@@ -391,7 +391,7 @@ impl Attr<'_, '_> {
         {
             return;
         }
-        let location = self.types().simple_name(owner);
+        let location = self.types().class_symbol(owner);
         if flags.contains(Flags::DEPRECATED_REMOVAL) {
             self.warn(
                 "removal",

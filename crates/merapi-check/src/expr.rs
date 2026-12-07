@@ -110,7 +110,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                         Resolved::Type(c) => {
                             let at = self.this_at(node);
-                            let shown = self.types().simple_name(c);
+                            let shown = self.types().class_symbol(c);
                             self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
                             return Expr::error(pos);
                         }
@@ -408,7 +408,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .map(|t| t.text_range().start())
             .unwrap_or_else(|| start(s.syntax()));
         let at = self.span_at(dot, s.syntax());
-        let shown = self.types().simple_name(c);
+        let shown = self.types().class_symbol(c);
         let super_arg = ["super".to_string()];
         if !self.types().is_interface(c) {
             if c == self.cx.class {
@@ -449,7 +449,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .chain(self.cx.info.interfaces.iter().filter_map(Type::class_id))
                 .find(|&i| i != c && self.types().is_subclass(i, c));
             if let Some(i) = redundant {
-                let other = self.types().simple_name(i);
+                let other = self.types().class_symbol(i);
                 self.error(
                     messages::ILLEGAL_DEFAULT_SUPER_CALL_REDUNDANT,
                     at,
@@ -789,7 +789,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if cands.is_empty() {
             if let Some(flags) = hidden {
-                let owner = self.types().simple_name(site_class);
+                let owner = self.types().class_symbol(site_class);
                 let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
                 let key = match &site {
                     Site::Value(v) if !self.site_type_accessible(&v.ty) => {
@@ -804,7 +804,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     _ => self.types().location(site_class),
                 };
                 let args_text = self.arg_list(&cargs.exprs);
-                let simple = self.types().simple_name(site_class);
+                let simple = self.types().class_symbol(site_class);
                 self.error(
                     messages::CANT_RESOLVE_METHOD,
                     at,
@@ -889,11 +889,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             let args_text = self.arg_list(&args);
             if cand.flags.contains(Flags::PRIVATE) {
                 let desc = format!("{name}({})", self.types().display_list(&cand.params));
-                let owner = self.types().simple_name(cand.owner);
+                let owner = self.types().class_symbol(cand.owner);
                 self.error(messages::PRIVATE_ACCESS, at, &[desc, owner]);
             } else {
                 let location = self.types().location(site_class);
-                let simple = self.types().simple_name(site_class);
+                let simple = self.types().class_symbol(site_class);
                 self.error(
                     messages::CANT_RESOLVE_METHOD,
                     at,
@@ -907,7 +907,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !self.site_type_accessible(&v.ty)
         {
             let desc = format!("{}({})", name, self.types().display_list(&cand.params));
-            let owner = self.types().simple_name(cand.owner);
+            let owner = self.types().class_symbol(cand.owner);
             self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, owner]);
             return Expr::error(pos);
         }
@@ -938,7 +938,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.check_deprecated_cand(&cand, at);
         if cand.flags.contains(Flags::RESTRICTED) {
             let (desc, _) = self.method_desc(&cand);
-            let owner = self.types().simple_name(cand.owner);
+            let owner = self.types().class_symbol(cand.owner);
             self.warn(
                 "restricted",
                 crate::lint_messages::RESTRICTED_METHOD,
@@ -968,7 +968,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let super_call = matches!(site, Site::Super);
         if super_call && cand.flags.contains(Flags::ABSTRACT) {
             let desc = format!("{}({})", name, self.types().display_list(&cand.params));
-            let owner = self.types().simple_name(cand.owner);
+            let owner = self.types().class_symbol(cand.owner);
             self.error(
                 messages::ABSTRACT_CANT_BE_ACCESSED_DIRECTLY,
                 at,
@@ -1013,7 +1013,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && matches!(site, Site::Value(_))
             && self.types().is_interface(cand.owner)
         {
-            let shown = self.types().simple_name(cand.owner);
+            let shown = self.types().class_symbol(cand.owner);
             let call_at = self.span_at(pos, node);
             self.error(
                 messages::ILLEGAL_STATIC_INTF_METH_CALL,
@@ -1053,7 +1053,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let explicit = matches!(site, Site::Type) || via_static_import;
                 if explicit || self.is_static {
                     let params = self.types().display_list(&cand.params);
-                    let owner = self.types().simple_name(site_class);
+                    let owner = self.types().class_symbol(site_class);
                     self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
                     return Expr::error(pos);
                 }
@@ -1067,7 +1067,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     if !level.instance {
                         let params = self.types().display_list(&cand.params);
-                        let owner = self.types().simple_name(site_class);
+                        let owner = self.types().class_symbol(site_class);
                         self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
                         return Expr::error(pos);
                     }
@@ -1250,7 +1250,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             self.ctor_candidates(site_ty, site, targs)
         };
-        let name = self.types().simple_name(site);
+        let name = self.types().class_symbol(site);
         if cands.is_empty() {
             if let Some(flags) = hidden {
                 let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
@@ -1423,7 +1423,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         if flags.intersects(Flags(Flags::ABSTRACT.0 | Flags::INTERFACE.0)) {
-            let name = self.types().simple_name(class);
+            let name = self.types().class_symbol(class);
             self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
             return Expr::error(pos);
         }
@@ -1950,7 +1950,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         && is_static == self.is_static;
                     if has_init || !assignable {
                         let kind = if is_static { "static final" } else { "final" };
-                        let owner = self.types().simple_name(id.class);
+                        let owner = self.types().class_symbol(id.class);
                         self.error(
                             messages::CANT_ASSIGN_FINAL_FIELD,
                             at,
@@ -1982,7 +1982,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && let Some((id, flags)) = self.field_flags(field)
                     && flags.contains(Flags::FINAL)
                 {
-                    let owner = self.types().simple_name(id.class);
+                    let owner = self.types().class_symbol(id.class);
                     self.error(
                         messages::CANT_ASSIGN_FINAL_FIELD,
                         at,

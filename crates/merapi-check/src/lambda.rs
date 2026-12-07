@@ -147,6 +147,16 @@ pub(crate) fn pretty(node: &ast::Expr) -> String {
 }
 
 impl<'a, 'c> Attr<'a, 'c> {
+    pub(crate) fn deferred_display(&self, node: &ast::Expr) -> String {
+        if !self.types().syms.raw {
+            return pretty(node);
+        }
+        if matches!(node, ast::Expr::SwitchExpr(_)) {
+            return "compiler.misc.type.none".to_string();
+        }
+        merapi_diag::raw_position(u32::from(crate::attr::pref(node.syntax())))
+    }
+
     pub(crate) fn fork(&self) -> Attr<'a, 'c> {
         let mut a = Attr::new(self.cx, self.is_static);
         a.locals = self.locals.clone();
@@ -247,7 +257,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 "invalid functional descriptor for lambda expression\n  method {}{name}({}) in interface {} is generic",
                 self.display_tvars(&desc),
                 self.types().display_list(&desc.params),
-                self.types().simple_name(class)
+                self.types().class_symbol(class)
             ));
         }
         Ok(TargetInfo { target, desc })
@@ -263,7 +273,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn wrong_arity(&self, pt: &Type) -> String {
         let shown = self
             .functional_class(pt)
-            .map(|c| self.types().simple_name(c))
+            .map(|c| self.types().class_symbol(c))
             .unwrap_or_else(|| self.display(pt));
         format!("wrong number of parameters in lambda expression for functional interface {shown}")
     }
@@ -824,7 +834,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             env,
             node: l.clone(),
             explicit,
-            display: pretty(&ast::Expr::LambdaExpr(l.clone())),
+            display: self.deferred_display(&ast::Expr::LambdaExpr(l.clone())),
             completes: OnceCell::new(),
             explicit_body: OnceCell::new(),
         }))
@@ -883,7 +893,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ],
             keys: vec![placeholder_key(&t), placeholder_key(&e)],
             wrapper: "bad type in conditional expression",
-            display: pretty(&ast::Expr::ConditionalExpr(c.clone())),
+            display: self.deferred_display(&ast::Expr::ConditionalExpr(c.clone())),
         })))
     }
 

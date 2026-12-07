@@ -37,6 +37,7 @@ pub struct CheckOptions {
     pub preview: bool,
     pub source: u32,
     pub compact_diags: bool,
+    pub raw_diags: bool,
     pub javac: u32,
     pub lints: u64,
 }
@@ -1115,7 +1116,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),
         anon_next,
-        syms: Symtab::new(model),
+        syms: Symtab::new(model, options.raw_diags),
         options,
     });
     let mut kept = Vec::with_capacity(classes.len());
@@ -1663,7 +1664,11 @@ impl Sources {
             {
                 scope.diagnostics.push(
                     Diagnostic::error(messages::CLASS_NOT_PUBLIC)
-                        .arg(texts[class_segments - 1].clone())
+                        .arg(if self.syms.raw {
+                            texts[..class_segments].join(".")
+                        } else {
+                            texts[class_segments - 1].clone()
+                        })
                         .arg(texts[..class_segments - 1].join("."))
                         .at(span(fid, dot_pos(class_segments - 2), import_end)),
                 );
@@ -1714,7 +1719,11 @@ impl Sources {
             };
             if class_segments >= 2 && crate::lint::is_proprietary(model, class) {
                 scope.diagnostics.push(crate::lint::proprietary_warning(
-                    &texts[class_segments - 1],
+                    &if self.syms.raw {
+                        texts[..class_segments].join(".")
+                    } else {
+                        texts[class_segments - 1].clone()
+                    },
                     span(fid, dot_pos(class_segments - 2), import_end),
                 ));
             }
@@ -1748,7 +1757,11 @@ impl Sources {
                     continue;
                 }
                 let at = span(fid, dot_pos(seg - 1), import_end);
-                let simple = texts[seg].clone();
+                let simple = if self.syms.raw {
+                    texts[..=seg].join(".")
+                } else {
+                    texts[seg].clone()
+                };
                 let last = seg == class_segments - 1;
                 if flags.contains(Flags::PREVIEW_REFLECTIVE) {
                     if import.is_static() || !last {
@@ -1804,7 +1817,7 @@ impl Sources {
 
     pub fn location(&self, model: &Model, class: ClassId) -> String {
         let types = Types::new(model, &self.syms);
-        match self.class_index(class) {
+        match self.class_index(class).filter(|_| !self.syms.raw) {
             Some(i) => {
                 let c = &self.classes()[i];
                 let kind = if c.node.kind == ANNOTATION_TYPE_DECL {
@@ -4915,7 +4928,7 @@ impl TypeScope<'_> {
                 Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS).arg(formals.to_string())
             } else {
                 let types = Types::new(self.model, &self.sources.syms);
-                Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS).arg(types.simple_name(class))
+                Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS).arg(types.class_symbol(class))
             };
             diagnostics.push(d.at(at));
             return (Type::Error, false);

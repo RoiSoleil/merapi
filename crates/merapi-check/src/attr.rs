@@ -213,7 +213,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             is_static,
             ret: None,
             unsafe_varargs: None,
-            owner_desc: ("class", cx.types.simple_name(cx.class)),
+            owner_desc: ("class", cx.types.class_symbol(cx.class)),
             targets: Vec::new(),
             in_ctor: false,
             constant_only: false,
@@ -1715,7 +1715,7 @@ pub fn attribute_with<'a>(
         d.args = vec![
             cx.types.class_display(cx.class),
             method,
-            cx.types.simple_name(owner),
+            cx.types.class_symbol(owner),
         ];
         diagnostics.push(d);
     }
@@ -1758,7 +1758,7 @@ pub fn attribute_with<'a>(
         && let Err(e) = mt.find_descriptor_symbol(cx.class)
     {
         let attr = Attr::new(&cx, false);
-        let shown = cx.types.simple_name(cx.class);
+        let shown = cx.types.class_symbol(cx.class);
         let detail = attr.not_functional(&Type::class(cx.class), &e);
         let pos = start(anno.syntax());
         let mut d = Diagnostic::error(messages::BAD_FUNCTIONAL_INTF_ANNO).at(node_span(

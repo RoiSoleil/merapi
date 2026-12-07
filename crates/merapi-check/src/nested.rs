@@ -969,7 +969,7 @@ impl<'a> Attr<'a, '_> {
                 .filter(|t| !self.denotable(t))
                 .collect();
             if !invalid.is_empty() {
-                let shown = format!("{}<>", self.types().simple_name(sup));
+                let shown = format!("{}<>", self.types().class_symbol(sup));
                 let list = self.types().display_list(&invalid);
                 let reason = if invalid.len() > 1 {
                     format!(

@@ -111,6 +111,10 @@ impl Checker<'_> {
             current = &classes[o];
             name = format!("{}.{name}", current.simple_name);
         }
+        let package = &self.sources.files[current.file].package;
+        if self.sources.syms.raw && !package.as_str().is_empty() {
+            name = format!("{}.{name}", package.as_str().replace('/', "."));
+        }
         name
     }
 

@@ -299,8 +299,12 @@ impl Attr<'_, '_> {
             let mut tys = tys1;
             tys.extend(tys2);
             let owner = |c: ClassId| {
-                let s = self.types().simple_name(c);
-                s.rsplit('.').next().unwrap_or_default().to_string()
+                let s = self.types().class_symbol(c);
+                if self.types().syms.raw {
+                    s
+                } else {
+                    s.rsplit('.').next().unwrap_or_default().to_string()
+                }
             };
             let args = self.numbered(&tys, || {
                 let (a, _) = self.method_shown(&site_type, m1);
