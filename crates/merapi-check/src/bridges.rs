@@ -328,12 +328,28 @@ impl Bridges<'_> {
                 base: self.declared(id),
                 own,
             }
+        } else if self.encloses(id, origin) {
+            MembersWithOwn {
+                base: self.declared(id),
+                own: &[],
+            }
         } else {
             MembersWithOwn {
                 base: self.members(id),
                 own: &[],
             }
         }
+    }
+
+    fn encloses(&self, outer: ClassId, inner: ClassId) -> bool {
+        let mut c = self.sources.outer_class(self.model, inner);
+        while let Some(o) = c {
+            if o == outer {
+                return true;
+            }
+            c = self.sources.outer_class(self.model, o);
+        }
+        false
     }
 
     fn binary_implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)]) -> Option<M> {
