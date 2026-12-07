@@ -652,3 +652,4 @@ errors/preview21-preview-api-imports-disabled
 basic/preview21-reflective-preview-api
 basic/preview21-reflective-preview-api-notes
 errors/preview-api-ct-sym
+basic/preview21-nested-text-block-template-lint

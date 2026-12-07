@@ -338,7 +338,7 @@ pub fn text_block_warnings(
 ) -> Vec<Diagnostic> {
     use merapi_syntax::SyntaxKind::{TEMPLATE_BEGIN, TEMPLATE_END, TEMPLATE_MID, TEXT_BLOCK};
     let mut out = Vec::new();
-    let mut template: Option<(merapi_syntax::SyntaxToken, String, u32)> = None;
+    let mut templates: Vec<Option<(merapi_syntax::SyntaxToken, String)>> = Vec::new();
     let mut blocks: Vec<(merapi_syntax::SyntaxToken, String)> = Vec::new();
     for t in root
         .descendants_with_tokens()
@@ -346,34 +346,23 @@ pub fn text_block_warnings(
     {
         match t.kind() {
             TEXT_BLOCK => blocks.push((t.clone(), t.text().to_string())),
-            TEMPLATE_BEGIN => match &mut template {
-                Some((_, _, depth)) => *depth += 1,
-                None if t.text().starts_with("\"\"\"") => {
-                    let text = t.text().strip_suffix("\\{").unwrap_or(t.text());
-                    template = Some((t.clone(), format!("{text}\\{{}}"), 0));
-                }
-                None => {}
-            },
-            TEMPLATE_MID | TEMPLATE_END => match &mut template {
-                Some((_, _, depth)) if *depth > 0 => {
-                    if t.kind() == TEMPLATE_END {
-                        *depth -= 1;
-                    }
-                }
-                Some((_, text, _)) => {
+            TEMPLATE_BEGIN => templates.push(t.text().starts_with("\"\"\"").then(|| {
+                let text = t.text().strip_suffix("\\{").unwrap_or(t.text());
+                (t.clone(), format!("{text}\\{{}}"))
+            })),
+            TEMPLATE_MID => {
+                if let Some(Some((_, text))) = templates.last_mut() {
                     let part = t.text().strip_prefix('}').unwrap_or(t.text());
-                    if t.kind() == TEMPLATE_MID {
-                        text.push_str(part.strip_suffix("\\{").unwrap_or(part));
-                        text.push_str("\\{}");
-                    } else {
-                        text.push_str(part);
-                        if let Some((first, text, _)) = template.take() {
-                            blocks.push((first, text));
-                        }
-                    }
+                    text.push_str(part.strip_suffix("\\{").unwrap_or(part));
+                    text.push_str("\\{}");
                 }
-                None => {}
-            },
+            }
+            TEMPLATE_END => {
+                if let Some(Some((first, mut text))) = templates.pop() {
+                    text.push_str(t.text().strip_prefix('}').unwrap_or(t.text()));
+                    blocks.push((first, text));
+                }
+            }
             _ => {}
         }
     }
