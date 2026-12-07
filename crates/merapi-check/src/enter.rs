@@ -1817,7 +1817,7 @@ impl Sources {
 
     pub fn location(&self, model: &Model, class: ClassId) -> String {
         let types = Types::new(model, &self.syms);
-        match self.class_index(class).filter(|_| !self.syms.raw) {
+        match self.class_index(class) {
             Some(i) => {
                 let c = &self.classes()[i];
                 let kind = if c.node.kind == ANNOTATION_TYPE_DECL {
@@ -1834,6 +1834,10 @@ impl Sources {
                 {
                     current = &self.classes()[o];
                     name = format!("{}.{name}", current.simple_name);
+                }
+                let package = self.files[current.file].package.as_str();
+                if self.syms.raw && current.kind == NestKind::Top && !package.is_empty() {
+                    name = format!("{}.{name}", package.replace('/', "."));
                 }
                 format!("{kind} {name}")
             }
