@@ -166,7 +166,11 @@ impl ClassBuilder {
                 .any(|a| matches!(a, Attr::BootstrapMethods));
         if needs_bootstrap {
             let mut attrs = self.attributes.clone();
-            attrs.push(Attr::BootstrapMethods);
+            let at = attrs
+                .iter()
+                .position(|a| matches!(a, Attr::InnerClasses(_)))
+                .unwrap_or(attrs.len());
+            attrs.insert(at, Attr::BootstrapMethods);
             put_attributes(&mut body, &attrs, pool, None)?;
         } else {
             put_attributes(&mut body, &self.attributes, pool, None)?;
