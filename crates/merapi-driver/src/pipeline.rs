@@ -1213,7 +1213,7 @@ pub fn compile(
         reporter.times.mark("report");
         todo.par_iter_mut().for_each(|unit| {
             merapi_check::translate_class(&types, unit);
-            merapi_check::transpatterns::trans_patterns(&types, unit, major_version);
+            merapi_check::transpatterns::trans_patterns(&types, unit, major_version, jdk);
         });
         reporter.flush();
         for u in todo.iter().filter(|u| u.preview) {

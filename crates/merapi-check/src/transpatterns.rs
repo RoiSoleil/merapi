@@ -17,6 +17,7 @@ struct Tp<'a, 't> {
     index: u32,
     deconstructors: bool,
     major: u16,
+    javac: u32,
     last_pos: TextSize,
     next_target: u32,
     lambdas: Vec<Vec<LocalId>>,
@@ -428,7 +429,12 @@ impl<'a, 't> Tp<'a, 't> {
         let current_ty = self.erase(&self.locals[current.index()].ty.clone());
         let principal = self.erase(&pattern.ty);
         let mut result = self.binding(&pattern, current, &current_ty);
-        if !allow_null || !self.subtype(&current_ty, &principal) {
+        let needs_test = if self.javac >= 28 {
+            !allow_null && !principal.is_primitive()
+        } else {
+            !allow_null || !self.subtype(&current_ty, &principal)
+        };
+        if needs_test {
             let tested = match &principal {
                 Type::Primitive(p) if !current_ty.is_primitive() => self.types.syms.boxed(*p),
                 t => t.clone(),
@@ -1389,7 +1395,7 @@ fn needs_pass(unit: &ClassUnit) -> bool {
         .any(|m| m.body.as_ref().is_some_and(|b| b.stmts.iter().any(stmt)))
 }
 
-pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16) {
+pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16, javac: u32) {
     crate::types::clear_captures();
     if !needs_pass(unit) {
         return;
@@ -1405,6 +1411,7 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16) {
             index: 0,
             deconstructors: false,
             major,
+            javac,
             last_pos: TextSize::from(0),
             next_target: 0,
             lambdas: Vec::new(),
@@ -1423,6 +1430,7 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16) {
                     index: 0,
                     deconstructors: false,
                     major,
+                    javac,
                     last_pos: TextSize::from(0),
                     next_target: 0,
                     lambdas: Vec::new(),
@@ -1437,6 +1445,7 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16) {
                     index: 0,
                     deconstructors: false,
                     major,
+                    javac,
                     last_pos: TextSize::from(0),
                     next_target: 0,
                     lambdas: Vec::new(),
