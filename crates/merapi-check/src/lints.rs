@@ -805,13 +805,19 @@ impl Attr<'_, '_> {
         let preview = self
             .model()
             .complete(class)
-            .map(|i| merapi_model::Flags(i.flags.0 & merapi_model::Flags::PREVIEW_API.0))
+            .map(|i| {
+                merapi_model::Flags(
+                    i.flags.0
+                        & (merapi_model::Flags::PREVIEW_API.0
+                            | merapi_model::Flags::PREVIEW_REFLECTIVE.0),
+                )
+            })
             .unwrap_or_default();
         if preview.contains(merapi_model::Flags::PREVIEW_API) {
             let simple = self.types().simple_name(class);
             let simple = simple.rsplit('.').next().unwrap_or_default().to_string();
             let at = self.span_at(pos, node);
-            self.check_preview_api(preview, simple, at);
+            self.check_preview_api(preview, class, simple, at);
         }
         self.check_auxiliary(class, pos, node);
         if !self.constant_only && crate::lint::is_proprietary(self.model(), class) {

@@ -342,11 +342,23 @@ impl Attr<'_, '_> {
         c
     }
 
-    pub fn check_preview_api(&mut self, flags: merapi_model::Flags, name: String, at: Span) {
+    pub fn check_preview_api(
+        &mut self,
+        flags: merapi_model::Flags,
+        owner: ClassId,
+        name: String,
+        at: Span,
+    ) {
         if !flags.contains(merapi_model::Flags::PREVIEW_API) || self.constant_only {
             return;
         }
-        if self.cx.preview {
+        let module = self.cx.sources.files[self.cx.scope.file_index].module;
+        if crate::modules::participates_in_preview(self.model(), owner, module) {
+            return;
+        }
+        if flags.contains(merapi_model::Flags::PREVIEW_REFLECTIVE) {
+            self.warn("preview", messages::IS_PREVIEW_REFLECTIVE, at, &[name]);
+        } else if self.cx.preview {
             self.cx.uses_preview.set(true);
             self.warn("preview", messages::IS_PREVIEW_WARN, at, &[name]);
         } else {
@@ -361,7 +373,7 @@ impl Attr<'_, '_> {
         desc: String,
         at: Span,
     ) {
-        self.check_preview_api(flags, desc.clone(), at);
+        self.check_preview_api(flags, owner, desc.clone(), at);
         self.check_deprecated_where(flags, owner, desc, String::new(), at);
     }
 
@@ -403,7 +415,7 @@ impl Attr<'_, '_> {
             let mut tys = tvars;
             tys.extend(params);
             let desc = self.numbered(&tys, || self.method_desc(cand).0);
-            self.check_preview_api(cand.flags, desc, at);
+            self.check_preview_api(cand.flags, cand.owner, desc, at);
         }
         if cand.flags.intersects(merapi_model::Flags(
             merapi_model::Flags::DEPRECATED.0 | merapi_model::Flags::DEPRECATED_REMOVAL.0,

@@ -1806,6 +1806,13 @@ pub const IS_PREVIEW_WARN: MessageKey = MessageKey {
     ecj: "You are using an API that is part of a preview feature and may be removed in future",
 };
 
+pub const IS_PREVIEW_REFLECTIVE: MessageKey = MessageKey {
+    code: "W4069",
+    merapi: "`{0}` is a reflective preview API and may be removed in a future release",
+    javac: "{0} is a reflective preview API and may be removed in a future release.",
+    ecj: "You are using an API that is part of a preview feature and may be removed in future",
+};
+
 pub const UNNAMED_CLASS_PACKAGE: MessageKey = MessageKey {
     code: "M2653",
     merapi: "an unnamed class must not have a package declaration",

@@ -61,6 +61,7 @@ pub struct FileScope {
     pub star_order: Vec<(bool, usize)>,
     pub module_packages: Vec<Symbol>,
     pub diagnostics: Vec<Diagnostic>,
+    pub uses_preview: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1717,25 +1718,61 @@ impl Sources {
                     span(fid, dot_pos(class_segments - 2), import_end),
                 ));
             }
-            if class_segments >= 2
-                && self.class_index(class).is_none()
-                && model
-                    .complete(class)
-                    .is_ok_and(|i| i.flags.contains(Flags::PREVIEW_API))
+            let mut chain: Vec<(ClassId, usize)> = Vec::new();
+            let mut current = Some(class);
+            let mut segment = class_segments;
+            while let Some(c) = current
+                && segment >= 2
             {
-                let at = span(fid, dot_pos(class_segments - 2), import_end);
-                let simple = texts[class_segments - 1].clone();
-                if !self.options.preview {
+                chain.push((c, segment - 1));
+                current = if self.class_index(c).is_some() {
+                    None
+                } else {
+                    match model.complete(c).map(|i| i.nesting) {
+                        Ok(Nesting::Member { outer }) => Some(outer),
+                        _ => None,
+                    }
+                };
+                segment -= 1;
+            }
+            for (c, seg) in chain.into_iter().rev() {
+                let Some(flags) = (self.class_index(c).is_none())
+                    .then(|| model.complete(c).ok().map(|i| i.flags))
+                    .flatten()
+                else {
+                    continue;
+                };
+                if !flags.contains(Flags::PREVIEW_API)
+                    || crate::modules::participates_in_preview(model, c, file.module)
+                {
+                    continue;
+                }
+                let at = span(fid, dot_pos(seg - 1), import_end);
+                let simple = texts[seg].clone();
+                let last = seg == class_segments - 1;
+                if flags.contains(Flags::PREVIEW_REFLECTIVE) {
+                    if import.is_static() || !last {
+                        scope.diagnostics.push(
+                            Diagnostic::warning(messages::IS_PREVIEW_REFLECTIVE)
+                                .arg(simple)
+                                .lint("preview")
+                                .at(at),
+                        );
+                    }
+                } else if !self.options.preview {
                     scope
                         .diagnostics
                         .push(Diagnostic::error(messages::IS_PREVIEW).arg(simple).at(at));
-                } else if import.is_static() {
-                    scope.diagnostics.push(
-                        Diagnostic::warning(messages::IS_PREVIEW_WARN)
-                            .arg(simple)
-                            .lint("preview")
-                            .at(at),
-                    );
+                } else {
+                    scope.uses_preview = true;
+                    if import.is_static() || !last {
+                        scope.diagnostics.push(
+                            Diagnostic::warning(messages::IS_PREVIEW_WARN)
+                                .arg(simple)
+                                .lint("preview")
+                                .at(at),
+                        );
+                    }
                 }
             }
             if import.is_static() {

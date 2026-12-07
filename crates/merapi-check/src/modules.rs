@@ -653,3 +653,21 @@ fn package_structure(
         }
     }
 }
+
+pub fn participates_in_preview(
+    model: &merapi_model::Model,
+    preview: merapi_model::ClassId,
+    using: merapi_model::ModuleId,
+) -> bool {
+    if model.class_module(preview) == using {
+        return true;
+    }
+    model.module("java.base").is_some_and(|base| {
+        base != using
+            && model.exports(
+                base,
+                merapi_span::Symbol::intern("jdk/internal/javac"),
+                using,
+            )
+    })
+}

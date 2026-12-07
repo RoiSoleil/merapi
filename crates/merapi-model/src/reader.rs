@@ -20,6 +20,7 @@ use crate::types::{PrimitiveType, Type, TypeVarInfo, TypeVarOwner, Wildcard};
 
 const DEPRECATED: &[u8] = b"Ljava/lang/Deprecated;";
 const PREVIEW_FEATURE: &[u8] = b"Ljdk/internal/javac/PreviewFeature;";
+const PREVIEW_FEATURE_INTERNAL: &[u8] = b"Ljdk/internal/PreviewFeature+Annotation;";
 const VALUE_BASED: &[u8] = b"Ljdk/internal/ValueBased;";
 const RESTRICTED: &[u8] = b"Ljdk/internal/javac/Restricted;";
 const SAFE_VARARGS: &[u8] = b"Ljava/lang/SafeVarargs;";
@@ -283,7 +284,7 @@ fn scan_annotations(
                     }
                 }
             }
-            PREVIEW_FEATURE => {
+            PREVIEW_FEATURE | PREVIEW_FEATURE_INTERNAL => {
                 let mut reflective = false;
                 for pair in a.elements.iter() {
                     let pair = pair.map_err(fmt_err)?;
@@ -296,8 +297,9 @@ fn scan_annotations(
                         reflective = true;
                     }
                 }
-                if !reflective {
-                    out.0 |= Flags::PREVIEW_API;
+                out.0 |= Flags::PREVIEW_API;
+                if reflective {
+                    out.0 |= Flags::PREVIEW_REFLECTIVE;
                 }
             }
             VALUE_BASED => out.0 |= Flags::VALUE_BASED,

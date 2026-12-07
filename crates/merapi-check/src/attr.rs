@@ -2115,7 +2115,7 @@ pub fn attribute_with<'a>(
         init_order,
         uses_assert: cx.uses_assert.get(),
         assertions: None,
-        preview: cx.uses_preview.get(),
+        preview: cx.uses_preview.get() || cx.sources.scope(model, cx.scope.file_index).uses_preview,
         decl_pos,
         file: cx.file,
         source_file: info

@@ -646,3 +646,9 @@ basic/preview21-preview-api-lint
 basic/preview21-text-block-template-lint
 errors/preview21-text-block-template-release11
 basic/deprecation-signature-order
+basic/preview21-classpath-preview-api
+basic/preview21-preview-api-imports
+errors/preview21-preview-api-imports-disabled
+basic/preview21-reflective-preview-api
+basic/preview21-reflective-preview-api-notes
+errors/preview-api-ct-sym

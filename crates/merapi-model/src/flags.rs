@@ -37,6 +37,7 @@ impl Flags {
     pub const DEFAULT: Flags = Flags(1 << 24);
     pub const SAFE_VARARGS: Flags = Flags(1 << 25);
     pub const ANNOTATION_DEFAULT: Flags = Flags(1 << 26);
+    pub const PREVIEW_REFLECTIVE: Flags = Flags(1 << 27);
 
     pub const ACCESS_MASK: u32 = 0xFFFF;
 
