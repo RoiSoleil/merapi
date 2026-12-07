@@ -321,10 +321,15 @@ impl Attr<'_, '_> {
         let lock = match s.lock() {
             Some(e) => {
                 let v = self.value(&e);
-                if !v.is_error() && !v.ty.is_reference() {
+                if !v.is_error() && (!v.ty.is_reference() || matches!(v.ty, Type::Null)) {
                     let at = self.span_at(start(node), node);
                     let shown = self.display(&v.ty);
-                    self.error(messages::TYPE_FOUND_REQ_REFERENCE, at, &[shown]);
+                    let key = if self.value_classes_enabled() {
+                        messages::TYPE_FOUND_REQ_IDENTITY
+                    } else {
+                        messages::TYPE_FOUND_REQ_REFERENCE
+                    };
+                    self.error(key, at, &[shown]);
                     Expr::error(v.pos)
                 } else {
                     let value_based = v.ty.class_id().is_some_and(|c| {

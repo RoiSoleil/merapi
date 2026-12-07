@@ -712,6 +712,13 @@ pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
     raw: "compiler.err.type.found.req: {0:frag}, (compiler.misc.type.req.ref)",
 };
 
+pub const TYPE_FOUND_REQ_IDENTITY: MessageKey = MessageKey {
+    code: "M2659",
+    merapi: "expected an identity class type, found `{0}`",
+    javac: "unexpected type\n  required: identity class\n  found:    {0}",
+    ecj: "{0} is not a valid type's argument for the synchronized statement",
+};
+
 pub const TYPE_FOUND_REQ_CLASS_ARRAY: MessageKey = MessageKey {
     code: "M2656",
     merapi: "expected a class or array type, found `{0}`",

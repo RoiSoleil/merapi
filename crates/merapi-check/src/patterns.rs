@@ -308,6 +308,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.cx.sources.options.javac >= 28
     }
 
+    pub(crate) fn value_classes_enabled(&self) -> bool {
+        let options = &self.cx.sources.options;
+        self.cx.preview && options.javac >= 28 && options.source >= 28
+    }
+
     pub(crate) fn class_or_array_required(&mut self, node: &SyntaxNode, ty: &Type) {
         let at = self.span_of(node);
         let shown = self.display(ty);
