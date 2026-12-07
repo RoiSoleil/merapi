@@ -37,6 +37,9 @@ public final class MerapiJdtRunner {
 		for (String name : names) {
 			String className = name.contains(".") ? name : "org.eclipse.jdt.core.tests.compiler.regression." + name;
 			Class<?> testClass = Class.forName(className);
+			for (String field : new String[] {"TESTS_PREFIX", "TESTS_NAMES", "TESTS_NUMBERS", "TESTS_RANGE"}) {
+				testClass.getField(field).set(null, null);
+			}
 			if (filter != null) {
 				testClass.getField("TESTS_NAMES").set(null, filter.split(","));
 			}
