@@ -684,3 +684,14 @@ basic/bridges-of-nested-subclass-of-enclosing
 basic/diamond-anonymous-ctor-signature
 basic/record-implicit-canonical-order
 basic/record-constructor-order
+basic/preview28-strict-records
+basic/preview28-value-classes
+basic/record-pattern-int-components
+errors/case-underscore-guard
+errors/early-qualified-field-read
+errors/inherit-final-keeps-supertype
+errors/preview28-value-class-checks
+errors/primitive-patterns-removed
+errors/switch-missing-cases
+errors/synchronized-null
+errors/value-classes-disabled
