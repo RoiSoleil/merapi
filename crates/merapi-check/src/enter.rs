@@ -1116,7 +1116,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),
         anon_next,
-        syms: Symtab::new(model, options.raw_diags),
+        syms: Symtab::new(model, options.raw_diags, options.javac),
         options,
     });
     let mut kept = Vec::with_capacity(classes.len());
@@ -1827,21 +1827,33 @@ impl Sources {
                 } else {
                     "class"
                 };
-                let mut name = c.simple_name.to_string();
-                let mut current = c;
-                while current.kind == NestKind::Member
-                    && let Some(o) = current.outer
-                {
-                    current = &self.classes()[o];
-                    name = format!("{}.{name}", current.simple_name);
-                }
-                let package = self.files[current.file].package.as_str();
-                if self.syms.raw && current.kind == NestKind::Top && !package.is_empty() {
-                    name = format!("{}.{name}", package.replace('/', "."));
-                }
-                format!("{kind} {name}")
+                format!("{kind} {}", self.source_class_name(i))
             }
             None => types.location(class),
+        }
+    }
+
+    fn source_class_name(&self, index: usize) -> String {
+        let classes = self.classes();
+        let mut current = &classes[index];
+        let mut name = current.simple_name.to_string();
+        while current.kind == NestKind::Member
+            && let Some(o) = current.outer
+        {
+            current = &classes[o];
+            name = format!("{}.{name}", current.simple_name);
+        }
+        let package = self.files[current.file].package.as_str();
+        if self.syms.raw && current.kind == NestKind::Top && !package.is_empty() {
+            name = format!("{}.{name}", package.replace('/', "."));
+        }
+        name
+    }
+
+    pub fn class_symbol(&self, model: &Model, class: ClassId) -> String {
+        match self.class_index(class) {
+            Some(i) if self.syms.raw => self.source_class_name(i),
+            _ => Types::new(model, &self.syms).class_symbol(class),
         }
     }
 
@@ -4931,8 +4943,8 @@ impl TypeScope<'_> {
             let d = if formals != 0 {
                 Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS).arg(formals.to_string())
             } else {
-                let types = Types::new(self.model, &self.sources.syms);
-                Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS).arg(types.class_symbol(class))
+                Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
+                    .arg(self.sources.class_symbol(self.model, class))
             };
             diagnostics.push(d.at(at));
             return (Type::Error, false);

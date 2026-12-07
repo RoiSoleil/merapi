@@ -121,6 +121,7 @@ struct Alive {
     alive: Liveness,
     pending: Vec<Jump>,
     facts: FlowFacts,
+    legacy_exhaustive: bool,
 }
 
 enum Nested<'e> {
@@ -257,13 +258,14 @@ impl Alive {
     fn not_exhaustive(&mut self, sw: &SwitchStmt, expression: bool) {
         let at = Span::new(self.file, TextRange::empty(sw.pos));
         let missing = &sw.missing;
-        let d = if missing.is_empty() {
-            let key = if expression {
-                messages::NOT_EXHAUSTIVE
-            } else {
-                messages::NOT_EXHAUSTIVE_STATEMENT
+        let d = if missing.is_empty() || self.legacy_exhaustive {
+            let key = match (expression, missing.is_empty()) {
+                (true, true) => messages::NOT_EXHAUSTIVE,
+                (false, true) => messages::NOT_EXHAUSTIVE_STATEMENT,
+                (true, false) => messages::NOT_EXHAUSTIVE_LEGACY_DETAILS,
+                (false, false) => messages::NOT_EXHAUSTIVE_STATEMENT_LEGACY_DETAILS,
             };
-            Diagnostic::error(key)
+            Diagnostic::error(key).arg(missing.join(", "))
         } else {
             let key = if expression {
                 messages::NOT_EXHAUSTIVE_DETAILS
@@ -471,6 +473,7 @@ pub(crate) fn stmt_can_complete(file: FileId, s: &Stmt) -> bool {
         alive: Liveness::Alive,
         pending: Vec::new(),
         facts: FlowFacts::default(),
+        legacy_exhaustive: false,
     };
     flow.scan_stat(s);
     flow.alive != Liveness::Dead
@@ -485,6 +488,7 @@ pub(crate) fn breaks_to(file: FileId, s: &Stmt, target: TargetId) -> bool {
         alive: Liveness::Alive,
         pending: Vec::new(),
         facts: FlowFacts::default(),
+        legacy_exhaustive: false,
     };
     flow.scan_stat(s);
     flow.pending.contains(&Jump::Break(target))
@@ -499,6 +503,7 @@ pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
         alive: Liveness::Alive,
         pending: Vec::new(),
         facts: FlowFacts::default(),
+        legacy_exhaustive: false,
     };
     flow.stats(&block.stmts);
     flow.alive != Liveness::Dead
@@ -513,6 +518,7 @@ pub(crate) fn block_facts(file: FileId, block: &Block) -> FlowFacts {
         alive: Liveness::Alive,
         pending: Vec::new(),
         facts: FlowFacts::default(),
+        legacy_exhaustive: false,
     };
     flow.stats(&block.stmts);
     flow.facts
@@ -527,6 +533,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
         alive: Liveness::Alive,
         pending: Vec::new(),
         facts: FlowFacts::default(),
+        legacy_exhaustive: types.syms.javac < 26,
     };
     for statics in [true, false] {
         for entry in unit.init_order.iter().filter(|e| e.is_static == statics) {

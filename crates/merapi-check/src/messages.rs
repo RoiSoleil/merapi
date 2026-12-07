@@ -101,7 +101,7 @@ pub const CANT_APPLY_SYMBOLS: MessageKey = MessageKey {
     merapi: "no applicable {0} `{1}` for `({2})`{3}",
     javac: "no suitable {0} found for {1}({2}){3}",
     ecj: "The {0} {1}({2}) is undefined for the type {4}",
-    raw: "compiler.err.cant.apply.symbols: {0:kind}, {1}, {2:args}{3}",
+    raw: "compiler.err.cant.apply.symbols: {0:kind}, {1}, {2:args}{3:cands}",
 };
 
 pub const REF_AMBIGUOUS: MessageKey = MessageKey {
@@ -1774,6 +1774,22 @@ pub const NOT_EXHAUSTIVE_DETAILS: MessageKey = MessageKey {
     javac: "the switch expression does not cover all possible input values\n  missing patterns:\n{1}",
     ecj: "A Switch expression should cover all possible values",
     raw: "compiler.err.not.exhaustive.details: {0}",
+};
+
+pub const NOT_EXHAUSTIVE_LEGACY_DETAILS: MessageKey = MessageKey {
+    code: "M2304",
+    merapi: "the switch expression does not cover all possible input values: missing {0}",
+    javac: "the switch expression does not cover all possible input values",
+    ecj: "A Switch expression should cover all possible values",
+    raw: "compiler.err.not.exhaustive",
+};
+
+pub const NOT_EXHAUSTIVE_STATEMENT_LEGACY_DETAILS: MessageKey = MessageKey {
+    code: "M2305",
+    merapi: "the switch statement does not cover all possible input values: missing {0}",
+    javac: "the switch statement does not cover all possible input values",
+    ecj: "An enhanced switch statement should be exhaustive; a default label expected",
+    raw: "compiler.err.not.exhaustive.statement",
 };
 
 pub const NOT_EXHAUSTIVE_STATEMENT_DETAILS: MessageKey = MessageKey {

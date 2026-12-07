@@ -54,10 +54,11 @@ pub struct Symtab {
     pub assertion_error: ClassId,
     pub class: ClassId,
     pub raw: bool,
+    pub javac: u32,
 }
 
 impl Symtab {
-    pub fn new(model: &Model, raw: bool) -> Symtab {
+    pub fn new(model: &Model, raw: bool, javac: u32) -> Symtab {
         let class = |name: &str| model.enter_class(ModuleId::UNNAMED, name);
         Symtab {
             object: model.object_class(),
@@ -73,6 +74,7 @@ impl Symtab {
             assertion_error: class("java/lang/AssertionError"),
             class: class("java/lang/Class"),
             raw,
+            javac,
         }
     }
 
@@ -447,6 +449,7 @@ impl<'a> Types<'a> {
         match ty {
             Type::Primitive(p) => out.push_str(p.keyword()),
             Type::Void => out.push_str("void"),
+            Type::Null if self.syms.raw => out.push_str("compiler.misc.type.null"),
             Type::Null => out.push_str("<null>"),
             Type::Error => out.push_str("<any>"),
             Type::Class(c) => {

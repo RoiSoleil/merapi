@@ -112,7 +112,7 @@ impl Checker<'_> {
             name = format!("{}.{name}", current.simple_name);
         }
         let package = &self.sources.files[current.file].package;
-        if self.sources.syms.raw && !package.as_str().is_empty() {
+        if self.sources.syms.raw && current.kind == NestKind::Top && !package.as_str().is_empty() {
             name = format!("{}.{name}", package.as_str().replace('/', "."));
         }
         name

@@ -84,9 +84,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             return (true, Vec::new());
         }
         let _ = incomplete;
-        if self.cx.sources.options.javac < 26 {
-            return (false, Vec::new());
-        }
         let mut missing = self.missing_patterns(seltype, &patterns);
         let mut out: Vec<String> = Vec::new();
         for m in missing.drain(..) {
