@@ -353,6 +353,7 @@ fn classfile_warnings(model: &Model, sources: &SourceMap, javac: u32) -> Vec<Dia
         let name = internal.rsplit('/').next().unwrap_or(internal);
         name.rsplit('$').next().unwrap_or(name).to_string()
     };
+    let qualified = |internal: &str| internal.replace(['/', '$'], ".");
     let files: std::cell::RefCell<std::collections::HashMap<PathBuf, FileId>> = Default::default();
     let file = |path: &PathBuf| {
         *files
@@ -392,8 +393,10 @@ fn classfile_warnings(model: &Model, sources: &SourceMap, javac: u32) -> Vec<Dia
                         .arg(format!("class file for {m} not found")),
                     None => Diagnostic::warning(lm::ANNOTATION_METHOD_NOT_FOUND)
                         .arg(simple(&annotation))
-                        .arg(element),
-                };
+                        .arg(element)
+                        .arg(""),
+                }
+                .arg(qualified(&annotation));
                 tagged(d, javac >= 25).in_file(file(&path))
             }
             ClassfileFinding::UnknownEnumConstant {
@@ -409,8 +412,11 @@ fn classfile_warnings(model: &Model, sources: &SourceMap, javac: u32) -> Vec<Dia
                         .arg(format!("class file for {m} not found")),
                     None => Diagnostic::warning(lm::UNKNOWN_ENUM_CONSTANT)
                         .arg(simple(&enum_type))
-                        .arg(name),
-                };
+                        .arg(name)
+                        .arg(""),
+                }
+                .arg(qualified(&enum_type))
+                .arg(path.to_string_lossy().into_owned());
                 if javac >= 27 {
                     d.lint("classfile").in_file(file(&path))
                 } else {

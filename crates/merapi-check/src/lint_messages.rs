@@ -597,6 +597,7 @@ pub const ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED: MessageKey = Messa
     merapi: "use of a value-based class with an operation that expects reliable identity",
     javac: "use of a value-based class with an operation that expects reliable identity",
     ecj: "use of a value-based class with an operation that expects reliable identity",
+    raw: "compiler.warn.attempt.to.use.value.based.where.identity.expected",
 };
 
 pub const ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED_DECL: MessageKey = MessageKey {
@@ -604,6 +605,7 @@ pub const ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED_DECL: MessageKey = 
     merapi: "use of a value-based class with an operation that expects reliable identity",
     javac: "use of a value-based class with an operation that expects reliable identity",
     ecj: "use of a value-based class with an operation that expects reliable identity",
+    raw: "compiler.warn.attempt.to.use.value.based.where.identity.expected",
 };
 
 pub const FUTURE_ATTR: MessageKey = MessageKey {
@@ -611,6 +613,7 @@ pub const FUTURE_ATTR: MessageKey = MessageKey {
     merapi: "{0} attribute introduced in version {1}.{2} class files is ignored in version {3}.{4} class files",
     javac: "{0} attribute introduced in version {1}.{2} class files is ignored in version {3}.{4} class files",
     ecj: "{0} attribute introduced in version {1}.{2} class files is ignored in version {3}.{4} class files",
+    raw: "compiler.warn.future.attr: {0}, {1}, {2}, {3}, {4}",
 };
 
 pub const ANNOTATION_METHOD_NOT_FOUND: MessageKey = MessageKey {
@@ -618,6 +621,7 @@ pub const ANNOTATION_METHOD_NOT_FOUND: MessageKey = MessageKey {
     merapi: "cannot find annotation method `{1}()` in type `{0}`",
     javac: "Cannot find annotation method '{1}()' in type '{0}'",
     ecj: "Cannot find annotation method '{1}()' in type '{0}'",
+    raw: "compiler.warn.annotation.method.not.found: {3}, {1}",
 };
 
 pub const ANNOTATION_METHOD_NOT_FOUND_REASON: MessageKey = MessageKey {
@@ -625,6 +629,7 @@ pub const ANNOTATION_METHOD_NOT_FOUND_REASON: MessageKey = MessageKey {
     merapi: "cannot find annotation method `{1}()` in type `{0}`: {2}",
     javac: "Cannot find annotation method '{1}()' in type '{0}': {2}",
     ecj: "Cannot find annotation method '{1}()' in type '{0}': {2}",
+    raw: "compiler.warn.annotation.method.not.found.reason: {3}, {1}, {2:frag}",
 };
 
 pub const UNKNOWN_ENUM_CONSTANT: MessageKey = MessageKey {
@@ -632,6 +637,7 @@ pub const UNKNOWN_ENUM_CONSTANT: MessageKey = MessageKey {
     merapi: "unknown enum constant `{0}.{1}`",
     javac: "unknown enum constant {0}.{1}",
     ecj: "unknown enum constant {0}.{1}",
+    raw: "compiler.warn.unknown.enum.constant: {4:file}, {3}, {1}",
 };
 
 pub const UNKNOWN_ENUM_CONSTANT_REASON: MessageKey = MessageKey {
@@ -639,6 +645,7 @@ pub const UNKNOWN_ENUM_CONSTANT_REASON: MessageKey = MessageKey {
     merapi: "unknown enum constant `{0}.{1}`\n  reason: {2}",
     javac: "unknown enum constant {0}.{1}\n  reason: {2}",
     ecj: "unknown enum constant {0}.{1}\n  reason: {2}",
+    raw: "compiler.warn.unknown.enum.constant.reason: {4:file}, {3}, {1}, {2:frag}",
 };
 
 pub const INEFFECTUAL_SERIAL_FIELD_INTERFACE: MessageKey = MessageKey {
@@ -646,6 +653,7 @@ pub const INEFFECTUAL_SERIAL_FIELD_INTERFACE: MessageKey = MessageKey {
     merapi: "serialPersistentFields is not effective in an interface",
     javac: "serialPersistentFields is not effective in an interface",
     ecj: "serialPersistentFields is not effective in an interface",
+    raw: "compiler.warn.ineffectual.serial.field.interface",
 };
 
 pub const INEFFECTUAL_SERIAL_FIELD_ENUM: MessageKey = MessageKey {
@@ -653,6 +661,7 @@ pub const INEFFECTUAL_SERIAL_FIELD_ENUM: MessageKey = MessageKey {
     merapi: "serialization-related field {0} is not effective in an enum class",
     javac: "serialization-related field {0} is not effective in an enum class",
     ecj: "serialization-related field {0} is not effective in an enum class",
+    raw: "compiler.warn.ineffectual.serial.field.enum: {0}",
 };
 
 pub const INEFFECTUAL_SERIAL_METHOD_ENUM: MessageKey = MessageKey {
@@ -660,6 +669,7 @@ pub const INEFFECTUAL_SERIAL_METHOD_ENUM: MessageKey = MessageKey {
     merapi: "serialization-related method {0} is not effective in an enum class",
     javac: "serialization-related method {0} is not effective in an enum class",
     ecj: "serialization-related method {0} is not effective in an enum class",
+    raw: "compiler.warn.ineffectual.serial.method.enum: {0}",
 };
 
 pub const INEFFECTUAL_EXTERN_METHOD_ENUM: MessageKey = MessageKey {
@@ -667,6 +677,7 @@ pub const INEFFECTUAL_EXTERN_METHOD_ENUM: MessageKey = MessageKey {
     merapi: "externalization-related method {0} is not effective in an enum class",
     javac: "externalization-related method {0} is not effective in an enum class",
     ecj: "externalization-related method {0} is not effective in an enum class",
+    raw: "compiler.warn.ineffectual.extern.method.enum: {0}",
 };
 
 pub const INEFFECTUAL_SERIAL_FIELD_RECORD: MessageKey = MessageKey {
@@ -674,6 +685,7 @@ pub const INEFFECTUAL_SERIAL_FIELD_RECORD: MessageKey = MessageKey {
     merapi: "serialPersistentFields is not effective in a record class",
     javac: "serialPersistentFields is not effective in a record class",
     ecj: "serialPersistentFields is not effective in a record class",
+    raw: "compiler.warn.ineffectual.serial.field.record",
 };
 
 pub const INEFFECTUAL_SERIAL_METHOD_RECORD: MessageKey = MessageKey {
@@ -681,6 +693,7 @@ pub const INEFFECTUAL_SERIAL_METHOD_RECORD: MessageKey = MessageKey {
     merapi: "serialization-related method {0} is not effective in a record class",
     javac: "serialization-related method {0} is not effective in a record class",
     ecj: "serialization-related method {0} is not effective in a record class",
+    raw: "compiler.warn.ineffectual.serial.method.record: {0}",
 };
 
 pub const INEFFECTUAL_EXTERNALIZABLE_METHOD_RECORD: MessageKey = MessageKey {
@@ -688,6 +701,7 @@ pub const INEFFECTUAL_EXTERNALIZABLE_METHOD_RECORD: MessageKey = MessageKey {
     merapi: "externalization-related method {0} is not effective in a record class",
     javac: "externalization-related method {0} is not effective in a record class",
     ecj: "externalization-related method {0} is not effective in a record class",
+    raw: "compiler.warn.ineffectual.externalizable.method.record: {0}",
 };
 
 pub const NON_PRIVATE_METHOD_WEAKER_ACCESS: MessageKey = MessageKey {
@@ -695,6 +709,7 @@ pub const NON_PRIVATE_METHOD_WEAKER_ACCESS: MessageKey = MessageKey {
     merapi: "serialization-related method declared non-private in an interface will prevent\n  classes implementing the interface from declaring the method as private",
     javac: "serialization-related method declared non-private in an interface will prevent\n  classes implementing the interface from declaring the method as private",
     ecj: "serialization-related method declared non-private in an interface will prevent\n  classes implementing the interface from declaring the method as private",
+    raw: "compiler.warn.non.private.method.weaker.access",
 };
 
 pub const DEFAULT_INEFFECTIVE: MessageKey = MessageKey {
@@ -702,4 +717,5 @@ pub const DEFAULT_INEFFECTIVE: MessageKey = MessageKey {
     merapi: "serialization-related default method from an interface will not be run by serialization for an implementing class",
     javac: "serialization-related default method from an interface will not be run by serialization for an implementing class",
     ecj: "serialization-related default method from an interface will not be run by serialization for an implementing class",
+    raw: "compiler.warn.default.ineffective",
 };
