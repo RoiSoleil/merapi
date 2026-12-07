@@ -1792,6 +1792,20 @@ pub const CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
     ecj: "Cannot assign field '{0}' in an early construction context, because it has an initializer",
 };
 
+pub const UNNAMED_CLASS_PACKAGE: MessageKey = MessageKey {
+    code: "M2653",
+    merapi: "an unnamed class must not have a package declaration",
+    javac: "unnamed class should not have package declaration",
+    ecj: "Implicitly declared class must not have a package declaration",
+};
+
+pub const UNNAMED_CLASS_NO_MAIN: MessageKey = MessageKey {
+    code: "M2654",
+    merapi: "an unnamed class must declare a `void main()` or `void main(String[] args)` method",
+    javac: "unnamed class does not have main method in the form of void main() or void main(String[] args)",
+    ecj: "Implicitly declared class must have a candidate main method",
+};
+
 pub const IMPLICIT_CLASS_PACKAGE: MessageKey = MessageKey {
     code: "M2335",
     merapi: "a compact source file must not have a package declaration",

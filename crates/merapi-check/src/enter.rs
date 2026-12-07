@@ -975,11 +975,12 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             if let Some(p) = root.package() {
                 let pos = p.syntax().text_range().start();
                 discover.diagnostics.push(
-                    Diagnostic::error(messages::IMPLICIT_CLASS_PACKAGE).at(node_span(
-                        unit.file,
-                        pos,
-                        p.syntax(),
-                    )),
+                    Diagnostic::error(if options.javac == 21 {
+                        messages::UNNAMED_CLASS_PACKAGE
+                    } else {
+                        messages::IMPLICIT_CLASS_PACKAGE
+                    })
+                    .at(node_span(unit.file, pos, p.syntax())),
                 );
             }
             let has_main = root.members().any(|m| match m {
@@ -989,7 +990,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 }
                 _ => false,
             });
-            if !has_main {
+            if !has_main && options.javac != 21 {
                 let pos = root
                     .members()
                     .next()
@@ -1520,6 +1521,7 @@ impl Sources {
         }
         let root = self.root(file_index);
         if root.is_implicitly_declared_class()
+            && self.options.javac >= 23
             && let Some(base) = model.module("java.base")
         {
             scope.module_packages = module_exports(model, base);
@@ -2324,6 +2326,9 @@ impl Sources {
             flags.0 & (Flags::PUBLIC.0 | Flags::FINAL.0 | Flags::ABSTRACT.0 | nested_mask);
         if class.node.kind == COMPILATION_UNIT {
             class_flags |= Flags::FINAL.0;
+            if crate::features::Feature::ImplicitClasses.preview_in(self.options.javac) {
+                class_flags |= Flags::SYNTHETIC.0;
+            }
         }
         if class.is_interface {
             class_flags |= Flags::INTERFACE.0 | Flags::ABSTRACT.0;

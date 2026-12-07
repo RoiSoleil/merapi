@@ -2096,6 +2096,33 @@ pub fn attribute_with<'a>(
         let (_, field) = crate::enums::values_init(&cx, decl_pos);
         fields.push(field);
     }
+    if class_node.kind() == merapi_syntax::SyntaxKind::COMPILATION_UNIT
+        && crate::features::Feature::ImplicitClasses.preview_in(cx.sources.options.javac)
+        && !info.methods.iter().any(|m| {
+            m.name.as_str() == "main"
+                && !m.flags.contains(Flags::PRIVATE)
+                && matches!(m.descriptor.as_str(), "()V" | "([Ljava/lang/String;)V")
+        })
+        && let Some(member) =
+            ast::CompilationUnit::cast(class_node.clone()).and_then(|root| root.members().next())
+    {
+        let name = match &member {
+            ast::Member::MethodDecl(md) => md.name(),
+            ast::Member::FieldDecl(f) => f.declarators().next().and_then(|d| d.name()),
+            _ => None,
+        };
+        let pos = name.map_or_else(
+            || member.syntax().text_range().start(),
+            |n| n.text_range().start(),
+        );
+        diagnostics.push(
+            Diagnostic::error(messages::UNNAMED_CLASS_NO_MAIN).at(node_span(
+                cx.file,
+                pos,
+                member.syntax(),
+            )),
+        );
+    }
     let interfaces = info.interfaces.iter().filter_map(Type::class_id).collect();
     let module = if class_node.kind() == merapi_syntax::SyntaxKind::MODULE_DECL {
         crate::modules::directives(&cx, &class_node, &mut diagnostics).map(Box::new)
