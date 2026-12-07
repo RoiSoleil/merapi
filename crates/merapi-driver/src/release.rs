@@ -106,7 +106,11 @@ pub fn validate(
         for option in &conflicts {
             out.push(Diagnostic::error(messages::RELEASE_OPTION_CONFLICT).arg(*option));
         }
-        match canonical_release(value).filter(|&r| release_supported(r, jdk, home)) {
+        let preview_platform = jdk >= 28 && options.flags.iter().any(|f| f == "--enable-preview");
+        match canonical_release(value)
+            .filter(|&r| release_supported(r, jdk, home))
+            .filter(|&r| !preview_platform || r == jdk)
+        {
             Some(r) => release = Some(r),
             None => {
                 let shown = home.map(merapi_diag::display_path).unwrap_or_default();
