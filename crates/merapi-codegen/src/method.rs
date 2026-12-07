@@ -1244,6 +1244,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let conts = std::mem::take(&mut self.targets.entry(target).or_default().conts);
         self.resolve(conts);
         if self.alive {
+            self.stat_begin(array.pos);
             self.emit(
                 Insn::Iinc {
                     index: idx,
