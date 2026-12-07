@@ -22,6 +22,7 @@ enum Res {
 
 struct Import {
     on_demand: bool,
+    is_static: bool,
     texts: Vec<String>,
 }
 
@@ -31,6 +32,7 @@ struct Checker<'a> {
     model: &'a Model,
     acyclic: Vec<bool>,
     state: Vec<u8>,
+    file_state: Vec<u8>,
     seen: Vec<usize>,
     binaries: Vec<ClassId>,
     error_found: bool,
@@ -81,11 +83,12 @@ impl Checker<'_> {
             .sources
             .root(file_index)
             .imports()
-            .filter(|import| !import.is_static() && !import.is_module())
+            .filter(|import| !import.is_module())
             .filter_map(|import| {
                 let n = import.name()?;
                 Some(Import {
                     on_demand: import.is_on_demand(),
+                    is_static: import.is_static(),
                     texts: n
                         .segments()
                         .map(|t| ast::token_name(&t).to_string())
@@ -102,6 +105,7 @@ impl Checker<'_> {
         let mut current = &classes[index];
         let mut name = current.simple_name.to_string();
         while current.kind == NestKind::Member
+            && current.has_outer_this
             && let Some(o) = current.outer
         {
             current = &classes[o];
@@ -152,6 +156,16 @@ impl Checker<'_> {
             return self.of(Some(c));
         }
         for import in imports.iter().filter(|i| i.on_demand) {
+            if import.is_static {
+                let owner = self.import_owner(ctx, file_index, &import.texts);
+                if matches!(owner, Res::Class(_) | Res::Binary(_))
+                    && let found @ (Res::Class(_) | Res::Binary(_)) =
+                        self.member(&owner, name, ctx, &mut Vec::new())
+                {
+                    return found;
+                }
+                continue;
+            }
             let internal = format!("{}/{name}", import.texts.join("/"));
             if let Some(c) = self.sources.find(self.model, file_index, &internal) {
                 return self.of(Some(c));
@@ -164,6 +178,22 @@ impl Checker<'_> {
             return self.of(Some(c));
         }
         Res::Package(name.to_string())
+    }
+
+    fn import_owner(&self, ctx: usize, file_index: usize, texts: &[String]) -> Res {
+        for k in (1..=texts.len()).rev() {
+            if let Some(c) = self
+                .sources
+                .find(self.model, file_index, &texts[..k].join("/"))
+            {
+                let mut res = self.of(Some(c));
+                for seg in &texts[k..] {
+                    res = self.member(&res, seg, ctx, &mut Vec::new());
+                }
+                return res;
+            }
+        }
+        Res::Other
     }
 
     fn simple(&self, ctx: usize, name: &str, stack: &mut Vec<Res>) -> Res {
@@ -413,7 +443,41 @@ impl Checker<'_> {
         out
     }
 
+    fn ensure_static_import_owners(&mut self, file_index: usize) {
+        if self.file_state[file_index] != 0 {
+            return;
+        }
+        self.file_state[file_index] = 1;
+        let classes = self.sources.classes();
+        let ctx = classes.iter().position(|class| class.file == file_index);
+        if let Some(ctx) = ctx {
+            let imports = self.imports(file_index);
+            for import in imports.iter().filter(|i| i.is_static) {
+                let texts = if import.on_demand {
+                    &import.texts[..]
+                } else {
+                    &import.texts[..import.texts.len().saturating_sub(1)]
+                };
+                if let Res::Class(owner) = self.import_owner(ctx, file_index, texts) {
+                    let owner_file = classes[owner].file;
+                    if owner_file != file_index && self.file_state[owner_file] == 0 {
+                        for (c, class) in classes.iter().enumerate() {
+                            if class.file == owner_file && class.kind != NestKind::Anonymous {
+                                self.ensure(c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.file_state[file_index] = 2;
+    }
+
     fn ensure(&mut self, c: usize) {
+        if self.state[c] != 0 {
+            return;
+        }
+        self.ensure_static_import_owners(self.sources.classes()[c].file);
         if self.state[c] != 0 {
             return;
         }
@@ -443,6 +507,7 @@ impl Sources {
             model,
             acyclic: vec![false; n],
             state: vec![0; n],
+            file_state: vec![0; self.files.len()],
             seen: Vec::new(),
             binaries: Vec::new(),
             error_found: false,

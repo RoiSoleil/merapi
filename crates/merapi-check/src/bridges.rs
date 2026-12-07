@@ -362,22 +362,32 @@ impl Bridges<'_> {
 
     fn sites(&self, origin: ClassId) -> Vec<ClassId> {
         let mut out = Vec::new();
+        let mut chain = vec![origin];
         let mut st = self.superclass(origin);
         while let Some(s) = st {
-            self.push_with_interfaces(s, &mut out);
+            if chain.contains(&s) {
+                break;
+            }
+            chain.push(s);
+            self.push_with_interfaces(s, &mut out, &mut vec![origin]);
             st = self.superclass(s);
         }
         for i in self.interfaces(origin) {
-            self.push_with_interfaces(i, &mut out);
+            self.push_with_interfaces(i, &mut out, &mut vec![origin]);
         }
         out
     }
 
-    fn push_with_interfaces(&self, c: ClassId, out: &mut Vec<ClassId>) {
-        out.push(c);
-        for i in self.interfaces(c) {
-            self.push_with_interfaces(i, out);
+    fn push_with_interfaces(&self, c: ClassId, out: &mut Vec<ClassId>, stack: &mut Vec<ClassId>) {
+        if stack.contains(&c) {
+            return;
         }
+        out.push(c);
+        stack.push(c);
+        for i in self.interfaces(c) {
+            self.push_with_interfaces(i, out, stack);
+        }
+        stack.pop();
     }
 
     fn compute(&self, origin: ClassId) -> Vec<(M, M)> {
