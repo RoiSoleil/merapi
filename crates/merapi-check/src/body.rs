@@ -236,6 +236,45 @@ pub fn method(
         _ => {}
     }
     attr.signature_types = false;
+    let hit = |t: &Type| crate::identity::requires_identity(cx.model, t);
+    if crate::identity::enabled(cx)
+        && (minfo.params.iter().any(hit)
+            || hit(&minfo.ret)
+            || minfo.type_params.iter().any(|v| hit(&Type::TypeVar(*v)))
+            || matches!(member, ast::Member::CompactConstructorDecl(_)))
+    {
+        let (params, tparams) = match member {
+            ast::Member::MethodDecl(m) => (m.parameters(), m.type_parameters()),
+            ast::Member::ConstructorDecl(c) => (c.parameters(), c.type_parameters()),
+            _ => (None, None),
+        };
+        for (i, p) in params.iter().flat_map(|l| l.params()).enumerate() {
+            if let (Some(t), Some(ty)) = (p.ty(), minfo.params.get(i)) {
+                let saved = attr.suppress;
+                attr.suppress |= crate::lint::suppressions(p.modifiers().as_ref());
+                attr.identity_decl_node(ty, t.syntax(), saved, p.syntax());
+                attr.suppress = saved;
+            }
+        }
+        if let ast::Member::CompactConstructorDecl(_) = member
+            && let Some(ast::TypeDecl::RecordDecl(d)) = cx.sources.decl(cx.index)
+            && let Some(header) = d.header()
+        {
+            for (component, field) in header.components().zip(cx.info.fields.iter()) {
+                if let Some(t) = component.ty() {
+                    attr.identity_type_node(&field.ty, t.syntax());
+                }
+            }
+        }
+        let outer = cx.class_suppress;
+        attr.identity_type_params(&minfo.type_params, tparams, Some((outer, member.syntax())));
+        if let ast::Member::MethodDecl(m) = member
+            && let Some(t) = m.return_type()
+            && minfo.ret != Type::Void
+        {
+            attr.identity_decl_node(&minfo.ret, t.syntax(), outer, member.syntax());
+        }
+    }
     let (params_node, body_node, name_pos) = match member {
         ast::Member::MethodDecl(m) => (
             m.parameters(),

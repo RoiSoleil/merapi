@@ -128,6 +128,7 @@ pub struct Attr<'a, 'c> {
     labeled_loop: bool,
     pub suppress: crate::lint::LintSet,
     pub signature_types: bool,
+    pub(crate) identity_new: Option<SyntaxNode>,
     pub scope: TypeScope<'a>,
     pub frame: u32,
     pub enum_params: Option<(LocalId, LocalId)>,
@@ -233,6 +234,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             labeled_loop: false,
             suppress: cx.class_suppress,
             signature_types: false,
+            identity_new: None,
             frame: next_frame(),
             enum_params: None,
             in_compact: false,
@@ -894,6 +896,22 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             None => Type::Error,
         };
+        if let Some(d) = &decl
+            && let Some(t) = d.ty()
+            && crate::identity::requires_identity(self.model(), &declared)
+            && self.identity_on()
+        {
+            let saved = self.suppress;
+            self.suppress |= crate::lint::suppressions(d.modifiers().as_ref());
+            match &t {
+                ast::Type::ClassType(c) if is_var(c) => {
+                    let at = self.identity_var_pos(t.syntax(), d.syntax());
+                    self.identity_decl_at(&declared, at, saved, d.syntax())
+                }
+                _ => self.identity_decl_node(&declared, t.syntax(), saved, d.syntax()),
+            }
+            self.suppress = saved;
+        }
         let is_final = decl
             .as_ref()
             .and_then(|d| d.modifiers())
@@ -1070,11 +1088,16 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn local_var_decl(&mut self, decl: &ast::LocalVarDecl, out: &mut Vec<Stmt>) {
         let saved = self.suppress;
         self.suppress |= crate::lint::suppressions(decl.modifiers().as_ref());
-        self.local_var_decl_inner(decl, out);
+        self.local_var_decl_inner(decl, out, saved);
         self.suppress = saved;
     }
 
-    fn local_var_decl_inner(&mut self, decl: &ast::LocalVarDecl, out: &mut Vec<Stmt>) {
+    fn local_var_decl_inner(
+        &mut self,
+        decl: &ast::LocalVarDecl,
+        out: &mut Vec<Stmt>,
+        outer: crate::lint::LintSet,
+    ) {
         let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
         let ty_node = decl.ty();
         let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if is_var(c));
@@ -1131,6 +1154,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.info[local.index()].constant =
                         init.as_ref().and_then(|e| e.constant.clone());
                 }
+                if let Some(t) = &ty_node
+                    && crate::identity::candidate(&ty)
+                {
+                    self.identity_decl_declarator(
+                        &ty,
+                        t.syntax(),
+                        Some(d.syntax()),
+                        outer,
+                        decl.syntax(),
+                    );
+                }
                 out.push(Stmt {
                     kind: StmtKind::Local { local, init },
                     pos: name_pos,
@@ -1166,6 +1200,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 None
             };
+            if let Some(t) = &ty_node {
+                let at = self.identity_var_pos(t.syntax(), decl.syntax());
+                self.identity_decl_at(&ty, at, outer, decl.syntax());
+            }
             let local = self.declare_local(
                 name,
                 ty,
@@ -1746,6 +1784,9 @@ pub fn attribute_with<'a>(
             attr.validate_node(&t, true);
         }
         diagnostics.extend(attr.diags);
+        diagnostics.extend(crate::identity::class_decl(&cx, decl));
+    } else if sources.classes()[index].kind == crate::enter::NestKind::Anonymous {
+        diagnostics.extend(crate::identity::anonymous(&cx));
     }
     if sources.options.lints & crate::lint::category_bit("overloads") != 0 {
         let mut attr = Attr::new(&cx, false);
@@ -1914,6 +1955,23 @@ pub fn attribute_with<'a>(
                             frame: attr.frame,
                             locals: attr.locals,
                         });
+                    }
+                    if let Some(t) = f.ty()
+                        && crate::identity::enabled(&cx)
+                        && crate::identity::requires_identity(model, &finfo.ty)
+                    {
+                        let mut attr = Attr::new(&cx, is_static);
+                        let outer = attr.suppress;
+                        attr.suppress |=
+                            crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
+                        attr.identity_decl_declarator(
+                            &finfo.ty,
+                            t.syntax(),
+                            d.as_ref().map(|d| d.syntax()),
+                            outer,
+                            f.syntax(),
+                        );
+                        diagnostics.extend(attr.diags);
                     }
                     fields.push(FieldUnit {
                         name: finfo.name,

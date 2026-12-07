@@ -100,7 +100,7 @@ output-file-clash) only run when their category is enabled.
 | `exports` | off | done | `Check.checkLeaksNotAccessible`; `@Documented` annotations and implicit record accessors not scanned. |
 | `fallthrough` | off | done | |
 | `finally` | off | done | |
-| `identity` (`synchronization`) | on | partial | `synchronized` on value-based classes (`synchronization` before javac 25); `@RequiresIdentity` checks planned. |
+| `identity` (`synchronization`) | on | done | `synchronized` on value-based classes (`synchronization` before javac 25); javac 25+ `Check.checkRequiresIdentity` for `@jdk.internal.RequiresIdentity` parameters and type parameters read from class files and `ct.sym` (declarations, casts, patterns, instance creations, calls, method references), with javac 25's own-declaration `@SuppressWarnings` gap. `@RequiresIdentity` on source declarations and explicit type arguments of constructors and method references are not checked. |
 | `incubating` | on | done | M6. |
 | `lossy-conversions` | off | done | Compound assignments and shift counts. |
 | `missing-explicit-ctor` | off | done | |

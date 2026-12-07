@@ -111,6 +111,7 @@ pub const OPTIONS: LintSet = 1 << 17;
 pub const MODULE: LintSet = 1 << 15;
 pub const INCUBATING: LintSet = 1 << 12;
 pub const PREVIEW: LintSet = 1 << 35;
+pub const IDENTITY: LintSet = 1 << 11;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiagFlags {
@@ -145,7 +146,9 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
             ..DiagFlags::default()
         };
     }
-    if *key == crate::lint_messages::DANGLING_DOC_COMMENT {
+    if *key == crate::lint_messages::DANGLING_DOC_COMMENT
+        || *key == crate::lint_messages::ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED_DECL
+    {
         return DiagFlags {
             secondary_lint: true,
             ..DiagFlags::default()
@@ -406,6 +409,7 @@ mod tests {
             (MODULE, "module"),
             (INCUBATING, "incubating"),
             (PREVIEW, "preview"),
+            (IDENTITY, "identity"),
         ] {
             assert_eq!(category_bit(name), bit, "{name}");
         }

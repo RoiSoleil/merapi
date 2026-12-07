@@ -336,12 +336,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.error(messages::VAR_NOT_ALLOWED_HERE, at, &[]);
                             Type::Error
                         } else {
+                            self.identity_type_at(target, start(c.syntax()));
                             target.clone()
                         }
                     }
                     Some(t) => {
                         let ty = self.resolve_type_node(&t);
                         self.validate_type(&t, &ty, true);
+                        self.identity_type_node(&ty, t.syntax());
                         ty
                     }
                     None => Type::Error,

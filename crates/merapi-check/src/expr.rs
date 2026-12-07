@@ -948,6 +948,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let call_at = self.span_at(pos, node);
         self.check_call_args(&cand, phase, &args, mc.args(), call_at);
+        if cand.flags.contains(Flags::REQUIRES_IDENTITY) {
+            self.identity_args(cand.method, cand.flags, &args, mc.args());
+        }
+        if targs.is_some() {
+            self.identity_type_args(cand.method, mc.type_arguments(), targs.as_deref());
+        }
         let polymorphic = cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC);
         let mut param_types: Box<[Type]> = cand.params.clone().into();
         let args = if polymorphic {
@@ -1208,6 +1214,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .map(|a| merapi_types::ArgType::Standalone(a.ty.clone()))
                 .collect(),
             poly: vec![None; args.len()],
+            list: None,
             exprs: args,
         };
         let ctx = crate::infer::CallContext {
@@ -1236,6 +1243,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         pos: TextSize,
         at: Span,
     ) -> (Expr, Type) {
+        let identity_new = self.identity_new.take();
         let (cands, hidden) = if diamond && self.types().is_interface(site) {
             let object = self.syms().object;
             self.ctor_candidates(&self.syms().object_type(), object, targs)
@@ -1299,6 +1307,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         };
+        let arg_list = cargs.list.take();
         let args = cargs.exprs;
         let call = match selected {
             Some((cand, phase)) => {
@@ -1317,6 +1326,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let param_types: Box<[Type]> = cand.params.clone().into();
                 self.check_deprecated_cand(&cand, at);
                 self.check_call_args(&cand, phase, &args, None, at);
+                if let Some(clazz) = &identity_new {
+                    self.identity_type_node(&created, clazz);
+                }
+                self.identity_args(cand.method, cand.flags, &args, arg_list);
                 self.warn_unsafe_varargs_args(&cand, phase, &args);
                 let args = self.convert_args(&cand, phase, args, pos);
                 let member = MemberRef {
@@ -1419,6 +1432,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             created
         };
+        self.identity_new = self.identity_on().then(|| ct.syntax().clone());
         let (call, created) = self.resolve_ctor_call_typed(
             class,
             &site_ty,
@@ -1429,6 +1443,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
             at,
         );
+
         if matches!(call.kind, ExprKind::Error) && !call.is_error() {
             return call;
         }
@@ -1641,6 +1656,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (t, Vec::new())
             }
         };
+        self.identity_type_node(&target, ty.syntax());
         if crate::lambda::is_functional_expr(&inner) {
             if matches!(target, Type::Error) {
                 return Expr::error(pos);

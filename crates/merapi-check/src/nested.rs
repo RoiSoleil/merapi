@@ -941,6 +941,7 @@ impl<'a> Attr<'a, '_> {
             }
             let site_ty = crate::generics::TypeOps::this_type(self.types(), sup);
             let prev = std::mem::replace(&mut self.select_super, true);
+            self.identity_new = self.identity_on().then(|| ct.syntax().clone());
             let (call, inferred) =
                 self.resolve_ctor_call_typed(sup, &site_ty, cargs, ctx, true, None, pos, at);
             self.select_super = prev;
@@ -1046,6 +1047,7 @@ impl<'a> Attr<'a, '_> {
                 forced: None,
             };
             let prev = std::mem::replace(&mut self.select_super, true);
+            self.identity_new = self.identity_on().then(|| ct.syntax().clone());
             let (call, _) = self.resolve_ctor_call_typed(
                 sup,
                 &created,

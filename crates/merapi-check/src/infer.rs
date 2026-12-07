@@ -17,6 +17,7 @@ pub struct CallArgs<'c> {
     pub exprs: Vec<Expr>,
     pub types: Vec<ArgType<'c>>,
     pub poly: Vec<Option<ast::Expr>>,
+    pub list: Option<ast::ArgList>,
 }
 
 impl CallArgs<'_> {
@@ -287,6 +288,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             exprs: Vec::new(),
             types: Vec::new(),
             poly: Vec::new(),
+            list: list.clone(),
         };
         let Some(list) = list else {
             return out;

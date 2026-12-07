@@ -4,7 +4,8 @@ use std::sync::Arc;
 use merapi_classfile::{
     Annotations, Attribute, ClassFile, ClassSignature, ClassTypeSignature, Constant, ConstantPool,
     ElementType, ElementValue, FieldType, JavaStr, JavaTypeSignature, MethodDescriptor,
-    MethodSignature, ReferenceTypeSignature, ThrowsSignature, TypeArgument, TypeParameter,
+    MethodSignature, ReferenceTypeSignature, TargetInfo, ThrowsSignature, TypeAnnotations,
+    TypeArgument, TypeParameter,
 };
 use merapi_span::Symbol;
 
@@ -22,8 +23,61 @@ const DEPRECATED: &[u8] = b"Ljava/lang/Deprecated;";
 const PREVIEW_FEATURE: &[u8] = b"Ljdk/internal/javac/PreviewFeature;";
 const PREVIEW_FEATURE_INTERNAL: &[u8] = b"Ljdk/internal/PreviewFeature+Annotation;";
 const VALUE_BASED: &[u8] = b"Ljdk/internal/ValueBased;";
+const VALUE_BASED_INTERNAL: &[u8] = b"Ljdk/internal/ValueBased+Annotation;";
 const RESTRICTED: &[u8] = b"Ljdk/internal/javac/Restricted;";
 const SAFE_VARARGS: &[u8] = b"Ljava/lang/SafeVarargs;";
+const REQUIRES_IDENTITY: &[u8] = b"Ljdk/internal/RequiresIdentity;";
+const REQUIRES_IDENTITY_INTERNAL: &[u8] = b"Ljdk/internal/RequiresIdentity+Annotation;";
+
+fn requires_identity(
+    cp: &ConstantPool<'_>,
+    annotations: &Annotations<'_>,
+) -> std::result::Result<bool, String> {
+    for a in annotations.iter() {
+        let a = a.map_err(fmt_err)?;
+        let ty = cp.utf8(a.type_index).map_err(fmt_err)?;
+        if matches!(
+            ty.as_bytes(),
+            REQUIRES_IDENTITY | REQUIRES_IDENTITY_INTERNAL
+        ) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn identity_type_params(
+    cp: &ConstantPool<'_>,
+    annotations: &TypeAnnotations<'_>,
+    target_type: u8,
+    mask: &mut u64,
+) -> std::result::Result<(), String> {
+    for ta in annotations.iter() {
+        let ta = ta.map_err(fmt_err)?;
+        if ta.target_type != target_type {
+            continue;
+        }
+        let ty = cp.utf8(ta.annotation.type_index).map_err(fmt_err)?;
+        if let TargetInfo::TypeParameter { index } = ta.target_info
+            && index < 64
+            && matches!(
+                ty.as_bytes(),
+                REQUIRES_IDENTITY | REQUIRES_IDENTITY_INTERNAL
+            )
+        {
+            *mask |= 1 << index;
+        }
+    }
+    Ok(())
+}
+
+fn mark_identity_vars(reader: &mut Reader<'_>, start: usize, end: usize, mask: u64) {
+    for (i, var) in reader.type_vars[start..end].iter_mut().enumerate() {
+        if i < 64 && mask & (1 << i) != 0 {
+            var.requires_identity = true;
+        }
+    }
+}
 
 fn text<'a>(s: JavaStr<'a>) -> std::result::Result<Cow<'a, str>, String> {
     s.to_str()
@@ -199,6 +253,7 @@ impl<'m> Reader<'m> {
                 owner,
                 class_bound: None,
                 interface_bounds: Box::new([]),
+                requires_identity: false,
             });
         }
         (start, self.type_vars.len())
@@ -302,7 +357,7 @@ fn scan_annotations(
                     out.0 |= Flags::PREVIEW_REFLECTIVE;
                 }
             }
-            VALUE_BASED => out.0 |= Flags::VALUE_BASED,
+            VALUE_BASED | VALUE_BASED_INTERNAL => out.0 |= Flags::VALUE_BASED,
             RESTRICTED => out.0 |= Flags::RESTRICTED,
             SAFE_VARARGS => out.0 |= Flags::SAFE_VARARGS,
             _ => {}
@@ -477,6 +532,7 @@ fn read_class_inner(
         enclosing_class: None,
     };
     let mut annotation_meta = AnnotationMeta::default();
+    let mut class_identity = 0u64;
     for raw in cf.attributes.iter() {
         let attribute = raw.decode(cp).map_err(fmt_err)?;
         member_flags(cp, &attribute, &mut extra)?;
@@ -543,6 +599,10 @@ fn read_class_inner(
                 }
             }
             Attribute::Record(components) => record = Some(components),
+            Attribute::RuntimeVisibleTypeAnnotations(a)
+            | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
+                identity_type_params(cp, &a, 0x00, &mut class_identity)?;
+            }
             _ => {}
         }
     }
@@ -601,6 +661,10 @@ fn read_class_inner(
                 reader.declare_type_params(&parsed.type_parameters, TypeVarOwner::Class(class));
             reader.class_vars = end;
             reader.bound_type_params(&parsed.type_parameters, start);
+            if class_identity != 0 {
+                mark_identity_vars(&mut reader, start, end, class_identity);
+                flags |= Flags::REQUIRES_IDENTITY;
+            }
             type_params.extend((start..end).map(|i| reader.var_id(i)));
             let superclass = (cf.super_class != 0).then(|| reader.class_type(&parsed.superclass));
             let interfaces: Box<[Type]> = parsed
@@ -696,6 +760,8 @@ fn read_class_inner(
         let mut exceptions = Vec::new();
         let mut parameters = Vec::new();
         let mut has_method_parameters = false;
+        let mut identity_params = Vec::new();
+        let mut identity_vars = 0u64;
         for raw in m.attributes.iter() {
             let attribute = raw.decode(cp).map_err(fmt_err)?;
             member_flags(cp, &attribute, &mut extra)?;
@@ -708,6 +774,18 @@ fn read_class_inner(
                     }
                 }
                 Attribute::AnnotationDefault(_) => mflags |= Flags::ANNOTATION_DEFAULT,
+                Attribute::RuntimeVisibleParameterAnnotations(table)
+                | Attribute::RuntimeInvisibleParameterAnnotations(table) => {
+                    for (i, a) in table.iter().enumerate() {
+                        if requires_identity(cp, &a.map_err(fmt_err)?)? {
+                            identity_params.push((i, table.len()));
+                        }
+                    }
+                }
+                Attribute::RuntimeVisibleTypeAnnotations(a)
+                | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
+                    identity_type_params(cp, &a, 0x01, &mut identity_vars)?;
+                }
                 Attribute::MethodParameters(table) => {
                     has_method_parameters = true;
                     for p in table.iter() {
@@ -750,6 +828,10 @@ fn read_class_inner(
                 let (start, end) = reader.declare_type_params(&parsed.type_parameters, owner);
                 reader.method_vars = Some((start, end));
                 reader.bound_type_params(&parsed.type_parameters, start);
+                if identity_vars != 0 {
+                    mark_identity_vars(&mut reader, start, end, identity_vars);
+                    mflags |= Flags::REQUIRES_IDENTITY;
+                }
                 mtype_params.extend((start..end).map(|i| reader.var_id(i)));
                 let params: Box<[Type]> = parsed
                     .parameters
@@ -798,6 +880,32 @@ fn read_class_inner(
             }
         };
         let param_count = params.len();
+        let mut parameters = if has_method_parameters {
+            align_parameters(parameters, param_count)
+        } else {
+            Box::new([])
+        };
+        if !identity_params.is_empty() {
+            if parameters.len() != param_count {
+                parameters = vec![
+                    ParameterInfo {
+                        name: None,
+                        flags: Flags::default(),
+                    };
+                    param_count
+                ]
+                .into_boxed_slice();
+            }
+            for (i, total) in identity_params {
+                if let Some(p) = (i + param_count)
+                    .checked_sub(total)
+                    .and_then(|k| parameters.get_mut(k))
+                {
+                    p.flags |= Flags::REQUIRES_IDENTITY;
+                    mflags |= Flags::REQUIRES_IDENTITY;
+                }
+            }
+        }
         methods.push(MethodInfo {
             name: mname,
             descriptor: mdesc,
@@ -806,11 +914,7 @@ fn read_class_inner(
             params,
             ret,
             throws,
-            parameters: if has_method_parameters {
-                align_parameters(parameters, param_count)
-            } else {
-                Box::new([])
-            },
+            parameters,
             generic_signature: msig.is_some(),
             signature_throws,
         });

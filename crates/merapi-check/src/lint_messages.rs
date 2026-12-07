@@ -518,6 +518,20 @@ pub const INEFFECTUAL_SERIAL_METHOD_EXTERNALIZABLE: MessageKey = MessageKey {
     ecj: "serialization-related method {0} is not effective in an Externalizable class",
 };
 
+pub const ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED: MessageKey = MessageKey {
+    code: "W4079",
+    merapi: "use of a value-based class with an operation that expects reliable identity",
+    javac: "use of a value-based class with an operation that expects reliable identity",
+    ecj: "use of a value-based class with an operation that expects reliable identity",
+};
+
+pub const ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED_DECL: MessageKey = MessageKey {
+    code: "W4080",
+    merapi: "use of a value-based class with an operation that expects reliable identity",
+    javac: "use of a value-based class with an operation that expects reliable identity",
+    ecj: "use of a value-based class with an operation that expects reliable identity",
+};
+
 pub const INEFFECTUAL_SERIAL_FIELD_INTERFACE: MessageKey = MessageKey {
     code: "W4070",
     merapi: "serialPersistentFields is not effective in an interface",

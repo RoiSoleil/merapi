@@ -1002,6 +1002,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         self.check_mref_thrown(&inst, &desc, at);
         self.check_mref_deprecated(&lookup, at);
+        if crate::identity::candidate(&pt)
+            && self.identity_on()
+            && let Some(qualifier) = node.first_child()
+        {
+            let qpos = match qualifier.kind() {
+                merapi_syntax::SyntaxKind::CLASS_TYPE | merapi_syntax::SyntaxKind::ARRAY_TYPE => {
+                    crate::enter::javac_type_pos(&qualifier)
+                }
+                _ => crate::attr::pref(&qualifier),
+            };
+            self.identity_type_at(&pt, qpos);
+        }
         self.build_mref(q, lookup, inst, &info, pos)
     }
 

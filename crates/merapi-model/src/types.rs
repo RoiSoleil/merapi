@@ -220,6 +220,7 @@ pub struct TypeVarInfo {
     pub owner: TypeVarOwner,
     pub class_bound: Option<Type>,
     pub interface_bounds: Box<[Type]>,
+    pub requires_identity: bool,
 }
 
 impl TypeVarInfo {
@@ -608,6 +609,7 @@ mod tests {
             owner: TypeVarOwner::Class(class),
             class_bound: Some(Type::TypeVar(var(bound))),
             interface_bounds: Box::new([]),
+            requires_identity: false,
         };
         let cx = Cyclic(vec![info("T", 1), info("U", 0)]);
         assert_eq!(Type::TypeVar(var(0)).erasure(&cx), Type::class(ClassId(0)));

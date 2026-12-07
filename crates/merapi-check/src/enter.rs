@@ -233,7 +233,7 @@ pub fn token_span(file: FileId, token: &SyntaxToken) -> Span {
     Span::new(file, token.text_range())
 }
 
-fn javac_type_pos(node: &SyntaxNode) -> TextSize {
+pub(crate) fn javac_type_pos(node: &SyntaxNode) -> TextSize {
     match node.kind() {
         ARRAY_TYPE => {
             let mut element = node.clone();
@@ -3375,6 +3375,7 @@ impl Sources {
                 owner,
                 class_bound: None,
                 interface_bounds: Box::new([]),
+                requires_identity: false,
             });
             if push_names {
                 scope.vars.push((name, id, false));

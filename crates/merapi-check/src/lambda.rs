@@ -434,6 +434,23 @@ impl<'a, 'c> Attr<'a, 'c> {
                     },
                     &shown,
                 );
+                if crate::identity::requires_identity(self.model(), &ty) && self.identity_on() {
+                    let saved = self.suppress;
+                    self.suppress |= crate::lint::suppressions(p.modifiers().as_ref());
+                    match &explicit {
+                        Some(t) => self.identity_decl_node(&ty, t.syntax(), saved, p.syntax()),
+                        None => match p.ty() {
+                            Some(t) => {
+                                self.identity_decl_at(&ty, start(t.syntax()), saved, p.syntax())
+                            }
+                            None if self.cx.sources.options.javac < 26 => {
+                                self.identity_decl_at(&ty, start(p.syntax()), saved, p.syntax())
+                            }
+                            None => {}
+                        },
+                    }
+                    self.suppress = saved;
+                }
             }
             let id = self.declare_local(
                 name,

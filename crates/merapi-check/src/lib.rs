@@ -22,6 +22,7 @@ pub mod features;
 mod flow;
 mod gattr;
 pub mod generics;
+mod identity;
 mod infer;
 pub mod ir;
 pub mod jstring;
