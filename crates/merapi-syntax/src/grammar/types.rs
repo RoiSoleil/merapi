@@ -419,9 +419,11 @@ pub(crate) fn analyze_parens(p: &Parser<'_>, no_lambda: bool) -> ParensResult {
                 return match p.nth(lookahead + 1) {
                     BANG | TILDE | L_PAREN | THIS_KW | SUPER_KW | INT_LITERAL | LONG_LITERAL
                     | FLOAT_LITERAL | DOUBLE_LITERAL | CHAR_LITERAL | STRING_LITERAL
-                    | TEXT_BLOCK | TRUE_KW | FALSE_KW | NULL_KW | NEW_KW | IDENT | ASSERT_KW
-                    | ENUM_KW | UNDERSCORE | SWITCH_KW | BYTE_KW | SHORT_KW | CHAR_KW | INT_KW
-                    | LONG_KW | FLOAT_KW | DOUBLE_KW | BOOLEAN_KW | VOID_KW => ParensResult::Cast,
+                    | TEXT_BLOCK | TEMPLATE_BEGIN | TRUE_KW | FALSE_KW | NULL_KW | NEW_KW
+                    | IDENT | ASSERT_KW | ENUM_KW | UNDERSCORE | SWITCH_KW | BYTE_KW | SHORT_KW
+                    | CHAR_KW | INT_KW | LONG_KW | FLOAT_KW | DOUBLE_KW | BOOLEAN_KW | VOID_KW => {
+                        ParensResult::Cast
+                    }
                     _ => default_result,
                 };
             }

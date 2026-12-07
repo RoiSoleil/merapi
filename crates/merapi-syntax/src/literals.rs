@@ -397,6 +397,118 @@ pub fn text_block_value(text: &str) -> Vec<u16> {
     translate_escapes(&strip_indent(&content))
 }
 
+fn text_block_open_end(units: &[u16]) -> usize {
+    let mut i = 0;
+    if units.len() >= 3 && units[..3] == [0x22, 0x22, 0x22] {
+        i = 3;
+    }
+    while i < units.len() && matches!(units[i], 0x20 | 0x09 | 0x0C) {
+        i += 1;
+    }
+    if i < units.len() && units[i] == 0x0D {
+        i += 1;
+    }
+    if i < units.len() && units[i] == 0x0A {
+        i += 1;
+    }
+    i
+}
+
+fn normalize_line_ends(units: &[u16]) -> Vec<u16> {
+    let mut content = Vec::with_capacity(units.len());
+    let mut j = 0;
+    while j < units.len() {
+        let u = units[j];
+        if u == 0x0D {
+            content.push(0x0A);
+            if j + 1 < units.len() && units[j + 1] == 0x0A {
+                j += 1;
+            }
+        } else {
+            content.push(u);
+        }
+        j += 1;
+    }
+    content
+}
+
+pub fn template_fragments(texts: &[&str]) -> Vec<Vec<u16>> {
+    let Some(first) = texts.first() else {
+        return Vec::new();
+    };
+    if texts.len() == 1 {
+        let value = if first.starts_with("\"\"\"") {
+            text_block_value(first)
+        } else {
+            string_literal_value(first)
+        };
+        return vec![value];
+    }
+    let decoded: Vec<Vec<u16>> = texts
+        .iter()
+        .map(|t| decode_unicode_escapes_utf16(t))
+        .collect();
+    let text_block = decoded[0].starts_with(&[0x22, 0x22, 0x22]);
+    let mut joined: Vec<u16> = Vec::new();
+    let last = decoded.len() - 1;
+    for (n, units) in decoded.iter().enumerate() {
+        let start = if n == 0 {
+            if text_block {
+                text_block_open_end(units)
+            } else {
+                1
+            }
+        } else {
+            1
+        };
+        let end = if n == last {
+            let close = if text_block { 3 } else { 1 };
+            let closed = if text_block {
+                units.ends_with(&[0x22, 0x22, 0x22])
+            } else {
+                units.last() == Some(&0x22) && !ends_with_escaped_quote(units)
+            };
+            if closed {
+                units.len() - close
+            } else {
+                units.len()
+            }
+        } else {
+            units.len().saturating_sub(2)
+        };
+        if n > 0 {
+            joined.extend_from_slice(&[0x5C, 0x7B, 0x7D]);
+        }
+        joined.extend_from_slice(&units[start.min(end)..end]);
+    }
+    let content = if text_block {
+        strip_indent(&normalize_line_ends(&joined))
+    } else {
+        joined
+    };
+    let mut fragments = Vec::new();
+    let mut current = Vec::new();
+    let mut i = 0;
+    while i < content.len() {
+        let u = content[i];
+        if u != 0x5C {
+            current.push(u);
+            i += 1;
+        } else if i + 2 < content.len() && content[i + 1] == 0x7B && content[i + 2] == 0x7D {
+            fragments.push(translate_escapes(&std::mem::take(&mut current)));
+            i += 3;
+        } else if i + 1 < content.len() {
+            current.push(u);
+            current.push(content[i + 1]);
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    fragments.push(translate_escapes(&current));
+    fragments
+}
+
 fn first_non_ws(line: &[u16]) -> usize {
     line.iter()
         .position(|&u| !is_java_whitespace(u))

@@ -759,6 +759,7 @@ fn syntax_errors_mirror_javac() {
         ParseOptions {
             module_info: true,
             no_yield_statements: false,
+            string_templates: false,
         },
     );
     assert!(!parse.has_errors());
@@ -767,6 +768,7 @@ fn syntax_errors_mirror_javac() {
         ParseOptions {
             module_info: true,
             no_yield_statements: false,
+            string_templates: false,
         },
     );
     assert_eq!(parse.errors()[0].key, messages::EXPECTED_MODULE_OR_OPEN);
@@ -983,4 +985,75 @@ fn accessors_on_error_trees_use_token_positions() {
     let i: ast::InstanceofExpr = find(&in_method("b = o instanceof String;"));
     assert_eq!(i.expr().unwrap().syntax().text().to_string(), "o");
     assert!(i.ty().is_some());
+}
+
+fn parse_templates(text: &str) -> Parse {
+    let parse = parse_with(
+        text,
+        ParseOptions {
+            string_templates: true,
+            ..ParseOptions::default()
+        },
+    );
+    assert_eq!(parse.syntax_node().text().to_string(), text);
+    parse
+}
+
+fn template_of(parse: &Parse) -> ast::StringTemplate {
+    parse
+        .syntax_node()
+        .descendants()
+        .find_map(ast::StringTemplate::cast)
+        .expect("string template")
+}
+
+fn fragments_of(t: &ast::StringTemplate) -> Vec<String> {
+    t.fragments()
+        .iter()
+        .map(|f| String::from_utf16_lossy(f))
+        .collect()
+}
+
+#[test]
+fn string_templates() {
+    let parse = parse_templates(&in_method(
+        "String s = STR.\"a\\{x + \"}\"}b\\{}c\\{m(() -> { return 1; })}\";",
+    ));
+    assert!(!parse.has_errors(), "{:?}", parse.errors());
+    let t = template_of(&parse);
+    assert!(matches!(t.processor(), Some(Expr::NameExpr(_))));
+    let embedded = t.embedded();
+    assert_eq!(embedded.len(), 3);
+    assert!(matches!(embedded[0], Some(Expr::BinaryExpr(_))));
+    assert!(embedded[1].is_none());
+    assert!(matches!(embedded[2], Some(Expr::MethodCall(_))));
+    assert_eq!(fragments_of(&t), ["a", "b", "c", ""]);
+
+    let parse = parse_templates(&in_method(
+        "String s = STR.\"\"\"\n      x \\{1}\n        y\\t\\{2}\n      \"\"\";",
+    ));
+    assert!(!parse.has_errors(), "{:?}", parse.errors());
+    assert_eq!(fragments_of(&template_of(&parse)), ["x ", "\n  y\t", "\n"]);
+
+    let parse = parse_templates(&in_method("String s = p.q.\"plain\".length();"));
+    assert!(!parse.has_errors(), "{:?}", parse.errors());
+    let t = template_of(&parse);
+    assert!(matches!(t.processor(), Some(Expr::FieldAccess(_))));
+    assert_eq!(fragments_of(&t), ["plain"]);
+
+    let parse = parse_templates(&in_method("Object o = \"a\\{1}\";"));
+    assert_eq!(
+        parse.errors()[0].key,
+        messages::PROCESSOR_MISSING_FROM_STRING_TEMPLATE
+    );
+    assert!(template_of(&parse).processor().is_none());
+    let parse = parse_templates(&in_method("String s = STR.\"a\\{1\";"));
+    assert_eq!(
+        parse.errors()[0].key,
+        messages::STRING_TEMPLATE_NOT_WELL_FORMED
+    );
+    assert_eq!(
+        merapi_syntax::parse(&in_method("String s = STR.\"a\\{1}\";")).errors()[0].key,
+        messages::ILLEGAL_ESC_CHAR
+    );
 }

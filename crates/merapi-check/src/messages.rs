@@ -1666,6 +1666,20 @@ pub const PREVIEW_PLURAL_ADDITIONAL: MessageKey = MessageKey {
     ecj: "Some input files additionally use preview features of Java SE {1}.",
 };
 
+pub const NOT_A_PROCESSOR_TYPE: MessageKey = MessageKey {
+    code: "M2651",
+    merapi: "not a processor type: `{0}`",
+    javac: "not a processor type: {0}",
+    ecj: "not a processor type: {0}",
+};
+
+pub const PROCESSOR_TYPE_CANNOT_BE_A_RAW_TYPE: MessageKey = MessageKey {
+    code: "M2652",
+    merapi: "processor type cannot be a raw type: `{0}`",
+    javac: "processor type cannot be a raw type: {0}",
+    ecj: "processor type cannot be a raw type: {0}",
+};
+
 pub const VAR_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     code: "M2317",
     merapi: "`var` is not allowed here",

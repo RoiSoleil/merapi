@@ -539,6 +539,27 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED_COMPOUND: MessageKey = MessageKey {
     ecj: "'var' is not allowed in a compound declaration",
 };
 
+pub const STRING_TEMPLATE_NOT_WELL_FORMED: MessageKey = MessageKey {
+    code: "M1155",
+    merapi: "string template is not well formed",
+    javac: "string template is not well formed",
+    ecj: "string template is not well formed",
+};
+
+pub const TEXT_BLOCK_TEMPLATE_NOT_WELL_FORMED: MessageKey = MessageKey {
+    code: "M1156",
+    merapi: "text block template is not well formed",
+    javac: "text block template is not well formed",
+    ecj: "text block template is not well formed",
+};
+
+pub const PROCESSOR_MISSING_FROM_STRING_TEMPLATE: MessageKey = MessageKey {
+    code: "M1157",
+    merapi: "a string template expression needs a processor",
+    javac: "processor missing from string template expression",
+    ecj: "processor missing from string template expression",
+};
+
 pub const ALL: &[MessageKey] = &[
     ILLEGAL_CHAR,
     UNCLOSED_STR_LIT,
@@ -617,4 +638,7 @@ pub const ALL: &[MessageKey] = &[
     RESTRICTED_TYPE_NOT_ALLOWED_HERE,
     RESTRICTED_TYPE_NOT_ALLOWED_ARRAY,
     RESTRICTED_TYPE_NOT_ALLOWED_COMPOUND,
+    STRING_TEMPLATE_NOT_WELL_FORMED,
+    TEXT_BLOCK_TEMPLATE_NOT_WELL_FORMED,
+    PROCESSOR_MISSING_FROM_STRING_TEMPLATE,
 ];

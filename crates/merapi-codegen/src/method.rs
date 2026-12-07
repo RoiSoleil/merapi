@@ -1827,6 +1827,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                             let r = self.member_ref(f, true);
                             self.pool.method_handle(method_handle_kind::GET_FIELD, r)
                         }
+                        BootstrapArg::GetStatic(f) => {
+                            let r = self.member_ref(f, true);
+                            self.pool.method_handle(method_handle_kind::GET_STATIC, r)
+                        }
                         BootstrapArg::Int(v) => self.pool.integer(*v),
                         BootstrapArg::Long(v) => self.pool.long(*v),
                         BootstrapArg::Float(v) => self.pool.float(f32::from_bits(*v)),

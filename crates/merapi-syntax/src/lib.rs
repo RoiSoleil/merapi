@@ -101,6 +101,7 @@ impl Parse {
 pub struct ParseOptions {
     pub module_info: bool,
     pub no_yield_statements: bool,
+    pub string_templates: bool,
 }
 
 impl ParseOptions {
@@ -108,6 +109,7 @@ impl ParseOptions {
         ParseOptions {
             module_info: path.file_name().is_some_and(|n| n == "module-info.java"),
             no_yield_statements: false,
+            string_templates: false,
         }
     }
 }
@@ -117,12 +119,13 @@ pub fn parse(text: &str) -> Parse {
 }
 
 pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
-    let mut lexed = Lexed::new(text);
+    let mut lexed = Lexed::with_templates(text, options.string_templates);
     let input = parser::Input::new(&lexed);
     let (events, parse_errors) = {
         let mut p = parser::Parser::new(&input, &lexed);
         p.module_info = options.module_info;
         p.no_yield_statements = options.no_yield_statements;
+        p.string_templates = options.string_templates;
         grammar::compilation_unit(&mut p);
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };

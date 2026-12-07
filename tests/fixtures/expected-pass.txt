@@ -625,3 +625,10 @@ errors/diamond-source-class-throws-var
 basic/preview21-unnamed-variables
 basic/preview21-unnamed-variables-notes
 errors/preview21-unnamed-variables-disabled
+basic/preview21-string-templates
+basic/preview21-string-template-processors
+errors/preview21-string-template-types
+errors/preview21-string-templates-disabled
+errors/preview21-string-template-syntax
+errors/preview21-string-template-exceptions
+errors/string-templates-removed

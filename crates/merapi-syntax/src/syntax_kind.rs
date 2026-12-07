@@ -17,6 +17,9 @@ pub enum SyntaxKind {
     CHAR_LITERAL,
     STRING_LITERAL,
     TEXT_BLOCK,
+    TEMPLATE_BEGIN,
+    TEMPLATE_MID,
+    TEMPLATE_END,
 
     ABSTRACT_KW,
     ASSERT_KW,
@@ -260,6 +263,7 @@ pub enum SyntaxKind {
     RECORD_PATTERN,
     PATTERN_LIST,
     MATCH_ALL_PATTERN,
+    STRING_TEMPLATE,
     ERROR,
 
     #[doc(hidden)]
@@ -556,7 +560,9 @@ impl SyntaxKind {
             FLOAT_LITERAL => "<float>",
             DOUBLE_LITERAL => "<double>",
             CHAR_LITERAL => "<character>",
-            STRING_LITERAL | TEXT_BLOCK => "<string>",
+            STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN | TEMPLATE_MID | TEMPLATE_END => {
+                "<string>"
+            }
             ERROR_TOKEN => "<bad symbol>",
             DOT => "'.'",
             COMMA => "','",

@@ -68,10 +68,12 @@ pub(crate) fn block_statements(p: &mut Parser<'_>) {
 
 fn is_yield_statement(p: &Parser<'_>) -> bool {
     match p.nth(1) {
-        PLUS | MINUS | STRING_LITERAL | TEXT_BLOCK | CHAR_LITERAL | INT_LITERAL | LONG_LITERAL
-        | FLOAT_LITERAL | DOUBLE_LITERAL | NULL_KW | IDENT | UNDERSCORE | TRUE_KW | FALSE_KW
-        | NEW_KW | SWITCH_KW | THIS_KW | SUPER_KW | BYTE_KW | CHAR_KW | SHORT_KW | INT_KW
-        | LONG_KW | FLOAT_KW | DOUBLE_KW | VOID_KW | BOOLEAN_KW => true,
+        PLUS | MINUS | STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN | CHAR_LITERAL
+        | INT_LITERAL | LONG_LITERAL | FLOAT_LITERAL | DOUBLE_LITERAL | NULL_KW | IDENT
+        | UNDERSCORE | TRUE_KW | FALSE_KW | NEW_KW | SWITCH_KW | THIS_KW | SUPER_KW | BYTE_KW
+        | CHAR_KW | SHORT_KW | INT_KW | LONG_KW | FLOAT_KW | DOUBLE_KW | VOID_KW | BOOLEAN_KW => {
+            true
+        }
         PLUS2 | MINUS2 => !p.nth_at(2, SEMICOLON),
         BANG | TILDE => !p.nth_at(1, SEMICOLON),
         L_PAREN => {

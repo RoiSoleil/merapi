@@ -1509,6 +1509,15 @@ impl Sources {
         }
         scope.on_demand.push(Symbol::intern("java/lang"));
         scope.star_order.push((false, 0));
+        if self.options.preview
+            && crate::features::Feature::StringTemplates.preview_in(self.options.javac)
+            && let Some(template) = model.find("java/lang/StringTemplate")
+        {
+            scope.static_single.push((template, Symbol::intern("STR")));
+            scope
+                .static_single_at
+                .push(span(fid, TextSize::from(0), TextSize::from(0)));
+        }
         let root = self.root(file_index);
         if root.is_implicitly_declared_class()
             && let Some(base) = model.module("java.base")

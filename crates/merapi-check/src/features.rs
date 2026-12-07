@@ -283,6 +283,7 @@ impl Scan {
                     && self.ancestor(1) == Some(INSTANCEOF_EXPR)
             }
             RECORD_PATTERN => !self.allows(Feature::RecordPatterns),
+            STRING_TEMPLATE => !self.allows(Feature::StringTemplates),
             METHOD_CALL => g
                 .children()
                 .filter_map(|c| c.into_token())
@@ -394,6 +395,16 @@ impl Scan {
                 }
             }
             CASE_PATTERN => self.report(Feature::PatternSwitch, first_token_pos(n)),
+            STRING_TEMPLATE => {
+                if let Some(t) = ast::StringTemplate::cast(n.clone())
+                    .and_then(|t| t.fragment_tokens().into_iter().next())
+                {
+                    if t.kind() == TEMPLATE_BEGIN {
+                        self.report(Feature::StringTemplates, t.text_range().start());
+                    }
+                    self.report(Feature::StringTemplates, t.text_range().start());
+                }
+            }
             RECORD_DECL => {
                 if let Some(t) = child_token(n, RECORD_KW) {
                     let pos = t.text_range().start();

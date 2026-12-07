@@ -331,6 +331,11 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         }
         INT_LITERAL | LONG_LITERAL | FLOAT_LITERAL | DOUBLE_LITERAL | CHAR_LITERAL
         | STRING_LITERAL | TEXT_BLOCK | TRUE_KW | FALSE_KW | NULL_KW => literal(p, false),
+        TEMPLATE_BEGIN => {
+            let m = p.start();
+            p.error_here(messages::PROCESSOR_MISSING_FROM_STRING_TEMPLATE);
+            string_template(p, m)
+        }
         NEW_KW => creator(p),
         AT => {
             let start = p.current_range();
@@ -511,6 +516,11 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                     arg_list(p);
                     return m.complete(p, METHOD_CALL);
                 }
+                STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN if p.string_templates => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    return string_template(p, m);
+                }
                 AT | IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW => {
                     let m = cm.precede(p);
                     let op = p.position();
@@ -619,6 +629,11 @@ fn term3_rest(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
                     p.bump(DOT);
                     cm = inner_creator(p, m);
                 }
+                STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN if p.string_templates => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    cm = string_template(p, m);
+                }
                 _ => {
                     let m = cm.precede(p);
                     let op = p.position();
@@ -646,6 +661,34 @@ fn term3_rest(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
             _ => return cm,
         }
     }
+}
+
+fn string_template(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    if p.at(TEMPLATE_BEGIN) {
+        p.bump(TEMPLATE_BEGIN);
+        loop {
+            if !matches!(p.current(), TEMPLATE_MID | TEMPLATE_END | EOF) {
+                expr(p, Ctx::default());
+                if !matches!(p.current(), TEMPLATE_MID | TEMPLATE_END) {
+                    p.expect(R_BRACE);
+                    while !matches!(p.current(), TEMPLATE_MID | TEMPLATE_END | EOF) {
+                        p.bump_any();
+                    }
+                }
+            }
+            match p.current() {
+                TEMPLATE_MID => p.bump(TEMPLATE_MID),
+                TEMPLATE_END => {
+                    p.bump(TEMPLATE_END);
+                    break;
+                }
+                _ => break,
+            }
+        }
+    } else {
+        p.bump_any();
+    }
+    m.complete(p, STRING_TEMPLATE)
 }
 
 fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMarker {

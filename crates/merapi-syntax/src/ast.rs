@@ -270,6 +270,7 @@ ast_node!(InstanceofExpr, INSTANCEOF_EXPR);
 ast_node!(ConditionalExpr, CONDITIONAL_EXPR);
 ast_node!(AssignExpr, ASSIGN_EXPR);
 ast_node!(SwitchExpr, SWITCH_EXPR);
+ast_node!(StringTemplate, STRING_TEMPLATE);
 ast_node!(TypePattern, TYPE_PATTERN);
 ast_node!(RecordPattern, RECORD_PATTERN);
 ast_node!(PatternList, PATTERN_LIST);
@@ -358,6 +359,7 @@ ast_enum!(Expr {
     ConditionalExpr,
     AssignExpr,
     SwitchExpr,
+    StringTemplate,
     ClassType,
     ArrayType,
     PrimitiveType,
@@ -1384,6 +1386,58 @@ impl FieldAccess {
 
     pub fn name(&self) -> Option<SyntaxToken> {
         name_token(&self.syntax)
+    }
+}
+
+impl StringTemplate {
+    pub fn processor(&self) -> Option<Expr> {
+        child_before(&self.syntax, |k| k == DOT)
+            .filter(|_| self.syntax.children_with_tokens().any(|e| e.kind() == DOT))
+    }
+
+    pub fn fragment_tokens(&self) -> Vec<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| {
+                matches!(
+                    t.kind(),
+                    STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN | TEMPLATE_MID | TEMPLATE_END
+                )
+            })
+            .collect()
+    }
+
+    pub fn embedded(&self) -> Vec<Option<Expr>> {
+        let mut out: Vec<Option<Expr>> = Vec::new();
+        let mut open = false;
+        for e in self.syntax.children_with_tokens() {
+            match e {
+                rowan::NodeOrToken::Token(t) => match t.kind() {
+                    TEMPLATE_BEGIN | TEMPLATE_MID => {
+                        out.push(None);
+                        open = true;
+                    }
+                    TEMPLATE_END => open = false,
+                    _ => {}
+                },
+                rowan::NodeOrToken::Node(n) => {
+                    if open
+                        && let Some(slot) = out.last_mut()
+                        && slot.is_none()
+                    {
+                        *slot = Expr::cast(n);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn fragments(&self) -> Vec<Vec<u16>> {
+        let tokens = self.fragment_tokens();
+        let texts: Vec<&str> = tokens.iter().map(|t| t.text()).collect();
+        literals::template_fragments(&texts)
     }
 }
 

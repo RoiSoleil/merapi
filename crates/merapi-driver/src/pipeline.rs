@@ -125,10 +125,16 @@ fn parse_file(
     let source_level = lang.source;
     let options = ParseOptions {
         no_yield_statements: source_level < 14,
+        string_templates: lang.string_templates(),
         ..ParseOptions::for_path(source.path())
     };
     let parse = merapi_syntax::parse_with(source.text(), options);
     let mut diagnostics = parse.diagnostics(file);
+    if lang.string_templates() && !lang.preview {
+        diagnostics.retain(|d| {
+            d.key.code != merapi_syntax::messages::PROCESSOR_MISSING_FROM_STRING_TEMPLATE.code
+        });
+    }
     if source_level < 21 {
         for d in &mut diagnostics {
             if d.key.code == merapi_syntax::messages::EXTRANEOUS_SEMICOLON.code {
@@ -282,7 +288,9 @@ fn merge_by_position(syntax: Vec<Diagnostic>, features: Vec<Diagnostic>) -> Vec<
     let mut out = Vec::with_capacity(syntax.len() + features.len());
     let mut features = features.into_iter().peekable();
     for d in syntax {
-        while let Some(f) = features.next_if(|f| pos(f) < pos(&d)) {
+        let lexical = d.key == merapi_syntax::messages::PROCESSOR_MISSING_FROM_STRING_TEMPLATE;
+        while let Some(f) = features.next_if(|f| pos(f) < pos(&d) || (lexical && pos(f) == pos(&d)))
+        {
             out.push(f);
         }
         out.push(d);

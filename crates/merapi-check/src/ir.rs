@@ -504,6 +504,7 @@ pub enum BootstrapArg {
     Class(ClassId),
     String(Symbol),
     GetField(MemberRef),
+    GetStatic(MemberRef),
     Int(i32),
     Long(i64),
     Float(u32),

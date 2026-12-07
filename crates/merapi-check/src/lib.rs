@@ -45,6 +45,7 @@ mod sealed;
 mod stmts;
 mod switch;
 mod switchmap;
+mod templates;
 mod this_escape;
 pub mod transpatterns;
 pub mod transtypes;

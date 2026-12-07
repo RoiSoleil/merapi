@@ -185,6 +185,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.method_ref_expr(m, target)
             }
             ast::Expr::ClassLiteral(c) => self.class_literal(c, node),
+            ast::Expr::StringTemplate(t) => {
+                let pos = t
+                    .fragment_tokens()
+                    .first()
+                    .map_or_else(|| start(node), |f| f.text_range().start());
+                self.string_template(t, pos)
+            }
             ast::Expr::SwitchExpr(sw) => {
                 let target = self.expected.take();
                 self.switch_expr(sw, target)
@@ -1977,7 +1984,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         Some(e)
     }
 
-    fn field_flags(&self, field: &MemberRef) -> Option<(merapi_model::FieldId, Flags)> {
+    pub(crate) fn field_flags(&self, field: &MemberRef) -> Option<(merapi_model::FieldId, Flags)> {
         let model = self.model();
         match model.find_field(field.owner, field.name.as_str()) {
             Ok(FieldLookup::Found(f)) => model.field(f).map(|i| (f, i.flags)),

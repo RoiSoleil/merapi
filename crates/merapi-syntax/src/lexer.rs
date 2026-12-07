@@ -23,10 +23,14 @@ pub struct Lexed<'a> {
 
 impl<'a> Lexed<'a> {
     pub fn new(text: &'a str) -> Lexed<'a> {
+        Lexed::with_templates(text, false)
+    }
+
+    pub fn with_templates(text: &'a str, templates: bool) -> Lexed<'a> {
         assert!(text.len() < u32::MAX as usize);
         if unicode::has_unicode_escape(text) {
             let translated = unicode::translate(text);
-            let mut lexed = Lexer::new(&translated.text).run();
+            let mut lexed = Lexer::new(&translated.text, templates).run();
             for start in lexed.starts.iter_mut() {
                 *start = translated.raw_offset(*start);
             }
@@ -84,7 +88,7 @@ impl<'a> Lexed<'a> {
                 errors: lexed.errors,
             }
         } else {
-            let lexed = Lexer::new(text).run();
+            let lexed = Lexer::new(text, templates).run();
             Lexed {
                 text,
                 kinds: lexed.kinds,
@@ -168,12 +172,21 @@ struct Lexer<'a> {
     contextual: SyntaxKind,
     failed: bool,
     nonascii_digit_reported: Option<usize>,
+    templates: bool,
+    frames: Vec<TemplateFrame>,
+}
+
+#[derive(Clone, Copy)]
+struct TemplateFrame {
+    start: usize,
+    text_block: bool,
+    depth: u32,
 }
 
 const EOI: u8 = 0x1A;
 
 impl<'a> Lexer<'a> {
-    fn new(src: &'a str) -> Lexer<'a> {
+    fn new(src: &'a str, templates: bool) -> Lexer<'a> {
         let estimate = src.len() / 4 + 16;
         Lexer {
             src,
@@ -189,6 +202,8 @@ impl<'a> Lexer<'a> {
             contextual: EOF,
             failed: false,
             nonascii_digit_reported: None,
+            templates,
+            frames: Vec::new(),
         }
     }
 
@@ -201,6 +216,9 @@ impl<'a> Lexer<'a> {
             self.out.kinds.push(kind);
             self.out.contextual.push(self.contextual);
             self.out.starts.push(start as u32);
+        }
+        if let Some(frame) = self.frames.first().copied() {
+            self.template_error(frame);
         }
         self.out.starts.push(self.bytes.len() as u32);
         self.out
@@ -284,8 +302,23 @@ impl<'a> Lexer<'a> {
             b')' => self.single(R_PAREN),
             b'[' => self.single(L_BRACK),
             b']' => self.single(R_BRACK),
-            b'{' => self.single(L_BRACE),
-            b'}' => self.single(R_BRACE),
+            b'{' => {
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.depth += 1;
+                }
+                self.single(L_BRACE)
+            }
+            b'}' => match self.frames.last_mut() {
+                Some(frame) if frame.depth == 0 => {
+                    self.pos += 1;
+                    self.template_rest()
+                }
+                Some(frame) => {
+                    frame.depth -= 1;
+                    self.single(R_BRACE)
+                }
+                None => self.single(R_BRACE),
+            },
             b'@' => self.single(AT),
             b'~' => self.single(TILDE),
             b'?' => self.single(QUESTION),
@@ -298,7 +331,11 @@ impl<'a> Lexer<'a> {
             b'"' => {
                 self.failed = false;
                 let kind = self.string(start);
-                if self.failed { ERROR_TOKEN } else { kind }
+                if self.failed && matches!(kind, STRING_LITERAL | TEXT_BLOCK) {
+                    ERROR_TOKEN
+                } else {
+                    kind
+                }
             }
             b'=' => self.op2(EQ, b'=', EQ2),
             b'!' => self.op2(BANG, b'=', NEQ),
@@ -771,6 +808,9 @@ impl<'a> Lexer<'a> {
             if self.is_eoln() {
                 break;
             }
+            if self.embedded_start(start, false) {
+                return TEMPLATE_BEGIN;
+            }
             self.scan_lit_char(start, true, false);
         }
         self.error(start, start + 1, messages::UNCLOSED_STR_LIT);
@@ -800,6 +840,8 @@ impl<'a> Lexer<'a> {
                 if first_eoln.is_none() {
                     first_eoln = Some(self.pos);
                 }
+            } else if self.embedded_start(start, true) {
+                return TEMPLATE_BEGIN;
             } else {
                 self.scan_lit_char(start, true, true);
             }
@@ -809,6 +851,65 @@ impl<'a> Lexer<'a> {
             self.pos = p;
         }
         TEXT_BLOCK
+    }
+}
+
+impl Lexer<'_> {
+    fn embedded_start(&mut self, start: usize, text_block: bool) -> bool {
+        if !self.templates || !self.is(b'\\') || self.peek_at(1) != b'{' {
+            return false;
+        }
+        self.pos += 2;
+        self.frames.push(TemplateFrame {
+            start,
+            text_block,
+            depth: 0,
+        });
+        true
+    }
+
+    fn template_rest(&mut self) -> SyntaxKind {
+        let Some(frame) = self.frames.last().copied() else {
+            return R_BRACE;
+        };
+        while !self.at_end() {
+            if frame.text_block {
+                if self.bytes[self.pos..].starts_with(b"\"\"\"") {
+                    self.pos += 3;
+                    self.frames.pop();
+                    return TEMPLATE_END;
+                }
+                if self.is_eoln() {
+                    self.skip_line_terminator();
+                    continue;
+                }
+            } else {
+                if self.accept(b'"') {
+                    self.frames.pop();
+                    return TEMPLATE_END;
+                }
+                if self.is_eoln() {
+                    break;
+                }
+            }
+            if self.is(b'\\') && self.peek_at(1) == b'{' {
+                self.pos += 2;
+                return TEMPLATE_MID;
+            }
+            self.scan_lit_char(frame.start, true, frame.text_block);
+        }
+        self.frames.pop();
+        self.template_error(frame);
+        TEMPLATE_END
+    }
+
+    fn template_error(&mut self, frame: TemplateFrame) {
+        let key = if frame.text_block {
+            messages::TEXT_BLOCK_TEMPLATE_NOT_WELL_FORMED
+        } else {
+            messages::STRING_TEMPLATE_NOT_WELL_FORMED
+        };
+        self.error(frame.start, frame.start + 1, key);
     }
 }
 
