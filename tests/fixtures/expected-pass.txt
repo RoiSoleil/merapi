@@ -638,3 +638,4 @@ errors/preview21-unnamed-class-disabled
 basic/preview21-preview-api
 basic/preview21-string-template-covariant
 errors/preview21-string-template-wildcard
+basic/preview21-string-template-surrogates

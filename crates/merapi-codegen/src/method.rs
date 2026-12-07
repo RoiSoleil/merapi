@@ -1823,6 +1823,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                             self.pool.class(n.as_str())
                         }
                         BootstrapArg::String(s) => self.pool.string(s.as_str()),
+                        BootstrapArg::Utf16(units) => self.pool.string_utf16(units),
                         BootstrapArg::GetField(f) => {
                             let r = self.member_ref(f, true);
                             self.pool.method_handle(method_handle_kind::GET_FIELD, r)

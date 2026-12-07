@@ -190,7 +190,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn fragment_args(fragments: &[Vec<u16>]) -> Vec<BootstrapArg> {
         fragments
             .iter()
-            .map(|f| BootstrapArg::String(Symbol::intern(&String::from_utf16_lossy(f))))
+            .map(|f| BootstrapArg::Utf16(Arc::from(f.as_slice())))
             .collect()
     }
 

@@ -499,10 +499,11 @@ pub enum StmtKind {
     Empty,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BootstrapArg {
     Class(ClassId),
     String(Symbol),
+    Utf16(Arc<[u16]>),
     GetField(MemberRef),
     GetStatic(MemberRef),
     Int(i32),
