@@ -669,3 +669,4 @@ basic/record-pattern-type-var-bound
 basic/qualified-super-boxed-incdec
 basic/implicit-outer-instance-choice
 basic/lambda-bridges-bridged-interface
+basic/default-beats-abstract-superclass-method
