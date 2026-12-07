@@ -212,7 +212,9 @@ impl Scan {
 
     fn token(&mut self, t: &SyntaxToken) {
         match t.kind() {
-            TEXT_BLOCK => self.report(Feature::TextBlocks, t.text_range().start()),
+            TEXT_BLOCK if t.parent().is_none_or(|p| p.kind() != STRING_TEMPLATE) => {
+                self.report(Feature::TextBlocks, t.text_range().start())
+            }
             UNDERSCORE if self.source >= 9 => {
                 let named = t.parent().is_some_and(|p| {
                     matches!(
@@ -283,7 +285,9 @@ impl Scan {
                     && self.ancestor(1) == Some(INSTANCEOF_EXPR)
             }
             RECORD_PATTERN => !self.allows(Feature::RecordPatterns),
-            STRING_TEMPLATE => !self.allows(Feature::StringTemplates),
+            STRING_TEMPLATE => {
+                !self.allows(Feature::StringTemplates) || !self.allows(Feature::TextBlocks)
+            }
             METHOD_CALL => g
                 .children()
                 .filter_map(|c| c.into_token())
@@ -399,6 +403,9 @@ impl Scan {
                 if let Some(t) = ast::StringTemplate::cast(n.clone())
                     .and_then(|t| t.fragment_tokens().into_iter().next())
                 {
+                    if t.text().starts_with("\"\"\"") {
+                        self.report(Feature::TextBlocks, t.text_range().start());
+                    }
                     if t.kind() == TEMPLATE_BEGIN {
                         self.report(Feature::StringTemplates, t.text_range().start());
                     }

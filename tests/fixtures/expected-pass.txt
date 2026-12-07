@@ -639,8 +639,10 @@ basic/preview21-preview-api
 basic/preview21-string-template-covariant
 errors/preview21-string-template-wildcard
 basic/preview21-string-template-surrogates
-basic/deprecation-signature-order
 basic/preview21-preview-api-suppression
 basic/preview21-preview-api-suppression-lint
 errors/preview21-preview-api-disabled
 basic/preview21-preview-api-lint
+basic/preview21-text-block-template-lint
+errors/preview21-text-block-template-release11
+basic/deprecation-signature-order

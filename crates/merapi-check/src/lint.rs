@@ -336,13 +336,50 @@ pub fn text_block_warnings(
     root: &merapi_syntax::SyntaxNode,
     suppressible: bool,
 ) -> Vec<Diagnostic> {
+    use merapi_syntax::SyntaxKind::{TEMPLATE_BEGIN, TEMPLATE_END, TEMPLATE_MID, TEXT_BLOCK};
     let mut out = Vec::new();
+    let mut template: Option<(merapi_syntax::SyntaxToken, String, u32)> = None;
+    let mut blocks: Vec<(merapi_syntax::SyntaxToken, String)> = Vec::new();
     for t in root
         .descendants_with_tokens()
         .filter_map(|e| e.into_token())
-        .filter(|t| t.kind() == merapi_syntax::SyntaxKind::TEXT_BLOCK)
     {
-        let (inconsistent, trailing) = text_block_checks(t.text());
+        match t.kind() {
+            TEXT_BLOCK => blocks.push((t.clone(), t.text().to_string())),
+            TEMPLATE_BEGIN => match &mut template {
+                Some((_, _, depth)) => *depth += 1,
+                None if t.text().starts_with("\"\"\"") => {
+                    let text = t.text().strip_suffix("\\{").unwrap_or(t.text());
+                    template = Some((t.clone(), format!("{text}\\{{}}"), 0));
+                }
+                None => {}
+            },
+            TEMPLATE_MID | TEMPLATE_END => match &mut template {
+                Some((_, _, depth)) if *depth > 0 => {
+                    if t.kind() == TEMPLATE_END {
+                        *depth -= 1;
+                    }
+                }
+                Some((_, text, _)) => {
+                    let part = t.text().strip_prefix('}').unwrap_or(t.text());
+                    if t.kind() == TEMPLATE_MID {
+                        text.push_str(part.strip_suffix("\\{").unwrap_or(part));
+                        text.push_str("\\{}");
+                    } else {
+                        text.push_str(part);
+                        if let Some((first, text, _)) = template.take() {
+                            blocks.push((first, text));
+                        }
+                    }
+                }
+                None => {}
+            },
+            _ => {}
+        }
+    }
+    blocks.sort_by_key(|(t, _)| t.text_range().start());
+    for (t, text) in blocks {
+        let (inconsistent, trailing) = text_block_checks(&text);
         let at =
             merapi_span::Span::new(file, merapi_span::TextRange::empty(t.text_range().start()));
         let keys = if suppressible {
