@@ -1283,7 +1283,19 @@ impl Attr<'_, '_> {
                 {
                     let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                     candidate.method = Some(id);
-                    out[i] = candidate;
+                    let types = self.types();
+                    let implemented = !types.is_subclass(id.class, out[i].owner)
+                        && (types.is_same_type(&out[i].ret, &candidate.ret)
+                            || out[i].ret.is_reference()
+                                && candidate.ret.is_reference()
+                                && (types.is_subtype(&out[i].ret, &candidate.ret)
+                                    || types.is_subtype(
+                                        &types.erasure(&out[i].ret),
+                                        &types.erasure(&candidate.ret),
+                                    )));
+                    if !implemented {
+                        out[i] = candidate;
+                    }
                 }
                 continue;
             }

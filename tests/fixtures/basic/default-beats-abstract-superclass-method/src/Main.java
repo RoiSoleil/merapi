@@ -21,7 +21,30 @@ public class Main {
         }
     }
 
+    interface E {
+        default Object m() {
+            return null;
+        }
+    }
+
+    abstract static class F {
+        public abstract String m();
+    }
+
+    abstract static class G extends F implements E {
+        int test() {
+            return m().length();
+        }
+    }
+
+    static class H extends G {
+        public String m() {
+            return "implemented";
+        }
+    }
+
     public static void main(String[] args) {
         System.out.println(new D().test());
+        System.out.println(new H().test());
     }
 }
