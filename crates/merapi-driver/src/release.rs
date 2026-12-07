@@ -360,6 +360,7 @@ mod tests {
         assert_eq!(lookup("1.1", 27, 1), Some(1));
         assert_eq!(lookup("4", 27, 2), None);
         assert_eq!(lookup("28", 27, 2), None);
+        assert_eq!(lookup("28", 28, 2), Some(28));
         assert_eq!(lookup("08", 27, 2), None);
     }
 

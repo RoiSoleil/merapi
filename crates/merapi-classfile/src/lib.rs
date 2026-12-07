@@ -77,6 +77,7 @@ pub mod version {
     pub const JAVA_25: u16 = 69;
     pub const JAVA_26: u16 = 70;
     pub const JAVA_27: u16 = 71;
+    pub const JAVA_28: u16 = 72;
     pub const PREVIEW_MINOR: u16 = 0xFFFF;
 }
 
