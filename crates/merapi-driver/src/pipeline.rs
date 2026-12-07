@@ -126,6 +126,7 @@ fn parse_file(
     let options = ParseOptions {
         no_yield_statements: source_level < 14,
         string_templates: lang.string_templates(),
+        no_value_classes: lang.javac < 28,
         ..ParseOptions::for_path(source.path())
     };
     let parse = merapi_syntax::parse_with(source.text(), options);

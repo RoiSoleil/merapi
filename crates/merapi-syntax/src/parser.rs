@@ -128,6 +128,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) module_info: bool,
     pub(crate) no_yield_statements: bool,
     pub(crate) string_templates: bool,
+    pub(crate) no_value_classes: bool,
     pub(crate) last_declarator_name: Option<TextRange>,
     pub(crate) last_modifier_flags: u32,
     pub(crate) decl_is_sealed: bool,
@@ -230,6 +231,7 @@ impl<'t> Parser<'t> {
             module_info: false,
             no_yield_statements: false,
             string_templates: false,
+            no_value_classes: false,
             last_declarator_name: None,
             last_modifier_flags: 0,
             decl_is_sealed: false,
@@ -257,7 +259,10 @@ impl<'t> Parser<'t> {
 
     pub(crate) fn nth_ckw(&self, n: usize) -> SyntaxKind {
         if self.nth(n) == IDENT {
-            self.input.contextual(self.pos + n)
+            match self.input.contextual(self.pos + n) {
+                VALUE_KW if self.no_value_classes => EOF,
+                kw => kw,
+            }
         } else {
             EOF
         }

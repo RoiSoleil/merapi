@@ -26,6 +26,7 @@ pub enum Feature {
     FlexibleConstructors,
     ModuleImports,
     StringTemplates,
+    ValueClasses,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -99,6 +100,7 @@ impl Feature {
             Feature::UnnamedVariables => 22,
             Feature::ImplicitClasses | Feature::FlexibleConstructors | Feature::ModuleImports => 25,
             Feature::StringTemplates => u32::MAX,
+            Feature::ValueClasses => 28,
         }
     }
 
@@ -106,6 +108,7 @@ impl Feature {
         match self {
             Feature::UnnamedVariables | Feature::ImplicitClasses => javac == 21,
             Feature::StringTemplates => matches!(javac, 21 | 22),
+            Feature::ValueClasses => javac >= 28,
             _ => false,
         }
     }
@@ -137,6 +140,7 @@ impl Feature {
             Feature::FlexibleConstructors => "flexible constructors",
             Feature::ModuleImports => "module imports",
             Feature::StringTemplates => "string templates",
+            Feature::ValueClasses => "value classes",
         }
     }
 
@@ -319,6 +323,7 @@ impl Scan {
             MODIFIERS => {
                 (!self.allows(Feature::SealedClasses)
                     && has_token(&|k| matches!(k, SEALED_KW | NON_SEALED_KW)))
+                    || (!self.allows(Feature::ValueClasses) && has_token(&|k| k == VALUE_KW))
                     || (!self.allows(Feature::PrivateInterfaceMethods)
                         && self.ancestor(1) == Some(METHOD_DECL)
                         && self.ancestor(3) == Some(INTERFACE_DECL)
@@ -455,6 +460,13 @@ impl Scan {
                     .find(|t| matches!(t.kind(), SEALED_KW | NON_SEALED_KW))
                 {
                     self.report(Feature::SealedClasses, t.text_range().start());
+                }
+                if let Some(t) = n
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == VALUE_KW)
+                {
+                    self.report(Feature::ValueClasses, t.text_range().start());
                 }
                 if n.children_with_tokens().any(|e| e.kind() == PRIVATE_KW)
                     && let Some(method) = n.parent().filter(|p| p.kind() == METHOD_DECL)

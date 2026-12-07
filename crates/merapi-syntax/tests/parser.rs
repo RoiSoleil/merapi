@@ -233,6 +233,16 @@ fn value_classes_preview() {
 }
 
 #[test]
+fn value_modifier_needs_value_classes() {
+    let options = ParseOptions {
+        no_value_classes: true,
+        ..ParseOptions::default()
+    };
+    assert!(parse_with("value class V {}", options).has_errors());
+    assert!(!parse_with("class U { int value = 1; }", options).has_errors());
+}
+
+#[test]
 fn local_declarations_vs_expressions() {
     assert!(matches!(first_stmt("int x = 1;"), Stmt::LocalVarDecl(_)));
     assert!(matches!(first_stmt("var x = 1;"), Stmt::LocalVarDecl(_)));
@@ -760,6 +770,7 @@ fn syntax_errors_mirror_javac() {
             module_info: true,
             no_yield_statements: false,
             string_templates: false,
+            no_value_classes: false,
         },
     );
     assert!(!parse.has_errors());
@@ -769,6 +780,7 @@ fn syntax_errors_mirror_javac() {
             module_info: true,
             no_yield_statements: false,
             string_templates: false,
+            no_value_classes: false,
         },
     );
     assert_eq!(parse.errors()[0].key, messages::EXPECTED_MODULE_OR_OPEN);
