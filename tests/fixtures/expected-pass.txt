@@ -328,6 +328,7 @@ errors/cyclic-packages
 errors/cyclic-path
 errors/cyclic-static-imports
 errors/cyclic-static-single-imports
+errors/record-pattern-raw-type-var
 errors/da-finals
 errors/da-locals
 errors/deprecation-for-removal

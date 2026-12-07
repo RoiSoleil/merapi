@@ -530,10 +530,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         let declared = types.this_type(record);
         let mut inst: Vec<Option<Type>> = vec![None; params.len()];
         let mut todo = vec![expr.clone()];
+        let mut seen_vars = Vec::new();
         while let Some(cur) = todo.pop() {
             match &cur {
                 Type::Intersection(parts) => todo.extend(parts.components.iter().cloned()),
-                Type::TypeVar(_) => todo.push(types.upper_bound(&cur)),
+                Type::TypeVar(v) => {
+                    if !seen_vars.contains(v) {
+                        seen_vars.push(*v);
+                        todo.push(types.upper_bound(&cur));
+                    }
+                }
                 Type::Class(c) if !c.args.is_empty() => {
                     let sup = types.as_super(&declared, c.class)?;
                     let Some(sc) = sup.as_class() else {
