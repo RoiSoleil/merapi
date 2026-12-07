@@ -1,4 +1,5 @@
 mod arena;
+mod classfile_lint;
 mod classpath;
 mod error;
 mod flags;
@@ -10,6 +11,7 @@ mod reader;
 mod symbols;
 pub mod types;
 
+pub use classfile_lint::ClassfileFinding;
 pub use classpath::exact_file;
 pub use error::{Error, ErrorKind, Result};
 pub use flags::Flags;

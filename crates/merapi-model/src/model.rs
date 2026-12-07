@@ -214,6 +214,9 @@ pub struct Model {
     source_dirs: Vec<Arc<Directory>>,
     prefer_source: bool,
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
+    classfile_lint: std::sync::atomic::AtomicBool,
+    pub(crate) classfile_notes:
+        parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
 }
 
 thread_local! {
@@ -348,6 +351,8 @@ impl Model {
             source_dirs: Vec::new(),
             prefer_source: false,
             requested_sources: parking_lot::Mutex::new(Vec::new()),
+            classfile_lint: std::sync::atomic::AtomicBool::new(false),
+            classfile_notes: parking_lot::Mutex::new(Vec::new()),
         })
     }
 
@@ -468,6 +473,10 @@ impl Model {
 
     pub fn unnamed_module_jars(&self) -> &[PathBuf] {
         &self.unnamed_jars
+    }
+
+    pub fn enable_classfile_lint(&self) {
+        self.classfile_lint.store(true, Ordering::Relaxed);
     }
 
     pub fn bad_class_path(&self) -> &[(PathBuf, Error)] {
@@ -1568,10 +1577,19 @@ impl Model {
                 reader::read_class(self, class, &bytes)
             }
             ClassSource::ClassPath(i) => {
-                let bytes = self.class_path[*i as usize]
-                    .read(name)?
-                    .ok_or_else(not_found)?;
-                reader::read_class(self, class, &bytes)
+                let entry = &self.class_path[*i as usize];
+                let bytes = entry.read(name)?.ok_or_else(not_found)?;
+                let info = reader::read_class(self, class, &bytes)?;
+                if self.classfile_lint.load(Ordering::Relaxed) {
+                    let file = match entry {
+                        Entry::Directory(_) => entry.path().join(format!("{name}.class")),
+                        Entry::Jar(_) => {
+                            PathBuf::from(format!("{}(/{name}.class)", entry.path().display()))
+                        }
+                    };
+                    self.record_classfile_notes(class, file, &bytes);
+                }
+                Ok(info)
             }
             ClassSource::Bytes(bytes) => reader::read_class(self, class, bytes),
             ClassSource::Source(completer) => completer.complete(self, class),

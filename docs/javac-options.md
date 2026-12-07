@@ -91,7 +91,7 @@ output-file-clash) only run when their category is enabled.
 |---|---|---|---|
 | `auxiliaryclass` | off | done | `Check.checkForBadAuxiliaryClassAccess` on type names; untagged before javac 25 like javac 21. |
 | `cast` | off | done | |
-| `classfile` | off | planned | `ClassReader` warnings (unknown enum constants, missing annotation methods, inconsistent `InnerClasses`). |
+| `classfile` | off | partial | `ClassReader` warnings for class path classes read by the compilation: `future.attr` (`AttributeReader.accepts`), `annotation.method.not.found(.reason)` and `unknown.enum.constant(.reason)` (`AnnotationDeproxy`, with javac 27's dropping of the warnings of missing annotation types), reported after attribution in class file path order. Only computed with `-Xlint:classfile`: javac 21-26 also report unknown enum constants without it. Not done: `inconsistent.inner.classes` (javac 27), the parameter annotation count warnings (javac 25+). |
 | `dangling-doc-comments` | off | done | `JavacParser` comment queue replayed on the CST (javac 23+), deferred to the declaration's attribution. |
 | `dep-ann` | on (source 9+) | done | Javadoc `@deprecated` is read. |
 | `deprecation` | off, aggregated | done | Members and types, signatures before bodies; `deprecated.annotation.has.no.effect` planned. |

@@ -46,6 +46,15 @@ pub(crate) fn render(diagnostic: &Diagnostic, message: &str, sources: &SourceMap
             out.push('^');
         }
         None => {
+            if let Some(file) = diagnostic.file
+                && matches!(diagnostic.severity, Severity::Error | Severity::Warning)
+            {
+                let _ = write!(
+                    out,
+                    "{}: ",
+                    crate::platform::display_path(sources.get(file).path())
+                );
+            }
             let _ = write!(out, "{}{}{}", prefix(diagnostic.severity), lint, summary);
         }
     }

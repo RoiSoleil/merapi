@@ -346,6 +346,75 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+fn classfile_warnings(model: &Model, sources: &SourceMap, javac: u32) -> Vec<Diagnostic> {
+    use merapi_check::lint_messages as lm;
+    use merapi_model::ClassfileFinding;
+    let simple = |internal: &str| {
+        let name = internal.rsplit('/').next().unwrap_or(internal);
+        name.rsplit('$').next().unwrap_or(name).to_string()
+    };
+    let file = |path: &PathBuf| sources.add(path.clone(), "");
+    let tagged = |d: Diagnostic, tag: bool| if tag { d.lint("classfile") } else { d };
+    model
+        .classfile_findings(javac >= 27)
+        .into_iter()
+        .map(|finding| match finding {
+            ClassfileFinding::FutureAttr {
+                file: path,
+                name,
+                major,
+                class_major,
+                class_minor,
+            } => Diagnostic::warning(lm::FUTURE_ATTR)
+                .lint("classfile")
+                .arg(name)
+                .arg(major.to_string())
+                .arg("0")
+                .arg(class_major.to_string())
+                .arg(class_minor.to_string())
+                .in_file(file(&path)),
+            ClassfileFinding::AnnotationMethodNotFound {
+                file: path,
+                annotation,
+                element,
+                missing,
+            } => {
+                let d = match missing {
+                    Some(m) => Diagnostic::warning(lm::ANNOTATION_METHOD_NOT_FOUND_REASON)
+                        .arg(simple(&annotation))
+                        .arg(element)
+                        .arg(format!("class file for {m} not found")),
+                    None => Diagnostic::warning(lm::ANNOTATION_METHOD_NOT_FOUND)
+                        .arg(simple(&annotation))
+                        .arg(element),
+                };
+                tagged(d, javac >= 25).in_file(file(&path))
+            }
+            ClassfileFinding::UnknownEnumConstant {
+                file: path,
+                enum_type,
+                name,
+                missing,
+            } => {
+                let d = match missing {
+                    Some(m) => Diagnostic::warning(lm::UNKNOWN_ENUM_CONSTANT_REASON)
+                        .arg(simple(&enum_type))
+                        .arg(name)
+                        .arg(format!("class file for {m} not found")),
+                    None => Diagnostic::warning(lm::UNKNOWN_ENUM_CONSTANT)
+                        .arg(simple(&enum_type))
+                        .arg(name),
+                };
+                if javac >= 27 {
+                    d.lint("classfile").in_file(file(&path))
+                } else {
+                    d
+                }
+            }
+        })
+        .collect()
+}
+
 fn merge_by_position(syntax: Vec<Diagnostic>, features: Vec<Diagnostic>) -> Vec<Diagnostic> {
     let pos = |d: &Diagnostic| d.primary.as_ref().map(|l| u32::from(l.span.range.start()));
     let mut out = Vec::with_capacity(syntax.len() + features.len());
@@ -799,6 +868,12 @@ pub fn compile(
             options.flags.iter().any(|f| f == "-Xprefer:source"),
         );
         let model = model;
+        let classfile_lint = reporter
+            .lint
+            .is_enabled(merapi_check::lint::category_bit("classfile"));
+        if classfile_lint {
+            model.enable_classfile_lint();
+        }
         let mut output_modules: std::collections::HashMap<FileId, String> =
             std::collections::HashMap::new();
         for (unit, name) in units.iter_mut().zip(&setup.file_modules) {
@@ -1113,6 +1188,9 @@ pub fn compile(
             })
             .collect();
         reporter.emit(&leftovers);
+        if classfile_lint {
+            reporter.emit(&classfile_warnings(&model, sources, lint_javac));
+        }
         reporter.drain_late();
         if reporter.error_count() > 0 || reporter.late_failed() {
             reporter.times.mark("report");

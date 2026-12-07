@@ -532,6 +532,41 @@ pub const ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED_DECL: MessageKey = 
     ecj: "use of a value-based class with an operation that expects reliable identity",
 };
 
+pub const FUTURE_ATTR: MessageKey = MessageKey {
+    code: "W4081",
+    merapi: "{0} attribute introduced in version {1}.{2} class files is ignored in version {3}.{4} class files",
+    javac: "{0} attribute introduced in version {1}.{2} class files is ignored in version {3}.{4} class files",
+    ecj: "{0} attribute introduced in version {1}.{2} class files is ignored in version {3}.{4} class files",
+};
+
+pub const ANNOTATION_METHOD_NOT_FOUND: MessageKey = MessageKey {
+    code: "W4082",
+    merapi: "cannot find annotation method `{1}()` in type `{0}`",
+    javac: "Cannot find annotation method '{1}()' in type '{0}'",
+    ecj: "Cannot find annotation method '{1}()' in type '{0}'",
+};
+
+pub const ANNOTATION_METHOD_NOT_FOUND_REASON: MessageKey = MessageKey {
+    code: "W4083",
+    merapi: "cannot find annotation method `{1}()` in type `{0}`: {2}",
+    javac: "Cannot find annotation method '{1}()' in type '{0}': {2}",
+    ecj: "Cannot find annotation method '{1}()' in type '{0}': {2}",
+};
+
+pub const UNKNOWN_ENUM_CONSTANT: MessageKey = MessageKey {
+    code: "W4084",
+    merapi: "unknown enum constant `{0}.{1}`",
+    javac: "unknown enum constant {0}.{1}",
+    ecj: "unknown enum constant {0}.{1}",
+};
+
+pub const UNKNOWN_ENUM_CONSTANT_REASON: MessageKey = MessageKey {
+    code: "W4085",
+    merapi: "unknown enum constant `{0}.{1}`\n  reason: {2}",
+    javac: "unknown enum constant {0}.{1}\n  reason: {2}",
+    ecj: "unknown enum constant {0}.{1}\n  reason: {2}",
+};
+
 pub const INEFFECTUAL_SERIAL_FIELD_INTERFACE: MessageKey = MessageKey {
     code: "W4070",
     merapi: "serialPersistentFields is not effective in an interface",
