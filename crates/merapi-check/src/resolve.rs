@@ -1791,24 +1791,19 @@ impl Attr<'_, '_> {
             );
             return;
         }
-        let mut details = String::new();
+        let mut details = Vec::new();
         for c in cands {
             let owner = self.types().class_symbol(c.owner);
-            let sig = if ctor {
-                format!("{}({})", owner, self.types().display_list(&c.params))
+            let params = self.types().display_list(&c.params);
+            let member = if ctor {
+                format!("{owner}({params})")
             } else {
-                format!(
-                    "{}.{}({})",
-                    owner,
-                    c.name,
-                    self.types().display_list(&c.params)
-                )
+                format!("{}({params})", c.name)
             };
-            details.push_str(&format!(
-                "\n    {kind} {sig} is not applicable\n      ({})",
-                self.mismatch_reason(c, args)
-            ));
+            let reason = self.mismatch_reason(c, args);
+            details.push(self.inapplicable_detail(kind, &owner, &member, &reason));
         }
+        let details = self.inapplicable_details(details);
         let location = self.types().class_symbol(site);
         self.error(
             messages::CANT_APPLY_SYMBOLS,
@@ -1821,6 +1816,41 @@ impl Attr<'_, '_> {
                 location,
             ],
         );
+    }
+
+    pub(crate) fn inapplicable_detail(
+        &self,
+        kind: &str,
+        owner: &str,
+        member: &str,
+        reason: &str,
+    ) -> String {
+        if self.types().syms.raw {
+            format!(
+                "(compiler.misc.inapplicable.method: {}, {owner}, {member}, {})",
+                merapi_diag::raw_kind_name(kind).unwrap_or(kind),
+                merapi_diag::raw_reason(reason)
+            )
+        } else {
+            let sig = if kind == "constructor" {
+                member.to_string()
+            } else {
+                format!("{owner}.{member}")
+            };
+            format!("\n    {kind} {sig} is not applicable\n      ({reason})")
+        }
+    }
+
+    pub(crate) fn inapplicable_details(&self, details: Vec<String>) -> String {
+        if self.types().syms.raw {
+            if details.is_empty() {
+                String::new()
+            } else {
+                format!(",{{{}}}", details.join(","))
+            }
+        } else {
+            details.concat()
+        }
     }
 
     pub fn report_ambiguous(&mut self, a: &Cand, b: &Cand, name: &str, at: Span) {

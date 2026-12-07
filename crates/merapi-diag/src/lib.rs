@@ -6,7 +6,9 @@ mod misc;
 mod platform;
 mod render;
 
-pub use catalog::{MessageKey, format_message, format_raw, raw_kind_name, raw_position};
+pub use catalog::{
+    MessageKey, format_message, format_raw, raw_kind_name, raw_position, raw_reason,
+};
 pub use diagnostic::{Diagnostic, Label, Severity};
 pub use emitter::{Collected, Emitter, Format, Mode};
 pub use platform::{

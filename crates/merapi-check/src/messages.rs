@@ -101,7 +101,7 @@ pub const CANT_APPLY_SYMBOLS: MessageKey = MessageKey {
     merapi: "no applicable {0} `{1}` for `({2})`{3}",
     javac: "no suitable {0} found for {1}({2}){3}",
     ecj: "The {0} {1}({2}) is undefined for the type {4}",
-    raw: "compiler.err.cant.apply.symbols: {0:kind}, {1}, {2:args}{3:cands}",
+    raw: "compiler.err.cant.apply.symbols: {0:kind}, {1}, {2:args}{3}",
 };
 
 pub const REF_AMBIGUOUS: MessageKey = MessageKey {

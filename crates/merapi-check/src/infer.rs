@@ -879,20 +879,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             return;
         }
-        let mut details = String::new();
+        let mut details = Vec::new();
         for (c, e) in failing {
             let owner = self.types().class_symbol(c.owner);
             let (desc, _) = self.method_desc(c);
-            let sig = if ctor {
-                desc
-            } else {
-                format!("{owner}.{desc}")
-            };
-            details.push_str(&format!(
-                "\n    {kind} {sig} is not applicable\n      ({})",
-                self.check_error_message(e)
-            ));
+            let reason = self.check_error_message(e);
+            details.push(self.inapplicable_detail(kind, &owner, &desc, &reason));
         }
+        let details = self.inapplicable_details(details);
         let location = self.types().class_symbol(site);
         self.error(
             messages::CANT_APPLY_SYMBOLS,
