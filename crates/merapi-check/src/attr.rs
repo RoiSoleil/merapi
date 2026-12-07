@@ -1785,6 +1785,7 @@ pub fn attribute_with<'a>(
     let mut validate_diagnostics = anno_diags.validate;
     diagnostics.extend(anno_diags.attr);
     diagnostics.extend(crate::sealed::check(&cx));
+    diagnostics.extend(cx.check_value_supertype());
     diagnostics.extend(cx.check_implementations());
     if let Some(mt) = mt
         && let Some(anno) = sources.functional_interface_annotation(model, index)
@@ -2230,6 +2231,9 @@ pub fn attribute_with<'a>(
     } else {
         None
     };
+    let strict_fields = fields
+        .iter()
+        .any(|f: &FieldUnit| f.flags.contains(Flags::STRICT) && !f.flags.contains(Flags::STATIC));
     let unit = ClassUnit {
         class: cx.class,
         name: info.name,
@@ -2242,7 +2246,9 @@ pub fn attribute_with<'a>(
         init_order,
         uses_assert: cx.uses_assert.get(),
         assertions: None,
-        preview: cx.uses_preview.get() || cx.sources.scope(model, cx.scope.file_index).uses_preview,
+        preview: cx.uses_preview.get()
+            || cx.sources.scope(model, cx.scope.file_index).uses_preview
+            || strict_fields,
         decl_pos,
         file: cx.file,
         source_file: info

@@ -729,6 +729,26 @@ impl ClassCx<'_> {
         })
     }
 
+    pub fn check_value_supertype(&self) -> Option<Diagnostic> {
+        if !self.sources.options.value_classes() || !self.info.flags.contains(Flags::VALUE_CLASS) {
+            return None;
+        }
+        let sup = self.info.superclass_id()?;
+        let sinfo = self.model.complete(sup).ok()?;
+        if sinfo.is_interface()
+            || sinfo.flags.contains(Flags::VALUE_CLASS)
+            || self.model.class_name(sup).as_str() == "java/lang/Object"
+        {
+            return None;
+        }
+        Some(
+            Diagnostic::error(messages::VALUE_TYPE_HAS_IDENTITY_SUPER_TYPE)
+                .arg(self.owner_name(self.class))
+                .arg(self.owner_name(sup))
+                .at(Span::new(self.file, TextRange::empty(self.class_pos()))),
+        )
+    }
+
     pub fn check_implementations(&self) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let origin = self.class;
@@ -1038,6 +1058,17 @@ impl ClassCx<'_> {
             info: minfo,
         };
         let pos = self.method_pos(index).unwrap_or_else(|| self.class_pos());
+        if self.sources.options.value_classes()
+            && self.info.flags.contains(Flags::VALUE_CLASS)
+            && minfo.name.as_str() == "finalize"
+            && minfo.params.is_empty()
+            && !minfo.flags.contains(Flags::STATIC)
+        {
+            out.push(
+                Diagnostic::error(messages::VALUE_FINALIZE)
+                    .at(Span::new(self.file, TextRange::empty(pos))),
+            );
+        }
         let mut sub = self.types.mt.map(|mt| SubSig::new(mt, &m));
         if let Some(sub) = &mut sub {
             self.check_clashes(&mut out, pos, &m, sub);

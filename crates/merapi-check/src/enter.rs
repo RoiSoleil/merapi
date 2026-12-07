@@ -42,6 +42,12 @@ pub struct CheckOptions {
     pub lints: u64,
 }
 
+impl CheckOptions {
+    pub fn value_classes(&self) -> bool {
+        self.preview && self.javac >= 28 && self.source >= 28
+    }
+}
+
 pub struct FileData {
     pub file: FileId,
     pub path: PathBuf,
@@ -355,6 +361,7 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
                 VOLATILE_KW => Flags::VOLATILE.0,
                 DEFAULT_KW => Flags::DEFAULT.0,
                 STRICTFP_KW => Flags::STRICT.0,
+                VALUE_KW => Flags::VALUE_CLASS.0,
                 _ => 0,
             };
         }
@@ -371,7 +378,7 @@ pub enum ModTarget {
     Method { iface: bool },
 }
 
-const FLAG_NAMES: [(u32, &str); 13] = [
+const FLAG_NAMES: [(u32, &str); 14] = [
     (Flags::PUBLIC.0, "public"),
     (Flags::PRIVATE.0, "private"),
     (Flags::PROTECTED.0, "protected"),
@@ -385,6 +392,7 @@ const FLAG_NAMES: [(u32, &str); 13] = [
     (Flags::ABSTRACT.0, "abstract"),
     (Flags::STRICT.0, "strictfp"),
     (Flags::DEFAULT.0, "default"),
+    (Flags::VALUE_CLASS.0, "value"),
 ];
 
 fn flag_set(flags: u32) -> String {
@@ -402,6 +410,14 @@ fn first_flag(flags: u32) -> &'static str {
         .find(|(f, _)| flags & f != 0)
         .map(|(_, n)| *n)
         .unwrap_or("")
+}
+
+pub fn value_sealed_error(mods: Option<&ast::Modifiers>, at: Span) -> Option<Diagnostic> {
+    let mods = mods?;
+    (mods.has(VALUE_KW)
+        && !mods.has(ABSTRACT_KW)
+        && (mods.has(SEALED_KW) || mods.has(NON_SEALED_KW)))
+    .then(|| Diagnostic::error(messages::NON_ABSTRACT_VALUE_CLASS_SEALED).at(at))
 }
 
 pub fn strictfp_warning(flags: Flags, at: Span) -> Option<Diagnostic> {
@@ -424,9 +440,10 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
                 | Flags::FINAL.0
                 | Flags::ABSTRACT.0
                 | Flags::STRICT.0
-                | Flags::INTERFACE.0;
+                | Flags::INTERFACE.0
+                | Flags::VALUE_CLASS.0;
             if enumeration {
-                mask &= !(Flags::ABSTRACT.0 | Flags::FINAL.0);
+                mask &= !(Flags::ABSTRACT.0 | Flags::FINAL.0 | Flags::VALUE_CLASS.0);
             }
             if record {
                 mask &= !Flags::ABSTRACT.0;
@@ -442,9 +459,10 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
                 | Flags::FINAL.0
                 | Flags::ABSTRACT.0
                 | Flags::STRICT.0
-                | Flags::INTERFACE.0;
+                | Flags::INTERFACE.0
+                | Flags::VALUE_CLASS.0;
             if enumeration {
-                mask &= !(Flags::ABSTRACT.0 | Flags::FINAL.0);
+                mask &= !(Flags::ABSTRACT.0 | Flags::FINAL.0 | Flags::VALUE_CLASS.0);
             }
             if record {
                 mask &= !Flags::ABSTRACT.0;
@@ -486,7 +504,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
                 .at(at),
         );
     }
-    let disjoint: [(u32, u32); 6] = [
+    let disjoint: [(u32, u32); 7] = [
         (
             Flags::ABSTRACT.0,
             Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::DEFAULT.0,
@@ -499,6 +517,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
         (Flags::PUBLIC.0, Flags::PRIVATE.0 | Flags::PROTECTED.0),
         (Flags::PRIVATE.0, Flags::PUBLIC.0 | Flags::PROTECTED.0),
         (Flags::FINAL.0, Flags::VOLATILE.0),
+        (Flags::VALUE_CLASS.0, Flags::INTERFACE.0),
     ];
     for (i, (a, b)) in disjoint.iter().enumerate() {
         if i == 0
@@ -621,6 +640,10 @@ impl Discover<'_> {
                 enumeration: node.kind() == ENUM_DECL,
                 record: node.kind() == RECORD_DECL,
             };
+            self.diagnostics.extend(value_sealed_error(
+                decl.as_ref().and_then(decl_modifiers).as_ref(),
+                decl_span,
+            ));
             self.diagnostics
                 .extend(check_flags(target, Flags(checked), decl_span));
         }
@@ -1066,6 +1089,10 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 discover
                     .diagnostics
                     .extend(strictfp_warning(flags, decl_span));
+                discover.diagnostics.extend(value_sealed_error(
+                    decl_modifiers(&decl).as_ref(),
+                    decl_span,
+                ));
             }
             let target = ModTarget::TopClass {
                 enumeration: matches!(decl, ast::TypeDecl::EnumDecl(_)),
@@ -2208,7 +2235,13 @@ impl Sources {
                 let c = &self.classes()[i];
                 let flags = modifier_flags(self.decl(i).as_ref().and_then(decl_modifiers).as_ref());
                 let enum_final = c.node.kind == ENUM_DECL && !self.specialized_enum(i);
-                (c.is_interface, flags.contains(Flags::FINAL) || enum_final)
+                let value_final = flags.contains(Flags::VALUE_CLASS)
+                    && !flags.contains(Flags::ABSTRACT)
+                    && !c.is_interface;
+                (
+                    c.is_interface,
+                    flags.contains(Flags::FINAL) || enum_final || value_final,
+                )
             }
             None => {
                 let types = Types::new(model, &self.syms);
@@ -2472,6 +2505,11 @@ impl Sources {
             if class.node.kind == MODULE_DECL {
                 class_flags = 0x8000;
             }
+        } else if mods.as_ref().is_some_and(|m| m.has(VALUE_KW)) {
+            class_flags |= Flags::VALUE_CLASS.0;
+            if class_flags & Flags::ABSTRACT.0 == 0 {
+                class_flags |= Flags::FINAL.0;
+            }
         } else {
             class_flags |= Flags::SUPER.0;
         }
@@ -2551,6 +2589,13 @@ impl Sources {
         }
         let mut record: Option<RecordHeader> = None;
         let mut record_varargs = false;
+        let strict_fields = if self.options.value_classes()
+            && (is_record || class_flags & Flags::VALUE_CLASS.0 != 0)
+        {
+            Flags::STRICT.0
+        } else {
+            0
+        };
         if is_record {
             class_flags |= Flags::FINAL.0 | Flags::RECORD.0;
             flags = Flags(class_flags);
@@ -2585,7 +2630,7 @@ impl Sources {
                 fields.push(FieldInfo {
                     name: *name,
                     descriptor: Symbol::intern(&ty.erasure(&lcx).descriptor(&lcx)),
-                    flags: Flags(Flags::PRIVATE.0 | Flags::FINAL.0),
+                    flags: Flags(Flags::PRIVATE.0 | Flags::FINAL.0 | strict_fields),
                     generic_signature: needs_signature(ty),
                     ty: ty.clone(),
                     constant: None,
@@ -2797,6 +2842,9 @@ impl Sources {
                             raw_fflags.0 | decl_deprecation(f.syntax(), f.modifiers().as_ref());
                         if class.is_interface {
                             fflags |= Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0;
+                        } else if strict_fields != 0 && !is_record && fflags & Flags::STATIC.0 == 0
+                        {
+                            fflags |= Flags::FINAL.0 | strict_fields;
                         }
                         let mut fscope = scope.clone();
                         fscope.static_ctx = fflags & Flags::STATIC.0 != 0;
@@ -2883,7 +2931,16 @@ impl Sources {
                             raw_mflags,
                             token_span(file.file, &name_tok),
                         ));
-                        if let Some(d) = check_flags(
+                        let value_sync = class_flags & Flags::VALUE_CLASS.0 != 0
+                            && raw_mflags.contains(Flags::SYNCHRONIZED)
+                            && !raw_mflags.contains(Flags::STATIC);
+                        if value_sync {
+                            diagnostics.push(
+                                Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                                    .arg("synchronized")
+                                    .at(token_span(file.file, &name_tok)),
+                            );
+                        } else if let Some(d) = check_flags(
                             ModTarget::Method {
                                 iface: class.is_interface,
                             },

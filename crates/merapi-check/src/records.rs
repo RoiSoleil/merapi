@@ -132,7 +132,12 @@ pub fn implicit_canonical(
             pos,
         });
     }
-    stmts.extend(attr.component_assignments(&params, pos));
+    let assigns = attr.component_assignments(&params, pos);
+    if cx.sources.options.value_classes() {
+        stmts.splice(0..0, assigns);
+    } else {
+        stmts.extend(assigns);
+    }
     let names = params.iter().map(|p| attr.locals[p.index()].name).collect();
     let unit = MethodUnit {
         name: minfo.name,

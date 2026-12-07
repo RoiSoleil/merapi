@@ -712,6 +712,27 @@ pub const TYPE_FOUND_REQ_REFERENCE: MessageKey = MessageKey {
     raw: "compiler.err.type.found.req: {0:frag}, (compiler.misc.type.req.ref)",
 };
 
+pub const NON_ABSTRACT_VALUE_CLASS_SEALED: MessageKey = MessageKey {
+    code: "M2661",
+    merapi: "`sealed` and `non-sealed` only apply to abstract value classes",
+    javac: "'sealed' or 'non-sealed' modifiers are only applicable to abstract value classes",
+    ecj: "A value class can be sealed or non-sealed only if it is abstract",
+};
+
+pub const VALUE_TYPE_HAS_IDENTITY_SUPER_TYPE: MessageKey = MessageKey {
+    code: "M2662",
+    merapi: "the identity class `{1}` cannot be a supertype of the value class `{0}`",
+    javac: "The identity type {1} cannot be a supertype of the value type {0}",
+    ecj: "The identity class {1} cannot be a supertype of the value class {0}",
+};
+
+pub const VALUE_FINALIZE: MessageKey = MessageKey {
+    code: "M2663",
+    merapi: "value classes cannot declare a `finalize` method",
+    javac: "value classes cannot have finalize methods",
+    ecj: "A value class cannot override finalize()",
+};
+
 pub const USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE: MessageKey = MessageKey {
     code: "M2660",
     merapi: "`_` is not allowed here: it can only name an unused variable",
@@ -2153,6 +2174,13 @@ pub const IS_PREVIEW: MessageKey = MessageKey {
     javac: "{0} is a preview API and is disabled by default.\n  (use --enable-preview to enable preview APIs)",
     ecj: "{0} is a preview API and disabled by default. Use --enable-preview to enable",
     raw: "compiler.err.is.preview: {0}",
+};
+
+pub const DECLARED_USING_PREVIEW: MessageKey = MessageKey {
+    code: "W4070",
+    merapi: "{0} `{1}` is declared using a preview feature, which may be removed in a future release",
+    javac: "{0} {1} is declared using a preview feature, which may be removed in a future release.",
+    ecj: "You are using an API that is part of a preview feature and may be removed in future",
 };
 
 pub const IS_PREVIEW_WARN: MessageKey = MessageKey {

@@ -641,6 +641,12 @@ fn read_class_inner(
     if record.is_some() {
         flags |= Flags::RECORD;
     }
+    if cf.minor_version == 0xFFFF
+        && cf.major_version >= 72
+        && !flags.intersects(Flags(Flags::INTERFACE.0 | Flags::SUPER.0 | Flags::MODULE.0))
+    {
+        flags |= Flags::VALUE_CLASS;
+    }
     if !permitted.is_empty() {
         flags |= Flags::SEALED;
     }

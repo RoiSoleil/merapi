@@ -22,6 +22,7 @@ struct Inner {
     java_home: PathBuf,
     release: Option<u32>,
     backend: Backend,
+    preview: bool,
 }
 
 enum Backend {
@@ -91,16 +92,24 @@ fn split_package(internal: &str) -> &str {
 
 impl Platform {
     pub fn current(java_home: impl AsRef<Path>) -> Result<Platform> {
+        Platform::current_with_preview(java_home, false)
+    }
+
+    pub fn current_with_preview(java_home: impl AsRef<Path>, preview: bool) -> Result<Platform> {
         let java_home = java_home.as_ref();
         let image = JImage::open(modules_path(java_home))?;
-        Ok(Platform::new(
+        let mut platform = Platform::new(
             java_home,
             None,
             Backend::Image {
                 image,
                 modules: None,
             },
-        ))
+        );
+        if let Some(inner) = Arc::get_mut(&mut platform.inner) {
+            inner.preview = preview;
+        }
+        Ok(platform)
     }
 
     pub fn release(java_home: impl AsRef<Path>, release: u32) -> Result<Platform> {
@@ -154,6 +163,7 @@ impl Platform {
                 java_home: java_home.to_path_buf(),
                 release,
                 backend,
+                preview: false,
             }),
         }
     }
@@ -358,7 +368,16 @@ impl Platform {
             if !Platform::allowed(modules, module) {
                 return Ok(None);
             }
-            let mut path = String::with_capacity(internal_name.len() + 6);
+            let mut path = String::with_capacity(internal_name.len() + 24);
+            if self.inner.preview {
+                path.push_str("META-INF/preview/");
+                path.push_str(internal_name);
+                path.push_str(".class");
+                if let Some(location) = image.find_resource(module, &path)? {
+                    return image.read(&location).map(Some);
+                }
+                path.clear();
+            }
             path.push_str(internal_name);
             path.push_str(".class");
             return match image.find_resource(module, &path)? {

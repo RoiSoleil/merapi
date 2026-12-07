@@ -1028,6 +1028,28 @@ impl Attr<'_, '_> {
             let at = self.span_at(pos, node);
             self.check_preview_api(preview, class, simple, at);
         }
+        if self.cx.preview
+            && let Ok(info) = self.model().complete(class)
+            && info.flags.contains(merapi_model::Flags::VALUE_CLASS)
+        {
+            let kind = if info.flags.contains(merapi_model::Flags::RECORD) {
+                "record"
+            } else {
+                "class"
+            };
+            let simple = self.types().simple_name(class);
+            let simple = simple.rsplit('.').next().unwrap_or_default().to_string();
+            let at = self.span_at(pos, node);
+            if !self.constant_only {
+                self.cx.uses_preview.set(true);
+            }
+            self.warn(
+                "preview",
+                crate::messages::DECLARED_USING_PREVIEW,
+                at,
+                &[kind.to_string(), simple],
+            );
+        }
         self.check_auxiliary(class, pos, node);
         if !self.constant_only && crate::lint::is_proprietary(self.model(), class) {
             let simple = self.types().class_symbol(class);

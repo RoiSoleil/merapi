@@ -321,7 +321,16 @@ impl Attr<'_, '_> {
         let lock = match s.lock() {
             Some(e) => {
                 let v = self.value(&e);
-                if !v.is_error() && (!v.ty.is_reference() || matches!(v.ty, Type::Null)) {
+                let concrete_value = self.value_classes_enabled()
+                    && v.ty.class_id().is_some_and(|c| {
+                        self.model().complete(c).is_ok_and(|i| {
+                            i.flags.contains(merapi_model::Flags::VALUE_CLASS)
+                                && !i.flags.contains(merapi_model::Flags::ABSTRACT)
+                        })
+                    });
+                if !v.is_error()
+                    && (!v.ty.is_reference() || matches!(v.ty, Type::Null) || concrete_value)
+                {
                     let at = self.span_at(start(node), node);
                     let shown = self.display(&v.ty);
                     let key = if self.value_classes_enabled() {

@@ -364,6 +364,11 @@ pub fn method(
         };
         let explicit_at = all.iter().position(|s| ctor_call(s).is_some());
         let explicit = explicit_at.and_then(|i| ctor_call(&all[i]));
+        let late_super = cx.sources.options.value_classes()
+            && cx.info.flags.intersects(merapi_model::Flags(
+                merapi_model::Flags::RECORD.0 | merapi_model::Flags::VALUE_CLASS.0,
+            ));
+        let mut implicit_super = None;
         attr.scopes.push(Vec::new());
         let mut stmts_iter = all.into_iter();
         match explicit {
@@ -402,10 +407,15 @@ pub fn method(
                         attr.select_super = false;
                         call
                     };
-                    prologue.push(Stmt {
+                    let call = Stmt {
                         kind: StmtKind::Expr(call),
                         pos: body_pos,
-                    });
+                    };
+                    if late_super {
+                        implicit_super = Some(call);
+                    } else {
+                        prologue.push(call);
+                    }
                 }
             }
         }
@@ -422,6 +432,7 @@ pub fn method(
             let assigns = attr.component_assignments(&params, end_pos);
             prologue.extend(assigns);
         }
+        prologue.extend(implicit_super);
         attr.scopes.pop();
         let end = b
             .syntax()

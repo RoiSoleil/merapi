@@ -2,7 +2,10 @@ mod annotations;
 mod method;
 mod state;
 
-use merapi_check::ir::{ClassUnit, Const, Initializer, MethodKind, ModuleDirectives, StmtKind};
+use merapi_check::ir::{
+    ClassUnit, Const, ExprKind, Initializer, InvokeKind, MethodKind, ModuleDirectives, Stmt,
+    StmtKind,
+};
 use merapi_classfile::write::{Attr, ClassBuilder, ModuleAttr, ModuleExport, WriteError};
 use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
@@ -172,7 +175,7 @@ pub fn generate(
             (Const::String(s), _) => cb.pool.string_utf16(s),
         });
         let fb = cb.add_field(
-            access(f.flags, 0x50DF),
+            access(f.flags, 0x58DF),
             f.name.as_str(),
             f.descriptor.as_str(),
         );
@@ -230,13 +233,29 @@ pub fn generate(
                     g.param(p);
                 }
                 let mut stmts = body.stmts.iter();
-                if let MethodKind::Constructor { calls_this, .. } = m.kind {
-                    if let Some(first) = stmts.next() {
-                        g.gen_stmt(first);
+                match m.kind {
+                    MethodKind::Constructor { calls_this, .. }
+                        if unit.flags.contains(Flags::VALUE_CLASS) =>
+                    {
+                        if !calls_this {
+                            gen_instance_inits(&mut g, unit, true);
+                        }
+                        for s in stmts.by_ref() {
+                            g.gen_stmt(s);
+                            if !calls_this && is_super_call(s) {
+                                gen_instance_inits(&mut g, unit, false);
+                            }
+                        }
                     }
-                    if !calls_this {
-                        gen_initializers(&mut g, unit, false);
+                    MethodKind::Constructor { calls_this, .. } => {
+                        if let Some(first) = stmts.next() {
+                            g.gen_stmt(first);
+                        }
+                        if !calls_this {
+                            gen_initializers(&mut g, unit, false);
+                        }
                     }
+                    _ => {}
                 }
                 for s in stmts {
                     g.gen_stmt(s);
@@ -733,7 +752,7 @@ fn inner_classes(
                 inner_class,
                 outer_class,
                 inner_name,
-                access_flags: 0x0019,
+                access_flags: if unit.preview { 0x0039 } else { 0x0019 },
             });
             continue;
         }
@@ -756,6 +775,8 @@ fn inner_classes(
         let mut flags = info.flags.0 & 0x761F;
         if flags & Flags::INTERFACE.0 != 0 {
             flags |= Flags::ABSTRACT.0;
+        } else if unit.preview && !info.flags.contains(Flags::VALUE_CLASS) {
+            flags |= Flags::SUPER.0;
         }
         out.push(InnerClass {
             inner_class,
@@ -792,6 +813,36 @@ fn enter_inner(model: &Model, c: merapi_model::ClassId, entered: &mut Vec<merapi
     enter_inner(model, outer, entered);
     if !entered.contains(&c) {
         entered.push(c);
+    }
+}
+
+fn is_super_call(s: &Stmt) -> bool {
+    matches!(&s.kind, StmtKind::Expr(e) if matches!(&e.kind,
+        ExprKind::Invoke { kind: InvokeKind::Special, method, .. }
+            if method.name.as_str() == "<init>"))
+}
+
+fn gen_instance_inits<'u>(g: &mut MethodGen<'_, 'u>, unit: &'u ClassUnit, fields: bool) {
+    for init in unit.initializers.iter().filter(|i| !i.is_static()) {
+        match init {
+            Initializer::Field {
+                field,
+                value,
+                pos,
+                locals,
+                ..
+            } if fields => {
+                g.enter_table(locals);
+                g.gen_field_init(field, value, false, *pos);
+                g.leave_table();
+            }
+            Initializer::Block { locals, body, .. } if !fields => {
+                g.enter_table(locals);
+                g.gen_block(body);
+                g.leave_table();
+            }
+            _ => {}
+        }
     }
 }
 

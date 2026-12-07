@@ -45,6 +45,10 @@ impl Lang {
         }
     }
 
+    pub fn value_classes(self) -> bool {
+        self.preview && Feature::ValueClasses.preview_in(self.javac) && self.source >= self.javac
+    }
+
     pub fn string_templates(self) -> bool {
         Feature::StringTemplates.preview_in(self.javac)
     }
