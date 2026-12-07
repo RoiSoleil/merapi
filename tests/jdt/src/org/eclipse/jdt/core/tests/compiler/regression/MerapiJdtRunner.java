@@ -1,10 +1,14 @@
 package org.eclipse.jdt.core.tests.compiler.regression;
 
 import java.io.PrintWriter;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import junit.framework.AssertionFailedError;
 import junit.framework.Test;
@@ -22,7 +26,15 @@ public final class MerapiJdtRunner {
 		int totalRun = 0;
 		int totalPassed = 0;
 		StringBuilder summary = new StringBuilder();
+		List<String> names = new ArrayList<>();
 		for (String name : args) {
+			if (name.equals("all")) {
+				names.addAll(allTestClasses());
+			} else {
+				names.add(name);
+			}
+		}
+		for (String name : names) {
 			String className = name.contains(".") ? name : "org.eclipse.jdt.core.tests.compiler.regression." + name;
 			Class<?> testClass = Class.forName(className);
 			if (filter != null) {
@@ -78,4 +90,42 @@ public final class MerapiJdtRunner {
 		System.err.print(summary);
 		System.exit(0);
 	}
+
+	private static List<String> allTestClasses() throws Exception {
+		Path dir = Path.of(MerapiJdtRunner.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+				.resolve(MerapiJdtRunner.class.getPackageName().replace('.', '/'));
+		List<String> names = new ArrayList<>();
+		try (var files = Files.list(dir)) {
+			for (Path file : files.sorted().toList()) {
+				String fileName = file.getFileName().toString();
+				if (!fileName.endsWith(".class") || fileName.contains("$")) {
+					continue;
+				}
+				String simple = fileName.substring(0, fileName.length() - 6);
+				Class<?> type;
+				try {
+					type = Class.forName(MerapiJdtRunner.class.getPackageName() + "." + simple, false,
+							MerapiJdtRunner.class.getClassLoader());
+				} catch (Throwable e) {
+					continue;
+				}
+				if (Modifier.isAbstract(type.getModifiers()) || !junit.framework.TestCase.class.isAssignableFrom(type)
+						|| SKIPPED.contains(simple)) {
+					continue;
+				}
+				try {
+					if (Modifier.isStatic(type.getMethod("suite").getModifiers())
+							&& type.getMethod("suite").getDeclaringClass() == type) {
+						names.add(simple);
+					}
+				} catch (NoSuchMethodException e) {
+					continue;
+				}
+			}
+		}
+		return names;
+	}
+
+	private static final Set<String> SKIPPED = Set.of("TestAll", "TestAllRunJavac",
+			"RunComparableTests", "TestAllPerformance");
 }

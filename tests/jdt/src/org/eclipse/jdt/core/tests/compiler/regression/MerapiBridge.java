@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
 public final class MerapiBridge {
 	static final String BINARY = System.getProperty("merapi.binary");
 	static final String JAVA_HOME = System.getProperty("merapi.java.home", System.getProperty("java.home"));
-	static final long TIMEOUT = Long.getLong("merapi.timeout", 60);
+	static final long TIMEOUT = Long.getLong("merapi.timeout", 30);
+	static final long MAX_RSS_KB = Long.getLong("merapi.max.rss.kb", 1_500_000);
 	private static final Pattern HEADER = Pattern.compile("\\A\\d+\\. (ERROR|WARNING|INFO) in (.*?) \\(at line (\\d+)\\)\n", Pattern.DOTALL);
 	private static final Pattern HEADER_NO_LINE = Pattern.compile("\\A\\d+\\. (ERROR|WARNING|INFO) in (.*?)\n", Pattern.DOTALL);
 
@@ -58,9 +59,14 @@ public final class MerapiBridge {
 			Thread errReader = new Thread(() -> streams[1] = readAll(process.getErrorStream()));
 			errReader.start();
 			streams[0] = readAll(process.getInputStream());
-			if (!process.waitFor(TIMEOUT, TimeUnit.SECONDS)) {
-				process.destroyForcibly();
-				throw new IllegalStateException("merapi timed out: " + command);
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT);
+			while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
+				if (System.nanoTime() > deadline || residentKilobytes(process.pid()) > MAX_RSS_KB) {
+					process.destroyForcibly();
+					process.waitFor();
+					errReader.join();
+					throw new IllegalStateException("merapi timed out or ran out of memory: " + command);
+				}
 			}
 			errReader.join();
 			result.exit = process.exitValue();
@@ -73,6 +79,19 @@ public final class MerapiBridge {
 			throw new IllegalStateException(e);
 		}
 		return result;
+	}
+
+	private static long residentKilobytes(long pid) {
+		try {
+			for (String line : Files.readAllLines(Path.of("/proc/" + pid + "/status"))) {
+				if (line.startsWith("VmRSS:")) {
+					return Long.parseLong(line.replaceAll("[^0-9]", ""));
+				}
+			}
+		} catch (IOException | RuntimeException e) {
+			return 0;
+		}
+		return 0;
 	}
 
 	private static byte[] readAll(InputStream in) {
