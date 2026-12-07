@@ -129,6 +129,7 @@ The rungs are taken from ecj-non-regression-test's `projects.json`, so each one 
 | M9b ECJ mode | Annotation-based null analysis, resource leak analysis, ECJ command-line options, messages and warnings, JDT Core runner. | ECJ-specific test classes (`NullAnnotationTest`, `ResourceLeakTests`, `BatchCompilerTest`, ...) pass in `ecj` mode. |
 | M10 Completeness | Remaining jtreg and JDT failures, JDK modules, the whole ecj-non-regression-test corpus. | Rungs 11 and 12; jtreg langtools pass rate tracked toward parity; JDT Core compiler suite passes in `ecj` mode. |
 | M11 Java 28 | JDK 28 early-access support: `--release 28`/`-source 28`, its `ct.sym` and class file version, the language features and preview features of JDK 28 as they land in the EA builds, javac 28's diagnostics and lints. | The oracle runs against `javac` 28 EA; JDK 28 jtreg langtools tests for the new features pass. |
+| M12 Speed and memory | A final optimization pass on wall time, CPU and memory footprint, measured on the ladder rungs, the in-process Maven mode, the daemon and the ecj-non-regression-test corpus: profile every phase (perf, samply, heap profiles), cut allocations and resident memory (about 200 MB resident for 2.2 MB of sources on Jackson Core today), serial work, per-invocation costs and the embedded JVM's startup and JIT. | At least 6x warm `javac` on every rung 3-6 (CLI and in process), lower peak RSS than today on every rung, no rung slower than before. |
 
 ### Status (2026-12-02)
 
@@ -146,6 +147,7 @@ The rungs are taken from ecj-non-regression-test's `projects.json`, so each one 
 | M9 | Done | Warm-`javac` benchmark (`tests/bench/rungs.sh`, `tests/bench/warm.sh`): Merapi is faster than warm `javac` on rungs 3-6, 5.6x to 17.6x for the CLI and 5.8x to 14.5x in process (table below). Rung 10: Spring Framework 6.2.8 built by Gradle 8.14.2 forked to a Merapi JDK (`scripts/merapi-jdk.sh` over JDK 21, toolchain 21 for every task, `-Werror` removed for both compilers since `javac` 21 also fails on its `serial`/`deprecation` lints, `-J--add-exports` for Error Prone): the 57 `JavaCompile` tasks that have sources (`compileJava`, `compileTestJava`, `compileTestFixturesJava`, `compileJmhJava`, the multi-release `compileJava21Java`/`compileJava21TestJava`) pass with the same warnings as `javac` except the `[path]` warnings for `Class-Path` manifest entries (known gap of M7), and the tests compiled by Merapi give the same results as the `javac` build: `spring-core` 5098 tests and 5102 in `java21Test` (30 skipped each), `spring-context` 4048 (61 skipped), no failure. CLI daemon with a warm host JVM for processors and plug-ins (`docs/jvm-bridge.md` §9). Next: the owner's target of 6x warm `javac` on every rung (jackson-core is at 5.6x/5.8x: per-invocation costs, see below), then incremental compilation steps 2-3: a parse-tree cache across compilations, and Zinc/ECJ-like recompilation of the dependents of the classes whose API hash changed. |
 | M9b-M10 | In progress | |
 | M11 | Not started | |
+| M12 | Not started | |
 
 #### Warm-`javac` benchmark (2026-12-02)
 
