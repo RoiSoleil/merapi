@@ -2119,6 +2119,24 @@ pub fn attribute_with<'a>(
         attr.lint_exports(&cx, members);
         diagnostics.extend(attr.diags);
     }
+    if info.flags.contains(Flags::RECORD) {
+        let (ctors, rest): (Vec<MethodUnit>, Vec<MethodUnit>) = std::mem::take(&mut methods)
+            .into_iter()
+            .partition(|m| matches!(m.kind, MethodKind::Constructor { .. }));
+        let (implicit, explicit): (Vec<MethodUnit>, Vec<MethodUnit>) =
+            ctors.into_iter().partition(|m| {
+                matches!(
+                    m.kind,
+                    MethodKind::Constructor {
+                        generated: true,
+                        ..
+                    }
+                )
+            });
+        methods = explicit;
+        methods.extend(implicit);
+        methods.extend(rest);
+    }
     for (i, source) in header.methods.iter().enumerate() {
         if crate::records::is_generated(*source)
             && let Some(m) = crate::records::generated_method(&cx, i, decl_pos)
