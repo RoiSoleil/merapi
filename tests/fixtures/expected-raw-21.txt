@@ -233,6 +233,7 @@ basic/record-constructor-order
 basic/record-equals-overload
 basic/record-features
 basic/record-header-member-type
+basic/record-pattern-type-var-bound
 basic/recursion
 basic/release17
 basic/release8

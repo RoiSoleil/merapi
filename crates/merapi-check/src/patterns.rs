@@ -539,7 +539,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Type::TypeVar(v) => {
                     if !seen_vars.contains(v) {
                         seen_vars.push(*v);
-                        todo.push(types.upper_bound(&cur));
+                        todo.extend(types.type_var_bounds(*v));
                     }
                 }
                 Type::Class(c) if !c.args.is_empty() => {
