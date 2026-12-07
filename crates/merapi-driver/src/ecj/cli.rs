@@ -58,6 +58,7 @@ pub struct Config {
     pub pending_errors: Vec<String>,
     pub warnings: Vec<String>,
     pub emacs: bool,
+    pub processing: Vec<String>,
 }
 
 impl Config {
@@ -98,6 +99,7 @@ impl Config {
             pending_errors: Vec::new(),
             warnings: Vec::new(),
             emacs: false,
+            processing: Vec::new(),
         }
     }
 
@@ -623,17 +625,21 @@ pub fn configure(args: Vec<String>) -> Result<Config, String> {
             "-enableJavadoc" => enable_javadoc = true,
             "-Xemacs" => config.emacs = true,
             "-processorpath" | "-processor" | "--processor-module-path" | "-s" => {
-                next(&mut index, "")?;
+                let v = next(&mut index, "")?;
+                config.processing.extend([arg.clone(), v]);
             }
             "-proc:only" => {
+                config.processing.push(arg.clone());
                 disable_annotation_processing = false;
                 config.put(&format!("{C}generateClassFiles"), DISABLED);
             }
             "-proc:none" => {
+                config.processing.push(arg.clone());
                 disable_annotation_processing = true;
                 config.put(&format!("{C}processAnnotations"), DISABLED);
             }
             "-proc:full" => {
+                config.processing.push(arg.clone());
                 disable_annotation_processing = false;
                 config.put(&format!("{C}generateClassFiles"), ENABLED);
             }
@@ -702,7 +708,9 @@ pub fn configure(args: Vec<String>) -> Result<Config, String> {
                             primary_null_annotations_seen: &mut primary_null_annotations_seen,
                         },
                     )?;
-                } else if arg.starts_with("-A") || arg.starts_with("-X") || arg.starts_with("-J") {
+                } else if arg.starts_with("-A") {
+                    config.processing.push(arg.clone());
+                } else if arg.starts_with("-X") || arg.starts_with("-J") {
                 } else {
                     let directory = arg.strip_suffix("[-d").unwrap_or(&arg).to_string();
                     let destination = if directory.len() != arg.len() {

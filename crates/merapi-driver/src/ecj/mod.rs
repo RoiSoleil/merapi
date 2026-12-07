@@ -262,7 +262,11 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
     if config.enable_preview {
         out.push("--enable-preview".to_string());
     }
-    out.push("-proc:none".to_string());
+    if config.processing.is_empty() {
+        out.push("-proc:none".to_string());
+    } else {
+        out.extend(config.processing.iter().cloned());
+    }
     let debug: Vec<&str> = [
         ("org.eclipse.jdt.core.compiler.debug.lineNumber", "lines"),
         ("org.eclipse.jdt.core.compiler.debug.localVariable", "vars"),
