@@ -579,7 +579,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let vars = self.scopes.pop().unwrap_or_default();
             self.scopes[0].extend(vars);
         }
-        let vars = self.scopes.pop().unwrap_or_default();
+        let mut vars = self.scopes.pop().unwrap_or_default();
+        vars.sort_by_key(|v| v.slot);
         let _ = saved;
         if !vars.is_empty() {
             let end = self.code.here();
@@ -626,17 +627,24 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 .attributes
                 .insert(0, CodeAttr::LineNumberTable(lines));
         }
+        let mut at = self
+            .code
+            .attributes
+            .iter()
+            .position(|a| matches!(a, CodeAttr::StackMapTable(_)))
+            .unwrap_or(self.code.attributes.len());
         if self.opts.vars && !self.lvt.is_empty() {
-            let mut lvt = std::mem::take(&mut self.lvt);
-            lvt.sort_by_key(|v| v.index);
-            self.code.attributes.push(CodeAttr::LocalVariableTable(lvt));
-        }
-        if self.opts.vars && !self.lvtt.is_empty() {
-            let mut lvtt = std::mem::take(&mut self.lvtt);
-            lvtt.sort_by_key(|v| v.index);
+            let lvt = std::mem::take(&mut self.lvt);
             self.code
                 .attributes
-                .push(CodeAttr::LocalVariableTypeTable(lvtt));
+                .insert(at, CodeAttr::LocalVariableTable(lvt));
+            at += 1;
+        }
+        if self.opts.vars && !self.lvtt.is_empty() {
+            let lvtt = std::mem::take(&mut self.lvtt);
+            self.code
+                .attributes
+                .insert(at, CodeAttr::LocalVariableTypeTable(lvtt));
         }
         (self.code, self.uses_indy)
     }
