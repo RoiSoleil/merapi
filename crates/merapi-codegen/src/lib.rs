@@ -17,6 +17,7 @@ pub struct CodegenOptions {
     pub lines: bool,
     pub vars: bool,
     pub source: bool,
+    pub value_classes: bool,
 }
 
 fn generate_module(
@@ -471,7 +472,11 @@ pub fn generate(
     if !inner.is_empty() {
         cb.attributes.push(Attr::InnerClasses(inner));
     }
-    let loadable = loadable_descriptors(model, unit);
+    let loadable = if opts.value_classes {
+        loadable_descriptors(model, unit)
+    } else {
+        Vec::new()
+    };
     if !loadable.is_empty() {
         let mut data = Vec::with_capacity(2 + 2 * loadable.len());
         data.extend_from_slice(&(loadable.len() as u16).to_be_bytes());

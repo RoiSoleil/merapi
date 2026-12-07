@@ -1301,6 +1301,7 @@ pub fn compile(
             lines: debug.lines,
             vars: debug.vars,
             source: debug.source,
+            value_classes: lang.value_classes(),
         };
         let output_dir = options.output_dir.clone();
         let no_output = options.ecj.as_ref().is_some_and(|ecj| ecj.no_output());
