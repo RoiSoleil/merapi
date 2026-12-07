@@ -681,3 +681,4 @@ errors/var-below-source-10
 basic/final-constant-locals-not-stored
 basic/anonymous-extends-type-annotations
 basic/constant-true-assert-dropped
+basic/assertion-flag-field-order

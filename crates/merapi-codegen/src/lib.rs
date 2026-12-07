@@ -150,7 +150,20 @@ pub fn generate(
         model,
         descriptors: Vec::new(),
     };
-    for f in &unit.fields {
+    let assert_at = unit.uses_assert.then(|| {
+        unit.fields
+            .iter()
+            .position(|f| {
+                let name = f.name.as_str();
+                f.flags.contains(Flags::SYNTHETIC)
+                    && (name.starts_with("val$") || name.starts_with("this$"))
+            })
+            .unwrap_or(unit.fields.len())
+    });
+    for (fi, f) in unit.fields.iter().enumerate() {
+        if assert_at == Some(fi) {
+            cb.add_field(0x1018, "$assertionsDisabled", "Z");
+        }
         let constant = f.constant.as_ref().map(|c| match (c, &f.ty) {
             (Const::Int(v), _) => cb.pool.integer(*v),
             (Const::Long(v), _) => cb.pool.long(*v),
@@ -186,7 +199,7 @@ pub fn generate(
                 .extend(attrs);
         }
     }
-    if unit.uses_assert {
+    if assert_at == Some(unit.fields.len()) {
         cb.add_field(0x1018, "$assertionsDisabled", "Z");
     }
     let method_mask = if opts.major_version >= 61 {
