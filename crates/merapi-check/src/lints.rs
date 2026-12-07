@@ -10,6 +10,14 @@ use crate::ir::{BinaryOp, Const};
 use crate::lint_messages as lm;
 use crate::types::{fits, prim_widens};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SerialKind {
+    Class,
+    Enum,
+    Record,
+    Interface,
+}
+
 fn integral_value(c: &Const) -> Option<i64> {
     match c {
         Const::Int(v) => Some(i64::from(*v)),
@@ -277,14 +285,25 @@ impl Attr<'_, '_> {
         let anonymous =
             self.cx.sources.classes()[self.cx.index].kind == crate::enter::NestKind::Anonymous;
         if anonymous
-            || info.is_interface()
-            || info.flags.contains(Flags::ENUM)
             || info.flags.contains(Flags::ANNOTATION)
-            || info
-                .superclass_id()
-                .is_some_and(|c| self.model().class_name(c).as_str() == "java/lang/Record")
             || !self.serializable(&self.cx.this_type, "java/io/Serializable")
         {
+            return;
+        }
+        let kind = if info.is_interface() {
+            SerialKind::Interface
+        } else if info.flags.contains(Flags::ENUM) {
+            SerialKind::Enum
+        } else if info
+            .superclass_id()
+            .is_some_and(|c| self.model().class_name(c).as_str() == "java/lang/Record")
+        {
+            SerialKind::Record
+        } else {
+            SerialKind::Class
+        };
+        if kind != SerialKind::Class {
+            self.serial_special(kind, members, node);
             return;
         }
         let name = self.display(&Type::class(self.cx.class));
@@ -371,18 +390,7 @@ impl Attr<'_, '_> {
                 }
             }
             match f.name.as_str() {
-                "serialVersionUID" => {
-                    let args = std::slice::from_ref(&name);
-                    if !(f.flags.contains(Flags::STATIC) && f.flags.contains(Flags::FINAL)) {
-                        self.warn("serial", lm::IMPROPER_SVUID, fat, args);
-                    }
-                    if f.ty != Type::Primitive(PrimitiveType::Long) {
-                        self.warn("serial", lm::LONG_SVUID, fat, args);
-                    }
-                    if crate::body::field_constant(self.cx, fi).is_none() {
-                        self.warn("serial", lm::CONSTANT_SVUID, fat, args);
-                    }
-                }
+                "serialVersionUID" => self.serial_svuid(fi, fat),
                 "serialPersistentFields" => {
                     let wanted = Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::FINAL.0;
                     if f.flags.0 & wanted != wanted {
@@ -423,6 +431,203 @@ impl Attr<'_, '_> {
                 _ => {}
             }
         }
+    }
+
+    fn serial_svuid(&mut self, fi: usize, at: Span) {
+        use merapi_model::Flags;
+        let f = &self.cx.info.fields[fi];
+        let name = self.display(&Type::class(self.cx.class));
+        let args = std::slice::from_ref(&name);
+        if !(f.flags.contains(Flags::STATIC) && f.flags.contains(Flags::FINAL)) {
+            self.warn("serial", lm::IMPROPER_SVUID, at, args);
+        }
+        if f.ty != Type::Primitive(PrimitiveType::Long) {
+            self.warn("serial", lm::LONG_SVUID, at, args);
+        }
+        if crate::body::field_constant(self.cx, fi).is_none() {
+            self.warn("serial", lm::CONSTANT_SVUID, at, args);
+        }
+    }
+
+    fn serial_special(&mut self, kind: SerialKind, members: &[ast::Member], node: &SyntaxNode) {
+        let cx = self.cx;
+        let newer = cx.sources.options.javac >= 22;
+        let externalizable = kind != SerialKind::Interface
+            && newer
+            && self.serializable(&cx.this_type, "java/io/Externalizable");
+        if kind == SerialKind::Enum && newer {
+            let file = cx.sources.classes()[cx.index].file;
+            for constant in cx.sources.enum_constants(cx.index) {
+                let Some(index) = constant
+                    .body()
+                    .and_then(|b| cx.sources.class_at(file, b.syntax()))
+                else {
+                    continue;
+                };
+                let model = cx.model;
+                let (Ok(info), Some(header)) = (
+                    model.complete(cx.sources.classes()[index].id),
+                    cx.sources.header(model, index),
+                ) else {
+                    continue;
+                };
+                let body = cx.sources.members(index);
+                self.serial_members(kind, info, header, &body, node, externalizable);
+            }
+        }
+        self.serial_members(kind, cx.info, cx.header, members, node, externalizable);
+    }
+
+    fn serial_members(
+        &mut self,
+        kind: SerialKind,
+        info: &merapi_model::ClassInfo,
+        header: &crate::enter::Header,
+        members: &[ast::Member],
+        node: &SyntaxNode,
+        externalizable: bool,
+    ) {
+        use merapi_model::Flags;
+        for (mi, member) in members.iter().enumerate() {
+            match member {
+                ast::Member::FieldDecl(d) => {
+                    for v in d.declarators() {
+                        let Some(t) = v.name() else {
+                            continue;
+                        };
+                        let name = t.text().to_string();
+                        if !matches!(name.as_str(), "serialVersionUID" | "serialPersistentFields") {
+                            continue;
+                        }
+                        let at = self.span_at(t.text_range().start(), node);
+                        match (kind, name.as_str()) {
+                            (SerialKind::Enum, _) => {
+                                self.warn("serial", lm::INEFFECTUAL_SERIAL_FIELD_ENUM, at, &[name]);
+                            }
+                            (SerialKind::Record, "serialPersistentFields") => {
+                                self.warn("serial", lm::INEFFECTUAL_SERIAL_FIELD_RECORD, at, &[]);
+                            }
+                            (SerialKind::Interface, "serialPersistentFields") => {
+                                self.warn(
+                                    "serial",
+                                    lm::INEFFECTUAL_SERIAL_FIELD_INTERFACE,
+                                    at,
+                                    &[],
+                                );
+                            }
+                            _ => {
+                                if let Some(fi) =
+                                    info.fields.iter().position(|f| f.name.as_str() == name)
+                                {
+                                    self.serial_svuid(fi, at);
+                                }
+                            }
+                        }
+                    }
+                }
+                ast::Member::MethodDecl(_) => {
+                    let Some(i) = header
+                        .methods
+                        .iter()
+                        .position(|m| *m == crate::enter::MethodSource::Declared { member: mi })
+                    else {
+                        continue;
+                    };
+                    let Some(m) = info.methods.get(i) else {
+                        continue;
+                    };
+                    let name = m.name.as_str();
+                    let at = self.span_at(name_pos(member.syntax()), node);
+                    let shown = name.to_string();
+                    let serial = matches!(
+                        name,
+                        "writeObject"
+                            | "writeReplace"
+                            | "readObject"
+                            | "readObjectNoData"
+                            | "readResolve"
+                    );
+                    match kind {
+                        SerialKind::Enum => {
+                            if serial {
+                                self.warn(
+                                    "serial",
+                                    lm::INEFFECTUAL_SERIAL_METHOD_ENUM,
+                                    at,
+                                    &[shown],
+                                );
+                            } else if externalizable && self.extern_method(m) {
+                                self.warn(
+                                    "serial",
+                                    lm::INEFFECTUAL_EXTERN_METHOD_ENUM,
+                                    at,
+                                    &[shown],
+                                );
+                            }
+                        }
+                        SerialKind::Record => match name {
+                            "writeReplace" | "readResolve" => {
+                                self.serial_method(i, members, node, false);
+                            }
+                            "writeExternal" | "readExternal" => {
+                                if externalizable && self.extern_method(m) {
+                                    self.warn(
+                                        "serial",
+                                        lm::INEFFECTUAL_EXTERNALIZABLE_METHOD_RECORD,
+                                        at,
+                                        &[shown],
+                                    );
+                                }
+                            }
+                            _ if serial => {
+                                self.warn(
+                                    "serial",
+                                    lm::INEFFECTUAL_SERIAL_METHOD_RECORD,
+                                    at,
+                                    &[shown],
+                                );
+                            }
+                            _ => {}
+                        },
+                        SerialKind::Interface => match name {
+                            "readObject" | "readObjectNoData" | "writeObject" => {
+                                if !m.flags.contains(Flags::PRIVATE) {
+                                    self.warn(
+                                        "serial",
+                                        lm::NON_PRIVATE_METHOD_WEAKER_ACCESS,
+                                        at,
+                                        &[],
+                                    );
+                                }
+                            }
+                            "writeReplace" | "readResolve" if m.flags.contains(Flags::DEFAULT) => {
+                                self.warn("serial", lm::DEFAULT_INEFFECTIVE, at, &[]);
+                            }
+                            _ => {}
+                        },
+                        SerialKind::Class => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn extern_method(&self, m: &merapi_model::MethodInfo) -> bool {
+        use merapi_model::Flags;
+        let arg = match m.name.as_str() {
+            "writeExternal" => "java/io/ObjectOutput",
+            "readExternal" => "java/io/ObjectInput",
+            _ => return false,
+        };
+        m.flags.contains(Flags::PUBLIC)
+            && !m.flags.contains(Flags::STATIC)
+            && m.ret == Type::Void
+            && m.params.len() == 1
+            && self
+                .model()
+                .find(arg)
+                .is_some_and(|c| self.types().is_same_type(&m.params[0], &Type::class(c)))
     }
 
     fn serial_method(

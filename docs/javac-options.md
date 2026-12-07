@@ -117,7 +117,7 @@ output-file-clash) only run when their category is enabled.
 | `removal` | on, aggregated | done | |
 | `requires-automatic`, `requires-transitive-automatic` | off / on | done | `Check.checkModuleRequires` with `Log`'s fallback; untagged before javac 25. |
 | `restricted` | off | done | Calls of `@Restricted` methods. |
-| `serial` | off | partial | Classes: serialVersionUID, serialPersistentFields, instance fields, constructors, serialization method shapes, `Externalizable`; enums, records, interfaces and value classes planned. |
+| `serial` | off | done | `Check.SerialTypeVisitor`: classes (serialVersionUID, serialPersistentFields, instance fields, constructors, serialization method shapes, `Externalizable`), enums (with enum constant bodies), records and interfaces; `Externalizable` methods of enums and records from javac 22. |
 | `static` | off | done | |
 | `strictfp` | on (source 17+) | done | |
 | `text-blocks` | off | done | `TextBlockSupport.checkWhitespace`; suppressible from javac 26. |

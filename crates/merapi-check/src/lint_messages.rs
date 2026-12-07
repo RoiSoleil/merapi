@@ -517,3 +517,66 @@ pub const INEFFECTUAL_SERIAL_METHOD_EXTERNALIZABLE: MessageKey = MessageKey {
     javac: "serialization-related method {0} is not effective in an Externalizable class",
     ecj: "serialization-related method {0} is not effective in an Externalizable class",
 };
+
+pub const INEFFECTUAL_SERIAL_FIELD_INTERFACE: MessageKey = MessageKey {
+    code: "W4070",
+    merapi: "serialPersistentFields is not effective in an interface",
+    javac: "serialPersistentFields is not effective in an interface",
+    ecj: "serialPersistentFields is not effective in an interface",
+};
+
+pub const INEFFECTUAL_SERIAL_FIELD_ENUM: MessageKey = MessageKey {
+    code: "W4071",
+    merapi: "serialization-related field {0} is not effective in an enum class",
+    javac: "serialization-related field {0} is not effective in an enum class",
+    ecj: "serialization-related field {0} is not effective in an enum class",
+};
+
+pub const INEFFECTUAL_SERIAL_METHOD_ENUM: MessageKey = MessageKey {
+    code: "W4072",
+    merapi: "serialization-related method {0} is not effective in an enum class",
+    javac: "serialization-related method {0} is not effective in an enum class",
+    ecj: "serialization-related method {0} is not effective in an enum class",
+};
+
+pub const INEFFECTUAL_EXTERN_METHOD_ENUM: MessageKey = MessageKey {
+    code: "W4073",
+    merapi: "externalization-related method {0} is not effective in an enum class",
+    javac: "externalization-related method {0} is not effective in an enum class",
+    ecj: "externalization-related method {0} is not effective in an enum class",
+};
+
+pub const INEFFECTUAL_SERIAL_FIELD_RECORD: MessageKey = MessageKey {
+    code: "W4074",
+    merapi: "serialPersistentFields is not effective in a record class",
+    javac: "serialPersistentFields is not effective in a record class",
+    ecj: "serialPersistentFields is not effective in a record class",
+};
+
+pub const INEFFECTUAL_SERIAL_METHOD_RECORD: MessageKey = MessageKey {
+    code: "W4075",
+    merapi: "serialization-related method {0} is not effective in a record class",
+    javac: "serialization-related method {0} is not effective in a record class",
+    ecj: "serialization-related method {0} is not effective in a record class",
+};
+
+pub const INEFFECTUAL_EXTERNALIZABLE_METHOD_RECORD: MessageKey = MessageKey {
+    code: "W4076",
+    merapi: "externalization-related method {0} is not effective in a record class",
+    javac: "externalization-related method {0} is not effective in a record class",
+    ecj: "externalization-related method {0} is not effective in a record class",
+};
+
+pub const NON_PRIVATE_METHOD_WEAKER_ACCESS: MessageKey = MessageKey {
+    code: "W4077",
+    merapi: "serialization-related method declared non-private in an interface will prevent\n  classes implementing the interface from declaring the method as private",
+    javac: "serialization-related method declared non-private in an interface will prevent\n  classes implementing the interface from declaring the method as private",
+    ecj: "serialization-related method declared non-private in an interface will prevent\n  classes implementing the interface from declaring the method as private",
+};
+
+pub const DEFAULT_INEFFECTIVE: MessageKey = MessageKey {
+    code: "W4078",
+    merapi: "serialization-related default method from an interface will not be run by serialization for an implementing class",
+    javac: "serialization-related default method from an interface will not be run by serialization for an implementing class",
+    ecj: "serialization-related default method from an interface will not be run by serialization for an implementing class",
+};

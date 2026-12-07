@@ -538,6 +538,7 @@ lints/path-order
 lints/rawtypes-class-argument
 lints/requires-automatic
 lints/restricted
+lints/serial-kinds
 lints/serial-methods
 lints/serial-overrides
 lints/source8-internal-api
