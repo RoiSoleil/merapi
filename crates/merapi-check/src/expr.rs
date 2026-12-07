@@ -1185,7 +1185,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let outer = match qualifier {
             Some(q) => Some(q),
-            None => self.outer_instance_of(site, Some(at), pos),
+            None => self.outer_instance_of(site, true, Some(at), pos),
         };
         match outer {
             Some(o) => Self::insert_outer_arg(call, o),
@@ -1475,7 +1475,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let ty = q.ty.clone();
                     Some(Expr::new(ExprKind::NullCheck(Box::new(q)), ty, pos))
                 }
-                None => self.outer_instance_of(class, Some(at), pos),
+                None => self.outer_instance_of(class, false, Some(at), pos),
             };
             match outer {
                 Some(o) => Self::insert_outer_arg(&mut e, o),

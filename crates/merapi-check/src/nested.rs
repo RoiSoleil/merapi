@@ -238,9 +238,7 @@ pub fn anon_constructor(
                     pos,
                 ))
             } else {
-                cx.sources
-                    .instance_outer_class(cx.model, sup)
-                    .and_then(|o| attr.implicit_this(o, None, pos))
+                attr.outer_instance_of(sup, true, None, pos)
             };
             if let Some(o) = outer {
                 param_types.insert(0, o.ty.clone());
@@ -666,6 +664,7 @@ impl<'a> Attr<'a, '_> {
     pub fn outer_instance_of(
         &mut self,
         class: ClassId,
+        ctor_call: bool,
         at: Option<Span>,
         pos: TextSize,
     ) -> Option<Expr> {
@@ -676,7 +675,34 @@ impl<'a> Attr<'a, '_> {
             return self.early_outer_instance(i, at, pos);
         }
         let o = sources.instance_outer_class(self.model(), class)?;
-        self.implicit_this(o, at, pos)
+        let local = sources.class_index(class).is_some_and(|i| {
+            matches!(
+                sources.classes()[i].kind,
+                NestKind::Local | NestKind::Anonymous
+            )
+        });
+        if local || (ctor_call && class == self.cx.class) {
+            return self.exact_this(o, at, pos);
+        }
+        self.implicit_this_from(o, ctor_call, at, pos)
+    }
+
+    fn exact_this(&mut self, target: ClassId, at: Option<Span>, pos: TextSize) -> Option<Expr> {
+        if self.cx.class == target && !self.is_static {
+            return Some(Expr::new(ExprKind::This, self.cx.this_type.clone(), pos));
+        }
+        let level = self.cx.outers.iter().find(|l| l.class == target);
+        if let Some(l) = level
+            && l.instance
+            && !self.is_static
+        {
+            return Some(Expr::new(
+                ExprKind::OuterThis { class: l.class },
+                l.this_type.clone(),
+                pos,
+            ));
+        }
+        self.implicit_this(target, at, pos)
     }
 
     pub fn early_outer_instance(
@@ -726,8 +752,18 @@ impl<'a> Attr<'a, '_> {
         at: Option<Span>,
         pos: TextSize,
     ) -> Option<Expr> {
+        self.implicit_this_from(target, false, at, pos)
+    }
+
+    fn implicit_this_from(
+        &mut self,
+        target: ClassId,
+        skip_this: bool,
+        at: Option<Span>,
+        pos: TextSize,
+    ) -> Option<Expr> {
         let types = self.types();
-        if types.is_subclass(self.cx.class, target) {
+        if !skip_this && types.is_subclass(self.cx.class, target) {
             if self.is_static {
                 if let Some(at) = at {
                     self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
