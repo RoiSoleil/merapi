@@ -674,3 +674,4 @@ basic/annotated-static-member-of-parameterized
 basic/qualified-diamond-poly-argument
 basic/mref-typevar-intersection-bound-structural
 errors/illegal-forward-and-enum-static-ref
+errors/top-level-enum-record-modifiers

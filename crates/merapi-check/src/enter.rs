@@ -364,7 +364,7 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModTarget {
-    TopClass,
+    TopClass { enumeration: bool, record: bool },
     MemberClass { enumeration: bool, record: bool },
     Field { iface: bool },
     Ctor,
@@ -416,12 +416,22 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
     let access = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
     let f = flags.0;
     let mask = match target {
-        ModTarget::TopClass => {
-            Flags::PUBLIC.0
+        ModTarget::TopClass {
+            enumeration,
+            record,
+        } => {
+            let mut mask = Flags::PUBLIC.0
                 | Flags::FINAL.0
                 | Flags::ABSTRACT.0
                 | Flags::STRICT.0
-                | Flags::INTERFACE.0
+                | Flags::INTERFACE.0;
+            if enumeration {
+                mask &= !(Flags::ABSTRACT.0 | Flags::FINAL.0);
+            }
+            if record {
+                mask &= !Flags::ABSTRACT.0;
+            }
+            mask
         }
         ModTarget::MemberClass {
             enumeration,
@@ -491,7 +501,12 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
         (Flags::FINAL.0, Flags::VOLATILE.0),
     ];
     for (i, (a, b)) in disjoint.iter().enumerate() {
-        if i == 0 && matches!(target, ModTarget::TopClass | ModTarget::MemberClass { .. }) {
+        if i == 0
+            && matches!(
+                target,
+                ModTarget::TopClass { .. } | ModTarget::MemberClass { .. }
+            )
+        {
             continue;
         }
         if f & a != 0 && f & b != 0 {
@@ -503,8 +518,10 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
             );
         }
     }
-    if !matches!(target, ModTarget::TopClass | ModTarget::MemberClass { .. })
-        && f & (Flags::ABSTRACT.0 | Flags::NATIVE.0) != 0
+    if !matches!(
+        target,
+        ModTarget::TopClass { .. } | ModTarget::MemberClass { .. }
+    ) && f & (Flags::ABSTRACT.0 | Flags::NATIVE.0) != 0
         && f & Flags::STRICT.0 != 0
     {
         return Some(
@@ -1034,7 +1051,10 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             let pos = decl_keyword_pos(&decl);
             let decl_span = node_span(unit.file, pos, decl.syntax());
             let flags = modifier_flags(decl_modifiers(&decl).as_ref());
-            let checked = if matches!(decl, ast::TypeDecl::InterfaceDecl(_)) {
+            let checked = if matches!(
+                decl,
+                ast::TypeDecl::InterfaceDecl(_) | ast::TypeDecl::AnnotationTypeDecl(_)
+            ) {
                 Flags(flags.0 | Flags::INTERFACE.0)
             } else {
                 flags
@@ -1046,10 +1066,14 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 discover
                     .diagnostics
                     .extend(strictfp_warning(flags, decl_span));
-                discover
-                    .diagnostics
-                    .extend(check_flags(ModTarget::TopClass, checked, decl_span));
             }
+            let target = ModTarget::TopClass {
+                enumeration: matches!(decl, ast::TypeDecl::EnumDecl(_)),
+                record: matches!(decl, ast::TypeDecl::RecordDecl(_)),
+            };
+            discover
+                .diagnostics
+                .extend(check_flags(target, checked, decl_span));
             if flags.contains(Flags::PUBLIC) {
                 let stem = unit
                     .path
