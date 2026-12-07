@@ -226,7 +226,6 @@ fn largest_first<I: Sync, T: Send + Sync>(
 
 fn path_warnings(options: &Options) -> Vec<Diagnostic> {
     use crate::options::SearchPathKind;
-    use merapi_check::lint_messages as lm;
     let mut out = Vec::new();
     let mut lists: Vec<(SearchPathKind, Vec<PathBuf>)> = options
         .search_paths
@@ -239,45 +238,109 @@ fn path_warnings(options: &Options) -> Vec<Diagnostic> {
         lists.push((SearchPathKind::Class, std::env::split_paths(&cp).collect()));
     }
     for (kind, list) in &lists {
-        let mut seen: Vec<&PathBuf> = Vec::new();
+        let mut search = SearchPath {
+            kind: *kind,
+            seen: Vec::new(),
+            canonical: Vec::new(),
+        };
         for path in list {
-            if path.as_os_str().is_empty() || seen.contains(&path) {
-                continue;
+            if !path.as_os_str().is_empty() {
+                search.add_file(path, &mut out);
             }
-            seen.push(path);
-            let shown = merapi_diag::display_path(path);
-            let warning = |key| Diagnostic::warning(key).lint("path").arg(shown.clone());
-            if !path.exists() {
-                out.push(warning(lm::PATH_ELEMENT_NOT_FOUND));
-                continue;
-            }
-            if matches!(kind, SearchPathKind::Module | SearchPathKind::UpgradeModule)
-                || !path.is_file()
-            {
-                continue;
-            }
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+        }
+    }
+    out
+}
+
+struct SearchPath {
+    kind: crate::options::SearchPathKind,
+    seen: Vec<PathBuf>,
+    canonical: Vec<PathBuf>,
+}
+
+impl SearchPath {
+    fn add_file(&mut self, path: &Path, out: &mut Vec<Diagnostic>) {
+        use crate::options::SearchPathKind;
+        use merapi_check::lint_messages as lm;
+        if self.seen.iter().any(|p| p == path) {
+            return;
+        }
+        let shown = merapi_diag::display_path(path);
+        let warning = |key| Diagnostic::warning(key).lint("path").arg(shown.clone());
+        if !path.exists() {
+            out.push(warning(lm::PATH_ELEMENT_NOT_FOUND));
+            self.seen.push(path.to_path_buf());
+            return;
+        }
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if self.canonical.contains(&canonical) {
+            return;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let checked = !matches!(
+            self.kind,
+            SearchPathKind::Module | SearchPathKind::UpgradeModule
+        );
+        if checked && path.is_file() && !name.ends_with(".jmod") && name != "modules" {
             let lower = name.to_ascii_lowercase();
-            if name.ends_with(".jmod")
-                || name == "modules"
-                || lower.ends_with(".jar")
-                || lower.ends_with(".zip")
-            {
-                continue;
+            if !lower.ends_with(".jar") && !lower.ends_with(".zip") {
+                let mut magic = [0u8; 4];
+                let zip = std::fs::File::open(path)
+                    .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+                    .is_ok()
+                    && (magic == *b"PK\x03\x04" || magic == *b"PK\x05\x06");
+                if !zip {
+                    out.push(warning(lm::INVALID_ARCHIVE_FILE));
+                    return;
+                }
+                out.push(warning(lm::UNEXPECTED_ARCHIVE_FILE));
             }
-            let mut magic = [0u8; 4];
-            let zip = std::fs::File::open(path)
-                .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
-                .is_ok()
-                && (magic == *b"PK\x03\x04" || magic == *b"PK\x05\x06");
-            out.push(warning(if zip {
-                lm::UNEXPECTED_ARCHIVE_FILE
-            } else {
-                lm::INVALID_ARCHIVE_FILE
-            }));
+        }
+        self.seen.push(path.to_path_buf());
+        self.canonical.push(canonical);
+        if self.kind == SearchPathKind::Class && path.is_file() && name != "modules" {
+            for entry in jar_class_path(path) {
+                self.add_file(&entry, out);
+            }
+        }
+    }
+}
+
+fn jar_class_path(jar: &Path) -> Vec<PathBuf> {
+    let Ok(zip) = merapi_jimage::Zip::open(jar) else {
+        return Vec::new();
+    };
+    let mut manifest = None;
+    let _ = zip.scan_names(|offset, name| {
+        if name.eq_ignore_ascii_case(b"META-INF/MANIFEST.MF") {
+            manifest = Some(offset);
+        }
+    });
+    let Some(text) = manifest.and_then(|o| zip.read(o).ok()) else {
+        return Vec::new();
+    };
+    let jar = std::path::absolute(jar).unwrap_or_else(|_| jar.to_path_buf());
+    let base = jar.parent().unwrap_or(Path::new("/"));
+    crate::processing::manifest_class_path_entries(&String::from_utf8_lossy(&text))
+        .into_iter()
+        .map(|entry| normalize(&base.join(entry)))
+        .collect()
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c);
+                }
+            }
+            other => out.push(other),
         }
     }
     out

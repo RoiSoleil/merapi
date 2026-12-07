@@ -110,7 +110,7 @@ output-file-clash) only run when their category is enabled.
 | `output-file-clash` | off | done | Canonical paths of written class files, like `BaseFileManager.newOutputToPath`. |
 | `overloads` | off | done | `Check.checkPotentiallyAmbiguousOverloads`. |
 | `overrides` | off | done | `equals` without `hashCode`, varargs overriding. |
-| `path` | off | partial | Class path, source path and module path elements (`Locations.SearchPath.addFile`); manifest `Class-Path` not checked. |
+| `path` | off | done | Class path, source path and module path elements (`Locations.SearchPath.addFile`), with the manifest `Class-Path` entries of class path jars expanded recursively like `FSInfo.getJarClassPath` (CLI only, like the other path warnings). |
 | `preview` | on | partial | Preview notes. |
 | `processing` | off | done | Reported by the javac host. |
 | `rawtypes` | off | done | |

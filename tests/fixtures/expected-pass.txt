@@ -536,6 +536,7 @@ lints/override-interfaces
 lints/override-unchecked-ret
 lints/overrides-varargs
 lints/path
+lints/path-manifest
 lints/path-order
 lints/rawtypes-class-argument
 lints/requires-automatic

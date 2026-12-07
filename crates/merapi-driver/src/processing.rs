@@ -316,6 +316,25 @@ fn lists_providers(text: &[u8]) -> bool {
 }
 
 fn manifest_class_path(manifest: &str) -> Vec<String> {
+    class_path_value(manifest)
+        .map(|v| v.split_whitespace().map(decode_url).collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn manifest_class_path_entries(manifest: &str) -> Vec<String> {
+    class_path_value(manifest)
+        .map(|v| {
+            v.split_whitespace()
+                .filter(|e| {
+                    !e.contains(':') || e.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:"))
+                })
+                .map(decode_url)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn class_path_value(manifest: &str) -> Option<String> {
     let mut joined: Vec<String> = Vec::new();
     for line in manifest.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
@@ -327,14 +346,11 @@ fn manifest_class_path(manifest: &str) -> Vec<String> {
             joined.push(line.to_string());
         }
     }
-    joined
-        .iter()
-        .find_map(|l| {
-            let (name, value) = l.split_once(':')?;
-            name.eq_ignore_ascii_case("Class-Path").then_some(value)
-        })
-        .map(|v| v.split_whitespace().map(decode_url).collect())
-        .unwrap_or_default()
+    joined.iter().find_map(|l| {
+        let (name, value) = l.split_once(':')?;
+        name.eq_ignore_ascii_case("Class-Path")
+            .then(|| value.to_string())
+    })
 }
 
 fn decode_url(entry: &str) -> String {
