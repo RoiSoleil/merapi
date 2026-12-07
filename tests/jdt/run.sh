@@ -18,8 +18,8 @@ fi
 props=(
     "-Dmerapi.results=$results"
     "-Dmerapi.jdt.annotation=$out/org.eclipse.jdt.annotation.jar"
-    "-Dmerapi.jdt.annotation.v1=${JDT_CORE:-$HOME/git/eclipse.jdt.core}/org.eclipse.jdt.core.tests.compiler/lib/org.eclipse.jdt.annotation_1.2.100.v20241001-0914.jar"
-    "-Dmerapi.jdt.tests=${JDT_CORE:-$HOME/git/eclipse.jdt.core}/org.eclipse.jdt.core.tests.compiler"
+    "-Dmerapi.jdt.annotation.v1=$out/lib/org.eclipse.jdt.annotation_1.2.100.v20241001-0914.jar"
+    "-Dmerapi.jdt.tests=$out"
     "-Dcompliance=$compliance"
     "-Djdt.test.output_directory=$work"
 )

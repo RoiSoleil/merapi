@@ -72,12 +72,17 @@ done < <(grep -l $'^\xef\xbb\xbf' $(cat "$files") 2>/dev/null)
 "$jdk/bin/javac" -nowarn -proc:none -encoding UTF-8 -XDignore.symbol.file \
     --add-exports java.base/jdk.internal.misc=ALL-UNNAMED \
     -cp "$classpath:$out/org.eclipse.jdt.annotation.jar:$jdt/org.eclipse.jdt.core.compiler.batch/lib/javax23api.jar" \
-    -d "$out/classes" @"$files" 2>&1 | grep -E 'error|^[0-9]+ errors' | head -40 || true
+    -d "$out/classes" @"$files" > "$out/javac.log" 2>&1 || {
+    grep -E 'error' "$out/javac.log" | head -40
+    echo "compilation of the JDT tests failed, see $out/javac.log" >&2
+    exit 1
+}
 
 for dir in "${sources[@]}"; do
     (cd "$dir" && find . -type f ! -name '*.java' ! -name '*.class' -exec cp --parents {} "$out/classes" \;)
 done
 cp -r "$jdt/org.eclipse.jdt.core.tests.compiler/workspace" "$out/workspace"
+cp -r "$jdt/org.eclipse.jdt.core.tests.compiler/lib" "$out/lib"
 mkdir -p "$out/classes/META-INF"
 cp "$jdt/org.eclipse.jdt.core.tests.compiler/META-INF/MANIFEST.MF" "$out/classes/META-INF/"
 echo "$classpath:$out/org.eclipse.jdt.annotation.jar:$out/classes" > "$out/classpath.txt"

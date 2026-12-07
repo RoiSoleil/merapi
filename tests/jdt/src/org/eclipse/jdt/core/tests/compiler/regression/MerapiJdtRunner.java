@@ -23,8 +23,7 @@ public final class MerapiJdtRunner {
 		Path results = Path.of(System.getProperty("merapi.results", "jdt-results"));
 		Files.createDirectories(results);
 		String filter = System.getProperty("merapi.filter");
-		int totalRun = 0;
-		int totalPassed = 0;
+		int[] totals = new int[2];
 		StringBuilder summary = new StringBuilder();
 		List<String> names = new ArrayList<>();
 		for (String name : args) {
@@ -36,6 +35,27 @@ public final class MerapiJdtRunner {
 		}
 		for (String name : names) {
 			String className = name.contains(".") ? name : "org.eclipse.jdt.core.tests.compiler.regression." + name;
+			try {
+				runClass(className, results, filter, summary, totals);
+			} catch (Throwable e) {
+				String simple = className.substring(className.lastIndexOf('.') + 1);
+				totals[0]++;
+				Files.writeString(results.resolve(simple + ".txt"), "ERROR " + simple + "\n");
+				Files.writeString(results.resolve(simple + ".failures.txt"), "=== " + simple + "\n" + e + "\n");
+				String line = simple + ": 0/1 (class error: " + e + ")";
+				summary.append(line).append('\n');
+				System.err.println(line);
+			}
+		}
+		summary.append(String.format("TOTAL: %d/%d%n", totals[1], totals[0]));
+		Files.writeString(results.resolve("summary.txt"), summary.toString());
+		System.err.print(summary);
+		System.exit(0);
+	}
+
+	private static void runClass(String className, Path results, String filter, StringBuilder summary, int[] totals)
+			throws Exception {
+		{
 			Class<?> testClass = Class.forName(className);
 			for (String field : new String[] {"TESTS_PREFIX", "TESTS_NAMES", "TESTS_NUMBERS", "TESTS_RANGE"}) {
 				testClass.getField(field).set(null, null);
@@ -71,8 +91,8 @@ public final class MerapiJdtRunner {
 			});
 			suite.run(result);
 			int passed = (int) outcomes.values().stream().filter("PASS"::equals).count();
-			totalRun += outcomes.size();
-			totalPassed += passed;
+			totals[0] += outcomes.size();
+			totals[1] += passed;
 			String simple = testClass.getSimpleName();
 			try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(results.resolve(simple + ".txt")))) {
 				outcomes.forEach((test, outcome) -> out.println(outcome + " " + test));
@@ -88,10 +108,6 @@ public final class MerapiJdtRunner {
 			summary.append(line).append('\n');
 			System.err.println(line);
 		}
-		summary.append(String.format("TOTAL: %d/%d%n", totalPassed, totalRun));
-		Files.writeString(results.resolve("summary.txt"), summary.toString());
-		System.err.print(summary);
-		System.exit(0);
 	}
 
 	private static List<String> allTestClasses() throws Exception {

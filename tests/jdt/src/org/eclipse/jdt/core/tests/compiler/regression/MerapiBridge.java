@@ -58,7 +58,13 @@ public final class MerapiBridge {
 		}
 		Result result = new Result();
 		try {
-			Process process = builder.start();
+			Process process;
+			try {
+				process = builder.start();
+			} catch (IOException e) {
+				throw new IllegalStateException("cannot start " + command.get(0)
+						+ (MEMORY_MAX.isEmpty() ? "" : " (set -Dmerapi.memory.max= to run merapi without systemd-run)"), e);
+			}
 			process.getOutputStream().close();
 			byte[][] streams = new byte[2][];
 			Thread errReader = new Thread(() -> streams[1] = readAll(process.getErrorStream()));
@@ -127,6 +133,10 @@ public final class MerapiBridge {
 		Path sources;
 		try {
 			sources = Files.createTempDirectory("merapi-jdt");
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+		try {
 			List<String> arguments = new ArrayList<>();
 			Properties properties = new Properties();
 			for (Map.Entry<String, String> entry : options.entrySet()) {
@@ -175,10 +185,11 @@ public final class MerapiBridge {
 			if (result.exit != 0 && result.problemLog.isEmpty()) {
 				result.problemLog = result.stdout + result.stderr;
 			}
-			deleteTree(sources);
 			return result;
 		} catch (IOException e) {
 			throw new IllegalStateException(e);
+		} finally {
+			deleteTree(sources);
 		}
 	}
 
