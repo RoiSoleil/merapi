@@ -348,7 +348,7 @@ impl Bridges<'_> {
         let sources = self.sources;
         if let (Some(c), Some(o)) = (sources.class_index(class), sources.class_index(origin))
             && matches!(
-                sources.classes()[c].kind,
+                sources.classes()[o].kind,
                 NestKind::Local | NestKind::Anonymous
             )
             && sources.outermost(c) != sources.outermost(o)
