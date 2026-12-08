@@ -717,6 +717,7 @@ pub const NON_ABSTRACT_VALUE_CLASS_SEALED: MessageKey = MessageKey {
     merapi: "`sealed` and `non-sealed` only apply to abstract value classes",
     javac: "'sealed' or 'non-sealed' modifiers are only applicable to abstract value classes",
     ecj: "A value class can be sealed or non-sealed only if it is abstract",
+    raw: "compiler.err.non.abstract.value.class.cant.be.sealed.or.non.sealed",
 };
 
 pub const VALUE_TYPE_HAS_IDENTITY_SUPER_TYPE: MessageKey = MessageKey {
@@ -724,6 +725,7 @@ pub const VALUE_TYPE_HAS_IDENTITY_SUPER_TYPE: MessageKey = MessageKey {
     merapi: "the identity class `{1}` cannot be a supertype of the value class `{0}`",
     javac: "The identity type {1} cannot be a supertype of the value type {0}",
     ecj: "The identity class {1} cannot be a supertype of the value class {0}",
+    raw: "compiler.err.value.type.has.identity.super.type: {0}, {1}",
 };
 
 pub const VALUE_FINALIZE: MessageKey = MessageKey {
@@ -731,6 +733,7 @@ pub const VALUE_FINALIZE: MessageKey = MessageKey {
     merapi: "value classes cannot declare a `finalize` method",
     javac: "value classes cannot have finalize methods",
     ecj: "A value class cannot override finalize()",
+    raw: "compiler.err.value.finalize",
 };
 
 pub const USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE: MessageKey = MessageKey {
@@ -738,6 +741,7 @@ pub const USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE: MessageKey = MessageKey {
     merapi: "`_` is not allowed here: it can only name an unused variable",
     javac: "underscore not allowed here",
     ecj: "As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters",
+    raw: "compiler.err.use.of.underscore.not.allowed.non.variable",
 };
 
 pub const TYPE_FOUND_REQ_IDENTITY: MessageKey = MessageKey {
@@ -745,6 +749,7 @@ pub const TYPE_FOUND_REQ_IDENTITY: MessageKey = MessageKey {
     merapi: "expected an identity class type, found `{0}`",
     javac: "unexpected type\n  required: identity class\n  found:    {0}",
     ecj: "{0} is not a valid type's argument for the synchronized statement",
+    raw: "compiler.err.type.found.req: {0:frag}, (compiler.misc.type.req.identity)",
 };
 
 pub const TYPE_FOUND_REQ_CLASS_ARRAY: MessageKey = MessageKey {
@@ -752,6 +757,7 @@ pub const TYPE_FOUND_REQ_CLASS_ARRAY: MessageKey = MessageKey {
     merapi: "expected a class or array type, found `{0}`",
     javac: "unexpected type\n  required: class or array\n  found:    {0}",
     ecj: "Syntax error, insert \"Dimensions\" to complete ReferenceType",
+    raw: "compiler.err.type.found.req: {0}, (compiler.misc.type.req.class.array)",
 };
 
 pub const SELECTOR_TYPE_NOT_ALLOWED: MessageKey = MessageKey {
@@ -759,6 +765,7 @@ pub const SELECTOR_TYPE_NOT_ALLOWED: MessageKey = MessageKey {
     merapi: "selector type `{0}` is not allowed",
     javac: "selector type {0} is not allowed",
     ecj: "Cannot switch on a value of type {0}. Only convertible int values, strings or enum variables are permitted",
+    raw: "compiler.err.selector.type.not.allowed: {0}",
 };
 
 pub const PATTERN_NOT_APPLICABLE: MessageKey = MessageKey {
@@ -766,6 +773,7 @@ pub const PATTERN_NOT_APPLICABLE: MessageKey = MessageKey {
     merapi: "mismatched types: a pattern of type `{1}` is not applicable at `{0}`",
     javac: "incompatible types: pattern of type {1} is not applicable at {0}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.not.applicable.types: {0}, {1})",
 };
 
 pub const OVERRIDE_STATIC: MessageKey = MessageKey {
@@ -2181,6 +2189,7 @@ pub const DECLARED_USING_PREVIEW: MessageKey = MessageKey {
     merapi: "{0} `{1}` is declared using a preview feature, which may be removed in a future release",
     javac: "{0} {1} is declared using a preview feature, which may be removed in a future release.",
     ecj: "You are using an API that is part of a preview feature and may be removed in future",
+    raw: "compiler.warn.declared.using.preview: {0:kind}, {1}",
 };
 
 pub const IS_PREVIEW_WARN: MessageKey = MessageKey {

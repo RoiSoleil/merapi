@@ -1003,6 +1003,7 @@ pub(crate) const FRAGMENTS: &[(&str, &str, &str)] = &[
         "string templates",
         "",
     ),
+    ("compiler.misc.feature.value.classes", "value classes", ""),
     ("compiler.misc.resume.abort", "R)esume, A)bort>", ""),
     ("compiler.misc.bad.signature", "bad signature: {0}", "_"),
     (
