@@ -269,132 +269,190 @@ pub(crate) struct Collector {
 struct Strict {
     this_name: String,
     member_inner: bool,
+    interface: bool,
+    class_signature: Option<String>,
+    field: Symbol,
     name: Symbol,
     descriptor: Symbol,
     access: u16,
+    is_member: bool,
+    members: Vec<Member>,
 }
 
-fn parse_type(s: &[u8], at: &mut usize, raw: bool) -> Option<String> {
-    let c = *s.get(*at)?;
-    *at += 1;
-    let base = match c {
-        b'B' => "byte",
-        b'C' => "char",
-        b'D' => "double",
-        b'F' => "float",
-        b'I' => "int",
-        b'J' => "long",
-        b'S' => "short",
-        b'Z' => "boolean",
-        b'V' => "void",
-        b'[' => return Some(format!("{}[]", parse_type(s, at, raw)?)),
-        b'T' => {
-            let end = *at + s[*at..].iter().position(|&b| b == b';')?;
-            let name = std::str::from_utf8(&s[*at..end]).ok()?.to_string();
-            *at = end + 1;
-            return Some(name);
-        }
-        b'L' => return parse_class(s, at, raw),
-        _ => return None,
-    };
-    Some(base.to_string())
+struct Member {
+    inner: String,
+    outer: String,
+    name: String,
+    is_static: bool,
+    failed: bool,
+    outer_failed: bool,
 }
 
-fn parse_class(s: &[u8], at: &mut usize, raw: bool) -> Option<String> {
-    let mut out = String::new();
-    let mut first = true;
-    let mut outer_args = false;
-    loop {
-        let end = *at
-            + s[*at..]
-                .iter()
-                .position(|&b| matches!(b, b'<' | b';' | b'.'))?;
-        let name = std::str::from_utf8(&s[*at..end]).ok()?;
-        *at = end;
-        let shown = if raw {
-            name.replace(['/', '$'], ".")
-        } else {
-            let simple = name.rsplit('/').next().unwrap_or(name);
-            simple.rsplit('$').next().unwrap_or(simple).to_string()
-        };
-        if first {
-            out = shown;
-        } else if raw || outer_args {
-            out.push('.');
-            out.push_str(&shown);
-        } else {
-            out = shown;
-        }
-        first = false;
-        let mut has_args = false;
-        if s.get(*at) == Some(&b'<') {
-            *at += 1;
-            let mut args = Vec::new();
-            while s.get(*at) != Some(&b'>') {
-                let arg = match *s.get(*at)? {
-                    b'*' => {
-                        *at += 1;
-                        "?".to_string()
-                    }
-                    b'+' => {
-                        *at += 1;
-                        format!("? extends {}", parse_type(s, at, raw)?)
-                    }
-                    b'-' => {
-                        *at += 1;
-                        format!("? super {}", parse_type(s, at, raw)?)
-                    }
-                    _ => parse_type(s, at, raw)?,
-                };
-                args.push(arg);
-            }
-            *at += 1;
-            out.push('<');
-            out.push_str(&args.join(","));
-            out.push('>');
-            has_args = true;
-        }
-        outer_args = has_args;
-        match *s.get(*at)? {
-            b';' => {
-                *at += 1;
-                return Some(out);
-            }
-            b'.' => *at += 1,
-            _ => return None,
+struct Printer<'a> {
+    raw: bool,
+    vars: Vec<String>,
+    members: &'a [Member],
+}
+
+type TypeParams = Vec<(String, Vec<String>)>;
+
+impl Printer<'_> {
+    fn member(&self, internal: &str) -> Option<&Member> {
+        self.members
+            .iter()
+            .find(|m| m.inner == internal && !m.outer_failed)
+    }
+
+    fn class_name(&self, internal: &str) -> String {
+        match self.member(internal) {
+            Some(m) if self.raw => format!("{}.{}", self.class_name(&m.outer), m.name),
+            Some(m) if m.is_static || m.failed => m.name.clone(),
+            Some(m) => format!("{}.{}", self.class_name(&m.outer), m.name),
+            None if self.raw => internal.replace('/', "."),
+            None => internal.rsplit('/').next().unwrap_or(internal).to_string(),
         }
     }
-}
 
-fn method_params(sig: &str, raw: bool) -> Option<Vec<String>> {
-    let s = sig.as_bytes();
-    let mut at = 0;
-    if s.first() == Some(&b'<') {
-        let mut depth = 0;
-        while at < s.len() {
-            match s[at] {
-                b'<' => depth += 1,
-                b'>' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        at += 1;
-                        break;
+    fn ty(&mut self, s: &[u8], at: &mut usize) -> Option<String> {
+        let c = *s.get(*at)?;
+        *at += 1;
+        let base = match c {
+            b'B' => "byte",
+            b'C' => "char",
+            b'D' => "double",
+            b'F' => "float",
+            b'I' => "int",
+            b'J' => "long",
+            b'S' => "short",
+            b'Z' => "boolean",
+            b'V' => "void",
+            b'[' => return Some(format!("{}[]", self.ty(s, at)?)),
+            b'T' => {
+                let end = *at + s[*at..].iter().position(|&b| b == b';')?;
+                let name = std::str::from_utf8(&s[*at..end]).ok()?.to_string();
+                *at = end + 1;
+                if !self.vars.contains(&name) {
+                    self.vars.push(name.clone());
+                }
+                return Some(name);
+            }
+            b'L' => return self.class(s, at),
+            _ => return None,
+        };
+        Some(base.to_string())
+    }
+
+    fn class(&mut self, s: &[u8], at: &mut usize) -> Option<String> {
+        let mut out = String::new();
+        let mut flat = String::new();
+        let mut internal = String::new();
+        let mut first = true;
+        loop {
+            let end = *at
+                + s[*at..]
+                    .iter()
+                    .position(|&b| matches!(b, b'<' | b';' | b'.'))?;
+            let name = std::str::from_utf8(&s[*at..end]).ok()?;
+            *at = end;
+            if first {
+                internal = name.to_string();
+                flat = self.class_name(name);
+                out.clone_from(&flat);
+            } else {
+                internal.push('$');
+                internal.push_str(name);
+                match self.member(&internal) {
+                    Some(m) if self.raw || !(m.is_static || m.failed) => {
+                        out = format!("{out}.{name}");
+                        flat = self.class_name(&internal);
+                    }
+                    Some(_) => {
+                        flat = self.class_name(&internal);
+                        out.clone_from(&flat);
+                    }
+                    None => {
+                        flat.push('$');
+                        flat.push_str(name);
+                        out.clone_from(&flat);
                     }
                 }
-                _ => {}
             }
-            at += 1;
+            first = false;
+            if s.get(*at) == Some(&b'<') {
+                *at += 1;
+                let mut args = Vec::new();
+                while s.get(*at) != Some(&b'>') {
+                    let arg = match *s.get(*at)? {
+                        b'*' => {
+                            *at += 1;
+                            "?".to_string()
+                        }
+                        b'+' => {
+                            *at += 1;
+                            format!("? extends {}", self.ty(s, at)?)
+                        }
+                        b'-' => {
+                            *at += 1;
+                            format!("? super {}", self.ty(s, at)?)
+                        }
+                        _ => self.ty(s, at)?,
+                    };
+                    args.push(arg);
+                }
+                *at += 1;
+                out.push('<');
+                out.push_str(&args.join(","));
+                out.push('>');
+            }
+            match *s.get(*at)? {
+                b';' => {
+                    *at += 1;
+                    return Some(out);
+                }
+                b'.' => *at += 1,
+                _ => return None,
+            }
         }
     }
-    if s.get(at) != Some(&b'(') {
-        return None;
+
+    fn type_params(&mut self, s: &[u8], at: &mut usize) -> Option<TypeParams> {
+        let mut out = Vec::new();
+        if s.get(*at) != Some(&b'<') {
+            return Some(out);
+        }
+        *at += 1;
+        while s.get(*at) != Some(&b'>') {
+            let end = *at + s[*at..].iter().position(|&b| b == b':')?;
+            let name = std::str::from_utf8(&s[*at..end]).ok()?.to_string();
+            *at = end + 1;
+            let mut bounds = Vec::new();
+            if s.get(*at) != Some(&b':') {
+                bounds.push(self.ty(s, at)?);
+            }
+            while s.get(*at) == Some(&b':') {
+                *at += 1;
+                bounds.push(self.ty(s, at)?);
+            }
+            out.push((name, bounds));
+        }
+        *at += 1;
+        Some(out)
     }
-    at += 1;
-    let mut out = Vec::new();
-    while s.get(at) != Some(&b')') {
-        out.push(parse_type(s, &mut at, raw)?);
+
+    fn method(&mut self, sig: &str) -> Option<(TypeParams, Vec<String>)> {
+        let s = sig.as_bytes();
+        let mut at = 0;
+        let tparams = self.type_params(s, &mut at)?;
+        if s.get(at) != Some(&b'(') {
+            return None;
+        }
+        at += 1;
+        let mut out = Vec::new();
+        while s.get(at) != Some(&b')') {
+            out.push(self.ty(s, &mut at)?);
+        }
+        Some((tparams, out))
     }
-    Some(out)
 }
 
 impl Collector {
@@ -418,9 +476,14 @@ impl Collector {
         self.strict = Some(Strict {
             this_name: this_name.to_string(),
             member_inner: false,
+            interface: self.notes.access & 0x0200 != 0,
+            class_signature: None,
+            field: Symbol::intern(""),
             name: Symbol::intern(""),
             descriptor: Symbol::intern(""),
             access: 0,
+            is_member: false,
+            members: Vec::new(),
         });
     }
 
@@ -432,38 +495,48 @@ impl Collector {
         }
     }
 
-    fn method_display(&self, cp: &ConstantPool<'_>, signature: bool, raw: bool) -> String {
+    fn method_display(&self, cp: &ConstantPool<'_>, raw: bool) -> (String, String) {
         let Some(strict) = &self.strict else {
-            return String::new();
+            return (String::new(), String::new());
+        };
+        let simple = |name: &str| {
+            let simple = name.rsplit('/').next().unwrap_or(name);
+            simple.rsplit('$').next().unwrap_or(simple).to_string()
         };
         let name = if strict.name.as_str() == "<init>" {
             if raw {
                 strict.this_name.replace(['/', '$'], ".")
             } else {
-                let simple = strict
-                    .this_name
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&strict.this_name);
-                simple.rsplit('$').next().unwrap_or(simple).to_string()
+                simple(&strict.this_name)
             }
         } else {
             strict.name.as_str().to_string()
         };
+        let members: &[Member] = if strict.is_member {
+            &strict.members
+        } else {
+            &[]
+        };
+        let mut printer = Printer {
+            raw,
+            vars: Vec::new(),
+            members,
+        };
         let signature = self
             .method
             .signature_index
-            .filter(|_| signature)
             .and_then(|i| cp.utf8(i).ok())
             .map(|t| t.to_str_lossy().to_string());
-        let mut params = match &signature {
-            Some(sig) => method_params(sig, raw).unwrap_or_default(),
+        let (tparams, mut params) = match &signature {
+            Some(sig) => printer.method(sig).unwrap_or_default(),
             None => {
-                let mut params = method_params(strict.descriptor.as_str(), raw).unwrap_or_default();
+                let (tparams, mut params) = printer
+                    .method(strict.descriptor.as_str())
+                    .unwrap_or_default();
                 if strict.name.as_str() == "<init>" && strict.member_inner && !params.is_empty() {
                     params.remove(0);
                 }
-                params
+                (tparams, params)
             }
         };
         if strict.access & 0x0080 != 0
@@ -472,15 +545,103 @@ impl Collector {
         {
             *last = format!("{element}...");
         }
-        format!("{name}({})", params.join(","))
+        let prefix = if tparams.is_empty() {
+            String::new()
+        } else {
+            let names: Vec<&str> = tparams.iter().map(|(n, _)| n.as_str()).collect();
+            format!("<{}>", names.join(","))
+        };
+        let shown = format!("{prefix}{name}({})", params.join(","));
+        if raw {
+            return (shown, String::new());
+        }
+        let mut order: Vec<String> = tparams.iter().map(|(n, _)| n.clone()).collect();
+        for v in &printer.vars {
+            if !order.contains(v) {
+                order.push(v.clone());
+            }
+        }
+        let mut class_params = Vec::new();
+        if let Some(sig) = &strict.class_signature {
+            let mut at = 0;
+            class_params = printer
+                .type_params(sig.as_bytes(), &mut at)
+                .unwrap_or_default();
+        }
+        let mut lines = Vec::new();
+        let mut names = Vec::new();
+        for v in &order {
+            let (bounds, owner) = if let Some((_, b)) = tparams.iter().find(|(n, _)| n == v) {
+                (b.clone(), format!("method {shown}"))
+            } else if let Some((_, b)) = class_params.iter().find(|(n, _)| n == v) {
+                let kind = if strict.interface {
+                    "interface"
+                } else {
+                    "class"
+                };
+                (b.clone(), format!("{kind} {}", simple(&strict.this_name)))
+            } else {
+                continue;
+            };
+            names.push(v.clone());
+            lines.push(format!(
+                "\n    {v} extends {} declared in {owner}",
+                bounds.join(",")
+            ));
+        }
+        if names.is_empty() {
+            return (shown, String::new());
+        }
+        let head = if names.len() == 1 {
+            format!("\n  where {} is a type-variable:", names[0])
+        } else {
+            format!("\n  where {} are type-variables:", names.join(","))
+        };
+        (shown, head + &lines.concat())
     }
 
-    fn bad_param_annotations(&mut self, cp: &ConstantPool<'_>) {
-        let text = self.method_display(cp, true, false);
-        let raw = self.method_display(cp, true, true);
+    pub(crate) fn begin_field(&mut self, name: Symbol) {
+        if let Some(strict) = &mut self.strict {
+            strict.field = name;
+        }
+    }
+
+    fn bad_param_annotations_at(&mut self, cp: &ConstantPool<'_>, place: Place) {
+        let Some(strict) = &self.strict else {
+            return;
+        };
+        let (text, raw) = match place {
+            Place::Method => return self.bad_param_annotations(cp),
+            Place::Field => (
+                strict.field.as_str().to_string(),
+                strict.field.as_str().to_string(),
+            ),
+            Place::Class => {
+                let simple = strict
+                    .this_name
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&strict.this_name);
+                (
+                    simple.rsplit('$').next().unwrap_or(simple).to_string(),
+                    strict.this_name.replace(['/', '$'], "."),
+                )
+            }
+        };
         self.error = Some(BadClassDetail {
             text: format!("bad RuntimeInvisibleParameterAnnotations attribute: {text}"),
             raw: format!("(compiler.misc.bad.runtime.invisible.param.annotations: {raw})"),
+            where_clause: String::new(),
+        });
+    }
+
+    fn bad_param_annotations(&mut self, cp: &ConstantPool<'_>) {
+        let (text, where_clause) = self.method_display(cp, false);
+        let (raw, _) = self.method_display(cp, true);
+        self.error = Some(BadClassDetail {
+            text: format!("bad RuntimeInvisibleParameterAnnotations attribute: {text}"),
+            raw: format!("(compiler.misc.bad.runtime.invisible.param.annotations: {raw})"),
+            where_clause,
         });
     }
 
@@ -514,7 +675,7 @@ impl Collector {
                 match m.count {
                     None => m.count = Some(p.len()),
                     Some(n) if n != p.len() && self.strict.is_some() => {
-                        self.bad_param_annotations(cp);
+                        self.bad_param_annotations_at(cp, place);
                         return;
                     }
                     Some(n) if n != p.len() => {
@@ -536,6 +697,12 @@ impl Collector {
             }
             Attribute::Signature(index) if place == Place::Method => {
                 self.method.signature_index = Some(*index);
+            }
+            Attribute::Signature(index) if place == Place::Class => {
+                if let Some(strict) = &mut self.strict {
+                    strict.class_signature =
+                        cp.utf8(*index).ok().map(|t| t.to_str_lossy().to_string());
+                }
             }
             Attribute::MethodParameters(table) if place == Place::Method => {
                 self.method.method_parameters =
@@ -609,11 +776,42 @@ impl Collector {
             return;
         };
         for entry in table.iter() {
+            let Ok(Some(outer)) = cp.optional_class_name(entry.outer_class) else {
+                continue;
+            };
             if let Ok(inner) = cp.class_name(entry.inner_class)
                 && inner.as_bytes() == strict.this_name.as_bytes()
-                && let Ok(Some(_)) = cp.optional_class_name(entry.outer_class)
             {
                 strict.member_inner = entry.access_flags & (0x0008 | 0x0200) == 0;
+                strict.is_member = true;
+            }
+            let name = match entry.inner_name {
+                0 => "1".to_string(),
+                index => match cp.utf8(index) {
+                    Ok(name) if !name.as_bytes().is_empty() => name.to_str_lossy().to_string(),
+                    Ok(_) => "1".to_string(),
+                    Err(_) => continue,
+                },
+            };
+            let outer = outer.to_str_lossy().to_string();
+            strict.members.push(Member {
+                inner: format!("{outer}${name}"),
+                outer,
+                name,
+                is_static: entry.access_flags & 0x0008 != 0,
+                failed: false,
+                outer_failed: false,
+            });
+        }
+    }
+
+    pub(crate) fn mark_failed(&mut self, failed: impl Fn(&str) -> bool) {
+        if let Some(strict) = &mut self.strict
+            && strict.is_member
+        {
+            for m in &mut strict.members {
+                m.failed = m.inner != strict.this_name && failed(&m.inner);
+                m.outer_failed = m.outer != strict.this_name && failed(&m.outer);
             }
         }
     }
@@ -642,6 +840,7 @@ impl Collector {
                 self.error = Some(BadClassDetail {
                     text: format!("class file is invalid for class {flat}"),
                     raw: format!("(compiler.misc.bad.class.file: {flat})"),
+                    where_clause: String::new(),
                 });
                 return;
             }

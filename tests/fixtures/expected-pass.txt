@@ -709,3 +709,13 @@ lints/classfile-local-constructors
 lints/classfile-local-constructors-default
 lints/classfile-bad-param-annotations
 lints/classfile-bad-param-annotations-owner
+errors/erroneous-superclass-ctor
+lints/classfile-bad-param-annotations-generic
+lints/classfile-bad-param-annotations-nested
+lints/classfile-bad-param-annotations-field
+lints/classfile-bad-param-annotations-leak
+lints/classfile-param-annotations-interface
+lints/classfile-bad-param-annotations-member
+lints/classfile-bad-param-annotations-member-order
+lints/classfile-bad-param-annotations-member-deep
+errors/bad-class-file-import

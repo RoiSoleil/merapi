@@ -14,6 +14,7 @@ pub enum ErrorKind {
 pub struct BadClassDetail {
     pub text: String,
     pub raw: String,
+    pub where_clause: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

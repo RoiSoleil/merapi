@@ -870,6 +870,9 @@ impl Attr<'_, '_> {
                 if allow_type && let Some(m) = self.cx.scope.member_type(c, &name) {
                     return Resolved::Type(m);
                 }
+                if crate::enter::is_bad_class_file(model, c) {
+                    return Resolved::Error;
+                }
                 let location = self.types().location(c);
                 self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
                 Resolved::Error

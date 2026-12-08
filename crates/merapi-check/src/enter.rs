@@ -116,6 +116,7 @@ pub struct Supers {
     pub superclass: Option<Type>,
     pub interfaces: Vec<Type>,
     pub diagnostics: Vec<Diagnostic>,
+    pub superclass_error: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1873,17 +1874,25 @@ impl Sources {
                     }
                 }
             }
-            if !import.is_static()
-                && !import.is_on_demand()
-                && texts.len() >= 2
+            if (import.is_static() || !import.is_on_demand())
+                && class_segments >= 2
                 && let Some(d) = bad_class_file(
                     model,
                     class,
-                    span(fid, dot_pos(texts.len() - 2), import_end),
+                    span(fid, dot_pos(class_segments - 2), import_end),
                 )
             {
                 scope.diagnostics.push(d);
-                continue;
+                if import.is_static() && !import.is_on_demand() {
+                    let start = import.syntax().text_range().start();
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::STATIC_IMPORT_ONLY_CLASSES)
+                            .at(span(fid, start, import_end)),
+                    );
+                }
+                if import.is_static() || self.options.javac < 27 {
+                    continue;
+                }
             }
             if import.is_static() {
                 if import.is_on_demand() {
@@ -1974,6 +1983,7 @@ impl Sources {
             superclass: None,
             interfaces: Vec::new(),
             diagnostics: Vec::new(),
+            superclass_error: false,
         };
         let class = &self.classes()[index];
         if class.supers.get().is_none() && self.entering(index) {
@@ -2307,6 +2317,7 @@ impl Sources {
                     .or_else(|| Some(self.syms.object_type())),
                 interfaces: anon.map(|a| a.interfaces.clone()).unwrap_or_default(),
                 diagnostics: Vec::new(),
+                superclass_error: false,
             };
         }
         let file = &self.files[class.file];
@@ -2316,6 +2327,7 @@ impl Sources {
         let scope = scope;
         let types = Types::new(model, &self.syms);
         let mut superclass = None;
+        let mut superclass_error = false;
         let mut interfaces = Vec::new();
         if let Some(decl) = self.decl(index) {
             let (extends, implements) = match &decl {
@@ -2401,6 +2413,8 @@ impl Sources {
                     let ty = scope.resolve_type(&t, &mut diagnostics);
                     if check_super(&ty, t.syntax(), false, &mut diagnostics) {
                         superclass = Some(ty);
+                    } else {
+                        superclass_error = true;
                     }
                 }
                 if let Some(imp) = implements {
@@ -2453,6 +2467,7 @@ impl Sources {
             superclass,
             interfaces,
             diagnostics,
+            superclass_error,
         }
     }
 
@@ -5356,6 +5371,11 @@ impl TypeScope<'_> {
     }
 }
 
+pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {
+    matches!(model.source(class), merapi_model::ClassSource::ClassPath(_))
+        && model.complete(class).is_err_and(|e| e.detail.is_some())
+}
+
 pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
     if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
         return None;
@@ -5367,15 +5387,15 @@ pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnos
     let internal = internal.as_str();
     let simple = internal.rsplit('/').next().unwrap_or(internal);
     let simple = simple.rsplit('$').next().unwrap_or(simple);
-    Some(
-        Diagnostic::error(messages::CANT_ACCESS_BAD_CLASS_FILE)
-            .arg(simple)
-            .arg(path.to_string_lossy().into_owned())
-            .arg(detail.text.clone())
-            .arg(internal.replace(['/', '$'], "."))
-            .arg(detail.raw.clone())
-            .at(at),
-    )
+    let mut d = Diagnostic::error(messages::CANT_ACCESS_BAD_CLASS_FILE)
+        .arg(simple)
+        .arg(path.to_string_lossy().into_owned())
+        .arg(detail.text.clone())
+        .arg(internal.replace(['/', '$'], "."))
+        .arg(detail.raw.clone())
+        .at(at);
+    d.where_clause = detail.where_clause.clone();
+    Some(d)
 }
 
 pub fn primitive_of(kind: merapi_syntax::SyntaxKind) -> Option<PrimitiveType> {

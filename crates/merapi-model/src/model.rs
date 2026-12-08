@@ -1405,6 +1405,13 @@ impl Model {
         self.class_entry(class).name
     }
 
+    pub fn completion_failed(&self, class: ClassId) -> bool {
+        self.class_entry(class)
+            .info_cell()
+            .get()
+            .is_some_and(|r| r.is_err())
+    }
+
     pub fn class_module(&self, class: ClassId) -> ModuleId {
         self.class_entry(class).module
     }

@@ -2583,3 +2583,11 @@ pub const CANT_ACCESS_BAD_CLASS_FILE: MessageKey = MessageKey {
     ecj: "cannot access {0}\n  bad class file: {1}\n    {2}",
     raw: "compiler.err.cant.access: {3}, (compiler.misc.bad.class.file.header: {1:file}, {4})",
 };
+
+pub const STATIC_IMPORT_ONLY_CLASSES: MessageKey = MessageKey {
+    code: "M2665",
+    merapi: "static import only from classes and interfaces",
+    javac: "static import only from classes and interfaces",
+    ecj: "static import only from classes and interfaces",
+    raw: "compiler.err.static.imp.only.classes.and.interfaces",
+};

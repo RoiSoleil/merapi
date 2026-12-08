@@ -822,6 +822,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         }
+        if cands.is_empty() && crate::enter::is_bad_class_file(self.model(), site_class) {
+            return Expr::error(pos);
+        }
         if cands.is_empty() {
             if let Some(flags) = hidden {
                 let owner = self.types().class_symbol(site_class);
@@ -1154,6 +1157,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.in_prologue = prologue;
             return (Expr::error(pos), is_this);
         };
+        if !is_this
+            && let Some(index) = self.cx.sources.class_index(self.cx.class)
+            && self.cx.sources.supers(self.model(), index).superclass_error
+        {
+            self.in_prologue = prologue;
+            return (Expr::error(pos), is_this);
+        }
         let prev = std::mem::replace(&mut self.select_super, true);
         let ctx = crate::infer::CallContext {
             expected: None,

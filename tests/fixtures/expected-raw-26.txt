@@ -317,6 +317,7 @@ errors/annotation-targets
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
+errors/bad-class-file-import
 errors/bad-operands
 errors/candidate-scope-order
 errors/cant-resolve-method-args
@@ -350,6 +351,7 @@ errors/early-construction-method
 errors/early-construction-refs
 errors/early-construction-this
 errors/enum-constant-body-position
+errors/erroneous-superclass-ctor
 errors/exceptions
 errors/exceptions-ctors
 errors/exceptions-init
@@ -494,6 +496,13 @@ lints/cast-polymorphic
 lints/classfile
 lints/classfile-annotation-type
 lints/classfile-bad-param-annotations
+lints/classfile-bad-param-annotations-field
+lints/classfile-bad-param-annotations-generic
+lints/classfile-bad-param-annotations-leak
+lints/classfile-bad-param-annotations-member
+lints/classfile-bad-param-annotations-member-deep
+lints/classfile-bad-param-annotations-member-order
+lints/classfile-bad-param-annotations-nested
 lints/classfile-bad-param-annotations-owner
 lints/classfile-enum-default
 lints/classfile-inner-classes
@@ -501,12 +510,14 @@ lints/classfile-jar
 lints/classfile-local-constructors
 lints/classfile-local-constructors-default
 lints/classfile-param-annotations
+lints/classfile-param-annotations-interface
 lints/classfile-param-annotations-parameters
 lints/dangling-doc-comments
 lints/deprecated-types
 lints/exports
 lints/identity
 lints/identity-release
+lints/identity-requires
 lints/lambda-mref-raw-unchecked
 lints/maxwarns
 lints/missing-explicit-ctor-module
@@ -542,6 +553,7 @@ lints/werror-custom
 lints/werror-plain
 lints/where-numbering
 lints/xlint-basic
+lints/xlint-shifts
 lints/yield-call-release11
 modules/add-exports
 modules/add-exports-release
@@ -568,6 +580,11 @@ modules/system-illegal
 modules/system-none
 modules/too-many-modules
 modules/unnamed-not-visible
+processing/edit-trees
+processing/edit-trees-cr
+processing/edit-trees-errors
+processing/edit-trees-fallback
+processing/edit-trees-groups
 processing/edit-trees-header-comment
 processing/edit-trees-implicit
 processing/implicit-discovery

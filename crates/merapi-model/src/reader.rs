@@ -524,6 +524,7 @@ fn read_class_inner(
         *detail = Some(BadClassDetail {
             text: format!("class file contains wrong class: {wrong}"),
             raw: format!("(compiler.misc.class.file.wrong.class: {wrong})"),
+            where_clause: String::new(),
         });
         return Err(format!(
             "class file contains wrong class: {}",
@@ -744,6 +745,9 @@ fn read_class_inner(
     let mut fields = Vec::with_capacity(cf.fields.len());
     for f in cf.fields.iter() {
         let fname = sym(f.name(cp).map_err(fmt_err)?)?;
+        if let Some(c) = collector.as_mut() {
+            c.begin_field(fname);
+        }
         let fdesc_raw = f.descriptor(cp).map_err(fmt_err)?;
         let fdesc = sym(fdesc_raw)?;
         let mut fflags = Flags::from_access(f.access_flags);
@@ -806,6 +810,14 @@ fn read_class_inner(
         name.as_str(),
         "java/lang/invoke/MethodHandle" | "java/lang/invoke/VarHandle"
     );
+    if let Some(c) = collector.as_mut() {
+        let module = model.class_module(class);
+        c.mark_failed(|name| {
+            model
+                .find_class(module, name)
+                .is_some_and(|id| model.completion_failed(id))
+        });
+    }
     let mut methods = Vec::with_capacity(cf.methods.len());
     for (index, m) in cf.methods.iter().enumerate() {
         let mname = sym(m.name(cp).map_err(fmt_err)?)?;
