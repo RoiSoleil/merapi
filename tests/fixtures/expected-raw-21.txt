@@ -33,6 +33,7 @@ basic/concat-split
 basic/conditional-arg-captured-branch
 basic/conditional-arg-pattern-binding
 basic/conditional-poly-classification
+basic/constant-true-assert-dropped
 basic/constants
 basic/control-flow
 basic/ctor-explicit-type-args

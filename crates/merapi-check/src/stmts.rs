@@ -406,13 +406,15 @@ impl Attr<'_, '_> {
         let cond = self.condition(a.condition(), node);
         let detail = a.detail().map(|d| self.value(&d));
         let pos = start(node);
-        if self.cx.info.is_interface() {
-            let top = self.cx.sources.outermost(self.cx.index);
-            self.cx
-                .sources
-                .register_interface_assert(self.cx.model, top, self.cx.class, pos);
-        } else {
-            self.cx.uses_assert.set(true);
+        if !crate::flow::is_true(&cond) {
+            if self.cx.info.is_interface() {
+                let top = self.cx.sources.outermost(self.cx.index);
+                self.cx
+                    .sources
+                    .register_interface_assert(self.cx.model, top, self.cx.class, pos);
+            } else {
+                self.cx.uses_assert.set(true);
+            }
         }
         let at = self.span_at(pos, node);
         let args: Vec<Expr> = detail.iter().cloned().collect();

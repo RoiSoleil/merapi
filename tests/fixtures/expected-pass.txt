@@ -840,3 +840,4 @@ errors/bad-class-file-qualified-type
 lints/classfile-order-enter
 lints/classfile-order-lazy-constant
 lints/classfile-mref-overload-unread
+basic/constant-true-assert-dropped
