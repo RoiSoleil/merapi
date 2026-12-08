@@ -2744,6 +2744,22 @@ pub const ECJ_TYPE_NOT_VISIBLE: MessageKey = MessageKey {
     raw: "compiler.err.not.def.public.cant.access: {0}",
 };
 
+pub const ECJ_INTERNAL_TYPE_NAME: MessageKey = MessageKey {
+    code: "M3040",
+    merapi: "nested type `{0}` cannot be referenced using its binary name",
+    javac: "nested type {0} cannot be referenced using its binary name",
+    ecj: "The nested type {0} cannot be referenced using its binary name",
+    raw: "compiler.err.cant.resolve: {0}",
+};
+
+pub const CANNOT_GENERATE_CLASS_SYNTHETIC_CONFLICT: MessageKey = MessageKey {
+    code: "M3039",
+    merapi: "cannot generate class `{0}`: `{1}` conflicts with a compiler-synthesized symbol in `{0}`",
+    javac: "error while generating class {0}\n  (the symbol {1} conflicts with a compiler-synthesized symbol in {0})",
+    ecj: "error while generating class {0}\n  (the symbol {1} conflicts with a compiler-synthesized symbol in {0})",
+    raw: "compiler.err.cannot.generate.class: {0}, (compiler.misc.synthetic.name.conflict: {1}, {0})",
+};
+
 pub const NOT_IN_MODULE_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
     code: "M3026",
     merapi: "this file is not in a module on the module source path",

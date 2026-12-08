@@ -88,13 +88,26 @@ fn whole_expression(root: &SyntaxNode, range: TextRange) -> Option<TextRange> {
 }
 
 fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> Option<TextRange> {
-    if key == messages::CANT_RESOLVE_METHOD || key == messages::REF_AMBIGUOUS {
+    if key == messages::CANT_RESOLVE_METHOD
+        || key == messages::REF_AMBIGUOUS
+        || key == messages::CANT_APPLY_METHOD
+        || key == messages::CANT_APPLY_SYMBOLS
+    {
         let token = root.token_at_offset(range.start()).right_biased()?;
         let call = token
             .parent_ancestors()
             .find(|n| n.kind() == METHOD_CALL && n.text_range().contains_range(range))?;
         let name = method_name(&call)?;
         return range.contains_range(name).then_some(name);
+    }
+    if key == messages::CANT_ASSIGN_FINAL_FIELD {
+        let dot = root
+            .token_at_offset(range.start())
+            .right_biased()
+            .filter(|t| t.kind() == DOT)?;
+        let name = std::iter::successors(dot.next_token(), |t| t.next_token())
+            .find(|t| !t.kind().is_trivia())?;
+        return Some(name.text_range());
     }
     if key == messages::UNEXPECTED_RETURN_VALUE {
         let token = root.token_at_offset(range.start()).right_biased()?;

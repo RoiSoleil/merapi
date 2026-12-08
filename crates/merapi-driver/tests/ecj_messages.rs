@@ -264,3 +264,87 @@ fn foreach_over_type_variable_reuses_wildcard_bound_in_ecj_mode() {
         ]
     );
 }
+
+#[test]
+fn hidden_receiver_types_read_like_ecj() {
+    let i = "package p;
+interface I { void m(); }
+";
+    let j = "package p;
+interface J extends I {}
+";
+    let a = "package p;
+public class A implements I { public void m() {} }
+";
+    let b = "package p;
+public class B implements I { public void m() {} }
+";
+    let fac = "package p;
+public class Fac { public static J get() { return null; } }
+";
+    let user = "package q;
+class Use {
+  void f(boolean flag) {
+    var x = flag ? new p.A() : new p.B();
+    Runnable r = x::m;
+    x.m();
+    var y = p.Fac.get();
+    Runnable s = y::m;
+    y.m();
+    java.util.function.Supplier<Object> t = y::toString;
+  }
+}
+";
+    let Some(lines) = ecj_problems(
+        &[
+            ("I.java", i),
+            ("J.java", j),
+            ("A.java", a),
+            ("B.java", b),
+            ("Fac.java", fac),
+            ("Use.java", user),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The type I does not define m() that is applicable here",
+            "The type I is not visible",
+            "The type J does not define m() that is applicable here",
+            "The type J is not visible",
+            "The type J does not define toString() that is applicable here",
+        ]
+    );
+}
+
+#[test]
+fn final_assignments_after_errors_read_like_ecj() {
+    let src = "class H {
+  final int x = 1;
+  void m() {
+    final int b = 1;
+    b = 2;
+    this.x = 3;
+  }
+  void n() {
+    final int c = 1;
+    c = 2;
+    String s = 1;
+  }
+}
+";
+    let Some(lines) = ecj_problems(&[("H.java", src)], &["--release", "25"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The final local variable b cannot be assigned. It must be blank and not using a compound assignment",
+            "The final field H.x cannot be assigned",
+            "Type mismatch: cannot convert from int to String",
+        ]
+    );
+}

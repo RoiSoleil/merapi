@@ -1169,6 +1169,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !self.site_type_accessible(&v.ty)
         {
             let desc = format!("{}({})", name, self.types().display_list(&cand.params));
+            if self.cx.sources.options.ecj.active
+                && let Some(r) = &receiver_node
+            {
+                let shown = self.ecj_site_name(&v.ty, site_class);
+                let at = Span::new(self.cx.file, crate::unused::trimmed_range(r.syntax()));
+                self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, shown]);
+                return Expr::error(pos);
+            }
             let owner = self.types().class_symbol(cand.owner);
             self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, owner]);
             return Expr::error(pos);

@@ -1920,6 +1920,7 @@ pub fn attribute_with<'a>(
         diagnostics.extend(sources.supers(model, index).diagnostics.iter().cloned());
         diagnostics.extend(sources.header_diagnostics(model, header));
     }
+    let receiver_at = diagnostics.len();
     let decl = sources.decl(index);
     let is_enum = sources.is_enum(index);
     let decl_pos = sources.class_pos(index);
@@ -2543,7 +2544,7 @@ pub fn attribute_with<'a>(
         diagnostics.extend(tail);
     }
     if !member {
-        let tail = diagnostics.split_off(signature_at);
+        let tail = diagnostics.split_off(receiver_at);
         diagnostics.append(&mut receivers);
         diagnostics.extend(tail);
     }

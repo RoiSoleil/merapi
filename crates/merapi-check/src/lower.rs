@@ -1404,3 +1404,145 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
         });
     }
 }
+
+struct Member {
+    name: Symbol,
+    descriptor: Symbol,
+    method: bool,
+    flags: Flags,
+}
+
+pub fn synthetic_conflicts(
+    types: &crate::types::Types<'_>,
+    units: &[ClassUnit],
+) -> Vec<merapi_diag::Diagnostic> {
+    let model = types.model;
+    let index: FxHashMap<ClassId, usize> = units
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.class, i))
+        .collect();
+    let members = |class: ClassId| -> Vec<Member> {
+        if let Some(&i) = index.get(&class) {
+            let u = &units[i];
+            u.fields
+                .iter()
+                .map(|f| Member {
+                    name: f.name,
+                    descriptor: f.descriptor,
+                    method: false,
+                    flags: f.flags,
+                })
+                .chain(u.methods.iter().map(|m| Member {
+                    name: m.name,
+                    descriptor: m.descriptor,
+                    method: true,
+                    flags: m.flags,
+                }))
+                .collect()
+        } else {
+            let Ok(info) = model.complete(class) else {
+                return Vec::new();
+            };
+            info.fields
+                .iter()
+                .map(|f| Member {
+                    name: f.name,
+                    descriptor: f.descriptor,
+                    method: false,
+                    flags: f.flags,
+                })
+                .chain(info.methods.iter().map(|m| Member {
+                    name: m.name,
+                    descriptor: m.descriptor,
+                    method: true,
+                    flags: m.flags,
+                }))
+                .collect()
+        }
+    };
+    let mut out = Vec::new();
+    let mut first = None;
+    for u in units {
+        let top = crate::resolve::outermost_class(model, u.class);
+        if first.is_some_and(|f| f != top) {
+            continue;
+        }
+        let mut chain = vec![u.class];
+        let mut cur = u.class;
+        for _ in 0..64 {
+            match model
+                .complete(cur)
+                .ok()
+                .and_then(|i| i.superclass.as_ref().and_then(|s| s.class_id()))
+            {
+                Some(s) => {
+                    chain.push(s);
+                    cur = s;
+                }
+                None => break,
+            }
+        }
+        let chain: Vec<(ClassId, Vec<Member>)> =
+            chain.into_iter().map(|c| (c, members(c))).collect();
+        let synthetic_fields = u
+            .fields
+            .iter()
+            .filter(|f| f.flags.contains(Flags::SYNTHETIC))
+            .rev()
+            .map(|f| (f.pos, f.name, f.descriptor, false, f.flags));
+        let mut declared: Vec<(TextSize, Symbol, Symbol, bool, Flags)> = u
+            .fields
+            .iter()
+            .filter(|f| !f.flags.contains(Flags::SYNTHETIC))
+            .map(|f| (f.pos, f.name, f.descriptor, false, f.flags))
+            .chain(
+                u.methods
+                    .iter()
+                    .filter(|m| !m.flags.contains(Flags::SYNTHETIC))
+                    .map(|m| (m.pos, m.name, m.descriptor, true, m.flags)),
+            )
+            .collect();
+        declared.sort_by_key(|d| d.0);
+        let synthetic_methods = u
+            .methods
+            .iter()
+            .filter(|m| m.flags.contains(Flags::SYNTHETIC))
+            .map(|m| (m.pos, m.name, m.descriptor, true, m.flags));
+        for (pos, name, descriptor, method, flags) in
+            synthetic_fields.chain(declared).chain(synthetic_methods)
+        {
+            if flags.contains(Flags::BRIDGE) {
+                continue;
+            }
+            let synthetic = flags.contains(Flags::SYNTHETIC);
+            'chain: for (owner, ms) in &chain {
+                for m in ms {
+                    if m.name != name
+                        || m.method != method
+                        || m.descriptor != descriptor
+                        || m.flags.contains(Flags::BRIDGE)
+                        || m.flags.contains(Flags::SYNTHETIC) == synthetic
+                    {
+                        continue;
+                    }
+                    let location = if synthetic { *owner } else { u.class };
+                    out.push(
+                        merapi_diag::Diagnostic::error(
+                            crate::messages::CANNOT_GENERATE_CLASS_SYNTHETIC_CONFLICT,
+                        )
+                        .arg(types.class_symbol(location))
+                        .arg(name.to_string())
+                        .at(merapi_span::Span::new(
+                            u.file,
+                            merapi_span::TextRange::empty(pos),
+                        )),
+                    );
+                    first = Some(top);
+                    break 'chain;
+                }
+            }
+        }
+    }
+    out
+}

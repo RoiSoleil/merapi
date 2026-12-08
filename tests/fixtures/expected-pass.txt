@@ -937,3 +937,10 @@ errors/early-assignment-release24
 errors/foreach-typevar-implicit-lambda
 lints/find-boolean-numeric
 errors/early-reference-messages
+errors/synthetic-name-conflict
+errors/synthetic-outer-this-conflict
+errors/flat-binary-name-member
+errors/receiver-header-order
+errors/sealed-member-permits-order
+errors/supertype-kind-positions
+errors/receiver-qualifier-access

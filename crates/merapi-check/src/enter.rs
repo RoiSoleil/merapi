@@ -1912,15 +1912,24 @@ impl Sources {
                 && class_segments >= 2
                 && !self.class_visible(model, class, file.module, file.package)
             {
+                let (from, to) = if self.options.ecj.active {
+                    (
+                        name.syntax().text_range().start(),
+                        dots.get(class_segments - 1)
+                            .map_or(name.syntax().text_range().end(), |d| d.text_range().start()),
+                    )
+                } else {
+                    (dot_pos(class_segments - 2), import_end)
+                };
                 scope.diagnostics.push(
                     Diagnostic::error(messages::CLASS_NOT_PUBLIC)
-                        .arg(if self.syms.raw {
+                        .arg(if self.syms.raw || self.options.ecj.active {
                             texts[..class_segments].join(".")
                         } else {
                             texts[class_segments - 1].clone()
                         })
                         .arg(texts[..class_segments - 1].join("."))
-                        .at(span(fid, dot_pos(class_segments - 2), import_end)),
+                        .at(span(fid, from, to)),
                 );
                 continue;
             }
@@ -2686,7 +2695,15 @@ impl Sources {
                     return false;
                 };
                 let (is_iface, is_final) = self.source_flags(model, id);
-                let pos = node.text_range().start();
+                let pos = if self.options.ecj.active {
+                    node.text_range().start()
+                } else {
+                    node.children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .filter(|t| t.kind() == DOT)
+                        .last()
+                        .map_or_else(|| node.text_range().start(), |t| t.text_range().start())
+                };
                 if want_interface && !is_iface {
                     d.push(
                         Diagnostic::error(messages::INTERFACE_EXPECTED)
@@ -5995,16 +6012,48 @@ impl TypeScope<'_> {
                     TypeOrPackage::Package(p) => {
                         let internal = format!("{}/{}", p.replace('.', "/"), name);
                         let file_data = &self.sources.files[self.file_index];
-                        if let Some(c) = self.sources.find(self.model, self.file_index, &internal) {
+                        let found = self.sources.find(self.model, self.file_index, &internal);
+                        let nested = found.is_some_and(|c| {
+                            self.model.complete(c).is_ok_and(|i| {
+                                !matches!(i.nesting, merapi_model::Nesting::TopLevel)
+                            })
+                        });
+                        if nested && self.sources.options.ecj.active {
+                            diagnostics.push(
+                                Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
+                                    .arg(format!("{p}.{name}"))
+                                    .at(span(
+                                        file,
+                                        q.syntax().text_range().start(),
+                                        name_tok.text_range().end(),
+                                    )),
+                            );
+                            return TypeOrPackage::Missing;
+                        }
+                        if let Some(c) = found.filter(|_| !nested) {
                             if !self.sources.class_visible(
                                 self.model,
                                 c,
                                 file_data.module,
                                 file_data.package,
                             ) {
+                                let ecj = self.sources.options.ecj.active;
+                                let at = if ecj {
+                                    span(
+                                        file,
+                                        q.syntax().text_range().start(),
+                                        name_tok.text_range().end(),
+                                    )
+                                } else {
+                                    at
+                                };
                                 diagnostics.push(
                                     Diagnostic::error(messages::CLASS_NOT_PUBLIC)
-                                        .arg(name)
+                                        .arg(if self.sources.syms.raw || ecj {
+                                            format!("{p}.{name}")
+                                        } else {
+                                            name.to_string()
+                                        })
                                         .arg(p)
                                         .at(at),
                                 );

@@ -331,7 +331,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         let (Some(category), Some(label)) = (d.lint, &d.primary) else {
             return false;
         };
-        if !lint::suppressible(category) || lint::flags(d).root {
+        if !lint::suppressible(category) || lint::flags(d).root || self.preview_version <= 25 {
             return false;
         }
         let at = lint_position(d, label);

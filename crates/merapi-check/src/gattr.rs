@@ -636,6 +636,15 @@ impl Attr<'_, '_> {
         let first = segments.first()?;
         let mut current = match self.scope.lookup_type_in_scope(first.text(), name) {
             crate::enter::Lookup::Found(c) => Qualifier::Class(c),
+            crate::enter::Lookup::Ambiguous(a, b) => {
+                let at = self.span_at(first.text_range().start(), node);
+                let args = self
+                    .cx
+                    .sources
+                    .ambiguity_args(self.model(), first.text(), a, b);
+                self.error(messages::REF_AMBIGUOUS, at, &args);
+                return None;
+            }
             _ if segments.len() > 1 => Qualifier::Package(first.text().to_string()),
             _ => {
                 let at = self.span_at(first.text_range().start(), node);
@@ -666,6 +675,21 @@ impl Attr<'_, '_> {
                     let file_index = self.cx.scope.file_index;
                     let internal = format!("{}/{}", p.replace('.', "/"), text);
                     if let Some(c) = self.cx.sources.find(self.model(), file_index, &internal) {
+                        let file = &self.cx.sources.files[file_index];
+                        if !self.cx.sources.class_visible(
+                            self.model(),
+                            c,
+                            file.module,
+                            file.package,
+                        ) {
+                            let shown = if self.syms().raw || self.syms().ecj {
+                                format!("{p}.{text}")
+                            } else {
+                                text
+                            };
+                            self.error(messages::CLASS_NOT_PUBLIC, at, &[shown, p]);
+                            return None;
+                        }
                         Qualifier::Class(c)
                     } else if i + 1 < segments.len() {
                         Qualifier::Package(format!("{p}.{text}"))
@@ -679,7 +703,21 @@ impl Attr<'_, '_> {
                             .files
                             .iter()
                             .any(|f| f.package.as_str() == package && f.module == module);
-                        if !self.model().package_exists(pid) && !has_sources {
+                        let package_at = Span::new(
+                            self.cx.file,
+                            merapi_span::TextRange::new(
+                                dots[0].text_range().start(),
+                                dots[i - 1].text_range().start(),
+                            ),
+                        );
+                        if let Some(d) = crate::modules::invisible_package(
+                            self.model(),
+                            module,
+                            &package,
+                            package_at,
+                        ) {
+                            self.diags.push(d);
+                        } else if !self.model().package_exists(pid) && !has_sources {
                             self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[p]);
                         } else {
                             self.error(

@@ -1064,6 +1064,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         if let Some(fragment) = self.inaccessible_receiver(&q, &lookup) {
+            if self.cx.sources.options.ecj.active
+                && let Qual::Expr(e) = &q
+                && let Some(info) = lookup.method.and_then(|id| self.model().method(id))
+            {
+                let short = crate::unused::Short(self.model());
+                let site = self
+                    .types()
+                    .erasure(&e.ty)
+                    .class_id()
+                    .map_or_else(|| short.short_type(&e.ty), |c| self.ecj_site_name(&e.ty, c));
+                let params: Vec<String> = info.params.iter().map(|t| short.short_type(t)).collect();
+                let text = format!(
+                    "The type {site} does not define {}({}) that is applicable here",
+                    info.name,
+                    params.join(", ")
+                );
+                self.functional_error(at, &fragment, &text);
+                return Expr::error(pos);
+            }
             self.mref_error(
                 m,
                 LookupError {

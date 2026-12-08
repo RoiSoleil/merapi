@@ -35,18 +35,26 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                         .any(|s| s.class_id() == Some(cx.class))
                 });
                 if !direct {
-                    let kind = if cx.info.is_interface() {
-                        "interface"
+                    let detail = if sources.options.javac < 25 {
+                        format!(
+                            "subclass {} must extend sealed class",
+                            cx.types.class_display(sub)
+                        )
+                    } else if cx.info.is_interface() {
+                        format!(
+                            "{} {} must extend sealed interface",
+                            cx.types.kind_name(sub),
+                            cx.types.class_display(sub)
+                        )
                     } else {
-                        "class"
+                        format!(
+                            "class {} must extend sealed class",
+                            cx.types.class_display(sub)
+                        )
                     };
                     out.push(
                         Diagnostic::error(messages::INVALID_PERMITS_CLAUSE)
-                            .arg(format!(
-                                "{} {} must extend sealed {kind}",
-                                cx.types.kind_name(sub),
-                                cx.types.class_display(sub)
-                            ))
+                            .arg(detail)
                             .at(node_span(
                                 cx.file,
                                 crate::attr::start(t.syntax()),

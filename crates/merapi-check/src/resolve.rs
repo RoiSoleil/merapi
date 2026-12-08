@@ -887,7 +887,17 @@ impl Attr<'_, '_> {
                 let module = self.cx.sources.files[file_index].module;
                 if let Some(c) = self.cx.sources.find(model, file_index, &internal) {
                     if !self.class_accessible(c) {
-                        self.error(messages::CLASS_NOT_PUBLIC, at, &[name, p]);
+                        let shown = if self.syms().raw || self.syms().ecj {
+                            format!("{p}.{name}")
+                        } else {
+                            name.to_string()
+                        };
+                        let at = if self.syms().ecj {
+                            Span::new(self.cx.file, crate::unused::trimmed_range(node))
+                        } else {
+                            at
+                        };
+                        self.error(messages::CLASS_NOT_PUBLIC, at, &[shown, p]);
                         return Resolved::Error;
                     }
                     if crate::enter::is_bad_class_file(model, c) {

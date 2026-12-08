@@ -634,15 +634,80 @@ impl<'a, 'b> TransTypes<'a, 'b> {
     }
 }
 
+impl TransTypes<'_, '_> {
+    fn hides(&self, from: ClassId, t: &Type) -> bool {
+        if let Type::Intersection(i) = t
+            && i.components.iter().any(|c| self.hides(from, c))
+        {
+            return true;
+        }
+        self.types
+            .erasure(t)
+            .class_id()
+            .is_some_and(|c| self.hidden_from(from, c))
+    }
+
+    fn member_hides(&self, from: ClassId, m: &MemberRef) -> bool {
+        if self.hidden_from(from, m.owner) {
+            return true;
+        }
+        let desc = m.descriptor.as_str();
+        let mut at = usize::from(desc.starts_with('('));
+        while at < desc.len() {
+            if desc.as_bytes()[at] == b')' {
+                at += 1;
+                continue;
+            }
+            let (ty, len) = self.parse_one(&desc[at..]);
+            if len == 0 || self.hides(from, &ty) {
+                return len != 0;
+            }
+            at += len;
+        }
+        false
+    }
+
+    fn functional_hides(&self, from: ClassId, f: &Functional) -> bool {
+        self.hidden_from(from, f.iface)
+            || f.markers.iter().any(|&c| self.hidden_from(from, c))
+            || self.hides(from, &f.target)
+            || self.hides(from, &f.desc_ret)
+            || f.desc_params.iter().any(|t| self.hides(from, t))
+    }
+
+    fn expr_hides(&self, from: ClassId, e: &Expr) -> bool {
+        if self.hides(from, &e.ty) {
+            return true;
+        }
+        match &e.kind {
+            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
+                self.member_hides(from, field)
+            }
+            ExprKind::Invoke {
+                method,
+                param_types,
+                ..
+            } => self.member_hides(from, method) || param_types.iter().any(|t| self.hides(from, t)),
+            ExprKind::New {
+                ctor, param_types, ..
+            } => self.member_hides(from, ctor) || param_types.iter().any(|t| self.hides(from, t)),
+            ExprKind::Lambda(l) => self.functional_hides(from, &l.func),
+            ExprKind::MethodRef(m) => {
+                self.functional_hides(from, &m.func) || self.member_hides(from, &m.method)
+            }
+            ExprKind::Indy(i) => {
+                self.functional_hides(from, &i.func) || self.member_hides(from, &i.implementation)
+            }
+            _ => false,
+        }
+    }
+}
+
 pub fn ecj_cast_errors(types: &Types<'_>, unit: &ClassUnit) -> Vec<Diagnostic> {
     let tt = TransTypes::new(types, &[], &Type::Void);
     let mut hidden = false;
     crate::nested::walk_unit(unit, &mut |e, _| {
-        hidden = hidden
-            || types
-                .erasure(&e.ty)
-                .class_id()
-                .is_some_and(|c| tt.hidden_from(unit.class, c));
+        hidden = hidden || tt.expr_hides(unit.class, e);
     });
     if !hidden {
         return Vec::new();

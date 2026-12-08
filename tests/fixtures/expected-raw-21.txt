@@ -324,6 +324,7 @@ errors/abstract
 errors/abstract-default-erased-signature-ambiguous
 errors/abstract-overrider-thrown-intersection
 errors/abstract-same-signature-different-erasure
+errors/access-protected
 errors/already-defined
 errors/ambiguous
 errors/ambiguous-functional-args
@@ -432,6 +433,7 @@ errors/field-ambiguity-scopes
 errors/field-ambiguous-through-superinterfaces
 errors/final-assign
 errors/final-fields-attr
+errors/flat-binary-name-member
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
@@ -551,8 +553,10 @@ errors/qualified-this-final-assign
 errors/raw-qualified-inner-type
 errors/receiver-before-bodies
 errors/receiver-declaration-annotation
+errors/receiver-header-order
 errors/receiver-parameter-names
 errors/receiver-parameters
+errors/receiver-qualifier-access
 errors/receiver-qualifier-resolution
 errors/record-accessor-override
 errors/record-ctor-invocation
@@ -582,6 +586,8 @@ errors/restricted-names-release15
 errors/restricted-names-release8
 errors/restricted-record-starts-release8
 errors/restricted-type-names
+errors/sealed-errors
+errors/sealed-member-permits-order
 errors/signature-polymorphic-cast
 errors/source-15-local-enum-and-labels
 errors/source-24-early-assignment
@@ -595,6 +601,7 @@ errors/static-ondemand-private-only
 errors/static-via-type-variable
 errors/super-args-field-assign-release21
 errors/super-this-checker
+errors/supertype-kind-positions
 errors/supertype-name-clashes-and-bounds
 errors/switch-arg-ambiguous
 errors/switch-expr-attr
@@ -612,6 +619,8 @@ errors/switch-wrong-yield
 errors/sync-mutual-bounds
 errors/synchronized-null
 errors/syntax
+errors/synthetic-name-conflict
+errors/synthetic-outer-this-conflict
 errors/text-block-escaped-trailing-space
 errors/throw-type-var-checked
 errors/thrown-inference

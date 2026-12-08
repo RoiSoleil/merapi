@@ -1456,7 +1456,7 @@ pub fn compile(
                         .chain(&a.annotate_diagnostics)
                         .chain(&a.validate_diagnostics)
                 }))
-                .filter(|d| d.severity == merapi_diag::Severity::Error)
+                .filter(|d| d.severity == merapi_diag::Severity::Error && !ecj_flow_error(d))
                 .filter_map(|d| d.primary.as_ref())
                 .map(|l| (l.span.file, l.span.range.start()))
                 .chain(restricted_errors.iter().copied());
@@ -1585,8 +1585,18 @@ pub fn compile(
                     .into_iter()
                     .partition(merapi_check::find::lower_phase_error)
             };
-            if options.ecj.is_some() {
-                reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &diagnostics));
+            if let Some((_, tainted)) = &use_index {
+                let kept: Vec<Diagnostic> = diagnostics
+                    .iter()
+                    .filter(|d| {
+                        !ecj_flow_error(d)
+                            || d.primary.as_ref().is_none_or(|l| {
+                                !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
+                            })
+                    })
+                    .cloned()
+                    .collect();
+                reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));
             } else if !early_classfile.is_empty() {
                 let package_info =
                     sources_db.classes()[i].node.kind == merapi_syntax::SyntaxKind::PACKAGE_DECL;
@@ -1737,6 +1747,13 @@ pub fn compile(
             .par_iter_mut()
             .for_each(|units| merapi_check::private_access(&model, units, major_version, jdk));
         let mut todo: Vec<merapi_check::ir::ClassUnit> = nests.into_iter().flatten().collect();
+        if options.ecj.is_none() {
+            let conflicts = merapi_check::lower::synthetic_conflicts(&types, &todo);
+            if !conflicts.is_empty() {
+                reporter.emit(&conflicts);
+                return reporter.finish();
+            }
+        }
         reporter.times.mark("lower");
         if let Some(dir) = header_dir(options) {
             let native = model.find("java/lang/annotation/Native");
@@ -1963,7 +1980,15 @@ fn needs_package_info(
     }
 }
 
+fn ecj_flow_error(d: &Diagnostic) -> bool {
+    d.key == merapi_check::messages::CANT_ASSIGN_FINAL_FIELD
+        || d.key == merapi_check::messages::CANT_ASSIGN_FINAL
+}
+
 fn compact_diags(options: &Options) -> bool {
+    if options.ecj.is_some() {
+        return false;
+    }
     let mut compact = None;
     for flag in &options.flags {
         match flag.as_str() {
