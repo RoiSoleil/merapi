@@ -7,6 +7,7 @@ use crate::options::Options;
 
 pub const MIN_LEVEL: u32 = 8;
 const LEGACY_CONFLICT_BEFORE: u32 = 22;
+const RELEASE_NOTE_SINCE: u32 = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Levels {
@@ -219,6 +220,11 @@ pub fn validate(
             .as_deref()
             .map(|t| format!(" -target {t}"))
             .unwrap_or_default();
+        let note = |key: &str| match target_string.as_deref() {
+            Some(t) => format!("(compiler.misc.{key}.with.target: {}, {t})", name(source)),
+            None => format!("(compiler.misc.{key}: {})", name(source)),
+        };
+        let legacy = jdk < RELEASE_NOTE_SINCE;
         if source <= 8 {
             if m.boot_class_path.is_empty() {
                 let runs_on = if with_target.is_empty() {
@@ -227,20 +233,30 @@ pub fn validate(
                     "8".to_string()
                 };
                 out.push(
-                    Diagnostic::warning(messages::SOURCE_NO_BOOTCLASSPATH)
-                        .arg(name(source))
-                        .arg(runs_on)
-                        .arg(with_target)
-                        .lint("options"),
+                    Diagnostic::warning(if legacy {
+                        messages::SOURCE_NO_BOOTCLASSPATH_LEGACY
+                    } else {
+                        messages::SOURCE_NO_BOOTCLASSPATH
+                    })
+                    .arg(name(source))
+                    .arg(runs_on)
+                    .arg(with_target)
+                    .arg(note("source.no.bootclasspath"))
+                    .lint("options"),
                 );
             }
         } else if m.system.is_none() {
             out.push(
-                Diagnostic::warning(messages::SOURCE_NO_SYSTEM_MODULES_PATH)
-                    .arg(name(source))
-                    .arg(name(source))
-                    .arg(with_target)
-                    .lint("options"),
+                Diagnostic::warning(if legacy {
+                    messages::SOURCE_NO_SYSTEM_MODULES_PATH_LEGACY
+                } else {
+                    messages::SOURCE_NO_SYSTEM_MODULES_PATH
+                })
+                .arg(name(source))
+                .arg(name(source))
+                .arg(with_target)
+                .arg(note("source.no.system.modules.path"))
+                .lint("options"),
             );
         }
     }

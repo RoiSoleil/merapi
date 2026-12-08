@@ -959,3 +959,5 @@ errors/find-type-annotations
 errors/record-generic-members
 lints/lower-error-call-this-escape-find
 basic/anon-in-inner-ctor-captures
+lints/source-no-bootclasspath-target
+lints/source-no-system-modules-target

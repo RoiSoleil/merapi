@@ -277,6 +277,14 @@ pub const SOURCE_NO_BOOTCLASSPATH: MessageKey = MessageKey {
     merapi: "bootstrap class path is not set in conjunction with -source {0}: class files may not run on JDK {1}, use `--release {0}`",
     javac: "bootstrap class path is not set in conjunction with -source {0}\n  not setting the bootstrap class path may lead to class files that cannot run on JDK {1}\n    --release {0} is recommended instead of -source {0}{2} because it sets the bootstrap class path automatically",
     ecj: "bootstrap class path is not set in conjunction with -source {0}",
+    raw: "compiler.warn.source.no.bootclasspath: {0}, {3}",
+};
+
+pub const SOURCE_NO_BOOTCLASSPATH_LEGACY: MessageKey = MessageKey {
+    code: "M0110",
+    merapi: "bootstrap class path is not set in conjunction with -source {0}: class files may not run on JDK {1}, use `--release {0}`",
+    javac: "bootstrap class path not set in conjunction with -source {0}",
+    ecj: "bootstrap class path is not set in conjunction with -source {0}",
     raw: "compiler.warn.source.no.bootclasspath: {0}",
 };
 
@@ -284,6 +292,14 @@ pub const SOURCE_NO_SYSTEM_MODULES_PATH: MessageKey = MessageKey {
     code: "M0111",
     merapi: "location of system modules is not set in conjunction with -source {0}: class files may not run on JDK {1}, use `--release {0}`",
     javac: "location of system modules is not set in conjunction with -source {0}\n  not setting the location of system modules may lead to class files that cannot run on JDK {1}\n    --release {0} is recommended instead of -source {0}{2} because it sets the location of system modules automatically",
+    ecj: "location of system modules is not set in conjunction with -source {0}",
+    raw: "compiler.warn.source.no.system.modules.path: {0}, {3}",
+};
+
+pub const SOURCE_NO_SYSTEM_MODULES_PATH_LEGACY: MessageKey = MessageKey {
+    code: "M0111",
+    merapi: "location of system modules is not set in conjunction with -source {0}: class files may not run on JDK {1}, use `--release {0}`",
+    javac: "system modules path not set in conjunction with -source {0}",
     ecj: "location of system modules is not set in conjunction with -source {0}",
     raw: "compiler.warn.source.no.system.modules.path: {0}",
 };
