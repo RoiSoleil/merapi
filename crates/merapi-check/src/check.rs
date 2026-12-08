@@ -807,6 +807,342 @@ impl ClassCx<'_> {
         out
     }
 
+    pub fn check_compatible_supertypes(&self) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        let Some(mt) = self.types.mt else {
+            return out;
+        };
+        let site = mt.declared_type(self.class);
+        let mut supertypes: Vec<Type> = mt.interfaces(&site);
+        if let Some(sup) = mt.supertype(&site)
+            && let Some(c) = sup.class_id()
+            && self
+                .model
+                .complete(c)
+                .is_ok_and(|i| i.flags.contains(Flags::ABSTRACT))
+        {
+            supertypes.insert(0, sup);
+        }
+        for l in 0..supertypes.len() {
+            let parameterized = matches!(&supertypes[l], Type::Class(c) if !c.args.is_empty());
+            if parameterized
+                && !self.compatible_abstracts(mt, &mut out, &supertypes[l], &supertypes[l], &site)
+            {
+                return out;
+            }
+            for m in 0..l {
+                if !self.compatible_abstracts(mt, &mut out, &supertypes[l], &supertypes[m], &site) {
+                    return out;
+                }
+            }
+        }
+        out
+    }
+
+    fn type_closure(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        t: &Type,
+        skip: &[(ClassId, Type)],
+        map: &mut Vec<(ClassId, Type)>,
+    ) {
+        let Some(c) = t.class_id() else {
+            return;
+        };
+        if !matches!(t, Type::Class(_))
+            || skip.iter().any(|(k, _)| *k == c)
+            || map.iter().any(|(k, _)| *k == c)
+        {
+            return;
+        }
+        map.push((c, t.clone()));
+        if let Some(sup) = mt.supertype(t) {
+            self.type_closure(mt, &sup, skip, map);
+        }
+        for i in mt.interfaces(t) {
+            self.type_closure(mt, &i, skip, map);
+        }
+    }
+
+    fn compatible_abstracts(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        out: &mut Vec<Diagnostic>,
+        t1: &Type,
+        t2: &Type,
+        site: &Type,
+    ) -> bool {
+        let mut closure1 = Vec::new();
+        self.type_closure(mt, t1, &[], &mut closure1);
+        let closure2 = if t1 == t2 {
+            closure1.clone()
+        } else {
+            let mut c2 = Vec::new();
+            self.type_closure(mt, t2, &closure1, &mut c2);
+            c2
+        };
+        for (_, t3) in &closure1 {
+            for (_, t4) in &closure2 {
+                if self.direct_incompatibility(mt, out, t3, t4, site) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn method_ids(&self, c: ClassId) -> Vec<(MethodId, &MethodInfo)> {
+        let Ok(info) = self.model.complete(c) else {
+            return Vec::new();
+        };
+        info.methods
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                (
+                    MethodId {
+                        class: c,
+                        index: i as u32,
+                    },
+                    m,
+                )
+            })
+            .collect()
+    }
+
+    fn direct_incompatibility(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        out: &mut Vec<Diagnostic>,
+        t1: &Type,
+        t2: &Type,
+        site: &Type,
+    ) -> bool {
+        let (Some(c1), Some(c2)) = (t1.class_id(), t2.class_id()) else {
+            return false;
+        };
+        let usable = |id: MethodId, m: &MethodInfo| {
+            !m.is_constructor()
+                && !m.is_static_init()
+                && !m.flags.contains(Flags::SYNTHETIC)
+                && mt.is_inherited_in(id, self.class)
+        };
+        for (id1, s1) in self.method_ids(c1) {
+            if !usable(id1, s1) {
+                continue;
+            }
+            let abs = Meth {
+                owner: c1,
+                index: id1.index as usize,
+                info: s1,
+            };
+            if let Some(imp) = self.implementation(&abs, self.class)
+                && !imp.info.flags.contains(Flags::ABSTRACT)
+            {
+                continue;
+            }
+            let st1 = mt.method_type(t1, id1);
+            for (id2, s2) in self.method_ids(c2) {
+                if id1 == id2 || s2.name != s1.name || !usable(id2, s2) {
+                    continue;
+                }
+                let st2 = mt.method_type(t2, id2);
+                if !mt.override_equivalent(&st1, &st2) {
+                    continue;
+                }
+                let rt1 = st1.ret.clone();
+                let rt2 = mt.subst(&st2.ret, &st2.tvar_types(), &st1.tvar_types());
+                let refs = !rt1.is_primitive()
+                    && !matches!(rt1, Type::Void)
+                    && !rt2.is_primitive()
+                    && !matches!(rt2, Type::Void);
+                let compat = mt.is_same_type(&rt1, &rt2)
+                    || (refs
+                        && (mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
+                            || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())))
+                    || self.common_overrider(mt, id1, id2, &st1, &st2, site);
+                if compat {
+                    continue;
+                }
+                let params = self.types.display_list(&st2.params);
+                let at = Span::new(self.file, TextRange::empty(self.class_pos()));
+                let d = if mt.is_same_type(t1, t2) {
+                    Diagnostic::error(messages::INCOMPATIBLE_DIFF_RET_SAME_TYPE)
+                        .arg(self.types.display(t1))
+                        .arg(s2.name.to_string())
+                        .arg(params)
+                } else {
+                    Diagnostic::error(messages::TYPES_INCOMPATIBLE)
+                        .arg(self.types.display(t1))
+                        .arg(self.types.display(t2))
+                        .arg(format!(
+                            "both define {}({}), but with unrelated return types",
+                            s2.name, params
+                        ))
+                };
+                out.push(d.at(at));
+                return true;
+            }
+        }
+        false
+    }
+
+    fn common_overrider(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        id1: MethodId,
+        id2: MethodId,
+        st1: &MethodType,
+        st2: &MethodType,
+        site: &Type,
+    ) -> bool {
+        let mut closure = Vec::new();
+        self.type_closure(mt, site, &[], &mut closure);
+        let name = self
+            .method_ids(id1.class)
+            .into_iter()
+            .find(|(id, _)| *id == id1)
+            .map(|(_, m)| m.name);
+        for (c, _) in &closure {
+            for (id3, s3) in self.method_ids(*c) {
+                if id3 == id1
+                    || id3 == id2
+                    || Some(s3.name) != name
+                    || s3.is_constructor()
+                    || s3
+                        .flags
+                        .intersects(Flags(Flags::BRIDGE.0 | Flags::SYNTHETIC.0))
+                {
+                    continue;
+                }
+                let st3 = mt.method_type(site, id3);
+                if mt.override_equivalent(&st3, st1)
+                    && mt.override_equivalent(&st3, st2)
+                    && mt.return_type_substitutable(&st3, st1)
+                    && mt.return_type_substitutable(&st3, st2)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn check_default_method_clashes(&self) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        let Some(mt) = self.types.mt else {
+            return out;
+        };
+        let site = mt.declared_type(self.class);
+        let site_interface = self.info.is_interface();
+        let members = self.clash_members(mt);
+        let mut reported: Vec<(Symbol, Vec<Type>)> = Vec::new();
+        let order = self.closure_order();
+        let rank = |c: ClassId| order.iter().position(|&x| x == c).unwrap_or(usize::MAX);
+        for &(name, id, info) in members {
+            if !info.flags.contains(Flags::DEFAULT) || info.is_constructor() {
+                continue;
+            }
+            let mty = mt.method_type(&site, id);
+            let mut cands: Vec<(MethodId, &MethodInfo)> = Vec::new();
+            let mut class_wins = false;
+            let mut ordered: Vec<(Symbol, MethodId, &MethodInfo)> = members
+                .iter()
+                .filter(|&&(n, _, _)| n == name)
+                .copied()
+                .collect();
+            ordered.sort_by_key(|&(_, c, _)| rank(c.class));
+            for (_, cid, cinfo) in ordered {
+                let cty = mt.method_type(&site, cid);
+                if !mt.override_equivalent(&cty, &mty) {
+                    continue;
+                }
+                if !site_interface && !self.is_interface_class(cid.class) {
+                    class_wins = true;
+                    break;
+                }
+                if !cands.iter().any(|(c, _)| *c == cid) {
+                    cands.push((cid, cinfo));
+                }
+            }
+            if class_wins || cands.len() < 2 {
+                continue;
+            }
+            let pruned: Vec<(MethodId, &MethodInfo)> = cands
+                .iter()
+                .filter(|(c1, _)| {
+                    !cands.iter().any(|(c2, _)| {
+                        c2.class != c1.class && self.types.is_subclass(c2.class, c1.class)
+                    })
+                })
+                .copied()
+                .collect();
+            if pruned.len() < 2 {
+                continue;
+            }
+            let mut defaults = Vec::new();
+            let mut abstracts = Vec::new();
+            for (cid, cinfo) in &pruned {
+                if cinfo.flags.contains(Flags::DEFAULT) {
+                    defaults.push(*cid);
+                } else if cinfo.flags.contains(Flags::ABSTRACT) {
+                    abstracts.push(*cid);
+                }
+                if defaults.is_empty() || defaults.len() + abstracts.len() < 2 {
+                    continue;
+                }
+                let s1 = defaults[0];
+                let (s2, verb) = if defaults.len() > 1 {
+                    (defaults[1], "unrelated defaults")
+                } else {
+                    (abstracts[0], "abstract and default")
+                };
+                let key = (name, mty.params.to_vec());
+                if !reported.contains(&key) {
+                    reported.push(key);
+                    let kind = self.types.kind_name(self.class);
+                    let frag = format!(
+                        "{} {} inherits {} for {}({}) from types {} and {}",
+                        kind,
+                        self.types.display(&site),
+                        verb,
+                        name,
+                        self.types.display_list(&mty.params),
+                        self.types.class_display(s1.class),
+                        self.types.class_display(s2.class)
+                    );
+                    out.push(
+                        Diagnostic::error(messages::TYPES_INCOMPATIBLE)
+                            .arg(self.types.class_display(s1.class))
+                            .arg(self.types.class_display(s2.class))
+                            .arg(frag)
+                            .at(Span::new(self.file, TextRange::empty(self.class_pos()))),
+                    );
+                }
+                break;
+            }
+        }
+        out
+    }
+
+    fn closure_order(&self) -> Vec<ClassId> {
+        let mut order = Vec::new();
+        let mut stack = vec![self.class];
+        while let Some(x) = stack.pop() {
+            if order.contains(&x) {
+                continue;
+            }
+            order.push(x);
+            let Ok(info) = self.model.complete(x) else {
+                continue;
+            };
+            let mut next: Vec<ClassId> = info.superclass_id().into_iter().collect();
+            next.extend(info.interfaces.iter().filter_map(Type::class_id));
+            stack.extend(next.into_iter().rev());
+        }
+        order
+    }
+
     fn sites_for_override(&self) -> Vec<ClassId> {
         let mut sites = Vec::new();
         for (i, t) in self.superclass_chain(self.class).into_iter().enumerate() {

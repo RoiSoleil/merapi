@@ -384,6 +384,8 @@ errors/deprecation-for-removal
 errors/deref-array
 errors/diamond-source-class-throws-var
 errors/duplicate-class
+errors/duplicate-local-classes
+errors/duplicate-type-parameters
 errors/eager-capture-lambda-return
 errors/eager-deferred-check-scope
 errors/early-assign-final-lambda
@@ -433,6 +435,7 @@ errors/incompatible-types
 errors/inherit-different-type-arguments
 errors/inherit-final-keeps-supertype
 errors/inherited-inner-class-in-own-header
+errors/inherited-method-clashes
 errors/initializer-complete
 errors/inner-static-declarations-below-16
 errors/interface-rules

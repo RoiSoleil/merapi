@@ -853,3 +853,6 @@ errors/inherit-different-type-arguments
 errors/type-annotations-in-expressions
 errors/private-member-type-qualified-access
 errors/anonymous-reads-blank-final-before-init
+errors/inherited-method-clashes
+errors/duplicate-type-parameters
+errors/duplicate-local-classes

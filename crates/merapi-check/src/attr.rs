@@ -1865,6 +1865,11 @@ pub fn attribute_with<'a>(
     diagnostics.extend(crate::sealed::check(&cx));
     diagnostics.extend(cx.check_value_supertype());
     diagnostics.extend(cx.check_implementations());
+    if !info.flags.contains(Flags::ANNOTATION) {
+        let incompatible = cx.check_compatible_supertypes();
+        diagnostics.extend(incompatible);
+        diagnostics.extend(cx.check_default_method_clashes());
+    }
     diagnostics.extend(inner_static_declarations(&cx, members));
     diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
     if let Some(mt) = mt

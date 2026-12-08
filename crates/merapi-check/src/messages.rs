@@ -2791,3 +2791,19 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE_IN_CONTEXT: MessageKey = 
     ecj: "The container annotation type @{0} is disallowed for this location",
     raw: "compiler.err.invalid.repeatable.annotation.not.applicable.in.context: {0}",
 };
+
+pub const TYPES_INCOMPATIBLE: MessageKey = MessageKey {
+    code: "M2660",
+    merapi: "types `{0}` and `{1}` are incompatible: {2}",
+    javac: "types {0} and {1} are incompatible;\n  {2}",
+    ecj: "Duplicate methods named {2} are inherited from the types {0} and {1}",
+    raw: "compiler.err.types.incompatible: {0}, {1}, {2:frag}",
+};
+
+pub const INCOMPATIBLE_DIFF_RET_SAME_TYPE: MessageKey = MessageKey {
+    code: "M2661",
+    merapi: "type `{0}` defines {1}({2}) more than once with unrelated return types",
+    javac: "type {0} defines {1}({2}) more than once with unrelated return types",
+    ecj: "The return types are incompatible for the inherited methods {1}({2})",
+    raw: "compiler.err.incompatible.diff.ret.same.type: {0}, {1}, {2}",
+};
