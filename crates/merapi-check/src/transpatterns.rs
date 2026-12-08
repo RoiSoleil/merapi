@@ -682,6 +682,7 @@ impl<'a, 't> Tp<'a, 't> {
                 pats: Vec::new(),
                 guard: None,
                 completes: false,
+                label_uses: Vec::new(),
             },
         );
     }
@@ -1026,6 +1027,7 @@ impl<'a, 't> Tp<'a, 't> {
                 pats: Vec::new(),
                 guard: None,
                 completes: c.completes,
+                label_uses: Vec::new(),
             });
         }
         sw.selector = indy;

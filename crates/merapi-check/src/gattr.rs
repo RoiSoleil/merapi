@@ -566,6 +566,83 @@ impl Attr<'_, '_> {
         self.validate_type(node, &ty, check_raw);
     }
 
+    pub fn check_receiver(
+        &mut self,
+        recv: &ast::ReceiverParameter,
+        is_ctor: bool,
+        is_static: bool,
+    ) {
+        let node = recv.syntax();
+        let Some(ty_node) = node.children().find_map(ast::Type::cast) else {
+            return;
+        };
+        let name_pos = node
+            .children_with_tokens()
+            .find(|e| {
+                matches!(
+                    e.kind(),
+                    merapi_syntax::SyntaxKind::THIS_KW | merapi_syntax::SyntaxKind::NAME
+                )
+            })
+            .map_or_else(|| start(node), |e| e.text_range().start());
+        let mut found_diags = Vec::new();
+        let ty = self.scope.resolve_type(&ty_node, &mut found_diags);
+        self.diags.extend(found_diags);
+        let this_tok = node
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == merapi_syntax::SyntaxKind::THIS_KW);
+        if is_static && let Some(t) = &this_tok {
+            let at = self.span_at(t.text_range().start(), node);
+            self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+        }
+        if !matches!(ty, Type::Error) {
+            let type_pos = crate::enter::javac_type_pos(ty_node.syntax());
+            let at = self.span_at(type_pos, node);
+            let mt = self.types();
+            if is_ctor {
+                match self.cx.sources.outer_class(self.cx.model, self.cx.class) {
+                    Some(outer) => {
+                        let expected = mt.this_type(outer);
+                        if !mt.is_same_type(&expected, &ty) {
+                            let args = [self.display(&expected), self.display(&ty)];
+                            self.error(messages::INCORRECT_CONSTRUCTOR_RECEIVER_TYPE, at, &args);
+                        }
+                    }
+                    None => {
+                        let at = self.span_at(name_pos, node);
+                        self.error(
+                            messages::RECEIVER_PARAMETER_NOT_APPLICABLE_CONSTRUCTOR_TOPLEVEL_CLASS,
+                            at,
+                            &[],
+                        );
+                    }
+                }
+            } else {
+                let expected = mt.this_type(self.cx.class);
+                if !mt.is_same_type(&expected, &ty) {
+                    let args = [self.display(&expected), self.display(&ty)];
+                    self.error(messages::INCORRECT_RECEIVER_TYPE, at, &args);
+                }
+            }
+        }
+        let mods = node.children().find_map(ast::Modifiers::cast);
+        let flags = crate::enter::modifier_flags(mods.as_ref());
+        if flags.0 != 0 {
+            let at = self.span_at(name_pos, node);
+            self.error(
+                messages::MOD_NOT_ALLOWED_HERE,
+                at,
+                &[crate::enter::flag_set(flags.0)],
+            );
+        }
+        if !matches!(ty, Type::Error)
+            && let Some(m) = &mods
+        {
+            self.receiver_declaration_annotations(m);
+        }
+    }
+
     pub fn validate_type_params(&mut self, tps: Option<ast::TypeParameters>) {
         let Some(tps) = tps else {
             return;
@@ -574,11 +651,40 @@ impl Attr<'_, '_> {
             for b in p.bounds() {
                 self.validate_node(&b, true);
             }
+            let bounds = p.bounds();
+            if bounds.len() > 1 {
+                let mut ignored = Vec::new();
+                let tys: Vec<Type> = bounds
+                    .iter()
+                    .map(|b| self.scope.resolve_type(b, &mut ignored))
+                    .collect();
+                if tys.iter().all(|t| matches!(t, Type::Class(_))) {
+                    let pos = p
+                        .name()
+                        .map_or_else(|| start(p.syntax()), |t| t.text_range().start());
+                    let found = self.cx.intersection_conflicts(&tys, pos);
+                    self.diags.extend(found);
+                }
+            }
         }
     }
 
     pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
         self.validate_type_in(node, ty, check_raw, true);
+    }
+
+    fn raw_qualified_inner(&self, ct: &ast::ClassType, class: ClassId) -> bool {
+        ct.qualifier().is_some_and(|q| q.type_arguments().is_none())
+            && self.cx.sources.has_outer_instance(self.model(), class)
+            && self
+                .model()
+                .complete(class)
+                .is_ok_and(|info| match info.nesting {
+                    merapi_model::Nesting::Member { outer } => {
+                        !self.types().type_params(outer).is_empty()
+                    }
+                    _ => false,
+                })
     }
 
     fn validate_type_in(&mut self, node: &ast::Type, ty: &Type, check_raw: bool, is_outer: bool) {
@@ -591,6 +697,33 @@ impl Attr<'_, '_> {
             (ast::Type::ClassType(ct), Type::Class(c)) => {
                 if !self.signature_types {
                     self.lint_deprecated_type(c.class, ct.syntax());
+                }
+                let own_generic = !self.types().type_params(c.class).is_empty();
+                match ct.type_arguments() {
+                    None if own_generic
+                        && ct.qualifier().is_some_and(|q| q.type_arguments().is_some()) =>
+                    {
+                        let dot = ct
+                            .syntax()
+                            .children_with_tokens()
+                            .filter_map(|e| e.into_token())
+                            .find(|t| t.kind() == merapi_syntax::SyntaxKind::DOT)
+                            .map_or_else(|| start(ct.syntax()), |t| t.text_range().start());
+                        let at = self.span_at(dot, ct.syntax());
+                        self.error(messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING, at, &[]);
+                        return;
+                    }
+                    Some(args)
+                        if matches!(&c.outer, Some(Type::Class(o))
+                            if o.args.is_empty()
+                                && !self.types().type_params(o.class).is_empty())
+                            || self.raw_qualified_inner(ct, c.class) =>
+                    {
+                        let at = self.span_at(start(args.syntax()), ct.syntax());
+                        self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
+                        return;
+                    }
+                    _ => {}
                 }
                 if let Some(args) = ct.type_arguments() {
                     let args_raw = !(is_outer

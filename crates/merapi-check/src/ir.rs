@@ -580,6 +580,7 @@ pub struct Case {
     pub pats: Vec<(CaseLabel, TextSize)>,
     pub guard: Option<Expr>,
     pub completes: bool,
+    pub label_uses: Vec<(LocalId, TextSize)>,
 }
 
 #[derive(Clone, Debug)]

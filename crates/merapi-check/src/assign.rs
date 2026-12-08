@@ -1026,6 +1026,9 @@ impl<'u> Assign<'u> {
         for c in &sw.cases {
             self.inits = inits_switch.clone();
             self.uninits.and_set(&uninits_switch);
+            for &(local, pos) in &c.label_uses {
+                self.check_init(pos, VarRef::Local(local));
+            }
             for (label, _) in &c.pats {
                 if let CaseLabel::Pattern(p) = label {
                     self.bind_pattern(p);

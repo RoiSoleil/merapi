@@ -206,6 +206,14 @@ pub fn method(
         let at = attr.span_at(crate::lints::name_pos(node), node);
         attr.lint_dep_ann(minfo.flags.contains(Flags::DEPRECATED), mods.as_ref(), at);
     }
+    let receiver = match member {
+        ast::Member::MethodDecl(m) => m.parameters().and_then(|l| l.receiver()),
+        ast::Member::ConstructorDecl(c) => c.parameters().and_then(|l| l.receiver()),
+        _ => None,
+    };
+    if let Some(r) = receiver {
+        attr.check_receiver(&r, is_ctor, minfo.flags.contains(Flags::STATIC));
+    }
     attr.signature_types = true;
     match member {
         ast::Member::MethodDecl(m) => {

@@ -57,6 +57,7 @@ pub(crate) struct Lookup {
 pub(crate) struct LookupError {
     pub fragment: String,
     pub target: bool,
+    pub access: Option<MethodId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,6 +82,7 @@ struct Search {
     site: Type,
     args: Vec<Type>,
     unbound: bool,
+    private: Option<MethodId>,
 }
 
 impl Search {
@@ -371,14 +373,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             site: site.clone(),
             args: args.to_vec(),
             unbound,
+            private: None,
         };
         let Some(class) = class else {
             return out;
         };
         let prev = std::mem::replace(&mut self.select_super, superref);
-        let (mut cands, _, cap) =
+        let (mut cands, hidden, cap) =
             self.method_candidates_at(pos, CAPTURE_SITE, site, class, name, targs);
-        if cands.is_empty() {
+        if cands.is_empty() && hidden.is_some_and(|f| f.contains(Flags::PRIVATE)) {
+            out.private = self.private_member_named(class, name);
+        } else if cands.is_empty() {
             let bounds = match site {
                 Type::TypeVar(v) => self.flat_bounds(*v, 0),
                 Type::Intersection(i) => i.explicit_components().to_vec(),
@@ -491,6 +496,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     site: site.clone(),
                     args: Vec::new(),
                     unbound: true,
+                    private: None,
                 });
             }
         }
@@ -607,12 +613,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Err(LookupError {
                 fragment,
                 target: true,
+                access: None,
             });
         }
         let Some(class) = site.class_id() else {
             return Err(LookupError {
                 fragment: String::new(),
                 target: false,
+                access: None,
             });
         };
         let raw = mt.is_raw(site) && !mt.own_type_params(class).is_empty();
@@ -640,6 +648,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     args: args.to_vec(),
                     unbound: false,
                     res: Some(res),
+                    private: None,
                 };
                 Err(self.lookup_error(&s, "<init>"))
             }
@@ -695,6 +704,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.detail_message_at(detail, 2)
                         ),
                         target: true,
+                        access: None,
                     };
                 }
                 let reason = err
@@ -708,6 +718,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         crate::lambda::indent(&reason, 2)
                     ),
                     target: true,
+                    access: None,
                 }
             }
             Some(Selection::Inapplicable(list)) => {
@@ -752,6 +763,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 LookupError {
                     fragment,
                     target: true,
+                    access: None,
                 }
             }
             Some(Selection::Ambiguous(list)) if list.len() >= 2 => LookupError {
@@ -761,6 +773,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.mref_method_sig(list[1])
                 ),
                 target: true,
+                access: None,
             },
             _ => LookupError {
                 fragment: format!(
@@ -768,6 +781,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.types().location(class)
                 ),
                 target: false,
+                access: s.private,
             },
         }
     }
@@ -828,6 +842,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         LookupError {
             fragment,
             target: true,
+            access: None,
         }
     }
 
@@ -937,9 +952,37 @@ impl<'a, 'c> Attr<'a, 'c> {
         )
     }
 
+    fn private_member_named(&self, class: ClassId, name: &str) -> Option<MethodId> {
+        for c in self.model().self_and_supertypes(class).ok()? {
+            let Ok(info) = self.model().complete(c) else {
+                continue;
+            };
+            if let Some(index) = info
+                .methods
+                .iter()
+                .position(|m| m.name.as_str() == name && m.flags.contains(Flags::PRIVATE))
+            {
+                return Some(MethodId {
+                    class: c,
+                    index: index as u32,
+                });
+            }
+        }
+        None
+    }
+
     fn mref_error(&mut self, m: &ast::MethodRef, e: LookupError) {
         let node = m.syntax();
         let at = self.span_at(start(node), node);
+        if let Some(id) = e.access {
+            let sig = match self.model().method(id) {
+                Some(info) => format!("{}({})", info.name, self.types().display_list(&info.params)),
+                None => String::new(),
+            };
+            let owner = self.types().class_symbol(id.class);
+            self.error(messages::PRIVATE_ACCESS, at, &[sig, owner]);
+            return;
+        }
         let what = if m.is_constructor_ref() {
             "constructor"
         } else {
@@ -1026,6 +1069,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 LookupError {
                     fragment,
                     target: true,
+                    access: None,
                 },
             );
             return Expr::error(pos);

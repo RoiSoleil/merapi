@@ -1219,4 +1219,5 @@ pub(crate) const FRAGMENTS: &[(&str, &str, &str)] = &[
     ),
     ("compiler.misc.where.fresh.typevar", "{0} extends {1}", "__"),
     ("compiler.misc.where.intersection", "{0} extends {1}", "__"),
+    ("compiler.misc.diamond", "{0}<>", "_"),
 ];

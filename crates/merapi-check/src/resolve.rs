@@ -505,7 +505,11 @@ impl Attr<'_, '_> {
             _ => false,
         });
         let prev = std::mem::replace(&mut self.select_super, is_super);
-        let ok = self.accessible(field.class, flags, site);
+        let ok = self.accessible(field.class, flags, site)
+            && !(flags.contains(Flags::PRIVATE)
+                && receiver
+                    .as_ref()
+                    .is_some_and(|r| private_hidden_by_site(&r.ty)));
         self.select_super = prev;
         if !ok {
             let key = if receiver
@@ -1485,7 +1489,9 @@ impl Attr<'_, '_> {
                 }
                 continue;
             }
-            if !self.accessible(id.class, info.flags, site) {
+            if !self.accessible(id.class, info.flags, site)
+                || (info.flags.contains(Flags::PRIVATE) && private_hidden_by_site(site_ty))
+            {
                 hidden = hidden.or(Some(info.flags));
                 continue;
             }
@@ -2199,4 +2205,11 @@ fn assign_lhs(tok: &SyntaxToken) -> bool {
 pub(crate) fn this_or_super(node: &SyntaxNode) -> bool {
     use merapi_syntax::SyntaxKind::{SUPER_EXPR, THIS_EXPR};
     matches!(node.kind(), THIS_EXPR | SUPER_EXPR)
+}
+
+fn private_hidden_by_site(site: &Type) -> bool {
+    matches!(
+        site,
+        Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
+    )
 }

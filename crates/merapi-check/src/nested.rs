@@ -1008,12 +1008,27 @@ impl<'a> Attr<'a, '_> {
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
         self.diags.extend(diags);
+        let enclosing = qualifier.as_ref().and_then(|q| {
+            let mt = self.types().mt?;
+            Some(mt.capture(&q.ty))
+        });
+        if let Some(outer @ Type::Class(_)) = &enclosing
+            && !self.denotable(outer)
+            && let Some(q) = n.outer()
+        {
+            let at = self.span_at(crate::attr::pref(q.syntax()), q.syntax());
+            let shown = self.display(outer);
+            self.error(messages::ENCLOSING_CLASS_TYPE_NON_DENOTABLE, at, &[shown]);
+        }
         let feature = crate::features::Feature::DiamondWithAnonymousClassCreation;
         let level = self.cx.sources.options.source;
         if diamond && !feature.allowed_in(level) {
             self.diamond_source_error(&ct, &created, feature.fragment(level));
         }
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
+        if diamond {
+            self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));
+        }
         let explicit = node
             .children()
             .any(|c| ast::TypeArguments::can_cast(c.kind()));
@@ -1085,9 +1100,15 @@ impl<'a> Attr<'a, '_> {
             };
             let mut allparams = Vec::new();
             let mut cur = Some(&inferred);
+            let mut first = true;
             while let Some(Type::Class(c)) = cur {
                 allparams.splice(0..0, c.args.iter().cloned());
-                cur = c.outer.as_ref();
+                cur = if first && enclosing.is_some() {
+                    enclosing.as_ref()
+                } else {
+                    c.outer.as_ref()
+                };
+                first = false;
             }
             let invalid: Vec<Type> = allparams
                 .into_iter()
@@ -1331,6 +1352,56 @@ impl<'a> Attr<'a, '_> {
         });
         let at = self.diamond_span(ct);
         self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
+    }
+
+    pub fn diamond_inner_raw(
+        &mut self,
+        ct: &ast::ClassType,
+        created: &Type,
+        qualifier: Option<&Type>,
+    ) {
+        let Type::Class(c) = created else {
+            return;
+        };
+        if !self.cx.sources.has_outer_instance(self.model(), c.class) {
+            return;
+        }
+        let raw_generic = |this: &Self, t: &Type| match t {
+            Type::Class(o) => {
+                o.args.is_empty()
+                    && !crate::generics::TypeOps::type_params(this.types(), o.class).is_empty()
+            }
+            _ => false,
+        };
+        let raw = match (qualifier, ct.qualifier()) {
+            (Some(q), _) => raw_generic(self, q),
+            (None, Some(tq)) => {
+                tq.type_arguments().is_none()
+                    && self
+                        .model()
+                        .complete(c.class)
+                        .is_ok_and(|info| match info.nesting {
+                            merapi_model::Nesting::Member { outer } => {
+                                !crate::generics::TypeOps::type_params(self.types(), outer)
+                                    .is_empty()
+                            }
+                            _ => false,
+                        })
+            }
+            _ => false,
+        };
+        if raw && let Some(args) = ct.type_arguments() {
+            let pos = match (qualifier, ct.syntax().parent()) {
+                (Some(_), Some(p)) => p
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == merapi_syntax::SyntaxKind::NEW_KW)
+                    .map_or_else(|| start(args.syntax()), |t| t.text_range().start()),
+                _ => start(args.syntax()),
+            };
+            let at = self.span_at(pos, ct.syntax());
+            self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
+        }
     }
 
     pub fn check_diamond_generic(&mut self, ct: &ast::ClassType, created: &Type) -> bool {

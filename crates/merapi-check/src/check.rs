@@ -406,6 +406,49 @@ impl ClassCx<'_> {
             );
             return;
         }
+        if let Some(mt) = self.types.mt {
+            let origin = mt.declared_type(self.class);
+            let mtype = mt.method_type(
+                &origin,
+                MethodId {
+                    class: m.owner,
+                    index: m.index as u32,
+                },
+            );
+            let otype = mt.method_type(
+                &origin,
+                MethodId {
+                    class: other.owner,
+                    index: other.index as u32,
+                },
+            );
+            let (mvars, ovars) = (mtype.tvar_types(), otype.tvar_types());
+            let othrown: Vec<Type> = otype
+                .throws
+                .iter()
+                .map(|t| {
+                    if mvars.len() == ovars.len() {
+                        mt.subst(t, &ovars, &mvars)
+                    } else {
+                        t.clone()
+                    }
+                })
+                .collect();
+            let unhandled =
+                mtype.throws.iter().rev().find(|t| {
+                    !self.is_unchecked(t) && !othrown.iter().any(|o| mt.is_subtype(t, o))
+                });
+            if let Some(t) = unhandled {
+                let frag = self.cannot_override(m, other, false);
+                out.push(
+                    Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_THROWN)
+                        .arg(frag)
+                        .arg(self.types.display(t))
+                        .lint("unchecked")
+                        .at(Span::new(self.file, TextRange::empty(pos))),
+                );
+            }
+        }
         self.override_lints(out, pos, m, other);
     }
 
@@ -507,6 +550,35 @@ impl ClassCx<'_> {
         } else {
             !stimpl.is_some_and(|i| i.owner == other.owner && std::ptr::eq(i.info, other.info))
         }
+    }
+
+    pub fn dimension_limits(&self) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        let mut report = |pos: TextSize| {
+            out.push(
+                Diagnostic::error(messages::LIMIT_DIMENSIONS)
+                    .at(Span::new(self.file, TextRange::empty(pos))),
+            );
+        };
+        for (i, f) in self.info.fields.iter().enumerate() {
+            if array_dims(&f.ty) > 255
+                && let Some(pos) = self.field_pos(i)
+            {
+                report(pos);
+            }
+        }
+        for (i, m) in self.info.methods.iter().enumerate() {
+            let Some(pos) = self.method_pos(i) else {
+                continue;
+            };
+            let erased = |t: &Type| t.erasure(self.model);
+            if array_dims(&erased(&m.ret)) > 255
+                || m.params.iter().any(|p| array_dims(&erased(p)) > 255)
+            {
+                report(pos);
+            }
+        }
+        out
     }
 
     fn method_pos(&self, index: usize) -> Option<TextSize> {
@@ -788,7 +860,9 @@ impl ClassCx<'_> {
                 if imp.owner == abs.owner && std::ptr::eq(imp.info, abs.info) {
                     continue;
                 }
-                if self.is_interface_class(imp.owner) != origin_interface {
+                if self.is_interface_class(imp.owner) != origin_interface
+                    || (imp.owner == origin && absm.flags.contains(Flags::DEFAULT))
+                {
                     continue;
                 }
                 let pos = if imp.owner == origin {
@@ -826,12 +900,26 @@ impl ClassCx<'_> {
         for l in 0..supertypes.len() {
             let parameterized = matches!(&supertypes[l], Type::Class(c) if !c.args.is_empty());
             if parameterized
-                && !self.compatible_abstracts(mt, &mut out, &supertypes[l], &supertypes[l], &site)
+                && !self.compatible_abstracts(
+                    mt,
+                    &mut out,
+                    &supertypes[l],
+                    &supertypes[l],
+                    &site,
+                    None,
+                )
             {
                 return out;
             }
             for m in 0..l {
-                if !self.compatible_abstracts(mt, &mut out, &supertypes[l], &supertypes[m], &site) {
+                if !self.compatible_abstracts(
+                    mt,
+                    &mut out,
+                    &supertypes[l],
+                    &supertypes[m],
+                    &site,
+                    None,
+                ) {
                     return out;
                 }
             }
@@ -864,6 +952,32 @@ impl ClassCx<'_> {
         }
     }
 
+    pub fn intersection_conflicts(&self, bounds: &[Type], pos: TextSize) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        let Some(mt) = self.types.mt else {
+            return out;
+        };
+        if bounds.len() < 2 {
+            return out;
+        }
+        let site = Type::Error;
+        for l in 0..bounds.len() {
+            for m in 0..l {
+                if !self.compatible_abstracts(
+                    mt,
+                    &mut out,
+                    &bounds[l],
+                    &bounds[m],
+                    &site,
+                    Some(pos),
+                ) {
+                    return out;
+                }
+            }
+        }
+        out
+    }
+
     fn compatible_abstracts(
         &self,
         mt: &merapi_types::Types<'_>,
@@ -871,6 +985,7 @@ impl ClassCx<'_> {
         t1: &Type,
         t2: &Type,
         site: &Type,
+        compound: Option<TextSize>,
     ) -> bool {
         let mut closure1 = Vec::new();
         self.type_closure(mt, t1, &[], &mut closure1);
@@ -883,7 +998,7 @@ impl ClassCx<'_> {
         };
         for (_, t3) in &closure1 {
             for (_, t4) in &closure2 {
-                if self.direct_incompatibility(mt, out, t3, t4, site) {
+                if self.direct_incompatibility(mt, out, t3, t4, site, compound) {
                     return false;
                 }
             }
@@ -917,7 +1032,12 @@ impl ClassCx<'_> {
         t1: &Type,
         t2: &Type,
         site: &Type,
+        compound: Option<TextSize>,
     ) -> bool {
+        let pos = compound.unwrap_or_else(|| self.class_pos());
+        let common = |id1, id2, st1: &MethodType, st2: &MethodType| {
+            compound.is_none() && self.common_overrider(mt, id1, id2, st1, st2, site)
+        };
         let (Some(c1), Some(c2)) = (t1.class_id(), t2.class_id()) else {
             return false;
         };
@@ -925,7 +1045,11 @@ impl ClassCx<'_> {
             !m.is_constructor()
                 && !m.is_static_init()
                 && !m.flags.contains(Flags::SYNTHETIC)
-                && mt.is_inherited_in(id, self.class)
+                && if compound.is_some() {
+                    !m.flags.contains(Flags::PRIVATE)
+                } else {
+                    mt.is_inherited_in(id, self.class)
+                }
         };
         for (id1, s1) in self.method_ids(c1) {
             if !usable(id1, s1) {
@@ -936,7 +1060,8 @@ impl ClassCx<'_> {
                 index: id1.index as usize,
                 info: s1,
             };
-            if let Some(imp) = self.implementation(&abs, self.class)
+            if compound.is_none()
+                && let Some(imp) = self.implementation(&abs, self.class)
                 && !imp.info.flags.contains(Flags::ABSTRACT)
             {
                 continue;
@@ -948,10 +1073,34 @@ impl ClassCx<'_> {
                 }
                 let st2 = mt.method_type(t2, id2);
                 if !mt.override_equivalent(&st1, &st2) {
-                    continue;
+                    let erased1: Vec<Type> =
+                        s1.params.iter().map(|p| p.erasure(self.model)).collect();
+                    let erased2: Vec<Type> =
+                        s2.params.iter().map(|p| p.erasure(self.model)).collect();
+                    if erased1 != erased2 || common(id1, id2, &st1, &st2) {
+                        continue;
+                    }
+                    let p1 = mt
+                        .method_type(if compound.is_some() { t1 } else { site }, id1)
+                        .params;
+                    let p2 = mt
+                        .method_type(if compound.is_some() { t2 } else { site }, id2)
+                        .params;
+                    out.push(
+                        Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
+                            .arg(s1.name.to_string())
+                            .arg(self.types.display_list(&p1))
+                            .arg(self.types.class_display(c1))
+                            .arg(s2.name.to_string())
+                            .arg(self.types.display_list(&p2))
+                            .arg(self.types.class_display(c2))
+                            .at(Span::new(self.file, TextRange::empty(pos))),
+                    );
+                    return true;
                 }
-                let rt1 = st1.ret.clone();
-                let rt2 = mt.subst(&st2.ret, &st2.tvar_types(), &st1.tvar_types());
+                let rt1 = mt.wild_upper_bound(&st1.ret);
+                let rt2 =
+                    mt.wild_upper_bound(&mt.subst(&st2.ret, &st2.tvar_types(), &st1.tvar_types()));
                 let refs = !rt1.is_primitive()
                     && !matches!(rt1, Type::Void)
                     && !rt2.is_primitive()
@@ -960,12 +1109,12 @@ impl ClassCx<'_> {
                     || (refs
                         && (mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
                             || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())))
-                    || self.common_overrider(mt, id1, id2, &st1, &st2, site);
+                    || common(id1, id2, &st1, &st2);
                 if compat {
                     continue;
                 }
                 let params = self.types.display_list(&st2.params);
-                let at = Span::new(self.file, TextRange::empty(self.class_pos()));
+                let at = Span::new(self.file, TextRange::empty(pos));
                 let d = if mt.is_same_type(t1, t2) {
                     Diagnostic::error(messages::INCOMPATIBLE_DIFF_RET_SAME_TYPE)
                         .arg(self.types.display(t1))
@@ -1875,4 +2024,14 @@ impl SuperThisChecker {
             self.scan(&c);
         }
     }
+}
+
+pub(crate) fn array_dims(t: &Type) -> usize {
+    let mut n = 0;
+    let mut t = t;
+    while let Type::Array(c) = t {
+        n += 1;
+        t = c;
+    }
+    n
 }

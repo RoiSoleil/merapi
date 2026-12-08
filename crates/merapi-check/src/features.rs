@@ -475,7 +475,27 @@ impl Scan {
                 matches!(self.ancestor(1), Some(INSTANCEOF_EXPR | CASE_PATTERN))
                     && (self.source >= 10 || !self.allows(Feature::PatternMatchingInstanceof))
             }
-            RECORD_PATTERN => !self.allows(Feature::RecordPatterns),
+            RECORD_PATTERN => {
+                !self.allows(Feature::RecordPatterns)
+                    || g.children().any(|c| {
+                        c.as_node().is_some_and(|n| {
+                            let k = kind_of(n.kind());
+                            (k == MODIFIERS && n.children().next().is_some())
+                                || (k != PATTERN_LIST && k != MODIFIERS && {
+                                    let mut stack: Vec<&rowan::GreenNodeData> = vec![*n];
+                                    let mut found = false;
+                                    while let Some(x) = stack.pop() {
+                                        if kind_of(x.kind()) == ANNOTATION {
+                                            found = true;
+                                            break;
+                                        }
+                                        stack.extend(x.children().filter_map(|c| c.into_node()));
+                                    }
+                                    found
+                                })
+                        })
+                    })
+            }
             STRING_TEMPLATE => {
                 !self.allows(Feature::StringTemplates) || !self.allows(Feature::TextBlocks)
             }
@@ -507,9 +527,19 @@ impl Scan {
                     && !has_token(&|k| k == VARIABLE_DECLARATOR)
             }
             PARAMETER => {
-                self.source >= 10
+                (self.source >= 10
                     && !self.allows(Feature::VarSyntaxImplicitLambdas)
-                    && self.ancestor(2) == Some(LAMBDA_EXPR)
+                    && self.ancestor(2) == Some(LAMBDA_EXPR))
+                    || has_token(&|k| k == ELLIPSIS)
+            }
+            ENUM_DECL
+                if self.source < 16
+                    && !matches!(
+                        self.ancestor(1),
+                        Some(CLASS_BODY | ENUM_BODY | COMPILATION_UNIT) | None
+                    ) =>
+            {
+                true
             }
             CLASS_TYPE if self.lang.ecj => {
                 self.source < 10
@@ -651,6 +681,32 @@ impl Scan {
     }
 
     fn check(&mut self, n: &SyntaxNode) {
+        if n.kind() == PARAMETER && child_token(n, ELLIPSIS).is_some() {
+            let after_name = child_token(n, IDENT).map(|t| t.text_range().end());
+            if let Some(end) = after_name
+                && let Some(b) = n
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == L_BRACK && t.text_range().start() >= end)
+            {
+                self.out.push(
+                    Diagnostic::error(messages::VARARGS_AND_OLD_ARRAY_SYNTAX).at(Span::new(
+                        self.file,
+                        TextRange::empty(b.text_range().start()),
+                    )),
+                );
+            }
+        }
+        if n.kind() == ENUM_DECL {
+            if let Some(t) = child_token(n, ENUM_KW) {
+                self.out
+                    .push(Diagnostic::error(messages::LOCAL_ENUM).at(Span::new(
+                        self.file,
+                        TextRange::empty(t.text_range().start()),
+                    )));
+            }
+            return;
+        }
         match n.kind() {
             SWITCH_EXPR => {
                 if let Some(t) = child_token(n, SWITCH_KW) {
@@ -707,8 +763,47 @@ impl Scan {
                     .find(|c| c.kind() == PATTERN_LIST)
                     .and_then(|l| child_token(&l, L_PAREN))
                     .or_else(|| child_token(n, L_PAREN));
-                if let Some(t) = paren {
+                if let Some(t) = paren
+                    && !self.allows(Feature::RecordPatterns)
+                {
                     self.report(Feature::RecordPatterns, t.text_range().start());
+                }
+                let mods = n.children().find(|c| c.kind() == MODIFIERS);
+                if let Some(a) = mods
+                    .as_ref()
+                    .and_then(|m| m.children().find(|c| c.kind() == ANNOTATION))
+                {
+                    self.out.push(
+                        Diagnostic::error(messages::RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED)
+                            .at(Span::new(self.file, TextRange::empty(first_token_pos(&a)))),
+                    );
+                }
+                if mods
+                    .as_ref()
+                    .and_then(|m| child_token(m, FINAL_KW))
+                    .is_some()
+                {
+                    self.out.push(
+                        Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                            .arg("final")
+                            .at(Span::new(self.file, TextRange::empty(first_token_pos(n)))),
+                    );
+                }
+                for ty in n
+                    .children()
+                    .filter(|c| !matches!(c.kind(), MODIFIERS | PATTERN_LIST))
+                {
+                    for a in ty.descendants().filter(|d| d.kind() == ANNOTATION) {
+                        let first = a.prev_sibling().is_none_or(|p| p.kind() != ANNOTATION);
+                        if first {
+                            self.out.push(
+                                Diagnostic::error(
+                                    messages::RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
+                                )
+                                .at(Span::new(self.file, TextRange::empty(first_token_pos(&a)))),
+                            );
+                        }
+                    }
                 }
             }
             METHOD_CALL => {

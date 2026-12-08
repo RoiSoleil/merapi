@@ -317,13 +317,16 @@ errors/abstract-overrider-thrown-intersection
 errors/already-defined
 errors/ambiguous
 errors/ambiguous-functional-args
+errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position
+errors/annotation-element-modifiers
 errors/annotation-locals
 errors/annotation-targets
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/anonymous-reads-blank-final-before-init
+errors/array-dimension-limit
 errors/assign-non-variable
 errors/bad-class-file-array
 errors/bad-class-file-binary-array
@@ -360,6 +363,7 @@ errors/cant-resolve-this-site
 errors/cant-resolve-type
 errors/cant-resolve-var
 errors/capture-where-after-message
+errors/case-label-definite-assignment
 errors/case-underscore-guard
 errors/compact-ctor-return
 errors/compound-boxed-final
@@ -380,6 +384,7 @@ errors/cyclic-type-var-owners
 errors/da-finals
 errors/da-locals
 errors/default-method-weaker-implementation
+errors/default-super-call-overridden
 errors/deprecation-for-removal
 errors/deref-array
 errors/diamond-source-class-throws-var
@@ -394,6 +399,7 @@ errors/early-construction-refs
 errors/early-construction-this
 errors/early-field-read-disabled
 errors/early-indirect-outer-capture
+errors/enclosing-class-non-denotable
 errors/enum-constant-body-position
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
@@ -416,6 +422,8 @@ errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
 errors/functional-thrown-nested-generic
+errors/generic-class-static-context
+errors/generic-throwable
 errors/generics-attr
 errors/generics-captures
 errors/generics-decl
@@ -427,8 +435,10 @@ errors/header-errors
 errors/illegal-forward-and-enum-static-ref
 errors/implicit-class-errors
 errors/implicit-super
+errors/import-clashes
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
+errors/improperly-formed-types
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members
 errors/incompatible-types
@@ -439,6 +449,7 @@ errors/inherited-method-clashes
 errors/initializer-complete
 errors/inner-static-declarations-below-16
 errors/interface-rules
+errors/interface-super-field-access
 errors/intersection-bound-thrown
 errors/jumps
 errors/lambda-flow
@@ -499,13 +510,17 @@ errors/preview-release
 errors/primitive-patterns
 errors/private-access
 errors/private-member-type-qualified-access
+errors/private-member-via-type-variable
 errors/private-not-inherited
 errors/private-site-access
+errors/prologue-implicit-this
 errors/public-class-name
 errors/qualified-super
 errors/qualified-super-errors
 errors/qualified-this-final-assign
 errors/raw-qualified-inner-type
+errors/receiver-declaration-annotation
+errors/receiver-parameters
 errors/record-accessor-override
 errors/record-ctor-invocation
 errors/record-equals-erasure-clash
@@ -513,6 +528,7 @@ errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
 errors/record-missing-header
 errors/record-non-canonical-ctor
+errors/record-pattern-modifiers
 errors/record-pattern-raw-type-var
 errors/record-pattern-type-annotations
 errors/release-extdirs-conflict
@@ -536,6 +552,8 @@ errors/restricted-record-starts-release8
 errors/restricted-type-names
 errors/sealed-errors
 errors/signature-polymorphic-cast
+errors/source-15-local-enum-and-labels
+errors/source-24-early-assignment
 errors/source-level-10
 errors/source-level-13
 errors/source-level-20
@@ -551,6 +569,7 @@ errors/static-via-type-variable
 errors/string-templates-removed
 errors/super-method-ref-prologue
 errors/super-this-checker
+errors/supertype-name-clashes-and-bounds
 errors/switch-arg-ambiguous
 errors/switch-expr-attr
 errors/switch-expr-flow
@@ -576,6 +595,7 @@ errors/twr-effectively-final
 errors/type-annotations-in-expressions
 errors/type-variable-deref
 errors/unchecked-call-poly-arg
+errors/unchecked-thrown-override
 errors/underscore-identifiers
 errors/underscore-identifiers-release17
 errors/underscore-identifiers-release8

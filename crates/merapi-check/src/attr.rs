@@ -146,6 +146,9 @@ pub struct Attr<'a, 'c> {
     pub in_prologue: bool,
     pub early_owner: Option<TextSize>,
     pub early_restricted: bool,
+    pub case_label_uses: Vec<(crate::ir::LocalId, TextSize)>,
+    pub value_early: bool,
+    pub prologue_returned: bool,
     pub expected: Option<Type>,
     pub poly_mode: bool,
     pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall<'c>>>,
@@ -261,6 +264,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             in_prologue: false,
             early_owner: None,
             early_restricted: false,
+            case_label_uses: Vec::new(),
+            value_early: false,
+            prologue_returned: false,
             expected: None,
             poly_mode: false,
             last_partial: None,
@@ -1872,6 +1878,8 @@ pub fn attribute_with<'a>(
     }
     diagnostics.extend(inner_static_declarations(&cx, members));
     diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
+    diagnostics.extend(generic_throwable(&cx, &class_node));
+    diagnostics.extend(cx.dimension_limits());
     if let Some(mt) = mt
         && let Some(anno) = sources.functional_interface_annotation(model, index)
         && info.is_interface()
@@ -2620,6 +2628,25 @@ fn inner_static_declarations(cx: &ClassCx<'_>, members: &[ast::Member]) -> Vec<D
                 .at(Span::new(cx.file, merapi_span::TextRange::empty(pos)))
         })
         .collect()
+}
+
+fn generic_throwable(cx: &ClassCx<'_>, class_node: &SyntaxNode) -> Option<Diagnostic> {
+    let mt = cx.types.mt?;
+    let extends = class_node.children().find(|c| c.kind() == EXTENDS_CLAUSE)?;
+    let ty_node = extends.children().find_map(ast::Type::cast)?;
+    fn parameterized(t: &Type) -> bool {
+        match t {
+            Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(parameterized),
+            _ => false,
+        }
+    }
+    if !parameterized(&mt.declared_type(cx.class))
+        || !cx.types.is_subclass(cx.class, cx.types.syms.throwable)
+    {
+        return None;
+    }
+    let pos = crate::enter::javac_type_pos(ty_node.syntax());
+    Some(Diagnostic::error(messages::GENERIC_THROWABLE).at(node_span(cx.file, pos, class_node)))
 }
 
 fn class_bound_conflicts(

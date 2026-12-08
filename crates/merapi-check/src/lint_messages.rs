@@ -767,3 +767,11 @@ pub const DEFAULT_INEFFECTIVE: MessageKey = MessageKey {
     ecj: "serialization-related default method from an interface will not be run by serialization for an implementing class",
     raw: "compiler.warn.default.ineffective",
 };
+
+pub const OVERRIDE_UNCHECKED_THROWN: MessageKey = MessageKey {
+    code: "W4090",
+    merapi: "{0}: the overridden method does not throw `{1}`",
+    javac: "{0}\n  overridden method does not throw {1}",
+    ecj: "Exception {1} is not compatible with throws clause in {0}",
+    raw: "compiler.warn.override.unchecked.thrown: {0:frag}, {1}",
+};

@@ -1100,6 +1100,36 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn receiver_declaration_annotations(&mut self, mods: &ast::Modifiers) {
+        self.non_type_use_annotations(mods.annotations());
+    }
+
+    pub(crate) fn non_type_use_annotations(&mut self, list: impl Iterator<Item = ast::Annotation>) {
+        for a in list {
+            let Some(name) = a.name() else {
+                continue;
+            };
+            let segments: Vec<String> = name
+                .segments()
+                .map(|t| ast::token_name(&t).to_string())
+                .collect();
+            let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) else {
+                continue;
+            };
+            let type_use =
+                targets(self.cx, c).is_some_and(|t| t.iter().any(|n| n.as_str() == "TYPE_USE"));
+            if !type_use {
+                let at = self.span_at(start(a.syntax()), a.syntax());
+                let shown = self.display(&Type::class(c));
+                self.error(
+                    messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
+                    at,
+                    &[shown],
+                );
+            }
+        }
+    }
+
     fn type_use(&mut self, a: &ast::Annotation, type_param: bool) -> Option<Compound> {
         let c = self.compound(a, None)?;
         let ok = match targets(self.cx, c.ty) {

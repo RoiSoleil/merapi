@@ -735,6 +735,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let at = self.span_at(cpos, &cnode);
                 current = self.and_bindings(at, &current, &gb);
             }
+            let label_uses = std::mem::take(&mut self.case_label_uses);
             let mut stmts = Vec::new();
             let mut end = cnode.text_range().end();
             let scope = current.when_true.clone();
@@ -794,6 +795,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 pats,
                 guard: guard_expr,
                 completes,
+                label_uses,
             });
         }
         self.scopes.pop();
@@ -1382,6 +1384,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         case_node: &SyntaxNode,
     ) -> Option<Const> {
         let v = self.value(e);
+        if let crate::ir::ExprKind::Local(id) = v.kind {
+            self.case_label_uses.push((id, v.pos));
+        }
         if v.is_error() || matches!(label_ty, Type::Error) {
             return None;
         }

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use merapi_model::{ClassId, FieldLookup, Flags, PrimitiveType, Type};
+use merapi_model::{ClassId, FieldLookup, Flags, MethodId, PrimitiveType, Type};
 use merapi_span::{Span, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::SyntaxNode;
@@ -446,6 +446,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let (Some(recv), Some(name)) = (f.receiver(), f.name()) else {
                     return Resolved::Error;
                 };
+                let mut iface_super = None;
                 let site = match &recv {
                     ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
                         self.qualifier(&recv, true, allow_type)
@@ -475,7 +476,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     pos,
                                 ))
                             }
-                            Some(QualifiedSuper::Interface(_, ty)) => {
+                            Some(QualifiedSuper::Interface(i, ty)) => {
+                                iface_super = Some((i, s.clone()));
                                 Resolved::Value(Expr::new(ExprKind::This, ty, pos))
                             }
                             None => return Resolved::Error,
@@ -511,7 +513,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     self.early_field_select(recv.syntax(), c);
                 }
-                self.resolve_select(site, &name, node, recv.syntax(), allow_type, allow_pkg)
+                let resolved =
+                    self.resolve_select(site, &name, node, recv.syntax(), allow_type, allow_pkg);
+                if matches!(resolved, Resolved::Type(_)) {
+                    let annotations: Vec<ast::Annotation> =
+                        node.children().filter_map(ast::Annotation::cast).collect();
+                    if !annotations.is_empty() {
+                        self.non_type_use_annotations(annotations.into_iter());
+                    }
+                }
+                if let (Some((i, s)), Resolved::Value(_)) = (&iface_super, &resolved) {
+                    let dot = token_of(s.syntax(), |k| k == DOT)
+                        .map(|t| t.text_range().start())
+                        .unwrap_or_else(|| start(s.syntax()));
+                    let at = self.span_at(dot, s.syntax());
+                    let shown = self.types().class_symbol(*i);
+                    self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
+                    return Resolved::Error;
+                }
+                resolved
             }
             other => Resolved::Value(self.value(other)),
         }
@@ -622,6 +642,55 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Some(QualifiedSuper::Interface(c, iface));
         }
         self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
+        None
+    }
+
+    fn overriding_default_elsewhere(&self, qualifier: ClassId, sym: MethodId) -> Option<ClassId> {
+        let mt = self.types().mt?;
+        let name = self.model().method(sym)?.name;
+        let direct: Vec<ClassId> = self
+            .cx
+            .info
+            .superclass_id()
+            .into_iter()
+            .chain(self.cx.info.interfaces.iter().filter_map(Type::class_id))
+            .collect();
+        for sup in direct {
+            if sup == qualifier || !self.types().is_subclass(sup, sym.class) {
+                continue;
+            }
+            let Ok(closure) = self.model().self_and_supertypes(sup) else {
+                continue;
+            };
+            let mut found: Vec<MethodId> = Vec::new();
+            for c in closure {
+                let Ok(info) = self.model().complete(c) else {
+                    continue;
+                };
+                for (i, m) in info.methods.iter().enumerate() {
+                    let id = MethodId {
+                        class: c,
+                        index: i as u32,
+                    };
+                    if m.name == name
+                        && !m.flags.contains(Flags::STATIC)
+                        && (id == sym || mt.overrides(id, sym, c, true))
+                    {
+                        found.push(id);
+                    }
+                }
+            }
+            let head = found.iter().copied().find(|&a| {
+                !found
+                    .iter()
+                    .any(|&b| b.class != a.class && self.types().is_subclass(b.class, a.class))
+            });
+            if let Some(h) = head
+                && h != sym
+            {
+                return Some(sup);
+            }
+        }
         None
     }
 
@@ -1189,6 +1258,26 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             return Expr::error(pos);
         }
+        if super_call
+            && self.types().is_interface(site_class)
+            && let Some(sym) = cand.method
+            && let Some(sup) = self.overriding_default_elsewhere(site_class, sym)
+        {
+            let call_pos = token_of(node, |k| k == L_PAREN)
+                .or_else(|| {
+                    mc.args()
+                        .and_then(|a| token_of(a.syntax(), |k| k == L_PAREN))
+                })
+                .map_or(pos, |t| t.text_range().start());
+            let at = self.span_at(call_pos, node);
+            let desc = format!("{}({})", name, self.types().display_list(&cand.params));
+            let shown = [
+                self.types().class_symbol(site_class),
+                desc,
+                self.types().class_symbol(sup),
+            ];
+            self.error(messages::ILLEGAL_DEFAULT_SUPER_CALL_OVERRIDDEN, at, &shown);
+        }
         if let Some(c) = cand.via {
             site_class = c;
             if let Site::Value(v) = site {
@@ -1629,6 +1718,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         self.diags.extend(diags);
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
+        if diamond {
+            self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));
+        }
         if diamond
             && node
                 .children()
@@ -1778,6 +1870,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if let Some(init) = a.initializer() {
             return self.array_literal(&init, &ty);
+        }
+        if crate::check::array_dims(&ty) > 255 {
+            let at = self.span_at(pos, node);
+            self.error(messages::LIMIT_DIMENSIONS, at, &[]);
         }
         Expr::new(ExprKind::NewArray { dims }, ty, pos)
     }
@@ -2864,6 +2960,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at,
                 &[name],
             );
+            return;
+        }
+        let feature = crate::features::Feature::FlexibleConstructors;
+        let level = self.cx.sources.options.source;
+        if !feature.allowed_in(level) {
+            self.diags.push(feature.diagnostic(level, at));
         }
     }
 

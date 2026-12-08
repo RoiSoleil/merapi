@@ -21,6 +21,7 @@ use crate::types::{Symtab, Types};
 thread_local! {
     static SUPERS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static IMPORTS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static STATIC_TYPE_ERROR: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
 }
 
 #[derive(Clone)]
@@ -393,6 +394,7 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModTarget {
+    AnnotationElement,
     TopClass {
         enumeration: bool,
         record: bool,
@@ -430,7 +432,7 @@ const FLAG_NAMES: [(u32, &str); 15] = [
     (Flags::VALUE_CLASS.0, "value"),
 ];
 
-fn flag_set(flags: u32) -> String {
+pub(crate) fn flag_set(flags: u32) -> String {
     FLAG_NAMES
         .iter()
         .filter(|(f, _)| flags & f != 0)
@@ -554,6 +556,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
                 | Flags::FINAL.0
                 | Flags::STRICT.0
         }
+        ModTarget::AnnotationElement => Flags::ABSTRACT.0 | Flags::PUBLIC.0,
         ModTarget::Method { iface: true, .. } => {
             if f & (Flags::DEFAULT.0 | Flags::STATIC.0 | Flags::PRIVATE.0) != 0 {
                 Flags::ABSTRACT.0
@@ -1734,6 +1737,32 @@ impl Sources {
         {
             scope.module_packages = module_exports(model, base);
         }
+        if let Some(pkg) = root.package()
+            && root.module().is_none()
+        {
+            let mut name = file.package.as_str();
+            while let Some((owner, _)) = name.rsplit_once('/') {
+                let exists =
+                    self.class_named(file.module, name).is_some() || model.find(name).is_some();
+                if exists {
+                    let pos = pkg
+                        .syntax()
+                        .children_with_tokens()
+                        .find(|e| e.kind() == PACKAGE_KW)
+                        .map_or_else(
+                            || crate::attr::start(pkg.syntax()),
+                            |e| e.text_range().start(),
+                        );
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::PKG_CLASHES_WITH_CLASS_OF_SAME_NAME)
+                            .arg(name.replace('/', "."))
+                            .at(span(fid, pos, pos)),
+                    );
+                }
+                name = owner;
+            }
+        }
+        let mut imported: Vec<(bool, ClassId, Symbol, Span)> = Vec::new();
         for import in root.imports() {
             let Some(name) = import.name() else {
                 continue;
@@ -1946,6 +1975,16 @@ impl Sources {
                 }
                 continue;
             }
+            if class_segments >= 2 {
+                let canonical = self.canonical_name(model, class);
+                if canonical != texts[..class_segments].join(".") {
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::IMPORT_REQUIRES_CANONICAL)
+                            .arg(canonical)
+                            .at(span(fid, dot_pos(class_segments - 2), import_end)),
+                    );
+                }
+            }
             if class_segments >= 2 && crate::lint::is_proprietary(model, class) {
                 scope.diagnostics.push(crate::lint::proprietary_warning(
                     &if self.syms.raw {
@@ -2042,18 +2081,84 @@ impl Sources {
                     scope.star_order.push((true, scope.static_on_demand.len()));
                     scope.static_on_demand.push(class);
                 } else {
-                    scope
-                        .static_single
-                        .push((class, Symbol::intern(&texts[texts.len() - 1])));
+                    let member = Symbol::intern(&texts[texts.len() - 1]);
+                    scope.static_single.push((class, member));
                     let start = import.syntax().text_range().start();
                     scope.static_single_at.push(span(fid, start, import_end));
+                    if let Some(t) = self.find_member_type(model, class, member.as_str()) {
+                        imported.push((true, t, member, span(fid, start, import_end)));
+                    }
                 }
             } else {
                 let simple = Symbol::intern(&texts[texts.len() - 1]);
                 scope.single.entry(simple).or_insert(class);
+                let start = import.syntax().text_range().start();
+                imported.push((false, class, simple, span(fid, start, import_end)));
             }
         }
-        let _ = types;
+        let mut ordinary: Vec<(Symbol, ClassId)> = Vec::new();
+        let mut statics: Vec<(Symbol, ClassId)> = Vec::new();
+        for (is_static, class, simple, at) in imported {
+            let clash = |list: &[(Symbol, ClassId)]| {
+                list.iter()
+                    .find(|(n, c)| *n == simple && *c != class)
+                    .map(|(_, c)| *c)
+            };
+            let shown = |c: ClassId| match self.class_index(c) {
+                Some(i) => self.source_class_name(i),
+                None => types.class_display(c),
+            };
+            if let Some(c) = clash(&ordinary) {
+                scope.diagnostics.push(
+                    Diagnostic::error(messages::ALREADY_DEFINED_SINGLE_IMPORT)
+                        .arg(shown(c))
+                        .at(at),
+                );
+            } else if let Some(c) = (!is_static).then(|| clash(&statics)).flatten() {
+                scope.diagnostics.push(
+                    Diagnostic::error(messages::ALREADY_DEFINED_STATIC_SINGLE_IMPORT)
+                        .arg(shown(c))
+                        .at(at),
+                );
+            } else if let Some(&own) = file.classes.iter().find(|&&i| {
+                self.classes()[i].simple_name == simple && self.classes()[i].id != class
+            }) {
+                scope.diagnostics.push(
+                    Diagnostic::error(messages::ALREADY_DEFINED_THIS_UNIT)
+                        .arg(self.source_class_name(own))
+                        .at(at),
+                );
+            }
+            if is_static {
+                statics.push((simple, class));
+            } else {
+                ordinary.push((simple, class));
+            }
+        }
+        let package = file.package.as_str();
+        if !package.is_empty() {
+            for &i in &file.classes {
+                let class = &self.classes()[i];
+                if class.kind != NestKind::Top {
+                    continue;
+                }
+                let full = format!("{package}/{}", class.simple_name);
+                let prefix = format!("{full}/");
+                let exists =
+                    self.files.iter().any(|f| {
+                        f.package.as_str() == full || f.package.as_str().starts_with(&prefix)
+                    }) || model.package_exists(model.package(file.module, &full));
+                if exists {
+                    let pos = self.class_pos(i);
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::CLASH_WITH_PKG_OF_SAME_NAME)
+                            .arg(self.kind_name(model, class.id))
+                            .arg(full.replace('/', "."))
+                            .at(span(fid, pos, pos)),
+                    );
+                }
+            }
+        }
         scope
     }
 
@@ -2093,6 +2198,22 @@ impl Sources {
             }
             None => types.location(class),
         }
+    }
+
+    pub(crate) fn generic_with_outers(&self, index: usize) -> bool {
+        let mut current = Some(index);
+        while let Some(i) = current {
+            if !self.class_vars(i).is_empty() {
+                return true;
+            }
+            let class = &self.classes()[i];
+            current = if class.has_outer_this {
+                class.outer
+            } else {
+                None
+            };
+        }
+        false
     }
 
     pub(crate) fn source_class_name(&self, index: usize) -> String {
@@ -3177,10 +3298,15 @@ impl Sources {
                             raw_mflags,
                             token_span(file.file, &name_tok),
                         ));
+                        let element = class.node.kind == ANNOTATION_TYPE_DECL;
                         if let Some(d) = check_flags(
-                            ModTarget::Method {
-                                iface: class.is_interface,
-                                value: class_flags & Flags::VALUE_CLASS.0 != 0,
+                            if element {
+                                ModTarget::AnnotationElement
+                            } else {
+                                ModTarget::Method {
+                                    iface: class.is_interface,
+                                    value: class_flags & Flags::VALUE_CLASS.0 != 0,
+                                }
                             },
                             raw_mflags,
                             token_span(file.file, &name_tok),
@@ -3188,6 +3314,16 @@ impl Sources {
                             diagnostics.push(d);
                         }
                         let mut mflags = raw_mflags.0;
+                        if element {
+                            mflags &= !(Flags::DEFAULT.0
+                                | Flags::STATIC.0
+                                | Flags::PRIVATE.0
+                                | Flags::PROTECTED.0
+                                | Flags::FINAL.0
+                                | Flags::NATIVE.0
+                                | Flags::SYNCHRONIZED.0
+                                | Flags::STRICT.0);
+                        }
                         if class.is_interface {
                             let explicit_private = mflags & Flags::PRIVATE.0 != 0;
                             if !explicit_private {
@@ -4872,6 +5008,7 @@ impl TypeScope<'_> {
     pub(crate) fn lookup_type_in_scope(&self, name: &str, node: &SyntaxNode) -> Lookup {
         let sources = self.sources;
         let sym = Symbol::intern(name);
+        STATIC_TYPE_ERROR.with(|e| e.set(None));
         let mut static_only = false;
         let mut crossed = false;
         let mut prev = node.clone();
@@ -4980,6 +5117,12 @@ impl TypeScope<'_> {
                         }
                     });
                     if let Some(c) = found {
+                        if static_only
+                            && sources.has_outer_instance(self.model, c)
+                            && sources.generic_with_outers(idx)
+                        {
+                            STATIC_TYPE_ERROR.with(|e| e.set(Some(c)));
+                        }
                         return Lookup::Found(c);
                     }
                     crossed = true;
@@ -5381,7 +5524,7 @@ impl TypeScope<'_> {
                         }
                         return (Type::TypeVar(var), false);
                     }
-                    Lookup::Found(c) => c,
+                    Lookup::Found(c) if STATIC_TYPE_ERROR.with(|e| e.get()) != Some(c) => c,
                     Lookup::Erroneous => return (Type::Error, false),
                     _ => match self.type_or_package(ct, diagnostics, false) {
                         TypeOrPackage::Type(c) => c,
@@ -5668,6 +5811,14 @@ impl TypeScope<'_> {
         let dot = first_token(ct.syntax(), DOT);
         match ct.qualifier() {
             None => match self.lookup_type(&name, ct.syntax()) {
+                Lookup::Found(c) if STATIC_TYPE_ERROR.with(|e| e.take()) == Some(c) => {
+                    diagnostics.push(
+                        Diagnostic::error(messages::NON_STATIC_CLASS)
+                            .arg(self.sources.canonical_name(self.model, c))
+                            .at(token_span(file, &name_tok)),
+                    );
+                    TypeOrPackage::Missing
+                }
                 Lookup::Found(c) => TypeOrPackage::Type(c),
                 Lookup::Erroneous => TypeOrPackage::Missing,
                 Lookup::Ambiguous(..) | Lookup::NotFound if allow_package => {
