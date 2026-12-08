@@ -445,7 +445,7 @@ pub const NOT_A_VARIABLE: MessageKey = MessageKey {
     merapi: "the left-hand side of an assignment must be a variable",
     javac: "unexpected type\n  required: variable\n  found:    value",
     ecj: "The left-hand side of an assignment must be a variable",
-    raw: "compiler.err.type.found.req: kindname.value, kindname.variable",
+    raw: "compiler.err.unexpected.type: kindname.variable, kindname.value",
 };
 
 pub const CANT_INFER_NULL: MessageKey = MessageKey {
@@ -597,7 +597,7 @@ pub const INC_NOT_VARIABLE: MessageKey = MessageKey {
     merapi: "the operand of `{0}` must be a variable",
     javac: "unexpected type\n  required: variable\n  found:    value",
     ecj: "Invalid argument to operation ++/--",
-    raw: "compiler.err.type.found.req: kindname.value, kindname.variable",
+    raw: "compiler.err.unexpected.type: kindname.variable, kindname.value",
 };
 
 pub const INITIALIZER_MUST_COMPLETE: MessageKey = MessageKey {
@@ -2390,6 +2390,14 @@ pub const ILLEGAL_REF_TO_RESTRICTED_TYPE: MessageKey = MessageKey {
     javac: "illegal reference to restricted type '{0}'",
     ecj: "'{0}' is not a valid type name",
     raw: "compiler.err.illegal.ref.to.restricted.type: {0}",
+};
+
+pub const CANT_ASSIGN_VAL_TO_THIS: MessageKey = MessageKey {
+    code: "M2680",
+    merapi: "cannot assign to `this`",
+    javac: "cannot assign to 'this'",
+    ecj: "The left-hand side of an assignment must be a variable",
+    raw: "compiler.err.cant.assign.val.to.this",
 };
 
 pub const LOCAL_CANT_BE_INST_STATIC: MessageKey = MessageKey {

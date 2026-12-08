@@ -919,7 +919,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .receiver()
                     .is_some_and(|r| crate::resolve::this_or_super(r.syntax()))
                 {
-                    self.error(messages::CANT_RESOLVE_METHOD_NO_LOCATION, at, &[name, args_text]);
+                    self.error(
+                        messages::CANT_RESOLVE_METHOD_NO_LOCATION,
+                        at,
+                        &[name, args_text],
+                    );
                 } else {
                     self.error(
                         messages::CANT_RESOLVE_METHOD,
@@ -1269,8 +1273,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .clone()
                 .and_then(|t| t.class_id().map(|c| (c, t)))
         };
-        let Some((site, site_ty)) = site.filter(|_| is_this || !self.erroneous_superclass())
-        else {
+        let Some((site, site_ty)) = site.filter(|_| is_this || !self.erroneous_superclass()) else {
             self.in_prologue = prologue;
             return (Expr::error(pos), is_this);
         };
@@ -2094,10 +2097,29 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn lvalue(&mut self, e: Expr, node: &SyntaxNode) -> Option<Expr> {
+        let mut node = node.clone();
+        while node.kind() == PAREN_EXPR
+            && let Some(inner) = node.children().find(|c| ast::Expr::can_cast(c.kind()))
+        {
+            node = inner;
+        }
+        let node = &node;
         let at = self.span_of(node);
         let mut e = e;
         match &e.kind {
             ExprKind::Error => return None,
+            ExprKind::This => {
+                self.error(messages::CANT_ASSIGN_VAL_TO_THIS, at, &[]);
+                return None;
+            }
+            ExprKind::ClassLit(_) => {
+                self.error(
+                    messages::CANT_ASSIGN_FINAL,
+                    at,
+                    &["static final".to_string(), "class".to_string()],
+                );
+                return None;
+            }
             ExprKind::Local(id) => {
                 let info = &self.info[id.index()];
                 if info.is_final && info.has_init {
@@ -2199,6 +2221,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let target = self.expr(&operand);
         if target.is_error() {
+            return Expr::error(pos);
+        }
+        if !is_variable_expr(&target) {
+            self.lvalue(target, operand.syntax());
             return Expr::error(pos);
         }
         let Some(prim) = self.numeric_of(&target.ty) else {
@@ -2769,13 +2795,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.lambda.is_none()
             && match crate::lambda::strip_parens(&l) {
                 ast::Expr::NameExpr(_) => true,
-                ast::Expr::FieldAccess(f) => match f.receiver().as_ref().map(crate::lambda::strip_parens) {
-                    Some(ast::Expr::ThisExpr(t)) => {
-                        t.qualifier().is_none() || self.cx.sources.options.javac >= 28
+                ast::Expr::FieldAccess(f) => {
+                    match f.receiver().as_ref().map(crate::lambda::strip_parens) {
+                        Some(ast::Expr::ThisExpr(t)) => {
+                            t.qualifier().is_none() || self.cx.sources.options.javac >= 28
+                        }
+                        Some(ast::Expr::SuperExpr(_)) => self.cx.sources.options.javac >= 28,
+                        _ => false,
                     }
-                    Some(ast::Expr::SuperExpr(_)) => self.cx.sources.options.javac >= 28,
-                    _ => false,
-                },
+                }
                 _ => false,
             };
         let saved_early = std::mem::replace(&mut self.early_lhs, early);
@@ -2786,6 +2814,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if op == EQ {
             let target_ty = target.ty.clone();
+            if !matches!(
+                target.kind,
+                ExprKind::Error
+                    | ExprKind::Local(_)
+                    | ExprKind::Field { .. }
+                    | ExprKind::StaticField { .. }
+                    | ExprKind::ArrayElement { .. }
+                    | ExprKind::Captured { .. }
+            ) && !matches!(&target.kind, ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }))
+            {
+                let _ = self.lvalue(target, l.syntax());
+                let _ = self.value(&r);
+                return Expr::error(pos);
+            }
             self.check_raw_assign(&target, l.syntax());
             let value = if let ast::Expr::ArrayInitializer(_) = r {
                 let _ = self.value(&r);
@@ -2930,5 +2972,17 @@ fn dotted_name(e: &ast::Expr) -> Option<String> {
             Some(format!("{recv}.{}", ast::token_name(&f.name()?)))
         }
         _ => None,
+    }
+}
+
+fn is_variable_expr(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Local(_)
+        | ExprKind::Field { .. }
+        | ExprKind::StaticField { .. }
+        | ExprKind::ArrayElement { .. }
+        | ExprKind::Captured { .. } => true,
+        ExprKind::Seq { then, .. } => matches!(then.kind, ExprKind::StaticField { .. }),
+        _ => false,
     }
 }

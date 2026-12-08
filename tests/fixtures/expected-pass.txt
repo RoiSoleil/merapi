@@ -783,3 +783,4 @@ errors/pattern-modifiers
 errors/guard-assignments
 errors/pattern-infer-bounds
 errors/binding-scope-dead-break
+errors/assign-non-variable
