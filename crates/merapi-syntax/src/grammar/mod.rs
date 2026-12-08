@@ -174,13 +174,17 @@ fn package_decl(p: &mut Parser<'_>, m: Marker) {
 fn import_decl(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump(IMPORT_KW);
+    let mut module = false;
     if p.at(STATIC_KW) {
         p.bump_any();
     } else if p.at_ckw(MODULE_KW) && p.nth_at(1, IDENT) {
         p.bump_remap(MODULE_KW);
+        module = true;
     }
     let name = p.start();
-    ident_or_error(p);
+    if ident_or_error(p) && !module && !p.at(DOT) {
+        p.expect(DOT);
+    }
     loop {
         if p.at(DOT) && p.nth_at(1, STAR) {
             name.complete(p, NAME);
