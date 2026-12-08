@@ -1,5 +1,5 @@
 use merapi_model::{ClassId, PrimitiveType, Type};
-use merapi_span::Span;
+use merapi_span::{Span, Symbol};
 
 use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxKind, SyntaxNode};
@@ -360,9 +360,12 @@ impl Attr<'_, '_> {
             }
         }
         let externalizable = self.serializable(&self.cx.this_type, "java/io/Externalizable");
+        let mut appropriate: Vec<(Symbol, Span)> = Vec::new();
         for (field, method) in elems {
             if let Some(mi) = method {
-                self.serial_method(mi, members, node, externalizable);
+                if let Some(found) = self.serial_method(mi, members, node, externalizable) {
+                    appropriate.push(found);
+                }
                 continue;
             }
             let Some(fi) = field else {
@@ -441,6 +444,9 @@ impl Attr<'_, '_> {
                 }
                 _ => {}
             }
+        }
+        if self.cx.sources.options.value_classes() {
+            self.value_serial(&appropriate, at);
         }
     }
 
@@ -647,25 +653,22 @@ impl Attr<'_, '_> {
         members: &[ast::Member],
         node: &SyntaxNode,
         externalizable: bool,
-    ) {
+    ) -> Option<(Symbol, Span)> {
         use merapi_model::Flags;
-        let Some(m) = self.cx.info.methods.get(mi) else {
-            return;
-        };
+        let m = self.cx.info.methods.get(mi)?;
         let name = m.name.as_str();
         if !matches!(
             name,
             "writeObject" | "writeReplace" | "readObject" | "readObjectNoData" | "readResolve"
         ) {
-            return;
+            return None;
         }
         let member = match self.cx.header.methods.get(mi) {
             Some(crate::enter::MethodSource::Declared { member }) => members.get(*member),
             _ => None,
         };
-        let Some(member) = member else {
-            return;
-        };
+        let member = member?;
+        let before = self.diags.len();
         let at = self.span_at(name_pos(member.syntax()), node);
         let shown = name.to_string();
         let one = std::slice::from_ref(&shown);
@@ -758,6 +761,106 @@ impl Attr<'_, '_> {
                 one,
             );
         }
+        (self.diags.len() == before).then_some((m.name, at))
+    }
+
+    fn value_serial(&mut self, appropriate: &[(Symbol, Span)], at: Span) {
+        use merapi_model::Flags;
+        let model = self.model();
+        let info = self.cx.info;
+        let is_value = info.flags.contains(Flags::VALUE_CLASS);
+        let number = model.find("java/lang/Number");
+        let mut abstract_value_super = false;
+        let mut sup = info.superclass_id();
+        while let Some(c) = sup {
+            if c == self.syms().object {
+                break;
+            }
+            let Ok(si) = model.complete(c) else {
+                break;
+            };
+            if si.flags.contains(Flags::VALUE_CLASS) && Some(c) != number {
+                abstract_value_super = true;
+                break;
+            }
+            sup = si.superclass_id();
+        }
+        let boxed = matches!(
+            model.class_name(self.cx.class).as_str(),
+            "java/lang/Boolean"
+                | "java/lang/Byte"
+                | "java/lang/Character"
+                | "java/lang/Short"
+                | "java/lang/Integer"
+                | "java/lang/Long"
+                | "java/lang/Float"
+                | "java/lang/Double"
+        );
+        let declared = appropriate
+            .iter()
+            .any(|(n, _)| n.as_str() == "writeReplace");
+        if !declared
+            && (is_value || abstract_value_super)
+            && !info.flags.contains(Flags::ABSTRACT)
+            && !boxed
+            && !self.inherits_write_replace()
+        {
+            let key = if is_value {
+                lm::SERIALIZABLE_VALUE_CLASS_WITHOUT_WRITE_REPLACE_1
+            } else {
+                lm::SERIALIZABLE_VALUE_CLASS_WITHOUT_WRITE_REPLACE_2
+            };
+            self.warn("serial", key, at, &[]);
+        }
+        if is_value {
+            for name in ["readObjectNoData", "writeObject", "readObject"] {
+                if let Some((_, span)) = appropriate.iter().find(|(n, _)| n.as_str() == name) {
+                    self.warn(
+                        "serial",
+                        lm::INEFFECTUAL_SERIAL_METHOD_VALUE_CLASS,
+                        *span,
+                        &[name.to_string()],
+                    );
+                }
+            }
+        }
+    }
+
+    fn inherits_write_replace(&self) -> bool {
+        use merapi_model::Flags;
+        let model = self.model();
+        let mut class = Some(self.cx.class);
+        let mut own = true;
+        while let Some(c) = class {
+            let Ok(ci) = model.complete(c) else {
+                return false;
+            };
+            let found = ci.methods.iter().find(|m| {
+                m.name.as_str() == "writeReplace"
+                    && m.params.is_empty()
+                    && (own || !m.flags.contains(Flags::PRIVATE))
+            });
+            if let Some(m) = found {
+                let unchecked: Vec<Type> = ["java/lang/RuntimeException", "java/lang/Error"]
+                    .iter()
+                    .chain(["java/io/ObjectStreamException"].iter())
+                    .filter_map(|n| model.find(n))
+                    .map(Type::class)
+                    .collect();
+                return !m
+                    .flags
+                    .intersects(Flags(Flags::STATIC.0 | Flags::ABSTRACT.0))
+                    && self
+                        .types()
+                        .is_same_type(&m.ret, &Type::class(self.syms().object))
+                    && m.throws
+                        .iter()
+                        .all(|t| unchecked.iter().any(|u| self.types().is_subtype(t, u)));
+            }
+            own = false;
+            class = ci.superclass_id();
+        }
+        false
     }
 
     fn serial_ctor_access(&mut self, at: Span) {

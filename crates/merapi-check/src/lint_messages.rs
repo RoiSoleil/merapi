@@ -712,6 +712,30 @@ pub const INEFFECTUAL_SERIAL_FIELD_RECORD: MessageKey = MessageKey {
     raw: "compiler.warn.ineffectual.serial.field.record",
 };
 
+pub const SERIALIZABLE_VALUE_CLASS_WITHOUT_WRITE_REPLACE_1: MessageKey = MessageKey {
+    code: "W4086",
+    merapi: "serializable value class does not declare, or inherits, a writeReplace method",
+    javac: "serializable value class does not declare, or inherits, a writeReplace method",
+    ecj: "serializable value class does not declare, or inherits, a writeReplace method",
+    raw: "compiler.warn.serializable.value.class.without.write.replace.1",
+};
+
+pub const SERIALIZABLE_VALUE_CLASS_WITHOUT_WRITE_REPLACE_2: MessageKey = MessageKey {
+    code: "W4087",
+    merapi: "serializable class does not declare, or inherits, a writeReplace method",
+    javac: "serializable class does not declare, or inherits, a writeReplace method",
+    ecj: "serializable class does not declare, or inherits, a writeReplace method",
+    raw: "compiler.warn.serializable.value.class.without.write.replace.2",
+};
+
+pub const INEFFECTUAL_SERIAL_METHOD_VALUE_CLASS: MessageKey = MessageKey {
+    code: "W4088",
+    merapi: "serialization-related method `{0}` is not effective in a value class",
+    javac: "serialization-related method '{0}' is not effective in a value class",
+    ecj: "serialization-related method '{0}' is not effective in a value class",
+    raw: "compiler.warn.ineffectual.serial.method.value.class: {0}",
+};
+
 pub const INEFFECTUAL_SERIAL_METHOD_RECORD: MessageKey = MessageKey {
     code: "W4075",
     merapi: "serialization-related method {0} is not effective in a record class",
