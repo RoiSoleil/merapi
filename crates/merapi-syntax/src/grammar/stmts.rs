@@ -405,7 +405,7 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
             vec!["for-loop".into()],
         );
         let decl = p.start();
-        parse_type(p);
+        super::types::parse_type_unchecked(p);
         decl.complete(p, LOCAL_VAR_DECL);
         p.bump(COLON);
         exprs::expr(p, Ctx::default());
@@ -425,6 +425,7 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
             let vd = p.start();
             let head = variable_declarator_head(p);
             if p.at(COLON) {
+                super::decls::check_restricted_decl_type(p, decl_type, false, head.dims);
                 vd.complete(p, VARIABLE_DECLARATOR);
                 decl.complete(p, LOCAL_VAR_DECL);
                 init.abandon(p);

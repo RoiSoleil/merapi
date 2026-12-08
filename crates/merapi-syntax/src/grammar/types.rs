@@ -14,6 +14,30 @@ pub(crate) fn type_annotations(p: &mut Parser<'_>) -> bool {
 }
 
 pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    let restricted = restricted_here(p);
+    let ty = parse_type_unchecked(p);
+    if ty.is_some() {
+        report_restricted(p, restricted);
+    }
+    ty
+}
+
+fn restricted_here(p: &Parser<'_>) -> Option<(&'static str, merapi_span::TextRange)> {
+    match super::decls::restricted_type_name(p, 0) {
+        Some((name, _)) if name != "var" && !matches!(p.nth(1), DOT | LT) => {
+            Some((name, p.current_range()))
+        }
+        _ => None,
+    }
+}
+
+fn report_restricted(p: &mut Parser<'_>, restricted: Option<(&'static str, merapi_span::TextRange)>) {
+    if let Some((name, range)) = restricted {
+        p.push_error(range, messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE, vec![name.into()]);
+    }
+}
+
+pub(crate) fn parse_type_unchecked(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     crate::parser::guarded(|| parse_type_inner(p))
 }
 
@@ -30,7 +54,7 @@ pub(crate) fn parse_type_or_void(p: &mut Parser<'_>) -> Option<CompletedMarker> 
         p.bump(VOID_KW);
         return Some(m.complete(p, VOID_TYPE));
     }
-    parse_type(p)
+    parse_type_unchecked(p)
 }
 
 fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker> {
@@ -176,8 +200,10 @@ fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
         m.complete(p, VOID_TYPE);
         return;
     }
+    let restricted = restricted_here(p);
     if let Some(ty) = unannotated_type_in(p, m) {
         dims_opt(p, ty);
+        report_restricted(p, restricted);
     }
 }
 

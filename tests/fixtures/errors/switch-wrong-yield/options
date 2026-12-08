@@ -1,0 +1,1 @@
+-XDshould-stop.ifError=ATTR -XDshould-stop.ifNoError=ATTR

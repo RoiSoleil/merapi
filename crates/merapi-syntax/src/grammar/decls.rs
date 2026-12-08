@@ -1,7 +1,7 @@
 use super::exprs::{arg_list, element_value, variable_initializer};
 use super::stmts::{block, block_statement, is_definite_statement_start};
 use super::types::{
-    at_dims, declarator_dims, parse_type, parse_type_or_void, scan_type, skip_annotation,
+    at_dims, declarator_dims, parse_type, parse_type_or_void, parse_type_unchecked, scan_type, skip_annotation,
     skip_annotations, type_annotations, type_list, type_parameters,
 };
 use super::{MODIFIER_KEYWORDS, ident_or_error, is_lax_ident, qualified_name, recover_after_error};
@@ -269,7 +269,7 @@ pub(crate) struct DeclType {
 
 pub(crate) fn parse_decl_type(p: &mut Parser<'_>, local: bool) -> DeclType {
     let restricted = decl_type_restriction(p);
-    parse_type(p);
+    parse_type_unchecked(p);
     finish_decl_type(p, restricted, local)
 }
 
@@ -1007,7 +1007,7 @@ pub(crate) fn variable_declarator(p: &mut Parser<'_>, decl_type: DeclType, compo
 #[derive(Clone, Copy)]
 pub(crate) struct DeclaratorHead {
     unnamed: bool,
-    dims: bool,
+    pub(crate) dims: bool,
 }
 
 pub(crate) fn variable_declarator_head(p: &mut Parser<'_>) -> DeclaratorHead {

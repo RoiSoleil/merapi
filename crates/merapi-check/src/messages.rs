@@ -2384,6 +2384,14 @@ pub const ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM: MessageKey = MessageKey {
     raw: "compiler.err.enum.label.must.be.unqualified.enum",
 };
 
+pub const ILLEGAL_REF_TO_RESTRICTED_TYPE: MessageKey = MessageKey {
+    code: "M2679",
+    merapi: "`{0}` is a restricted type name and cannot be referenced",
+    javac: "illegal reference to restricted type '{0}'",
+    ecj: "'{0}' is not a valid type name",
+    raw: "compiler.err.illegal.ref.to.restricted.type: {0}",
+};
+
 pub const LOCAL_CANT_BE_INST_STATIC: MessageKey = MessageKey {
     code: "M2677",
     merapi: "local class `{0}` cannot be instantiated from a static context",

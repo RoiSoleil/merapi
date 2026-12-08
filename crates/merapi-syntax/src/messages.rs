@@ -587,7 +587,7 @@ pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
 pub const RESTRICTED_TYPE_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1151",
     merapi: "`{0}` is a restricted identifier and cannot name a type",
-    javac: "'{0}' not allowed here\nas of release {1}, '{0}' is a restricted type name and cannot be used for type declarations",
+    javac: "'{0}' not allowed here\n  as of release {1}, '{0}' is a restricted type name and cannot be used for type declarations",
     ecj: "'{0}' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java {1}",
     raw: "compiler.err.restricted.type.not.allowed: {0}, {1}",
 };

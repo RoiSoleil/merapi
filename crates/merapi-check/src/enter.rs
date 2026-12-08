@@ -1893,6 +1893,24 @@ impl Sources {
                 }
                 continue;
             };
+            let restricted = match texts[class_segments - 1].as_str() {
+                "yield" => self.options.source >= 14,
+                "var" => self.options.source >= 10,
+                _ => false,
+            };
+            if restricted && class_segments >= 2 {
+                scope.diagnostics.push(
+                    Diagnostic::error(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE)
+                        .arg(texts[class_segments - 1].clone())
+                        .at(span(fid, dot_pos(class_segments - 2), import_end)),
+                );
+                if !import.is_static() {
+                    scope
+                        .erroneous
+                        .push(Symbol::intern(&texts[class_segments - 1]));
+                }
+                continue;
+            }
             if class_segments >= 2 && crate::lint::is_proprietary(model, class) {
                 scope.diagnostics.push(crate::lint::proprietary_warning(
                     &if self.syms.raw {
@@ -5100,6 +5118,36 @@ impl TypeScope<'_> {
     }
 
     pub fn resolve_generic_class(
+        &self,
+        ct: &ast::ClassType,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> (Type, bool) {
+        let resolved = self.resolve_generic_class_inner(ct, diagnostics);
+        let restricted = match ct.name().map(|t| ast::token_name(&t).to_string()).as_deref() {
+            Some("yield") => self.sources.options.source >= 14,
+            Some("var") => self.sources.options.source >= 10,
+            _ => false,
+        };
+        if restricted
+            && resolved.0.class_id().is_some()
+            && let Some(tok) = ct.name()
+        {
+            let pos = match ct.qualifier() {
+                Some(_) => first_token(ct.syntax(), DOT).map(|d| d.text_range().start()),
+                None => None,
+            }
+            .unwrap_or_else(|| tok.text_range().start());
+            diagnostics.push(
+                Diagnostic::error(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE)
+                    .arg(ast::token_name(&tok).to_string())
+                    .at(node_span(self.file_id(), pos, ct.syntax())),
+            );
+            return (Type::Error, false);
+        }
+        resolved
+    }
+
+    fn resolve_generic_class_inner(
         &self,
         ct: &ast::ClassType,
         diagnostics: &mut Vec<Diagnostic>,
