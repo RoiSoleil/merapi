@@ -2169,6 +2169,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     Some(self.vt(&e.ty))
                 };
                 self.mark_line();
+                let ctor_call =
+                    method.name.as_str() == "<init>" && receiver_vt == Some(VT::UninitThis);
+                if ctor_call && !guarded {
+                    self.flush_pattern_catch(e.pos);
+                }
                 let range_start = guarded.then(|| {
                     let l = self.here();
                     (l, self.insns)
@@ -2197,8 +2202,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         top.1.push((start, end));
                     }
                 }
-                if method.name.as_str() == "<init>" && receiver_vt == Some(VT::UninitThis) {
+                if ctor_call {
                     self.mark_initialized(&VT::UninitThis, VT::Ref(self.class_name));
+                    self.restart_pattern_catch();
                 }
             }
             ExprKind::Guarded(inner) => {

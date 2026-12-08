@@ -1104,12 +1104,39 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let Some((state, ranges)) = self.pm_catches.pop() else {
             return;
         };
+        self.emit_pattern_handler(&state, ranges, pos);
+    }
+
+    pub(super) fn flush_pattern_catch(&mut self, pos: TextSize) {
+        let Some((state, ranges)) = self
+            .pm_catches
+            .last_mut()
+            .map(|(s, r)| (s.clone(), std::mem::take(r)))
+        else {
+            return;
+        };
+        self.emit_pattern_handler(&state, ranges, pos);
+    }
+
+    pub(super) fn restart_pattern_catch(&mut self) {
+        let state = self.state.clone();
+        if let Some(top) = self.pm_catches.last_mut() {
+            top.0 = state;
+        }
+    }
+
+    fn emit_pattern_handler(
+        &mut self,
+        state: &State,
+        ranges: Vec<super::CatchRange>,
+        pos: TextSize,
+    ) {
         if ranges.is_empty() {
             return;
         }
         let skip: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
         let throwable = Symbol::intern("java/lang/Throwable");
-        let handler = self.entry_with(&state, VT::Ref(throwable));
+        let handler = self.entry_with(state, VT::Ref(throwable));
         let catch_type = self.pool.class("java/lang/Throwable");
         for (start, end) in ranges {
             self.register_catch(start, end, handler, catch_type);
