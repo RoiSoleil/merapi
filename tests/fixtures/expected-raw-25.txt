@@ -549,6 +549,7 @@ errors/qualified-super
 errors/qualified-super-errors
 errors/qualified-this-final-assign
 errors/raw-qualified-inner-type
+errors/receiver-before-bodies
 errors/receiver-declaration-annotation
 errors/receiver-parameter-names
 errors/receiver-parameters

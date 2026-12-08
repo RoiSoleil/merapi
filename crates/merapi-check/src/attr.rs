@@ -1649,6 +1649,7 @@ pub struct Attributed {
     pub annotate_diagnostics: Vec<Diagnostic>,
     pub validate_diagnostics: Vec<Diagnostic>,
     pub signature_diagnostics: Vec<Diagnostic>,
+    pub receiver_diagnostics: Vec<Diagnostic>,
 }
 
 #[derive(Clone, Debug)]
@@ -2001,17 +2002,7 @@ pub fn attribute_with<'a>(
     }
     let (mut signature, mut member_signatures) =
         crate::lints::signature_deprecations(&cx, cx.members());
-    let receivers = receiver_checks(&cx);
-    if !receivers.is_empty() {
-        let pos = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.range.start());
-        for d in receivers {
-            let at = signature
-                .iter()
-                .position(|s| pos(s) > pos(&d))
-                .unwrap_or(signature.len());
-            signature.insert(at, d);
-        }
-    }
+    let mut receivers = receiver_checks(&cx);
     let signature_at = diagnostics.len();
     diagnostics.extend(crate::lints::autocloseable_class(
         &cx,
@@ -2301,6 +2292,7 @@ pub fn attribute_with<'a>(
                 crate::nested::recompute_instances(sources, m, &mut outers);
                 if let Some(a) = attribute_with(model, mt, sources, m, outers) {
                     signature.extend(a.signature_diagnostics);
+                    receivers.extend(a.receiver_diagnostics);
                     diagnostics.extend(a.diagnostics);
                     annotate_diagnostics.extend(a.annotate_diagnostics);
                     validate_diagnostics.extend(a.validate_diagnostics);
@@ -2480,11 +2472,15 @@ pub fn attribute_with<'a>(
     units.extend(member_units);
     diagnostics.extend(crate::annotate::take_deferred());
     crate::annotate::restore_deferred(outer_deferred);
-    if sources.options.javac <= 25
-        || sources.classes()[index].kind != crate::enter::NestKind::Member
-    {
+    let member = sources.classes()[index].kind == crate::enter::NestKind::Member;
+    if sources.options.javac <= 25 || !member {
         let tail = diagnostics.split_off(signature_at);
         diagnostics.append(&mut signature);
+        diagnostics.extend(tail);
+    }
+    if !member {
+        let tail = diagnostics.split_off(signature_at);
+        diagnostics.append(&mut receivers);
         diagnostics.extend(tail);
     }
     if local {
@@ -2499,6 +2495,7 @@ pub fn attribute_with<'a>(
         annotate_diagnostics,
         validate_diagnostics,
         signature_diagnostics: signature,
+        receiver_diagnostics: receivers,
     })
 }
 
@@ -2769,9 +2766,17 @@ fn class_bound_conflicts(
 fn receiver_checks(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     for (member_index, member) in cx.members().iter().enumerate() {
-        let (receiver, is_ctor) = match member {
-            ast::Member::MethodDecl(m) => (m.parameters().and_then(|l| l.receiver()), false),
-            ast::Member::ConstructorDecl(c) => (c.parameters().and_then(|l| l.receiver()), true),
+        let (receiver, is_ctor, modifiers) = match member {
+            ast::Member::MethodDecl(m) => (
+                m.parameters().and_then(|l| l.receiver()),
+                false,
+                m.modifiers(),
+            ),
+            ast::Member::ConstructorDecl(c) => (
+                c.parameters().and_then(|l| l.receiver()),
+                true,
+                c.modifiers(),
+            ),
             _ => continue,
         };
         let Some(r) = receiver else {
@@ -2792,6 +2797,10 @@ fn receiver_checks(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
         };
         let is_static = minfo.flags.contains(Flags::STATIC);
         let mut attr = Attr::new(cx, is_static);
+        attr.suppress |= crate::lint::suppressions(modifiers.as_ref());
+        if minfo.flags.contains(Flags::DEPRECATED) {
+            attr.suppress |= crate::lint::DEPRECATION;
+        }
         for v in minfo.type_params.iter() {
             if let Some(info) = cx.model.type_var_info(*v) {
                 attr.scope.vars.push((info.name, *v, false));

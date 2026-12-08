@@ -1387,7 +1387,7 @@ pub fn compile(
                 let errors: Vec<Diagnostic> = a
                     .units
                     .iter()
-                    .flat_map(|u| merapi_check::translate_class(&types, &mut u.clone()))
+                    .flat_map(|u| merapi_check::transtypes::ecj_cast_errors(&types, u))
                     .collect();
                 a.diagnostics.extend(errors);
             });

@@ -68,6 +68,30 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         false
     }
 
+    fn hidden_from(&self, from: ClassId, c: ClassId) -> bool {
+        let model = self.types.model;
+        let Ok(info) = model.complete(c) else {
+            return false;
+        };
+        let flags = info.flags;
+        match info.nesting {
+            Nesting::TopLevel => {
+                !flags.contains(Flags::PUBLIC)
+                    && model.class_package(from) != model.class_package(c)
+            }
+            Nesting::Member { outer } => {
+                !(flags.contains(Flags::PUBLIC)
+                    || if flags.contains(Flags::PRIVATE) {
+                        self.outermost(from) == self.outermost(c)
+                    } else {
+                        model.class_package(from) == model.class_package(c)
+                            || flags.contains(Flags::PROTECTED) && self.inner_subclass(from, outer)
+                    })
+            }
+            _ => false,
+        }
+    }
+
     fn check_cast_access(&mut self, target: &Type, pos: merapi_span::TextSize) {
         let Some((from, file)) = self.class else {
             return;
@@ -80,31 +104,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             return;
         };
         let flags = info.flags;
-        if self.types.syms.ecj
-            && matches!(info.nesting, Nesting::TopLevel)
-            && !flags.contains(Flags::PUBLIC)
-            && model.class_package(from) != model.class_package(c)
-        {
-            self.diags.push(
-                Diagnostic::error(crate::messages::ECJ_TYPE_NOT_VISIBLE)
-                    .arg(crate::unused::Short(model).short_class(c))
-                    .at(Span::new(file, TextRange::empty(pos))),
-            );
-            return;
-        }
-        let owner = match info.nesting {
-            Nesting::Member { outer } => outer,
-            _ => return,
-        };
-        let accessible = if flags.contains(Flags::PUBLIC) {
-            true
-        } else if flags.contains(Flags::PRIVATE) {
-            self.outermost(from) == self.outermost(c)
-        } else {
-            model.class_package(from) == model.class_package(c)
-                || flags.contains(Flags::PROTECTED) && self.inner_subclass(from, owner)
-        };
-        if accessible {
+        if !self.hidden_from(from, c) {
             return;
         }
         if self.types.syms.ecj {
@@ -115,6 +115,9 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             );
             return;
         }
+        let Nesting::Member { outer: owner } = info.nesting else {
+            return;
+        };
         let key = if flags.contains(Flags::PRIVATE) {
             crate::messages::PRIVATE_ACCESS
         } else if flags.contains(Flags::PROTECTED) {
@@ -629,6 +632,22 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             | StmtKind::LocalClass { .. } => {}
         }
     }
+}
+
+pub fn ecj_cast_errors(types: &Types<'_>, unit: &ClassUnit) -> Vec<Diagnostic> {
+    let tt = TransTypes::new(types, &[], &Type::Void);
+    let mut hidden = false;
+    crate::nested::walk_unit(unit, &mut |e, _| {
+        hidden = hidden
+            || types
+                .erasure(&e.ty)
+                .class_id()
+                .is_some_and(|c| tt.hidden_from(unit.class, c));
+    });
+    if !hidden {
+        return Vec::new();
+    }
+    translate_class(types, &mut unit.clone())
 }
 
 pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) -> Vec<Diagnostic> {

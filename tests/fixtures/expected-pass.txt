@@ -914,3 +914,4 @@ errors/early-field-assign-prologue-release21
 errors/receiver-qualifier-resolution
 errors/early-qualified-this-assign
 errors/early-qualified-this-assign-release21
+errors/receiver-before-bodies
