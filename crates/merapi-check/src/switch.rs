@@ -510,6 +510,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ast::SwitchCase::SwitchRule(r) => (r.label(), true, r.syntax().clone()),
             };
             let cpos = start(&cnode);
+            let label_uses_start = self.case_label_uses.len();
             match case_kind {
                 None => case_kind = Some(rule),
                 Some(k) if k != rule && !mixing_error => {
@@ -735,7 +736,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let at = self.span_at(cpos, &cnode);
                 current = self.and_bindings(at, &current, &gb);
             }
-            let label_uses = std::mem::take(&mut self.case_label_uses);
+            let label_uses = self.case_label_uses.split_off(label_uses_start);
             let mut stmts = Vec::new();
             let mut end = cnode.text_range().end();
             let scope = current.when_true.clone();
