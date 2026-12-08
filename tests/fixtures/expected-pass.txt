@@ -895,3 +895,6 @@ basic/mref-generic-return-capture
 errors/abstract-same-signature-different-erasure
 errors/instanceof-unconditional-pattern-source-20
 errors/instanceof-reifiable-source-15
+errors/class-type-required
+errors/interface-field-type-variable
+errors/local-interface-source-15

@@ -2984,3 +2984,11 @@ pub const INACCESSIBLE_VARARGS_TYPE: MessageKey = MessageKey {
     ecj: "The method cannot be invoked: its varargs element type {0} is not visible",
     raw: "compiler.err.prob.found.req: (compiler.misc.inaccessible.varargs.type: {0}, kindname.class, {1})",
 };
+
+pub const INTF_NOT_ALLOWED_HERE: MessageKey = MessageKey {
+    code: "M2685",
+    merapi: "an interface cannot be declared here",
+    javac: "interface not allowed here",
+    ecj: "The member interface can only be defined inside a top-level class or interface or in a static context",
+    raw: "compiler.err.intf.not.allowed.here",
+};

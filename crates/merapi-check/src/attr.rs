@@ -761,6 +761,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 None => StmtKind::Empty,
             },
             ast::Stmt::EmptyStmt(_) => StmtKind::Empty,
+            ast::Stmt::InterfaceDecl(_) if self.cx.sources.options.source < 16 => {
+                let pos = token_of(node, |k| k == INTERFACE_KW)
+                    .map(|t| t.text_range().start())
+                    .unwrap_or_else(|| start(node));
+                let at = self.span_at(pos, node);
+                self.error(messages::INTF_NOT_ALLOWED_HERE, at, &[]);
+                self.local_class_stmt(node)
+            }
             ast::Stmt::ClassDecl(_)
             | ast::Stmt::InterfaceDecl(_)
             | ast::Stmt::EnumDecl(_)

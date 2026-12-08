@@ -379,6 +379,7 @@ errors/cant-resolve-var
 errors/capture-where-after-message
 errors/case-label-definite-assignment
 errors/case-underscore-guard
+errors/class-type-required
 errors/compact-ctor-return
 errors/compound-boxed-final
 errors/compound-boxed-narrowing
@@ -470,6 +471,7 @@ errors/initializer-complete
 errors/inner-static-declarations-below-16
 errors/instanceof-reifiable-source-15
 errors/instanceof-unconditional-pattern-source-20
+errors/interface-field-type-variable
 errors/interface-rules
 errors/interface-super-field-access
 errors/intersection-bound-captured-returns
@@ -488,6 +490,7 @@ errors/lambda-review-functional
 errors/lambda-switch-pending-thrown
 errors/late-super-paren-this
 errors/local-class-static-context
+errors/local-interface-source-15
 errors/lossy
 errors/member-class-modifiers
 errors/merged-abstract-thrown

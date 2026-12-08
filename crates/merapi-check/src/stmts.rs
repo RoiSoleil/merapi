@@ -224,6 +224,12 @@ impl Attr<'_, '_> {
                     alts.push((ty, tpos));
                     continue;
                 }
+                if matches!(ty, Type::TypeVar(_)) {
+                    let d = self.scope.type_found_req(&ty, "class", tn.syntax());
+                    self.diags.push(d);
+                    alts.push((Type::Error, tpos));
+                    continue;
+                }
                 if !self.types().is_subtype(&ty, &throwable) {
                     let args = [self.display(&ty), self.display(&throwable)];
                     self.error(messages::INCOMPATIBLE_TYPES, at, &args);

@@ -2660,6 +2660,13 @@ impl Sources {
                 let Some(id) = ty.class_id() else {
                     if let Type::TypeVar(_) = ty {
                         d.push(scope.type_found_req(ty, "class", node));
+                    } else if let Type::Array(_) = ty {
+                        let pos = crate::annotate::type_tree_pos(node);
+                        d.push(
+                            scope
+                                .type_found_req(ty, "class", node)
+                                .at(node_span(file.file, pos, node)),
+                        );
                     }
                     return false;
                 };
@@ -5077,10 +5084,15 @@ impl TypeScope<'_> {
                     }
                 }
                 FIELD_DECL => {
-                    let is_static = anc
-                        .children()
-                        .find_map(ast::Modifiers::cast)
-                        .is_some_and(|m| m.has(STATIC_KW));
+                    let in_interface = anc
+                        .parent()
+                        .and_then(|b| b.parent())
+                        .is_some_and(|c| matches!(c.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL));
+                    let is_static = in_interface
+                        || anc
+                            .children()
+                            .find_map(ast::Modifiers::cast)
+                            .is_some_and(|m| m.has(STATIC_KW));
                     if is_static {
                         static_only = true;
                     }
