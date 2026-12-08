@@ -6038,6 +6038,7 @@ impl TypeScope<'_> {
 
     pub fn bad_class_access(&self, ct: &ast::ClassType, class: ClassId) -> Option<Diagnostic> {
         let file = self.file_id();
+        let mut simple = None;
         let at = match (ct.qualifier(), first_token(ct.syntax(), DOT)) {
             (Some(_), Some(dot)) => token_span(file, &dot),
             _ => {
@@ -6047,6 +6048,7 @@ impl TypeScope<'_> {
                         .find_map(ast::NameExpr::cast)
                         .and_then(|n| n.name())
                 })?;
+                simple = Some(Symbol::intern(&ast::token_name(&name)));
                 token_span(file, &name)
             }
         };
@@ -6057,6 +6059,22 @@ impl TypeScope<'_> {
                 at,
                 messages::CANT_RESOLVE_TYPE,
                 |outer| self.sources.location(self.model, outer),
+            );
+        }
+        let single = simple.is_some_and(|name| {
+            self.sources
+                .scope(self.model, self.file_index)
+                .single
+                .get(&name)
+                == Some(&class)
+        });
+        if !single {
+            return bad_scope_class_file(
+                self.model,
+                class,
+                at,
+                messages::CANT_RESOLVE_TYPE,
+                self.location(),
             );
         }
         bad_class_file(self.model, class, at)
@@ -6282,6 +6300,21 @@ pub fn bad_member_class_file(
                 .at(at),
         ));
     }
+    Some(d)
+}
+
+pub fn bad_scope_class_file(
+    model: &Model,
+    class: ClassId,
+    at: Span,
+    key: merapi_diag::MessageKey,
+    location: String,
+) -> Option<Diagnostic> {
+    let mut d = bad_class_file(model, class, at)?;
+    let (simple, _) = class_file_names(model, class);
+    d.fallback = Some(Box::new(
+        Diagnostic::error(key).arg(simple).arg(location).at(at),
+    ));
     Some(d)
 }
 

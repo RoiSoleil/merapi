@@ -869,6 +869,32 @@ impl Attr<'_, '_> {
         }
         if allow_type {
             match self.scope.lookup_type(&name, node) {
+                Lookup::Found(c)
+                    if !self.cx.sources.options.ecj.active
+                        && !self.constant_only
+                        && crate::enter::is_bad_class_file(model, c) =>
+                {
+                    let single = self
+                        .cx
+                        .sources
+                        .scope(model, self.cx.scope.file_index)
+                        .single
+                        .get(&Symbol::intern(&name))
+                        == Some(&c);
+                    let d = if single {
+                        crate::enter::bad_class_file(model, c, at)
+                    } else {
+                        crate::enter::bad_scope_class_file(
+                            model,
+                            c,
+                            at,
+                            messages::CANT_RESOLVE_VAR,
+                            self.location(),
+                        )
+                    };
+                    self.diags.extend(d);
+                    return Resolved::Error;
+                }
                 Lookup::Found(c) => return Resolved::Type(c),
                 Lookup::Ambiguous(a, b) => {
                     let args = self.cx.sources.ambiguity_args(model, &name, a, b);

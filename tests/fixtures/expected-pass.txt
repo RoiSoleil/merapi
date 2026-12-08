@@ -973,3 +973,5 @@ basic/raw-qualifier-inherited-member-type
 modules/type-clashes-required-package
 errors/class-file-version-newer
 lints/classfile-order-enter-classes
+errors/bad-class-file-simple-name
+errors/bad-class-file-star-import

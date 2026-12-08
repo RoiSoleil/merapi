@@ -364,6 +364,8 @@ errors/bad-class-file-nested-name
 errors/bad-class-file-nested-relookup
 errors/bad-class-file-new
 errors/bad-class-file-qualified-type
+errors/bad-class-file-simple-name
+errors/bad-class-file-star-import
 errors/bad-class-file-type-var
 errors/bad-class-file-use
 errors/bad-class-file-use-condition
