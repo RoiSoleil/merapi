@@ -102,6 +102,7 @@ pub enum FrameSpec {
 pub struct Frame {
     pub label: Label,
     pub spec: FrameSpec,
+    pub unset: Option<Vec<u16>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +155,7 @@ pub struct CodeBuilder {
     next_label: u32,
     pub max_stack: Option<u16>,
     pub max_locals: Option<u16>,
+    pub min_locals: u16,
     pub handlers: Vec<Handler>,
     pub attributes: Vec<CodeAttr>,
     pub compress_catch_table: bool,
@@ -413,14 +415,18 @@ impl CodeBuilder {
     }
 
     pub fn frame(&mut self, label: Label, spec: FrameSpec) {
+        self.frame_unset(label, spec, None);
+    }
+
+    pub fn frame_unset(&mut self, label: Label, spec: FrameSpec, unset: Option<Vec<u16>>) {
+        let frame = Frame { label, spec, unset };
         for a in &mut self.attributes {
             if let CodeAttr::StackMapTable(v) = a {
-                v.push(Frame { label, spec });
+                v.push(frame);
                 return;
             }
         }
-        self.attributes
-            .push(CodeAttr::StackMapTable(vec![Frame { label, spec }]));
+        self.attributes.push(CodeAttr::StackMapTable(vec![frame]));
     }
 
     pub fn frame_here(&mut self, locals: Vec<VType>, stack: Vec<VType>) -> Label {
@@ -821,7 +827,7 @@ impl CodeBuilder {
         };
         let max_locals = match self.max_locals {
             Some(v) => v,
-            None => self.compute_max_locals(pool, ctx)?,
+            None => self.compute_max_locals(pool, ctx)?.max(self.min_locals),
         };
         out.u2(max_stack);
         out.u2(max_locals);
@@ -949,6 +955,21 @@ impl CodeBuilder {
             .map(|f| Ok((lay.pos(f.label)?, &f.spec)))
             .collect::<Result<_, WriteError>>()?;
         resolved.sort_by_key(|f| f.0);
+        let mut unset: std::collections::HashMap<u32, &Vec<u16>> = std::collections::HashMap::new();
+        for f in frames {
+            if let Some(u) = &f.unset {
+                unset.insert(lay.pos(f.label)?, u);
+            }
+        }
+        let larval = |out: &mut Vec<u8>, pos: u32| {
+            if let Some(fields) = unset.get(&pos) {
+                out.u1(246);
+                out.u2(fields.len() as u16);
+                for &f in fields.iter() {
+                    out.u2(f);
+                }
+            }
+        };
         let needs_state = !widened.is_empty()
             || resolved
                 .iter()
@@ -963,6 +984,7 @@ impl CodeBuilder {
                 }
                 prev = pos as i64;
                 let delta = to_u16(delta as u32)?;
+                larval(out, pos);
                 match spec {
                     FrameSpec::Same { extended } => put_same(out, delta, *extended),
                     FrameSpec::SameLocals1 { stack, extended } => {
@@ -1055,6 +1077,7 @@ impl CodeBuilder {
             }
             prev = *pos as i64;
             let delta = to_u16(delta as u32)?;
+            larval(out, *pos);
             if *full {
                 put_full(out, delta, locals, stack)?;
             } else {

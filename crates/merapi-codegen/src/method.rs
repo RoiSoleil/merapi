@@ -155,7 +155,8 @@ pub struct MethodGen<'a, 'u> {
     pending: FxHashMap<Label, (State, usize)>,
     pending_goto: Option<Label>,
     insns: usize,
-    frames: Vec<(Label, usize, Vec<VT>, Vec<VT>)>,
+    frames: Vec<(Label, usize, Vec<VT>, Vec<VT>, Vec<bool>)>,
+    strict_fields: Vec<MemberRef>,
     lines: Vec<(Label, u16, usize)>,
     pending_line: Option<TextSize>,
     targets: FxHashMap<TargetId, JumpEnv>,
@@ -181,6 +182,10 @@ pub struct MethodGen<'a, 'u> {
     restart_used: rustc_hash::FxHashSet<TargetId>,
     deferred_breaks: Vec<Label>,
     pm_catches: Vec<(State, Vec<CatchRange>)>,
+    proxies: Vec<(MemberRef, u16, Type)>,
+    pub proxies_active: bool,
+    pub init_redirects: Vec<(MemberRef, u16, Type)>,
+    ctor_pos: TextSize,
 }
 
 type CatchRange = ((Label, usize), (Label, usize));
@@ -356,7 +361,29 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             restart_used: rustc_hash::FxHashSet::default(),
             deferred_breaks: Vec::new(),
             pm_catches: Vec::new(),
+            proxies: Vec::new(),
+            proxies_active: false,
+            init_redirects: Vec::new(),
+            ctor_pos: TextSize::from(0),
+            strict_fields: Vec::new(),
         };
+        if ctor && opts.value_classes {
+            g.strict_fields = unit
+                .fields
+                .iter()
+                .filter(|f| {
+                    f.flags.contains(merapi_model::Flags::STRICT)
+                        && !f.flags.contains(merapi_model::Flags::STATIC)
+                })
+                .map(|f| MemberRef {
+                    owner: unit.class,
+                    name: f.name,
+                    descriptor: f.descriptor,
+                    owner_is_interface: false,
+                })
+                .collect();
+            g.state.unset = vec![true; g.strict_fields.len()];
+        }
         if !is_static {
             let this = if ctor && unit.superclass.is_some() {
                 VT::UninitThis
@@ -402,6 +429,135 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     pub fn leave_table(&mut self) {
         self.tables.pop();
+    }
+
+    fn putfield(&mut self, field: &MemberRef) {
+        let n = self.state.stack.len();
+        if n >= 2
+            && self.state.stack[n - 2] == VT::UninitThis
+            && let Some(k) = self.strict_fields.iter().position(|f| f == field)
+            && let Some(u) = self.state.unset.get_mut(k)
+        {
+            *u = false;
+        }
+        let i = self.member_ref(field, true);
+        self.op_const(Opcode::Putfield, i, 2, None);
+    }
+
+    fn constant_of<'e>(&self, e: &'e Expr) -> Option<&'e Const> {
+        if let ExprKind::Field {
+            receiver, field, ..
+        } = &e.kind
+            && matches!(receiver.kind, ExprKind::This)
+            && self.redirect(field, true).is_some()
+        {
+            return None;
+        }
+        e.constant.as_ref()
+    }
+
+    fn redirect(&self, field: &MemberRef, read: bool) -> Option<(u16, Type)> {
+        let active = self.proxies.iter().filter(|_| self.proxies_active);
+        let redirects = self.init_redirects.iter().filter(|_| read);
+        active
+            .chain(redirects)
+            .find(|(f, _, _)| f == field)
+            .map(|(_, slot, ty)| (*slot, ty.clone()))
+    }
+
+    fn alloc_slot(&mut self, ty: &Type) -> u16 {
+        let slot = self.next_reg;
+        let w = width(ty);
+        self.next_reg += w;
+        self.max_reg = self.max_reg.max(self.next_reg);
+        let needed = self.next_reg as usize;
+        if self.lvar.len() < needed {
+            self.lvar.resize(needed, None);
+        }
+        self.lvar[slot as usize] = Some(VT::of(ty, self.model));
+        if w == 2 {
+            self.lvar[slot as usize + 1] = None;
+        }
+        self.state.define(slot as usize, false);
+        if w == 2 {
+            self.state.define(slot as usize + 1, false);
+        }
+        slot
+    }
+
+    pub fn param_slot(&self, id: LocalId) -> u16 {
+        self.slot(id)
+    }
+
+    pub fn declare_proxies(&mut self, pos: TextSize, fields: Vec<(MemberRef, Type, bool)>) {
+        self.ctor_pos = pos;
+        for (field, ty, zero) in fields {
+            let slot = self.alloc_slot(&ty);
+            if zero && self.alive {
+                self.stat_begin(pos);
+                match &ty {
+                    Type::Primitive(p) => {
+                        let c = match p {
+                            PrimitiveType::Long => Const::Long(0),
+                            PrimitiveType::Float => Const::Float(0.0),
+                            PrimitiveType::Double => Const::Double(0.0),
+                            _ => Const::Int(0),
+                        };
+                        self.push_const(&c, &ty);
+                    }
+                    _ => self.op(Opcode::AconstNull, 0, Some(VT::Null)),
+                }
+                self.store_local(slot, &ty);
+            }
+            self.proxies.push((field, slot, ty));
+        }
+        self.proxies_active = !self.proxies.is_empty();
+        self.code.min_locals = self.next_reg;
+    }
+
+    fn proxied_ctor_call(
+        &mut self,
+        e: &'u Expr,
+        receiver: &'u Expr,
+        method: &MemberRef,
+        args: &'u [Expr],
+    ) {
+        let saved = self.open_scope();
+        let params =
+            merapi_check::lower::descriptor_types(self.model, method.descriptor.as_str()).0;
+        let mut temps = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let ty = params
+                .get(i)
+                .map(|t| t.erasure(self.model))
+                .unwrap_or_else(|| a.ty.clone());
+            self.stat_begin(self.ctor_pos);
+            self.gen_expr(a);
+            let slot = self.alloc_slot(&ty);
+            self.store_local(slot, &ty);
+            temps.push((slot, ty));
+        }
+        self.proxies_active = false;
+        let proxies = self.proxies.clone();
+        for (field, slot, ty) in &proxies {
+            self.stat_begin(self.ctor_pos);
+            self.gen_expr(receiver);
+            self.load_local(*slot, ty);
+            self.putfield(field);
+        }
+        self.stat_begin(e.pos);
+        self.gen_expr(receiver);
+        let receiver_vt = self.state.top().cloned();
+        for (slot, ty) in &temps {
+            self.load_local(*slot, ty);
+        }
+        let i = self.member_ref(method, false);
+        self.mark_line();
+        self.op_const(Opcode::Invokespecial, i, args.len() + 1, None);
+        if receiver_vt == Some(VT::UninitThis) {
+            self.mark_initialized(&VT::UninitThis, VT::Ref(self.class_name));
+        }
+        self.close_scope(saved);
     }
 
     pub fn param(&mut self, id: LocalId) {
@@ -616,10 +772,31 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 .exception_handler(h.start.0, h.end.0, h.handler.0, h.catch_type);
         }
         let frames = std::mem::take(&mut self.frames);
-        for (label, _, locals, stack) in frames {
+        let mut last_unset = vec![true; self.strict_fields.len()];
+        for (label, _, locals, stack, unset) in frames {
+            let larval = !self.strict_fields.is_empty()
+                && locals.contains(&VT::UninitThis)
+                && unset != last_unset;
+            let fields = larval.then(|| {
+                let fields: Vec<u16> = self
+                    .strict_fields
+                    .iter()
+                    .zip(&unset)
+                    .filter(|(_, u)| **u)
+                    .map(|(f, _)| {
+                        self.pool
+                            .name_and_type(f.name.as_str(), f.descriptor.as_str())
+                    })
+                    .collect();
+                fields
+            });
+            if larval {
+                last_unset = unset;
+            }
             let locals = locals.iter().map(|v| v.to_vtype(self.pool)).collect();
             let stack = stack.iter().map(|v| v.to_vtype(self.pool)).collect();
-            self.code.frame(label, FrameSpec::Auto { locals, stack });
+            self.code
+                .frame_unset(label, FrameSpec::Auto { locals, stack }, fields);
         }
         if self.opts.lines && !self.lines.is_empty() {
             let lines = self.lines.iter().map(|(l, n, _)| (*l, *n)).collect();
@@ -730,14 +907,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             locals.pop();
         }
         let stack = self.state.stack.clone();
+        let unset = self.state.unset.clone();
         if let Some(last) = self.frames.last_mut()
             && last.1 == self.insns
         {
             last.2 = locals;
             last.3 = stack;
+            last.4 = unset;
             return;
         }
-        self.frames.push((label, self.insns, locals, stack));
+        self.frames.push((label, self.insns, locals, stack, unset));
     }
 
     fn branch(&mut self, op: Opcode) -> Option<Label> {
@@ -940,6 +1119,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.gen_expr(value);
             let i = self.member_ref(field, true);
             self.op_const(Opcode::Putstatic, i, 1, None);
+        } else if let Some((slot, ty)) = self.redirect(field, false) {
+            self.gen_expr(value);
+            self.store_local(slot, &ty);
         } else {
             let vt = self
                 .lvar
@@ -949,8 +1131,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 .unwrap_or(VT::Ref(self.class_name));
             self.emit(Insn::Op(Opcode::Aload0), 0, Some(vt));
             self.gen_expr(value);
-            let i = self.member_ref(field, true);
-            self.op_const(Opcode::Putfield, i, 2, None);
+            self.putfield(field);
         }
     }
 
@@ -1284,7 +1465,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn gen_cond(&mut self, e: &'u Expr) -> Cond {
-        if let Some(c) = &e.constant {
+        if let Some(c) = self.constant_of(e) {
             return Cond::new(if c.as_bool() == Some(true) {
                 CondOp::Always
             } else {
@@ -1351,7 +1532,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         Cond::new(CondOp::Op(compare_jump(*op, false)))
                     }
                     _ => {
-                        if rhs.constant == Some(Const::Int(0)) {
+                        if self.constant_of(rhs) == Some(&Const::Int(0)) {
                             Cond::new(CondOp::Op(compare_jump(*op, false)))
                         } else {
                             self.gen_expr(rhs);
@@ -1788,6 +1969,29 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub fn gen_expr(&mut self, e: &'u Expr) {
+        if let ExprKind::Field {
+            receiver, field, ..
+        } = &e.kind
+            && matches!(receiver.kind, ExprKind::This)
+            && let Some((slot, ty)) = self.redirect(field, true)
+        {
+            self.load_local(slot, &ty);
+            return;
+        }
+        if let ExprKind::Invoke {
+            kind: InvokeKind::Special,
+            receiver: Some(receiver),
+            method,
+            args,
+            ..
+        } = &e.kind
+            && self.proxies_active
+            && method.name.as_str() == "<init>"
+            && matches!(receiver.kind, ExprKind::This)
+        {
+            self.proxied_ctor_call(e, receiver, method, args);
+            return;
+        }
         if let Some(c) = &e.constant {
             self.push_const(c, &e.ty);
             return;
@@ -2307,6 +2511,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn lv_prepare(&mut self, target: &'u Expr) -> Lv {
+        if let ExprKind::Field {
+            receiver, field, ..
+        } = &target.kind
+            && matches!(receiver.kind, ExprKind::This)
+            && let Some((slot, ty)) = self.redirect(field, false)
+        {
+            return Lv::Local(slot, ty);
+        }
         match &target.kind {
             ExprKind::Local(id) => Lv::Local(self.slot_or_declare(*id), self.local_ty(*id)),
             ExprKind::StaticField { field: f, .. } => Lv::Static(*f, target.ty.clone()),
@@ -2372,10 +2584,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let i = self.member_ref(f, true);
                 self.op_const(Opcode::Putstatic, i, 1, None);
             }
-            Lv::Field(f, _) => {
-                let i = self.member_ref(f, true);
-                self.op_const(Opcode::Putfield, i, 2, None);
-            }
+            Lv::Field(f, _) => self.putfield(f),
             Lv::Array(ty) => self.array_store(&ty.clone()),
         }
     }
@@ -2486,7 +2695,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     true,
                 ) = (
                     &lv,
-                    &value.constant,
+                    self.constant_of(value),
                     matches!(op, BinaryOp::Add | BinaryOp::Sub),
                 ) {
                     let delta = if *op == BinaryOp::Sub {
@@ -2683,7 +2892,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             for arg in chunk {
                 let ty = match arg {
                     ConcatArg::Expr(p) => {
-                        if let Some(c) = &p.constant {
+                        if let Some(c) = self.constant_of(p) {
                             let units = merapi_check_string(c, &p.ty);
                             if units.is_empty() {
                                 continue;

@@ -819,7 +819,11 @@ impl<'a> Converter<'a, '_> {
                 prev_locals = locals.clone();
                 FrameSpec::Auto { locals, stack }
             };
-            out.push(Frame { label, spec });
+            out.push(Frame {
+                label,
+                spec,
+                unset: None,
+            });
         }
         Ok(out)
     }

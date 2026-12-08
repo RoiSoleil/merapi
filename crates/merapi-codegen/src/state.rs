@@ -58,6 +58,7 @@ impl VT {
 pub struct State {
     pub defined: Vec<bool>,
     pub stack: Vec<VT>,
+    pub unset: Vec<bool>,
 }
 
 impl State {
@@ -77,6 +78,9 @@ impl State {
         for i in 0..n {
             let v = self.is_defined(i) && other.is_defined(i);
             self.define(i, v);
+        }
+        for (mine, theirs) in self.unset.iter_mut().zip(&other.unset) {
+            *mine |= *theirs;
         }
         for (mine, theirs) in self.stack.iter_mut().zip(&other.stack) {
             if *mine == VT::Null {

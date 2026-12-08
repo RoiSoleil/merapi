@@ -729,6 +729,8 @@ lints/classfile-bad-param-annotations-dollar-init
 lints/classfile-bad-param-annotations-dollar-class
 errors/compact-ctor-return
 errors/preview28-compact-ctor-return
+basic/preview28-early-reads
+basic/preview28-value-enclosing-init
 errors/early-assign-final-lambda
 errors/early-field-read-disabled
 errors/preview28-early-field-refs

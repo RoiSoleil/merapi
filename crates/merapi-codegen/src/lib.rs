@@ -2,7 +2,9 @@ mod annotations;
 mod method;
 mod state;
 
-use merapi_check::ir::{ClassUnit, Const, Initializer, MethodKind, ModuleDirectives, StmtKind};
+use merapi_check::ir::{
+    ClassUnit, Const, Initializer, MemberRef, MethodKind, MethodUnit, ModuleDirectives, StmtKind,
+};
 use merapi_classfile::write::{Attr, ClassBuilder, ModuleAttr, ModuleExport, WriteError};
 use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
@@ -210,6 +212,16 @@ pub fn generate(
     };
     let mut uses_indy = false;
     let mut member_refs = rustc_hash::FxHashMap::default();
+    let mut class_reads: Option<Vec<(MemberRef, Type)>> = {
+        let reads: Vec<(MemberRef, Type)> = unit
+            .nest
+            .early_reads
+            .iter()
+            .filter(|(owner, _, _)| owner.is_none())
+            .map(|(_, f, t)| (*f, t.clone()))
+            .collect();
+        (!reads.is_empty()).then_some(reads)
+    };
     for m in &unit.methods {
         let is_static = m.flags.contains(Flags::STATIC);
         let code = match &m.body {
@@ -231,12 +243,27 @@ pub fn generate(
                     g.param(p);
                 }
                 let mut stmts = body.stmts.iter();
+                if ctor {
+                    let reads = proxy_reads(unit, m.pos, &mut class_reads);
+                    g.declare_proxies(m.pos, reads);
+                    if matches!(
+                        m.kind,
+                        MethodKind::Constructor {
+                            calls_this: true,
+                            ..
+                        }
+                    ) {
+                        g.proxies_active = false;
+                    }
+                }
                 match m.kind {
                     MethodKind::Constructor { calls_this, .. }
                         if unit.flags.contains(Flags::VALUE_CLASS) =>
                     {
                         if !calls_this {
+                            g.init_redirects = init_redirects(unit, m, &g);
                             gen_instance_inits(&mut g, unit, true);
+                            g.init_redirects.clear();
                         }
                         for s in stmts.by_ref() {
                             g.gen_stmt(s);
@@ -246,8 +273,13 @@ pub fn generate(
                         }
                     }
                     MethodKind::Constructor { calls_this, .. } => {
-                        if let Some(first) = stmts.next() {
-                            g.gen_stmt(first);
+                        let split = body
+                            .stmts
+                            .iter()
+                            .position(merapi_check::lower::is_super_call)
+                            .map_or(1, |i| i + 1);
+                        for s in stmts.by_ref().take(split) {
+                            g.gen_stmt(s);
                         }
                         if !calls_this {
                             gen_initializers(&mut g, unit, false);
@@ -890,6 +922,62 @@ fn enter_inner(model: &Model, c: merapi_model::ClassId, entered: &mut Vec<merapi
     if !entered.contains(&c) {
         entered.push(c);
     }
+}
+
+fn proxy_reads(
+    unit: &ClassUnit,
+    pos: merapi_span::TextSize,
+    class_reads: &mut Option<Vec<(MemberRef, Type)>>,
+) -> Vec<(MemberRef, Type, bool)> {
+    let own = unit
+        .nest
+        .early_reads
+        .iter()
+        .filter(|(owner, _, _)| *owner == Some(pos))
+        .map(|(_, f, t)| (*f, t.clone()));
+    let reads = match class_reads {
+        Some(all) => {
+            for (f, t) in own {
+                if !all.iter().any(|(g, _)| *g == f) {
+                    all.push((f, t));
+                }
+            }
+            all.clone()
+        }
+        None => own.collect(),
+    };
+    reads
+        .into_iter()
+        .map(|(f, t)| {
+            let zero = unit
+                .fields
+                .iter()
+                .find(|u| u.name == f.name && u.descriptor == f.descriptor)
+                .is_some_and(|u| {
+                    !u.has_init && !u.flags.intersects(Flags(Flags::FINAL.0 | Flags::STRICT.0))
+                });
+            (f, t, zero)
+        })
+        .collect()
+}
+
+fn init_redirects(
+    unit: &ClassUnit,
+    m: &MethodUnit,
+    g: &MethodGen<'_, '_>,
+) -> Vec<(MemberRef, u16, Type)> {
+    let mut out = Vec::new();
+    if let (Some(f), Some(&p)) = (unit.nest.outer_this, m.params.first()) {
+        out.push((f, g.param_slot(p), m.locals[p.index()].ty.clone()));
+    }
+    let caps = &unit.nest.captured;
+    if caps.len() <= m.params.len() {
+        let start = m.params.len() - caps.len();
+        for (v, &p) in caps.iter().zip(&m.params[start..]) {
+            out.push((v.field, g.param_slot(p), v.ty.clone()));
+        }
+    }
+    out
 }
 
 fn gen_instance_inits<'u>(g: &mut MethodGen<'_, 'u>, unit: &'u ClassUnit, fields: bool) {
