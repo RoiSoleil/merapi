@@ -106,6 +106,7 @@ pub struct ParseOptions {
     pub value_restricted: bool,
     pub source_level: u32,
     pub ecj: bool,
+    pub restricted_array_bracket: bool,
 }
 
 impl ParseOptions {
@@ -118,6 +119,7 @@ impl ParseOptions {
             value_restricted: false,
             source_level: 0,
             ecj: false,
+            restricted_array_bracket: false,
         }
     }
 }
@@ -138,6 +140,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         p.value_restricted = options.value_restricted;
         p.source_level = options.source_level;
         p.ecj = options.ecj;
+        p.restricted_array_bracket = options.restricted_array_bracket;
         grammar::compilation_unit(&mut p);
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };

@@ -186,6 +186,7 @@ fn parse_file(
         value_restricted: lang.value_classes(),
         source_level: if lang.ecj { 0 } else { source_level },
         ecj: lang.ecj,
+        restricted_array_bracket: lang.javac <= 27 && !lang.ecj,
         ..ParseOptions::for_path(source.path())
     };
     let parse = merapi_syntax::parse_with(source.text(), options);

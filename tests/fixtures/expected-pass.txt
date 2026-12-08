@@ -809,3 +809,6 @@ errors/nested-class-location
 errors/restricted-record-starts-release8
 errors/restricted-record-starts-release16
 errors/record-missing-header
+errors/restricted-array-member-positions
+errors/restricted-lambda-array-params-release10
+errors/restricted-lambda-array-params

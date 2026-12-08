@@ -34,7 +34,12 @@ fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
     }
     match super::decls::restricted_type_name(p, 0) {
         Some((name, release)) if name != "var" && !matches!(p.nth(1), DOT | LT) => {
-            Some((name, release, p.current_range()))
+            let range = if p.restricted_array_bracket && p.nth_at(1, L_BRACK) {
+                p.nth_range(1)
+            } else {
+                p.current_range()
+            };
+            Some((name, release, range))
         }
         _ => None,
     }

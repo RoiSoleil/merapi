@@ -774,6 +774,7 @@ fn syntax_errors_mirror_javac() {
             value_restricted: false,
             source_level: 0,
             ecj: false,
+            restricted_array_bracket: false,
         },
     );
     assert!(!parse.has_errors());
@@ -787,6 +788,7 @@ fn syntax_errors_mirror_javac() {
             value_restricted: false,
             source_level: 0,
             ecj: false,
+            restricted_array_bracket: false,
         },
     );
     assert_eq!(parse.errors()[0].key, messages::EXPECTED_MODULE_OR_OPEN);

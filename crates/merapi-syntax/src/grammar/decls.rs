@@ -310,18 +310,24 @@ pub(crate) struct DeclType {
 }
 
 pub(crate) fn parse_decl_type(p: &mut Parser<'_>, local: bool) -> DeclType {
-    let restricted = decl_type_restriction(p);
+    let restricted = decl_type_restriction(p, local);
     parse_type_unchecked(p);
     finish_decl_type(p, restricted, local)
 }
 
 fn decl_type_restriction(
     p: &Parser<'_>,
+    local: bool,
 ) -> Option<(&'static str, &'static str, merapi_span::TextRange)> {
     if matches!(p.nth(1), DOT | LT) {
         return None;
     }
-    restricted_type_name(p, 0).map(|(name, release)| (name, release, p.current_range()))
+    let range = if !local && p.restricted_array_bracket && p.nth_at(1, L_BRACK) {
+        p.nth_range(1)
+    } else {
+        p.current_range()
+    };
+    restricted_type_name(p, 0).map(|(name, release)| (name, release, range))
 }
 
 fn finish_decl_type(
@@ -758,7 +764,7 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         return;
     }
     let is_void = p.at(VOID_KW);
-    let restricted = decl_type_restriction(p);
+    let restricted = decl_type_restriction(p, false);
     if parse_type_or_void(p).is_none() {
         m.complete(p, ERROR);
         return;
@@ -916,6 +922,22 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) {
         p.error_expected(&[COMMA, R_PAREN, L_BRACK]);
     }
     m.complete(p, node);
+    let implicit_lambdas = p.source_level == 0 || p.source_level >= 11;
+    for (name, release, range) in std::mem::take(&mut p.lambda_array_params) {
+        if implicit_lambdas {
+            p.push_error_force_args(
+                range,
+                messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY,
+                vec![name.into()],
+            );
+        } else {
+            p.push_error_force_args(
+                range,
+                messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
+                vec![name.into(), release.into()],
+            );
+        }
+    }
     if let Some(fragment) = lambda_error {
         p.push_error_force_args(
             start_range,
@@ -954,9 +976,21 @@ fn formal_parameter(
     } else {
         LambdaParamKind::Explicit
     };
+    let restricted = if ctx == ParamCtx::Lambda && !p.ecj && !matches!(p.nth(1), DOT | LT) {
+        restricted_type_name(p, 0)
+    } else {
+        None
+    };
     if parse_type(p).is_none() {
         m.complete(p, node);
         return (None, kind);
+    }
+    if let Some((name, release)) = restricted
+        && p.prev_kind() == R_BRACK
+        && matches!(p.current(), IDENT | UNDERSCORE)
+    {
+        let range = p.current_range();
+        p.lambda_array_params.push((name, release, range));
     }
     let mut varargs = None;
     if p.at(AT) {
