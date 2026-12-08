@@ -977,7 +977,9 @@ impl Scan {
                 {
                     self.report(Feature::Records, n.text_range().start());
                 }
-                self.warn_unrestricted(name.trim(), pos);
+                if top.parent().is_none_or(|p| p.kind() != CLASS_LITERAL) {
+                    self.warn_unrestricted(name.trim(), pos);
+                }
             }
             PARAMETER
                 if n.parent()
