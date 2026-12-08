@@ -237,7 +237,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !methods.iter().any(|&id| {
             self.model()
                 .method(id)
-                .is_some_and(|info| info.params.iter().any(|t| self.bad_class_of(t).is_some()))
+                .is_some_and(|info| info.params.iter().any(|t| self.may_be_bad_class(t)))
         }) {
             return None;
         }
@@ -265,12 +265,32 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
+    fn may_be_bad_class(&self, t: &Type) -> bool {
+        let mut t = t;
+        while let Type::Array(e) = t {
+            t = e;
+        }
+        let class = match t {
+            Type::Class(c) => c.class,
+            Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => {
+                match self.types().erasure(t).class_id() {
+                    Some(c) => c,
+                    None => return false,
+                }
+            }
+            _ => return false,
+        };
+        let model = self.model();
+        matches!(model.source(class), merapi_model::ClassSource::ClassPath(_))
+            && (!model.is_completed(class) || model.completion_failed(class))
+    }
+
     fn mref_check_args(&self, id: MethodId, args: &[Type], phase: u8) -> Result<bool, ClassId> {
         let (Some(info), Some(mt)) = (self.model().method(id), self.types().mt) else {
             return Ok(false);
         };
         let varargs = phase == 2;
-        if varargs && !info.is_varargs() {
+        if varargs && (!info.is_varargs() || info.params.is_empty()) {
             return Ok(false);
         }
         let params = &info.params;

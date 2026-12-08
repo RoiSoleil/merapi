@@ -236,7 +236,12 @@ pub fn set_read_unit(unit: Option<(usize, merapi_span::FileId)>) {
     READ_FILE.with(|f| f.set(unit.map(|(_, file)| file)));
 }
 
+static READ_TRACKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn set_read_pos(file: merapi_span::FileId, pos: u32) {
+    if !READ_TRACKING.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     if READ_FILE.with(|f| f.get()) != Some(file) {
         return;
     }
@@ -510,6 +515,7 @@ impl Model {
     }
 
     pub fn enable_classfile_lint(&self, full: bool, reject_param_annotations: bool) {
+        READ_TRACKING.store(true, Ordering::Relaxed);
         self.classfile_lint.store(
             1 + u8::from(full) + 4 * u8::from(reject_param_annotations),
             Ordering::Relaxed,

@@ -578,6 +578,7 @@ lints/classfile-bad-param-annotations-where-enclosing
 lints/classfile-bad-param-annotations-where-interface
 lints/classfile-enum-default
 lints/classfile-jar
+lints/classfile-mref-overload-unread
 lints/classfile-order-attribution
 lints/classfile-order-classes
 lints/classfile-order-lazy-constant

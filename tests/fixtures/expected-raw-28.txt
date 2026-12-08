@@ -623,6 +623,7 @@ lints/classfile-inner-classes
 lints/classfile-jar
 lints/classfile-local-constructors
 lints/classfile-local-constructors-default
+lints/classfile-mref-overload-unread
 lints/classfile-order-attribution
 lints/classfile-order-classes
 lints/classfile-order-enter

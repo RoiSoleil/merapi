@@ -839,3 +839,4 @@ errors/bad-class-file-nested-relookup
 errors/bad-class-file-qualified-type
 lints/classfile-order-enter
 lints/classfile-order-lazy-constant
+lints/classfile-mref-overload-unread
