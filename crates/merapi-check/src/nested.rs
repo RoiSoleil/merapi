@@ -685,6 +685,24 @@ impl<'a> Attr<'a, '_> {
                 NestKind::Local | NestKind::Anonymous
             )
         });
+        if local
+            && self.cx.sources.options.javac >= 27
+            && let Some(span) = at
+        {
+            if let Some(e) = self.exact_this(o, None, pos) {
+                return Some(e);
+            }
+            let early = if o == self.cx.class {
+                !self.is_static && self.in_prologue
+            } else {
+                self.outer_level_early(o)
+            };
+            if !early {
+                let shown = self.types().class_symbol(class);
+                self.error(messages::LOCAL_CANT_BE_INST_STATIC, span, &[shown]);
+                return None;
+            }
+        }
         if local || (ctor_call && class == self.cx.class) {
             return self.exact_this(o, at, pos);
         }
@@ -748,6 +766,20 @@ impl<'a> Attr<'a, '_> {
             };
         }
         self.implicit_this(target, at, pos)
+    }
+
+    fn anon_super_outer_missing(&mut self, sup: ClassId, at: Span, pos: TextSize) -> bool {
+        let sources = self.cx.sources;
+        let local = sources
+            .class_index(sup)
+            .is_some_and(|i| sources.classes()[i].kind == NestKind::Local);
+        if local && sources.options.javac >= 27 {
+            return self.outer_instance_of(sup, false, Some(at), pos).is_none();
+        }
+        let Some(o) = sources.instance_outer_class(self.model(), sup) else {
+            return false;
+        };
+        self.implicit_this(o, Some(at), pos).is_none()
     }
 
     pub fn implicit_this(
@@ -1057,8 +1089,7 @@ impl<'a> Attr<'a, '_> {
                 info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
                 if info.super_has_outer
                     && qualifier.is_none()
-                    && let Some(o) = self.cx.sources.instance_outer_class(model, sup)
-                    && self.implicit_this(o, Some(at), pos).is_none()
+                    && self.anon_super_outer_missing(sup, at, pos)
                 {
                     return Expr::error(pos);
                 }
@@ -1137,8 +1168,7 @@ impl<'a> Attr<'a, '_> {
             info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
             if info.super_has_outer
                 && qualifier.is_none()
-                && let Some(o) = self.cx.sources.instance_outer_class(model, sup)
-                && self.implicit_this(o, Some(at), pos).is_none()
+                && self.anon_super_outer_missing(sup, at, pos)
             {
                 return Expr::error(pos);
             }
