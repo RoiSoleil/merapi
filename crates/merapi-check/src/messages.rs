@@ -2761,7 +2761,7 @@ pub const STATIC_IMPORT_ONLY_CLASSES: MessageKey = MessageKey {
 };
 
 pub const ICLS_CANT_HAVE_STATIC_DECL: MessageKey = MessageKey {
-    code: "M2656",
+    code: "M2686",
     merapi: "inner class `{0}` cannot declare static members other than constants",
     javac: "Illegal static declaration in inner class {0}\n  modifier 'static' is only allowed in constant variable declarations",
     ecj: "The member {0} cannot be declared static; static declarations are only permitted in static or top level types",
@@ -2769,7 +2769,7 @@ pub const ICLS_CANT_HAVE_STATIC_DECL: MessageKey = MessageKey {
 };
 
 pub const STATIC_DECLARATION_NOT_ALLOWED_IN_INNER_CLASSES: MessageKey = MessageKey {
-    code: "M2657",
+    code: "M2687",
     merapi: "static declarations are not allowed in inner classes",
     javac: "static declarations not allowed in inner classes",
     ecj: "The member enum or record cannot be declared in an inner class",
@@ -2777,7 +2777,7 @@ pub const STATIC_DECLARATION_NOT_ALLOWED_IN_INNER_CLASSES: MessageKey = MessageK
 };
 
 pub const CANT_INHERIT_DIFF_ARG: MessageKey = MessageKey {
-    code: "M2658",
+    code: "M2688",
     merapi: "{0} cannot be inherited with different arguments: <{1}> and <{2}>",
     javac: "{0} cannot be inherited with different arguments: <{1}> and <{2}>",
     ecj: "The interface {0} cannot be implemented more than once with different arguments: {0}<{1}> and {0}<{2}>",
@@ -2785,7 +2785,7 @@ pub const CANT_INHERIT_DIFF_ARG: MessageKey = MessageKey {
 };
 
 pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE_IN_CONTEXT: MessageKey = MessageKey {
-    code: "M2659",
+    code: "M2689",
     merapi: "container `{0}` is not applicable in this type context",
     javac: "container {0} is not applicable in this type context",
     ecj: "The container annotation type @{0} is disallowed for this location",
@@ -2793,7 +2793,7 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE_IN_CONTEXT: MessageKey = 
 };
 
 pub const TYPES_INCOMPATIBLE: MessageKey = MessageKey {
-    code: "M2660",
+    code: "M2690",
     merapi: "types `{0}` and `{1}` are incompatible: {2}",
     javac: "types {0} and {1} are incompatible;\n  {2}",
     ecj: "Duplicate methods named {2} are inherited from the types {0} and {1}",
@@ -2801,7 +2801,7 @@ pub const TYPES_INCOMPATIBLE: MessageKey = MessageKey {
 };
 
 pub const INCOMPATIBLE_DIFF_RET_SAME_TYPE: MessageKey = MessageKey {
-    code: "M2661",
+    code: "M2691",
     merapi: "type `{0}` defines {1}({2}) more than once with unrelated return types",
     javac: "type {0} defines {1}({2}) more than once with unrelated return types",
     ecj: "The return types are incompatible for the inherited methods {1}({2})",
@@ -2809,7 +2809,7 @@ pub const INCOMPATIBLE_DIFF_RET_SAME_TYPE: MessageKey = MessageKey {
 };
 
 pub const LOCAL_ENUM: MessageKey = MessageKey {
-    code: "M2662",
+    code: "M2692",
     merapi: "enum classes must not be local",
     javac: "enum classes must not be local",
     ecj: "The member enum {0} can only be defined inside a top-level class or interface or in a static context",
@@ -2817,7 +2817,7 @@ pub const LOCAL_ENUM: MessageKey = MessageKey {
 };
 
 pub const VARARGS_AND_OLD_ARRAY_SYNTAX: MessageKey = MessageKey {
-    code: "M2663",
+    code: "M2693",
     merapi: "legacy array notation not allowed on variable-arity parameter",
     javac: "legacy array notation not allowed on variable-arity parameter",
     ecj: "Extended dimensions are illegal for a variable argument",
@@ -2826,7 +2826,7 @@ pub const VARARGS_AND_OLD_ARRAY_SYNTAX: MessageKey = MessageKey {
 
 
 pub const INCORRECT_RECEIVER_TYPE: MessageKey = MessageKey {
-    code: "M2665",
+    code: "M2695",
     merapi: "the receiver type `{1}` does not match the enclosing class type `{0}`",
     javac: "the receiver type does not match the enclosing class type\n  required: {0}\n  found:    {1}",
     ecj: "The declared type of the explicit 'this' parameter is expected to be {0}",
