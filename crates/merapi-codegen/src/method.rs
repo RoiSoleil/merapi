@@ -155,7 +155,7 @@ pub struct MethodGen<'a, 'u> {
     pending: FxHashMap<Label, (State, usize)>,
     pending_goto: Option<Label>,
     insns: usize,
-    frames: Vec<(Label, usize, Vec<VT>, Vec<VT>, Vec<bool>)>,
+    frames: Vec<FrameEntry>,
     strict_fields: Vec<MemberRef>,
     lines: Vec<(Label, u16, usize)>,
     pending_line: Option<TextSize>,
@@ -189,6 +189,7 @@ pub struct MethodGen<'a, 'u> {
 }
 
 type CatchRange = ((Label, usize), (Label, usize));
+type FrameEntry = (Label, usize, Vec<VT>, Vec<VT>, Vec<bool>);
 
 struct SwitchExprCx {
     target: TargetId,

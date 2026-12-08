@@ -1370,6 +1370,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn case_constant(
         &mut self,
         e: &ast::Expr,

@@ -568,24 +568,18 @@ impl Attr<'_, '_> {
                         self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
                         return Expr::error(pos);
                     }
-                    if self.in_prologue
-                        && !self.early_lhs
-                        && !self.early_read_allowed(field, member, at)
-                    {
-                        self.error(
-                            messages::CANT_REF_BEFORE_CTOR_CALLED,
-                            at,
-                            &[name.to_string()],
-                        );
-                    } else if !self.in_prologue
-                        && self.cx.sources.options.javac >= 28
-                        && self
-                            .cx
-                            .outers
-                            .iter()
-                            .find(|l| l.early)
-                            .is_some_and(|l| l.class == field.class)
-                    {
+                    let early_error = if self.in_prologue {
+                        !self.early_lhs && !self.early_read_allowed(field, member, at)
+                    } else {
+                        self.cx.sources.options.javac >= 28
+                            && self
+                                .cx
+                                .outers
+                                .iter()
+                                .find(|l| l.early)
+                                .is_some_and(|l| l.class == field.class)
+                    };
+                    if early_error {
                         self.error(
                             messages::CANT_REF_BEFORE_CTOR_CALLED,
                             at,
