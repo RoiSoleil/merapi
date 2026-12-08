@@ -921,3 +921,4 @@ errors/restricted-annotated-dims-members
 errors/restricted-lambda-varargs-params-release10
 errors/restricted-annotated-dims-release10
 errors/restricted-annotated-dims-members-release10
+basic/local-anon-in-local-super-call
