@@ -53,3 +53,51 @@ pub const UNSAFE_RAW_METHOD: MessageKey = ecj(
     "Type safety: The method {0}({1}) belongs to the raw type {2}. References to generic type {3} should be parameterized",
 );
 pub const DEAD_CODE: MessageKey = ecj("W4516", "Dead code");
+pub const NULL_LOCAL: MessageKey = ecj(
+    "W4517",
+    "Null pointer access: The variable {0} can only be null at this location",
+);
+pub const POTENTIAL_NULL_LOCAL: MessageKey = ecj(
+    "W4518",
+    "Potential null pointer access: The variable {0} may be null at this location",
+);
+pub const REDUNDANT_CHECK_ON_NULL: MessageKey = ecj(
+    "W4519",
+    "Redundant null check: The variable {0} can only be null at this location",
+);
+pub const NULL_COMPARED_TO_NON_NULL: MessageKey = ecj(
+    "W4520",
+    "Null comparison always yields false: The variable {0} can only be null at this location",
+);
+pub const REDUNDANT_NULL_ASSIGNMENT: MessageKey = ecj(
+    "W4521",
+    "Redundant assignment: The variable {0} can only be null at this location",
+);
+pub const NULL_INSTANCEOF: MessageKey = ecj(
+    "W4522",
+    "instanceof always yields false: The variable {0} can only be null at this location",
+);
+pub const REDUNDANT_CHECK_ON_NON_NULL: MessageKey = ecj(
+    "W4523",
+    "Redundant null check: The variable {0} cannot be null at this location",
+);
+pub const NON_NULL_COMPARED_TO_NULL: MessageKey = ecj(
+    "W4524",
+    "Null comparison always yields false: The variable {0} cannot be null at this location",
+);
+pub const POTENTIAL_NULL_UNBOXING: MessageKey = ecj(
+    "W4525",
+    "Potential null pointer access: This expression of type {0} may be null but requires auto-unboxing",
+);
+pub const NULL_UNBOXING: MessageKey = ecj(
+    "W4526",
+    "Null pointer access: This expression of type {0} is null but requires auto-unboxing",
+);
+pub const NON_NULL_EXPRESSION_COMPARISON: MessageKey = ecj(
+    "W4527",
+    "Null comparison always yields false: this expression cannot be null",
+);
+pub const REDUNDANT_CHECK_ON_NON_NULL_EXPRESSION: MessageKey = ecj(
+    "W4528",
+    "Redundant null check: this expression cannot be null",
+);

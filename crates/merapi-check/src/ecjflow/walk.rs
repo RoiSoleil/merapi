@@ -1,0 +1,3246 @@
+use merapi_diag::{Diagnostic, MessageKey};
+use merapi_span::{FileId, Span, TextRange, TextSize};
+use merapi_syntax::SyntaxKind::*;
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+use rustc_hash::FxHashMap;
+
+use super::Options;
+use super::context::*;
+use super::facts::{AssertKind, Facts, Local, Raise};
+use super::info::*;
+use crate::ecj_messages as em;
+use crate::unused::{Tainted, trimmed_range};
+
+const NOT_COMPLAINED: u8 = 0;
+const COMPLAINED_FAKE_REACHABLE: u8 = 1;
+const COMPLAINED_UNREACHABLE: u8 = 2;
+
+pub struct Walker<'a> {
+    file: FileId,
+    facts: &'a Facts,
+    opts: Options,
+    ctxs: Vec<Ctx>,
+    cur: usize,
+    cond_status: FxHashMap<TextSize, u32>,
+    slots: Vec<Ufi>,
+    bool_updates: FxHashMap<TextSize, (Var, bool, bool)>,
+    pub out: Vec<Diagnostic>,
+}
+
+fn strip(n: &SyntaxNode) -> SyntaxNode {
+    let mut n = n.clone();
+    while n.kind() == PAREN_EXPR {
+        match n.children().find(|c| ast::Expr::can_cast(c.kind())) {
+            Some(inner) => n = inner,
+            None => break,
+        }
+    }
+    n
+}
+
+fn expr_child(n: &SyntaxNode) -> Option<SyntaxNode> {
+    n.children().find(|c| ast::Expr::can_cast(c.kind()))
+}
+
+fn cast_operand(n: &SyntaxNode) -> Option<SyntaxNode> {
+    ast::CastExpr::cast(n.clone())
+        .and_then(|c| c.expr())
+        .map(|e| e.syntax().clone())
+}
+
+fn is_known_pattern(e: &SyntaxNode) -> bool {
+    let mut e = strip(e);
+    if e.kind() == PREFIX_EXPR
+        && let Some(inner) = expr_child(&e)
+    {
+        e = strip(&inner);
+    }
+    matches!(e.kind(), NAME_EXPR | FIELD_ACCESS)
+}
+
+fn label_text(t: Option<merapi_syntax::SyntaxToken>) -> Option<String> {
+    t.map(|t| ast::token_name(&t).to_string())
+}
+
+fn trimmed(node: &SyntaxNode) -> String {
+    node.text()
+        .to_string()
+        .split_whitespace()
+        .collect::<String>()
+}
+
+fn is_empty_block(s: &SyntaxNode) -> bool {
+    s.kind() == BLOCK
+        && ast::Block::cast(s.clone()).is_some_and(|b| b.statements().next().is_none())
+}
+
+impl<'a> Walker<'a> {
+    pub fn new(file: FileId, facts: &'a Facts, opts: Options) -> Walker<'a> {
+        Walker {
+            file,
+            facts,
+            opts,
+            ctxs: Vec::new(),
+            cur: 0,
+            cond_status: FxHashMap::default(),
+            slots: Vec::new(),
+            bool_updates: FxHashMap::default(),
+            out: Vec::new(),
+        }
+    }
+
+    fn report(&mut self, key: MessageKey, args: &[&str], range: TextRange) {
+        let mut d = Diagnostic::warning(key).at(Span::new(self.file, range));
+        d.args = args.iter().map(|s| s.to_string()).collect();
+        self.out.push(d);
+    }
+
+    fn fake_reachable(&mut self, range: TextRange) {
+        if self.opts.dead_code {
+            self.report(em::DEAD_CODE, &[], range);
+        }
+    }
+
+    fn null_report(&mut self, key: MessageKey, s: &Subject) {
+        if !self.opts.null {
+            return;
+        }
+        let key = match (&s.unboxed, key) {
+            (Some(_), k) if k == em::NULL_LOCAL => em::NULL_UNBOXING,
+            (Some(_), k) if k == em::POTENTIAL_NULL_LOCAL => em::POTENTIAL_NULL_UNBOXING,
+            (_, k) => k,
+        };
+        let arg = if key == em::NULL_UNBOXING || key == em::POTENTIAL_NULL_UNBOXING {
+            s.unboxed.clone().unwrap_or_default()
+        } else {
+            s.name.clone()
+        };
+        self.report(key, &[&arg], s.range);
+    }
+
+    fn push_ctx(&mut self, kind: Kind, upstream: &Flow) -> usize {
+        let parent = self.cur;
+        let tag = self.ctxs[parent].tag;
+        let mut c = Ctx::new(kind, Some(parent), tag, upstream);
+        c.conditional_level = self.ctxs[parent].conditional_level;
+        c.fin = self.ctxs[parent].fin;
+        self.ctxs.push(c);
+        self.ctxs.len() - 1
+    }
+
+    fn enter(&mut self, ci: usize) -> usize {
+        std::mem::replace(&mut self.cur, ci)
+    }
+
+    pub fn members(&mut self, root: &SyntaxNode, node: &SyntaxNode, tainted: &Tainted) {
+        for child in node.children() {
+            if child != *root && crate::enter::is_class_level(&child) {
+                continue;
+            }
+            match child.kind() {
+                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL | INITIALIZER => {
+                    if tainted.covers(self.file, &child) {
+                        continue;
+                    }
+                    if let Some(body) = child.children().find_map(ast::Block::cast) {
+                        let mut flow = self.start_root();
+                        for p in child.descendants().filter(|n| n.kind() == PARAMETER) {
+                            if p.ancestors().any(|a| a.kind() == BLOCK) {
+                                continue;
+                            }
+                            self.declare_parameter(&p, &mut flow);
+                        }
+                        self.statements(body.statements().map(|s| s.syntax().clone()), flow);
+                    }
+                }
+                FIELD_DECL => {
+                    if tainted.covers(self.file, &child) {
+                        continue;
+                    }
+                    if let Some(f) = ast::FieldDecl::cast(child.clone()) {
+                        for d in f.declarators() {
+                            if let Some(init) = d.initializer() {
+                                let flow = self.start_root();
+                                self.expr(init.syntax(), flow);
+                            }
+                        }
+                    }
+                }
+                ENUM_CONSTANT => {
+                    if !tainted.covers(self.file, &child) {
+                        for n in child.children().filter(|n| n.kind() == ARG_LIST) {
+                            let flow = self.start_root();
+                            self.children(&n, flow);
+                        }
+                    }
+                }
+                _ => self.members(root, &child, tainted),
+            }
+        }
+    }
+
+    fn start_root(&mut self) -> Flow {
+        self.ctxs.clear();
+        self.slots.clear();
+        self.cond_status.clear();
+        let flow = Flow::U(Ufi::initial());
+        self.ctxs.push(Ctx::new(Kind::Root, None, 0, &flow));
+        self.cur = 0;
+        flow
+    }
+
+    fn decl_local(&self, name: Option<merapi_syntax::SyntaxToken>) -> Option<Local> {
+        let t = name?;
+        self.facts.decls.get(&t.text_range().start()).cloned()
+    }
+
+    fn declare_parameter(&mut self, p: &SyntaxNode, flow: &mut Flow) {
+        let name = ast::Parameter::cast(p.clone()).and_then(|p| p.name());
+        if let Some(l) = self.decl_local(name) {
+            if !flow.unconditional_inits().has_null_info_for(l.var) {
+                flow.mark_null_status(l.var, UNKNOWN);
+            }
+            flow.mark_as_definitely_assigned(l.var);
+        }
+    }
+
+    fn local_of(&self, e: &SyntaxNode) -> Option<Local> {
+        let e = strip(e);
+        match e.kind() {
+            NAME_EXPR => self.facts.locals.get(&crate::attr::pref(&e)).cloned(),
+            CAST_EXPR => cast_operand(&e).and_then(|i| self.local_of(&i)),
+            ASSIGN_EXPR => ast::AssignExpr::cast(e)
+                .and_then(|a| a.lhs())
+                .and_then(|l| self.local_of(l.syntax())),
+            _ => None,
+        }
+    }
+
+    fn subject(&self, e: &SyntaxNode, local: Option<&Local>) -> Subject {
+        let s = strip(e);
+        Subject {
+            var: local.map(|l| l.var),
+            name: local.map(|l| l.name.clone()).unwrap_or_default(),
+            range: trimmed_range(&s),
+            unboxed: self.facts.unboxed.get(&crate::attr::pref(&s)).cloned(),
+            fixed_status: UNKNOWN,
+        }
+    }
+
+    fn null_status(&self, e: &SyntaxNode, flow: &Flow) -> u32 {
+        let e = strip(e);
+        let pos = crate::attr::pref(&e);
+        if self.facts.boxed.contains(&pos) {
+            return NON_NULL;
+        }
+        match e.kind() {
+            LITERAL => {
+                if ast::Literal::cast(e.clone()).and_then(|l| l.kind()) == Some(NULL_KW) {
+                    NULL
+                } else {
+                    NON_NULL
+                }
+            }
+            NAME_EXPR => match self.facts.locals.get(&pos) {
+                Some(l) => flow.null_status(l.var),
+                None => {
+                    if self.facts.constants.contains(&pos) {
+                        NON_NULL
+                    } else {
+                        UNKNOWN
+                    }
+                }
+            },
+            FIELD_ACCESS => {
+                if self.facts.constants.contains(&pos) {
+                    NON_NULL
+                } else {
+                    UNKNOWN
+                }
+            }
+            METHOD_CALL | ARRAY_ACCESS | SUPER_EXPR => UNKNOWN,
+            CAST_EXPR => cast_operand(&e).map_or(UNKNOWN, |i| self.null_status(&i, flow)),
+            ASSIGN_EXPR => {
+                let a = ast::AssignExpr::cast(e.clone());
+                if a.as_ref().and_then(|a| a.op()) == Some(EQ) {
+                    a.and_then(|a| a.rhs())
+                        .map_or(UNKNOWN, |r| self.null_status(r.syntax(), flow))
+                } else {
+                    NON_NULL
+                }
+            }
+            CONDITIONAL_EXPR | SWITCH_EXPR => self
+                .cond_status
+                .get(&e.text_range().start())
+                .copied()
+                .unwrap_or(UNKNOWN),
+            _ => NON_NULL,
+        }
+    }
+
+    fn complain(&mut self, s: &SyntaxNode, flow: &Flow, level: u8) -> u8 {
+        if flow.reach_mode() & UNREACHABLE != 0 {
+            if flow.is_dead_end() {
+                return COMPLAINED_UNREACHABLE;
+            }
+            if level < COMPLAINED_FAKE_REACHABLE {
+                self.fake_reachable(crate::deadcode::Dead::stmt_range(s));
+            }
+            return COMPLAINED_FAKE_REACHABLE;
+        }
+        level
+    }
+
+    fn initial_level(flow: &Flow) -> u8 {
+        if flow.reach_mode() & UNREACHABLE != 0 {
+            COMPLAINED_FAKE_REACHABLE
+        } else {
+            NOT_COMPLAINED
+        }
+    }
+
+    fn statements(&mut self, stmts: impl Iterator<Item = SyntaxNode>, mut flow: Flow) -> Flow {
+        let mut level = Self::initial_level(&flow);
+        for s in stmts {
+            level = self.complain(&s, &flow, level);
+            if level < COMPLAINED_UNREACHABLE {
+                flow = self.stmt(&s, flow);
+            }
+            self.merge_finally_null_info(self.cur, &flow);
+        }
+        flow
+    }
+
+    fn stmt(&mut self, s: &SyntaxNode, flow: Flow) -> Flow {
+        let Some(st) = ast::Stmt::cast(s.clone()) else {
+            return flow;
+        };
+        match st {
+            ast::Stmt::Block(b) => {
+                self.statements(b.statements().map(|s| s.syntax().clone()), flow)
+            }
+            ast::Stmt::LocalVarDecl(d) => {
+                let mut flow = flow;
+                for decl in d.declarators() {
+                    flow = self.local_declaration(decl.name(), decl.initializer(), flow);
+                }
+                flow
+            }
+            ast::Stmt::ExprStmt(e) => match e.expr() {
+                Some(e) => Flow::U(self.expr(e.syntax(), flow).unconditional_inits()),
+                None => flow,
+            },
+            ast::Stmt::IfStmt(i) => self.if_stmt(&i, flow),
+            ast::Stmt::WhileStmt(w) => self.while_stmt(&w, flow),
+            ast::Stmt::DoStmt(d) => self.do_stmt(&d, flow),
+            ast::Stmt::ForStmt(f) => self.for_stmt(&f, flow),
+            ast::Stmt::ForeachStmt(f) => self.foreach_stmt(&f, flow),
+            ast::Stmt::LabeledStmt(l) => {
+                let ci = self.push_ctx(Kind::Label, &flow);
+                self.ctxs[ci].label = label_text(l.label());
+                let saved = self.enter(ci);
+                let incoming = flow.clone();
+                let out = match l.body() {
+                    Some(b) => self.stmt(b.syntax(), flow),
+                    None => flow,
+                };
+                self.cur = saved;
+                let breaks = self.ctxs[ci].inits_on_break.clone();
+                let reinject = out.tag() & UNREACHABLE != 0 && breaks.tag & UNREACHABLE == 0;
+                let mut merged = out.unconditional_inits().merged_with(&breaks);
+                if reinject {
+                    merged.add_info_from(&incoming.unconditional_inits(), true);
+                    merged.add_info_from(&breaks, true);
+                }
+                Flow::U(merged)
+            }
+            ast::Stmt::SwitchStmt(sw) => {
+                let block = sw.block();
+                self.switch(sw.selector(), block, flow, false)
+            }
+            ast::Stmt::TryStmt(t) => self.try_stmt(&t, flow),
+            ast::Stmt::SynchronizedStmt(s) => {
+                let mut flow = flow;
+                if let Some(lock) = s.lock() {
+                    flow = Flow::U(self.expr(lock.syntax(), flow).unconditional_inits());
+                    self.check_npe(lock.syntax(), &mut flow);
+                }
+                match s.body() {
+                    Some(b) => {
+                        let ci = self.push_ctx(Kind::InsideFinally, &flow);
+                        let saved = self.enter(ci);
+                        let out = self.statements(b.statements().map(|s| s.syntax().clone()), flow);
+                        self.cur = saved;
+                        out
+                    }
+                    None => flow,
+                }
+            }
+            ast::Stmt::ReturnStmt(r) => {
+                let mut flow = flow;
+                if let Some(e) = expr_child(r.syntax()) {
+                    flow = self.expr(&e, flow);
+                    self.check_npe_by_unboxing(&e, &flow);
+                }
+                self.record_return(&flow);
+                self.record_abrupt_exit(self.cur);
+                Flow::dead_end()
+            }
+            ast::Stmt::ThrowStmt(t) => {
+                let mut flow = flow;
+                if let Some(e) = expr_child(t.syntax()) {
+                    flow = Flow::U(self.expr(&e, flow).unconditional_inits());
+                    self.check_npe(&e, &mut flow);
+                    let key = crate::attr::pref(&strip(&e));
+                    if let Some(r) = self.facts.throw_raises.get(&key).cloned() {
+                        self.raise(&r, &flow);
+                    }
+                }
+                self.record_abrupt_exit(self.cur);
+                Flow::dead_end()
+            }
+            ast::Stmt::BreakStmt(b) => self.break_stmt(label_text(b.label()), flow),
+            ast::Stmt::ContinueStmt(c) => self.continue_stmt(label_text(c.label()), flow),
+            ast::Stmt::YieldStmt(y) => {
+                let mut flow = flow;
+                if let Some(e) = y.expr() {
+                    flow = self.expr(e.syntax(), flow);
+                    self.check_npe_by_unboxing(e.syntax(), &flow);
+                }
+                let mut c = Some(self.cur);
+                while let Some(i) = c {
+                    if self.ctxs[i].kind == Kind::SwitchExpr {
+                        self.record_break_from(i, &flow);
+                        break;
+                    }
+                    if self.ctxs[i].is_boundary() {
+                        break;
+                    }
+                    c = self.ctxs[i].parent;
+                }
+                Flow::dead_end()
+            }
+            ast::Stmt::AssertStmt(a) => self.assert_stmt(&a, flow),
+            _ => flow,
+        }
+    }
+
+    fn local_declaration(
+        &mut self,
+        name: Option<merapi_syntax::SyntaxToken>,
+        init: Option<ast::Expr>,
+        flow: Flow,
+    ) -> Flow {
+        let local = self.decl_local(name);
+        let Some(init) = init else {
+            return flow;
+        };
+        self.check_npe_by_unboxing(init.syntax(), &flow);
+        let mut flow = Flow::U(self.expr(init.syntax(), flow).unconditional_inits());
+        let status = self.null_status(init.syntax(), &flow);
+        if let Some(l) = local {
+            flow.mark_as_definitely_assigned(l.var);
+            if !l.var.base {
+                flow.mark_null_status(l.var, status);
+            }
+        }
+        flow
+    }
+
+    fn optimized(&self, e: &SyntaxNode) -> Option<bool> {
+        let e = strip(e);
+        match e.kind() {
+            PREFIX_EXPR => {
+                let p = ast::PrefixExpr::cast(e.clone())?;
+                if p.op() == Some(BANG) {
+                    p.operand()
+                        .and_then(|o| self.optimized(o.syntax()))
+                        .map(|v| !v)
+                } else {
+                    self.constant(&e)
+                }
+            }
+            BINARY_EXPR => {
+                let b = ast::BinaryExpr::cast(e.clone())?;
+                if !matches!(b.op(), Some(AMP2 | AMP | PIPE2 | PIPE)) {
+                    return self.constant(&e);
+                }
+                let and = matches!(b.op(), Some(AMP2 | AMP));
+                let l = b.lhs().and_then(|l| self.optimized(l.syntax()));
+                let r = || b.rhs().and_then(|r| self.optimized(r.syntax()));
+                match l {
+                    Some(v) if v != and => Some(v),
+                    Some(_) => r(),
+                    None => r().filter(|v| *v != and),
+                }
+            }
+            CONDITIONAL_EXPR => {
+                let c = ast::ConditionalExpr::cast(e.clone())?;
+                let t = c.then_expr().and_then(|t| self.optimized(t.syntax()));
+                let f = c.else_expr().and_then(|f| self.optimized(f.syntax()));
+                if t.is_some() && t == f {
+                    return t;
+                }
+                match c.condition().and_then(|c| self.optimized(c.syntax())) {
+                    Some(true) => t,
+                    Some(false) => f,
+                    None => None,
+                }
+            }
+            CAST_EXPR => {
+                let c = ast::CastExpr::cast(e.clone())?;
+                let boolean = c.ty().is_some_and(|t| {
+                    matches!(
+                        trimmed(t.syntax()).as_str(),
+                        "boolean" | "Boolean" | "java.lang.Boolean"
+                    )
+                });
+                if boolean {
+                    c.expr().and_then(|e| self.optimized(e.syntax()))
+                } else {
+                    None
+                }
+            }
+            _ => self.constant(&e),
+        }
+    }
+
+    fn constant(&self, e: &SyntaxNode) -> Option<bool> {
+        let e = strip(e);
+        if e.kind() == LITERAL {
+            return match ast::Literal::cast(e.clone()).and_then(|l| l.kind()) {
+                Some(TRUE_KW) => Some(true),
+                Some(FALSE_KW) => Some(false),
+                _ => None,
+            };
+        }
+        self.facts.booleans.get(&crate::attr::pref(&e)).copied()
+    }
+
+    fn if_stmt(&mut self, i: &ast::IfStmt, flow: Flow) -> Flow {
+        let Some(cond) = i.condition() else {
+            return flow;
+        };
+        let cond = cond.syntax().clone();
+        let incoming = flow.clone();
+        let condition_flow = self.expr(&cond, flow);
+        let initial = Self::initial_level(&incoming);
+        let opt = self.optimized(&cond);
+        self.check_npe_by_unboxing(&cond, &incoming);
+        let opt_true = opt == Some(true);
+        let opt_false = opt == Some(false);
+        self.ctxs[self.cur].conditional_level += 1;
+        let mut then_flow = condition_flow.safe_inits_when_true();
+        if opt_false {
+            then_flow.set_reach_mode(UNREACHABLE_OR_DEAD);
+        }
+        let mut else_flow = condition_flow.inits_when_false();
+        if opt_true {
+            else_flow.set_reach_mode(UNREACHABLE_OR_DEAD);
+        }
+        let reachable = incoming.tag() & UNREACHABLE == 0;
+        let mut then_unreachable = reachable && then_flow.tag() & UNREACHABLE != 0;
+        let mut else_unreachable =
+            !then_unreachable && reachable && else_flow.tag() & UNREACHABLE != 0;
+        let report = !is_known_pattern(&cond) || self.opts.trivial_if;
+        let then = i.then_branch();
+        let otherwise = i.else_branch();
+        if let Some(t) = &then {
+            if opt_false || then_unreachable {
+                if report {
+                    self.complain(t.syntax(), &then_flow, initial);
+                } else {
+                    then_unreachable = false;
+                }
+            }
+            self.update_on_bool(&cond, &mut then_flow, true);
+            then_flow = self.stmt(t.syntax(), then_flow);
+        }
+        if let Some(e) = &otherwise {
+            if opt_true || else_unreachable {
+                if report {
+                    self.complain(e.syntax(), &else_flow, initial);
+                } else {
+                    else_unreachable = false;
+                }
+            }
+            self.update_on_bool(&cond, &mut else_flow, false);
+            else_flow = self.stmt(e.syntax(), else_flow);
+        }
+        let merged = self.merged_if_else(
+            then_flow,
+            opt_true,
+            else_flow,
+            opt_false,
+            &incoming,
+            then.is_none(),
+            otherwise.is_none(),
+            then_unreachable,
+            else_unreachable,
+            report,
+        );
+        self.ctxs[self.cur].conditional_level -= 1;
+        Flow::U(merged)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn merged_if_else(
+        &self,
+        when_true: Flow,
+        opt_true: bool,
+        when_false: Flow,
+        opt_false: bool,
+        flow: &Flow,
+        no_then: bool,
+        no_else: bool,
+        then_unreachable: bool,
+        else_unreachable: bool,
+        report: bool,
+    ) -> Ufi {
+        if opt_true {
+            if when_true.is_dead_end() {
+                if !report {
+                    if no_else {
+                        return flow.unconditional_inits();
+                    }
+                    let mut m = when_false.unconditional_inits();
+                    if !when_false.is_dead_end() {
+                        m.set_reach_mode(flow.reach_mode());
+                    }
+                    return m;
+                }
+                let mut f = when_false;
+                f.set_reach_mode(UNREACHABLE_OR_DEAD);
+                return f.unconditional_inits();
+            }
+            let mut t = when_true;
+            t.add_potential_initializations_from(&Flow::U(
+                when_false.null_info_less_unconditional_copy(),
+            ));
+            return t.unconditional_inits();
+        }
+        if opt_false {
+            if when_false.is_dead_end() {
+                if !report {
+                    if no_then {
+                        return flow.unconditional_inits();
+                    }
+                    let mut m = when_true.unconditional_inits();
+                    if !when_true.is_dead_end() {
+                        m.set_reach_mode(flow.reach_mode());
+                    }
+                    return m;
+                }
+                let mut t = when_true;
+                t.set_reach_mode(UNREACHABLE_OR_DEAD);
+                return t.unconditional_inits();
+            }
+            let mut f = when_false;
+            f.add_potential_initializations_from(&Flow::U(
+                when_true.null_info_less_unconditional_copy(),
+            ));
+            return f.unconditional_inits();
+        }
+        let reachable = flow.tag() & UNREACHABLE == 0;
+        if reachable && else_unreachable && !when_true.is_dead_end() && !when_false.is_dead_end() {
+            let mut t = when_true;
+            t.add_potential_initializations_from(&Flow::U(
+                when_false.null_info_less_unconditional_copy(),
+            ));
+            let mut m = t
+                .unconditional_inits()
+                .merge_definite_inits_with(&when_false.unconditional_copy());
+            if m.tag & UNREACHABLE_OR_DEAD != 0
+                && when_false.tag() & UNREACHABLE == UNREACHABLE_BY_NULLANALYSIS
+            {
+                m.tag &= !UNREACHABLE_OR_DEAD;
+                m.tag |= UNREACHABLE_BY_NULLANALYSIS;
+            }
+            return m;
+        }
+        if reachable && then_unreachable && !when_true.is_dead_end() && !when_false.is_dead_end() {
+            let mut f = when_false;
+            f.add_potential_initializations_from(&Flow::U(
+                when_true.null_info_less_unconditional_copy(),
+            ));
+            let mut m = f
+                .unconditional_inits()
+                .merge_definite_inits_with(&when_true.unconditional_copy());
+            if m.tag & UNREACHABLE_OR_DEAD != 0
+                && when_true.tag() & UNREACHABLE == UNREACHABLE_BY_NULLANALYSIS
+            {
+                m.tag &= !UNREACHABLE_OR_DEAD;
+                m.tag |= UNREACHABLE_BY_NULLANALYSIS;
+            }
+            return m;
+        }
+        when_true
+            .unconditional_inits()
+            .merged_with(&when_false.unconditional_inits())
+    }
+
+    fn loop_ctx(&mut self, upstream: &Flow, body: bool) -> usize {
+        let ci = self.push_ctx(Kind::Loop, upstream);
+        if body {
+            self.ctxs[ci].loop_body = Some(ci);
+        }
+        ci
+    }
+
+    fn analyse_in(&mut self, ci: usize, e: &SyntaxNode, flow: Flow) -> Flow {
+        let saved = self.enter(ci);
+        let out = self.expr(e, flow);
+        self.cur = saved;
+        out
+    }
+
+    fn stmt_in(&mut self, ci: usize, s: &SyntaxNode, flow: Flow) -> Flow {
+        let saved = self.enter(ci);
+        let out = self.stmt(s, flow);
+        self.cur = saved;
+        out
+    }
+
+    fn while_stmt(&mut self, w: &ast::WhileStmt, flow: Flow) -> Flow {
+        let Some(cond) = w.condition() else {
+            return flow;
+        };
+        let cond = cond.syntax().clone();
+        let initial = Self::initial_level(&flow);
+        let cst = self.constant(&cond);
+        let is_true = cst == Some(true);
+        let is_false = cst == Some(false);
+        let opt = self.optimized(&cond);
+        let opt_true = opt == Some(true);
+        let opt_false = opt == Some(false);
+        let cond_ctx = self.loop_ctx(&flow, false);
+        let cond_info = self.analyse_in(
+            cond_ctx,
+            &cond,
+            Flow::U(flow.null_info_less_unconditional_copy()),
+        );
+        self.check_npe_by_unboxing(&cond, &flow);
+        let body = w.body().map(|b| b.syntax().clone());
+        let Some(body) = body.filter(|b| b.kind() != EMPTY_STMT || true) else {
+            self.complain_on_deferred_null_checks(cond_ctx, &cond_info.unconditional_inits(), true);
+            if is_true {
+                return Flow::dead_end();
+            }
+            let mut merged = flow.clone();
+            merged.add_initializations_from(&cond_info.inits_when_false());
+            if opt_true {
+                merged.set_reach_mode(UNREACHABLE_OR_DEAD);
+            }
+            return merged;
+        };
+        let looping = self.loop_ctx(&flow, true);
+        let mut action = if is_false {
+            Flow::dead_end()
+        } else {
+            let mut a = cond_info.inits_when_true();
+            if opt_false {
+                a.set_reach_mode(UNREACHABLE_OR_DEAD);
+            }
+            a
+        };
+        let mut exit_branch;
+        if self.complain(&body, &action, initial) < COMPLAINED_UNREACHABLE {
+            self.update_on_bool(&cond, &mut action, true);
+            action = self.stmt_in(looping, &body, action);
+            exit_branch = flow.clone();
+            let on_continue = self.ctxs[looping].inits_on_continue.clone();
+            let combined = action.tag() & on_continue.tag;
+            let merged = action.unconditional_inits().merged_with(&on_continue);
+            if combined & UNREACHABLE != 0 {
+                exit_branch.add_initializations_from(&cond_info.inits_when_false());
+                self.complain_on_deferred_null_checks(cond_ctx, &merged, false);
+                self.complain_on_deferred_null_checks(looping, &merged, false);
+            } else {
+                self.complain_on_deferred_null_checks(cond_ctx, &merged, true);
+                self.complain_on_deferred_null_checks(looping, &merged, true);
+                exit_branch.add_potential_initializations_from(&Flow::U(merged.clone()));
+                exit_branch.add_initializations_from(&cond_info.inits_when_false());
+            }
+            let bottom = combined & UNREACHABLE_OR_DEAD == 0;
+            self.simulate_throw_after_loop_back(looping, &flow, bottom.then_some(&merged));
+        } else {
+            exit_branch = flow.clone();
+            exit_branch.add_initializations_from(&cond_info.inits_when_false());
+        }
+        let breaks = self.ctxs[looping].inits_on_break.clone();
+        let when_true = if breaks.tag & UNREACHABLE != 0 {
+            Flow::U(breaks)
+        } else {
+            let mut f = flow;
+            f.add_initializations_from(&Flow::U(breaks));
+            f
+        };
+        let mut merged = Flow::U(merged_optimized_branches(
+            when_true,
+            opt_true,
+            exit_branch,
+            opt_false,
+            !is_true,
+        ));
+        self.update_on_bool(&cond, &mut merged, false);
+        merged
+    }
+
+    fn do_stmt(&mut self, d: &ast::DoStmt, flow: Flow) -> Flow {
+        let looping = self.loop_ctx(&flow, true);
+        let cond = d.condition().map(|c| c.syntax().clone());
+        let cst = cond.as_ref().and_then(|c| self.constant(c));
+        let is_true = cst == Some(true);
+        let opt = cond.as_ref().and_then(|c| self.optimized(c));
+        let opt_true = opt == Some(true);
+        let opt_false = opt == Some(false);
+        let previous_mode = flow.reach_mode();
+        let mut action = flow.null_info_less_unconditional_copy();
+        let body = d.body().map(|b| b.syntax().clone());
+        let mut continue_dead = false;
+        let has_body = body.as_ref().is_some_and(|b| !is_empty_block(b));
+        if let Some(b) = body.as_ref().filter(|b| !is_empty_block(b)) {
+            action = self
+                .stmt_in(looping, b, Flow::U(action))
+                .unconditional_inits();
+            if action.tag & self.ctxs[looping].inits_on_continue.tag & UNREACHABLE_OR_DEAD != 0 {
+                continue_dead = true;
+            }
+            action.set_reach_mode(previous_mode);
+        }
+        let Some(cond) = cond else {
+            return Flow::U(action);
+        };
+        let cond_ctx = self.loop_ctx(&flow, false);
+        let cond_input = if has_body {
+            action.merged_with(&self.ctxs[looping].inits_on_continue)
+        } else {
+            action.clone()
+        };
+        let cond_info = self.analyse_in(cond_ctx, &cond, Flow::U(cond_input));
+        let mut upstream = flow.unconditional_copy();
+        upstream.add_potential_null_info_from(&cond_info.inits_when_true().unconditional_inits());
+        let mut action2 = action.clone();
+        action2.add_potential_null_info_from(&cond_info.inits_when_true().unconditional_inits());
+        let update = !opt_false && !continue_dead;
+        self.complain_on_deferred_null_checks(looping, &upstream, update);
+        self.complain_on_deferred_null_checks(cond_ctx, &action2, update);
+        let when_true_cond = cond_info.inits_when_true().unconditional_inits();
+        self.simulate_throw_after_loop_back(looping, &flow, Some(&when_true_cond));
+        let breaks = self.ctxs[looping].inits_on_break.clone();
+        let when_true = if breaks.tag & UNREACHABLE != 0 {
+            Flow::U(breaks)
+        } else {
+            let mut f = Flow::U(flow.unconditional_copy());
+            f.add_initializations_from(&Flow::U(breaks));
+            f
+        };
+        let when_false = if cond_info.tag() & UNREACHABLE == 0 {
+            let mut f = flow.clone();
+            f.add_initializations_from(&cond_info.inits_when_false());
+            f
+        } else {
+            cond_info
+        };
+        Flow::U(merged_optimized_branches(
+            when_true, opt_true, when_false, false, !is_true,
+        ))
+    }
+
+    fn for_stmt(&mut self, f: &ast::ForStmt, flow: Flow) -> Flow {
+        let initial = Self::initial_level(&flow);
+        let mut flow = flow;
+        if let Some(init) = f.init() {
+            if let Some(d) = init.local_var_decl() {
+                for decl in d.declarators() {
+                    flow = self.local_declaration(decl.name(), decl.initializer(), flow);
+                }
+            }
+            for e in init.expressions() {
+                if let Some(e) = e.expr() {
+                    flow = Flow::U(self.expr(e.syntax(), flow).unconditional_inits());
+                }
+            }
+        }
+        let cond = f.condition().map(|c| c.syntax().clone());
+        let cst = match &cond {
+            None => Some(true),
+            Some(c) => self.constant(c),
+        };
+        let is_true = cst == Some(true);
+        let is_false = cst == Some(false);
+        let opt = match &cond {
+            None => Some(true),
+            Some(c) => self.optimized(c),
+        };
+        let opt_true = opt == Some(true);
+        let opt_false = opt == Some(false);
+        let mut cond_ctx = None;
+        let mut cond_info = Flow::U(flow.null_info_less_unconditional_copy());
+        if let Some(c) = &cond
+            && !is_true
+        {
+            let ci = self.loop_ctx(&flow, false);
+            cond_ctx = Some(ci);
+            cond_info = self.analyse_in(ci, c, cond_info);
+            self.check_npe_by_unboxing(c, &flow);
+        }
+        let body = f.body().map(|b| b.syntax().clone());
+        let looping;
+        let mut action: Ufi;
+        let mut continue_dead = false;
+        match &body {
+            None => {
+                if is_true {
+                    if let Some(ci) = cond_ctx {
+                        self.complain_on_deferred_null_checks(
+                            ci,
+                            &cond_info.unconditional_inits(),
+                            true,
+                        );
+                    }
+                    return Flow::dead_end();
+                }
+                if is_false {
+                    continue_dead = true;
+                }
+                action = cond_info.inits_when_true().unconditional_copy();
+                looping = self.loop_ctx(&flow, true);
+            }
+            Some(b) => {
+                looping = self.loop_ctx(&flow, true);
+                let start = if is_false {
+                    Flow::dead_end()
+                } else {
+                    let mut a = Flow::U(cond_info.inits_when_true().unconditional_copy());
+                    if opt_false {
+                        a.set_reach_mode(UNREACHABLE_OR_DEAD);
+                    }
+                    a
+                };
+                if self.complain(b, &start, initial) < COMPLAINED_UNREACHABLE {
+                    let mut start = start;
+                    if let Some(c) = &cond {
+                        self.update_on_bool(c, &mut start, true);
+                    }
+                    action = self.stmt_in(looping, b, start).unconditional_inits();
+                    if action.tag & self.ctxs[looping].inits_on_continue.tag & UNREACHABLE_OR_DEAD
+                        != 0
+                    {
+                        continue_dead = true;
+                    } else {
+                        action = action.merged_with(&self.ctxs[looping].inits_on_continue);
+                    }
+                } else {
+                    action = start.unconditional_inits();
+                    continue_dead = true;
+                }
+            }
+        }
+        let mut exit_branch = flow.clone();
+        let mut increment_ctx = None;
+        let updates: Vec<SyntaxNode> = f
+            .update()
+            .map(|u| u.expressions().map(|e| e.syntax().clone()).collect())
+            .unwrap_or_default();
+        if !continue_dead {
+            if !updates.is_empty() {
+                let ci = self.loop_ctx(&flow, false);
+                increment_ctx = Some(ci);
+                let mut info = Flow::U(action.clone());
+                for u in &updates {
+                    info = self.stmt_in(ci, u, info);
+                }
+                action = info.unconditional_inits();
+            }
+            exit_branch.add_potential_initializations_from(&Flow::U(action.clone()));
+            exit_branch.add_initializations_from(&cond_info.inits_when_false());
+        } else {
+            exit_branch.add_initializations_from(&cond_info.inits_when_false());
+            if let Some(first) = updates.first()
+                && initial == NOT_COMPLAINED
+            {
+                self.fake_reachable(crate::deadcode::Dead::stmt_range(first));
+            }
+        }
+        if let Some(ci) = cond_ctx {
+            self.complain_on_deferred_null_checks(ci, &action, true);
+        }
+        self.complain_on_deferred_null_checks(looping, &action, true);
+        if let Some(ci) = increment_ctx {
+            self.complain_on_deferred_null_checks(ci, &action, true);
+        }
+        self.simulate_throw_after_loop_back(looping, &flow, (!continue_dead).then_some(&action));
+        let breaks = self.ctxs[looping].inits_on_break.clone();
+        let when_true = if breaks.tag & UNREACHABLE != 0 {
+            Flow::U(breaks)
+        } else {
+            let mut f = flow;
+            f.add_initializations_from(&Flow::U(breaks));
+            f
+        };
+        let mut merged = Flow::U(merged_optimized_branches(
+            when_true,
+            opt_true,
+            exit_branch,
+            opt_false,
+            !is_true,
+        ));
+        if let Some(c) = &cond {
+            self.update_on_bool(c, &mut merged, false);
+        }
+        merged
+    }
+
+    fn foreach_stmt(&mut self, f: &ast::ForeachStmt, flow: Flow) -> Flow {
+        let initial = Self::initial_level(&flow);
+        let mut flow = flow;
+        if let Some(it) = f.iterable() {
+            flow = Flow::U(self.expr(it.syntax(), flow).unconditional_inits());
+            let mut probe = flow.clone();
+            self.check_npe(it.syntax(), &mut probe);
+        }
+        let element = f
+            .variable()
+            .and_then(|d| d.declarators().next())
+            .and_then(|d| self.decl_local(d.name()));
+        let mut cond_info = flow.null_info_less_unconditional_copy();
+        if let Some(l) = &element {
+            cond_info.mark_as_definitely_assigned(l.var);
+        }
+        let looping = self.loop_ctx(&flow, true);
+        let mut action = cond_info.null_info_less_unconditional_copy();
+        if let Some(l) = &element {
+            action.mark_as_definitely_unknown(l.var);
+        }
+        let body = f.body().map(|b| b.syntax().clone());
+        let Some(body) = body.filter(|b| !is_empty_block(b)) else {
+            let mut exit = flow.unconditional_copy();
+            exit.add_potential_initializations_from(&action);
+            return Flow::U(exit);
+        };
+        let mut action = Flow::U(action);
+        if self.complain(&body, &action, initial) < COMPLAINED_UNREACHABLE {
+            action = Flow::U(self.stmt_in(looping, &body, action).unconditional_copy());
+        }
+        let mut exit_branch = flow.clone();
+        let on_continue = self.ctxs[looping].inits_on_continue.clone();
+        let mut action = action.unconditional_inits();
+        let bottom = action.tag & on_continue.tag & UNREACHABLE_OR_DEAD == 0;
+        if bottom {
+            action = action.merged_with(&on_continue);
+            exit_branch.add_potential_initializations_from(&Flow::U(action.clone()));
+        }
+        self.complain_on_deferred_null_checks(looping, &action, true);
+        self.simulate_throw_after_loop_back(looping, &flow, bottom.then_some(&action));
+        let breaks = self.ctxs[looping].inits_on_break.clone();
+        let when_true = if breaks.tag & UNREACHABLE != 0 {
+            Flow::U(breaks)
+        } else {
+            let mut f = flow;
+            f.add_initializations_from(&Flow::U(breaks));
+            f
+        };
+        Flow::U(merged_optimized_branches(
+            when_true,
+            false,
+            exit_branch,
+            false,
+            true,
+        ))
+    }
+
+    fn switch(
+        &mut self,
+        selector: Option<ast::Expr>,
+        block: Option<ast::SwitchBlock>,
+        flow: Flow,
+        is_expr: bool,
+    ) -> Flow {
+        let mut flow = flow;
+        if let Some(sel) = &selector {
+            flow = Flow::U(self.expr(sel.syntax(), flow).unconditional_inits());
+            if self.local_of(sel.syntax()).is_some_and(|l| !l.var.base) {
+                self.check_npe(sel.syntax(), &mut flow);
+            } else {
+                self.check_npe_by_unboxing(sel.syntax(), &flow);
+            }
+        }
+        let Some(block) = block else {
+            return flow;
+        };
+        let kind = if is_expr {
+            Kind::SwitchExpr
+        } else {
+            Kind::Switch
+        };
+        let ci = self.push_ctx(kind, &flow);
+        let saved = self.enter(ci);
+        let initial = Self::initial_level(&flow);
+        let mut case_inits = Flow::dead_end();
+        let mut has_default = false;
+        let mut patterns = false;
+        for case in block.cases() {
+            let label = match &case {
+                ast::SwitchCase::SwitchGroup(g) => g.label(),
+                ast::SwitchCase::SwitchRule(r) => r.label(),
+            };
+            let mut entry = flow.clone();
+            if let Some(l) = &label {
+                if l.is_default() || l.syntax().descendants().any(|n| n.kind() == DEFAULT_LABEL) {
+                    has_default = true;
+                }
+                if l.syntax().descendants().any(|n| n.kind() == CASE_PATTERN) {
+                    patterns = true;
+                }
+                for p in l
+                    .syntax()
+                    .descendants()
+                    .filter(|n| n.kind() == TYPE_PATTERN)
+                {
+                    for d in p
+                        .descendants()
+                        .filter(|n| n.kind() == VARIABLE_DECLARATOR || n.kind() == PARAMETER)
+                    {
+                        let tok = d
+                            .children_with_tokens()
+                            .filter_map(|t| t.into_token())
+                            .find(|t| t.kind() == IDENT);
+                        if let Some(local) = self.decl_local(tok) {
+                            entry.mark_as_definitely_assigned(local.var);
+                            entry.mark_as_definitely_non_null(local.var);
+                        }
+                    }
+                }
+                if let Some(g) = l.guard() {
+                    for e in g
+                        .syntax()
+                        .children()
+                        .filter(|c| ast::Expr::can_cast(c.kind()))
+                    {
+                        entry =
+                            Flow::U(self.expr(&e, entry).inits_when_true().unconditional_inits());
+                    }
+                }
+            }
+            match case {
+                ast::SwitchCase::SwitchGroup(g) => {
+                    case_inits = Flow::U(
+                        case_inits
+                            .unconditional_inits()
+                            .merged_with(&entry.unconditional_inits()),
+                    );
+                    let mut level = initial;
+                    for s in g.statements() {
+                        level = self.complain(s.syntax(), &case_inits, level);
+                        if level < COMPLAINED_UNREACHABLE {
+                            case_inits = self.stmt(s.syntax(), case_inits);
+                        }
+                    }
+                }
+                ast::SwitchCase::SwitchRule(r) => {
+                    let out = match r.body() {
+                        Some(body) => {
+                            let level = self.complain(body.syntax(), &entry, initial);
+                            if level < COMPLAINED_UNREACHABLE {
+                                if is_expr && body.syntax().kind() == EXPR_STMT {
+                                    let e = expr_child(body.syntax());
+                                    match e {
+                                        Some(e) => {
+                                            let f = self.expr(&e, entry);
+                                            self.check_npe_by_unboxing(&e, &f);
+                                            f
+                                        }
+                                        None => entry,
+                                    }
+                                } else {
+                                    self.stmt(body.syntax(), entry)
+                                }
+                            } else {
+                                Flow::dead_end()
+                            }
+                        }
+                        None => {
+                            let mut f = entry;
+                            for e in r
+                                .syntax()
+                                .children()
+                                .filter(|c| ast::Expr::can_cast(c.kind()))
+                            {
+                                f = self.expr(&e, f);
+                            }
+                            f
+                        }
+                    };
+                    self.record_break_from(ci, &out);
+                    case_inits = Flow::dead_end();
+                }
+            }
+        }
+        self.cur = saved;
+        let breaks = self.ctxs[ci].inits_on_break.clone();
+        if is_expr {
+            return if breaks.tag & UNREACHABLE != 0 {
+                flow
+            } else {
+                Flow::U(breaks)
+            };
+        }
+        if !has_default && !patterns {
+            let mut out = flow;
+            out.add_potential_initializations_from(&Flow::U(
+                case_inits.unconditional_inits().merged_with(&breaks),
+            ));
+            return out;
+        }
+        Flow::U(case_inits.unconditional_inits().merged_with(&breaks))
+    }
+
+    fn catch_key(c: &ast::CatchClause) -> Option<merapi_syntax::SyntaxToken> {
+        c.parameter().and_then(|p| {
+            p.syntax()
+                .children_with_tokens()
+                .filter_map(|t| t.into_token())
+                .find(|t| t.kind() == IDENT)
+        })
+    }
+
+    fn try_stmt(&mut self, t: &ast::TryStmt, flow: Flow) -> Flow {
+        let finally_block = t.finally().and_then(|f| f.body());
+        let outer_ctx = self.cur;
+        let inside = finally_block
+            .as_ref()
+            .map(|_| self.push_ctx(Kind::InsideFinally, &flow));
+        let saved_inside = inside.map(|ci| self.enter(ci));
+        let handling = self.push_ctx(Kind::Try, &flow);
+        self.cur = saved_inside.unwrap_or(self.cur);
+        let catches: Vec<ast::CatchClause> = t.catches().collect();
+        let keys: Vec<Option<TextSize>> = catches
+            .iter()
+            .map(|c| Self::catch_key(c).map(|t| t.text_range().start()))
+            .collect();
+        {
+            let unchecked: Vec<bool> = keys
+                .iter()
+                .map(|k| k.is_none_or(|k| self.facts.unchecked_catches.contains(&k)))
+                .collect();
+            let entry = flow.unconditional_copy();
+            let ctx = &mut self.ctxs[handling];
+            ctx.catch_keys = keys.iter().map(|k| k.unwrap_or_default()).collect();
+            ctx.on_exc = unchecked
+                .iter()
+                .map(|u| if *u { entry.clone() } else { Ufi::dead_end() })
+                .collect();
+            ctx.inits_on_return = Ufi::dead_end();
+            let mut fin = flow.unconditional_copy();
+            fin.accept_all_incoming_nullness();
+            fin.tag |= UNROOTED;
+            self.slots.push(fin);
+            ctx.fin = Some(self.slots.len() - 1);
+        }
+        if let Some(ci) = inside {
+            self.ctxs[ci].fin = self.ctxs[handling].fin;
+        }
+        let mut finally_ctx = None;
+        let mut finally_info = None;
+        if let Some(fb) = &finally_block {
+            let saved = self.enter(outer_ctx);
+            let fc = self.push_ctx(Kind::Finally, &flow);
+            self.cur = fc;
+            let fi = self
+                .statements(
+                    fb.statements().map(|s| s.syntax().clone()),
+                    Flow::U(flow.null_info_less_unconditional_copy()),
+                )
+                .unconditional_inits();
+            self.cur = saved;
+            finally_ctx = Some(fc);
+            if let Some(ci) = inside {
+                self.ctxs[ci].finally_inits = Some(fi.clone());
+            }
+            finally_info = Some(fi);
+        }
+        self.ctxs[handling].conditional_level = 0;
+        let saved = self.enter(handling);
+        let mut try_info = flow.clone();
+        let mut has_resources = false;
+        if let Some(spec) = t.resources() {
+            for r in spec.resources() {
+                has_resources = true;
+                if let Some(d) = r.declarator() {
+                    try_info = self.local_declaration(d.name(), d.initializer(), try_info);
+                } else if let Some(e) = r.expr() {
+                    try_info = self.expr(e.syntax(), try_info);
+                }
+            }
+        }
+        let body = t.body();
+        let empty = body
+            .as_ref()
+            .is_none_or(|b| b.statements().next().is_none());
+        if let Some(b) = &body
+            && !empty
+        {
+            try_info = self.statements(b.statements().map(|s| s.syntax().clone()), try_info);
+        }
+        self.cur = saved;
+        let incoming = try_info.clone();
+        let mut merged = try_info.unconditional_inits();
+        let catch_ctx = inside.unwrap_or(self.cur);
+        for (i, c) in catches.iter().enumerate() {
+            let handling_ctx = &self.ctxs[handling];
+            let unchecked = keys[i].is_none_or(|k| self.facts.unchecked_catches.contains(&k));
+            let exc = handling_ctx.on_exc[i].clone();
+            let mut catch_info = if unchecked {
+                let mut ci = flow.unconditional_copy();
+                ci.add_potential_initializations_from(&exc);
+                ci.add_potential_initializations_from(&incoming.unconditional_inits());
+                ci.add_potential_initializations_from(&handling_ctx.inits_on_return);
+                if let Some(slot) = handling_ctx.fin {
+                    ci.add_info_from(&self.slots[slot], false);
+                }
+                ci
+            } else {
+                let mut ci = flow.null_info_less_unconditional_copy();
+                ci.add_potential_initializations_from(&exc);
+                ci.add_info_from(&exc, false);
+                ci.add_potential_initializations_from(
+                    &incoming.null_info_less_unconditional_copy(),
+                );
+                ci.add_potential_initializations_from(
+                    &handling_ctx
+                        .inits_on_return
+                        .null_info_less_unconditional_copy(),
+                );
+                ci
+            };
+            if let Some(l) = self.decl_local(Self::catch_key(c)) {
+                catch_info.mark_as_definitely_assigned(l.var);
+                catch_info.mark_as_definitely_non_null(l.var);
+            }
+            if empty && !has_resources {
+                catch_info.set_reach_mode(UNREACHABLE_OR_DEAD);
+            }
+            let saved = self.enter(catch_ctx);
+            let previous_level = self.ctxs[catch_ctx].conditional_level;
+            if inside.is_some() {
+                self.ctxs[catch_ctx].conditional_level = 1;
+            } else {
+                self.ctxs[catch_ctx].conditional_level += 1;
+            }
+            let out = match c.body() {
+                Some(b) => self.statements(
+                    b.statements().map(|s| s.syntax().clone()),
+                    Flow::U(catch_info),
+                ),
+                None => Flow::U(catch_info),
+            };
+            if inside.is_none() {
+                self.ctxs[catch_ctx].conditional_level -= 1;
+            } else {
+                let _ = previous_level;
+            }
+            self.cur = saved;
+            merged = merged.merged_with(&out.unconditional_inits());
+        }
+        let fin_info = self.ctxs[handling].fin.map(|s| self.slots[s].clone());
+        if let (Some(fc), Some(ci)) = (finally_ctx, inside) {
+            let mut info = if merged.tag & UNREACHABLE == 0 {
+                let mut i = flow.unconditional_copy();
+                i.add_potential_initializations_from(&merged);
+                i.add_potential_initializations_from(&self.ctxs[ci].inits_on_return);
+                i
+            } else {
+                self.ctxs[ci].inits_on_return.clone()
+            };
+            if let Some(f) = &fin_info {
+                info.add_info_from(f, false);
+            }
+            self.complain_on_deferred_finally(fc, &info);
+        }
+        if let Some(f) = &fin_info {
+            self.merge_finally_null_info(self.cur, &Flow::U(f.clone()));
+        }
+        match finally_info {
+            Some(fi) if fi.dead_end => Flow::dead_end(),
+            Some(fi) => {
+                let mut m = merged;
+                m.add_info_from(&fi, true);
+                Flow::U(m)
+            }
+            None => Flow::U(merged),
+        }
+    }
+
+    fn assert_stmt(&mut self, a: &ast::AssertStmt, flow: Flow) -> Flow {
+        let Some(cond) = a.condition() else {
+            return flow;
+        };
+        let cond = cond.syntax().clone();
+        let opt = self.optimized(&cond);
+        self.check_npe_by_unboxing(&cond, &flow);
+        let opt_true = opt == Some(true);
+        let opt_false = opt == Some(false);
+        let ci = self.cur;
+        let had = self.ctxs[ci].tag & HIDE_NULL_COMPARISON_WARNING;
+        self.ctxs[ci].tag |= HIDE_NULL_COMPARISON_WARNING;
+        let cond_flow = self.expr(&cond, flow.clone());
+        self.ctxs[ci].tag = (self.ctxs[ci].tag & !HIDE_NULL_COMPARISON_WARNING) | had;
+        let assert_when_true = cond_flow.inits_when_true().unconditional_inits();
+        let mut assert_info = cond_flow.inits_when_false();
+        if opt_true {
+            assert_info.set_reach_mode(UNREACHABLE_OR_DEAD);
+        }
+        if let Some(detail) = a.detail() {
+            self.expr(detail.syntax(), assert_info.clone());
+            if opt_true {
+                self.fake_reachable(trimmed_range(detail.syntax()));
+            }
+        }
+        self.record_abrupt_exit(self.cur);
+        if opt_false {
+            return flow;
+        }
+        if !self.opts.asserts {
+            let mut out = flow
+                .null_info_less_unconditional_copy()
+                .merged_with(&assert_info.null_info_less_unconditional_copy());
+            out.add_info_from(&flow.unconditional_inits(), false);
+            return Flow::U(out);
+        }
+        let mut when_true = assert_when_true;
+        when_true.discard_initialization_info();
+        let mut out = flow
+            .unconditional_inits()
+            .merged_with(&assert_info.null_info_less_unconditional_copy());
+        out.add_info_from(&when_true, true);
+        Flow::U(out)
+    }
+
+    fn find_break_target(&self, label: Option<&str>) -> Option<usize> {
+        let mut c = Some(self.cur);
+        while let Some(i) = c {
+            let ctx = &self.ctxs[i];
+            if ctx.kind == Kind::SwitchExpr {
+                return None;
+            }
+            match label {
+                Some(l) => {
+                    if ctx.kind == Kind::Label && ctx.label.as_deref() == Some(l) {
+                        return Some(i);
+                    }
+                }
+                None => {
+                    if ctx.is_breakable()
+                        && ctx.kind != Kind::Label
+                        && (ctx.kind != Kind::Loop || ctx.loop_body.is_some())
+                    {
+                        return Some(i);
+                    }
+                }
+            }
+            if ctx.is_boundary() {
+                return None;
+            }
+            c = ctx.parent;
+        }
+        None
+    }
+
+    fn find_continue_target(&self, label: Option<&str>) -> Option<usize> {
+        let mut c = Some(self.cur);
+        let mut last_loop = None;
+        while let Some(i) = c {
+            let ctx = &self.ctxs[i];
+            if ctx.kind == Kind::SwitchExpr {
+                return None;
+            }
+            if ctx.is_continuable() {
+                if label.is_none() {
+                    return Some(i);
+                }
+                last_loop = Some(i);
+            }
+            if let Some(l) = label
+                && ctx.kind == Kind::Label
+                && ctx.label.as_deref() == Some(l)
+            {
+                return last_loop;
+            }
+            if ctx.is_boundary() {
+                return None;
+            }
+            c = ctx.parent;
+        }
+        None
+    }
+
+    fn record_break_from(&mut self, ci: usize, flow: &Flow) {
+        let ctx = &mut self.ctxs[ci];
+        if ctx.inits_on_break.tag & UNREACHABLE_OR_DEAD == 0 {
+            ctx.inits_on_break = ctx.inits_on_break.merged_with(&flow.unconditional_inits());
+        } else {
+            ctx.inits_on_break = flow.unconditional_copy();
+        }
+    }
+
+    fn record_return_from(&mut self, ci: usize, flow: &Ufi) {
+        if !matches!(self.ctxs[ci].kind, Kind::Try | Kind::InsideFinally) {
+            return;
+        }
+        if flow.tag & UNREACHABLE_OR_DEAD != 0 {
+            return;
+        }
+        let ctx = &mut self.ctxs[ci];
+        if ctx.inits_on_return.tag & UNREACHABLE_OR_DEAD == 0 {
+            ctx.inits_on_return = ctx.inits_on_return.merged_with(flow);
+        } else {
+            ctx.inits_on_return = flow.clone();
+        }
+    }
+
+    fn record_return(&mut self, flow: &Flow) {
+        let mut u = flow.unconditional_inits();
+        let mut c = Some(self.cur);
+        while let Some(i) = c {
+            self.record_return_from(i, &u);
+            if self.ctxs[i].kind == Kind::InsideFinally
+                && let Some(fi) = self.ctxs[i].finally_inits.clone()
+            {
+                u.add_info_from(&fi, true);
+            }
+            if self.ctxs[i].is_boundary() {
+                break;
+            }
+            c = self.ctxs[i].parent;
+        }
+    }
+
+    fn raise(&mut self, r: &Raise, flow: &Flow) {
+        let mut info = flow.unconditional_inits();
+        let mut next = 0;
+        let mut loops: Vec<usize> = Vec::new();
+        let mut c = Some(self.cur);
+        while let Some(i) = c {
+            match self.ctxs[i].kind {
+                Kind::Try => {
+                    if let Some((key, idxs)) = r.handlers.get(next)
+                        && self.ctxs[i].catch_keys.first() == Some(key)
+                    {
+                        next += 1;
+                        for &ci in idxs {
+                            if loops.is_empty() {
+                                self.record_handling(i, ci, &info);
+                            } else {
+                                for &l in &loops {
+                                    self.ctxs[l].escaping.push((i, ci, info.clone()));
+                                }
+                            }
+                        }
+                        if next == r.handlers.len() && r.caught {
+                            return;
+                        }
+                    }
+                }
+                Kind::Loop => loops.push(i),
+                _ => {}
+            }
+            if self.ctxs[i].is_boundary() {
+                return;
+            }
+            self.record_return_from(i, &info);
+            if self.ctxs[i].kind == Kind::InsideFinally
+                && let Some(fi) = self.ctxs[i].finally_inits.clone()
+            {
+                info.add_info_from(&fi, true);
+            }
+            c = self.ctxs[i].parent;
+        }
+    }
+
+    fn record_handling(&mut self, t: usize, ci: usize, info: &Ufi) {
+        let Some(e) = self.ctxs[t].on_exc.get_mut(ci) else {
+            return;
+        };
+        if e.tag & UNREACHABLE == 0 {
+            *e = e.merged_with(info);
+        } else {
+            *e = info.clone();
+        }
+    }
+
+    fn simulate_throw_after_loop_back(&mut self, l: usize, entry: &Flow, action: Option<&Ufi>) {
+        let sites = std::mem::take(&mut self.ctxs[l].escaping);
+        if sites.is_empty() {
+            return;
+        }
+        let mut loopback = entry.unconditional_copy();
+        if let Some(a) = action {
+            let mut x = loopback.clone();
+            x.add_info_from(a, false);
+            loopback = loopback.merged_with(&x);
+        }
+        for (t, ci, exc) in sites {
+            let mut f = loopback.clone();
+            f.add_info_from(&exc, false);
+            self.record_handling(t, ci, &f);
+        }
+    }
+
+    fn break_stmt(&mut self, label: Option<String>, flow: Flow) -> Flow {
+        let Some(target) = self.find_break_target(label.as_deref()) else {
+            return flow;
+        };
+        self.record_abrupt_exit(target);
+        let mut u = flow.unconditional_inits();
+        let mut c = Some(self.cur);
+        while let Some(i) = c {
+            self.record_return_from(i, &u);
+            if self.ctxs[i].kind == Kind::Loop && self.ctxs[target].kind == Kind::Label {
+                self.ctxs[i].break_targets.push(target);
+            }
+            if self.ctxs[i].kind == Kind::InsideFinally {
+                if let Some(fi) = self.ctxs[i].finally_inits.clone() {
+                    u.add_info_from(&fi, true);
+                }
+            } else if i == target {
+                self.record_break_from(target, &Flow::U(u));
+                break;
+            }
+            c = self.ctxs[i].parent;
+        }
+        Flow::dead_end()
+    }
+
+    fn continue_stmt(&mut self, label: Option<String>, flow: Flow) -> Flow {
+        let Some(target) = self.find_continue_target(label.as_deref()) else {
+            return flow;
+        };
+        self.record_abrupt_exit(target);
+        let mut u = flow.unconditional_inits();
+        let mut c = Some(self.cur);
+        while let Some(i) = c {
+            self.record_return_from(i, &u);
+            if self.ctxs[i].kind == Kind::InsideFinally {
+                if let Some(fi) = self.ctxs[i].finally_inits.clone() {
+                    u.add_info_from(&fi, true);
+                }
+            } else if i == target {
+                self.record_continue_from(target, self.cur, &Flow::U(u));
+                break;
+            }
+            c = self.ctxs[i].parent;
+        }
+        Flow::dead_end()
+    }
+
+    fn record_continue_from(&mut self, ci: usize, inner: usize, flow: &Flow) {
+        if flow.tag() & UNREACHABLE_OR_DEAD != 0 {
+            return;
+        }
+        let u = flow.unconditional_inits();
+        {
+            let ctx = &mut self.ctxs[ci];
+            if ctx.inits_on_continue.tag & UNREACHABLE_OR_DEAD == 0 {
+                ctx.inits_on_continue = ctx.inits_on_continue.merged_with(&u);
+            } else {
+                ctx.inits_on_continue = u.clone();
+            }
+        }
+        let mut i = inner;
+        while i != ci && self.ctxs[i].kind != Kind::Loop {
+            match self.ctxs[i].parent {
+                Some(p) => i = p,
+                None => break,
+            }
+        }
+        if i == ci {
+            self.ctxs[ci].upstream.add_potential_null_info_from(&u);
+        } else {
+            self.ctxs[ci].inner_loops.push((i, u));
+        }
+    }
+
+    fn record_abrupt_exit(&mut self, ci: usize) {
+        let mut c = Some(ci);
+        while let Some(i) = c {
+            if self.ctxs[i].conditional_level <= -1 {
+                return;
+            }
+            self.ctxs[i].conditional_level += 1;
+            if self.ctxs[i].kind == Kind::Try {
+                return;
+            }
+            c = self.ctxs[i].parent;
+        }
+    }
+
+    fn finally_slot(&self, ci: usize) -> Option<usize> {
+        if self.ctxs[ci].conditional_level == -1 {
+            return None;
+        }
+        self.ctxs[ci].fin
+    }
+
+    fn merge_finally_null_info(&mut self, ci: usize, flow: &Flow) {
+        let Some(slot) = self.finally_slot(ci) else {
+            return;
+        };
+        if self.ctxs[ci].conditional_level == 0 {
+            self.slots[slot].add_info_from(&flow.unconditional_inits(), false);
+        } else {
+            self.slots[slot] = self.slots[slot].merged_with(&flow.unconditional_copy());
+        }
+    }
+
+    fn mark_finally_null_status(&mut self, ci: usize, var: Var, status: u32) {
+        let Some(slot) = self.finally_slot(ci) else {
+            return;
+        };
+        if self.ctxs[ci].conditional_level == 0 {
+            self.slots[slot].mark_null_status(var, status);
+        } else {
+            let mut n = self.slots[slot].clone();
+            n.mark_null_status(var, status);
+            self.slots[slot] = self.slots[slot].merged_with(&n);
+        }
+    }
+
+    fn check_npe(&mut self, e: &SyntaxNode, flow: &mut Flow) -> bool {
+        let Some(local) = self.local_of(e) else {
+            return false;
+        };
+        if local.var.base {
+            return false;
+        }
+        let s = strip(e);
+        if s.kind() == THIS_EXPR {
+            return false;
+        }
+        let subject = self.subject(e, Some(&local));
+        self.record_using_null_reference(self.cur, &subject, MAY_NULL, flow);
+        if !flow.is_definitely_non_null(local.var) {
+            self.record_abrupt_exit(self.cur);
+        }
+        flow.mark_as_compared_equal_to_non_null(local.var);
+        self.mark_finally_null_status(self.cur, local.var, NON_NULL);
+        true
+    }
+
+    fn check_npe_by_unboxing(&mut self, e: &SyntaxNode, flow: &Flow) {
+        let s = strip(e);
+        let pos = crate::attr::pref(&s);
+        if !self.facts.unboxed.contains_key(&pos) {
+            return;
+        }
+        let status = self.null_status(&s, flow);
+        if status == NON_NULL {
+            return;
+        }
+        let local = self.local_of(&s).filter(|_| s.kind() == NAME_EXPR);
+        let mut subject = self.subject(&s, local.as_ref());
+        subject.fixed_status = status;
+        self.record_unboxing(self.cur, &subject, status, flow);
+    }
+
+    fn subject_status(&self, s: &Subject, flow: &Flow) -> u32 {
+        match s.var {
+            Some(v) => flow.null_status(v),
+            None => s.fixed_status,
+        }
+    }
+
+    fn check_unboxing(&mut self, ci: usize, s: &Subject, flow: &Flow) {
+        let status = self.subject_status(s, flow);
+        let ty = s.unboxed.clone().unwrap_or_default();
+        if status & NULL != 0 {
+            if self.opts.null {
+                self.report(em::NULL_UNBOXING, &[&ty], s.range);
+            }
+            return;
+        } else if status & POTENTIALLY_NULL != 0 {
+            if self.opts.null {
+                self.report(em::POTENTIAL_NULL_UNBOXING, &[&ty], s.range);
+            }
+            return;
+        } else if status & NON_NULL != 0 {
+            return;
+        }
+        if let Some(p) = self.ctxs[ci].parent {
+            self.record_unboxing(p, s, UNKNOWN, flow);
+        }
+    }
+
+    fn record_unboxing(&mut self, ci: usize, s: &Subject, status: u32, flow: &Flow) {
+        if matches!(self.ctxs[ci].kind, Kind::Loop | Kind::Finally) && status != NULL {
+            let info = (self.ctxs[ci].kind == Kind::Loop).then(|| flow.unconditional_copy());
+            self.ctxs[ci].nulls.push(NullRec {
+                subject: s.clone(),
+                check: IN_UNBOXING,
+                info,
+            });
+            return;
+        }
+        self.check_unboxing(ci, s, flow);
+    }
+
+    fn record_null_reference(&mut self, ci: usize, s: &Subject, check: u32, flow: &Flow) {
+        if self.ctxs[ci].kind != Kind::Loop {
+            return;
+        }
+        self.ctxs[ci].nulls.push(NullRec {
+            subject: s.clone(),
+            check,
+            info: Some(flow.unconditional_copy()),
+        });
+    }
+
+    fn record_using_null_reference(&mut self, ci: usize, s: &Subject, check: u32, flow: &mut Flow) {
+        let Some(var) = s.var else {
+            return;
+        };
+        if flow.tag() & UNREACHABLE != 0 || flow.is_definitely_unknown(var) {
+            return;
+        }
+        let check = check | (self.ctxs[ci].tag & HIDE_NULL_COMPARISON_WARNING);
+        if self.ctxs[ci].kind == Kind::Loop {
+            self.loop_record(ci, s, var, check, flow);
+        } else if self.ctxs[ci].kind == Kind::Finally {
+            self.finally_record(ci, s, var, check, flow);
+        } else {
+            self.base_record(ci, s, var, check, flow);
+        }
+    }
+
+    fn base_record(&mut self, ci: usize, s: &Subject, var: Var, check: u32, flow: &mut Flow) {
+        let hide = check & HIDE_NULL_COMPARISON_WARNING != 0;
+        let c = check & !HIDE_NULL_COMPARISON_WARNING_MASK;
+        let mut fall = false;
+        if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL
+            || c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL
+        {
+            if flow.is_definitely_non_null(var) {
+                if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL {
+                    if !hide {
+                        self.null_report(em::REDUNDANT_CHECK_ON_NON_NULL, s);
+                    }
+                    flow.when_false_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                } else {
+                    self.null_report(em::NON_NULL_COMPARED_TO_NULL, s);
+                    flow.when_true_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                }
+                return;
+            } else if flow.cannot_be_definitely_null_or_non_null(var) {
+                return;
+            }
+            fall = true;
+        }
+        if fall
+            || matches!(
+                c,
+                x if x == CAN_ONLY_NULL | IN_COMPARISON_NULL
+                    || x == CAN_ONLY_NULL | IN_COMPARISON_NON_NULL
+                    || x == CAN_ONLY_NULL | IN_ASSIGNMENT
+                    || x == CAN_ONLY_NULL | IN_INSTANCEOF
+            )
+        {
+            let unboxing = c & CHECK_MASK == CAN_ONLY_NULL && s.unboxed.is_some();
+            if flow.is_definitely_null(var) {
+                match c & CONTEXT_MASK {
+                    IN_COMPARISON_NULL => {
+                        if unboxing {
+                            self.null_report(em::NULL_LOCAL, s);
+                            return;
+                        }
+                        if !hide {
+                            self.null_report(em::REDUNDANT_CHECK_ON_NULL, s);
+                        }
+                        flow.when_false_mut()
+                            .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                        return;
+                    }
+                    IN_COMPARISON_NON_NULL => {
+                        if unboxing {
+                            self.null_report(em::NULL_LOCAL, s);
+                            return;
+                        }
+                        self.null_report(em::NULL_COMPARED_TO_NON_NULL, s);
+                        flow.when_true_mut()
+                            .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                        return;
+                    }
+                    IN_ASSIGNMENT => {
+                        self.null_report(em::REDUNDANT_NULL_ASSIGNMENT, s);
+                        return;
+                    }
+                    IN_INSTANCEOF => {
+                        self.null_report(em::NULL_INSTANCEOF, s);
+                        return;
+                    }
+                    _ => {}
+                }
+            } else if flow.is_potentially_null(var) {
+                if matches!(
+                    c & CONTEXT_MASK,
+                    IN_COMPARISON_NULL | IN_COMPARISON_NON_NULL
+                ) && unboxing
+                {
+                    self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                    return;
+                }
+            } else if flow.cannot_be_definitely_null_or_non_null(var) {
+                return;
+            }
+        } else if c == MAY_NULL {
+            if flow.is_definitely_null(var) {
+                self.null_report(em::NULL_LOCAL, s);
+                return;
+            }
+            if flow.is_potentially_null(var) {
+                self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                return;
+            }
+        }
+        if let Some(p) = self.ctxs[ci].parent {
+            self.record_using_null_reference(p, s, check, flow);
+        }
+    }
+
+    fn loop_record(&mut self, ci: usize, s: &Subject, var: Var, check: u32, flow: &mut Flow) {
+        let hide = self.ctxs[ci].tag & HIDE_NULL_COMPARISON_WARNING != 0;
+        let c = check & !HIDE_NULL_COMPARISON_WARNING_MASK;
+        if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL
+            || c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL
+        {
+            if flow.is_definitely_non_null(var) {
+                if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL {
+                    if !hide {
+                        self.null_report(em::REDUNDANT_CHECK_ON_NON_NULL, s);
+                    }
+                    flow.when_false_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                } else {
+                    self.null_report(em::NON_NULL_COMPARED_TO_NULL, s);
+                    flow.when_true_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                }
+            } else if flow.is_definitely_null(var) {
+                if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL {
+                    if !hide {
+                        self.null_report(em::REDUNDANT_CHECK_ON_NULL, s);
+                    }
+                    flow.when_false_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                } else {
+                    self.null_report(em::NULL_COMPARED_TO_NON_NULL, s);
+                    flow.when_true_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                }
+            } else if self.ctxs[ci].upstream.is_definitely_non_null(var)
+                && !flow.is_potentially_null(var)
+                && !flow.is_potentially_unknown(var)
+            {
+                self.record_null_reference(ci, s, check, flow);
+                flow.mark_as_definitely_non_null(var);
+            } else if flow.cannot_be_definitely_null_or_non_null(var) {
+            } else if flow.is_potentially_non_null(var) {
+                let ch =
+                    CAN_ONLY_NON_NULL | check & (CONTEXT_MASK | HIDE_NULL_COMPARISON_WARNING_MASK);
+                self.record_null_reference(ci, s, ch, flow);
+            } else if flow.is_potentially_null(var) {
+                let ch = CAN_ONLY_NULL | check & (CONTEXT_MASK | HIDE_NULL_COMPARISON_WARNING_MASK);
+                self.record_null_reference(ci, s, ch, flow);
+            } else {
+                self.record_null_reference(ci, s, check, flow);
+            }
+            return;
+        }
+        if c == CAN_ONLY_NULL | IN_COMPARISON_NULL
+            || c == CAN_ONLY_NULL | IN_COMPARISON_NON_NULL
+            || c == CAN_ONLY_NULL | IN_ASSIGNMENT
+            || c == CAN_ONLY_NULL | IN_INSTANCEOF
+        {
+            if flow.is_potentially_non_null(var)
+                || flow.is_potentially_unknown(var)
+                || flow.is_protected_non_null(var)
+            {
+                return;
+            }
+            let unboxing = c & CHECK_MASK == CAN_ONLY_NULL && s.unboxed.is_some();
+            if flow.is_definitely_null(var) {
+                match c & CONTEXT_MASK {
+                    IN_COMPARISON_NULL => {
+                        if unboxing {
+                            self.null_report(em::NULL_LOCAL, s);
+                            return;
+                        }
+                        if !hide {
+                            self.null_report(em::REDUNDANT_CHECK_ON_NULL, s);
+                        }
+                        flow.when_false_mut()
+                            .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                        return;
+                    }
+                    IN_COMPARISON_NON_NULL => {
+                        if unboxing {
+                            self.null_report(em::NULL_LOCAL, s);
+                            return;
+                        }
+                        self.null_report(em::NULL_COMPARED_TO_NON_NULL, s);
+                        flow.when_true_mut()
+                            .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                        return;
+                    }
+                    IN_ASSIGNMENT => {
+                        self.null_report(em::REDUNDANT_NULL_ASSIGNMENT, s);
+                        return;
+                    }
+                    IN_INSTANCEOF => {
+                        self.null_report(em::NULL_INSTANCEOF, s);
+                        return;
+                    }
+                    _ => {}
+                }
+            } else if flow.is_potentially_null(var)
+                && matches!(
+                    c & CONTEXT_MASK,
+                    IN_COMPARISON_NULL | IN_COMPARISON_NON_NULL
+                )
+                && unboxing
+            {
+                self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                return;
+            }
+            self.record_null_reference(ci, s, check, flow);
+            return;
+        }
+        if c == MAY_NULL {
+            if flow.is_definitely_non_null(var) {
+                return;
+            }
+            if flow.is_definitely_null(var) {
+                self.null_report(em::NULL_LOCAL, s);
+                return;
+            }
+            if flow.is_potentially_null(var) {
+                self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                return;
+            }
+            self.record_null_reference(ci, s, check, flow);
+        }
+    }
+
+    fn finally_record(&mut self, ci: usize, s: &Subject, var: Var, check: u32, flow: &mut Flow) {
+        let hide = check & HIDE_NULL_COMPARISON_WARNING != 0;
+        let c = check & !HIDE_NULL_COMPARISON_WARNING_MASK;
+        let null_kinds = c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL
+            || c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL
+            || c == CAN_ONLY_NULL | IN_COMPARISON_NULL
+            || c == CAN_ONLY_NULL | IN_COMPARISON_NON_NULL
+            || c == CAN_ONLY_NULL | IN_ASSIGNMENT
+            || c == CAN_ONLY_NULL | IN_INSTANCEOF;
+        let unboxing = c & CHECK_MASK == CAN_ONLY_NULL && s.unboxed.is_some();
+        if self.ctxs[ci].tag & DEFER_NULL_DIAGNOSTIC != 0 {
+            if null_kinds {
+                if flow.cannot_be_null(var) {
+                    if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL {
+                        if !hide {
+                            self.null_report(em::REDUNDANT_CHECK_ON_NON_NULL, s);
+                        }
+                        flow.when_false_mut()
+                            .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                    } else if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL {
+                        self.null_report(em::NON_NULL_COMPARED_TO_NULL, s);
+                        flow.when_true_mut()
+                            .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                    }
+                    return;
+                }
+                if flow.can_only_be_null(var) {
+                    if self.definitely_null_report(s, c, hide, unboxing, flow) {
+                        return;
+                    }
+                } else if flow.is_potentially_null(var)
+                    && matches!(
+                        c & CONTEXT_MASK,
+                        IN_COMPARISON_NULL | IN_COMPARISON_NON_NULL
+                    )
+                    && unboxing
+                {
+                    self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                    return;
+                }
+            } else if c == MAY_NULL {
+                if flow.cannot_be_null(var) {
+                    return;
+                }
+                if flow.can_only_be_null(var) {
+                    self.null_report(em::NULL_LOCAL, s);
+                    return;
+                }
+            }
+        } else {
+            let mut fall = null_kinds && c & CHECK_MASK != CAN_ONLY_NULL_NON_NULL;
+            if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL
+                || c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL
+            {
+                if flow.is_definitely_non_null(var) {
+                    if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL {
+                        if !hide {
+                            self.null_report(em::REDUNDANT_CHECK_ON_NON_NULL, s);
+                        }
+                        flow.when_false_mut()
+                            .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                    } else {
+                        self.null_report(em::NON_NULL_COMPARED_TO_NULL, s);
+                        flow.when_true_mut()
+                            .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                    }
+                    return;
+                }
+                fall = true;
+            }
+            if fall {
+                if flow.is_definitely_null(var) {
+                    if self.definitely_null_report(s, c, hide, unboxing, flow) {
+                        return;
+                    }
+                } else if flow.is_potentially_null(var)
+                    && matches!(
+                        c & CONTEXT_MASK,
+                        IN_COMPARISON_NULL | IN_COMPARISON_NON_NULL
+                    )
+                    && unboxing
+                {
+                    self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                    return;
+                }
+            } else if c == MAY_NULL {
+                if flow.is_definitely_null(var) {
+                    self.null_report(em::NULL_LOCAL, s);
+                    return;
+                }
+                if flow.is_potentially_null(var) {
+                    self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                    return;
+                }
+                if flow.is_definitely_non_null(var) {
+                    return;
+                }
+            }
+        }
+        self.ctxs[ci].nulls.push(NullRec {
+            subject: s.clone(),
+            check,
+            info: None,
+        });
+    }
+
+    fn definitely_null_report(
+        &mut self,
+        s: &Subject,
+        c: u32,
+        hide: bool,
+        unboxing: bool,
+        flow: &mut Flow,
+    ) -> bool {
+        match c & CONTEXT_MASK {
+            IN_COMPARISON_NULL => {
+                if unboxing {
+                    self.null_report(em::NULL_LOCAL, s);
+                    return true;
+                }
+                if !hide {
+                    self.null_report(em::REDUNDANT_CHECK_ON_NULL, s);
+                }
+                flow.when_false_mut()
+                    .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                true
+            }
+            IN_COMPARISON_NON_NULL => {
+                if unboxing {
+                    self.null_report(em::NULL_LOCAL, s);
+                    return true;
+                }
+                self.null_report(em::NULL_COMPARED_TO_NON_NULL, s);
+                flow.when_true_mut()
+                    .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                true
+            }
+            IN_ASSIGNMENT => {
+                self.null_report(em::REDUNDANT_NULL_ASSIGNMENT, s);
+                true
+            }
+            IN_INSTANCEOF => {
+                self.null_report(em::NULL_INSTANCEOF, s);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn complain_on_deferred_finally(&mut self, ci: usize, info: &Ufi) {
+        let nulls = std::mem::take(&mut self.ctxs[ci].nulls);
+        let defer = self.ctxs[ci].tag & DEFER_NULL_DIAGNOSTIC != 0;
+        let parent = self.ctxs[ci].parent;
+        for rec in nulls {
+            let s = &rec.subject;
+            let mut flow = Flow::U(info.clone());
+            let check = rec.check;
+            let c = check & !HIDE_NULL_COMPARISON_WARNING_MASK;
+            if c == IN_UNBOXING {
+                self.check_unboxing(ci, s, &flow);
+                continue;
+            }
+            let Some(var) = s.var else {
+                continue;
+            };
+            if defer {
+                if let Some(p) = parent {
+                    self.record_using_null_reference(p, s, check, &mut flow);
+                }
+                continue;
+            }
+            let hide = check & HIDE_NULL_COMPARISON_WARNING != 0;
+            let unboxing = c & CHECK_MASK == CAN_ONLY_NULL && s.unboxed.is_some();
+            let both = c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL
+                || c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL;
+            let null_kind = c == CAN_ONLY_NULL | IN_COMPARISON_NULL
+                || c == CAN_ONLY_NULL | IN_COMPARISON_NON_NULL
+                || c == CAN_ONLY_NULL | IN_ASSIGNMENT
+                || c == CAN_ONLY_NULL | IN_INSTANCEOF;
+            if both && flow.is_definitely_non_null(var) {
+                if c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL {
+                    if !hide {
+                        self.null_report(em::REDUNDANT_CHECK_ON_NON_NULL, s);
+                    }
+                } else {
+                    self.null_report(em::NON_NULL_COMPARED_TO_NULL, s);
+                }
+                continue;
+            }
+            if both || null_kind {
+                if flow.is_definitely_null(var) {
+                    self.definitely_null_report(s, c, hide, unboxing, &mut flow);
+                    continue;
+                }
+                if flow.is_potentially_null(var)
+                    && matches!(
+                        c & CONTEXT_MASK,
+                        IN_COMPARISON_NULL | IN_COMPARISON_NON_NULL
+                    )
+                    && unboxing
+                {
+                    self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                }
+                continue;
+            }
+            if c == MAY_NULL {
+                if flow.is_definitely_null(var) {
+                    self.null_report(em::NULL_LOCAL, s);
+                } else if flow.is_potentially_null(var) {
+                    self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                }
+            }
+        }
+    }
+
+    fn complain_on_deferred_null_checks(&mut self, ci: usize, caller: &Ufi, update_breaks: bool) {
+        let inner = std::mem::take(&mut self.ctxs[ci].inner_loops);
+        for (i, info) in inner {
+            let up = self.ctxs[i].upstream.clone();
+            self.ctxs[ci].upstream.add_potential_null_info_from(&up);
+            self.ctxs[ci].upstream.add_potential_null_info_from(&info);
+        }
+        let upstream_copy = self.ctxs[ci].upstream.clone();
+        self.ctxs[ci].upstream.add_potential_null_info_from(caller);
+        let incoming = self.ctxs[ci].upstream.clone();
+        let defer = self.ctxs[ci].tag & DEFER_NULL_DIAGNOSTIC != 0;
+        let parent = self.ctxs[ci].parent;
+        let nulls = std::mem::take(&mut self.ctxs[ci].nulls);
+        for rec in nulls {
+            let s = &rec.subject;
+            let mut flow = match &rec.info {
+                Some(info) => {
+                    let mut f = incoming.clone();
+                    f.add_info_from(info, false);
+                    Flow::U(f)
+                }
+                None => Flow::U(incoming.clone()),
+            };
+            let check = rec.check;
+            let hide = check & HIDE_NULL_COMPARISON_WARNING != 0;
+            let c = check & !HIDE_NULL_COMPARISON_WARNING_MASK;
+            if c == IN_UNBOXING {
+                self.check_unboxing(ci, s, &flow);
+                continue;
+            }
+            let Some(var) = s.var else {
+                continue;
+            };
+            let unboxing = c & CHECK_MASK & !HIDE_NULL_COMPARISON_WARNING_MASK == CAN_ONLY_NULL
+                && s.unboxed.is_some();
+            let mut handled = false;
+            let is_non_null_kind = c == CAN_ONLY_NON_NULL | IN_COMPARISON_NULL
+                || c == CAN_ONLY_NON_NULL | IN_COMPARISON_NON_NULL;
+            let is_both = c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL
+                || c == CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL;
+            let is_null_kind = c == CAN_ONLY_NULL | IN_COMPARISON_NULL
+                || c == CAN_ONLY_NULL | IN_COMPARISON_NON_NULL
+                || c == CAN_ONLY_NULL | IN_ASSIGNMENT
+                || c == CAN_ONLY_NULL | IN_INSTANCEOF;
+            if (defer && (is_non_null_kind || is_both)) || (!defer && is_both) {
+                if flow.is_definitely_non_null(var) {
+                    if c & IN_COMPARISON_NON_NULL == IN_COMPARISON_NON_NULL
+                        && c & CONTEXT_MASK == IN_COMPARISON_NON_NULL
+                    {
+                        if !hide {
+                            self.null_report(em::REDUNDANT_CHECK_ON_NON_NULL, s);
+                        }
+                    } else {
+                        self.null_report(em::NON_NULL_COMPARED_TO_NULL, s);
+                    }
+                    continue;
+                }
+                if defer && is_both && flow.is_definitely_null(var) {
+                    if c & CONTEXT_MASK == IN_COMPARISON_NULL {
+                        if !hide {
+                            self.null_report(em::REDUNDANT_CHECK_ON_NULL, s);
+                        }
+                    } else {
+                        self.null_report(em::NULL_COMPARED_TO_NON_NULL, s);
+                    }
+                    continue;
+                }
+                if defer {
+                    handled = true;
+                }
+            }
+            if !handled && (is_null_kind || (!defer && is_both)) {
+                if flow.is_definitely_null(var) {
+                    match c & CONTEXT_MASK {
+                        IN_COMPARISON_NULL => {
+                            if unboxing {
+                                self.null_report(em::NULL_LOCAL, s);
+                            } else if !hide {
+                                self.null_report(em::REDUNDANT_CHECK_ON_NULL, s);
+                            }
+                            continue;
+                        }
+                        IN_COMPARISON_NON_NULL => {
+                            if unboxing {
+                                self.null_report(em::NULL_LOCAL, s);
+                            } else {
+                                self.null_report(em::NULL_COMPARED_TO_NON_NULL, s);
+                            }
+                            continue;
+                        }
+                        IN_ASSIGNMENT => {
+                            self.null_report(em::REDUNDANT_NULL_ASSIGNMENT, s);
+                            continue;
+                        }
+                        IN_INSTANCEOF => {
+                            self.null_report(em::NULL_INSTANCEOF, s);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                } else if flow.is_potentially_null(var)
+                    && matches!(
+                        c & CONTEXT_MASK,
+                        IN_COMPARISON_NULL | IN_COMPARISON_NON_NULL
+                    )
+                    && unboxing
+                {
+                    self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                    continue;
+                }
+            } else if c == MAY_NULL {
+                if flow.is_definitely_null(var) {
+                    self.null_report(em::NULL_LOCAL, s);
+                    continue;
+                }
+                if !defer && flow.is_potentially_null(var) {
+                    self.null_report(em::POTENTIAL_NULL_LOCAL, s);
+                    continue;
+                }
+            }
+            if defer
+                && !(c == MAY_NULL && upstream_copy.is_definitely_non_null(var))
+                && let Some(p) = parent
+            {
+                self.record_using_null_reference(p, s, check, &mut flow);
+            }
+        }
+        if update_breaks {
+            let targets = self.ctxs[ci].break_targets.clone();
+            self.ctxs[ci]
+                .inits_on_break
+                .add_potential_null_info_from(&incoming);
+            self.ctxs[ci]
+                .inits_on_break
+                .accept_incoming_nullness_from(&incoming);
+            for t in targets {
+                self.ctxs[t]
+                    .inits_on_break
+                    .add_potential_null_info_from(&incoming);
+                self.ctxs[t]
+                    .inits_on_break
+                    .accept_incoming_nullness_from(&incoming);
+            }
+        }
+    }
+
+    fn children(&mut self, node: &SyntaxNode, mut flow: Flow) -> Flow {
+        for child in node.children() {
+            if ast::Expr::can_cast(child.kind()) || child.kind() == ARG_LIST {
+                flow = self.expr(&child, flow);
+            }
+        }
+        flow
+    }
+
+    fn arguments(&mut self, node: &SyntaxNode, mut flow: Flow) -> Flow {
+        let kinds = if node.kind() == METHOD_CALL {
+            self.facts.asserts.get(&crate::attr::pref(node)).cloned()
+        } else {
+            None
+        };
+        if let Some(args) = node.children().find(|c| c.kind() == ARG_LIST) {
+            for (i, a) in args
+                .children()
+                .filter(|c| ast::Expr::can_cast(c.kind()))
+                .enumerate()
+            {
+                self.check_npe_by_unboxing(&a, &flow);
+                let kind = kinds
+                    .as_ref()
+                    .and_then(|k| k.get(i).copied())
+                    .unwrap_or(AssertKind::None);
+                flow = match kind {
+                    AssertKind::True => self.boolean_assertion(&a, flow, true),
+                    AssertKind::False => self.boolean_assertion(&a, flow, false),
+                    AssertKind::NonNull => self.null_assertion(&a, flow, false),
+                    AssertKind::Null => self.null_assertion(&a, flow, true),
+                    AssertKind::ArgNonNullIfTrue
+                    | AssertKind::ArgNonNullIfTrueNegatable
+                    | AssertKind::ArgNullIfTrue => {
+                        let local = self.local_of(&a);
+                        let out = Flow::U(self.expr(&a, flow).unconditional_inits());
+                        match local {
+                            Some(l) => {
+                                let (non_null, negatable) = match kind {
+                                    AssertKind::ArgNonNullIfTrue => (true, false),
+                                    AssertKind::ArgNonNullIfTrueNegatable => (true, true),
+                                    _ => (false, true),
+                                };
+                                self.bool_updates
+                                    .insert(crate::attr::pref(node), (l.var, non_null, negatable));
+                                self.set_unreachable(out, l.var, kind)
+                            }
+                            None => out,
+                        }
+                    }
+                    AssertKind::None => Flow::U(self.expr(&a, flow).unconditional_inits()),
+                };
+            }
+        }
+        flow
+    }
+
+    fn set_unreachable(&mut self, flow: Flow, var: Var, kind: AssertKind) -> Flow {
+        if flow.tag() & UNREACHABLE != 0 {
+            return flow;
+        }
+        let null = flow.is_definitely_null(var);
+        let non_null = flow.is_definitely_non_null(var);
+        match kind {
+            AssertKind::ArgNonNullIfTrue => {
+                if null {
+                    let mut f = Flow::conditional(flow.clone(), flow);
+                    f.when_true_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                    return f;
+                }
+                flow
+            }
+            AssertKind::ArgNullIfTrue => {
+                let mut f = Flow::conditional(flow.clone(), flow);
+                if null {
+                    f.when_false_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                } else if non_null {
+                    f.when_true_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                }
+                f
+            }
+            AssertKind::ArgNonNullIfTrueNegatable => {
+                let mut f = Flow::conditional(flow.clone(), flow);
+                if null {
+                    f.when_true_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                } else if non_null {
+                    f.when_false_mut()
+                        .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+                }
+                f
+            }
+            _ => flow,
+        }
+    }
+
+    fn update_on_bool(&mut self, cond: &SyntaxNode, flow: &mut Flow, result: bool) {
+        let c = strip(cond);
+        match c.kind() {
+            PREFIX_EXPR => {
+                if let Some(p) = ast::PrefixExpr::cast(c.clone())
+                    && p.op() == Some(BANG)
+                    && let Some(o) = p.operand()
+                {
+                    self.update_on_bool(o.syntax(), flow, !result);
+                }
+            }
+            METHOD_CALL => {
+                if let Some(&(var, non_null_if_true, negatable)) =
+                    self.bool_updates.get(&crate::attr::pref(&c))
+                    && (result || negatable)
+                {
+                    if result == non_null_if_true {
+                        flow.mark_as_definitely_non_null(var);
+                    } else {
+                        flow.mark_as_definitely_null(var);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn boolean_assertion(&mut self, arg: &SyntaxNode, flow: Flow, pass_on_true: bool) -> Flow {
+        let opt = self.optimized(arg);
+        let ci = self.cur;
+        let saved = self.ctxs[ci].tag;
+        self.ctxs[ci].tag |= HIDE_NULL_COMPARISON_WARNING;
+        if !pass_on_true {
+            self.ctxs[ci].tag |= INSIDE_NEGATION;
+        }
+        let cond = self.expr(arg, flow.clone());
+        self.ctxs[ci].tag = saved;
+        let (pass, mut fail) = if pass_on_true {
+            (
+                cond.inits_when_true().unconditional_inits(),
+                cond.inits_when_false(),
+            )
+        } else {
+            (
+                cond.inits_when_false().unconditional_inits(),
+                cond.inits_when_true(),
+            )
+        };
+        let passing = opt == Some(pass_on_true);
+        let failing = opt == Some(!pass_on_true);
+        if passing {
+            fail.set_reach_mode(UNREACHABLE_OR_DEAD);
+        }
+        if failing {
+            return flow;
+        }
+        let mut out = flow
+            .unconditional_inits()
+            .merged_with(&fail.null_info_less_unconditional_copy());
+        let mut pass = pass;
+        pass.discard_initialization_info();
+        out.add_info_from(&pass, true);
+        Flow::U(out)
+    }
+
+    fn null_assertion(&mut self, arg: &SyntaxNode, flow: Flow, expect_null: bool) -> Flow {
+        let status = self.null_status(arg, &flow);
+        let will_fail = status == if expect_null { NON_NULL } else { NULL };
+        let mut out = Flow::U(self.expr(arg, flow).unconditional_inits());
+        if let Some(l) = self.local_of(arg) {
+            if expect_null {
+                out.mark_as_definitely_null(l.var);
+            } else {
+                out.mark_as_definitely_non_null(l.var);
+            }
+        }
+        if will_fail {
+            out.set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+        }
+        out
+    }
+
+    pub(crate) fn expr(&mut self, node: &SyntaxNode, flow: Flow) -> Flow {
+        match node.kind() {
+            PAREN_EXPR => match expr_child(node) {
+                Some(e) => self.expr(&e, flow),
+                None => flow,
+            },
+            NAME_EXPR | LITERAL | THIS_EXPR | CLASS_LITERAL => flow,
+            FIELD_ACCESS => {
+                let Some(recv) = expr_child(node) else {
+                    return flow;
+                };
+                let mut flow = Flow::U(self.expr(&recv, flow).unconditional_inits());
+                self.check_npe(&recv, &mut flow);
+                flow
+            }
+            METHOD_CALL => {
+                let recv = ast::MethodCall::cast(node.clone()).and_then(|m| m.receiver());
+                let mut flow = flow;
+                if let Some(r) = &recv {
+                    flow = Flow::U(self.expr(r.syntax(), flow).unconditional_inits());
+                    let is_static = self.facts.static_calls.contains(&crate::attr::pref(node));
+                    if !is_static {
+                        self.check_npe(r.syntax(), &mut flow);
+                    }
+                }
+                let flow = self.arguments(node, flow);
+                if let Some(r) = self.facts.raises.get(&crate::attr::pref(node)).cloned() {
+                    self.raise(&r, &flow);
+                }
+                self.record_abrupt_exit(self.cur);
+                flow
+            }
+            NEW_EXPR => {
+                let mut flow = flow;
+                if let Some(outer) = ast::NewExpr::cast(node.clone()).and_then(|n| n.outer()) {
+                    flow = Flow::U(self.expr(outer.syntax(), flow).unconditional_inits());
+                    self.check_npe(outer.syntax(), &mut flow);
+                }
+                let flow = self.arguments(node, flow);
+                if let Some(r) = self.facts.raises.get(&crate::attr::pref(node)).cloned() {
+                    self.raise(&r, &flow);
+                }
+                self.record_abrupt_exit(self.cur);
+                flow
+            }
+            ARRAY_ACCESS => {
+                let a = ast::ArrayAccess::cast(node.clone());
+                let mut flow = flow;
+                if let Some(arr) = a.as_ref().and_then(|a| a.array()) {
+                    flow = Flow::U(self.expr(arr.syntax(), flow).unconditional_inits());
+                    self.check_npe(arr.syntax(), &mut flow);
+                }
+                if let Some(idx) = a.and_then(|a| a.index()) {
+                    self.check_npe_by_unboxing(idx.syntax(), &flow);
+                    flow = Flow::U(self.expr(idx.syntax(), flow).unconditional_inits());
+                }
+                flow
+            }
+            CAST_EXPR => {
+                let Some(inner) = cast_operand(node) else {
+                    return flow;
+                };
+                let out = Flow::U(self.expr(&inner, flow.clone()).unconditional_inits());
+                self.check_npe_by_unboxing(&inner, &flow);
+                out
+            }
+            PREFIX_EXPR => self.prefix(node, flow),
+            POSTFIX_EXPR => {
+                let Some(target) = expr_child(node) else {
+                    return flow;
+                };
+                self.compound_target(&target, flow)
+            }
+            BINARY_EXPR => self.binary(node, flow),
+            INSTANCEOF_EXPR => self.instanceof(node, flow),
+            CONDITIONAL_EXPR => self.conditional(node, flow),
+            ASSIGN_EXPR => self.assign(node, flow),
+            LAMBDA_EXPR => {
+                let Some(l) = ast::LambdaExpr::cast(node.clone()) else {
+                    return flow;
+                };
+                let saved_cur = self.cur;
+                let ci = self.push_ctx(Kind::Lambda, &flow);
+                self.ctxs[ci].tag &= !(DEFER_NULL_DIAGNOSTIC | PREEMPT_NULL_DIAGNOSTIC);
+                self.ctxs[ci].conditional_level = -1;
+                self.cur = ci;
+                let mut lambda_flow = Flow::U(flow.unconditional_copy());
+                for p in l.parameters() {
+                    self.declare_parameter(p.syntax(), &mut lambda_flow);
+                }
+                if let Some(b) = l.body_block() {
+                    self.statements(b.statements().map(|s| s.syntax().clone()), lambda_flow);
+                } else if let Some(e) = l.body_expr() {
+                    let f = self.expr(e.syntax(), lambda_flow);
+                    self.check_npe_by_unboxing(e.syntax(), &f);
+                }
+                self.cur = saved_cur;
+                flow
+            }
+            SWITCH_EXPR => {
+                let Some(sw) = ast::SwitchExpr::cast(node.clone()) else {
+                    return flow;
+                };
+                let out = self.switch(sw.selector(), sw.block(), flow, true);
+                self.cond_status.insert(node.text_range().start(), UNKNOWN);
+                out
+            }
+            CLASS_BODY => flow,
+            _ => self.children(node, flow),
+        }
+    }
+
+    fn prefix(&mut self, node: &SyntaxNode, flow: Flow) -> Flow {
+        let Some(p) = ast::PrefixExpr::cast(node.clone()) else {
+            return flow;
+        };
+        let Some(operand) = p.operand() else {
+            return flow;
+        };
+        let operand = operand.syntax().clone();
+        match p.op() {
+            Some(BANG) => {
+                let ci = self.cur;
+                self.ctxs[ci].tag ^= INSIDE_NEGATION;
+                let out = self.expr(&operand, flow).into_negated_condition();
+                self.ctxs[ci].tag ^= INSIDE_NEGATION;
+                out
+            }
+            Some(PLUS2 | MINUS2) => self.compound_target(&operand, flow),
+            _ => {
+                let mut out = self.expr(&operand, flow);
+                if self
+                    .facts
+                    .unboxed
+                    .contains_key(&crate::attr::pref(&strip(&operand)))
+                {
+                    self.check_npe(&operand, &mut out);
+                }
+                out
+            }
+        }
+    }
+
+    fn compound_target(&mut self, target: &SyntaxNode, flow: Flow) -> Flow {
+        let t = strip(target);
+        let mut flow = flow;
+        match t.kind() {
+            NAME_EXPR => {
+                if self.facts.unboxed.contains_key(&crate::attr::pref(&t)) {
+                    self.check_npe(&t, &mut flow);
+                }
+            }
+            _ => flow = self.expr(&t, flow),
+        }
+        if let Some(l) = self.local_of(&t)
+            && !l.var.base
+        {
+            flow.mark_as_definitely_assigned(l.var);
+        }
+        flow
+    }
+
+    fn binary(&mut self, node: &SyntaxNode, flow: Flow) -> Flow {
+        let Some(b) = ast::BinaryExpr::cast(node.clone()) else {
+            return flow;
+        };
+        let (Some(lhs), Some(rhs)) = (b.lhs(), b.rhs()) else {
+            return self.children(node, flow);
+        };
+        let lhs = lhs.syntax().clone();
+        let rhs = rhs.syntax().clone();
+        match b.op() {
+            Some(AMP2) => self.and_and(&lhs, &rhs, flow),
+            Some(PIPE2) => self.or_or(&lhs, &rhs, flow),
+            Some(EQ2 | NEQ) => self.equal(node, &lhs, &rhs, b.op() == Some(EQ2), flow),
+            _ => {
+                self.check_npe_by_unboxing(&lhs, &flow);
+                let flow = Flow::U(self.expr(&lhs, flow).unconditional_inits());
+                self.check_npe_by_unboxing(&rhs, &flow);
+                let flow = Flow::U(self.expr(&rhs, flow).unconditional_inits());
+                self.record_abrupt_exit(self.cur);
+                flow
+            }
+        }
+    }
+
+    fn and_and(&mut self, lhs: &SyntaxNode, rhs: &SyntaxNode, flow: Flow) -> Flow {
+        let opt = self.optimized(lhs);
+        if opt == Some(true) {
+            let merged = Flow::U(self.expr(lhs, flow).unconditional_inits());
+            return self.expr(rhs, merged);
+        }
+        let left = self.expr(lhs, flow.clone());
+        let mut right = Flow::U(left.inits_when_true().unconditional_copy());
+        let previous = right.reach_mode();
+        if opt == Some(false) && right.reach_mode() & UNREACHABLE == 0 {
+            self.fake_reachable(trimmed_range(rhs));
+            right.set_reach_mode(UNREACHABLE_OR_DEAD);
+        }
+        self.update_on_bool(lhs, &mut right, true);
+        let right = self.expr(rhs, right);
+        self.check_npe_by_unboxing(lhs, &flow);
+        self.check_npe_by_unboxing(rhs, &left.inits_when_true());
+        let mut rf = right.inits_when_false();
+        rf.set_reach_mode(previous);
+        let when_false = left
+            .inits_when_false()
+            .unconditional_inits()
+            .merged_with(&rf.unconditional_inits());
+        Flow::conditional(right.safe_inits_when_true(), Flow::U(when_false))
+    }
+
+    fn or_or(&mut self, lhs: &SyntaxNode, rhs: &SyntaxNode, flow: Flow) -> Flow {
+        let opt = self.optimized(lhs);
+        if opt == Some(false) {
+            let merged = Flow::U(self.expr(lhs, flow).unconditional_inits());
+            return self.expr(rhs, merged);
+        }
+        let ci = self.cur;
+        let old = self.ctxs[ci].tag & INSIDE_NEGATION;
+        self.ctxs[ci].tag |= INSIDE_NEGATION;
+        let left = self.expr(lhs, flow.clone());
+        if old == 0 {
+            self.ctxs[ci].tag &= !INSIDE_NEGATION;
+        }
+        let mut right = Flow::U(left.inits_when_false().unconditional_copy());
+        let previous = right.reach_mode();
+        if opt == Some(true) && right.reach_mode() & UNREACHABLE == 0 {
+            self.fake_reachable(trimmed_range(rhs));
+            right.set_reach_mode(UNREACHABLE_OR_DEAD);
+        }
+        self.update_on_bool(lhs, &mut right, false);
+        let right = self.expr(rhs, right);
+        self.check_npe_by_unboxing(lhs, &flow);
+        self.check_npe_by_unboxing(rhs, &left.inits_when_false());
+        let mut rt = right.safe_inits_when_true();
+        rt.set_reach_mode(previous);
+        let when_true = left
+            .inits_when_true()
+            .unconditional_inits()
+            .merged_with(&rt.unconditional_inits());
+        Flow::conditional(Flow::U(when_true), right.inits_when_false())
+    }
+
+    fn equal(
+        &mut self,
+        node: &SyntaxNode,
+        lhs: &SyntaxNode,
+        rhs: &SyntaxNode,
+        eq: bool,
+        flow: Flow,
+    ) -> Flow {
+        let lc = self.constant(lhs);
+        let rc = self.constant(rhs);
+        let _ = node;
+        let mut result = if let Some(v) = lc {
+            let r = self.expr(rhs, flow.clone());
+            if v == eq {
+                r
+            } else {
+                r.into_negated_condition()
+            }
+        } else if let Some(v) = rc {
+            let r = self.expr(lhs, flow.clone());
+            if v == eq {
+                r
+            } else {
+                r.into_negated_condition()
+            }
+        } else {
+            let l = Flow::U(self.expr(lhs, flow).unconditional_inits());
+            Flow::U(self.expr(rhs, l).unconditional_inits())
+        };
+        if matches!(result, Flow::U(_)) && result.tag() & UNREACHABLE == 0 {
+            result = Flow::conditional(result.clone(), result);
+        }
+        self.check_null_comparison(lhs, rhs, eq, &mut result);
+        result
+    }
+
+    fn check_null_comparison(
+        &mut self,
+        lhs: &SyntaxNode,
+        rhs: &SyntaxNode,
+        eq: bool,
+        result: &mut Flow,
+    ) {
+        let right_status = self.null_status(rhs, result);
+        let left_status = self.null_status(lhs, result);
+        let ci = self.cur;
+        let check_equality = eq ^ (self.ctxs[ci].tag & INSIDE_NEGATION != 0);
+        let mut left_checked = false;
+        let mut right_checked = false;
+        if self.ctxs[ci].tag & HIDE_NULL_COMPARISON_WARNING_MASK == 0 {
+            if left_status == NON_NULL && right_status == NULL {
+                left_checked = self.expression_non_null_comparison(lhs, check_equality);
+            } else if left_status == NULL && right_status == NON_NULL {
+                right_checked = self.expression_non_null_comparison(rhs, check_equality);
+            }
+        }
+        if !left_checked
+            && let Some(l) = self.local_of(lhs)
+            && !l.var.base
+        {
+            self.check_variable_comparison(lhs, &l, right_status, eq, result);
+        }
+        if !right_checked
+            && let Some(l) = self.local_of(rhs)
+            && !l.var.base
+        {
+            self.check_variable_comparison(rhs, &l, left_status, eq, result);
+        }
+        if left_checked || right_checked {
+            if check_equality {
+                result
+                    .when_true_mut()
+                    .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+            } else {
+                result
+                    .when_false_mut()
+                    .set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
+            }
+        }
+    }
+
+    fn expression_non_null_comparison(&mut self, e: &SyntaxNode, check_for_null: bool) -> bool {
+        let location = strip(e);
+        let mut x = location.clone();
+        loop {
+            match x.kind() {
+                ASSIGN_EXPR => return false,
+                CAST_EXPR => match cast_operand(&x) {
+                    Some(i) => x = strip(&i),
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        match x.kind() {
+            METHOD_CALL | NAME_EXPR | FIELD_ACCESS => return false,
+            NEW_EXPR | ARRAY_CREATION_EXPR | ARRAY_INITIALIZER | CLASS_LITERAL | THIS_EXPR
+            | LAMBDA_EXPR => {}
+            LITERAL | CONDITIONAL_EXPR | SWITCH_EXPR => {
+                if ast::Literal::cast(x.clone()).and_then(|l| l.kind()) == Some(NULL_KW) {
+                    return false;
+                }
+                if x.kind() == LITERAL
+                    && ast::Literal::cast(x.clone())
+                        .and_then(|l| l.kind())
+                        .is_some_and(|k| k != STRING_LITERAL && k != TEXT_BLOCK)
+                {
+                    return false;
+                }
+                if x.kind() != LITERAL {
+                    return false;
+                }
+            }
+            BINARY_EXPR => {
+                if !self.facts.unboxed.is_empty() && false {
+                    return false;
+                }
+                return false;
+            }
+            _ => return false,
+        }
+        if self.opts.null {
+            let key = if check_for_null {
+                em::NON_NULL_EXPRESSION_COMPARISON
+            } else {
+                em::REDUNDANT_CHECK_ON_NON_NULL_EXPRESSION
+            };
+            self.report(key, &[], trimmed_range(&location));
+        }
+        true
+    }
+
+    fn check_variable_comparison(
+        &mut self,
+        reference: &SyntaxNode,
+        local: &Local,
+        status: u32,
+        eq: bool,
+        result: &mut Flow,
+    ) {
+        let s = self.subject(reference, Some(local));
+        let var = local.var;
+        let ci = self.cur;
+        match status {
+            NULL => {
+                if eq {
+                    self.record_using_null_reference(
+                        ci,
+                        &s,
+                        CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NULL,
+                        result,
+                    );
+                    result.when_true_mut().mark_as_compared_equal_to_null(var);
+                    result
+                        .when_false_mut()
+                        .mark_as_compared_equal_to_non_null(var);
+                } else {
+                    self.record_using_null_reference(
+                        ci,
+                        &s,
+                        CAN_ONLY_NULL_NON_NULL | IN_COMPARISON_NON_NULL,
+                        result,
+                    );
+                    result
+                        .when_true_mut()
+                        .mark_as_compared_equal_to_non_null(var);
+                    result.when_false_mut().mark_as_compared_equal_to_null(var);
+                }
+            }
+            NON_NULL => {
+                if eq {
+                    self.record_using_null_reference(
+                        ci,
+                        &s,
+                        CAN_ONLY_NULL | IN_COMPARISON_NON_NULL,
+                        result,
+                    );
+                    result
+                        .when_true_mut()
+                        .mark_as_compared_equal_to_non_null(var);
+                } else {
+                    self.record_using_null_reference(
+                        ci,
+                        &s,
+                        CAN_ONLY_NULL | IN_COMPARISON_NULL,
+                        result,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn instanceof(&mut self, node: &SyntaxNode, flow: Flow) -> Flow {
+        let Some(i) = ast::InstanceofExpr::cast(node.clone()) else {
+            return flow;
+        };
+        let Some(e) = i.expr() else {
+            return flow;
+        };
+        let e = e.syntax().clone();
+        let local = self.local_of(&e).filter(|l| !l.var.base);
+        let mut when_true = None;
+        let mut flow = flow;
+        if let Some(l) = &local {
+            flow = Flow::U(self.expr(&e, flow).unconditional_inits());
+            let mut t = flow.clone();
+            t.mark_as_compared_equal_to_non_null(l.var);
+            let s = self.subject(&e, Some(l));
+            self.record_using_null_reference(
+                self.cur,
+                &s,
+                CAN_ONLY_NULL | IN_INSTANCEOF,
+                &mut flow,
+            );
+            when_true = Some(t);
+        } else {
+            flow = Flow::U(self.expr(&e, flow).unconditional_inits());
+        }
+        if let Some(p) = i.pattern() {
+            let mut pf = when_true.clone().unwrap_or_else(|| flow.clone());
+            for d in p.syntax().descendants() {
+                let tok = d
+                    .children_with_tokens()
+                    .filter_map(|t| t.into_token())
+                    .find(|t| t.kind() == IDENT);
+                if matches!(d.kind(), VARIABLE_DECLARATOR | PARAMETER | TYPE_PATTERN)
+                    && let Some(l) = self.decl_local(tok)
+                {
+                    pf.mark_as_definitely_assigned(l.var);
+                    pf.mark_as_definitely_non_null(l.var);
+                }
+            }
+            when_true = Some(match when_true {
+                None => pf,
+                Some(mut t) => {
+                    t.add_initializations_from(&pf);
+                    t
+                }
+            });
+        }
+        match when_true {
+            None => flow,
+            Some(t) => Flow::conditional(t, flow),
+        }
+    }
+
+    fn conditional(&mut self, node: &SyntaxNode, flow: Flow) -> Flow {
+        let Some(c) = ast::ConditionalExpr::cast(node.clone()) else {
+            return flow;
+        };
+        let (Some(cond), Some(t), Some(f)) = (c.condition(), c.then_expr(), c.else_expr()) else {
+            return self.children(node, flow);
+        };
+        let cond = cond.syntax().clone();
+        let t = t.syntax().clone();
+        let f = f.syntax().clone();
+        let initial = Self::initial_level(&flow);
+        let opt = self.optimized(&cond);
+        let opt_true = opt == Some(true);
+        let opt_false = opt == Some(false);
+        let mode = flow.reach_mode();
+        let flow = self.expr(&cond, flow);
+        let report = !is_known_pattern(&cond) || self.opts.trivial_if;
+        self.ctxs[self.cur].conditional_level += 1;
+        let mut true_flow = flow.inits_when_true();
+        if opt_false && mode & UNREACHABLE == 0 {
+            true_flow.set_reach_mode(UNREACHABLE_OR_DEAD);
+            if report && initial < COMPLAINED_FAKE_REACHABLE {
+                self.fake_reachable(trimmed_range(&t));
+            }
+        }
+        self.update_on_bool(&cond, &mut true_flow, true);
+        let true_flow = self.expr(&t, true_flow);
+        self.check_npe_by_unboxing(&t, &true_flow);
+        let mut false_flow = flow.inits_when_false();
+        if opt_true && mode & UNREACHABLE == 0 {
+            false_flow.set_reach_mode(UNREACHABLE_OR_DEAD);
+            if report && initial < COMPLAINED_FAKE_REACHABLE {
+                self.fake_reachable(trimmed_range(&f));
+            }
+        }
+        self.update_on_bool(&cond, &mut false_flow, false);
+        let false_flow = self.expr(&f, false_flow);
+        self.check_npe_by_unboxing(&f, &false_flow);
+        self.ctxs[self.cur].conditional_level -= 1;
+        let status;
+        let mut merged = if opt_true {
+            status = self.null_status(&t, &true_flow);
+            let mut m = true_flow.clone();
+            m.add_potential_initializations_from(&false_flow);
+            m
+        } else if opt_false {
+            status = self.null_status(&f, &false_flow);
+            let mut m = false_flow.clone();
+            m.add_potential_initializations_from(&true_flow);
+            m
+        } else {
+            let ts = self.null_status(&t, &true_flow);
+            let fs = self.null_status(&f, &false_flow);
+            status = if ts == fs {
+                ts
+            } else if true_flow.reach_mode() != REACHABLE {
+                fs
+            } else if false_flow.reach_mode() != REACHABLE {
+                ts
+            } else {
+                let s = compute_null_status(0, ts | fs);
+                if s > 0 { s } else { UNKNOWN }
+            };
+            let t_opt = self.optimized(&t);
+            let f_opt = self.optimized(&f);
+            let mut tt = true_flow.inits_when_true().unconditional_copy();
+            let mut ft = false_flow.inits_when_true().unconditional_copy();
+            let mut tf = true_flow.inits_when_false().unconditional_inits();
+            let mut ff = false_flow.inits_when_false().unconditional_inits();
+            if t_opt == Some(false) {
+                tt.set_reach_mode(UNREACHABLE_OR_DEAD);
+            }
+            if f_opt == Some(false) {
+                ft.set_reach_mode(UNREACHABLE_OR_DEAD);
+            }
+            if t_opt == Some(true) {
+                tf.set_reach_mode(UNREACHABLE_OR_DEAD);
+            }
+            if f_opt == Some(true) {
+                ff.set_reach_mode(UNREACHABLE_OR_DEAD);
+            }
+            Flow::C(tt.merged_with(&ft), tf.merged_with(&ff))
+        };
+        self.cond_status.insert(node.text_range().start(), status);
+        merged.set_reach_mode(mode);
+        merged
+    }
+
+    fn assign(&mut self, node: &SyntaxNode, flow: Flow) -> Flow {
+        let Some(a) = ast::AssignExpr::cast(node.clone()) else {
+            return flow;
+        };
+        let (Some(lhs), Some(rhs)) = (a.lhs(), a.rhs()) else {
+            return self.children(node, flow);
+        };
+        let lhs = strip(lhs.syntax());
+        let rhs = rhs.syntax().clone();
+        if a.op() != Some(EQ) {
+            let mut flow = flow;
+            if lhs.kind() == NAME_EXPR {
+                if self.facts.unboxed.contains_key(&crate::attr::pref(&lhs)) {
+                    self.check_npe(&lhs, &mut flow);
+                }
+            } else {
+                flow = self.lhs_receiver(&lhs, flow);
+            }
+            self.check_npe_by_unboxing(&rhs, &flow);
+            let mut flow = Flow::U(self.expr(&rhs, flow).unconditional_inits());
+            if let Some(l) = self.local_of(&lhs)
+                && lhs.kind() == NAME_EXPR
+            {
+                flow.mark_as_definitely_assigned(l.var);
+            }
+            return flow;
+        }
+        let local = if lhs.kind() == NAME_EXPR {
+            self.local_of(&lhs)
+        } else {
+            None
+        };
+        self.check_npe_by_unboxing(&rhs, &flow);
+        let flow = if local.is_some() {
+            flow
+        } else {
+            self.lhs_receiver(&lhs, flow)
+        };
+        let mut flow = Flow::U(self.expr(&rhs, flow).unconditional_inits());
+        let first = local
+            .as_ref()
+            .is_some_and(|l| !flow.is_definitely_assigned(l.var));
+        if let Some(l) = &local {
+            flow.mark_as_definitely_assigned(l.var);
+        }
+        let status = self.null_status(&rhs, &flow);
+        if let Some(l) = &local
+            && !l.var.base
+        {
+            if status == NULL && !first {
+                let s = self.subject(&lhs, Some(l));
+                self.record_using_null_reference(
+                    self.cur,
+                    &s,
+                    CAN_ONLY_NULL | IN_ASSIGNMENT,
+                    &mut flow,
+                );
+            }
+            flow.mark_null_status(l.var, status);
+            self.mark_finally_null_status(self.cur, l.var, status);
+        }
+        flow
+    }
+
+    fn lhs_receiver(&mut self, lhs: &SyntaxNode, flow: Flow) -> Flow {
+        match lhs.kind() {
+            FIELD_ACCESS => {
+                let Some(recv) = expr_child(lhs) else {
+                    return flow;
+                };
+                let mut flow = Flow::U(self.expr(&recv, flow).unconditional_inits());
+                self.check_npe(&recv, &mut flow);
+                flow
+            }
+            ARRAY_ACCESS => {
+                let a = ast::ArrayAccess::cast(lhs.clone());
+                let mut flow = flow;
+                if let Some(arr) = a.as_ref().and_then(|a| a.array()) {
+                    flow = Flow::U(self.expr(arr.syntax(), flow).unconditional_inits());
+                    self.check_npe(arr.syntax(), &mut flow);
+                }
+                if let Some(idx) = a.and_then(|a| a.index()) {
+                    flow = Flow::U(self.expr(idx.syntax(), flow).unconditional_inits());
+                }
+                flow
+            }
+            _ => flow,
+        }
+    }
+}

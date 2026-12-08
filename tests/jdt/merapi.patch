@@ -111,3 +111,16 @@
  		try {
  			URL platformURL = Platform.getBundle("org.eclipse.jdt.core.tests.compiler").getEntry("/");
  			return new File(FileLocator.toFileURL(platformURL).getFile()).getAbsolutePath();
+--- a/org/eclipse/jdt/core/tests/compiler/regression/NullReferenceTestAsserts.java
++++ b/org/eclipse/jdt/core/tests/compiler/regression/NullReferenceTestAsserts.java
+@@ -148,6 +148,10 @@
+ 		int len = defaultLibs.length;
+ 		this.assertLib = new String[len+1];
+ 		System.arraycopy(defaultLibs, 0, this.assertLib, 0, len);
++		if (System.getProperty("merapi.equinox.common") != null) {
++			this.assertLib[len] = System.getProperty("merapi.equinox.common");
++			return;
++		}
+ 		File bundleFile = FileLocator.getBundleFileLocation(Platform.getBundle("org.eclipse.equinox.common")).get();
+ 		if (bundleFile.isDirectory())
+ 			this.assertLib[len] = bundleFile.getPath()+"/bin";

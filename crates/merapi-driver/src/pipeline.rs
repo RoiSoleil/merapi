@@ -1239,13 +1239,23 @@ pub fn compile(
         let this_escape = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("this-escape"));
-        let ecj_dead_code = options
+        let ecj_flow = options
             .ecj
             .as_ref()
-            .filter(|c| c.enabled("org.eclipse.jdt.core.compiler.problem.deadCode"))
-            .map(|c| {
-                c.get("org.eclipse.jdt.core.compiler.problem.deadCodeInTrivialIfStatement")
-                    == "enabled"
+            .map(|c| merapi_check::ecjflow::Options {
+                dead_code: c.enabled("org.eclipse.jdt.core.compiler.problem.deadCode"),
+                trivial_if: c
+                    .get("org.eclipse.jdt.core.compiler.problem.deadCodeInTrivialIfStatement")
+                    == "enabled",
+                null: [
+                    "org.eclipse.jdt.core.compiler.problem.nullReference",
+                    "org.eclipse.jdt.core.compiler.problem.potentialNullReference",
+                    "org.eclipse.jdt.core.compiler.problem.redundantNullCheck",
+                ]
+                .iter()
+                .any(|k| c.enabled(k)),
+                asserts: c.get("org.eclipse.jdt.core.compiler.problem.includeNullInfoFromAsserts")
+                    == "enabled",
             });
         let mut use_index = options.ecj.is_some().then(|| {
             let errors = entered
@@ -1281,11 +1291,11 @@ pub fn compile(
                 })
             })
             .collect();
-        let dead_code: Vec<Vec<Diagnostic>> = match (&use_index, ecj_dead_code) {
-            (Some((_, tainted)), Some(trivial_if)) => attributed
+        let dead_code: Vec<Vec<Diagnostic>> = match (&use_index, ecj_flow) {
+            (Some((_, tainted)), Some(o)) if o.dead_code || o.null => attributed
                 .par_iter()
                 .map(|(_, a)| {
-                    merapi_check::deadcode::dead_code(&sources_db, &a.units, tainted, trivial_if)
+                    merapi_check::ecjflow::analyse(&sources_db, &types, &a.units, tainted, o)
                 })
                 .collect(),
             _ => vec![Vec::new(); attributed.len()],

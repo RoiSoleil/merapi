@@ -23,6 +23,10 @@ props=(
     "-Dcompliance=$compliance"
     "-Djdt.test.output_directory=$work"
 )
+equinox="$(tr ':' '\n' < "$out/classpath.txt" | grep '/org\.eclipse\.equinox\.common/' | head -1 || true)"
+if [ -n "$equinox" ]; then
+    props+=("-Dmerapi.equinox.common=$equinox")
+fi
 if [ "${ECJ:-0}" = "0" ]; then
     props+=("-Dmerapi.binary=$merapi")
 fi

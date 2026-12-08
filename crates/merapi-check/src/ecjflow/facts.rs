@@ -1,0 +1,413 @@
+use merapi_model::{PrimitiveType, Type};
+use merapi_span::{FileId, TextSize};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::info::Var;
+use crate::ir::{
+    Block, ClassUnit, Expr, ExprKind, Initializer, InvokeKind, LocalVar, Stmt, StmtKind,
+};
+use crate::types::Types;
+use crate::unused::Short;
+
+#[derive(Clone, Debug)]
+pub struct Local {
+    pub var: Var,
+    pub name: String,
+}
+
+#[derive(Default)]
+pub struct Facts {
+    pub booleans: FxHashMap<TextSize, bool>,
+    pub constants: FxHashSet<TextSize>,
+    pub locals: FxHashMap<TextSize, Local>,
+    pub decls: FxHashMap<TextSize, Local>,
+    pub unboxed: FxHashMap<TextSize, String>,
+    pub boxed: FxHashSet<TextSize>,
+    pub static_calls: FxHashSet<TextSize>,
+    pub raises: FxHashMap<TextSize, Raise>,
+    pub throw_raises: FxHashMap<TextSize, Raise>,
+    pub unchecked_catches: FxHashSet<TextSize>,
+    pub asserts: FxHashMap<TextSize, Vec<AssertKind>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssertKind {
+    None,
+    True,
+    False,
+    Null,
+    NonNull,
+    ArgNonNullIfTrue,
+    ArgNonNullIfTrueNegatable,
+    ArgNullIfTrue,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Raise {
+    pub handlers: Vec<(TextSize, Vec<usize>)>,
+    pub caught: bool,
+}
+
+struct TryFrame {
+    key: TextSize,
+    catches: Vec<Vec<Type>>,
+}
+
+struct Collect<'a> {
+    facts: &'a mut Facts,
+    locals: &'a [LocalVar],
+    short: Short<'a>,
+    types: &'a Types<'a>,
+    tries: Vec<TryFrame>,
+}
+
+fn is_base(t: &Type) -> bool {
+    matches!(t, Type::Primitive(_))
+}
+
+impl Collect<'_> {
+    fn local(&self, id: u32) -> Option<Local> {
+        let l = self.locals.get(id as usize)?;
+        Some(Local {
+            var: Var {
+                slot: id,
+                base: is_base(&l.ty),
+                constant: false,
+            },
+            name: l.name.to_string(),
+        })
+    }
+
+    fn raise(&self, raised: &[Type]) -> Option<Raise> {
+        if raised.is_empty() {
+            return None;
+        }
+        let mut remaining: Vec<Option<&Type>> = raised.iter().map(Some).collect();
+        let mut out = Raise::default();
+        for frame in self.tries.iter().rev() {
+            let mut recorded = Vec::new();
+            let mut caught = vec![false; remaining.len()];
+            for (ci, alts) in frame.catches.iter().enumerate() {
+                for c in alts {
+                    for (ri, r) in remaining.iter().enumerate() {
+                        let Some(r) = r else { continue };
+                        if self.types.is_subtype(r, c) {
+                            recorded.push(ci);
+                            caught[ri] = true;
+                        } else if self.types.is_subtype(c, r) {
+                            recorded.push(ci);
+                        }
+                    }
+                }
+            }
+            for (ri, c) in caught.iter().enumerate() {
+                if *c {
+                    remaining[ri] = None;
+                }
+            }
+            out.handlers.push((frame.key, recorded));
+            if remaining.iter().all(|r| r.is_none()) {
+                out.caught = true;
+                break;
+            }
+        }
+        Some(out)
+    }
+
+    fn assert_kind(
+        &self,
+        method: &crate::ir::MemberRef,
+        param: Option<&Type>,
+        arg: &Expr,
+    ) -> AssertKind {
+        let Some(param) = param else {
+            return AssertKind::None;
+        };
+        let owner = self.types.model.class_name(method.owner);
+        let owner = owner.as_str().replace('.', "/");
+        let name = method.name.as_str();
+        let boolean = matches!(param, Type::Primitive(PrimitiveType::Boolean));
+        let object = param.class_id() == Some(self.types.syms.object);
+        let tvar = matches!(param, Type::TypeVar(_));
+        let local = matches!(arg.kind, ExprKind::Local(_));
+        match owner.as_str() {
+            "org/eclipse/core/runtime/Assert" => {
+                if boolean {
+                    return AssertKind::True;
+                }
+                if object && name == "isNotNull" {
+                    return AssertKind::NonNull;
+                }
+            }
+            "junit/framework/Assert" | "org/junit/Assert" | "org/junit/jupiter/api/Assertions" => {
+                if boolean {
+                    if name == "assertTrue" {
+                        return AssertKind::True;
+                    }
+                    if name == "assertFalse" {
+                        return AssertKind::False;
+                    }
+                } else if object {
+                    if name == "assertNotNull" {
+                        return AssertKind::NonNull;
+                    }
+                    if name == "assertNull" {
+                        return AssertKind::Null;
+                    }
+                }
+            }
+            "org/apache/commons/lang/Validate" => {
+                if boolean {
+                    if name == "isTrue" {
+                        return AssertKind::True;
+                    }
+                } else if object && name == "notNull" {
+                    return AssertKind::NonNull;
+                }
+            }
+            "org/apache/commons/lang3/Validate" => {
+                if boolean {
+                    if name == "isTrue" {
+                        return AssertKind::True;
+                    }
+                } else if tvar && name == "notNull" {
+                    return AssertKind::NonNull;
+                }
+            }
+            "com/google/common/base/Preconditions" => {
+                if boolean {
+                    if name == "checkArgument" || name == "checkState" {
+                        return AssertKind::True;
+                    }
+                } else if tvar && name == "checkNotNull" {
+                    return AssertKind::NonNull;
+                }
+            }
+            "java/util/Objects" => {
+                if tvar && name == "requireNonNull" {
+                    return AssertKind::NonNull;
+                }
+                if local {
+                    if name == "nonNull" {
+                        return AssertKind::ArgNonNullIfTrueNegatable;
+                    }
+                    if name == "isNull" {
+                        return AssertKind::ArgNullIfTrue;
+                    }
+                }
+            }
+            "java/lang/Class" if name == "isInstance" && local => {
+                return AssertKind::ArgNonNullIfTrue;
+            }
+            _ => {}
+        }
+        AssertKind::None
+    }
+
+    fn unchecked(&self, t: &Type) -> bool {
+        let syms = self.types.syms;
+        if let Some(c) = t.class_id()
+            && (c == syms.exception || c == syms.throwable || c == syms.object)
+        {
+            return true;
+        }
+        self.types
+            .is_subtype(t, &Type::class(syms.runtime_exception))
+            || self.types.is_subtype(t, &Type::class(syms.error))
+    }
+
+    fn try_stmt(&mut self, t: &crate::ir::TryStmt) {
+        let frame = t.catches.first().map(|c| TryFrame {
+            key: self.locals.get(c.param.0 as usize).map_or(c.pos, |l| l.pos),
+            catches: t
+                .catches
+                .iter()
+                .map(|c| c.types.iter().map(|(t, _)| t.clone()).collect())
+                .collect(),
+        });
+        for c in &t.catches {
+            if c.types.iter().any(|(ty, _)| self.unchecked(ty))
+                && let Some(l) = self.locals.get(c.param.0 as usize)
+            {
+                self.facts.unchecked_catches.insert(l.pos);
+            }
+        }
+        let pushed = frame.is_some();
+        if let Some(f) = frame {
+            self.tries.push(f);
+        }
+        for r in &t.resources {
+            self.expr(&r.init);
+        }
+        self.block(&t.body);
+        if pushed {
+            self.tries.pop();
+        }
+        for c in &t.catches {
+            self.block(&c.body);
+        }
+        if let Some(f) = &t.finalizer {
+            self.block(f);
+        }
+    }
+
+    fn declare_all(&mut self) {
+        for (i, l) in self.locals.iter().enumerate() {
+            if l.synthetic {
+                continue;
+            }
+            if let Some(local) = self.local(i as u32) {
+                self.facts.decls.entry(l.pos).or_insert(local);
+            }
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        if let StmtKind::Try(t) = &s.kind {
+            self.try_stmt(t);
+            return;
+        }
+        if let StmtKind::Throw(e) = &s.kind
+            && let Some(r) = self.raise(std::slice::from_ref(&e.ty))
+        {
+            self.facts.throw_raises.insert(e.pos, r);
+        }
+        let mut exprs = Vec::new();
+        let mut stmts = Vec::new();
+        s.for_each_part(&mut |e| exprs.push(e), &mut |s| stmts.push(s));
+        for e in exprs {
+            self.expr(e);
+        }
+        for s in stmts {
+            self.stmt(s);
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        if let Some(c) = &e.constant {
+            self.facts.constants.insert(e.pos);
+            if matches!(e.ty, Type::Primitive(PrimitiveType::Boolean))
+                && let Some(v) = c.as_bool()
+            {
+                self.facts.booleans.entry(e.pos).or_insert(v);
+            }
+        }
+        match &e.kind {
+            ExprKind::Local(id) => {
+                if let Some(l) = self.local(id.0) {
+                    self.facts.locals.entry(e.pos).or_insert(l);
+                }
+            }
+            ExprKind::Unbox { expr, .. } => {
+                let shown = self.short.short_type(&expr.ty);
+                self.facts.unboxed.entry(expr.pos).or_insert(shown);
+            }
+            ExprKind::Box { expr, .. } => {
+                self.facts.boxed.insert(expr.pos);
+            }
+            ExprKind::Invoke {
+                kind,
+                thrown,
+                method,
+                args,
+                param_types,
+                ..
+            } => {
+                if matches!(kind, InvokeKind::Static) {
+                    self.facts.static_calls.insert(e.pos);
+                }
+                let kinds: Vec<AssertKind> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| self.assert_kind(method, param_types.get(i), a))
+                    .collect();
+                if kinds.iter().any(|k| *k != AssertKind::None) {
+                    self.facts.asserts.insert(e.pos, kinds);
+                }
+                if let Some(r) = self.raise(thrown) {
+                    self.facts.raises.insert(e.pos, r);
+                }
+            }
+            ExprKind::New { thrown, .. } => {
+                if let Some(r) = self.raise(thrown) {
+                    self.facts.raises.insert(e.pos, r);
+                }
+            }
+            _ => {}
+        }
+        match &e.kind {
+            ExprKind::Lambda(l) => {
+                let saved = std::mem::take(&mut self.tries);
+                self.block(&l.body);
+                self.tries = saved;
+            }
+            ExprKind::Switch(sw) => {
+                let wrapper = Stmt {
+                    kind: StmtKind::Switch(sw.clone()),
+                    pos: e.pos,
+                };
+                self.stmt(&wrapper);
+            }
+            ExprKind::Let { stmts, .. } => {
+                for s in stmts {
+                    self.stmt(s);
+                }
+                e.for_each_child(&mut |c| self.expr(c));
+            }
+            _ => e.for_each_child(&mut |c| self.expr(c)),
+        }
+    }
+}
+
+pub fn collect(types: &Types<'_>, units: &[ClassUnit]) -> FxHashMap<FileId, Facts> {
+    let mut by_file: FxHashMap<FileId, Facts> = FxHashMap::default();
+    for unit in units {
+        let facts = by_file.entry(unit.file).or_default();
+        for m in &unit.methods {
+            let mut c = Collect {
+                facts,
+                locals: &m.locals,
+                short: Short(types.model),
+                types,
+                tries: Vec::new(),
+            };
+            c.declare_all();
+            if let Some(b) = &m.body {
+                c.block(b);
+            }
+        }
+        for init in &unit.initializers {
+            match init {
+                Initializer::Field { value, locals, .. } => {
+                    let mut c = Collect {
+                        facts,
+                        locals,
+                        short: Short(types.model),
+                        types,
+                        tries: Vec::new(),
+                    };
+                    c.declare_all();
+                    c.expr(value);
+                }
+                Initializer::Block { body, locals, .. } => {
+                    let mut c = Collect {
+                        facts,
+                        locals,
+                        short: Short(types.model),
+                        types,
+                        tries: Vec::new(),
+                    };
+                    c.declare_all();
+                    c.block(body);
+                }
+            }
+        }
+    }
+    by_file
+}
