@@ -493,6 +493,8 @@ errors/yield-call
 lints/auxiliaryclass
 lints/capture-fbound-where
 lints/cast-polymorphic
+lints/classfile-param-annotations
+lints/classfile-param-annotations-parameters
 lints/dangling-doc-comments
 lints/exports
 lints/identity

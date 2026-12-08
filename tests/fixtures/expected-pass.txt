@@ -701,3 +701,7 @@ basic/record-pattern-generic-components
 errors/preview28-value-early-construction
 errors/preview28-value-modifier-kinds
 errors/preview28-synchronized-int
+lints/classfile-enum-default
+lints/classfile-inner-classes
+lints/classfile-param-annotations
+lints/classfile-param-annotations-parameters
