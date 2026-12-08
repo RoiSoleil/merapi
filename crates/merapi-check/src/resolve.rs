@@ -1990,13 +1990,7 @@ impl Attr<'_, '_> {
         self.error(
             messages::CANT_APPLY_SYMBOLS,
             at,
-            &[
-                kind.to_string(),
-                shown,
-                self.arg_list(args),
-                details,
-                location,
-            ],
+            &[kind.to_string(), shown, args_text, details, location],
         );
     }
 
@@ -2014,12 +2008,7 @@ impl Attr<'_, '_> {
                 merapi_diag::raw_reason(reason)
             )
         } else {
-            let sig = if kind == "constructor" {
-                member.to_string()
-            } else {
-                format!("{owner}.{member}")
-            };
-            format!("\n    {kind} {sig} is not applicable\n      ({reason})")
+            format!("\n    {kind} {owner}.{member} is not applicable\n      ({reason})")
         }
     }
 

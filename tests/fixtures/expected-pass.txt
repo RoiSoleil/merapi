@@ -821,3 +821,11 @@ errors/bad-class-file-generic-method
 errors/bad-class-file-type-var
 lints/classfile-order-attribution
 lints/classfile-order-classes
+errors/bad-class-file-mref-overload
+errors/bad-class-file-mref-not-functional
+errors/bad-class-file-var-array
+errors/bad-class-file-binary-array
+errors/bad-class-file-ctor-ref
+errors/bad-class-file-ctor-ref-overload
+errors/cant-apply-ctors-no-args
+errors/cant-apply-ctors-implicit-super

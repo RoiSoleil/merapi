@@ -104,7 +104,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ..
             } => (param_types, Some(method)),
             ExprKind::New { param_types, .. } => (param_types, None),
-            _ => (&[], None),
+            ExprKind::Field { .. } | ExprKind::StaticField { .. } => (&[], None),
+            _ if matches!(node.kind(), METHOD_CALL | FIELD_ACCESS | NEW_EXPR) => (&[], None),
+            _ => return v,
         };
         let Some(class) = params
             .iter()
@@ -115,8 +117,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let mut pos = pref(node);
         let mut at_node = node.clone();
-        if matches!(v.ty, Type::Array(_))
-            && let Some(parent) = node.parent()
+        let array = matches!(v.ty, Type::Array(_));
+        let parent = node.parent();
+        if array
+            && let Some(parent) = &parent
             && parent.kind() == FIELD_ACCESS
             && parent.first_child().as_ref() == Some(node)
             && parent
@@ -124,8 +128,27 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .filter_map(|e| e.into_token())
                 .any(|t| t.kind() == IDENT && t.text() == "length")
         {
-            pos = pref(&parent);
-            at_node = parent;
+            pos = pref(parent);
+            at_node = parent.clone();
+        } else if array
+            && let Some(parent) = &parent
+            && parent.kind() == BINARY_EXPR
+        {
+            pos = pref(parent);
+            at_node = parent.clone();
+        } else if array
+            && let Some(decl) = parent.as_ref().and_then(|p| p.parent())
+            && parent
+                .as_ref()
+                .is_some_and(|p| p.kind() == VARIABLE_DECLARATOR)
+            && decl.kind() == LOCAL_VAR_DECL
+            && decl
+                .children()
+                .find(|c| c.kind() != VARIABLE_DECLARATOR && c.kind() != MODIFIERS)
+                .is_some_and(|t| t.text() == "var")
+        {
+            pos = pref(&decl);
+            at_node = decl;
         } else if let Some(m) = method
             && node.kind() == METHOD_CALL
             && self.model().complete(m.owner).is_ok_and(|info| {

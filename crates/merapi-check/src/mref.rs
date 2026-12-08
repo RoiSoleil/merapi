@@ -219,6 +219,32 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn mref_bad_candidate(&self, q: &Qual, m: &ast::MethodRef, arity: usize) -> Option<ClassId> {
+        let ctor = m.is_constructor_ref();
+        let site = self.site_class(q.ty())?;
+        let methods = if ctor {
+            self.model().methods_named(site, "<init>").ok()?
+        } else {
+            self.model()
+                .methods_named(site, &Self::mref_name(m)?)
+                .ok()?
+        };
+        methods.iter().find_map(|&id| {
+            if ctor && id.class != site {
+                return None;
+            }
+            let info = self.model().method(id)?;
+            let k = info.params.len();
+            let fits = k == arity
+                || (!ctor && !info.flags.contains(Flags::STATIC) && k + 1 == arity)
+                || (info.is_varargs() && arity + 1 >= k);
+            if !fits {
+                return None;
+            }
+            info.params.iter().find_map(|t| self.bad_class_of(t))
+        })
+    }
+
     fn mref_name(m: &ast::MethodRef) -> Option<String> {
         if m.is_constructor_ref() {
             return None;
@@ -875,22 +901,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(q) = self.mref_qualifier(m) else {
             return Expr::error(pos);
         };
-        if let Some(name) = Self::mref_name(m)
-            && let Some(site) = self.site_class(q.ty())
-            && let Ok(methods) = self.model().methods_named(site, &name)
-            && let Some(class) = methods.iter().find_map(|&id| {
-                let info = self.model().method(id)?;
-                info.params
-                    .iter()
-                    .chain(std::iter::once(&info.ret))
-                    .find_map(|t| self.bad_class_of(t))
-            })
-        {
-            if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {
-                self.diags.push(d);
-            }
-            return Expr::error(pos);
-        }
         let targs = self.mref_targs(m);
         let info = match self.target_info(&pt, None, false) {
             Ok(i) => i,
@@ -904,6 +914,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         let desc = info.desc.clone();
+        if let Some(class) = self.mref_bad_candidate(&q, m, desc.params.len()) {
+            if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {
+                self.diags.push(d);
+            }
+            return Expr::error(pos);
+        }
         let lookup = match self.mref_lookup(&q, m, &desc.params, targs.as_deref()) {
             Ok(l) => l,
             Err(e) => {
@@ -911,6 +927,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         };
+        if let Some(class) = lookup
+            .method
+            .and_then(|id| self.model().method(id))
+            .and_then(|info| self.bad_class_of(&info.ret))
+        {
+            if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {
+                self.diags.push(d);
+            }
+            return Expr::error(pos);
+        }
         if let Some(fragment) = self.inaccessible_receiver(&q, &lookup) {
             self.mref_error(
                 m,
