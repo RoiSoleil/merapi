@@ -470,6 +470,7 @@ errors/patterns-flow
 errors/preview-api-ct-sym
 errors/preview-disabled
 errors/preview-release
+errors/preview28-classfile-disabled
 errors/preview28-compact-ctor-return
 errors/preview28-compact-ctor-super
 errors/preview28-early-field-refs
@@ -622,6 +623,7 @@ lints/overloads
 lints/path
 lints/path-manifest
 lints/path-order
+lints/preview28-classfile
 lints/preview28-platform-classfile
 lints/preview28-platform-classfile-release
 lints/preview28-record-component-note
