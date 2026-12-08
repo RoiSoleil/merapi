@@ -308,3 +308,62 @@ fn static_access_warnings_read_like_ecj() {
         ]
     );
 }
+
+const STATIC_GENERIC: &str = r#"import java.util.function.Supplier;
+class G<T> {
+    static int f;
+    static int g() { return 0; }
+}
+class H extends G<String> {}
+public class U<W extends G<Integer>> {
+    void m(W w, H h) {
+        int a = H.f;
+        a = H.g();
+        Supplier<Integer> s = H::g;
+        a = w.f;
+        a = w.g();
+    }
+}
+"#;
+
+#[test]
+fn static_access_names_the_receiver_view_like_ecj() {
+    let Some(lines) = problems_with(STATIC_GENERIC, &["-21", "-warn:+static-access"]) else {
+        return;
+    };
+    let messages: Vec<&String> = lines.iter().filter(|l| l.contains("static")).collect();
+    assert_eq!(
+        messages,
+        [
+            "The static field G<String>.f should be accessed directly",
+            "The static method g() from the type G<String> should be accessed directly ",
+            "The static method g() from the type G<String> should be accessed directly ",
+            "The static field G<Integer>.f should be accessed in a static way",
+            "The static field G<Integer>.f should be accessed directly",
+            "The static method g() from the type G<Integer> should be accessed in a static way",
+            "The static method g() from the type G<Integer> should be accessed directly ",
+        ]
+    );
+}
+
+const RESTRICTED_MEMBERS: &str = r#"import java.util.List;
+class record {
+    private int unused;
+    void m() { int x = 0; if (false) { x++; } }
+}
+public class U {}
+"#;
+
+#[test]
+fn restricted_type_names_silence_their_type_like_ecj() {
+    let Some(lines) = problems(RESTRICTED_MEMBERS) else {
+        return;
+    };
+    let messages: Vec<&String> = lines.iter().filter(|l| !l.starts_with('\t')).collect();
+    assert_eq!(
+        messages,
+        [
+            "'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 16"
+        ]
+    );
+}

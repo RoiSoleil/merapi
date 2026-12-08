@@ -1191,23 +1191,26 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn ecj_static_owner(&self, site: Option<&Type>, owner: ClassId) -> String {
+    pub(crate) fn ecj_static_owner(&self, site: &Type, owner: ClassId) -> String {
         let short = crate::unused::Short(self.model());
-        match site.and_then(|t| self.types().as_super(t, owner)) {
+        match self.types().as_super(site, owner) {
             Some(t @ Type::Class(_)) => short.short_type(&t),
             _ => short.short_class(owner),
         }
     }
 
+    pub(crate) fn ecj_indirect(site: &Type, owner: ClassId) -> bool {
+        !matches!(site, Type::Class(c) if c.class == owner)
+    }
+
     pub(crate) fn ecj_static_field(
         &mut self,
         declaring: ClassId,
-        actual: ClassId,
-        site: Option<&Type>,
+        site: &Type,
+        via_type: bool,
         name: &str,
         at: Span,
     ) {
-        let via_type = site.is_none();
         let owner = self.ecj_static_owner(site, declaring);
         let args = [owner, name.to_string()];
         if !via_type {
@@ -1218,7 +1221,7 @@ impl Attr<'_, '_> {
                 &args,
             );
         }
-        if declaring != actual && self.class_accessible(declaring) {
+        if Self::ecj_indirect(site, declaring) && self.class_accessible(declaring) {
             self.warn(
                 "static",
                 crate::ecj_messages::INDIRECT_ACCESS_TO_STATIC_FIELD,
@@ -1231,8 +1234,7 @@ impl Attr<'_, '_> {
     pub(crate) fn ecj_static_method(
         &mut self,
         cand: &crate::resolve::Cand,
-        actual: Option<ClassId>,
-        site: Option<&Type>,
+        site: &Type,
         non_static: bool,
         at: Span,
     ) {
@@ -1252,7 +1254,7 @@ impl Attr<'_, '_> {
                 &args,
             );
         }
-        if actual.is_some_and(|a| a != cand.owner) {
+        if Self::ecj_indirect(site, cand.owner) {
             self.warn(
                 "static",
                 crate::ecj_messages::INDIRECT_ACCESS_TO_STATIC_METHOD,

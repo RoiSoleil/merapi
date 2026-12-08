@@ -1322,7 +1322,9 @@ pub fn compile(
             })
             .collect();
         let dead_code: Vec<merapi_check::ecjflow::Analysis> = match (&use_index, ecj_flow) {
-            (Some((_, tainted)), Some(o)) if o.dead_code || o.null || o.comparing_identical => {
+            (Some((_, tainted)), Some(o))
+                if o.dead_code || o.null || o.comparing_identical || ecj_unused_private =>
+            {
                 attributed
                     .par_iter()
                     .map(|(_, a)| {

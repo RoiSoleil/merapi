@@ -2924,7 +2924,7 @@ impl<'a> Walker<'a> {
     }
 
     fn note_dead_compound(&mut self, target: &SyntaxNode, flow: &Flow) {
-        if flow.tag() & UNREACHABLE != 0 && target.kind() == NAME_EXPR {
+        if flow.tag() & UNREACHABLE_OR_DEAD != 0 && target.kind() == NAME_EXPR {
             self.dead_compounds.push(crate::attr::pref(target));
         }
     }

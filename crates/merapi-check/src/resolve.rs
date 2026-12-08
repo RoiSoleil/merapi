@@ -883,7 +883,8 @@ impl Attr<'_, '_> {
                             .is_some_and(|i| i.flags.contains(Flags::STATIC))
                     {
                         let name_at = Span::new(self.cx.file, tok.text_range());
-                        self.ecj_static_field(f.class, c, None, &name, name_at);
+                        let site = self.types().this_type(c);
+                        self.ecj_static_field(f.class, &site, true, &name, name_at);
                     }
                     let e = self.field_expr(c, f, None, pos, at, true);
                     self.check_field_init(f, e.constant.is_some(), false, tok, pos, at);
@@ -972,9 +973,14 @@ impl Attr<'_, '_> {
                                 .is_some_and(|i| i.flags.contains(Flags::STATIC));
                             let site_ok = self.site_type_accessible(&e.ty);
                             let ecj = self.cx.sources.options.ecj.active;
-                            if is_static && ecj {
+                            if is_static
+                                && ecj
+                                && model
+                                    .field(f)
+                                    .is_some_and(|i| self.accessible(f.class, i.flags, class))
+                            {
                                 let name_at = Span::new(self.cx.file, tok.text_range());
-                                self.ecj_static_field(f.class, class, Some(&e.ty), &name, name_at);
+                                self.ecj_static_field(f.class, &e.ty, false, &name, name_at);
                             }
                             if is_static && site_ok && !ecj {
                                 self.lint_static_select("variable", f.class, at);

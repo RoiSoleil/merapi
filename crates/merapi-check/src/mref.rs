@@ -1008,7 +1008,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active
             && lookup.kind == Kind::Static
             && let Some(mid) = lookup.method
-            && self.types().erasure(q.ty()).class_id() != Some(mid.class)
+            && Self::ecj_indirect(q.ty(), mid.class)
         {
             let short = crate::unused::Short(self.model());
             let name = self
@@ -1016,7 +1016,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .method(mid)
                 .map(|i| i.name.to_string())
                 .unwrap_or_default();
-            let args = [short.short_class(mid.class), name, short.params(mid)];
+            let args = [
+                self.ecj_static_owner(q.ty(), mid.class),
+                name,
+                short.params(mid),
+            ];
             let whole = merapi_span::Span::new(self.cx.file, crate::unused::trimmed_range(node));
             self.warn(
                 "static",

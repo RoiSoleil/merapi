@@ -161,12 +161,7 @@ impl Config {
     }
 
     pub fn compliance_level(&self) -> u32 {
-        let compliance = self.compliance();
-        compliance
-            .strip_prefix("1.")
-            .unwrap_or(compliance)
-            .parse()
-            .unwrap_or(0)
+        version_to_level(self.compliance()).unwrap_or(LATEST)
     }
 
     fn put(&mut self, key: &str, value: &str) {
