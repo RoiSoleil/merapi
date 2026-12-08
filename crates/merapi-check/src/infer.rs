@@ -342,6 +342,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return (e.clone(), ArgType::Call(p.clone()), Some(a.clone()));
             }
             let mark = self.diags.len();
+            let found_mark = crate::find::mark();
             let nested_mark = self.cx.nested.borrow().len();
             self.poly_mode = true;
             self.last_partial = None;
@@ -350,6 +351,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let partial = self.last_partial.take();
             if let Some(p) = partial.filter(|_| !matches!(e.ty, Type::Error)) {
                 self.diags.truncate(mark);
+                crate::find::truncate(found_mark);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
                 self.poly_args.insert(key, (e.clone(), p.clone()));
                 return (e, ArgType::Call(p), Some(a.clone()));

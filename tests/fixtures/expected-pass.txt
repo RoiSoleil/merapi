@@ -952,3 +952,5 @@ lints/rawtypes-inherited-member-types
 lints/rawtypes-explicit-lambda-params
 lints/deprecation-parameterized-qualifier
 errors/raw-qualified-member-type
+lints/find-throwaway-passes
+lints/find-switch-yield

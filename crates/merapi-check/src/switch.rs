@@ -622,8 +622,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     }
                                 } else {
                                     let mark = self.diags.len();
+                                    let found_mark = crate::find::mark();
                                     let _ = self.value(&e);
                                     self.diags.truncate(mark);
+                                    crate::find::truncate(found_mark);
                                 }
                             } else if pattern_switch {
                                 self.pattern_switch_constant(
@@ -1092,8 +1094,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let r = f.receiver()?;
         let mark = self.diags.len();
+        let found_mark = crate::find::mark();
         let q = self.qualifier(&r, true, false);
         self.diags.truncate(mark);
+        crate::find::truncate(found_mark);
         let Resolved::Type(c) = q else {
             return None;
         };
@@ -1135,8 +1139,10 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn is_type_name(&mut self, e: &ast::Expr) -> bool {
         let mark = self.diags.len();
+        let found_mark = crate::find::mark();
         let r = self.qualifier(e, true, false);
         self.diags.truncate(mark);
+        crate::find::truncate(found_mark);
         matches!(r, Resolved::Type(_) | Resolved::TypeVar(_))
     }
 

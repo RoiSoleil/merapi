@@ -603,9 +603,13 @@ impl<'a> Attr<'a, '_> {
     fn attribute_nested(&mut self, index: usize, anon_super: Option<&[Type]>) -> Vec<CaptureRef> {
         let outers = self.nested_outers(index);
         let cx = self.cx;
-        let Some(mut a) =
-            crate::attr::attribute_with(cx.model, cx.types.mt, cx.sources, index, outers)
-        else {
+        let found = crate::find::mark();
+        let attributed =
+            crate::attr::attribute_with(cx.model, cx.types.mt, cx.sources, index, outers);
+        if self.speculative {
+            crate::find::truncate(found);
+        }
+        let Some(mut a) = attributed else {
             return Vec::new();
         };
         if !self.constant_only {

@@ -2049,8 +2049,10 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn method_ref_arg(&mut self, m: &ast::MethodRef) -> Option<ArgType<'c>> {
         let mark = self.diags.len();
+        let found_mark = crate::find::mark();
         let q = self.mref_qualifier(m)?;
         self.diags.truncate(mark);
+        crate::find::truncate(found_mark);
         let targs = self.mref_targs(m);
         let exact = self.mref_exact(&q, m, targs.as_deref());
         let array_ctor = m.is_constructor_ref() && matches!(q.ty(), Type::Array(_));

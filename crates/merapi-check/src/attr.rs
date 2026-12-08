@@ -2214,14 +2214,6 @@ pub fn attribute_with<'a>(
                         pos: field_pos,
                         block: None,
                     });
-                    if init.is_some()
-                        && sources.options.find != 0
-                        && let Some(d) = &d
-                    {
-                        let mut attr = Attr::new(&cx, is_static);
-                        let snapshot = attr.find_begin();
-                        attr.find_end(snapshot, d.syntax());
-                    }
                     if let Some(init) = &init
                         && is_static
                         && constant.is_some()
@@ -2246,7 +2238,11 @@ pub fn attribute_with<'a>(
                             && sources.options.value_classes();
                         attr.suppress |=
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
+                        let snapshot = attr.find_begin();
                         let value = attr.initializer(&init, &finfo.ty);
+                        if let Some(d) = &d {
+                            attr.find_end(snapshot, d.syntax());
+                        }
                         diagnostics.extend(attr.diags);
                         initializers.push(Initializer::Field {
                             is_static,

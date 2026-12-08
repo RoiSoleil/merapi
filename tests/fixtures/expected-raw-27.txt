@@ -724,6 +724,8 @@ lints/find-method-lambda
 lints/find-nested-contexts
 lints/find-nowarn
 lints/find-statements
+lints/find-switch-yield
+lints/find-throwaway-passes
 lints/identity
 lints/identity-release
 lints/identity-requires

@@ -624,12 +624,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.types().mt.is_some()
         {
             let mark = self.diags.len();
+            let found_mark = crate::find::mark();
             let v = self.expr(e);
             let nested_mark = self.cx.nested.borrow().len();
             let arg = self.conditional_arg(c);
             self.cx.nested.borrow_mut().truncate(nested_mark);
             if let Some(arg) = arg {
                 self.diags.truncate(mark);
+                crate::find::truncate(found_mark);
                 return (v, arg);
             }
             let t = ArgType::Standalone(self.arg_capture(&v));
@@ -637,12 +639,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if crate::infer::is_poly_call(&inner) && self.types().mt.is_some() {
             let mark = self.diags.len();
+            let found_mark = crate::find::mark();
             self.poly_mode = true;
             self.last_partial = None;
             let v = self.expr(e);
             self.poly_mode = false;
             if let Some(p) = self.last_partial.take().filter(|_| !v.is_error()) {
                 self.diags.truncate(mark);
+                crate::find::truncate(found_mark);
                 return (v, ArgType::Call(p));
             }
             let t = ArgType::Standalone(self.arg_capture(&v));
@@ -914,6 +918,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         let mark = self.diags.len();
+        let found_mark = crate::find::mark();
         let nested_mark = self.cx.nested.borrow().len();
         let (a, b) = match c.condition() {
             Some(ce) if bound => {
@@ -932,6 +937,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         self.diags.truncate(mark);
+        crate::find::truncate(found_mark);
         if !bound && self.classify_with(&t, &a) && self.classify_with(&e, &b) {
             self.cx.nested.borrow_mut().truncate(nested_mark);
             return None;
