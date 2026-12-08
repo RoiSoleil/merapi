@@ -1879,6 +1879,20 @@ impl Sources {
             if class_segments == 0 {
                 continue;
             }
+            if class_segments == 1 && self.options.ecj.active && !import.is_static() {
+                scope.diagnostics.push(
+                    Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
+                        .arg(texts[0].clone())
+                        .arg(String::new())
+                        .arg(texts[0].clone())
+                        .at(span(
+                            fid,
+                            name.syntax().text_range().start(),
+                            name.syntax().text_range().end(),
+                        )),
+                );
+                continue;
+            }
             let found = match dotted(class_segments) {
                 Ok(c) => Some(c),
                 Err(Some((owner, j))) => {

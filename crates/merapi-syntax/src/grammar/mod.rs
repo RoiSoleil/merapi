@@ -182,7 +182,7 @@ fn import_decl(p: &mut Parser<'_>) {
         module = true;
     }
     let name = p.start();
-    if ident_or_error(p) && !module && !p.at(DOT) {
+    if ident_or_error(p) && !module && !p.ecj && !p.at(DOT) {
         p.expect(DOT);
     }
     loop {
