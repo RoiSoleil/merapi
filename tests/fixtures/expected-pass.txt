@@ -972,3 +972,4 @@ lints/cast-redundant-javac-only
 basic/raw-qualifier-inherited-member-type
 modules/type-clashes-required-package
 errors/class-file-version-newer
+lints/classfile-order-enter-classes

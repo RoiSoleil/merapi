@@ -4365,9 +4365,10 @@ impl Sources {
         let parallel = rayon::current_num_threads() > 1;
         if parallel {
             use rayon::prelude::*;
-            (0..self.files.len())
-                .into_par_iter()
-                .for_each(|file| self.read_imported_classes(model, file));
+            (0..self.files.len()).into_par_iter().for_each(|file| {
+                let _read = merapi_model::ReadUnit::enter_phase(model, 1, file);
+                self.read_imported_classes(model, file);
+            });
         }
         let mut out = Vec::new();
         let mut import_slots = Vec::new();
@@ -4381,11 +4382,13 @@ impl Sources {
             .filter(|&index| eager(&self.classes()[index]) && !self.inside_local(index))
             .collect();
         for &index in &roots {
+            let _read = merapi_model::ReadUnit::enter_phase(model, 2, index);
             self.supers(model, index);
         }
         if parallel {
             use rayon::prelude::*;
             roots.par_iter().for_each(|&index| {
+                let _read = merapi_model::ReadUnit::enter_phase(model, 5, 0);
                 model.complete_speculatively(self.classes()[index].id);
             });
         }
@@ -4393,6 +4396,7 @@ impl Sources {
             if !eager(&self.classes()[index]) || self.inside_local(index) {
                 continue;
             }
+            let _read = merapi_model::ReadUnit::enter_phase(model, 4, index);
             out.extend(self.supers(model, index).diagnostics.iter().cloned());
             if let Some(header) = self.header(model, index) {
                 out.extend(self.header_diagnostics(model, header));

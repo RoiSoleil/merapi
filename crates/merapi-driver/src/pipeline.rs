@@ -576,7 +576,7 @@ fn merge_classfile(
     unit: usize,
     own_only: bool,
 ) -> Vec<Diagnostic> {
-    let unit = unit as u64;
+    let unit = unit as u64 + 1;
     let mut reached = Vec::with_capacity(diagnostics.len());
     let mut max = 0u32;
     for d in diagnostics {

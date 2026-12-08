@@ -234,7 +234,7 @@ thread_local! {
 }
 
 fn set_read_unit(unit: Option<(usize, merapi_span::FileId)>) {
-    READ_AT.with(|r| r.set(unit.map_or(u64::MAX, |(u, _)| (u as u64) << 32)));
+    READ_AT.with(|r| r.set(unit.map_or(u64::MAX, |(u, _)| (u as u64 + 1) << 32)));
     READ_FILE.with(|f| f.set(unit.map(|(_, file)| file)));
 }
 
@@ -245,6 +245,14 @@ impl ReadUnit {
     pub fn enter(model: &Model, unit: usize, file: merapi_span::FileId) -> ReadUnit {
         if model.classfile_lint.load(Ordering::Relaxed) != 0 {
             set_read_unit(Some((unit, file)));
+        }
+        ReadUnit(())
+    }
+
+    pub fn enter_phase(model: &Model, phase: u32, index: usize) -> ReadUnit {
+        if model.classfile_lint.load(Ordering::Relaxed) != 0 {
+            READ_AT.with(|r| r.set(u64::from(phase) << 28 | index as u64));
+            READ_FILE.with(|f| f.set(None));
         }
         ReadUnit(())
     }
