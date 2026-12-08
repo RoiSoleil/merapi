@@ -155,6 +155,7 @@ basic/lambda-review
 basic/lambda-streams
 basic/lambda-switch-pending-thrown
 basic/lambda-wildcard-arg-reattributed
+basic/local-anon-in-local-super-call
 basic/logic
 basic/m2-regressions
 basic/member-type-package-chain
@@ -417,6 +418,7 @@ errors/duplicate-type-parameters
 errors/eager-capture-lambda-return
 errors/eager-deferred-check-scope
 errors/early-assign-final-lambda
+errors/early-assignment-release24
 errors/early-construction-method
 errors/early-construction-refs
 errors/early-construction-this
@@ -426,6 +428,7 @@ errors/early-indirect-outer-capture
 errors/early-qualified-field-read
 errors/early-qualified-this-assign
 errors/early-qualified-this-assign-release21
+errors/early-reference-messages
 errors/early-super-field-javac28
 errors/enclosing-class-non-denotable
 errors/enum-constant-body-position
@@ -446,10 +449,13 @@ errors/field-ambiguity-scopes
 errors/field-ambiguous-through-superinterfaces
 errors/final-assign
 errors/final-fields-attr
+errors/find-with-errors
 errors/flexible-ctor-errors
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
+errors/foreach-typevar-implicit-lambda
+errors/foreach-typevar-wildcard-reiterated
 errors/functional-thrown-nested-generic
 errors/generic-class-static-context
 errors/generic-method-same-signature
@@ -505,6 +511,8 @@ errors/late-super-paren-this
 errors/local-class-static-context
 errors/local-interface-source-15
 errors/lossy
+errors/lower-error-after-flow
+errors/lower-error-before-flow
 errors/member-class-modifiers
 errors/merged-abstract-thrown
 errors/method-reference-qualifier-checks
@@ -607,9 +615,15 @@ errors/release8-api
 errors/release8-bootclasspath-append-conflict
 errors/repeated-interface
 errors/resource-variable-below-9
+errors/restricted-annotated-dims
+errors/restricted-annotated-dims-members
+errors/restricted-annotated-dims-members-release10
+errors/restricted-annotated-dims-release10
 errors/restricted-array-member-positions
 errors/restricted-lambda-array-params
 errors/restricted-lambda-array-params-release10
+errors/restricted-lambda-varargs-params
+errors/restricted-lambda-varargs-params-release10
 errors/restricted-method-return
 errors/restricted-names-patterns
 errors/restricted-names-release15
@@ -719,6 +733,14 @@ lints/classfile-param-annotations-parameters
 lints/dangling-doc-comments
 lints/deprecated-types
 lints/exports
+lints/find-boolean-numeric
+lints/find-diamond
+lints/find-diamond-release8
+lints/find-local
+lints/find-method-lambda
+lints/find-nested-contexts
+lints/find-nowarn
+lints/find-statements
 lints/identity
 lints/identity-release
 lints/identity-requires
