@@ -2753,7 +2753,7 @@ impl<'a> Walker<'a> {
                     AssertKind::None => Flow::U(self.expr(&a, flow).unconditional_inits()),
                 };
                 if pass {
-                    flow = self.rl_passed_to_outside(&a, flow, false);
+                    flow = self.rl_passed_to_invocation(node, &a, i, flow);
                 }
             }
         }
@@ -3843,6 +3843,13 @@ impl<'a> Walker<'a> {
             Some((pre, loc, l)) => self.rl_resource_assignment(&pre, &mut flow, loc, &rhs, &l),
             None if self.rl_on() => {
                 let field = local.is_none() && matches!(lhs.kind(), NAME_EXPR | FIELD_ACCESS);
+                if field
+                    && self.opts.leak_owning
+                    && flow.reach_mode() == REACHABLE
+                    && (self.rl_any_closeable(&rhs) || self.rl_null_typed(&rhs))
+                {
+                    self.rl_field_assignment(&lhs, &rhs, &mut flow);
+                }
                 self.rl_clean_up_after_assignment(field, &rhs)
             }
             None => {}

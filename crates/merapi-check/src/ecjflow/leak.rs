@@ -20,6 +20,23 @@ const REPORTED_DEFINITIVE_LEAK: u32 = 64;
 const FOREACH_ELEMENT_VAR: u32 = 128;
 const TWR_EFFECTIVELY_FINAL: u32 = 256;
 
+const NOT_OWNED: i8 = -2;
+const OWNED_PER_DEFAULT: i8 = 1;
+const OWNED: i8 = 2;
+
+pub(super) const TAG_OWNING: u8 = 1;
+pub(super) const TAG_NOT_OWNING: u8 = 2;
+
+fn owning_state(tags: u8, default: i8) -> i8 {
+    if tags == TAG_OWNING {
+        OWNED
+    } else if tags == TAG_NOT_OWNING {
+        NOT_OWNED
+    } else {
+        default
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LocKind {
     Decl,
@@ -52,6 +69,8 @@ struct Ftv {
     current_assignment: Option<Loc>,
     mod_ctxs: Option<Vec<usize>>,
     acquisition: Option<TextSize>,
+    owning: i8,
+    param_owning: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -314,6 +333,8 @@ impl Walker<'_> {
             }
         }
         let method = Some(self.rl_method_of(scope));
+        let param_owning =
+            original.is_some_and(|l| l.param && self.facts.owning_params.contains(&l.pos));
         let id = self.leak.ftvs.len();
         self.leak.ftvs.push(Ftv {
             name,
@@ -332,12 +353,22 @@ impl Walker<'_> {
             current_assignment: None,
             mod_ctxs: None,
             acquisition: None,
+            owning: 0,
+            param_owning,
         });
         self.leak.scopes[scope].trackers.push(id);
         if status != 0 {
             flow.mark_null_status(var, status);
         }
         id
+    }
+
+    fn rl_attach(&mut self, t: usize, l: &Local) {
+        let param_owning = l.param && self.facts.owning_params.contains(&l.pos);
+        let f = &mut self.leak.ftvs[t];
+        f.original = Some(l.var);
+        f.param = l.param;
+        f.param_owning = param_owning;
     }
 
     fn rl_local_range(&self, l: &Local) -> TextRange {
@@ -453,7 +484,111 @@ impl Walker<'_> {
     }
 
     fn rl_is_not_owned(&self, t: usize) -> bool {
+        if self.opts.leak_owning {
+            return self.leak.ftvs[t].owning < 0;
+        }
         self.leak.ftvs[t].state & OWNED_BY_OUTSIDE != 0
+    }
+
+    fn rl_call_tags(&self, call: &SyntaxNode) -> u8 {
+        self.facts
+            .owning_calls
+            .get(&key(call))
+            .map_or(0, |(m, _)| *m)
+    }
+
+    fn rl_param_tags(&self, call: &SyntaxNode, rank: usize) -> u8 {
+        self.facts
+            .owning_calls
+            .get(&key(call))
+            .and_then(|(_, p)| p.get(rank.min(p.len().saturating_sub(1))).copied())
+            .unwrap_or(0)
+    }
+
+    fn rl_field_tags(&self, lhs: &SyntaxNode) -> Option<u8> {
+        let lhs = strip(lhs);
+        let name = match lhs.kind() {
+            NAME_EXPR => lhs.text().to_string(),
+            FIELD_ACCESS => {
+                let f = ast::FieldAccess::cast(lhs.clone())?;
+                if f.receiver()?.syntax().kind() != THIS_EXPR {
+                    return None;
+                }
+                f.name()?.text().to_string()
+            }
+            _ => return None,
+        };
+        let name: String = name.chars().filter(|c| !c.is_whitespace()).collect();
+        let body = lhs
+            .ancestors()
+            .find(|a| matches!(a.kind(), CLASS_BODY | ENUM_BODY))?;
+        Some(
+            self.facts
+                .field_tags
+                .get(&(body.text_range().start(), name))
+                .copied()
+                .unwrap_or(0),
+        )
+    }
+
+    pub(super) fn rl_field_assignment(
+        &mut self,
+        lhs: &SyntaxNode,
+        rhs: &SyntaxNode,
+        flow: &mut Flow,
+    ) {
+        if self.rl_null_typed(rhs) {
+            return;
+        }
+        let Some(t) = self.rl_tracking_variable(rhs, flow) else {
+            return;
+        };
+        let Some(tags) = self.rl_field_tags(lhs) else {
+            return;
+        };
+        if tags & TAG_NOT_OWNING != 0 {
+            return;
+        }
+        if tags & TAG_OWNING != 0 {
+            self.rl_mark_null_status(t, flow, NON_NULL);
+        } else {
+            self.leak.ftvs[t].state |= SHARED_WITH_OUTSIDE;
+        }
+    }
+
+    fn rl_enclosing_method_tags(&self, node: &SyntaxNode) -> u8 {
+        node.ancestors()
+            .find(|a| matches!(a.kind(), METHOD_DECL | CONSTRUCTOR_DECL | LAMBDA_EXPR))
+            .filter(|a| a.kind() != LAMBDA_EXPR)
+            .and_then(|a| self.facts.method_tags.get(&a.text_range().start()).copied())
+            .unwrap_or(0)
+    }
+
+    pub(super) fn rl_passed_to_invocation(
+        &mut self,
+        call: &SyntaxNode,
+        arg: &SyntaxNode,
+        rank: usize,
+        flow: Flow,
+    ) -> Flow {
+        if !self.opts.leak_owning {
+            return self.rl_passed_to_outside(arg, flow, false);
+        }
+        let mut flow = flow;
+        if let Some(t) = self.rl_tracking_variable(arg, &mut flow) {
+            let tags = self.rl_param_tags(call, rank);
+            if tags == TAG_OWNING {
+                for c in self.rl_connected(t) {
+                    let v = self.leak.ftvs[c].var;
+                    flow.mark_as_definitely_non_null(v);
+                    self.mark_finally_null_status(self.cur, v, NON_NULL);
+                    self.leak.ftvs[c].state = OWNED_BY_OUTSIDE;
+                }
+            } else if tags != TAG_NOT_OWNING {
+                self.leak.ftvs[t].state |= SHARED_WITH_OUTSIDE;
+            }
+        }
+        flow
     }
 
     fn rl_has_definitely_no_resource(&self, t: usize, flow: &Flow) -> bool {
@@ -834,6 +969,11 @@ impl Walker<'_> {
                 self.leak.ftvs[t].current_assignment = Some(loc);
                 tracker = Some(t);
             }
+            if let Some(t) = tracker
+                && self.rl_call_tags(&rhs) & TAG_NOT_OWNING == 0
+            {
+                self.leak.ftvs[t].owning = OWNED;
+            }
         } else if rhs.kind() == CAST_EXPR
             && let Some(i) = cast_operand(&rhs)
         {
@@ -1082,6 +1222,9 @@ impl Walker<'_> {
                             resource: false,
                         };
                         let t = self.rl_ftv(name, ca.range, scope, Some(&l), flow, true, NULL, cur);
+                        if self.opts.leak_owning {
+                            self.leak.ftvs[t].owning = OWNED;
+                        }
                         self.leak.exprs.insert(k, t);
                         self.leak.locals.insert(o.slot, t);
                         let mut s = self.leak.cur;
@@ -1133,6 +1276,30 @@ impl Walker<'_> {
             if let Some(t) = self.leak.exprs.remove(&k) {
                 self.rl_withdraw(t);
             }
+            return flow;
+        }
+        if self.opts.leak_owning {
+            let mut flow = flow;
+            let tags = self.rl_call_tags(node);
+            let initial = if tags == TAG_NOT_OWNING {
+                NON_NULL
+            } else {
+                NULL
+            };
+            let t = match self.leak.exprs.get(&k).copied() {
+                None => {
+                    let t = self.rl_unassigned(trimmed_call_range(node), &mut flow, initial);
+                    self.leak.ftvs[t].owning = owning_state(tags, OWNED_PER_DEFAULT);
+                    self.leak.exprs.insert(k, t);
+                    t
+                }
+                Some(t) => {
+                    let v = self.leak.ftvs[t].var;
+                    flow.mark_null_status(v, initial);
+                    t
+                }
+            };
+            self.leak.ftvs[t].acquisition = Some(k);
             return flow;
         }
         if let Some(t) = self.leak.exprs.remove(&k) {
@@ -1219,6 +1386,9 @@ impl Walker<'_> {
     }
 
     pub(super) fn rl_clean_up_after_assignment(&mut self, field: bool, e: &SyntaxNode) {
+        if field && self.opts.leak_owning {
+            return;
+        }
         let e = unwrap_assign_cast(e);
         match e.kind() {
             NEW_EXPR | METHOD_CALL => {
@@ -1243,6 +1413,10 @@ impl Walker<'_> {
     }
 
     pub(super) fn rl_clean_up_unassigned(&mut self, node: &SyntaxNode, flow: &Flow) {
+        self.rl_clean_up_unassigned_at(node, flow, false);
+    }
+
+    fn rl_clean_up_unassigned_at(&mut self, node: &SyntaxNode, flow: &Flow, missing_owning: bool) {
         let Some(s) = self.leak.cur else {
             return;
         };
@@ -1276,6 +1450,13 @@ impl Walker<'_> {
                 for c in self.rl_connected(t) {
                     self.leak.ftvs[c].state |= flag;
                 }
+            } else if missing_owning && self.opts.leak_owning {
+                let name = self.facts.owning_simple.clone();
+                self.report(
+                    em::SHOULD_MARK_METHOD_AS_OWNING,
+                    &[&name],
+                    node.text_range(),
+                );
             }
             self.rl_withdraw(t);
             if n.kind() == NEW_EXPR {
@@ -1341,7 +1522,7 @@ impl Walker<'_> {
                             }
                         }
                         self.leak.locals.insert(l.var.slot, rt);
-                        self.leak.ftvs[rt].original = Some(l.var);
+                        self.rl_attach(rt, l);
                     }
                 }
             } else if let Some(p) = previous {
@@ -1381,10 +1562,11 @@ impl Walker<'_> {
                 let rt = self.rl_analyse_closeable_expression(flow, l, loc, &rhs_s, None);
                 if let Some(rt) = rt {
                     self.leak.locals.insert(l.var.slot, rt);
-                    self.leak.ftvs[rt].original = Some(l.var);
-                    if self.leak.ftvs[rt].state
-                        & (SHARED_WITH_OUTSIDE | OWNED_BY_OUTSIDE | FOREACH_ELEMENT_VAR)
-                        == 0
+                    self.rl_attach(rt, l);
+                    if !self.opts.leak_owning
+                        && self.leak.ftvs[rt].state
+                            & (SHARED_WITH_OUTSIDE | OWNED_BY_OUTSIDE | FOREACH_ELEMENT_VAR)
+                            == 0
                     {
                         self.rl_mark_null_status(rt, flow, NULL);
                     }
@@ -1454,18 +1636,26 @@ impl Walker<'_> {
                 if self.rl_files(&e) {
                     return Some(self.rl_for_local(l, loc.range, flow, true, NULL, None));
                 }
+                if self.opts.leak_owning && e.kind() == METHOD_CALL {
+                    let status = if self.rl_call_tags(&e) & TAG_NOT_OWNING != 0 {
+                        NON_NULL
+                    } else {
+                        NULL
+                    };
+                    return Some(self.rl_for_local(l, loc.range, flow, true, status, None));
+                }
                 let t = self.rl_for_local(l, loc.range, flow, true, POTENTIALLY_NULL, None);
-                if !producer {
+                if !producer && !self.opts.leak_owning {
                     self.leak.ftvs[t].state |= SHARED_WITH_OUTSIDE;
                 }
                 return Some(t);
             }
-            FIELD_ACCESS => {
+            FIELD_ACCESS if !self.opts.leak_owning => {
                 let t = self.rl_for_local(l, loc.range, flow, true, UNKNOWN, None);
                 self.leak.ftvs[t].state |= OWNED_BY_OUTSIDE;
                 return Some(t);
             }
-            NAME_EXPR if self.local_of(&e).is_none() => {
+            NAME_EXPR if self.local_of(&e).is_none() && !self.opts.leak_owning => {
                 let t = self.rl_for_local(l, loc.range, flow, true, UNKNOWN, None);
                 self.leak.ftvs[t].state |= OWNED_BY_OUTSIDE;
                 return Some(t);
@@ -1550,14 +1740,23 @@ impl Walker<'_> {
 
     pub(super) fn rl_return_expression(&mut self, e: &SyntaxNode, flow: Flow) -> Flow {
         let mut flow = flow;
+        let tags = self.rl_enclosing_method_tags(e);
+        let mut without_owning = false;
         if let Some(t) = self.rl_tracking_variable(e, &mut flow) {
+            let mut delegating = true;
+            if self.opts.leak_owning {
+                without_owning = tags == 0;
+                delegating = tags & TAG_NOT_OWNING == 0;
+            }
             let here = self.leak.cur.map(|c| self.rl_method_of(c));
-            if here != self.leak.ftvs[t].method {
+            if here != self.leak.ftvs[t].method && delegating {
                 self.leak.ftvs[t].state |= CLOSED_IN_NESTED_METHOD;
             }
-            flow = self.rl_passed_to_outside(e, flow, true);
+            if delegating {
+                flow = self.rl_passed_to_outside(e, flow, true);
+            }
         }
-        self.rl_clean_up_unassigned(e, &flow);
+        self.rl_clean_up_unassigned_at(e, &flow, without_owning);
         flow
     }
 
@@ -1878,8 +2077,31 @@ impl Walker<'_> {
             if let Some(rv) = return_var
                 && self.rl_inner_chain(t).contains(&rv)
             {
-                self.leak.ftvs[t].state |= REPORTED_DEFINITIVE_LEAK;
-                continue;
+                if self.opts.leak_owning {
+                    let tags = ret.map_or(0, |r| self.rl_enclosing_method_tags(r));
+                    if tags & TAG_OWNING == 0 {
+                        let original_param = self.leak.ftvs[t].original.is_some()
+                            && self.leak.ftvs[t].param
+                            && !self.leak.ftvs[t].param_owning;
+                        if original_param {
+                            self.leak.ftvs[t].state |= SHARED_WITH_OUTSIDE;
+                        } else if tags & TAG_NOT_OWNING == 0 {
+                            if let Some(l) = loc {
+                                let name = self.facts.owning_simple.clone();
+                                self.report(em::SHOULD_MARK_METHOD_AS_OWNING, &[&name], l.range);
+                            }
+                            self.rl_withdraw(t);
+                        }
+                        if !exit_at_end {
+                            continue;
+                        }
+                    } else {
+                        self.leak.ftvs[t].state |= SHARED_WITH_OUTSIDE;
+                    }
+                } else {
+                    self.leak.ftvs[t].state |= REPORTED_DEFINITIVE_LEAK;
+                    continue;
+                }
             }
             if loc.is_some() && self.rl_has_definitely_no_resource(t, flow) {
                 continue;

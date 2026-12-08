@@ -1431,6 +1431,18 @@ pub fn compile(
         let this_escape = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("this-escape"));
+        let owning_names = options.ecj.as_ref().and_then(|c| {
+            (c.get("org.eclipse.jdt.core.compiler.annotation.resourceanalysis") == "enabled").then(
+                || {
+                    (
+                        c.get("org.eclipse.jdt.core.compiler.annotation.owning")
+                            .to_string(),
+                        c.get("org.eclipse.jdt.core.compiler.annotation.notowning")
+                            .to_string(),
+                    )
+                },
+            )
+        });
         let ecj_flow = options
             .ecj
             .as_ref()
@@ -1457,6 +1469,7 @@ pub fn compile(
                 ]
                 .iter()
                 .any(|k| c.enabled(k)),
+                leak_owning: owning_names.is_some(),
             });
         let mut use_index = options.ecj.is_some().then(|| {
             let errors = entered
@@ -1504,7 +1517,14 @@ pub fn compile(
                 attributed
                     .par_iter()
                     .map(|(_, a)| {
-                        merapi_check::ecjflow::analyse(&sources_db, &types, &a.units, tainted, o)
+                        merapi_check::ecjflow::analyse(
+                            &sources_db,
+                            &types,
+                            &a.units,
+                            tainted,
+                            o,
+                            owning_names.as_ref().map(|(o, n)| (o.as_str(), n.as_str())),
+                        )
                     })
                     .collect()
             }

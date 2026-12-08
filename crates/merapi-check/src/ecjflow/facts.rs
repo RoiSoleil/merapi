@@ -56,6 +56,142 @@ pub struct Facts {
     pub closeables: FxHashMap<TextSize, u8>,
     pub null_typed: FxHashSet<TextSize>,
     pub calls: FxHashMap<TextSize, Call>,
+    pub owning_calls: FxHashMap<TextSize, (u8, Vec<u8>)>,
+    pub method_tags: FxHashMap<TextSize, u8>,
+    pub owning_params: FxHashSet<TextSize>,
+    pub owning_simple: String,
+    pub field_tags: FxHashMap<(TextSize, String), u8>,
+}
+
+pub struct OwningNames<'a> {
+    pub sources: &'a crate::enter::Sources,
+    pub owning: &'a str,
+    pub not_owning: &'a str,
+}
+
+impl OwningNames<'_> {
+    fn matches(name: &str, full: &str) -> bool {
+        let name: String = name.chars().filter(|c| !c.is_whitespace()).collect();
+        name == full || full.rsplit('.').next() == Some(name.as_str())
+    }
+
+    fn tags(&self, mods: Option<merapi_syntax::ast::Modifiers>) -> u8 {
+        let mut tags = 0;
+        if let Some(m) = mods {
+            for a in m.annotations() {
+                let Some(n) = a.name() else {
+                    continue;
+                };
+                let t = n.text().to_string();
+                if Self::matches(&t, self.owning) {
+                    tags |= super::leak::TAG_OWNING;
+                } else if Self::matches(&t, self.not_owning) {
+                    tags |= super::leak::TAG_NOT_OWNING;
+                }
+            }
+        }
+        tags
+    }
+
+    fn decl_tags(&self, decl: &merapi_syntax::SyntaxNode) -> (u8, Vec<(TextSize, u8)>) {
+        use merapi_syntax::ast::{AstNode, Modifiers, Parameter, ParameterList};
+        let mods = decl.children().find_map(Modifiers::cast);
+        let params = decl
+            .children()
+            .find_map(ParameterList::cast)
+            .map(|l| {
+                l.params()
+                    .map(|p: Parameter| {
+                        let pos = p
+                            .name()
+                            .map_or(p.syntax().text_range().start(), |n| n.text_range().start());
+                        (pos, self.tags(p.modifiers()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        (self.tags(mods), params)
+    }
+
+    fn members(&self, class: merapi_model::ClassId) -> Vec<merapi_syntax::SyntaxNode> {
+        use merapi_syntax::SyntaxKind::*;
+        let Some(index) = self.sources.class_index(class) else {
+            return Vec::new();
+        };
+        let Some(node) = self.sources.class_node(index) else {
+            return Vec::new();
+        };
+        node.children()
+            .filter(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
+            .flat_map(|b| b.children().collect::<Vec<_>>())
+            .filter(|m| matches!(m.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+            .collect()
+    }
+
+    fn class_tags(&self, class: merapi_model::ClassId) -> u8 {
+        use merapi_syntax::ast::{AstNode, Modifiers};
+        let Some(index) = self.sources.class_index(class) else {
+            return 0;
+        };
+        let Some(node) = self.sources.class_node(index) else {
+            return 0;
+        };
+        self.tags(node.children().find_map(Modifiers::cast))
+    }
+
+    fn fields(&self, class: merapi_model::ClassId) -> Vec<(TextSize, String, u8)> {
+        use merapi_syntax::SyntaxKind::*;
+        use merapi_syntax::ast::{AstNode, FieldDecl};
+        let Some(index) = self.sources.class_index(class) else {
+            return Vec::new();
+        };
+        let Some(node) = self.sources.class_node(index) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for body in node
+            .children()
+            .filter(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
+        {
+            for f in body.children().filter_map(FieldDecl::cast) {
+                let tags = self.tags(f.modifiers());
+                for d in f.declarators() {
+                    if let Some(n) = d.name() {
+                        out.push((body.text_range().start(), n.text().to_string(), tags));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn lookup(
+        &self,
+        class: merapi_model::ClassId,
+        name: &str,
+        count: usize,
+    ) -> Option<(u8, Vec<u8>)> {
+        use merapi_syntax::SyntaxKind::*;
+        use merapi_syntax::ast::{AstNode, MethodDecl};
+        for m in self.members(class) {
+            let matches_name = if name == "<init>" {
+                m.kind() == CONSTRUCTOR_DECL
+            } else {
+                m.kind() == METHOD_DECL
+                    && MethodDecl::cast(m.clone())
+                        .and_then(|d| d.name())
+                        .is_some_and(|n| n.text() == name)
+            };
+            if !matches_name {
+                continue;
+            }
+            let (tags, params) = self.decl_tags(&m);
+            if params.len() == count {
+                return Some((tags, params.into_iter().map(|(_, t)| t).collect()));
+            }
+        }
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +226,7 @@ struct Collect<'a> {
     types: &'a Types<'a>,
     tries: Vec<TryFrame>,
     leak: bool,
+    owning: Option<&'a OwningNames<'a>>,
 }
 
 fn is_base(t: &Type) -> bool {
@@ -251,6 +388,12 @@ impl Collect<'_> {
             let bits = self.closeable_bits(&e.ty);
             self.facts.closeables.insert(e.pos, bits);
         }
+        if let Some(o) = self.owning
+            && let ExprKind::New { class, args, .. } = &e.kind
+            && let Some(tags) = o.lookup(*class, "<init>", args.len())
+        {
+            self.facts.owning_calls.insert(e.pos, tags);
+        }
         if let ExprKind::Invoke {
             kind, method, args, ..
         } = &e.kind
@@ -298,6 +441,11 @@ impl Collect<'_> {
             } else {
                 0
             };
+            if let Some(o) = self.owning
+                && let Some(tags) = o.lookup(declaring, name, args.len())
+            {
+                self.facts.owning_calls.insert(e.pos, tags);
+            }
             let fluent = !is_static && self.fluent(declaring, &e.ty);
             self.facts.calls.insert(
                 e.pos,
@@ -361,6 +509,13 @@ impl Collect<'_> {
             return 0;
         }
         match (t, erased.class_id()) {
+            (Type::Class(_), Some(c))
+                if self
+                    .owning
+                    .is_some_and(|o| o.class_tags(c) & super::leak::TAG_NOT_OWNING != 0) =>
+            {
+                CLOSEABLE | RESOURCE_FREE
+            }
             (Type::Class(_), Some(c)) => CLOSEABLE | self.whitelist(c, 0),
             _ => CLOSEABLE,
         }
@@ -679,7 +834,12 @@ impl Collect<'_> {
     }
 }
 
-pub fn collect(types: &Types<'_>, units: &[ClassUnit], leak: bool) -> FxHashMap<FileId, Facts> {
+pub fn collect(
+    types: &Types<'_>,
+    units: &[ClassUnit],
+    leak: bool,
+    owning: Option<&OwningNames<'_>>,
+) -> FxHashMap<FileId, Facts> {
     let mut frames: FxHashMap<u32, &[LocalVar]> = FxHashMap::default();
     for unit in units {
         for m in &unit.methods {
@@ -697,6 +857,23 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit], leak: bool) -> FxHashMap<
     let mut by_file: FxHashMap<FileId, Facts> = FxHashMap::default();
     for unit in units {
         let facts = by_file.entry(unit.file).or_default();
+        if let Some(o) = owning {
+            facts.owning_simple = o.owning.rsplit('.').next().unwrap_or(o.owning).to_string();
+            for (body, name, tags) in o.fields(unit.class) {
+                facts.field_tags.insert((body, name), tags);
+            }
+            for m in o.members(unit.class) {
+                let (tags, params) = o.decl_tags(&m);
+                if tags != 0 {
+                    facts.method_tags.insert(m.text_range().start(), tags);
+                }
+                for (pos, t) in params {
+                    if t & super::leak::TAG_OWNING != 0 {
+                        facts.owning_params.insert(pos);
+                    }
+                }
+            }
+        }
         for (f, l) in &frames {
             facts.frame_sizes.entry(*f).or_insert(l.len() as u32);
         }
@@ -710,6 +887,7 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit], leak: bool) -> FxHashMap<
                 types,
                 tries: Vec::new(),
                 leak,
+                owning,
             };
             c.declare_all();
             if let Some(b) = &m.body {
@@ -733,6 +911,7 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit], leak: bool) -> FxHashMap<
                         types,
                         tries: Vec::new(),
                         leak,
+                        owning,
                     };
                     c.declare_all();
                     c.expr(value);
@@ -752,6 +931,7 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit], leak: bool) -> FxHashMap<
                         types,
                         tries: Vec::new(),
                         leak,
+                        owning,
                     };
                     c.declare_all();
                     c.block(body);

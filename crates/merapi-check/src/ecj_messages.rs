@@ -166,6 +166,11 @@ pub const MANDATORY_CLOSE_NOT_SHOWN_AT_EXIT: MessageKey = ecj(
     "Mandatory close of resource '{0}' has not been shown at this location",
 );
 
+pub const SHOULD_MARK_METHOD_AS_OWNING: MessageKey = ecj(
+    "W4548",
+    "Enclosing method should be tagged as '@{0}' to pass the responsibility for the returned resource to the caller",
+);
+
 pub const EXPLICITLY_CLOSED_AUTOCLOSEABLE: MessageKey = ecj(
     "W4547",
     "Resource '{0}' should be managed by try-with-resource",

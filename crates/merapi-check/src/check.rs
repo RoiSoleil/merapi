@@ -1388,6 +1388,9 @@ impl ClassCx<'_> {
                 if compat {
                     continue;
                 }
+                if self.sources.options.ecj.active && !mt.is_same_type(t1, t2) {
+                    continue;
+                }
                 let params = self.types.display_list(&st2.params);
                 let at = Span::new(self.file, TextRange::empty(pos));
                 let d = if mt.is_same_type(t1, t2) {
@@ -1522,7 +1525,7 @@ impl ClassCx<'_> {
                     (abstracts[0], "abstract and default")
                 };
                 let key = (name, mty.params.to_vec());
-                if !reported.contains(&key) {
+                if !reported.contains(&key) && !self.sources.options.ecj.active {
                     reported.push(key);
                     let kind = self.types.kind_name(self.class);
                     let frag = format!(

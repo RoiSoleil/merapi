@@ -19,6 +19,7 @@ pub struct Options {
     pub asserts: bool,
     pub comparing_identical: bool,
     pub leak: bool,
+    pub leak_owning: bool,
 }
 
 pub type Analysis = (Vec<Diagnostic>, Vec<(FileId, TextSize)>);
@@ -29,8 +30,14 @@ pub fn analyse(
     units: &[ClassUnit],
     tainted: &Tainted,
     options: Options,
+    owning: Option<(&str, &str)>,
 ) -> Analysis {
-    let facts = facts::collect(types, units, options.leak);
+    let names = owning.map(|(o, n)| facts::OwningNames {
+        sources,
+        owning: o,
+        not_owning: n,
+    });
+    let facts = facts::collect(types, units, options.leak, names.as_ref());
     let empty = facts::Facts::default();
     let mut out = Vec::new();
     let mut dead = Vec::new();
