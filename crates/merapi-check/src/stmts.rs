@@ -72,6 +72,7 @@ impl Attr<'_, '_> {
         if let Some(spec) = t.resources() {
             for r in spec.resources() {
                 let rnode = r.syntax().clone();
+                let find = self.find_begin();
                 let (var, init, declared, pos, ty, non_null) = match r.declarator() {
                     Some(d) => {
                         let Some(name_tok) = d.name() else {
@@ -171,6 +172,7 @@ impl Attr<'_, '_> {
                         (var, v, false, pos, ty, false)
                     }
                 };
+                self.find_end(find, &rnode);
                 if declared {
                     let at = node_span(self.cx.file, pos, &rnode);
                     self.lint_resource_close(&ty, at);

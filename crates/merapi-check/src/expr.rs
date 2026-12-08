@@ -1787,6 +1787,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
             at,
         );
+        self.find_new_probe(node, &created);
 
         if matches!(call.kind, ExprKind::Error) && !call.is_error() {
             return call;

@@ -427,7 +427,11 @@ pub fn method(
                     );
                 }
                 stmts_iter.next();
-                let (call, is_this) = attr.ctor_invocation(&mc);
+                let (call, is_this) = if legacy {
+                    attr.ctor_invocation(&mc)
+                } else {
+                    attr.analyze_stmt(es.syntax(), |a| a.ctor_invocation(&mc))
+                };
                 let call = attr.bad_class_use(call, mc.syntax());
                 calls_this = is_this;
                 prologue.push(Stmt {

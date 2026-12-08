@@ -1216,6 +1216,11 @@ pub fn compile(
                     .flags
                     .iter()
                     .any(|f| f == "-XDexhaustivityMaxBaseChecks=0"),
+                find: if options.ecj.is_some() {
+                    0
+                } else {
+                    merapi_check::find::modes(&options.flags, source)
+                },
             },
         );
         let sources_db = entered.sources.clone();
@@ -1615,6 +1620,9 @@ pub fn compile(
                     if implicit_none && implicit.contains(&unit.file) {
                         continue;
                     }
+                if !stop(CompileState::Flow, reporter.error_count()) {
+                    reporter.emit(&a.find);
+                }
                     if unit.name.as_str().ends_with("/package-info")
                         && !needs_package_info(&model, &unit, options.pkginfo)
                     {

@@ -180,6 +180,8 @@ pub struct Attr<'a, 'c> {
     pub(crate) yields: Vec<crate::switch::YieldCx<'c>>,
     pub(crate) early_lhs: bool,
     pub init_field: Option<Option<u32>>,
+    pub(crate) find_local: Option<TextSize>,
+    pub(crate) find_probe: Option<Type>,
 }
 
 fn labels_loop(l: &ast::LabeledStmt) -> bool {
@@ -294,6 +296,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             yields: Vec::new(),
             early_lhs: false,
             init_field: None,
+            find_local: None,
+            find_probe: None,
             scope: {
                 let mut s = cx.scope.clone();
                 s.static_ctx = is_static;
@@ -507,6 +511,10 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn stmt_into(&mut self, s: &ast::Stmt, out: &mut Vec<Stmt>) {
+        self.analyze_stmt(s.syntax(), |a| a.stmt_into_unanalyzed(s, out));
+    }
+
+    pub(crate) fn stmt_into_unanalyzed(&mut self, s: &ast::Stmt, out: &mut Vec<Stmt>) {
         merapi_model::set_read_pos(self.cx.file, u32::from(s.syntax().text_range().start()));
         if let ast::Stmt::LocalVarDecl(decl) = s {
             self.local_var_decl(decl, out);
@@ -671,11 +679,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let mut init = Vec::new();
                 if let Some(fi) = f.init() {
                     if let Some(decl) = fi.local_var_decl() {
-                        self.local_var_decl(&decl, &mut init);
+                        self.analyze_stmt(decl.syntax(), |a| a.local_var_decl(&decl, &mut init));
                     } else {
                         for es in fi.expressions() {
                             if let Some(e) = es.expr() {
-                                let ex = self.expr(&e);
+                                let ex = self.analyze_stmt(es.syntax(), |a| a.expr(&e));
                                 init.push(Stmt {
                                     kind: StmtKind::Expr(ex),
                                     pos: start(es.syntax()),
@@ -692,7 +700,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some(fu) = f.update() {
                     for es in fu.expressions() {
                         if let Some(e) = es.expr() {
-                            let ex = self.expr(&e);
+                            let ex = self.analyze_stmt(es.syntax(), |a| a.expr(&e));
                             update.push(Stmt {
                                 kind: StmtKind::Expr(ex),
                                 pos: start(es.syntax()),
@@ -953,6 +961,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None => other.clone(),
                 };
                 let base = types.upper_bound(&captured);
+                let iterated_again = match other {
+                    Type::TypeVar(v) if types.type_var_bounds(*v).len() == 1 => {
+                        !FOREACH_VARS.with(|vars| vars.borrow_mut().insert(*v))
+                    }
+                    _ => false,
+                };
                 match iterable_class.and_then(|c| types.as_super(&base, c).map(|it| (c, it))) {
                     Some((iterable_class, it)) => {
                         iterable_mode = true;
@@ -962,12 +976,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     && !iterated_again =>
                             {
                                 wildcard_formal_upper(types, &base, iterable_class)
-                let iterated_again = match other {
-                    Type::TypeVar(v) if types.type_var_bounds(*v).len() == 1 => {
-                        !FOREACH_VARS.with(|vars| vars.borrow_mut().insert(*v))
-                    }
-                    _ => false,
-                };
                                     .unwrap_or_else(|| types.upper_bound(a))
                             }
                             Some(a) => types.upper_bound(a),
@@ -988,7 +996,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         let decl = f.variable();
         let declarator = decl.as_ref().and_then(|d| d.declarators().next());
         let name_tok = declarator.as_ref().and_then(|d| d.name());
+        let marked = name_tok
+            .as_ref()
+            .is_some_and(|t| self.find_local_marked(t.text_range().start()));
         let declared = match decl.as_ref().and_then(|d| d.ty()) {
+            Some(_) if marked => {
+                let ty = component.as_ref().map_or(Type::Error, |t| self.upward(t));
+                self.find_probe = Some(ty.clone());
+                ty
+            }
             Some(ast::Type::ClassType(c)) if self.is_var_type(&c) => {
                 component.as_ref().map_or(Type::Error, |t| self.upward(t))
             }
@@ -1247,7 +1263,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = node_span(self.cx.file, name_pos, d.syntax());
             let init_node = d.initializer();
             self.deprecated_no_effect(decl.modifiers().as_ref(), at);
-            if let Some(base) = &base {
+            let marked = self.find_local_marked(name_pos);
+            if let Some(base) = base.as_ref().filter(|_| !marked) {
                 let mut ty = base.clone();
                 for _ in 0..d.dims() {
                     ty = Type::array(ty);
@@ -1287,8 +1304,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 continue;
             }
             let (ty, init) = match &base {
-                Some(_) => (Type::Error, None),
-                None => match &init_node {
+                Some(_) if !marked => (Type::Error, None),
+                _ => match &init_node {
                     Some(e) => {
                         if let ast::Expr::ArrayInitializer(_) = e {
                             self.error(messages::CANT_INFER_NO_INIT, at, &[name.to_string()]);
@@ -1310,6 +1327,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 },
             };
+            if marked {
+                self.find_probe = Some(ty.clone());
+            }
             let constant = if is_final && (ty.is_primitive() || self.syms().is_string(&ty)) {
                 init.as_ref().and_then(|e| e.constant.clone())
             } else {
@@ -1662,6 +1682,7 @@ pub struct Attributed {
     pub validate_diagnostics: Vec<Diagnostic>,
     pub signature_diagnostics: Vec<Diagnostic>,
     pub receiver_diagnostics: Vec<Diagnostic>,
+    pub find: Vec<Diagnostic>,
 }
 
 #[derive(Clone, Debug)]
@@ -1821,8 +1842,10 @@ pub fn attribute<'a>(
         return None;
     }
     let outers = member_outers(model, sources, index);
+    crate::find::take();
     FOREACH_VARS.with(|v| v.borrow_mut().clear());
     let mut a = attribute_with(model, mt, sources, index, outers)?;
+    a.find = crate::find::take();
     if let Some(map) = sources.switch_map_unit(model, index) {
         if let Some(top) = a.units.first_mut() {
             top.nest.nest_members.insert(0, map.class);
@@ -2169,6 +2192,14 @@ pub fn attribute_with<'a>(
                         pos: field_pos,
                         block: None,
                     });
+                    if init.is_some()
+                        && sources.options.find != 0
+                        && let Some(d) = &d
+                    {
+                        let mut attr = Attr::new(&cx, false);
+                        let snapshot = attr.find_begin();
+                        attr.find_end(snapshot, d.syntax());
+                    }
                     if let Some(init) = &init
                         && is_static
                         && constant.is_some()
@@ -2509,6 +2540,7 @@ pub fn attribute_with<'a>(
         validate_diagnostics,
         signature_diagnostics: signature,
         receiver_diagnostics: receivers,
+        find: Vec::new(),
     })
 }
 

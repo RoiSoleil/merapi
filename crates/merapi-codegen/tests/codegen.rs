@@ -36,6 +36,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             record_uses: false,
             ecj: Default::default(),
             exhaustive_details: true,
+            find: 0,
         },
     );
     assert!(entered.diagnostics.is_empty());

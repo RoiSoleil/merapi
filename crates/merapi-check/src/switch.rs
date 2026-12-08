@@ -114,8 +114,10 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> Option<(Expr, Option<ArgType<'c>>)> {
         self.types().mt?;
         let mark = self.diags.len();
+        let found = crate::find::mark();
         let (v, args) = self.switch_expr_with(sw, None, Some(Vec::new()));
         self.diags.truncate(mark);
+        crate::find::truncate(found);
         let arg = args.filter(|a| !a.is_empty()).map(|args| {
             let mut positions = Vec::with_capacity(args.len());
             let mut keys = Vec::with_capacity(args.len());
@@ -886,6 +888,10 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn rule_yield(&mut self, e: &ast::Expr) -> StmtKind {
+        self.analyze_stmt(e.syntax(), |a| a.rule_yield_unanalyzed(e))
+    }
+
+    fn rule_yield_unanalyzed(&mut self, e: &ast::Expr) -> StmtKind {
         let Some(cx) = self.yields.last() else {
             return StmtKind::Expr(self.expr(e));
         };

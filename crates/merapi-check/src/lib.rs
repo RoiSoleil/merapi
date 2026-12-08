@@ -19,6 +19,7 @@ mod exhaust;
 mod exports;
 mod expr;
 pub mod features;
+pub mod find;
 mod flow;
 mod gattr;
 pub mod generics;

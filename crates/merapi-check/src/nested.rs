@@ -1099,6 +1099,7 @@ impl<'a> Attr<'a, '_> {
             let (call, inferred) =
                 self.resolve_ctor_call_typed(sup, &site_ty, cargs, ctx, true, None, pos, at);
             self.select_super = prev;
+            self.find_new_probe(node, &inferred);
             if matches!(call.kind, ExprKind::Error) && !call.is_error() {
                 return call;
             }
@@ -1281,12 +1282,20 @@ impl<'a> Attr<'a, '_> {
             }
             user_args = args;
         }
-        if !self.cx.sources.classes()[index].set_anon(info) {
+        let generic_ctor = info.super_ctor.as_ref().is_some_and(|c| {
+            sup_info.methods.iter().any(|m| {
+                m.name == c.name && m.descriptor == c.descriptor && !m.type_params.is_empty()
+            })
+        });
+        if !crate::find::active() && !self.cx.sources.classes()[index].set_anon(info) {
             self.unsupported(
                 node,
                 "anonymous class with a supertype depending on overload resolution",
             );
             return Expr::error(pos);
+        }
+        if generic_ctor && let Some(body) = n.body() {
+            self.find_anon_ctor(body.syntax());
         }
         let Some(ctor) = self.cx.sources.anon_ctor(model, index) else {
             return Expr::error(pos);

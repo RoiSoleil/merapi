@@ -3039,3 +3039,35 @@ pub const INTF_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     ecj: "The member interface can only be defined inside a top-level class or interface or in a static context",
     raw: "compiler.err.intf.not.allowed.here",
 };
+
+pub const DIAMOND_REDUNDANT_ARGS: MessageKey = MessageKey {
+    code: "M2713",
+    merapi: "redundant type arguments in new expression (use diamond operator instead)",
+    javac: "Redundant type arguments in new expression (use diamond operator instead).",
+    ecj: "Redundant type arguments in new expression (use diamond operator instead).",
+    raw: "compiler.warn.diamond.redundant.args",
+};
+
+pub const POTENTIAL_LAMBDA_FOUND: MessageKey = MessageKey {
+    code: "M2714",
+    merapi: "this anonymous inner class creation can be turned into a lambda expression",
+    javac: "This anonymous inner class creation can be turned into a lambda expression.",
+    ecj: "This anonymous inner class creation can be turned into a lambda expression.",
+    raw: "compiler.warn.potential.lambda.found",
+};
+
+pub const METHOD_REDUNDANT_TYPEARGS: MessageKey = MessageKey {
+    code: "M2715",
+    merapi: "redundant type arguments in method call",
+    javac: "Redundant type arguments in method call.",
+    ecj: "Redundant type arguments in method call.",
+    raw: "compiler.warn.method.redundant.typeargs",
+};
+
+pub const LOCAL_REDUNDANT_TYPE: MessageKey = MessageKey {
+    code: "M2716",
+    merapi: "redundant type for local variable (replace explicit type with `var`)",
+    javac: "Redundant type for local variable (replace explicit type with 'var').",
+    ecj: "Redundant type for local variable (replace explicit type with 'var').",
+    raw: "compiler.warn.local.redundant.type",
+};

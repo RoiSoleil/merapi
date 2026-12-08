@@ -923,3 +923,11 @@ errors/restricted-annotated-dims-release10
 errors/restricted-annotated-dims-members-release10
 basic/local-anon-in-local-super-call
 errors/foreach-typevar-wildcard-reiterated
+lints/find-local
+lints/find-diamond
+lints/find-diamond-release8
+lints/find-method-lambda
+lints/find-statements
+lints/find-nowarn
+lints/find-nested-contexts
+errors/find-with-errors
