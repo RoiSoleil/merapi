@@ -831,6 +831,25 @@ pub fn compile(
         let mut syntax_errors = false;
         let mut broken_files: Vec<FileId> = Vec::new();
         let mut restricted_errors: Vec<(FileId, merapi_span::TextSize)> = Vec::new();
+        let parser_preview_lost = jdk >= 25
+            && files.iter().any(|file| {
+                parsed_cache[file].1.iter().any(|d| {
+                    d.severity == merapi_diag::Severity::Error
+                        && !(options.ecj.is_some() && ecj_restricted_type_name(d))
+                })
+            })
+            && options.should_stop.should_stop(CompileState::Enter, true);
+        let kept = |diagnostics: &[Diagnostic]| -> Vec<Diagnostic> {
+            diagnostics
+                .iter()
+                .filter(|d| {
+                    !parser_preview_lost
+                        || (d.key != merapi_check::messages::PREVIEW_FEATURE_USE
+                            && d.key != merapi_check::messages::PREVIEW_FEATURE_USE_PLURAL)
+                })
+                .cloned()
+                .collect()
+        };
         let mut deferred_lints: Vec<Diagnostic> = Vec::new();
         let mut units = Vec::with_capacity(files.len());
         for file in &files {
@@ -851,10 +870,10 @@ pub fn compile(
             }
             match lint_cache.get(file) {
                 Some((all, deferred)) => {
-                    reporter.emit(all);
+                    reporter.emit(&kept(all));
                     deferred_lints.extend(deferred.iter().cloned());
                 }
-                None => reporter.emit(diagnostics),
+                None => reporter.emit(&kept(diagnostics)),
             }
             units.push(ParsedFile {
                 file: unit.file,

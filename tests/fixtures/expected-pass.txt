@@ -751,3 +751,4 @@ errors/expected-identifier-raw
 errors/preview28-value-restricted-names
 errors/preview28-value-restricted-field
 errors/value-restricted-name-warning
+errors/preview28-syntax-error-no-preview-note
