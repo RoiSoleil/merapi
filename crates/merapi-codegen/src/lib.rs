@@ -212,7 +212,7 @@ pub fn generate(
     };
     let mut uses_indy = false;
     let mut member_refs = rustc_hash::FxHashMap::default();
-    let mut class_reads: Option<Vec<(MemberRef, Type)>> = {
+    let class_reads: Option<Vec<(MemberRef, Type)>> = {
         let reads: Vec<(MemberRef, Type)> = unit
             .nest
             .early_reads
@@ -244,7 +244,7 @@ pub fn generate(
                 }
                 let mut stmts = body.stmts.iter();
                 if ctor {
-                    let reads = proxy_reads(unit, m.pos, &mut class_reads);
+                    let reads = proxy_reads(unit, m.pos, &class_reads);
                     g.declare_proxies(m.pos, reads);
                     if matches!(
                         m.kind,
@@ -927,7 +927,7 @@ fn enter_inner(model: &Model, c: merapi_model::ClassId, entered: &mut Vec<merapi
 fn proxy_reads(
     unit: &ClassUnit,
     pos: merapi_span::TextSize,
-    class_reads: &mut Option<Vec<(MemberRef, Type)>>,
+    class_reads: &Option<Vec<(MemberRef, Type)>>,
 ) -> Vec<(MemberRef, Type, bool)> {
     let own = unit
         .nest
@@ -937,12 +937,13 @@ fn proxy_reads(
         .map(|(_, f, t)| (*f, t.clone()));
     let reads = match class_reads {
         Some(all) => {
+            let mut reads = all.clone();
             for (f, t) in own {
-                if !all.iter().any(|(g, _)| *g == f) {
-                    all.push((f, t));
+                if !reads.iter().any(|(g, _)| *g == f) {
+                    reads.push((f, t));
                 }
             }
-            all.clone()
+            reads
         }
         None => own.collect(),
     };

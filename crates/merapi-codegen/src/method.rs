@@ -554,9 +554,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         let i = self.member_ref(method, false);
         self.mark_line();
+        let ctor_call = receiver_vt == Some(VT::UninitThis);
+        if ctor_call {
+            self.flush_pattern_catch(e.pos);
+        }
         self.op_const(Opcode::Invokespecial, i, args.len() + 1, None);
-        if receiver_vt == Some(VT::UninitThis) {
+        if ctor_call {
             self.mark_initialized(&VT::UninitThis, VT::Ref(self.class_name));
+            self.restart_pattern_catch();
         }
         self.close_scope(saved);
     }
