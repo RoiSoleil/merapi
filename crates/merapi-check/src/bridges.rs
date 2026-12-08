@@ -344,6 +344,17 @@ impl Bridges<'_> {
     }
 
     fn translated_later(&self, class: ClassId, origin: ClassId) -> bool {
+        use crate::enter::NestKind;
+        let sources = self.sources;
+        if let (Some(c), Some(o)) = (sources.class_index(class), sources.class_index(origin))
+            && matches!(
+                sources.classes()[c].kind,
+                NestKind::Local | NestKind::Anonymous
+            )
+            && sources.outermost(c) != sources.outermost(o)
+        {
+            return false;
+        }
         match (self.order.get(&class), self.order.get(&origin)) {
             (Some(c), Some(o)) => c > o,
             _ => false,
