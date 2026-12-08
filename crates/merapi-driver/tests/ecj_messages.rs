@@ -918,5 +918,8 @@ fn ecj_mode_reads_class_files_newer_than_the_jdk() {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(output.status.success(), "{stdout}{stderr}");
-    assert!(!stdout.contains("version") && !stderr.contains("version"), "{stdout}{stderr}");
+    assert!(
+        !stdout.contains("version") && !stderr.contains("version"),
+        "{stdout}{stderr}"
+    );
 }

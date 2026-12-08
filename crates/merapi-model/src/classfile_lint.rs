@@ -1164,7 +1164,7 @@ impl Model {
         let mut out = Vec::new();
         self.take_records(&mut walk, &mut out);
         while let Some(((_, file, notes), keeps, key)) = walk.queue.pop_front() {
-            walk.key = key;
+            walk.key = if key >> 32 == 0 { 0xffff_ffff } else { key };
             for (group, list) in &notes.annotations {
                 if group.is_some_and(|g| !keeps.get(g).copied().unwrap_or(true)) {
                     continue;
