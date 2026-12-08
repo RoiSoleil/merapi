@@ -304,6 +304,11 @@ pub fn method(
     if compact {
         params.extend(attr.declare_components(None));
         attr.in_compact = true;
+        if let ast::Member::CompactConstructorDecl(c) = member
+            && let Some(tok) = c.name()
+        {
+            attr.compact_at = Some(crate::enter::token_span(cx.file, &tok));
+        }
     }
     if let Some(list) = params_node {
         attr.method_params = true;

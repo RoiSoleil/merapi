@@ -727,3 +727,5 @@ lints/classfile-bad-param-annotations-where-enclosing
 lints/classfile-bad-param-annotations-where-interface
 lints/classfile-bad-param-annotations-dollar-init
 lints/classfile-bad-param-annotations-dollar-class
+errors/compact-ctor-return
+errors/preview28-compact-ctor-return

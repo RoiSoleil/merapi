@@ -163,6 +163,7 @@ pub struct Attr<'a, 'c> {
     pub frame: u32,
     pub enum_params: Option<(LocalId, LocalId)>,
     pub in_compact: bool,
+    pub compact_at: Option<Span>,
     pub(crate) bindings: crate::patterns::Bindings,
     pub(crate) pattern_bindings: Vec<LocalId>,
     pub(crate) clashes: Vec<LocalId>,
@@ -273,6 +274,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             frame: next_frame(),
             enum_params: None,
             in_compact: false,
+            compact_at: None,
             bindings: Default::default(),
             pattern_bindings: Vec::new(),
             clashes: Vec::new(),
@@ -868,6 +870,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let ret = self.ret.clone();
         let at = self.span_at(start(node), node);
+        if let Some(compact) = self.compact_at {
+            self.diags.push(
+                Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
+                    .arg("compact")
+                    .arg("<init>")
+                    .arg("compact constructor must not have return statements")
+                    .at(compact),
+            );
+            if self.in_prologue && !self.prologue_returned {
+                self.prologue_returned = true;
+                self.error(messages::RETURN_BEFORE_SUPERCLASS_INITIALIZED, at, &[]);
+            }
+            return StmtKind::Return(None);
+        }
         if self.in_prologue && !self.prologue_returned {
             self.prologue_returned = true;
             self.error(messages::RETURN_BEFORE_SUPERCLASS_INITIALIZED, at, &[]);
