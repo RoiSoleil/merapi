@@ -467,7 +467,16 @@ impl<'u> Assign<'u> {
                             }
                         }
                     } else {
-                        self.instance_initializers();
+                        for adr in self.firstadr..self.nextadr {
+                            if self.vars[adr].field == Some(false) && self.strict_var(adr) {
+                                self.check_init_key(
+                                    e.pos,
+                                    adr,
+                                    messages::STRICT_FIELD_NOT_INITIALIZED_BEFORE_SUPER,
+                                );
+                            }
+                        }
+                        self.instance_initializers(false);
                     }
                 }
             }
@@ -582,13 +591,32 @@ impl<'u> Assign<'u> {
         }
     }
 
-    fn instance_initializers(&mut self) {
+    fn strict_var(&self, adr: usize) -> bool {
+        match self.vars[adr].of {
+            VarRef::Field(i) => self.unit.fields[i].flags.contains(Flags::STRICT),
+            VarRef::Local(_) => false,
+        }
+    }
+
+    fn strict_init(&self, init: &Initializer) -> bool {
+        match init {
+            Initializer::Field { field, .. } => self
+                .field_index(field)
+                .is_some_and(|i| self.unit.fields[i].flags.contains(Flags::STRICT)),
+            Initializer::Block { .. } => false,
+        }
+    }
+
+    fn instance_initializers(&mut self, early: bool) {
         if self.scanning_inits {
             return;
         }
         self.scanning_inits = true;
         let unit = self.unit;
         for init in unit.initializers.iter().filter(|i| !i.is_static()) {
+            if self.strict_init(init) != early {
+                continue;
+            }
             self.initializer(init);
             self.pending.clear();
         }
@@ -1088,6 +1116,17 @@ impl<'u> Assign<'u> {
         for &p in &m.params {
             let adr = self.new_local(p);
             self.init_param(adr);
+        }
+        if ctor
+            && !matches!(
+                m.kind,
+                MethodKind::Constructor {
+                    calls_this: true,
+                    ..
+                }
+            )
+        {
+            self.instance_initializers(true);
         }
         self.block(body);
         if ctor {

@@ -734,3 +734,4 @@ basic/preview28-value-enclosing-init
 errors/early-assign-final-lambda
 errors/early-field-read-disabled
 errors/preview28-early-field-refs
+errors/preview28-strict-flow

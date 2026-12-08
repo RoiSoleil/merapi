@@ -752,6 +752,14 @@ pub const VALUE_TYPE_HAS_IDENTITY_SUPER_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.value.type.has.identity.super.type: {0}, {1}",
 };
 
+pub const STRICT_FIELD_NOT_INITIALIZED_BEFORE_SUPER: MessageKey = MessageKey {
+    code: "M2664",
+    merapi: "strict field `{0}` is not initialized before the superclass constructor is called",
+    javac: "strict field {0} is not initialized before the supertype constructor has been called",
+    ecj: "The strict field {0} must be initialized before the super constructor call",
+    raw: "compiler.err.strict.field.not.have.been.initialized.before.super: {0}",
+};
+
 pub const VALUE_FINALIZE: MessageKey = MessageKey {
     code: "M2663",
     merapi: "value classes cannot declare a `finalize` method",
