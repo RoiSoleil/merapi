@@ -1412,11 +1412,21 @@ impl Model {
     }
 
     pub(crate) fn class_file_signature(&self, class: ClassId) -> Option<String> {
-        let ClassSource::ClassPath(i) = self.source(class) else {
-            return None;
-        };
         let name = self.class_name(class);
-        let bytes = self.class_path[*i as usize].read(name.as_str()).ok()??;
+        let bytes = match self.source(class) {
+            ClassSource::ClassPath(i) => {
+                self.class_path[*i as usize].read(name.as_str()).ok()??
+            }
+            ClassSource::Platform => {
+                let module = self.module_entry(self.class_entry(class).module).name;
+                self.platform
+                    .as_ref()?
+                    .class(module.as_str(), name.as_str())
+                    .ok()??
+                    .into_owned()
+            }
+            _ => return None,
+        };
         let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;
         let cp = &cf.constant_pool;
         cf.attributes

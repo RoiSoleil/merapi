@@ -947,6 +947,15 @@ impl Attr<'_, '_> {
             }
             Resolved::TypeVar(v) => {
                 let bounds = self.type_var_bound_classes(v);
+                if let Some(&c) = bounds
+                    .iter()
+                    .find(|&&c| crate::enter::is_bad_class_file(model, c))
+                {
+                    if let Some(d) = crate::enter::bad_class_file(model, c, at) {
+                        self.diags.push(d);
+                    }
+                    return Resolved::Error;
+                }
                 for &c in &bounds {
                     let lookup = self.lookup_field(c, &name, c);
                     if let FieldLookup::Ambiguous(a, b) = lookup {

@@ -875,6 +875,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(q) = self.mref_qualifier(m) else {
             return Expr::error(pos);
         };
+        if let Some(name) = Self::mref_name(m)
+            && let Some(site) = self.site_class(q.ty())
+            && let Ok(methods) = self.model().methods_named(site, &name)
+            && let Some(class) = methods.iter().find_map(|&id| {
+                let info = self.model().method(id)?;
+                info.params
+                    .iter()
+                    .chain(std::iter::once(&info.ret))
+                    .find_map(|t| self.bad_class_of(t))
+            })
+        {
+            if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {
+                self.diags.push(d);
+            }
+            return Expr::error(pos);
+        }
         let targs = self.mref_targs(m);
         let info = match self.target_info(&pt, None, false) {
             Ok(i) => i,

@@ -5660,6 +5660,7 @@ fn class_file_names(model: &Model, class: ClassId) -> (String, String) {
     let internal = internal.as_str();
     if let Some((outer, name)) = internal.rsplit_once('$')
         && let Some(outer_id) = model.find_class(model.class_module(class), outer)
+        && model.is_completed(outer_id)
         && model
             .complete(outer_id)
             .is_ok_and(|info| info.member_classes.contains(&class))

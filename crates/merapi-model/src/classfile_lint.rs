@@ -534,10 +534,6 @@ impl Collector {
         let Some(strict) = &self.strict else {
             return (String::new(), String::new(), false);
         };
-        let simple = |name: &str| {
-            let simple = name.rsplit('/').next().unwrap_or(name);
-            simple.rsplit('$').next().unwrap_or(simple).to_string()
-        };
         let name = if strict.name.as_str() == "<init>" {
             strict.this_display(raw)
         } else {
@@ -593,7 +589,7 @@ impl Collector {
             }
         }
         let mut scopes: Vec<(String, TypeParams)> = vec![(format!("method {shown}"), tparams)];
-        let this_kind = format!("class {}", simple(&strict.this_name));
+        let this_kind = format!("class {}", strict.this_display(false));
         let mut sigs: Vec<(String, &str)> = Vec::new();
         if let Some(sig) = &strict.class_signature {
             sigs.push((this_kind, sig));

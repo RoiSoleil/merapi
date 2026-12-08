@@ -813,3 +813,9 @@ errors/restricted-array-member-positions
 errors/restricted-lambda-array-params-release10
 errors/restricted-lambda-array-params
 lints/record-ctor-signature-order
+errors/bad-class-file-mref
+errors/bad-class-file-mref-param
+errors/bad-class-file-new
+errors/bad-class-file-array
+errors/bad-class-file-generic-method
+errors/bad-class-file-type-var

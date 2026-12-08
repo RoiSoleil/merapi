@@ -321,7 +321,13 @@ errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/assign-non-variable
+errors/bad-class-file-array
+errors/bad-class-file-generic-method
 errors/bad-class-file-import
+errors/bad-class-file-mref
+errors/bad-class-file-mref-param
+errors/bad-class-file-new
+errors/bad-class-file-type-var
 errors/bad-class-file-use
 errors/bad-class-file-use-condition
 errors/bad-class-file-use-field

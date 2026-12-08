@@ -77,27 +77,68 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.bad_class_use(v, e.syntax())
     }
 
-    fn bad_class_use(&mut self, v: Expr, node: &SyntaxNode) -> Expr {
+    pub(crate) fn bad_class_of(&self, t: &Type) -> Option<ClassId> {
+        let mut t = t;
+        while let Type::Array(e) = t {
+            t = e;
+        }
+        let class = match t {
+            Type::Class(c) => c.class,
+            Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => {
+                self.types().erasure(t).class_id()?
+            }
+            _ => return None,
+        };
+        crate::enter::is_bad_class_file(self.model(), class).then_some(class)
+    }
+
+    pub(crate) fn bad_class_use(&mut self, v: Expr, node: &SyntaxNode) -> Expr {
         if v.is_error() {
             return v;
         }
-        let params: &[Type] = match &v.kind {
-            ExprKind::Invoke { param_types, .. } => param_types,
-            _ => &[],
+        let (params, method): (&[Type], Option<&MemberRef>) = match &v.kind {
+            ExprKind::Invoke {
+                param_types,
+                method,
+                ..
+            } => (param_types, Some(method)),
+            ExprKind::New { param_types, .. } => (param_types, None),
+            _ => (&[], None),
         };
-        let bad = params
+        let Some(class) = params
             .iter()
             .chain(std::iter::once(&v.ty))
-            .filter_map(|t| match t {
-                Type::Class(_) => self.types().erasure(t).class_id(),
-                _ => None,
-            })
-            .find(|&c| crate::enter::is_bad_class_file(self.model(), c));
-        let Some(class) = bad else {
+            .find_map(|t| self.bad_class_of(t))
+        else {
             return v;
         };
-        let pos = pref(node);
-        if let Some(d) = crate::enter::bad_class_file(self.model(), class, self.span_at(pos, node))
+        let mut pos = pref(node);
+        let mut at_node = node.clone();
+        if matches!(v.ty, Type::Array(_))
+            && let Some(parent) = node.parent()
+            && parent.kind() == FIELD_ACCESS
+            && parent.first_child().as_ref() == Some(node)
+            && parent
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .any(|t| t.kind() == IDENT && t.text() == "length")
+        {
+            pos = pref(&parent);
+            at_node = parent;
+        } else if let Some(m) = method
+            && node.kind() == METHOD_CALL
+            && self.model().complete(m.owner).is_ok_and(|info| {
+                info.methods.iter().any(|mi| {
+                    mi.name == m.name && mi.descriptor == m.descriptor && !mi.type_params.is_empty()
+                })
+            })
+        {
+            pos = token_of(node, |k| k == DOT)
+                .map(|t| t.text_range().start())
+                .unwrap_or_else(|| start(node));
+        }
+        if let Some(d) =
+            crate::enter::bad_class_file(self.model(), class, self.span_at(pos, &at_node))
         {
             self.diags.push(d);
         }
