@@ -792,3 +792,4 @@ lints/nested-signature-deprecation
 lints/preview28-record-component-note
 lints/strictfp-classes
 lints/restricted-method-refs
+lints/text-block-unicode-whitespace

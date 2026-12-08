@@ -371,7 +371,8 @@ pub fn text_block_warnings(
     }
     blocks.sort_by_key(|(t, _)| t.text_range().start());
     for (t, text) in blocks {
-        let (inconsistent, trailing) = text_block_checks(&text);
+        let (inconsistent, trailing) =
+            text_block_checks(&merapi_syntax::unicode::decode_unicode_escapes(&text));
         let at =
             merapi_span::Span::new(file, merapi_span::TextRange::empty(t.text_range().start()));
         let keys = if suppressible {
