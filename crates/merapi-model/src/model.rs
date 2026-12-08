@@ -214,7 +214,7 @@ pub struct Model {
     source_dirs: Vec<Arc<Directory>>,
     prefer_source: bool,
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
-    classfile_lint: std::sync::atomic::AtomicBool,
+    classfile_lint: std::sync::atomic::AtomicU8,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
 }
@@ -351,7 +351,7 @@ impl Model {
             source_dirs: Vec::new(),
             prefer_source: false,
             requested_sources: parking_lot::Mutex::new(Vec::new()),
-            classfile_lint: std::sync::atomic::AtomicBool::new(false),
+            classfile_lint: std::sync::atomic::AtomicU8::new(0),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
         })
     }
@@ -475,8 +475,9 @@ impl Model {
         &self.unnamed_jars
     }
 
-    pub fn enable_classfile_lint(&self) {
-        self.classfile_lint.store(true, Ordering::Relaxed);
+    pub fn enable_classfile_lint(&self, full: bool) {
+        self.classfile_lint
+            .store(1 + u8::from(full), Ordering::Relaxed);
     }
 
     pub fn bad_class_path(&self) -> &[(PathBuf, Error)] {
@@ -1580,14 +1581,15 @@ impl Model {
                 let entry = &self.class_path[*i as usize];
                 let bytes = entry.read(name)?.ok_or_else(not_found)?;
                 let info = reader::read_class(self, class, &bytes)?;
-                if self.classfile_lint.load(Ordering::Relaxed) {
+                let mode = self.classfile_lint.load(Ordering::Relaxed);
+                if mode > 0 {
                     let file = match entry {
                         Entry::Directory(_) => entry.path().join(format!("{name}.class")),
                         Entry::Jar(_) => {
                             PathBuf::from(format!("{}(/{name}.class)", entry.path().display()))
                         }
                     };
-                    self.record_classfile_notes(class, file, &bytes);
+                    self.record_classfile_notes(class, file, &bytes, mode > 1);
                 }
                 Ok(info)
             }

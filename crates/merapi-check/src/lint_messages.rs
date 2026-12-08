@@ -648,6 +648,30 @@ pub const UNKNOWN_ENUM_CONSTANT_REASON: MessageKey = MessageKey {
     raw: "compiler.warn.unknown.enum.constant.reason: {4:file}, {3}, {1}, {2:frag}",
 };
 
+pub const INCONSISTENT_INNER_CLASSES: MessageKey = MessageKey {
+    code: "W4086",
+    merapi: "InnerClasses attribute for `{0}` in {1} inconsistent with source code\n  ({1} may need to be recompiled with `{0}`)",
+    javac: "InnerClasses attribute for {0} in {1} inconsistent with source code\n  ({1} may need to be recompiled with {0})",
+    ecj: "InnerClasses attribute for {0} in {1} inconsistent with source code\n  ({1} may need to be recompiled with {0})",
+    raw: "compiler.warn.inconsistent.inner.classes: {2}, {1:file}",
+};
+
+pub const RUNTIME_VISIBLE_INVISIBLE_PARAM_ANNOTATIONS_MISMATCH: MessageKey = MessageKey {
+    code: "W4087",
+    merapi: "the length of parameters in RuntimeVisibleParameterAnnotations attribute and RuntimeInvisibleParameterAnnotations attribute in: {0} do not match, ignoring both attributes",
+    javac: "the length of parameters in RuntimeVisibleParameterAnnotations attribute and RuntimeInvisibleParameterAnnotations attribute in: {0} do not match, ignoring both attributes",
+    ecj: "the length of parameters in RuntimeVisibleParameterAnnotations attribute and RuntimeInvisibleParameterAnnotations attribute in: {0} do not match, ignoring both attributes",
+    raw: "compiler.warn.runtime.visible.invisible.param.annotations.mismatch: {0:file}",
+};
+
+pub const RUNTIME_INVISIBLE_PARAMETER_ANNOTATIONS: MessageKey = MessageKey {
+    code: "W4088",
+    merapi: "the RuntimeVisibleParameterAnnotations and RuntimeInvisibleParameterAnnotations attributes in: {0} cannot be mapped to the method's parameters",
+    javac: "the RuntimeVisibleParameterAnnotations and RuntimeInvisibleParameterAnnotations attributes in: {0} cannot be mapped to the method's parameters",
+    ecj: "the RuntimeVisibleParameterAnnotations and RuntimeInvisibleParameterAnnotations attributes in: {0} cannot be mapped to the method's parameters",
+    raw: "compiler.warn.runtime.invisible.parameter.annotations: {0:file}",
+};
+
 pub const INEFFECTUAL_SERIAL_FIELD_INTERFACE: MessageKey = MessageKey {
     code: "W4070",
     merapi: "serialPersistentFields is not effective in an interface",

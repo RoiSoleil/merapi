@@ -347,7 +347,12 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-fn classfile_warnings(model: &Model, sources: &SourceMap, javac: u32) -> Vec<Diagnostic> {
+fn classfile_warnings(
+    model: &Model,
+    sources: &SourceMap,
+    options: merapi_model::ClassfileLintOptions,
+) -> Vec<Diagnostic> {
+    let javac = options.javac;
     use merapi_check::lint_messages as lm;
     use merapi_model::ClassfileFinding;
     let simple = |internal: &str| {
@@ -364,7 +369,7 @@ fn classfile_warnings(model: &Model, sources: &SourceMap, javac: u32) -> Vec<Dia
     };
     let tagged = |d: Diagnostic, tag: bool| if tag { d.lint("classfile") } else { d };
     model
-        .classfile_findings(javac >= 27)
+        .classfile_findings(options)
         .into_iter()
         .map(|finding| match finding {
             ClassfileFinding::FutureAttr {
@@ -423,6 +428,25 @@ fn classfile_warnings(model: &Model, sources: &SourceMap, javac: u32) -> Vec<Dia
                 } else {
                     d
                 }
+            }
+            ClassfileFinding::InconsistentInnerClasses {
+                file: path,
+                member,
+                display,
+            } => Diagnostic::warning(lm::INCONSISTENT_INNER_CLASSES)
+                .lint("classfile")
+                .arg(display)
+                .arg(path.to_string_lossy().into_owned())
+                .arg(qualified(&member)),
+            ClassfileFinding::ParamAnnotationsMismatch { file: path } => {
+                Diagnostic::warning(lm::RUNTIME_VISIBLE_INVISIBLE_PARAM_ANNOTATIONS_MISMATCH)
+                    .lint("classfile")
+                    .arg(path.to_string_lossy().into_owned())
+            }
+            ClassfileFinding::ParamAnnotationsDropped { file: path } => {
+                Diagnostic::warning(lm::RUNTIME_INVISIBLE_PARAMETER_ANNOTATIONS)
+                    .lint("classfile")
+                    .arg(path.to_string_lossy().into_owned())
             }
         })
         .collect()
@@ -884,8 +908,9 @@ pub fn compile(
         let classfile_lint = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("classfile"));
-        if classfile_lint {
-            model.enable_classfile_lint();
+        let classfile_notes = classfile_lint || lint_javac < 27;
+        if classfile_notes {
+            model.enable_classfile_lint(classfile_lint);
         }
         let mut output_modules: std::collections::HashMap<FileId, String> =
             std::collections::HashMap::new();
@@ -1202,8 +1227,13 @@ pub fn compile(
             })
             .collect();
         reporter.emit(&leftovers);
-        if classfile_lint {
-            reporter.emit(&classfile_warnings(&model, sources, lint_javac));
+        if classfile_notes {
+            let options = merapi_model::ClassfileLintOptions {
+                javac: lint_javac,
+                lint: classfile_lint,
+                save_parameter_names: found || options.flags.iter().any(|f| f == "-parameters"),
+            };
+            reporter.emit(&classfile_warnings(&model, sources, options));
         }
         reporter.drain_late();
         if reporter.error_count() > 0 || reporter.late_failed() {

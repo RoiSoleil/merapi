@@ -11,7 +11,7 @@ mod reader;
 mod symbols;
 pub mod types;
 
-pub use classfile_lint::ClassfileFinding;
+pub use classfile_lint::{ClassfileFinding, ClassfileLintOptions};
 pub use classpath::exact_file;
 pub use error::{Error, ErrorKind, Result};
 pub use flags::Flags;
