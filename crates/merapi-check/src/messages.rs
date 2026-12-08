@@ -2856,6 +2856,14 @@ pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE_IN_CONTEXT: MessageKey = 
     raw: "compiler.err.invalid.repeatable.annotation.not.applicable.in.context: {0}",
 };
 
+pub const CONCRETE_INHERITANCE_CONFLICT: MessageKey = MessageKey {
+    code: "M3041",
+    merapi: "methods `{0}` from `{1}` and `{2}` from `{3}` are inherited with the same signature",
+    javac: "methods {0} from {1} and {2} from {3} are inherited with the same signature",
+    ecj: "Duplicate methods named {5} with the parameters ({6}) and ({7}) are inherited from the types {1} and {3}",
+    raw: "compiler.err.concrete.inheritance.conflict: {0}, {1}, {2}, {3}, {4}",
+};
+
 pub const TYPES_INCOMPATIBLE: MessageKey = MessageKey {
     code: "M2690",
     merapi: "types `{0}` and `{1}` are incompatible: {2}",

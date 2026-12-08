@@ -1048,7 +1048,133 @@ impl ClassCx<'_> {
                 }
             }
         }
+        self.check_compatible_concretes(mt, &mut out, &site);
         out
+    }
+
+    fn check_compatible_concretes(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        out: &mut Vec<Diagnostic>,
+        site: &Type,
+    ) {
+        let Some(sup) = mt.supertype(site).filter(|t| matches!(t, Type::Class(_))) else {
+            return;
+        };
+        let mut chain = Vec::new();
+        let mut cur = Some(sup.clone());
+        while let Some(t @ Type::Class(_)) = cur {
+            cur = mt.supertype(&t);
+            chain.push(t);
+        }
+        let at = self
+            .sources
+            .class_node(self.index)
+            .filter(|_| self.syms.ecj)
+            .and_then(ast::TypeDecl::cast)
+            .and_then(|d| crate::enter::decl_name(&d))
+            .map_or(TextRange::empty(self.class_pos()), |t| t.text_range());
+        let skip = Flags(Flags::STATIC.0 | Flags::SYNTHETIC.0 | Flags::BRIDGE.0);
+        let concrete = |t: &Type, index: usize, m: &'_ MethodInfo| -> Option<Vec<Type>> {
+            let owner = t.class_id()?;
+            if m.flags.intersects(skip) || m.is_constructor() || m.is_static_init() {
+                return None;
+            }
+            let meth = Meth {
+                owner,
+                index,
+                info: m,
+            };
+            if !self.is_member_of(&meth, self.class) {
+                return None;
+            }
+            let imp = self.implementation_checked(&meth, self.class, true)?;
+            if imp.owner != owner || !std::ptr::eq(imp.info, m) {
+                return None;
+            }
+            Some(
+                m.params
+                    .iter()
+                    .map(|p| mt.member_type_of(t, owner, p, false))
+                    .collect(),
+            )
+        };
+        for t1 in &chain {
+            let Some(c1) = t1.class_id() else {
+                break;
+            };
+            if self.types.type_params(c1).is_empty() {
+                break;
+            }
+            let Ok(info1) = self.model.complete(c1) else {
+                break;
+            };
+            for (i1, s1) in info1.methods.iter().enumerate() {
+                let Some(st1) = concrete(t1, i1, s1) else {
+                    continue;
+                };
+                if st1.as_slice() == &*s1.params {
+                    continue;
+                }
+                for t2 in &chain {
+                    let Some(c2) = t2.class_id() else {
+                        break;
+                    };
+                    let Ok(info2) = self.model.complete(c2) else {
+                        break;
+                    };
+                    for (i2, s2) in info2.methods.iter().enumerate() {
+                        if s2.name != s1.name
+                            || (c2 == c1 && i2 == i1)
+                            || s2.params.len() != s1.params.len()
+                        {
+                            continue;
+                        }
+                        let Some(st2) = concrete(t2, i2, s2) else {
+                            continue;
+                        };
+                        let e1 = mt.erasure_all(&st1);
+                        let e2 = mt.erasure_all(&st2);
+                        if st1 == st2 || st1 == e2 || e1 == st2 {
+                            let m1 = Meth {
+                                owner: c1,
+                                index: i1,
+                                info: s1,
+                            };
+                            let m2 = Meth {
+                                owner: c2,
+                                index: i2,
+                                info: s2,
+                            };
+                            out.push(
+                                Diagnostic::error(messages::CONCRETE_INHERITANCE_CONFLICT)
+                                    .arg(self.method_desc(&m1))
+                                    .arg(self.types.display(t1))
+                                    .arg(self.method_desc(&m2))
+                                    .arg(self.types.display(t2))
+                                    .arg(self.types.display(&sup))
+                                    .arg(s1.name.to_string())
+                                    .arg(
+                                        s1.params
+                                            .iter()
+                                            .map(|t| self.types.display(t))
+                                            .collect::<Vec<_>>()
+                                            .join(", "),
+                                    )
+                                    .arg(
+                                        s2.params
+                                            .iter()
+                                            .map(|t| self.types.display(t))
+                                            .collect::<Vec<_>>()
+                                            .join(", "),
+                                    )
+                                    .at(Span::new(self.file, at)),
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn type_closure(

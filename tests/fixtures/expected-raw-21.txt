@@ -384,6 +384,7 @@ errors/compact-ctor-return
 errors/compound-boxed-final
 errors/compound-boxed-narrowing
 errors/compound-concat-reference
+errors/concrete-inheritance-conflict
 errors/condition-types
 errors/conditional-arg-captured-branch
 errors/conditional-arg-most-specific
