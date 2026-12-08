@@ -547,6 +547,7 @@ errors/qualified-super-errors
 errors/qualified-this-final-assign
 errors/raw-qualified-inner-type
 errors/receiver-declaration-annotation
+errors/receiver-parameter-names
 errors/receiver-parameters
 errors/record-accessor-override
 errors/record-ctor-invocation
@@ -587,6 +588,7 @@ errors/static-import-ambiguous
 errors/static-ondemand-field-ambiguous
 errors/static-ondemand-private-only
 errors/static-via-type-variable
+errors/super-args-field-assign-release21
 errors/super-this-checker
 errors/supertype-name-clashes-and-bounds
 errors/switch-arg-ambiguous

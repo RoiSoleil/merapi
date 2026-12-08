@@ -907,3 +907,5 @@ basic/anonymous-local-super-in-constructor-prologue
 basic/erasure-cast-protected-from-inner
 basic/intersection-bound-static-interface-methods
 basic/bridges-anonymous-super-in-later-file
+errors/super-args-field-assign-release21
+errors/receiver-parameter-names
