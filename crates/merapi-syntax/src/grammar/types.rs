@@ -26,24 +26,23 @@ pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     ty
 }
 
-fn restricted_here(p: &Parser<'_>) -> Option<(&'static str, merapi_span::TextRange)> {
+type Restricted = (&'static str, &'static str, merapi_span::TextRange);
+
+fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
     match super::decls::restricted_type_name(p, 0) {
-        Some((name, _)) if name != "var" && !matches!(p.nth(1), DOT | LT) => {
-            Some((name, p.current_range()))
+        Some((name, release)) if name != "var" && !matches!(p.nth(1), DOT | LT) => {
+            Some((name, release, p.current_range()))
         }
         _ => None,
     }
 }
 
-fn report_restricted(
-    p: &mut Parser<'_>,
-    restricted: Option<(&'static str, merapi_span::TextRange)>,
-) {
-    if let Some((name, range)) = restricted {
+fn report_restricted(p: &mut Parser<'_>, restricted: Option<Restricted>) {
+    if let Some((name, release, range)) = restricted {
         p.push_error(
             range,
             messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
-            vec![name.into()],
+            vec![name.into(), release.into()],
         );
     }
 }

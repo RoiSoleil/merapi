@@ -772,6 +772,7 @@ fn syntax_errors_mirror_javac() {
             string_templates: false,
             no_value_classes: false,
             value_restricted: false,
+            source_level: 0,
         },
     );
     assert!(!parse.has_errors());
@@ -783,6 +784,7 @@ fn syntax_errors_mirror_javac() {
             string_templates: false,
             no_value_classes: false,
             value_restricted: false,
+            source_level: 0,
         },
     );
     assert_eq!(parse.errors()[0].key, messages::EXPECTED_MODULE_OR_OPEN);

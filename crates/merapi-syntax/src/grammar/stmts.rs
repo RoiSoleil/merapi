@@ -158,7 +158,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         }
         _ => {}
     }
-    if is_record_start(p) {
+    if is_record_start(p) && (p.source_level == 0 || p.source_level >= 16) {
         let m = p.start();
         modifiers(p);
         return Some(type_decl(p, m).kind());

@@ -254,12 +254,20 @@ pub(crate) fn restricted_type_name(
     p: &Parser<'_>,
     n: usize,
 ) -> Option<(&'static str, &'static str)> {
+    let source = p.source_level;
+    let allowed = |since: u32| source == 0 || source >= since;
     match p.nth_ckw(n) {
-        VAR_KW => Some(("var", "10")),
-        YIELD_KW => Some(("yield", "14")),
-        RECORD_KW => Some(("record", "14")),
-        SEALED_KW => Some(("sealed", "15")),
-        PERMITS_KW => Some(("permits", "15")),
+        VAR_KW if allowed(10) => Some(("var", "10")),
+        YIELD_KW if !p.no_yield_statements => Some(("yield", "14")),
+        RECORD_KW if allowed(16) => Some(("record", "14")),
+        SEALED_KW | PERMITS_KW if allowed(17) => Some((
+            if p.nth_ckw(n) == SEALED_KW {
+                "sealed"
+            } else {
+                "permits"
+            },
+            "15",
+        )),
         VALUE_KW if p.value_restricted => Some(("value", "28")),
         _ => None,
     }
@@ -760,13 +768,11 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         return;
     }
     if p.nth_at(1, L_PAREN) {
-        if let Some((name, _, range)) = decl_type.restricted
-            && name == "value"
-        {
+        if let Some((name, release, range)) = decl_type.restricted {
             p.push_error(
                 range,
                 messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
-                vec![name.into()],
+                vec![name.into(), release.into()],
             );
         }
         ident_or_error(p);

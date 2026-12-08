@@ -795,3 +795,6 @@ lints/restricted-method-refs
 lints/text-block-unicode-whitespace
 lints/werror-keys
 lints/lint-key-identity
+errors/restricted-names-release8
+errors/restricted-names-release15
+errors/restricted-method-return

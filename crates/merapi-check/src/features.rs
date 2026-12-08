@@ -1,4 +1,4 @@
-use merapi_diag::Diagnostic;
+use merapi_diag::{Diagnostic, MessageKey};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
@@ -347,6 +347,33 @@ impl Scan {
         self.lang.javac >= 28 && Feature::UnnamedVariables.allowed_in(self.source)
     }
 
+    fn unrestricted(&self, name: &str) -> Option<(MessageKey, &'static str, &'static str)> {
+        let later = messages::RESTRICTED_TYPE_NOT_ALLOWED_LATER;
+        let preview = messages::RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW;
+        match name {
+            "var" if self.source < 10 => Some((later, "var", "10")),
+            "yield" if self.source < 14 => Some((later, "yield", "14")),
+            "record" if self.source < 16 => Some((preview, "record", "14")),
+            "sealed" if self.source < 17 => Some((preview, "sealed", "15")),
+            "permits" if self.source < 17 => Some((preview, "permits", "15")),
+            _ => None,
+        }
+    }
+
+    fn warn_unrestricted(&mut self, name: &str, pos: TextSize) {
+        if let Some((key, name, release)) = self.unrestricted(name) {
+            let at = Span::new(self.file, TextRange::empty(pos));
+            self.out
+                .push(Diagnostic::warning(key).arg(name).arg(release).at(at));
+        }
+    }
+
+    fn warn_decl_name(&mut self, n: &SyntaxNode) {
+        if let Some(t) = child_token(n, IDENT) {
+            self.warn_unrestricted(t.text(), t.text_range().start());
+        }
+    }
+
     fn allows(&self, f: Feature) -> bool {
         !self.lang.needs_check(f)
     }
@@ -398,7 +425,13 @@ impl Scan {
                 .find(|t| matches!(kind_of(t.kind()), IDENT | UNDERSCORE | THIS_KW | SUPER_KW))
                 .is_some_and(|t| t.text() == "yield"),
             CASE_PATTERN => !self.allows(Feature::PatternSwitch),
-            RECORD_DECL => !self.allows(Feature::Records),
+            RECORD_DECL => {
+                !self.allows(Feature::Records)
+                    || g.children()
+                        .filter_map(|c| c.into_token())
+                        .find(|t| kind_of(t.kind()) == IDENT)
+                        .is_some_and(|t| self.unrestricted(t.text()).is_some())
+            }
             MODIFIERS => {
                 (!self.allows(Feature::SealedClasses)
                     && has_token(&|k| matches!(k, SEALED_KW | NON_SEALED_KW)))
@@ -415,13 +448,22 @@ impl Scan {
                     && self.ancestor(2) == Some(LAMBDA_EXPR)
             }
             CLASS_TYPE => {
-                self.source < 10
-                    && g.children().count() == 1
+                g.children().count() == 1
                     && g.children().any(|c| {
-                        c.as_token()
-                            .is_some_and(|t| kind_of(t.kind()) == IDENT && t.text() == "var")
+                        c.as_token().is_some_and(|t| {
+                            kind_of(t.kind()) == IDENT && self.unrestricted(t.text()).is_some()
+                        })
                     })
+                    && !matches!(
+                        self.ancestor(1),
+                        Some(THROWS_CLAUSE | NEW_EXPR | ARRAY_CREATION_EXPR | CLASS_TYPE)
+                    )
             }
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | ANNOTATION_TYPE_DECL | TYPE_PARAMETER => g
+                .children()
+                .filter_map(|c| c.into_token())
+                .find(|t| kind_of(t.kind()) == IDENT)
+                .is_some_and(|t| self.unrestricted(t.text()).is_some()),
             _ => false,
         }
     }
@@ -601,11 +643,17 @@ impl Scan {
                 }
             }
             RECORD_DECL => {
-                if let Some(t) = child_token(n, RECORD_KW) {
+                if let Some(t) = child_token(n, RECORD_KW)
+                    && !self.allows(Feature::Records)
+                {
                     let pos = t.text_range().start();
                     self.report(Feature::Records, pos);
                     self.warn_record(pos);
                 }
+                self.warn_decl_name(n);
+            }
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | ANNOTATION_TYPE_DECL | TYPE_PARAMETER => {
+                self.warn_decl_name(n);
             }
             MODIFIERS => {
                 if let Some(t) = n
@@ -651,26 +699,32 @@ impl Scan {
                 );
             }
             CLASS_TYPE => {
-                let pos = match n.parent() {
+                let mut top = n.clone();
+                while let Some(p) = top.parent().filter(|p| p.kind() == ARRAY_TYPE) {
+                    top = p;
+                }
+                let pos = match top.parent() {
                     Some(p) if p.kind() == LOCAL_VAR_DECL => p
                         .children()
                         .find(|c| c.kind() == VARIABLE_DECLARATOR)
                         .and_then(|d| child_token(&d, IDENT))
-                        .map(|t| t.text_range().start()),
-                    Some(p) if matches!(p.kind(), FIELD_DECL | TYPE_ARGUMENTS) => {
-                        Some(n.text_range().start())
-                    }
-                    _ => None,
+                        .map(|t| t.text_range().start())
+                        .unwrap_or_else(|| n.text_range().start()),
+                    _ => n.text_range().start(),
                 };
-                if let Some(pos) = pos {
-                    let at = Span::new(self.file, TextRange::empty(pos));
-                    self.out.push(
-                        Diagnostic::warning(messages::RESTRICTED_TYPE_NOT_ALLOWED_LATER)
-                            .arg("var")
-                            .arg("10")
-                            .at(at),
-                    );
+                let name = n.text().to_string();
+                if name.trim() == "record"
+                    && top.parent().is_some_and(|p| {
+                        p.kind() == LOCAL_VAR_DECL
+                            && p.parent().is_some_and(|b| b.kind() == BLOCK)
+                            && p.first_child().is_some_and(|c| c == top)
+                            && p.children().any(|c| c.kind() == VARIABLE_DECLARATOR)
+                    })
+                    && top == *n
+                {
+                    self.report(Feature::Records, n.text_range().start());
                 }
+                self.warn_unrestricted(name.trim(), pos);
             }
             PARAMETER
                 if n.parent()

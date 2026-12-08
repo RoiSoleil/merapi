@@ -104,6 +104,7 @@ pub struct ParseOptions {
     pub string_templates: bool,
     pub no_value_classes: bool,
     pub value_restricted: bool,
+    pub source_level: u32,
 }
 
 impl ParseOptions {
@@ -114,6 +115,7 @@ impl ParseOptions {
             string_templates: false,
             no_value_classes: false,
             value_restricted: false,
+            source_level: 0,
         }
     }
 }
@@ -132,6 +134,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         p.string_templates = options.string_templates;
         p.no_value_classes = options.no_value_classes;
         p.value_restricted = options.value_restricted;
+        p.source_level = options.source_level;
         grammar::compilation_unit(&mut p);
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };
