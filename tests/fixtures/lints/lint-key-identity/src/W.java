@@ -1,0 +1,3 @@
+class W {
+    void m() {}
+}

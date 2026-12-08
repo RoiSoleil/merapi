@@ -66,6 +66,14 @@ pub(crate) fn release_value(home: &Path, key: &str) -> Option<String> {
     Some(value.trim().trim_matches('"').to_string())
 }
 
+pub(crate) fn host_javac() -> u32 {
+    find_java_home()
+        .as_deref()
+        .and_then(jdk_feature)
+        .unwrap_or(JAVA_FEATURE)
+        .min(JAVA_FEATURE)
+}
+
 fn jdk_feature(home: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(home.join("release")).ok()?;
     let version = text

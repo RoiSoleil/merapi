@@ -556,6 +556,14 @@ fn compile(
     emitter: &mut Emitter,
     out: &mut Output<'_>,
 ) -> ExitCode {
+    if options.mode == Mode::Javac
+        && let Some(flag) = lints::invalid_for_javac(&options.flags, pipeline::host_javac())
+    {
+        let diagnostic = Diagnostic::error(messages::INVALID_FLAG).arg(flag.clone());
+        let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
+        let _ = write!(out.stderr, "{}", usage_text(options.mode));
+        return ExitCode::CommandLine;
+    }
     if let Err(reason) = modules::module_source_path(&options.modules.module_source_path) {
         let diagnostic = Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)
             .arg("--module-source-path")

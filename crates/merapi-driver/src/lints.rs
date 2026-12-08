@@ -66,6 +66,32 @@ pub fn valid_choices(list: &str) -> bool {
     })
 }
 
+fn introduced(item: &str) -> u32 {
+    match item {
+        "restricted" => 22,
+        "dangling-doc-comments" | "incubating" => 23,
+        "identity" => 25,
+        _ => 0,
+    }
+}
+
+pub fn invalid_for_javac(flags: &[String], javac: u32) -> Option<&String> {
+    flags.iter().find(|flag| {
+        if flag.starts_with("-Werror:") && javac < 26 {
+            return true;
+        }
+        let Some(list) = flag
+            .strip_prefix("-Xlint:")
+            .or_else(|| flag.strip_prefix("-Werror:"))
+        else {
+            return false;
+        };
+        split_choices(list)
+            .into_iter()
+            .any(|item| introduced(item.strip_prefix('-').unwrap_or(item)) > javac)
+    })
+}
+
 const NOWARN_AS_XLINT_NONE: u32 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
