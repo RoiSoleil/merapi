@@ -2981,9 +2981,29 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         let feature = crate::features::Feature::FlexibleConstructors;
-        let level = self.cx.sources.options.source;
-        if !feature.allowed_in(level) && self.cx.sources.options.javac >= 22 {
+        let options = &self.cx.sources.options;
+        let level = options.source;
+        if feature.allowed_in(level) {
+            return;
+        }
+        if options.javac >= 22 || options.ecj.active {
             self.diags.push(feature.diagnostic(level, at));
+        } else if in_ctor_call_args(l.syntax()) {
+            let receiver = match crate::lambda::strip_parens(l) {
+                ast::Expr::FieldAccess(f) => f.receiver().map(|r| crate::lambda::strip_parens(&r)),
+                _ => None,
+            };
+            match receiver {
+                Some(r @ ast::Expr::ThisExpr(_)) => {
+                    let at = self.span_of(r.syntax());
+                    self.error(
+                        messages::CANT_REF_BEFORE_CTOR_CALLED,
+                        at,
+                        &["this".to_string()],
+                    );
+                }
+                _ => self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]),
+            }
         }
     }
 
@@ -3188,4 +3208,22 @@ fn is_variable_expr(e: &Expr) -> bool {
         ExprKind::Seq { then, .. } => matches!(then.kind, ExprKind::StaticField { .. }),
         _ => false,
     }
+}
+
+fn in_ctor_call_args(node: &merapi_syntax::SyntaxNode) -> bool {
+    for anc in node.ancestors() {
+        match anc.kind() {
+            LAMBDA_EXPR | CLASS_BODY | BLOCK => return false,
+            ARG_LIST
+                if anc
+                    .parent()
+                    .and_then(ast::MethodCall::cast)
+                    .is_some_and(|mc| mc.is_constructor_invocation()) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
