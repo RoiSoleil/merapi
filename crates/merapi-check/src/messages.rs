@@ -1189,6 +1189,7 @@ pub const ILLEGAL_FORWARD_REF: MessageKey = MessageKey {
     merapi: "illegal forward reference",
     javac: "illegal forward reference",
     ecj: "Cannot reference a field before it is defined",
+    raw: "compiler.err.illegal.forward.ref",
 };
 
 pub const ILLEGAL_SELF_REF: MessageKey = MessageKey {
@@ -1196,6 +1197,7 @@ pub const ILLEGAL_SELF_REF: MessageKey = MessageKey {
     merapi: "self-reference in initializer",
     javac: "self-reference in initializer",
     ecj: "Cannot reference a field before it is defined",
+    raw: "compiler.err.illegal.self.ref",
 };
 
 pub const ILLEGAL_ENUM_STATIC_REF: MessageKey = MessageKey {
@@ -1203,6 +1205,7 @@ pub const ILLEGAL_ENUM_STATIC_REF: MessageKey = MessageKey {
     merapi: "illegal reference to static field from initializer",
     javac: "illegal reference to static field from initializer",
     ecj: "Cannot refer to the static enum field {0}.{1} within an initializer",
+    raw: "compiler.err.illegal.enum.static.ref",
 };
 
 pub const REPEATED_INTERFACE: MessageKey = MessageKey {
@@ -1210,6 +1213,7 @@ pub const REPEATED_INTERFACE: MessageKey = MessageKey {
     merapi: "repeated interface",
     javac: "repeated interface",
     ecj: "Duplicate interface {0} for the type {1}",
+    raw: "compiler.err.repeated.interface",
 };
 
 pub const ANONYMOUS_DIAMOND_METHOD_DOES_NOT_OVERRIDE_SUPERCLASS: MessageKey = MessageKey {
@@ -2209,6 +2213,7 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED_LATER: MessageKey = MessageKey {
     merapi: "`{0}` is a restricted type name as of release {1}",
     javac: "as of release {1}, '{0}' is a restricted type name and cannot be used for type declarations or as the element type of an array",
     ecj: "'{0}' is not a valid type name",
+    raw: "compiler.warn.restricted.type.not.allowed: {0}, {1}",
 };
 
 pub const RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW: MessageKey = MessageKey {
