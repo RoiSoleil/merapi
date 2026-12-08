@@ -52,7 +52,11 @@ pub(crate) fn signature_deprecations(
             if interleaved {
                 let mut own = Vec::new();
                 member_signature_deprecations(cx, member, &mut own);
-                per_member.push(own);
+                let (now, deferred) = own
+                    .into_iter()
+                    .partition(|d| d.key.code == lm::AUXILIARY_CLASS_ACCESSED.code);
+                out.extend::<Vec<_>>(now);
+                per_member.push(deferred);
             } else {
                 member_signature_deprecations(cx, member, &mut out);
             }
@@ -112,7 +116,11 @@ pub(crate) fn signature_deprecations(
             } else {
                 member_signature_deprecations(cx, member, &mut own);
             }
-            per_member.push(own);
+            let (now, deferred) = own
+                .into_iter()
+                .partition(|d| d.key.code == lm::AUXILIARY_CLASS_ACCESSED.code);
+            out.extend::<Vec<_>>(now);
+            per_member.push(deferred);
         }
         return (out, per_member);
     }
