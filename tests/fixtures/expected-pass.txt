@@ -787,3 +787,6 @@ errors/assign-non-variable
 basic/pattern-catch-ctor
 lints/preview28-platform-classfile
 lints/preview28-platform-classfile-release
+lints/record-component-deprecation
+lints/nested-signature-deprecation
+lints/preview28-record-component-note

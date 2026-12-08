@@ -1562,6 +1562,7 @@ pub struct Attributed {
     pub diagnostics: Vec<Diagnostic>,
     pub annotate_diagnostics: Vec<Diagnostic>,
     pub validate_diagnostics: Vec<Diagnostic>,
+    pub signature_diagnostics: Vec<Diagnostic>,
 }
 
 #[derive(Clone, Debug)]
@@ -1892,7 +1893,8 @@ pub fn attribute_with<'a>(
         attr.lint_overloads(&cx, cx.members());
         diagnostics.extend(attr.diags);
     }
-    diagnostics.extend(crate::lints::signature_deprecations(&cx, cx.members()));
+    let mut signature = crate::lints::signature_deprecations(&cx, cx.members());
+    let signature_at = diagnostics.len();
     diagnostics.extend(crate::lints::autocloseable_class(
         &cx,
         cx.members(),
@@ -2177,6 +2179,7 @@ pub fn attribute_with<'a>(
                 outers.extend(cx.outers.iter().cloned());
                 crate::nested::recompute_instances(sources, m, &mut outers);
                 if let Some(a) = attribute_with(model, mt, sources, m, outers) {
+                    signature.extend(a.signature_diagnostics);
                     diagnostics.extend(a.diagnostics);
                     annotate_diagnostics.extend(a.annotate_diagnostics);
                     validate_diagnostics.extend(a.validate_diagnostics);
@@ -2352,6 +2355,13 @@ pub fn attribute_with<'a>(
     units.extend(member_units);
     diagnostics.extend(crate::annotate::take_deferred());
     crate::annotate::restore_deferred(outer_deferred);
+    if sources.options.javac <= 25
+        || sources.classes()[index].kind != crate::enter::NestKind::Member
+    {
+        let tail = diagnostics.split_off(signature_at);
+        diagnostics.append(&mut signature);
+        diagnostics.extend(tail);
+    }
     if local {
         annotate_diagnostics.append(&mut validate_diagnostics);
         annotate_diagnostics.append(&mut diagnostics);
@@ -2363,6 +2373,7 @@ pub fn attribute_with<'a>(
         diagnostics,
         annotate_diagnostics,
         validate_diagnostics,
+        signature_diagnostics: signature,
     })
 }
 

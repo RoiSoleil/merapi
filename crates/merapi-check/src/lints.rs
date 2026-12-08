@@ -37,64 +37,166 @@ pub(crate) fn signature_deprecations(
         attr.lint_default_ctor(at);
         out.extend(attr.diags);
     }
-    for member in members {
+    let header = cx
+        .sources
+        .class_node(cx.index)
+        .and_then(ast::RecordDecl::cast)
+        .and_then(|r| r.header());
+    let Some(header) = header else {
+        for member in members {
+            member_signature_deprecations(cx, member, &mut out);
+        }
+        return out;
+    };
+    let components: Vec<ast::RecordComponent> = header.components().collect();
+    let component_types = |out: &mut Vec<merapi_diag::Diagnostic>, only: Option<&str>| {
         let mut attr = Attr::new(cx, false);
-        let mut types: Vec<ast::Type> = Vec::new();
-        let (mods, tps, params, throws) = match member {
-            ast::Member::FieldDecl(f) => {
-                types.extend(f.ty());
-                (f.modifiers(), None, None, None)
+        for c in &components {
+            if only.is_some_and(|n| c.name().is_none_or(|t| t.text() != n)) {
+                continue;
             }
-            ast::Member::MethodDecl(m) => {
-                types.extend(m.return_type());
-                (
-                    m.modifiers(),
-                    m.type_parameters(),
-                    m.parameters(),
-                    m.throws_clause(),
-                )
+            if let Some(t) = c.ty() {
+                attr.deprecated_in_type(&t);
             }
-            ast::Member::ConstructorDecl(c) => (
-                c.modifiers(),
-                c.type_parameters(),
-                c.parameters(),
-                c.throws_clause(),
-            ),
-            _ => continue,
-        };
-        attr.suppress |= crate::lint::decl_suppressions(member.syntax(), mods.as_ref());
-        let bounds: Vec<ast::Type> = tps
-            .iter()
-            .flat_map(|t| t.params())
-            .flat_map(|p| p.bounds())
-            .collect();
-        let params: Vec<ast::Type> = params
-            .iter()
-            .flat_map(|l| l.params())
-            .filter_map(|p| p.ty())
-            .collect();
-        let throws: Vec<ast::Type> = throws.iter().flat_map(|t| t.types()).collect();
-        let mut groups: Vec<Vec<merapi_diag::Diagnostic>> = Vec::new();
-        for group in [&bounds, &types, &params, &throws] {
-            for t in group {
-                attr.deprecated_in_type(t);
-            }
-            groups.push(std::mem::take(&mut attr.diags));
         }
-        let is_error = |d: &merapi_diag::Diagnostic| d.severity == merapi_diag::Severity::Error;
-        for i in [0, 2, 1, 3] {
-            out.extend(groups[i].iter().filter(|d| is_error(d)).cloned());
+        out.extend(attr.diags);
+    };
+    let type_text = |t: Option<ast::Type>| {
+        t.map(|t| {
+            t.syntax()
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| !t.kind().is_trivia())
+                .map(|t| t.text().to_string())
+                .collect::<String>()
+        })
+    };
+    let component_texts: Vec<_> = components.iter().map(|c| type_text(c.ty())).collect();
+    let canonical = members.iter().position(|m| match m {
+        ast::Member::CompactConstructorDecl(_) => true,
+        ast::Member::ConstructorDecl(c) => {
+            let texts: Vec<_> = c
+                .parameters()
+                .iter()
+                .flat_map(|l| l.params())
+                .map(|p| type_text(p.ty()))
+                .collect();
+            texts == component_texts
         }
-        let warnings = if cx.sources.options.javac <= 25 {
-            [0, 1, 2, 3]
-        } else {
-            [0, 2, 1, 3]
+        _ => false,
+    });
+    component_types(&mut out, None);
+    if cx.sources.options.javac <= 25 {
+        if canonical.is_none() {
+            component_types(&mut out, None);
+        }
+        for member in members {
+            if matches!(member, ast::Member::CompactConstructorDecl(_)) {
+                component_types(&mut out, None);
+            } else {
+                member_signature_deprecations(cx, member, &mut out);
+            }
+        }
+        return out;
+    }
+    let has_ctor = members.iter().any(|m| {
+        matches!(
+            m,
+            ast::Member::ConstructorDecl(_) | ast::Member::CompactConstructorDecl(_)
+        )
+    });
+    match canonical.map(|i| &members[i]) {
+        Some(m @ ast::Member::ConstructorDecl(_)) => member_signature_deprecations(cx, m, &mut out),
+        Some(_) => component_types(&mut out, None),
+        None if !has_ctor => component_types(&mut out, None),
+        None => {}
+    }
+    for (i, member) in members.iter().enumerate() {
+        if Some(i) != canonical {
+            member_signature_deprecations(cx, member, &mut out);
+        }
+    }
+    if canonical.is_none() && has_ctor {
+        component_types(&mut out, None);
+    }
+    for c in &components {
+        let Some(name) = c.name() else {
+            continue;
         };
-        for i in warnings {
-            out.extend(groups[i].iter().filter(|d| !is_error(d)).cloned());
+        let explicit = members.iter().any(|m| match m {
+            ast::Member::MethodDecl(md) => {
+                md.name().is_some_and(|n| n.text() == name.text())
+                    && md.parameters().is_none_or(|p| p.params().next().is_none())
+            }
+            _ => false,
+        });
+        if !explicit {
+            component_types(&mut out, Some(name.text()));
         }
     }
     out
+}
+
+fn member_signature_deprecations(
+    cx: &crate::attr::ClassCx<'_>,
+    member: &ast::Member,
+    out: &mut Vec<merapi_diag::Diagnostic>,
+) {
+    let mut attr = Attr::new(cx, false);
+    let mut types: Vec<ast::Type> = Vec::new();
+    let (mods, tps, params, throws) = match member {
+        ast::Member::FieldDecl(f) => {
+            types.extend(f.ty());
+            (f.modifiers(), None, None, None)
+        }
+        ast::Member::MethodDecl(m) => {
+            types.extend(m.return_type());
+            (
+                m.modifiers(),
+                m.type_parameters(),
+                m.parameters(),
+                m.throws_clause(),
+            )
+        }
+        ast::Member::ConstructorDecl(c) => (
+            c.modifiers(),
+            c.type_parameters(),
+            c.parameters(),
+            c.throws_clause(),
+        ),
+        _ => return,
+    };
+    attr.suppress |= crate::lint::decl_suppressions(member.syntax(), mods.as_ref());
+    let bounds: Vec<ast::Type> = tps
+        .iter()
+        .flat_map(|t| t.params())
+        .flat_map(|p| p.bounds())
+        .collect();
+    let params: Vec<ast::Type> = params
+        .iter()
+        .flat_map(|l| l.params())
+        .filter_map(|p| p.ty())
+        .collect();
+    let throws: Vec<ast::Type> = throws.iter().flat_map(|t| t.types()).collect();
+    let mut groups: Vec<Vec<merapi_diag::Diagnostic>> = Vec::new();
+    for group in [&bounds, &types, &params, &throws] {
+        for t in group {
+            attr.deprecated_in_type(t);
+        }
+        groups.push(std::mem::take(&mut attr.diags));
+    }
+    let is_error = |d: &merapi_diag::Diagnostic| d.severity == merapi_diag::Severity::Error;
+    for i in [0, 2, 1, 3] {
+        out.extend(groups[i].iter().filter(|d| is_error(d)).cloned());
+    }
+    let warnings = if cx.sources.options.javac <= 25 {
+        [0, 1, 2, 3]
+    } else {
+        [0, 2, 1, 3]
+    };
+    for i in warnings {
+        out.extend(groups[i].iter().filter(|d| !is_error(d)).cloned());
+    }
 }
 
 fn field_positions(members: &[ast::Member]) -> Vec<(String, merapi_span::TextSize)> {
