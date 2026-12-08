@@ -143,6 +143,7 @@ struct ClassEntry {
     defined: OnceLock<ClassSource>,
     defined_info: OnceLock<Result<ClassInfo>>,
     completing: parking_lot::Mutex<()>,
+    first_read: std::sync::atomic::AtomicU64,
 }
 
 impl ClassEntry {
@@ -156,6 +157,7 @@ impl ClassEntry {
             defined: OnceLock::new(),
             defined_info: OnceLock::new(),
             completing: parking_lot::Mutex::new(()),
+            first_read: std::sync::atomic::AtomicU64::new(u64::MAX),
         }
     }
 
@@ -224,6 +226,20 @@ thread_local! {
     static COMPLETING: RefCell<Vec<(u64, ClassId)>> = const { RefCell::new(Vec::new()) };
     static BUSY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SPECULATION: std::cell::Cell<Speculation> = const { std::cell::Cell::new(Speculation::Off) };
+    static READ_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+}
+
+pub fn set_read_unit(unit: Option<usize>) {
+    READ_AT.with(|r| r.set(unit.map_or(u64::MAX, |u| (u as u64) << 32)));
+}
+
+pub fn set_read_pos(pos: u32) {
+    READ_AT.with(|r| {
+        let at = r.get();
+        if at != u64::MAX {
+            r.set(at & !0xffff_ffff | u64::from(pos));
+        }
+    });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1439,6 +1455,12 @@ impl Model {
             })
     }
 
+    pub(crate) fn first_read(&self, class: ClassId) -> u64 {
+        self.class_entry(class)
+            .first_read
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn completion_failed(&self, class: ClassId) -> bool {
         self.class_entry(class)
             .info_cell()
@@ -1544,6 +1566,17 @@ impl Model {
 
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
+        let at = READ_AT.with(|r| r.get());
+        if at < entry.first_read.load(std::sync::atomic::Ordering::Relaxed)
+            && self
+                .classfile_lint
+                .load(std::sync::atomic::Ordering::Relaxed)
+                != 0
+        {
+            entry
+                .first_read
+                .fetch_min(at, std::sync::atomic::Ordering::Relaxed);
+        }
         let cell = entry.info_cell();
         if let Some(done) = cell.get() {
             return done.as_ref().map_err(Clone::clone);

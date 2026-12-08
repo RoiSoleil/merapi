@@ -607,6 +607,8 @@ lints/classfile-inner-classes
 lints/classfile-jar
 lints/classfile-local-constructors
 lints/classfile-local-constructors-default
+lints/classfile-order-attribution
+lints/classfile-order-classes
 lints/classfile-param-annotations
 lints/classfile-param-annotations-interface
 lints/classfile-param-annotations-parameters

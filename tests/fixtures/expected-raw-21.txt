@@ -562,6 +562,8 @@ lints/classfile-bad-param-annotations-where-enclosing
 lints/classfile-bad-param-annotations-where-interface
 lints/classfile-enum-default
 lints/classfile-jar
+lints/classfile-order-attribution
+lints/classfile-order-classes
 lints/classfile-param-annotations-interface
 lints/exports
 lints/identity

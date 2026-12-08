@@ -445,7 +445,7 @@ fn classfile_warnings(
     model: &Model,
     sources: &SourceMap,
     options: merapi_model::ClassfileLintOptions,
-) -> Vec<Diagnostic> {
+) -> Vec<(u64, Diagnostic)> {
     let javac = options.javac;
     use merapi_check::lint_messages as lm;
     use merapi_model::ClassfileFinding;
@@ -465,86 +465,113 @@ fn classfile_warnings(
     model
         .classfile_findings(options)
         .into_iter()
-        .map(|finding| match finding {
-            ClassfileFinding::FutureAttr {
-                file: path,
-                name,
-                major,
-                class_major,
-                class_minor,
-            } => Diagnostic::warning(lm::FUTURE_ATTR)
-                .lint("classfile")
-                .arg(name)
-                .arg(major.to_string())
-                .arg("0")
-                .arg(class_major.to_string())
-                .arg(class_minor.to_string())
-                .in_file(file(&path)),
-            ClassfileFinding::AnnotationMethodNotFound {
-                file: path,
-                annotation,
-                element,
-                missing,
-            } => {
-                let d = match missing {
-                    Some(m) => Diagnostic::warning(lm::ANNOTATION_METHOD_NOT_FOUND_REASON)
-                        .arg(simple(&annotation))
-                        .arg(element)
-                        .arg(format!("class file for {m} not found")),
-                    None => Diagnostic::warning(lm::ANNOTATION_METHOD_NOT_FOUND)
-                        .arg(simple(&annotation))
-                        .arg(element)
-                        .arg(""),
-                }
-                .arg(qualified(&annotation));
-                tagged(d, javac >= 25).in_file(file(&path))
-            }
-            ClassfileFinding::UnknownEnumConstant {
-                file: path,
-                current,
-                enum_type,
-                name,
-                missing,
-            } => {
-                let d = match missing {
-                    Some(m) => Diagnostic::warning(lm::UNKNOWN_ENUM_CONSTANT_REASON)
-                        .arg(simple(&enum_type))
-                        .arg(name)
-                        .arg(format!("class file for {m} not found")),
-                    None => Diagnostic::warning(lm::UNKNOWN_ENUM_CONSTANT)
-                        .arg(simple(&enum_type))
-                        .arg(name)
-                        .arg(""),
-                }
-                .arg(qualified(&enum_type))
-                .arg(current.to_string_lossy().into_owned());
-                if javac >= 27 {
-                    d.lint("classfile").in_file(file(&path))
-                } else {
-                    d
-                }
-            }
-            ClassfileFinding::InconsistentInnerClasses {
-                file: path,
-                member,
-                display,
-            } => Diagnostic::warning(lm::INCONSISTENT_INNER_CLASSES)
-                .lint("classfile")
-                .arg(display)
-                .arg(path.to_string_lossy().into_owned())
-                .arg(qualified(&member)),
-            ClassfileFinding::ParamAnnotationsMismatch { file: path } => {
-                Diagnostic::warning(lm::RUNTIME_VISIBLE_INVISIBLE_PARAM_ANNOTATIONS_MISMATCH)
+        .map(|(key, finding)| {
+            let d = match finding {
+                ClassfileFinding::FutureAttr {
+                    file: path,
+                    name,
+                    major,
+                    class_major,
+                    class_minor,
+                } => Diagnostic::warning(lm::FUTURE_ATTR)
                     .lint("classfile")
-                    .arg(path.to_string_lossy().into_owned())
-            }
-            ClassfileFinding::ParamAnnotationsDropped { file: path } => {
-                Diagnostic::warning(lm::RUNTIME_INVISIBLE_PARAMETER_ANNOTATIONS)
+                    .arg(name)
+                    .arg(major.to_string())
+                    .arg("0")
+                    .arg(class_major.to_string())
+                    .arg(class_minor.to_string())
+                    .in_file(file(&path)),
+                ClassfileFinding::AnnotationMethodNotFound {
+                    file: path,
+                    annotation,
+                    element,
+                    missing,
+                } => {
+                    let d = match missing {
+                        Some(m) => Diagnostic::warning(lm::ANNOTATION_METHOD_NOT_FOUND_REASON)
+                            .arg(simple(&annotation))
+                            .arg(element)
+                            .arg(format!("class file for {m} not found")),
+                        None => Diagnostic::warning(lm::ANNOTATION_METHOD_NOT_FOUND)
+                            .arg(simple(&annotation))
+                            .arg(element)
+                            .arg(""),
+                    }
+                    .arg(qualified(&annotation));
+                    tagged(d, javac >= 25).in_file(file(&path))
+                }
+                ClassfileFinding::UnknownEnumConstant {
+                    file: path,
+                    current,
+                    enum_type,
+                    name,
+                    missing,
+                } => {
+                    let d = match missing {
+                        Some(m) => Diagnostic::warning(lm::UNKNOWN_ENUM_CONSTANT_REASON)
+                            .arg(simple(&enum_type))
+                            .arg(name)
+                            .arg(format!("class file for {m} not found")),
+                        None => Diagnostic::warning(lm::UNKNOWN_ENUM_CONSTANT)
+                            .arg(simple(&enum_type))
+                            .arg(name)
+                            .arg(""),
+                    }
+                    .arg(qualified(&enum_type))
+                    .arg(current.to_string_lossy().into_owned());
+                    if javac >= 27 {
+                        d.lint("classfile").in_file(file(&path))
+                    } else {
+                        d
+                    }
+                }
+                ClassfileFinding::InconsistentInnerClasses {
+                    file: path,
+                    member,
+                    display,
+                } => Diagnostic::warning(lm::INCONSISTENT_INNER_CLASSES)
                     .lint("classfile")
+                    .arg(display)
                     .arg(path.to_string_lossy().into_owned())
-            }
+                    .arg(qualified(&member)),
+                ClassfileFinding::ParamAnnotationsMismatch { file: path } => {
+                    Diagnostic::warning(lm::RUNTIME_VISIBLE_INVISIBLE_PARAM_ANNOTATIONS_MISMATCH)
+                        .lint("classfile")
+                        .arg(path.to_string_lossy().into_owned())
+                }
+                ClassfileFinding::ParamAnnotationsDropped { file: path } => {
+                    Diagnostic::warning(lm::RUNTIME_INVISIBLE_PARAMETER_ANNOTATIONS)
+                        .lint("classfile")
+                        .arg(path.to_string_lossy().into_owned())
+                }
+            };
+            (key, d)
         })
         .collect()
+}
+
+fn merge_classfile(
+    diagnostics: &[Diagnostic],
+    warnings: &mut std::iter::Peekable<std::vec::IntoIter<(u64, Diagnostic)>>,
+    unit: usize,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::with_capacity(diagnostics.len());
+    for d in diagnostics {
+        let pos = d
+            .primary
+            .as_ref()
+            .map_or(u32::MAX, |l| u32::from(l.span.range.start()));
+        while let Some((_, w)) = warnings.next_if(|(k, _)| {
+            (k >> 32) < unit as u64 || (k >> 32) == unit as u64 && (*k as u32) < pos
+        }) {
+            out.push(w);
+        }
+        out.push(d.clone());
+    }
+    while let Some((_, w)) = warnings.next_if(|(k, _)| (k >> 32) <= unit as u64) {
+        out.push(w);
+    }
+    out
 }
 
 fn merge_by_position(syntax: Vec<Diagnostic>, features: Vec<Diagnostic>) -> Vec<Diagnostic> {
@@ -1215,7 +1242,10 @@ pub fn compile(
                     return None;
                 }
             }
-            merapi_check::attribute(&model, Some(&mtypes), &sources_db, i).map(|a| (i, a))
+            merapi_model::set_read_unit(Some(i));
+            let a = merapi_check::attribute(&model, Some(&mtypes), &sources_db, i);
+            merapi_model::set_read_unit(None);
+            a.map(|a| (i, a))
         };
         let mut order: Vec<usize> = (0..count).collect();
         order.sort_by_key(|&i| {
@@ -1454,6 +1484,19 @@ pub fn compile(
                 w
             })
             .collect();
+        let classfile_options = merapi_model::ClassfileLintOptions {
+            javac: lint_javac,
+            lint: classfile_lint,
+            save_parameter_names: found || options.flags.iter().any(|f| f == "-parameters"),
+        };
+        let (early_classfile, late_classfile): (Vec<_>, Vec<_>) = if classfile_notes {
+            classfile_warnings(&model, sources, classfile_options)
+        } else {
+            Vec::new()
+        }
+        .into_iter()
+        .partition(|(k, _)| *k != u64::MAX);
+        let mut early_classfile = early_classfile.into_iter().peekable();
         for (((i, a), flow), ecj) in attributed.into_iter().zip(flows).zip(ecj_warnings) {
             if !deferred_lints.is_empty()
                 && let Some(node) = sources_db.class_node(i)
@@ -1478,6 +1521,8 @@ pub fn compile(
                     &sources_db,
                     &a.diagnostics,
                 ));
+            } else if early_classfile.peek().is_some() {
+                reporter.emit(&merge_classfile(&a.diagnostics, &mut early_classfile, i));
             } else {
                 reporter.emit(&a.diagnostics);
             }
@@ -1548,12 +1593,12 @@ pub fn compile(
         reporter.emit(&leftovers);
         reporter.emit(&preview_classfiles(&model, options, &reporter));
         if classfile_notes {
-            let options = merapi_model::ClassfileLintOptions {
-                javac: lint_javac,
-                lint: classfile_lint,
-                save_parameter_names: found || options.flags.iter().any(|f| f == "-parameters"),
-            };
-            reporter.emit(&classfile_warnings(&model, sources, options));
+            let late: Vec<Diagnostic> = early_classfile
+                .chain(late_classfile)
+                .chain(classfile_warnings(&model, sources, classfile_options))
+                .map(|(_, d)| d)
+                .collect();
+            reporter.emit(&late);
         }
         reporter.drain_late();
         if reporter.error_count() > 0 || reporter.late_failed() {

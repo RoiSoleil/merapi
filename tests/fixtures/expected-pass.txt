@@ -819,3 +819,5 @@ errors/bad-class-file-new
 errors/bad-class-file-array
 errors/bad-class-file-generic-method
 errors/bad-class-file-type-var
+lints/classfile-order-attribution
+lints/classfile-order-classes

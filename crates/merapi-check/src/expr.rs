@@ -70,6 +70,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::BinaryExpr(b) => matches!(b.op(), Some(AMP2 | PIPE2)),
             _ => false,
         };
+        merapi_model::set_read_pos(u32::from(e.syntax().text_range().start()));
         let v = self.expr_inner(e);
         if !keeps {
             self.bindings = Default::default();

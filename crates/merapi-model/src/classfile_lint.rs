@@ -1135,25 +1135,36 @@ impl Model {
     }
 
     fn take_records(&self, walk: &mut Walk, out: &mut Vec<ClassfileFinding>) {
-        let mut records = std::mem::take(&mut *self.classfile_notes.lock());
-        records.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
-        for record in records {
+        let mut records: Vec<(u64, Record)> = std::mem::take(&mut *self.classfile_notes.lock())
+            .into_iter()
+            .map(|r| (self.first_read(r.0), r))
+            .collect();
+        records.sort_by(|a, b| (a.0, &a.1.1, a.1.0).cmp(&(b.0, &b.1.1, b.1.0)));
+        for (key, record) in records {
+            let key = if key == u64::MAX { walk.key } else { key };
             let keeps = self.read_findings(&record, walk.options, out);
-            walk.queue.push_back((record, keeps));
+            walk.keys.resize(out.len(), key);
+            walk.queue.push_back((record, keeps, key));
         }
     }
 
-    pub fn classfile_findings(&self, options: ClassfileLintOptions) -> Vec<ClassfileFinding> {
+    pub fn classfile_findings(
+        &self,
+        options: ClassfileLintOptions,
+    ) -> Vec<(u64, ClassfileFinding)> {
         let mut walk = Walk {
             options,
             failed: Vec::new(),
             read: std::collections::HashSet::new(),
             current: PathBuf::new(),
             queue: std::collections::VecDeque::new(),
+            key: u64::MAX,
+            keys: Vec::new(),
         };
         let mut out = Vec::new();
         self.take_records(&mut walk, &mut out);
-        while let Some(((_, file, notes), keeps)) = walk.queue.pop_front() {
+        while let Some(((_, file, notes), keeps, key)) = walk.queue.pop_front() {
+            walk.key = key;
             for (group, list) in &notes.annotations {
                 if group.is_some_and(|g| !keeps.get(g).copied().unwrap_or(true)) {
                     continue;
@@ -1173,10 +1184,12 @@ impl Model {
                     } else {
                         self.check_annotation(&mut check, a);
                     }
+                    walk.keys.resize(out.len(), walk.key);
                 }
             }
         }
-        out
+        walk.keys.resize(out.len(), walk.key);
+        walk.keys.into_iter().zip(out).collect()
     }
 
     fn touch(&self, walk: &mut Walk, out: &mut Vec<ClassfileFinding>, name: &str) {
@@ -1278,7 +1291,9 @@ struct Walk {
     failed: Vec<String>,
     read: std::collections::HashSet<String>,
     current: PathBuf,
-    queue: std::collections::VecDeque<(Record, Vec<bool>)>,
+    queue: std::collections::VecDeque<(Record, Vec<bool>, u64)>,
+    key: u64,
+    keys: Vec<u64>,
 }
 
 struct Check<'a> {
