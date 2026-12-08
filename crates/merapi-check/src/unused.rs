@@ -290,6 +290,38 @@ pub fn unused_imports(
     out
 }
 
+pub(crate) fn trimmed_range(node: &SyntaxNode) -> TextRange {
+    let mut tokens = node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| !t.kind().is_trivia());
+    let Some(first) = tokens.next() else {
+        return node.text_range();
+    };
+    let last = tokens.last().unwrap_or_else(|| first.clone());
+    TextRange::new(first.text_range().start(), last.text_range().end())
+}
+
+pub(crate) fn statement_range(node: &SyntaxNode) -> TextRange {
+    let range = trimmed_range(node);
+    let explicit_ctor = node
+        .first_token()
+        .is_some_and(|t| matches!(t.text(), "super" | "this"))
+        && node.kind() == merapi_syntax::SyntaxKind::METHOD_CALL;
+    if explicit_ctor
+        && let Some(semi) = node
+            .last_token()
+            .and_then(|t| t.next_token())
+            .into_iter()
+            .flat_map(|t| std::iter::successors(Some(t), |t| t.next_token()))
+            .find(|t| !t.kind().is_trivia())
+            .filter(|t| t.text() == ";")
+    {
+        return TextRange::new(range.start(), semi.text_range().end());
+    }
+    range
+}
+
 fn structurally_required(binding: &SyntaxNode) -> bool {
     use merapi_syntax::SyntaxKind::*;
     for n in binding.ancestors() {
@@ -999,7 +1031,7 @@ impl Short<'_> {
         }
     }
 
-    fn raw_short(&self, class: ClassId) -> String {
+    pub(crate) fn raw_short(&self, class: ClassId) -> String {
         match self.0.complete(class).map(|i| i.nesting) {
             Ok(Nesting::Member { outer }) => {
                 format!("{}.{}", self.raw_short(outer), self.simple(class))

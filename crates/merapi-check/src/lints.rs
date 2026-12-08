@@ -313,6 +313,17 @@ impl Attr<'_, '_> {
             .iter()
             .any(|f| f.name.as_str() == "serialVersionUID")
         {
+            let (at, name) = if self.cx.sources.options.ecj.active {
+                match ast::TypeDecl::cast(node.clone()).and_then(|d| crate::enter::decl_name(&d)) {
+                    Some(tok) => (
+                        Span::new(self.cx.file, tok.text_range()),
+                        ast::token_name(&tok).to_string(),
+                    ),
+                    None => (at, String::new()),
+                }
+            } else {
+                (at, name)
+            };
             self.warn("serial", lm::MISSING_SVUID, at, std::slice::from_ref(&name));
         }
         let spf = info

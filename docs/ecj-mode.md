@@ -38,20 +38,37 @@ Deliberate divergences:
 - the default class path is `.` rather than the JVM's `java.class.path`;
 - classpath access rules (`[+p/*;-q/*]`) are parsed but not enforced;
 - `-log`, `-repeat`, `-time` and `-progress` are accepted and ignored;
-- javac's `rawtypes` lint stays off, because it reports raw array creations that `ProblemReporter.rawTypeReference` does not.
+- javac's `rawtypes` lint follows `rawTypeReference`: in ECJ mode raw array creations are not reported, casts and explicit method type arguments are, and the message uses ECJ's short names and spans (`ProblemReporter.rawTypeReference`, `unsafeRawInvocation`).
 
-## 3. ECJ-only warnings (next)
+## 3. ECJ-only warnings (in progress)
 
 The test bases enable several warnings by default (`AbstractRegressionTest.getCompilerOptions`): unused private members, unused imports, local and field hiding, accidental boolean assignment, synthetic access, unnecessary else, dead code. These analyses have no javac counterpart, and their absence is the largest source of log differences after Javadoc.
 
-They belong in `merapi-check`, run only when the ECJ options map enables them, so that javac mode pays nothing:
+They live in `merapi-check` and run only when the ECJ options map enables them, so that javac mode pays nothing.
 
-- **Unused private members** (`unusedPrivateMember`): mark `isUsed` the way ECJ's bindings do.
-  - A field is used when it is read; writes do not count.
-  - Methods are used when invoked, and constructors when an instance is created, in the attributed IR of the whole compilation unit.
-  - Report at the declaration name, with `ProblemReporter.unusedPrivateField/Method/Constructor/Type`'s exemptions: serialization members, `serialVersionUID`, private no-argument constructors.
-- **Unused imports** come from resolution: record which import each simple name resolved through.
+Done:
+
+- **Uses.** With `CheckOptions::record_uses`, attribution records every use of a field, method, method reference, type, local and import, with its position, in `Sources::uses` (`unused.rs`). A use inside the member itself does not count, as in `ASTNode.isFieldUseDeprecated` and its siblings.
+- **Unused private members** (`unused.rs`): `ProblemReporter.unusedPrivateField/Method/Constructor/Type`.
+  - A field only written to is unused (`Reference.reportOnlyUselesslyReadPrivateField`).
+  - Local and anonymous types count as private (`isOrEnclosedByPrivateType`).
+  - Exempt: enum constants, serialization members, every member of a class with a `native` method, non-private overriding methods, JUnit `@MethodSource` targets (`TypeDeclaration.getJUnitMethodSourceValues`), members of a private type reachable through a non-private subtype (`SourceTypeBinding.tagIndirectlyAccessibleMembers`), members with a non-standard annotation (`excludeDueToAnnotation`).
+  - Private constructors follow `complainOnUnusedPrivateConstructor`.
+- **Unused locals**: `ProblemReporter.unusedLocalVariable`, as `BlockScope.computeLocalVariablePositions` raises it. Catch parameters and `_` are never reported; before Java 22, resources and case-label or record-pattern bindings count as used.
+- **Hiding** (`hiding.rs`): `ProblemReporter.localVariableHiding`, `fieldHiding` and `typeHiding(TypeParameter, ...)`, with `specialParameterHidingField` and the serialization exemptions.
+- **Javadoc references** with `doc.comment.support` mark imports used; null annotations only stay neutral for `excludeDueToAnnotation` when annotation-based null analysis is enabled.
+- **Unused imports**: `CompilationUnitDeclaration.checkUnusedImports`, only for units without errors. Same-package top-level imports and duplicates are unused. On-demand imports are reported by their package or type name.
+- **Error taint**, after `ignoreFurtherInvestigation`: an error inside a method silences that method's reports, an error at type level the whole type, a syntax error the whole unit. These reports are computed even when errors stop javac's pipeline before flow analysis, as ECJ reports them with `-proceedOnError`.
+- **`@SuppressWarnings`** (`EcjReport`), after `CompilationUnitDeclaration.finalizeProblems`:
+  - the problem's `IrritantSet` token or `all` drops it;
+  - the first type of a unit also covers its imports;
+  - mandatory errors are never suppressed, optional errors only with `suppressOptionalErrors`.
+
+Next:
+
+- **Unused parameters** (`MethodScope.checkUnusedParameters`, off by default).
 - **Dead code** follows `Statement.isKnowCompletion` / `FlowInfo.DEAD_END`. Merapi's `flow::alive` already knows unreachable code; ECJ reports the constant-false branch of an `if`.
+- **Unnecessary `else`**, **unused labels** and **unnecessary `@SuppressWarnings` tokens** (`unusedWarningToken`).
 
 ## 4. Null analysis (`NullReferenceTest`, `NullAnnotationTest`)
 

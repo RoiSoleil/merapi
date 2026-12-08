@@ -73,6 +73,49 @@ impl Attr<'_, '_> {
     }
 
     pub fn warn_unchecked_call(&mut self, cand: &Cand, raw: &Type, at: Span) {
+        if self.cx.sources.options.ecj.active {
+            let Some(m) = cand.method else {
+                return;
+            };
+            let model = self.model();
+            let short = crate::unused::Short(model);
+            let erased: Vec<Type> = model
+                .method(m)
+                .map(|i| i.params.iter().map(|p| self.types().erasure(p)).collect())
+                .unwrap_or_default();
+            let params = erased
+                .iter()
+                .map(|p| short.short_type(p))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let (key, args) = if cand.name.as_str() == "<init>" {
+                (
+                    crate::ecj_messages::UNSAFE_RAW_CONSTRUCTOR,
+                    vec![short.raw_short(m.class), params, short.short_class(m.class)],
+                )
+            } else {
+                (
+                    crate::ecj_messages::UNSAFE_RAW_METHOD,
+                    vec![
+                        cand.name.to_string(),
+                        params,
+                        short.raw_short(m.class),
+                        short.short_class(m.class),
+                    ],
+                )
+            };
+            let root = self.cx.sources.root(self.cx.scope.file_index);
+            let at = match root.syntax().covering_element(at.range) {
+                rowan::NodeOrToken::Node(n)
+                    if n.kind() == merapi_syntax::SyntaxKind::METHOD_CALL =>
+                {
+                    Span::new(at.file, crate::unused::statement_range(&n))
+                }
+                _ => at,
+            };
+            self.warn("unchecked", key, at, &args);
+            return;
+        }
         let (tvars, params) = self.declared_signature(cand);
         let mut tys = tvars;
         tys.extend(params.iter().cloned());
@@ -106,7 +149,11 @@ impl Attr<'_, '_> {
             && cand.erased_params_changed
         {
             let raw = raw.clone();
-            let at = self.span_at(crate::attr::pref(node), node);
+            let at = if self.cx.sources.options.ecj.active {
+                Span::new(self.cx.file, crate::unused::statement_range(node))
+            } else {
+                self.span_at(crate::attr::pref(node), node)
+            };
             self.warn_unchecked_call(cand, &raw, at);
         }
     }
@@ -475,6 +522,7 @@ impl Attr<'_, '_> {
             c.args.is_empty()
                 && types.is_generic(c.class)
                 && (!types.type_params(c.class).is_empty()
+                    || c.outer.is_none()
                     || matches!(&c.outer, Some(Type::Class(o)) if is_raw(types, o)))
         }
         let raw = match ty {
@@ -482,6 +530,13 @@ impl Attr<'_, '_> {
             _ => return,
         };
         let at = self.span_at(crate::lints::type_name_pos(node), node);
+        if self.cx.sources.options.ecj.active {
+            let short = crate::unused::Short(self.model());
+            let args = [short.raw_short(raw), short.short_class(raw)];
+            let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
+            self.warn("rawtypes", messages::RAW_CLASS_USE, at, &args);
+            return;
+        }
         let this_type = self.types().this_type(raw);
         let (shown, generic) = self.numbered(&[ty.clone(), this_type.clone()], || {
             (

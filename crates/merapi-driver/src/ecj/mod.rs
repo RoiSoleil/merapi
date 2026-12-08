@@ -151,6 +151,7 @@ pub fn problem_named(name: &str) -> Option<&'static Problem> {
 
 const LINT_OPTIONS: &[(&str, &[&str])] = &[
     ("unchecked", &["uncheckedTypeOperation"]),
+    ("rawtypes", &["rawTypeReference"]),
     ("deprecation", &["deprecation"]),
     ("removal", &["terminalDeprecation"]),
     ("serial", &["missingSerialVersion"]),

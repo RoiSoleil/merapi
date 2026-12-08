@@ -44,3 +44,11 @@ pub const TYPE_PARAMETER_HIDING: MessageKey =
     ecj("W4513", "The type parameter {0} is hiding the type {1}");
 pub const FIELD_HIDING_FIELD: MessageKey =
     ecj("W4512", "The field {0}.{1} is hiding a field from type {2}");
+pub const UNSAFE_RAW_CONSTRUCTOR: MessageKey = ecj(
+    "W4514",
+    "Type safety: The constructor {0}({1}) belongs to the raw type {0}. References to generic type {2} should be parameterized",
+);
+pub const UNSAFE_RAW_METHOD: MessageKey = ecj(
+    "W4515",
+    "Type safety: The method {0}({1}) belongs to the raw type {2}. References to generic type {3} should be parameterized",
+);

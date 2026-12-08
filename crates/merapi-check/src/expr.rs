@@ -543,6 +543,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let mut diags = Vec::new();
                 let resolved = self.scope.type_args(&ta, &mut diags);
                 self.diags.extend(diags);
+                if self.cx.sources.options.ecj.active
+                    && let Some(resolved) = &resolved
+                {
+                    for (n, t) in ta.args().zip(resolved.iter()) {
+                        self.check_raw_type(t, n.syntax());
+                    }
+                }
                 match resolved {
                     Some(t) => Some(t),
                     None => {
@@ -1594,7 +1601,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let elem_node = elem;
         let elem = self.resolve_type_node(&elem_node);
-        self.validate_type(&elem_node, &elem, true);
+        let check_raw = !self.cx.sources.options.ecj.active;
+        self.validate_type(&elem_node, &elem, check_raw);
         if !matches!(elem, Type::Error) && !self.types().is_reifiable(&elem) {
             let at = self.span_at(pos, node);
             self.error(messages::GENERIC_ARRAY_CREATION, at, &[]);
@@ -1789,6 +1797,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = self.span_of(inner.syntax());
             let args = [self.display(&v.ty), self.display(&target)];
             self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
+        } else if self.cx.sources.options.ecj.active && components.len() <= 1 {
+            self.check_raw_type(&target, ty.syntax());
         }
         self.lint_redundant_cast(&v, &target, &ty, node);
         match (&v.ty, &target) {
