@@ -2,8 +2,8 @@ use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, Flags, MethodId, MethodInfo, Type, TypeVarId};
 use merapi_span::{Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{
-    BLOCK, CLASS_BODY, COMPACT_CONSTRUCTOR_DECL, CONSTRUCTOR_DECL, ENUM_BODY, EXPR_STMT, LAMBDA_EXPR,
-    METHOD_CALL, METHOD_DECL, RETURN_STMT,
+    BLOCK, CLASS_BODY, COMPACT_CONSTRUCTOR_DECL, CONSTRUCTOR_DECL, ENUM_BODY, EXPR_STMT,
+    LAMBDA_EXPR, METHOD_CALL, METHOD_DECL, RETURN_STMT,
 };
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -1427,7 +1427,9 @@ pub fn super_init_calls(
     if let Some(body) = body {
         for member in body.children() {
             match member.kind() {
-                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => checker.method(&member),
+                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                    checker.method(&member)
+                }
                 _ => checker.scan(&member),
             }
         }
@@ -1493,7 +1495,12 @@ impl SuperThisChecker {
                 for c in n.children() {
                     self.scan(&c);
                 }
-                (self.constructor, self.body, self.early_return, self.init_call) = saved;
+                (
+                    self.constructor,
+                    self.body,
+                    self.early_return,
+                    self.init_call,
+                ) = saved;
                 return;
             }
             RETURN_STMT => {
@@ -1509,7 +1516,8 @@ impl SuperThisChecker {
                         .args()
                         .map_or(n.text_range().end(), |a| a.syntax().text_range().start());
                     let top = n.parent().is_some_and(|p| {
-                        p.kind() == EXPR_STMT && p.parent().is_some_and(|b| Some(&b) == self.body.as_ref())
+                        p.kind() == EXPR_STMT
+                            && p.parent().is_some_and(|b| Some(&b) == self.body.as_ref())
                     });
                     let name = mc.name().map(|t| t.text().to_string()).unwrap_or_default();
                     if !self.constructor {

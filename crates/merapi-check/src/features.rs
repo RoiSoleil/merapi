@@ -333,7 +333,8 @@ impl Scan {
     }
 
     fn top_level_var(&mut self, n: &SyntaxNode) {
-        if let Some(ast::Type::ClassType(c)) = ast::TypePattern::cast(n.clone()).and_then(|p| p.ty())
+        if let Some(ast::Type::ClassType(c)) =
+            ast::TypePattern::cast(n.clone()).and_then(|p| p.ty())
             && crate::attr::is_var(&c)
         {
             let at = Span::new(self.file, c.syntax().text_range());
@@ -539,8 +540,7 @@ impl Scan {
                 }
             }
             TYPE_PATTERN
-                if self.source >= 10
-                    && n.parent().is_some_and(|p| p.kind() == CASE_PATTERN) =>
+                if self.source >= 10 && n.parent().is_some_and(|p| p.kind() == CASE_PATTERN) =>
             {
                 self.top_level_var(n);
             }

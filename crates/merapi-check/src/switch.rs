@@ -276,7 +276,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             cx.found.push((pos, Type::Error, None));
             if let Some(args) = cx.args.as_mut() {
-                args.push((u32::from(pos), u32::from(pos), ArgType::Standalone(Type::Error)));
+                args.push((
+                    u32::from(pos),
+                    u32::from(pos),
+                    ArgType::Standalone(Type::Error),
+                ));
             }
             let target = cx.target;
             let value = Expr::error(pos);
@@ -810,15 +814,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         let needs_exhaustive = pattern_switch;
         let mut exhaustive = false;
         let mut missing = Vec::new();
-        let error_primitive = kind == SelKind::Error
-            && seltype.is_primitive()
-            && self.primitive_patterns_removed();
+        let error_primitive =
+            kind == SelKind::Error && seltype.is_primitive() && self.primitive_patterns_removed();
         if !unconditional
             && (expression || needs_exhaustive || error_primitive_patterns)
             && (kind != SelKind::Error || error_primitive)
         {
-            let (ok, m) =
-                self.exhausts(&seltype, &cases, boolean_switch && !error_primitive);
+            let (ok, m) = self.exhausts(&seltype, &cases, boolean_switch && !error_primitive);
             exhaustive = ok;
             missing = if self.cx.sources.options.exhaustive_details {
                 m
