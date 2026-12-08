@@ -337,6 +337,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn name_range(&self, pos: TextSize, name: &str) -> TextRange {
+        let root = self.cx.sources.root(self.cx.scope.file_index);
+        root.syntax()
+            .token_at_offset(pos)
+            .right_biased()
+            .filter(|t| t.text_range().start() == pos)
+            .map(|t| t.text_range())
+            .unwrap_or_else(|| TextRange::at(pos, TextSize::of(name)))
+    }
+
     pub(crate) fn declare_local(
         &mut self,
         name: Symbol,
@@ -372,7 +382,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     at.file,
                     TextRange::new(
                         at.range.start(),
-                        (pos + TextSize::of(name.as_str())).max(at.range.start()),
+                        self.name_range(pos, name.as_str())
+                            .end()
+                            .max(at.range.start()),
                     ),
                 )
             } else {

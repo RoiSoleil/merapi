@@ -116,8 +116,29 @@ fn load_source(
     })
 }
 
-fn ecj_restricted_type_names(diagnostics: &mut [Diagnostic], source: u32) {
+fn ecj_restricted_type_name(d: &Diagnostic) -> bool {
+    let rewritten = d.key.code == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED.code
+        && d.args
+            .first()
+            .is_some_and(|n| merapi_check::ecj_spans::restricted_feature(n).is_some());
+    rewritten || d.key.code == merapi_check::ecj_messages::VAR_IS_RESERVED.code
+}
+
+fn ecj_restricted_type_names(diagnostics: &mut [Diagnostic], compliance: u32, source: u32) {
     for d in diagnostics {
+        if d.key.code == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED.code
+            && d.args.first().is_some_and(|n| n == "var")
+        {
+            if source >= 10 {
+                d.key = merapi_check::ecj_messages::VAR_IS_RESERVED;
+                d.severity = merapi_diag::Severity::Error;
+            } else {
+                d.key = merapi_check::ecj_messages::VAR_IS_RESERVED_IN_FUTURE;
+                d.severity = merapi_diag::Severity::Warning;
+            }
+            d.args.clear();
+            continue;
+        }
         if d.key.code != merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED.code
             && d.key.code != merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code
         {
@@ -131,14 +152,14 @@ fn ecj_restricted_type_names(diagnostics: &mut [Diagnostic], source: u32) {
             continue;
         };
         d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;
-        if source >= feature {
+        if compliance >= feature {
             d.severity = merapi_diag::Severity::Error;
             d.args.truncate(1);
             d.args.push(feature.to_string());
         } else {
             d.severity = merapi_diag::Severity::Warning;
             d.args.truncate(1);
-            d.args.push(source.to_string());
+            d.args.push(compliance.to_string());
         }
     }
 }
@@ -744,8 +765,8 @@ pub fn compile(
         let size = |file: &FileId| sources.get(*file).text().len();
         let fresh = largest_first(&missing, size, |&file| parse_file(sources, file, lang));
         for (file, unit, mut diagnostics) in fresh {
-            if options.ecj.is_some() {
-                ecj_restricted_type_names(&mut diagnostics, lang.source);
+            if let Some(config) = &options.ecj {
+                ecj_restricted_type_names(&mut diagnostics, config.compliance_level(), lang.source);
             }
             parsed_cache.insert(file, (unit, diagnostics));
         }
@@ -777,18 +798,24 @@ pub fn compile(
         }
         let mut syntax_errors = false;
         let mut broken_files: Vec<FileId> = Vec::new();
+        let mut restricted_errors: Vec<(FileId, merapi_span::TextSize)> = Vec::new();
         let mut deferred_lints: Vec<Diagnostic> = Vec::new();
         let mut units = Vec::with_capacity(files.len());
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
             reporter.add_tree(*file, &unit.green);
-            if diagnostics.iter().any(|d| {
-                d.severity == merapi_diag::Severity::Error
-                    && (options.ecj.is_none()
-                        || d.key.code != merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED.code)
-            }) {
-                syntax_errors = true;
-                broken_files.push(*file);
+            for d in diagnostics
+                .iter()
+                .filter(|d| d.severity == merapi_diag::Severity::Error)
+            {
+                if options.ecj.is_some() && ecj_restricted_type_name(d) {
+                    if let Some(l) = &d.primary {
+                        restricted_errors.push((l.span.file, l.span.range.start()));
+                    }
+                } else if !broken_files.contains(file) {
+                    syntax_errors = true;
+                    broken_files.push(*file);
+                }
             }
             match lint_cache.get(file) {
                 Some((all, deferred)) => {
@@ -1272,7 +1299,8 @@ pub fn compile(
                 }))
                 .filter(|d| d.severity == merapi_diag::Severity::Error)
                 .filter_map(|d| d.primary.as_ref())
-                .map(|l| (l.span.file, l.span.range.start()));
+                .map(|l| (l.span.file, l.span.range.start()))
+                .chain(restricted_errors.iter().copied());
             (
                 merapi_check::unused::UseIndex::new(&sources_db),
                 merapi_check::unused::Tainted::new(&sources_db, errors, &broken_files),
@@ -1293,7 +1321,7 @@ pub fn compile(
                 })
             })
             .collect();
-        let dead_code: Vec<Vec<Diagnostic>> = match (&use_index, ecj_flow) {
+        let dead_code: Vec<merapi_check::ecjflow::Analysis> = match (&use_index, ecj_flow) {
             (Some((_, tainted)), Some(o)) if o.dead_code || o.null || o.comparing_identical => {
                 attributed
                     .par_iter()
@@ -1302,9 +1330,10 @@ pub fn compile(
                     })
                     .collect()
             }
-            _ => vec![Vec::new(); attributed.len()],
+            _ => vec![(Vec::new(), Vec::new()); attributed.len()],
         };
         if let Some((_, tainted)) = &mut use_index {
+            tainted.add_dead_compounds(dead_code.iter().flat_map(|(_, d)| d.iter().copied()));
             tainted.add_flow_errors(
                 &sources_db,
                 flows
@@ -1339,7 +1368,7 @@ pub fn compile(
         let ecj_warnings: Vec<Vec<Diagnostic>> = ecj_warnings
             .into_iter()
             .zip(dead_code)
-            .map(|(mut w, d)| {
+            .map(|(mut w, (d, _))| {
                 w.extend(d);
                 w
             })

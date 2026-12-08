@@ -160,6 +160,15 @@ impl Config {
         self.get("org.eclipse.jdt.core.compiler.compliance")
     }
 
+    pub fn compliance_level(&self) -> u32 {
+        let compliance = self.compliance();
+        compliance
+            .strip_prefix("1.")
+            .unwrap_or(compliance)
+            .parse()
+            .unwrap_or(0)
+    }
+
     fn put(&mut self, key: &str, value: &str) {
         self.settings.insert(key.to_string(), value.to_string());
     }

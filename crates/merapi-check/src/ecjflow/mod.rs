@@ -4,6 +4,7 @@ mod info;
 mod walk;
 
 use merapi_diag::Diagnostic;
+use merapi_span::{FileId, TextSize};
 
 use crate::enter::Sources;
 use crate::ir::ClassUnit;
@@ -18,16 +19,19 @@ pub struct Options {
     pub comparing_identical: bool,
 }
 
+pub type Analysis = (Vec<Diagnostic>, Vec<(FileId, TextSize)>);
+
 pub fn analyse(
     sources: &Sources,
     types: &crate::types::Types<'_>,
     units: &[ClassUnit],
     tainted: &Tainted,
     options: Options,
-) -> Vec<Diagnostic> {
+) -> Analysis {
     let facts = facts::collect(types, units);
     let empty = facts::Facts::default();
     let mut out = Vec::new();
+    let mut dead = Vec::new();
     for unit in units {
         let Some(index) = sources.class_index(unit.class) else {
             continue;
@@ -51,6 +55,7 @@ pub fn analyse(
         );
         w.members(&node, &node, tainted);
         out.extend(w.out);
+        dead.extend(w.dead_compounds.into_iter().map(|p| (unit.file, p)));
     }
-    out
+    (out, dead)
 }

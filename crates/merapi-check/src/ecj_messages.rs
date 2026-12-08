@@ -134,3 +134,8 @@ pub const INDIRECT_ACCESS_TO_STATIC_METHOD: MessageKey = ecj(
     "W4537",
     "The static method {1}({2}) from the type {0} should be accessed directly ",
 );
+pub const VAR_IS_RESERVED: MessageKey = ecj("W4538", "'var' is not a valid type name");
+pub const VAR_IS_RESERVED_IN_FUTURE: MessageKey = ecj(
+    "W4539",
+    "'var' should not be used as an type name, since it is a reserved word from source level 10 on",
+);

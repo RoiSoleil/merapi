@@ -1011,7 +1011,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.types().erasure(q.ty()).class_id() != Some(mid.class)
         {
             let short = crate::unused::Short(self.model());
-            let name = self.model().method(mid).map(|i| i.name.to_string()).unwrap_or_default();
+            let name = self
+                .model()
+                .method(mid)
+                .map(|i| i.name.to_string())
+                .unwrap_or_default();
             let args = [short.short_class(mid.class), name, short.params(mid)];
             let whole = merapi_span::Span::new(self.cx.file, crate::unused::trimmed_range(node));
             self.warn(

@@ -32,7 +32,6 @@ pub mod lambda_to_method;
 pub mod lint;
 pub mod lint_messages;
 pub type Green = rowan::GreenNode;
-pub mod deadcode;
 pub mod ecj_messages;
 pub mod ecj_spans;
 pub mod ecjflow;

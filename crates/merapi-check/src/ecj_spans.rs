@@ -55,7 +55,7 @@ fn unreachable_statement(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> 
     if stmt.kind() == EXPR_STMT {
         return Some(trimmed_range(&stmt));
     }
-    Some(crate::deadcode::Dead::stmt_range(&stmt))
+    Some(crate::unused::stmt_range(&stmt))
 }
 
 fn method_name(call: &SyntaxNode) -> Option<TextRange> {
@@ -73,7 +73,9 @@ fn whole_expression(root: &SyntaxNode, range: TextRange) -> Option<TextRange> {
         if r.start() > range.start() || r.end() < range.end() {
             continue;
         }
-        if r.end() != range.end() {
+        if r.end() != range.end()
+            || (best.is_some() && matches!(n.kind(), ASSIGN_EXPR | CONDITIONAL_EXPR | LAMBDA_EXPR))
+        {
             break;
         }
         if ast::Expr::can_cast(n.kind()) {

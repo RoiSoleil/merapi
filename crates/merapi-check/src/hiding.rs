@@ -1,6 +1,6 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{ClassId, FieldId, FieldLookup, Flags, Type};
-use merapi_span::{Span, Symbol, TextRange, TextSize};
+use merapi_span::{Span, Symbol, TextSize};
 
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -138,10 +138,7 @@ impl Attr<'_, '_> {
                 .arg(self.field_owner_name(site, f))
             }
         };
-        let at = Span::new(
-            self.cx.file,
-            TextRange::at(pos, TextSize::of(name.as_str())),
-        );
+        let at = Span::new(self.cx.file, self.name_range(pos, name.as_str()));
         self.cx.sources.ecj_warn(d.at(at));
     }
 

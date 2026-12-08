@@ -28,7 +28,9 @@ pub struct Walker<'a> {
     tainted: &'a Tainted,
     outer: Option<(Flow, usize)>,
     offsets: std::cell::RefCell<(FxHashMap<u32, u32>, u32)>,
+    concats: std::cell::RefCell<FxHashMap<TextSize, bool>>,
     pub out: Vec<Diagnostic>,
+    pub dead_compounds: Vec<TextSize>,
 }
 
 fn strip(n: &SyntaxNode) -> SyntaxNode {
@@ -120,7 +122,9 @@ impl<'a> Walker<'a> {
             tainted,
             outer: None,
             offsets: Default::default(),
+            concats: Default::default(),
             out: Vec::new(),
+            dead_compounds: Vec::new(),
         }
     }
 
@@ -385,7 +389,7 @@ impl<'a> Walker<'a> {
                 return COMPLAINED_UNREACHABLE;
             }
             if level < COMPLAINED_FAKE_REACHABLE {
-                self.fake_reachable(crate::deadcode::Dead::stmt_range(s));
+                self.fake_reachable(crate::unused::stmt_range(s));
             }
             return COMPLAINED_FAKE_REACHABLE;
         }
@@ -1090,7 +1094,7 @@ impl<'a> Walker<'a> {
             if let Some(first) = updates.first()
                 && initial == NOT_COMPLAINED
             {
-                self.fake_reachable(crate::deadcode::Dead::stmt_range(first));
+                self.fake_reachable(crate::unused::stmt_range(first));
             }
         }
         if let Some(ci) = cond_ctx {
@@ -2919,8 +2923,15 @@ impl<'a> Walker<'a> {
         }
     }
 
+    fn note_dead_compound(&mut self, target: &SyntaxNode, flow: &Flow) {
+        if flow.tag() & UNREACHABLE != 0 && target.kind() == NAME_EXPR {
+            self.dead_compounds.push(crate::attr::pref(target));
+        }
+    }
+
     fn compound_target(&mut self, target: &SyntaxNode, flow: Flow) -> Flow {
         let t = strip(target);
+        self.note_dead_compound(&t, &flow);
         let mut flow = flow;
         match t.kind() {
             NAME_EXPR => {
@@ -3064,25 +3075,50 @@ impl<'a> Walker<'a> {
     }
 
     fn is_string_concat(&self, node: &SyntaxNode) -> bool {
+        let pos = crate::attr::pref(node);
+        if let Some(&known) = self.concats.borrow().get(&pos) {
+            return known;
+        }
+        let mut chain = vec![node.clone()];
+        let result = loop {
+            let current = chain.last().cloned().unwrap_or_else(|| node.clone());
+            match self.string_concat_step(&current) {
+                Ok(known) => break known,
+                Err(parent) => {
+                    if let Some(&known) = self.concats.borrow().get(&crate::attr::pref(&parent)) {
+                        break known;
+                    }
+                    chain.push(parent);
+                }
+            }
+        };
+        let mut memo = self.concats.borrow_mut();
+        for n in chain {
+            memo.insert(crate::attr::pref(&n), result);
+        }
+        result
+    }
+
+    fn string_concat_step(&self, node: &SyntaxNode) -> Result<bool, SyntaxNode> {
         let Some(b) = ast::BinaryExpr::cast(node.clone()) else {
-            return false;
+            return Ok(false);
         };
         if b.op() != Some(PLUS) {
-            return false;
+            return Ok(false);
         }
         let pos = crate::attr::pref(node);
         if self.facts.string_concats.contains(&pos) {
-            return true;
+            return Ok(true);
         }
         if self.facts.numeric_binaries.contains(&pos) {
-            return false;
+            return Ok(false);
         }
         if self.facts.constants.contains(&pos) {
-            return [b.lhs(), b.rhs()].into_iter().flatten().any(|o| {
+            return Ok([b.lhs(), b.rhs()].into_iter().flatten().any(|o| {
                 let o = strip(o.syntax());
                 o.kind() == LITERAL
                     && ast::Literal::cast(o).and_then(|l| l.kind()) == Some(STRING_LITERAL)
-            });
+            }));
         }
         let mut child = node.clone();
         while let Some(parent) = child.parent() {
@@ -3090,13 +3126,13 @@ impl<'a> Walker<'a> {
                 child = parent;
                 continue;
             }
-            return parent.kind() == BINARY_EXPR
+            let lhs = parent.kind() == BINARY_EXPR
                 && ast::BinaryExpr::cast(parent.clone())
                     .and_then(|p| p.lhs())
-                    .is_some_and(|l| *l.syntax() == child)
-                && self.is_string_concat(&parent);
+                    .is_some_and(|l| *l.syntax() == child);
+            return if lhs { Err(parent) } else { Ok(false) };
         }
-        false
+        Ok(false)
     }
 
     fn and_and(&mut self, lhs: &SyntaxNode, rhs: &SyntaxNode, flow: Flow) -> Flow {
@@ -3522,6 +3558,7 @@ impl<'a> Walker<'a> {
         let lhs = strip(lhs.syntax());
         let rhs = rhs.syntax().clone();
         if a.op() != Some(EQ) {
+            self.note_dead_compound(&lhs, &flow);
             let mut flow = flow;
             let string = self
                 .facts

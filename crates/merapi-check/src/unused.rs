@@ -91,6 +91,7 @@ pub struct Tainted {
     ranges: FxHashSet<(FileId, TextRange)>,
     files: FxHashSet<FileId>,
     flow: FxHashSet<(FileId, TextRange)>,
+    dead_compounds: FxHashSet<(FileId, TextSize)>,
 }
 
 fn context_node(node: &SyntaxNode) -> bool {
@@ -188,7 +189,12 @@ impl Tainted {
             ranges,
             files,
             flow: FxHashSet::default(),
+            dead_compounds: FxHashSet::default(),
         }
+    }
+
+    pub fn add_dead_compounds(&mut self, positions: impl IntoIterator<Item = (FileId, TextSize)>) {
+        self.dead_compounds.extend(positions);
     }
 
     pub fn add_flow_errors(
@@ -351,6 +357,21 @@ pub(crate) fn trimmed_range(node: &SyntaxNode) -> TextRange {
     };
     let last = tokens.last().unwrap_or_else(|| first.clone());
     TextRange::new(first.text_range().start(), last.text_range().end())
+}
+
+pub(crate) fn stmt_range(s: &SyntaxNode) -> TextRange {
+    match s.kind() {
+        merapi_syntax::SyntaxKind::EXPR_STMT => s
+            .children()
+            .next()
+            .map(|e| trimmed_range(&e))
+            .unwrap_or_else(|| trimmed_range(s)),
+        k if crate::enter::class_decl_kind(k) => ast::TypeDecl::cast(s.clone())
+            .and_then(|d| crate::enter::decl_name(&d))
+            .map(|t| t.text_range())
+            .unwrap_or_else(|| trimmed_range(s)),
+        _ => trimmed_range(s),
+    }
 }
 
 pub(crate) fn statement_range(node: &SyntaxNode) -> TextRange {
@@ -531,6 +552,7 @@ impl Unused<'_> {
         let mut w = Writes {
             file,
             out: &mut self.writes,
+            dead: &self.tainted.dead_compounds,
         };
         for m in &unit.methods {
             if let Some(body) = &m.body {
@@ -1289,6 +1311,7 @@ fn unboxes(e: &Expr) -> bool {
 struct Writes<'o> {
     file: FileId,
     out: &'o mut FxHashSet<(FileId, TextSize)>,
+    dead: &'o FxHashSet<(FileId, TextSize)>,
 }
 
 impl Writes<'_> {
@@ -1325,6 +1348,7 @@ impl Writes<'_> {
             ExprKind::Assign { target, .. } => self.target(target),
             ExprKind::CompoundAssign { target, .. } | ExprKind::IncDec { target, .. }
                 if !value
+                    && !self.dead.contains(&(self.file, target.pos))
                     && (matches!(target.ty, Type::Primitive(_))
                         || matches!(
                             target.kind,

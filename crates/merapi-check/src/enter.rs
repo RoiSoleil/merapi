@@ -4782,10 +4782,11 @@ impl TypeScope<'_> {
             );
         };
         if let Some(&c) = scope.single.get(&sym) {
-            if !self.sources.files[self.file_index]
-                .classes
-                .iter()
-                .any(|&i| self.sources.classes()[i].id == c)
+            if self.sources.options.record_uses
+                && !self.sources.files[self.file_index]
+                    .classes
+                    .iter()
+                    .any(|&i| self.sources.classes()[i].id == c)
             {
                 used(crate::unused::ImportUse::Single(sym));
             }

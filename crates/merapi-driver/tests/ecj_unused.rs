@@ -76,6 +76,10 @@ const BROKEN_EXPECTED: &[&str] = &[
 ];
 
 fn problems(source: &str) -> Option<Vec<String>> {
+    problems_with(source, &["-21"])
+}
+
+fn problems_with(source: &str, levels: &[&str]) -> Option<Vec<String>> {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return None;
@@ -85,14 +89,9 @@ fn problems(source: &str) -> Option<Vec<String>> {
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
-        .args([
-            "--mode=ecj",
-            "-21",
-            "-proceedOnError",
-            "-d",
-            "none",
-            "U.java",
-        ])
+        .arg("--mode=ecj")
+        .args(levels)
+        .args(["-proceedOnError", "-d", "none", "U.java"])
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -164,4 +163,148 @@ fn constant_conditions_report_dead_code_like_ecj() {
         return;
     };
     assert_eq!(lines, DEAD_EXPECTED);
+}
+
+const DEAD_COMPOUND: &str = r#"public class U {
+    void m() { int x = 0; if (false) { x++; } }
+    void n() { int c = 0; if (false) { c += 2; } }
+    void p() { int a = 0; a++; }
+}
+"#;
+
+#[test]
+fn compound_uses_in_dead_code_count_as_reads_like_ecj() {
+    let Some(lines) = problems(DEAD_COMPOUND) else {
+        return;
+    };
+    let unused: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.ends_with(" is not used"))
+        .collect();
+    assert_eq!(unused, ["The value of the local variable a is not used"]);
+}
+
+const RESTRICTED: &str = r#"import java.util.List;
+class record {}
+public class U {
+    private int unused;
+    void m() { int x = 0; if (false) { x++; } }
+}
+"#;
+
+const RESTRICTED_EXPECTED: &[&str] = &[
+    "\tclass record {}",
+    "\t      ^^^^^^",
+    "'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 16",
+    "\tprivate int unused;",
+    "\t            ^^^^^^",
+    "The value of the field U.unused is not used",
+    "\tvoid m() { int x = 0; if (false) { x++; } }",
+    "\t                                 ^^^^^^^^",
+    "Dead code",
+];
+
+#[test]
+fn restricted_type_names_skip_unused_imports_like_ecj() {
+    for levels in [&["-21"][..], &["-17", "-source", "11"]] {
+        let Some(lines) = problems_with(RESTRICTED, levels) else {
+            return;
+        };
+        assert_eq!(lines, RESTRICTED_EXPECTED, "{levels:?}");
+    }
+}
+
+const VAR_TYPE: &str = r#"class var {}
+public class U {
+    void m() { int x = 0; }
+}
+"#;
+
+#[test]
+fn var_type_declarations_read_like_ecj() {
+    let Some(lines) = problems_with(VAR_TYPE, &["-21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "\tclass var {}",
+            "\t      ^^^",
+            "'var' is not a valid type name",
+            "\tvoid m() { int x = 0; }",
+            "\t               ^",
+            "The value of the local variable x is not used",
+        ]
+    );
+    let Some(lines) = problems_with(VAR_TYPE, &["-8"]) else {
+        return;
+    };
+    assert!(lines.iter().any(|l| l
+        == "'var' should not be used as an type name, since it is a reserved word from source level 10 on"));
+}
+
+const REDECLARED: &str = r#"public class U {
+    void m(Object o) {
+        int a = 0;
+        String s = "";
+        Runnable r = () -> {
+            try { } catch (RuntimeException a) { }
+            try { } catch (IllegalStateException | IllegalArgumentException s) { }
+            if (o instanceof String a) { }
+        };
+        if (o instanceof Integer s) { }
+    }
+}
+"#;
+
+#[test]
+fn redeclared_locals_in_lambdas_read_like_ecj() {
+    let Some(lines) = problems(REDECLARED) else {
+        return;
+    };
+    let messages: Vec<&String> = lines.iter().filter(|l| !l.starts_with('\t')).collect();
+    assert_eq!(
+        messages,
+        [
+            "Duplicate parameter a",
+            "Duplicate parameter s",
+            "Lambda expression's local variable a cannot redeclare another local variable defined in an enclosing scope. ",
+            "Duplicate local variable s",
+        ]
+    );
+}
+
+const STATIC_ACCESS: &str = r#"public class U {
+    static int s;
+    static void m(int a, String b) {}
+    static class Sub extends U {}
+    static void g() {}
+    void f(U u) {
+        int a = this.s;
+        a = u.s;
+        u.m(1, "");
+        a = Sub.s;
+        Sub.m(1, "");
+        Runnable r = Sub::g;
+    }
+}
+"#;
+
+#[test]
+fn static_access_warnings_read_like_ecj() {
+    let Some(lines) = problems_with(STATIC_ACCESS, &["-21", "-warn:+static-access"]) else {
+        return;
+    };
+    let messages: Vec<&String> = lines.iter().filter(|l| l.contains("static")).collect();
+    assert_eq!(
+        messages,
+        [
+            "The static field U.s should be accessed in a static way",
+            "The static field U.s should be accessed in a static way",
+            "The static method m(int, String) from the type U should be accessed in a static way",
+            "The static field U.s should be accessed directly",
+            "The static method m(int, String) from the type U should be accessed directly ",
+            "The static method g() from the type U should be accessed directly ",
+        ]
+    );
 }

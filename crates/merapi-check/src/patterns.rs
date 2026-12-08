@@ -186,13 +186,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         is_final: bool,
     ) -> LocalId {
         self.check_local_hiding(name, VarKind::Binding, pos);
-        if self.lookup_local(name).is_some() {
+        if let Some(existing) = self.lookup_local(name) {
             let (kind, owner) = self.owner_desc.clone();
-            self.error(
-                messages::ALREADY_DEFINED_LOCAL,
-                at,
-                &[name.to_string(), kind.to_string(), owner],
-            );
+            let outside_lambda = self
+                .lambda_start
+                .is_some_and(|first| existing.index() < first);
+            let key = if outside_lambda {
+                messages::LAMBDA_REDECLARES_LOCAL
+            } else {
+                messages::ALREADY_DEFINED_LOCAL
+            };
+            self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
         }
         let id = LocalId(self.locals.len() as u32);
         self.locals.push(LocalVar {
