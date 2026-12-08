@@ -758,3 +758,7 @@ errors/switch-not-exhaustive-raw
 errors/primitive-selector-javac28
 errors/boxed-case-constant
 errors/exhaustivity-max-base-checks-zero
+errors/underscore-identifiers
+errors/underscore-identifiers-release8
+errors/underscore-identifiers-release17
+errors/var-top-level-pattern

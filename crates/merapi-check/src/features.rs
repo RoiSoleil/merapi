@@ -224,45 +224,121 @@ impl Scan {
             TEXT_BLOCK if t.parent().is_none_or(|p| p.kind() != STRING_TEMPLATE) => {
                 self.report(Feature::TextBlocks, t.text_range().start())
             }
-            UNDERSCORE if self.case_underscore_rejected() => {
-                let top_level = t
-                    .parent()
-                    .filter(|p| p.kind() == MATCH_ALL_PATTERN)
-                    .and_then(|p| p.parent())
-                    .is_some_and(|p| p.kind() == CASE_PATTERN);
-                if top_level {
-                    let at = Span::new(self.file, TextRange::empty(t.text_range().start()));
+            UNDERSCORE => self.underscore(t),
+            _ => {}
+        }
+    }
+
+    fn underscore(&mut self, t: &SyntaxToken) {
+        let pos = t.text_range().start();
+        let at = Span::new(self.file, TextRange::empty(pos));
+        let Some(parent) = t.parent() else {
+            return;
+        };
+        let grand = parent.parent().map(|g| g.kind());
+        if parent.kind() == MATCH_ALL_PATTERN {
+            if self.case_underscore_rejected() {
+                if grand == Some(CASE_PATTERN) {
                     self.out.push(
                         Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE)
                             .at(at),
                     );
                 }
+            } else {
+                let next = std::iter::successors(t.next_token(), |x| x.next_token())
+                    .find(|x| !x.kind().is_trivia())
+                    .map_or(t.text_range().end(), |x| x.text_range().start());
+                self.report(Feature::UnnamedVariables, next);
             }
-            UNDERSCORE if self.source >= 9 => {
-                let named = t.parent().is_some_and(|p| {
-                    matches!(
-                        p.kind(),
-                        VARIABLE_DECLARATOR
-                            | TYPE_PATTERN
-                            | MATCH_ALL_PATTERN
-                            | PARAMETER
-                            | CATCH_PARAMETER
-                            | LAMBDA_PARAMETERS
-                            | LAMBDA_EXPR
-                    )
-                });
-                if named {
-                    let pos = if t.parent().is_some_and(|p| p.kind() == MATCH_ALL_PATTERN) {
-                        std::iter::successors(t.next_token(), |x| x.next_token())
-                            .find(|x| !x.kind().is_trivia())
-                            .map_or(t.text_range().end(), |x| x.text_range().start())
-                    } else {
-                        t.text_range().start()
-                    };
-                    self.report(Feature::UnnamedVariables, pos);
+            return;
+        }
+        let f = Feature::UnnamedVariables;
+        let in_source = if f.preview_in(self.lang.javac) {
+            self.source >= self.lang.javac
+        } else {
+            f.allowed_in(self.source)
+        };
+        let top_binding = parent.kind() == TYPE_PATTERN
+            && matches!(grand, Some(CASE_PATTERN | INSTANCEOF_EXPR))
+            && !in_source
+            && self.lang.javac >= 27;
+        if self.source < 9 {
+            self.out
+                .push(Diagnostic::warning(messages::UNDERSCORE_AS_IDENTIFIER_WARNING).at(at));
+            if top_binding {
+                self.out
+                    .push(Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED).at(at));
+            }
+            return;
+        }
+        let first_field = parent.kind() == VARIABLE_DECLARATOR
+            && grand == Some(FIELD_DECL)
+            && parent.parent().and_then(|g| {
+                g.children()
+                    .find(|c| c.kind() == VARIABLE_DECLARATOR)
+                    .map(|c| c == parent)
+            }) == Some(true);
+        let variable = !first_field
+            && match parent.kind() {
+                VARIABLE_DECLARATOR | TYPE_PATTERN | CATCH_PARAMETER | LAMBDA_PARAMETERS
+                | LAMBDA_EXPR => true,
+                PARAMETER => match grand {
+                    Some(LAMBDA_PARAMETERS) => true,
+                    Some(PARAMETER_LIST) => parent
+                        .parent()
+                        .and_then(|l| l.parent())
+                        .is_some_and(|l| l.kind() == LAMBDA_EXPR),
+                    _ => false,
+                },
+                _ => false,
+            };
+        let usable = if f.preview_in(self.lang.javac) {
+            self.lang.preview && self.source >= self.lang.javac
+        } else {
+            f.allowed_in(self.source)
+        };
+        if !variable {
+            let key = if !usable {
+                messages::UNDERSCORE_AS_IDENTIFIER
+            } else if f.preview_in(self.lang.javac) {
+                messages::USE_OF_UNDERSCORE_NOT_ALLOWED
+            } else {
+                messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE
+            };
+            self.out.push(Diagnostic::error(key).at(at));
+            return;
+        }
+        if let Some(d) = self.lang.check(f, at) {
+            let error = d.severity == merapi_diag::Severity::Error;
+            self.out.push(d);
+            if error {
+                if top_binding {
+                    self.out
+                        .push(Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED).at(at));
                 }
+                return;
             }
-            _ => {}
+        }
+        let bracket = std::iter::successors(t.next_token(), |x| x.next_token())
+            .find(|x| !x.kind().is_trivia())
+            .is_some_and(|x| x.kind() == L_BRACK);
+        if bracket {
+            self.out.push(
+                Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_WITH_BRACKETS).at(at),
+            );
+        } else if grand == Some(FIELD_DECL) && usable {
+            self.out
+                .push(Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED).at(at));
+        }
+    }
+
+    fn top_level_var(&mut self, n: &SyntaxNode) {
+        if let Some(ast::Type::ClassType(c)) = ast::TypePattern::cast(n.clone()).and_then(|p| p.ty())
+            && crate::attr::is_var(&c)
+        {
+            let at = Span::new(self.file, c.syntax().text_range());
+            self.out
+                .push(Diagnostic::error(messages::VAR_NOT_ALLOWED_HERE).at(at));
         }
     }
 
@@ -295,10 +371,7 @@ impl Scan {
     fn token_wanted(&self, kind: merapi_syntax::SyntaxKind) -> bool {
         match kind {
             TEXT_BLOCK => !self.allows(Feature::TextBlocks),
-            UNDERSCORE => {
-                (self.source >= 9 && !self.allows(Feature::UnnamedVariables))
-                    || self.case_underscore_rejected()
-            }
+            UNDERSCORE => true,
             _ => false,
         }
     }
@@ -311,8 +384,8 @@ impl Scan {
             SWITCH_EXPR => !self.allows(Feature::SwitchExpressions),
             IMPORT_DECL => !self.allows(Feature::ModuleImports),
             TYPE_PATTERN => {
-                !self.allows(Feature::PatternMatchingInstanceof)
-                    && self.ancestor(1) == Some(INSTANCEOF_EXPR)
+                matches!(self.ancestor(1), Some(INSTANCEOF_EXPR | CASE_PATTERN))
+                    && (self.source >= 10 || !self.allows(Feature::PatternMatchingInstanceof))
             }
             RECORD_PATTERN => !self.allows(Feature::RecordPatterns),
             STRING_TEMPLATE => {
@@ -465,12 +538,28 @@ impl Scan {
                     self.report(Feature::ModuleImports, t.text_range().start());
                 }
             }
+            TYPE_PATTERN
+                if self.source >= 10
+                    && n.parent().is_some_and(|p| p.kind() == CASE_PATTERN) =>
+            {
+                self.top_level_var(n);
+            }
             TYPE_PATTERN if n.parent().is_some_and(|p| p.kind() == INSTANCEOF_EXPR) => {
+                if self.source >= 10 {
+                    self.top_level_var(n);
+                }
+                if self.allows(Feature::PatternMatchingInstanceof) {
+                    return;
+                }
                 if let Some(name) = ast::TypePattern::cast(n.clone()).and_then(|p| p.name()) {
-                    self.report(
-                        Feature::PatternMatchingInstanceof,
-                        name.text_range().start(),
-                    );
+                    if name.kind() != UNDERSCORE {
+                        self.report(
+                            Feature::PatternMatchingInstanceof,
+                            name.text_range().start(),
+                        );
+                    } else if self.source < 9 {
+                        self.report(Feature::UnnamedVariables, name.text_range().start());
+                    }
                 }
             }
             RECORD_PATTERN => {

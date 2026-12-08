@@ -800,6 +800,38 @@ pub const USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE: MessageKey = MessageKey {
     raw: "compiler.err.use.of.underscore.not.allowed.non.variable",
 };
 
+pub const USE_OF_UNDERSCORE_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M2670",
+    merapi: "`_` is not allowed here: it can only name an unused local variable, exception parameter, lambda parameter or pattern",
+    javac: "underscore not allowed here\n  as of release 9, '_' is a keyword, and may not be used as an identifier\n  as of release 22, '_' can be used as a name in the declaration of unnamed patterns, local variables, exception parameters or lambda parameters",
+    ecj: "As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters",
+    raw: "compiler.err.use.of.underscore.not.allowed",
+};
+
+pub const USE_OF_UNDERSCORE_NOT_ALLOWED_WITH_BRACKETS: MessageKey = MessageKey {
+    code: "M2671",
+    merapi: "`_` cannot be followed by brackets",
+    javac: "the underscore keyword '_' is not allowed to be followed by brackets",
+    ecj: "Syntax error on token \"_\", delete this token",
+    raw: "compiler.err.use.of.underscore.not.allowed.with.brackets",
+};
+
+pub const UNDERSCORE_AS_IDENTIFIER: MessageKey = MessageKey {
+    code: "M2672",
+    merapi: "`_` is a keyword since release 9 and cannot be used as an identifier",
+    javac: "as of release 9, '_' is a keyword, and may not be used as an identifier",
+    ecj: "'_' is a keyword from source level 9 onwards, cannot be used as identifier",
+    raw: "compiler.err.underscore.as.identifier",
+};
+
+pub const UNDERSCORE_AS_IDENTIFIER_WARNING: MessageKey = MessageKey {
+    code: "N2016",
+    merapi: "`_` is a keyword since release 9 and should not be used as an identifier",
+    javac: "as of release 9, '_' is a keyword, and may not be used as an identifier",
+    ecj: "'_' should not be used as an identifier, since it is a reserved keyword from source level 1.8 on",
+    raw: "compiler.warn.underscore.as.identifier",
+};
+
 pub const TYPE_FOUND_REQ_IDENTITY: MessageKey = MessageKey {
     code: "M2659",
     merapi: "expected an identity class type, found `{0}`",

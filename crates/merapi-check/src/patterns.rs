@@ -368,9 +368,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let is_final = tp.modifiers().is_some_and(|m| m.has(FINAL_KW));
                 let ty = match tp.ty() {
                     Some(ast::Type::ClassType(c)) if is_var(&c) => {
-                        if top {
-                            let at = self.span_of(c.syntax());
-                            self.error(messages::VAR_NOT_ALLOWED_HERE, at, &[]);
+                        if top && node.parent().is_some_and(|p| p.kind() != CASE_PATTERN) {
                             Type::Error
                         } else {
                             self.identity_type_at(target, start(c.syntax()));
