@@ -2949,6 +2949,32 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let at = self.span_of(l.syntax());
         let name = field.name.to_string();
+        let options = &self.cx.sources.options;
+        if !crate::features::Feature::FlexibleConstructors.allowed_in(options.source)
+            && options.javac < 22
+            && !options.ecj.active
+        {
+            if in_ctor_call_args(l.syntax()) {
+                let receiver = match crate::lambda::strip_parens(l) {
+                    ast::Expr::FieldAccess(f) => {
+                        f.receiver().map(|r| crate::lambda::strip_parens(&r))
+                    }
+                    _ => None,
+                };
+                match receiver {
+                    Some(r @ ast::Expr::ThisExpr(_)) => {
+                        let at = self.span_of(r.syntax());
+                        self.error(
+                            messages::CANT_REF_BEFORE_CTOR_CALLED,
+                            at,
+                            &["this".to_string()],
+                        );
+                    }
+                    _ => self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]),
+                }
+            }
+            return;
+        }
         let index = self
             .cx
             .info
@@ -2972,38 +2998,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         if has_init && self.cx.info.fields[index].flags.contains(Flags::FINAL) {
             return;
         }
+        let feature = crate::features::Feature::FlexibleConstructors;
+        let level = self.cx.sources.options.source;
+        if !feature.allowed_in(level) {
+            self.diags.push(feature.diagnostic(level, at));
+            return;
+        }
         if has_init {
             self.error(
                 messages::CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED,
                 at,
                 &[name],
             );
-            return;
-        }
-        let feature = crate::features::Feature::FlexibleConstructors;
-        let options = &self.cx.sources.options;
-        let level = options.source;
-        if feature.allowed_in(level) {
-            return;
-        }
-        if options.javac >= 22 || options.ecj.active {
-            self.diags.push(feature.diagnostic(level, at));
-        } else if in_ctor_call_args(l.syntax()) {
-            let receiver = match crate::lambda::strip_parens(l) {
-                ast::Expr::FieldAccess(f) => f.receiver().map(|r| crate::lambda::strip_parens(&r)),
-                _ => None,
-            };
-            match receiver {
-                Some(r @ ast::Expr::ThisExpr(_)) => {
-                    let at = self.span_of(r.syntax());
-                    self.error(
-                        messages::CANT_REF_BEFORE_CTOR_CALLED,
-                        at,
-                        &["this".to_string()],
-                    );
-                }
-                _ => self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]),
-            }
         }
     }
 
@@ -3213,7 +3219,12 @@ fn is_variable_expr(e: &Expr) -> bool {
 fn in_ctor_call_args(node: &merapi_syntax::SyntaxNode) -> bool {
     for anc in node.ancestors() {
         match anc.kind() {
-            LAMBDA_EXPR | CLASS_BODY | BLOCK => return false,
+            LAMBDA_EXPR
+            | CLASS_BODY
+            | ENUM_BODY
+            | METHOD_DECL
+            | CONSTRUCTOR_DECL
+            | COMPACT_CONSTRUCTOR_DECL => return false,
             ARG_LIST
                 if anc
                     .parent()
