@@ -970,6 +970,25 @@ pub fn compile(
         let file_modules: std::collections::HashMap<FileId, merapi_model::ModuleId> =
             units.iter().map(|u| (u.file, u.module)).collect();
         reporter.times.mark("model");
+        let null_annotations: Vec<String> = options
+            .ecj
+            .as_ref()
+            .filter(|c| c.get("org.eclipse.jdt.core.compiler.annotation.nullanalysis") == "enabled")
+            .map(|c| {
+                ["nullable", "nonnull", "nonnullbydefault"]
+                    .iter()
+                    .flat_map(|k| {
+                        let key = format!("org.eclipse.jdt.core.compiler.annotation.{k}");
+                        let secondary = format!("{key}.secondary");
+                        let mut names: Vec<String> = vec![c.get(&key).to_string()];
+                        names.extend(c.get(&secondary).split(',').map(str::to_string));
+                        names
+                    })
+                    .filter_map(|n| n.trim().rsplit('.').next().map(str::to_string))
+                    .filter(|n| !n.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
         let ecj_unused_private = options.ecj.as_ref().is_some_and(|c| {
             [
                 "unusedPrivateMember",
@@ -1215,6 +1234,7 @@ pub fn compile(
                     index,
                     tainted,
                     &a.units,
+                    &null_annotations,
                 ),
                 None => Vec::new(),
             })
@@ -1278,6 +1298,9 @@ pub fn compile(
                         index,
                         tainted,
                         file_index,
+                        options.ecj.as_ref().is_some_and(|c| {
+                            c.get("org.eclipse.jdt.core.compiler.doc.comment.support") == "enabled"
+                        }),
                     ));
                 }
             }

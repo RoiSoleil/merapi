@@ -151,6 +151,7 @@ pub fn unused_imports(
     index: &UseIndex,
     tainted: &Tainted,
     file_index: usize,
+    javadoc: bool,
 ) -> Vec<Diagnostic> {
     let data = &sources.files[file_index];
     let file = data.file;
@@ -166,6 +167,11 @@ pub fn unused_imports(
             }
             Some(c)
         })
+    };
+    let doc_refs = if javadoc {
+        javadoc_references(sources.root(file_index).syntax())
+    } else {
+        FxHashSet::default()
     };
     let mut seen: FxHashSet<(bool, bool, String)> = FxHashSet::default();
     for import in sources.root(file_index).imports() {
@@ -201,6 +207,12 @@ pub fn unused_imports(
                         None => merapi_span::Symbol::intern(&texts.join("/")),
                     };
                     index.has(Used::Import(file, ImportUse::OnDemand(sym)))
+                        || doc_refs.iter().any(|r| match resolve(&texts) {
+                            Some(c) => sources.find_member_type(model, c, r).is_some(),
+                            None => sources
+                                .find(model, file_index, &format!("{}/{r}", texts.join("/")))
+                                .is_some(),
+                        })
                 }
                 (false, false) => {
                     let same_package = resolve(&texts).is_some_and(|c| {
@@ -211,10 +223,10 @@ pub fn unused_imports(
                                 .is_ok_and(|i| matches!(i.nesting, Nesting::TopLevel))
                     });
                     !same_package
-                        && index.has(Used::Import(
+                        && (index.has(Used::Import(
                             file,
                             ImportUse::Single(merapi_span::Symbol::intern(last)),
-                        ))
+                        )) || doc_refs.contains(last))
                 }
             };
         if used {
@@ -229,7 +241,93 @@ pub fn unused_imports(
     out
 }
 
+fn javadoc_references(root: &SyntaxNode) -> FxHashSet<String> {
+    use merapi_syntax::SyntaxKind::*;
+    let mut out = FxHashSet::default();
+    for token in root
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+    {
+        if token.kind() != DOC_COMMENT {
+            continue;
+        }
+        let mut next = token.next_token();
+        while let Some(t) = &next
+            && t.kind().is_trivia()
+        {
+            next = t.next_token();
+        }
+        let attached = next.is_some_and(|t| {
+            t.parent_ancestors().any(|n| {
+                matches!(
+                    n.kind(),
+                    CLASS_DECL
+                        | INTERFACE_DECL
+                        | ENUM_DECL
+                        | RECORD_DECL
+                        | ANNOTATION_TYPE_DECL
+                        | METHOD_DECL
+                        | CONSTRUCTOR_DECL
+                        | COMPACT_CONSTRUCTOR_DECL
+                        | FIELD_DECL
+                        | ENUM_CONSTANT
+                ) && n
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|x| !x.kind().is_trivia())
+                    .is_some_and(|x| x == t)
+            })
+        });
+        if attached {
+            doc_comment_references(token.text(), &mut out);
+        }
+    }
+    out
+}
+
+fn doc_comment_references(text: &str, out: &mut FxHashSet<String>) {
+    const TAGS: [&str; 6] = ["see", "link", "linkplain", "value", "throws", "exception"];
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || c == '.';
+    let mut first_segment = |name: &str| {
+        if let Some(first) = name.split('.').next()
+            && first.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$')
+        {
+            out.insert(first.to_string());
+        }
+    };
+    let mut i = 0;
+    while let Some(at) = text[i..].find('@') {
+        let start = i + at + 1;
+        let end = text[start..]
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .map_or(text.len(), |n| start + n);
+        i = end;
+        if !TAGS.contains(&&text[start..end]) {
+            continue;
+        }
+        let rest = text[end..].trim_start_matches(|c: char| c.is_whitespace() || c == '*');
+        let type_end = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
+        first_segment(&rest[..type_end]);
+        if let Some(member) = rest[type_end..].strip_prefix('#')
+            && let Some(open) = member.find('(')
+            && member[..open].chars().all(is_ident)
+            && let Some(close) = member[open..].find(')')
+        {
+            for param in member[open + 1..open + close].split(',') {
+                first_segment(
+                    param
+                        .trim()
+                        .split(|c: char| !is_ident(c))
+                        .next()
+                        .unwrap_or(""),
+                );
+            }
+        }
+    }
+}
+
 struct Unused<'a> {
+    null_annotations: &'a [String],
     model: &'a Model,
     mtypes: &'a merapi_types::Types<'a>,
     sources: &'a Sources,
@@ -246,8 +344,10 @@ pub fn unused_declarations(
     index: &UseIndex,
     tainted: &Tainted,
     units: &[ClassUnit],
+    null_annotations: &[String],
 ) -> Vec<Diagnostic> {
     let mut u = Unused {
+        null_annotations,
         model,
         mtypes,
         sources,
@@ -421,7 +521,7 @@ impl Unused<'_> {
                     node.text_range(),
                     &FxHashSet::default(),
                 )
-                && !excluded_by_annotation(mods.as_ref(), Kind::Type)
+                && !excluded_by_annotation(mods.as_ref(), Kind::Type, self.null_annotations)
                 && let Some(name) =
                     ast::TypeDecl::cast(node.clone()).and_then(|d| crate::enter::decl_name(&d))
             {
@@ -481,7 +581,11 @@ impl Unused<'_> {
             if self.serial_field(id, field) {
                 continue;
             }
-            if excluded_by_annotation(decl.modifiers().as_ref(), Kind::Field) {
+            if excluded_by_annotation(
+                decl.modifiers().as_ref(),
+                Kind::Field,
+                self.null_annotations,
+            ) {
                 continue;
             }
             let Some(name) = declarator.name() else {
@@ -555,7 +659,7 @@ impl Unused<'_> {
                 if !self.ctor_reportable(id, mid, &decl, m) {
                     continue;
                 }
-                if excluded_by_annotation(mods.as_ref(), Kind::Method) {
+                if excluded_by_annotation(mods.as_ref(), Kind::Method, self.null_annotations) {
                     continue;
                 }
                 let end = end.unwrap_or_else(|| name.text_range().end());
@@ -581,7 +685,7 @@ impl Unused<'_> {
             if self.serial_method(m) {
                 continue;
             }
-            if excluded_by_annotation(mods.as_ref(), Kind::Method) {
+            if excluded_by_annotation(mods.as_ref(), Kind::Method, self.null_annotations) {
                 continue;
             }
             let end = end.unwrap_or_else(|| name.text_range().end());
@@ -979,7 +1083,11 @@ enum Kind {
     Method,
 }
 
-fn excluded_by_annotation(mods: Option<&ast::Modifiers>, kind: Kind) -> bool {
+fn excluded_by_annotation(
+    mods: Option<&ast::Modifiers>,
+    kind: Kind,
+    null_annotations: &[String],
+) -> bool {
     let Some(mods) = mods else {
         return false;
     };
@@ -991,7 +1099,7 @@ fn excluded_by_annotation(mods: Option<&ast::Modifiers>, kind: Kind) -> bool {
         let simple = text.rsplit('.').next().unwrap_or(&text).to_string();
         match simple.as_str() {
             "SuppressWarnings" | "Deprecated" | "SafeVarargs" => {}
-            "NonNull" | "Nullable" | "NonNullByDefault" => {}
+            s if null_annotations.iter().any(|n| n == s) => {}
             "Inject" | "Autowired" => {
                 if kind != Kind::Field {
                     return true;
