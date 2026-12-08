@@ -657,6 +657,7 @@ lints/classfile-mref-overload-unread
 lints/classfile-order-attribution
 lints/classfile-order-classes
 lints/classfile-order-lazy-constant
+lints/classfile-order-package-info
 lints/classfile-param-annotations-interface
 lints/exports
 lints/identity

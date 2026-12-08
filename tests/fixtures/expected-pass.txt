@@ -909,3 +909,4 @@ basic/intersection-bound-static-interface-methods
 basic/bridges-anonymous-super-in-later-file
 errors/super-args-field-assign-release21
 errors/receiver-parameter-names
+lints/classfile-order-package-info
