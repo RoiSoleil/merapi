@@ -769,7 +769,9 @@ impl ClassCx<'_> {
                 continue;
             }
             for (index, absm) in linfo.methods.iter().enumerate().rev() {
-                if !absm.flags.contains(Flags::ABSTRACT)
+                if !absm
+                    .flags
+                    .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
                     || absm.flags.contains(Flags::STATIC)
                     || is_unentered_synthetic(absm)
                 {

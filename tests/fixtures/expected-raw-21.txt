@@ -380,6 +380,7 @@ errors/cyclic-static-imports
 errors/cyclic-static-single-imports
 errors/da-finals
 errors/da-locals
+errors/default-method-weaker-implementation
 errors/deprecation-for-removal
 errors/deref-array
 errors/diamond-source-class-throws-var
