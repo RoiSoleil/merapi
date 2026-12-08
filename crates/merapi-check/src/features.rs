@@ -34,6 +34,7 @@ pub struct Lang {
     pub source: u32,
     pub javac: u32,
     pub preview: bool,
+    pub ecj: bool,
 }
 
 impl Lang {
@@ -42,6 +43,7 @@ impl Lang {
             source,
             javac,
             preview,
+            ecj: false,
         }
     }
 
@@ -348,6 +350,9 @@ impl Scan {
     }
 
     fn unrestricted(&self, name: &str) -> Option<(MessageKey, &'static str, &'static str)> {
+        if self.lang.ecj {
+            return None;
+        }
         let later = messages::RESTRICTED_TYPE_NOT_ALLOWED_LATER;
         let preview = messages::RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW;
         match name {

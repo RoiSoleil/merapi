@@ -773,6 +773,7 @@ fn syntax_errors_mirror_javac() {
             no_value_classes: false,
             value_restricted: false,
             source_level: 0,
+            ecj: false,
         },
     );
     assert!(!parse.has_errors());
@@ -785,6 +786,7 @@ fn syntax_errors_mirror_javac() {
             no_value_classes: false,
             value_restricted: false,
             source_level: 0,
+            ecj: false,
         },
     );
     assert_eq!(parse.errors()[0].key, messages::EXPECTED_MODULE_OR_OPEN);

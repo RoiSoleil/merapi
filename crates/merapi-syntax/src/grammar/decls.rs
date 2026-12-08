@@ -768,7 +768,9 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         return;
     }
     if p.nth_at(1, L_PAREN) {
-        if let Some((name, release, range)) = decl_type.restricted {
+        if let Some((name, release, range)) = decl_type.restricted
+            && (!p.ecj || name == "value")
+        {
             p.push_error(
                 range,
                 messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,

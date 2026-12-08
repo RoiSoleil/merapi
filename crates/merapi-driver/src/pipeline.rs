@@ -184,7 +184,8 @@ fn parse_file(
         string_templates: lang.string_templates(),
         no_value_classes: lang.javac < 28,
         value_restricted: lang.value_classes(),
-        source_level,
+        source_level: if lang.ecj { 0 } else { source_level },
+        ecj: lang.ecj,
         ..ParseOptions::for_path(source.path())
     };
     let parse = merapi_syntax::parse_with(source.text(), options);
@@ -654,11 +655,12 @@ pub fn compile(
     let mut implicit_rewritten: std::collections::HashMap<PathBuf, FileId> =
         std::collections::HashMap::new();
     let source_level = levels.source;
-    let lang = merapi_check::features::Lang::new(
+    let mut lang = merapi_check::features::Lang::new(
         source_level,
         jdk,
         options.flags.iter().any(|f| f == "--enable-preview"),
     );
+    lang.ecj = options.ecj.is_some();
     let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
         std::collections::HashMap::new();
     let implicit = jdk < 23 && !options.processing_requested() && !options.proc_mode_is("none");

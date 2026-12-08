@@ -105,6 +105,7 @@ pub struct ParseOptions {
     pub no_value_classes: bool,
     pub value_restricted: bool,
     pub source_level: u32,
+    pub ecj: bool,
 }
 
 impl ParseOptions {
@@ -116,6 +117,7 @@ impl ParseOptions {
             no_value_classes: false,
             value_restricted: false,
             source_level: 0,
+            ecj: false,
         }
     }
 }
@@ -135,6 +137,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         p.no_value_classes = options.no_value_classes;
         p.value_restricted = options.value_restricted;
         p.source_level = options.source_level;
+        p.ecj = options.ecj;
         grammar::compilation_unit(&mut p);
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };
