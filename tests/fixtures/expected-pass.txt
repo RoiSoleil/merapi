@@ -679,7 +679,6 @@ errors/type-variable-deref
 errors/repeated-interface
 errors/var-below-source-10
 basic/final-constant-locals-not-stored
-basic/constant-true-assert-dropped
 basic/assertion-flag-field-order
 basic/bridges-of-nested-subclass-of-enclosing
 basic/diamond-anonymous-ctor-signature
