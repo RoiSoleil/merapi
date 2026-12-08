@@ -1637,11 +1637,13 @@ pub fn compile(
                 diags
             })
             .collect();
-        for diags in &erasure_errors {
-            reporter.emit(diags);
-        }
-        if reporter.error_count() > 0 {
-            return reporter.finish();
+        if options.ecj.is_none() {
+            for diags in &erasure_errors {
+                reporter.emit(diags);
+            }
+            if reporter.error_count() > 0 {
+                return reporter.finish();
+            }
         }
         reporter.flush();
         for u in todo.iter().filter(|u| u.preview) {

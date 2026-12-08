@@ -438,7 +438,7 @@ impl ClassCx<'_> {
                 mtype.throws.iter().rev().find(|t| {
                     !self.is_unchecked(t) && !othrown.iter().any(|o| mt.is_subtype(t, o))
                 });
-            if let Some(t) = unhandled {
+            if let Some(t) = unhandled.filter(|_| !self.sources.options.ecj.active) {
                 let frag = self.cannot_override(m, other, false);
                 out.push(
                     Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_THROWN)
