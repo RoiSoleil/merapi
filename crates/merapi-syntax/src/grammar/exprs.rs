@@ -117,8 +117,8 @@ fn instanceof_rhs(p: &mut Parser<'_>) {
     let m = p.start();
     let mods = pattern_modifiers(p);
     let type_range = p.current_range();
-    let annotations = p.type_annotation_starts.len();
-    if parse_type(p).is_none() {
+    let (ty, annotations) = parse_type_collecting(p);
+    if ty.is_none() {
         m.abandon(p);
         return;
     }
@@ -200,8 +200,8 @@ pub(crate) fn pattern_rest(p: &mut Parser<'_>, m: Marker, mods: PatternMods) {
         m.complete(p, MATCH_ALL_PATTERN);
         return;
     }
-    let annotations = p.type_annotation_starts.len();
-    if parse_type(p).is_none() {
+    let (ty, annotations) = parse_type_collecting(p);
+    if ty.is_none() {
         if p.at(L_PAREN) {
             record_pattern_rest(p, m, mods, annotations);
         } else {
@@ -217,7 +217,26 @@ pub(crate) fn pattern_rest(p: &mut Parser<'_>, m: Marker, mods: PatternMods) {
     m.complete(p, TYPE_PATTERN);
 }
 
-fn record_pattern_rest(p: &mut Parser<'_>, m: Marker, mods: PatternMods, annotations: usize) {
+fn parse_type_collecting(
+    p: &mut Parser<'_>,
+) -> (
+    Option<crate::parser::CompletedMarker>,
+    Vec<merapi_span::TextRange>,
+) {
+    let start = p.type_annotation_starts.len();
+    p.collect_type_annotations += 1;
+    let ty = parse_type(p);
+    p.collect_type_annotations -= 1;
+    let found = p.type_annotation_starts.drain(start..).collect();
+    (ty, found)
+}
+
+fn record_pattern_rest(
+    p: &mut Parser<'_>,
+    m: Marker,
+    mods: PatternMods,
+    annotations: Vec<merapi_span::TextRange>,
+) {
     if let Some(range) = mods.annotation {
         p.push_error(
             range,
@@ -232,8 +251,7 @@ fn record_pattern_rest(p: &mut Parser<'_>, m: Marker, mods: PatternMods, annotat
             vec!["final".into()],
         );
     }
-    let inner: Vec<_> = p.type_annotation_starts.drain(annotations..).collect();
-    for range in inner {
+    for range in annotations {
         p.push_error(
             range,
             messages::RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,

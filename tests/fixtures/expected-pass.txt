@@ -798,3 +798,4 @@ lints/lint-key-identity
 errors/restricted-names-release8
 errors/restricted-names-release15
 errors/restricted-method-return
+errors/record-pattern-type-annotations

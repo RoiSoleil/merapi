@@ -6,7 +6,7 @@ use crate::parser::{CompletedMarker, Marker, Parser};
 
 pub(crate) fn type_annotations(p: &mut Parser<'_>) -> bool {
     let mut any = false;
-    if p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
+    if p.collect_type_annotations > 0 && p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
         let range = p.current_range();
         p.type_annotation_starts.push(range);
     }
