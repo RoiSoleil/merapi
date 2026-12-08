@@ -901,3 +901,5 @@ errors/local-interface-source-15
 errors/inner-constructor-reference-without-this
 errors/method-reference-qualifier-checks
 errors/multiple-case-patterns-source-21
+errors/deprecated-annotation-no-effect
+errors/import-unqualified-name

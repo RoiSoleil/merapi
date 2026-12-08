@@ -390,8 +390,10 @@ errors/da-locals
 errors/default-method-weaker-implementation
 errors/default-super-call-overridden
 errors/deprecated-annotation-element
+errors/deprecated-annotation-no-effect
 errors/deprecation-for-removal
 errors/deref-array
+errors/diamond-anonymous
 errors/diamond-anonymous-inaccessible-argument
 errors/diamond-source-class-throws-var
 errors/duplicate-class
@@ -446,12 +448,14 @@ errors/implicit-super
 errors/import-clashes
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
+errors/import-unqualified-name
 errors/improperly-formed-types
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members
 errors/inaccessible-varargs-element-type
 errors/incompatible-types
 errors/inexact-varargs-call
+errors/inference-errors
 errors/inherit-different-type-arguments
 errors/inherit-final-keeps-supertype
 errors/inherited-inner-class-in-own-header
@@ -598,6 +602,7 @@ errors/switch-wrong-yield
 errors/sync-mutual-bounds
 errors/synchronized-null
 errors/syntax
+errors/text-block-escaped-trailing-space
 errors/throw-type-var-checked
 errors/thrown-inference
 errors/throws-not-throwable

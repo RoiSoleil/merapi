@@ -391,6 +391,7 @@ errors/da-locals
 errors/default-method-weaker-implementation
 errors/default-super-call-overridden
 errors/deprecated-annotation-element
+errors/deprecated-annotation-no-effect
 errors/deprecation-for-removal
 errors/deref-array
 errors/diamond-anonymous
@@ -448,6 +449,7 @@ errors/implicit-super
 errors/import-clashes
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
+errors/import-unqualified-name
 errors/improperly-formed-types
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members
