@@ -10,6 +10,7 @@ use crate::messages;
 pub enum Feature {
     PrivateInterfaceMethods,
     DiamondWithAnonymousClassCreation,
+    VarInTryWithResources,
     VarSyntaxImplicitLambdas,
     Records,
     SealedClasses,
@@ -93,7 +94,9 @@ impl Lang {
 impl Feature {
     pub fn min_source(self) -> u32 {
         match self {
-            Feature::PrivateInterfaceMethods | Feature::DiamondWithAnonymousClassCreation => 9,
+            Feature::PrivateInterfaceMethods
+            | Feature::DiamondWithAnonymousClassCreation
+            | Feature::VarInTryWithResources => 9,
             Feature::VarSyntaxImplicitLambdas => 11,
             Feature::Records => 16,
             Feature::SealedClasses => 17,
@@ -130,6 +133,7 @@ impl Feature {
         match self {
             Feature::PrivateInterfaceMethods => "private interface methods",
             Feature::DiamondWithAnonymousClassCreation => "'<>' with anonymous inner classes",
+            Feature::VarInTryWithResources => "variables in try-with-resources",
             Feature::VarSyntaxImplicitLambdas => "var syntax in implicit lambdas",
             Feature::Records => "records",
             Feature::SealedClasses => "sealed classes",
@@ -498,6 +502,10 @@ impl Scan {
                         && has_token(&|k| k == PRIVATE_KW))
             }
             PERMITS_CLAUSE => !self.allows(Feature::SealedClasses),
+            RESOURCE => {
+                !self.allows(Feature::VarInTryWithResources)
+                    && !has_token(&|k| k == VARIABLE_DECLARATOR)
+            }
             PARAMETER => {
                 self.source >= 10
                     && !self.allows(Feature::VarSyntaxImplicitLambdas)
@@ -772,6 +780,14 @@ impl Scan {
                 {
                     self.report(Feature::PrivateInterfaceMethods, paren.text_range().start());
                 }
+            }
+            RESOURCE => {
+                let pos = std::iter::successors(n.last_token().and_then(|t| t.next_token()), |t| {
+                    t.next_token()
+                })
+                .find(|t| !t.kind().is_trivia())
+                .map_or_else(|| n.text_range().end(), |t| t.text_range().start());
+                self.report(Feature::VarInTryWithResources, pos);
             }
             PERMITS_CLAUSE if !Feature::SealedClasses.allowed_in(self.source) => {
                 let end = prev_significant(n)

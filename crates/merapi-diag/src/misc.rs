@@ -870,6 +870,11 @@ pub(crate) const FRAGMENTS: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "compiler.misc.feature.var.in.try.with.resources",
+        "variables in try-with-resources",
+        "",
+    ),
+    (
         "compiler.misc.overridden.default",
         "method {0} is overridden in {1}",
         "__",
