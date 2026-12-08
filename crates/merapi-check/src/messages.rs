@@ -2976,3 +2976,11 @@ pub const CANNOT_CREATE_ARRAY_WITH_TYPE_ARGUMENTS: MessageKey = MessageKey {
     ecj: "Syntax error on token \"<\", delete this token",
     raw: "compiler.err.cannot.create.array.with.type.arguments",
 };
+
+pub const INACCESSIBLE_VARARGS_TYPE: MessageKey = MessageKey {
+    code: "M2684",
+    merapi: "incompatible types: the varargs element type `{0}` is not accessible from class `{1}`",
+    javac: "incompatible types: formal varargs element type {0} is not accessible from class {1}",
+    ecj: "The method cannot be invoked: its varargs element type {0} is not visible",
+    raw: "compiler.err.prob.found.req: (compiler.misc.inaccessible.varargs.type: {0}, kindname.class, {1})",
+};

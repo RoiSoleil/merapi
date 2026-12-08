@@ -890,3 +890,4 @@ errors/intersection-bound-captured-returns
 errors/array-creation-with-type-arguments
 errors/lambda-constant-return-ambiguity
 errors/erased-cast-to-inaccessible-class
+errors/inaccessible-varargs-element-type

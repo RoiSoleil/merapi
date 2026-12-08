@@ -1421,6 +1421,35 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub fn inaccessible_varargs(
+        &mut self,
+        cand: &crate::resolve::Cand,
+        phase: u8,
+        list: Option<&ast::ArgList>,
+        fallback: TextSize,
+    ) -> bool {
+        if phase < 3 || !cand.flags.contains(Flags::VARARGS) {
+            return false;
+        }
+        let Some(Type::Array(elem)) = cand.params.last() else {
+            return false;
+        };
+        let erased = self.types().erasure(elem);
+        if self.site_type_accessible(&erased) {
+            return false;
+        }
+        let pos = list
+            .and_then(|l| token_of(l.syntax(), |k| k == merapi_syntax::SyntaxKind::L_PAREN))
+            .map_or(fallback, |t| t.text_range().start());
+        let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
+        let shown = [
+            self.types().display(&erased),
+            self.types().class_symbol(self.cx.class),
+        ];
+        self.error(messages::INACCESSIBLE_VARARGS_TYPE, at, &shown);
+        true
+    }
+
     pub fn warn_inexact_varargs(
         &mut self,
         cand: &crate::resolve::Cand,

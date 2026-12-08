@@ -442,6 +442,7 @@ errors/import-inherited-member-same-file
 errors/improperly-formed-types
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members
+errors/inaccessible-varargs-element-type
 errors/incompatible-types
 errors/inexact-varargs-call
 errors/inherit-different-type-arguments
