@@ -4,7 +4,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::info::Var;
 use crate::ir::{
-    Block, ClassUnit, Expr, ExprKind, Initializer, InvokeKind, LocalVar, Stmt, StmtKind,
+    BinaryOp, Block, ClassUnit, Expr, ExprKind, Initializer, InvokeKind, LocalVar, Operand, Stmt,
+    StmtKind,
 };
 use crate::types::Types;
 use crate::unused::Short;
@@ -13,6 +14,7 @@ use crate::unused::Short;
 pub struct Local {
     pub var: Var,
     pub name: String,
+    pub frame: u32,
 }
 
 #[derive(Default)]
@@ -28,6 +30,13 @@ pub struct Facts {
     pub throw_raises: FxHashMap<TextSize, Raise>,
     pub unchecked_catches: FxHashSet<TextSize>,
     pub asserts: FxHashMap<TextSize, Vec<AssertKind>>,
+    pub string_compounds: FxHashSet<TextSize>,
+    pub static_fields: FxHashSet<TextSize>,
+    pub string_concats: FxHashSet<TextSize>,
+    pub numeric_binaries: FxHashSet<TextSize>,
+    pub float_compares: FxHashSet<TextSize>,
+    pub primitive_compares: FxHashSet<TextSize>,
+    pub frame_sizes: FxHashMap<u32, u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +65,8 @@ struct TryFrame {
 struct Collect<'a> {
     facts: &'a mut Facts,
     locals: &'a [LocalVar],
+    frame: u32,
+    frames: &'a FxHashMap<u32, &'a [LocalVar]>,
     short: Short<'a>,
     types: &'a Types<'a>,
     tries: Vec<TryFrame>,
@@ -67,7 +78,11 @@ fn is_base(t: &Type) -> bool {
 
 impl Collect<'_> {
     fn local(&self, id: u32) -> Option<Local> {
-        let l = self.locals.get(id as usize)?;
+        self.frame_local(self.frame, self.locals, id)
+    }
+
+    fn frame_local(&self, frame: u32, locals: &[LocalVar], id: u32) -> Option<Local> {
+        let l = locals.get(id as usize)?;
         Some(Local {
             var: Var {
                 slot: id,
@@ -75,6 +90,7 @@ impl Collect<'_> {
                 constant: false,
             },
             name: l.name.to_string(),
+            frame,
         })
     }
 
@@ -300,13 +316,53 @@ impl Collect<'_> {
         }
         match &e.kind {
             ExprKind::Local(id) => {
-                if let Some(l) = self.local(id.0) {
+                if self.locals.get(id.0 as usize).is_some_and(|l| !l.synthetic)
+                    && let Some(l) = self.local(id.0)
+                {
                     self.facts.locals.entry(e.pos).or_insert(l);
                 }
             }
             ExprKind::Unbox { expr, .. } => {
                 let shown = self.short.short_type(&expr.ty);
                 self.facts.unboxed.entry(expr.pos).or_insert(shown);
+            }
+            ExprKind::StaticField { .. } => {
+                self.facts.static_fields.insert(e.pos);
+            }
+            ExprKind::Captured { frame, local, .. } => {
+                if let Some(locals) = self.frames.get(frame)
+                    && locals.get(local.0 as usize).is_some_and(|l| !l.synthetic)
+                    && let Some(l) = self.frame_local(*frame, locals, local.0)
+                {
+                    self.facts.locals.entry(e.pos).or_insert(l);
+                }
+            }
+            ExprKind::StringConcat(_) | ExprKind::Indy(_) | ExprKind::Bootstrap(_)
+                if e.ty.class_id() == Some(self.types.syms.string) =>
+            {
+                self.facts.string_concats.insert(e.pos);
+            }
+            ExprKind::Binary { op, operand, .. } => {
+                self.facts.numeric_binaries.insert(e.pos);
+                if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+                    self.facts.primitive_compares.insert(e.pos);
+                    if matches!(operand, PrimitiveType::Float | PrimitiveType::Double) {
+                        self.facts.float_compares.insert(e.pos);
+                    }
+                }
+            }
+            ExprKind::CompoundAssign {
+                target,
+                operand: Operand::String,
+                ..
+            } => {
+                self.facts.string_compounds.insert(target.pos);
+            }
+            ExprKind::CompoundAssign { target, .. } | ExprKind::IncDec { target, .. }
+                if self.types.syms.unboxed(&target.ty).is_some() =>
+            {
+                let shown = self.short.short_type(&target.ty);
+                self.facts.unboxed.entry(target.pos).or_insert(shown);
             }
             ExprKind::Box { expr, .. } => {
                 self.facts.boxed.insert(expr.pos);
@@ -366,13 +422,32 @@ impl Collect<'_> {
 }
 
 pub fn collect(types: &Types<'_>, units: &[ClassUnit]) -> FxHashMap<FileId, Facts> {
+    let mut frames: FxHashMap<u32, &[LocalVar]> = FxHashMap::default();
+    for unit in units {
+        for m in &unit.methods {
+            frames.insert(m.frame, &m.locals);
+        }
+        for init in &unit.initializers {
+            match init {
+                Initializer::Field { frame, locals, .. }
+                | Initializer::Block { frame, locals, .. } => {
+                    frames.insert(*frame, locals);
+                }
+            }
+        }
+    }
     let mut by_file: FxHashMap<FileId, Facts> = FxHashMap::default();
     for unit in units {
         let facts = by_file.entry(unit.file).or_default();
+        for (f, l) in &frames {
+            facts.frame_sizes.entry(*f).or_insert(l.len() as u32);
+        }
         for m in &unit.methods {
             let mut c = Collect {
                 facts,
                 locals: &m.locals,
+                frame: m.frame,
+                frames: &frames,
                 short: Short(types.model),
                 types,
                 tries: Vec::new(),
@@ -384,10 +459,17 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit]) -> FxHashMap<FileId, Fact
         }
         for init in &unit.initializers {
             match init {
-                Initializer::Field { value, locals, .. } => {
+                Initializer::Field {
+                    value,
+                    locals,
+                    frame,
+                    ..
+                } => {
                     let mut c = Collect {
                         facts,
                         locals,
+                        frame: *frame,
+                        frames: &frames,
                         short: Short(types.model),
                         types,
                         tries: Vec::new(),
@@ -395,10 +477,17 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit]) -> FxHashMap<FileId, Fact
                     c.declare_all();
                     c.expr(value);
                 }
-                Initializer::Block { body, locals, .. } => {
+                Initializer::Block {
+                    body,
+                    locals,
+                    frame,
+                    ..
+                } => {
                     let mut c = Collect {
                         facts,
                         locals,
+                        frame: *frame,
+                        frames: &frames,
                         short: Short(types.model),
                         types,
                         tries: Vec::new(),

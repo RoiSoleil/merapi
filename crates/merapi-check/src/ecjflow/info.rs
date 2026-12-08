@@ -12,8 +12,77 @@ pub const POTENTIALLY_UNKNOWN: u32 = 8;
 pub const POTENTIALLY_NULL: u32 = 16;
 pub const POTENTIALLY_NON_NULL: u32 = 32;
 
-type W = u128;
-const BITS: u32 = 128;
+const WORDS: usize = 4;
+const BITS: u32 = 64 * WORDS as u32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct W([u64; WORDS]);
+
+impl W {
+    pub const ZERO: W = W([0; WORDS]);
+
+    fn bit(slot: u32) -> W {
+        let mut w = W::ZERO;
+        w.0[(slot / 64) as usize] = 1u64 << (slot % 64);
+        w
+    }
+
+    fn is_zero(&self) -> bool {
+        self.0.iter().all(|x| *x == 0)
+    }
+}
+
+impl PartialEq<i32> for W {
+    fn eq(&self, other: &i32) -> bool {
+        *other == 0 && self.is_zero()
+    }
+}
+
+impl std::ops::BitAnd for W {
+    type Output = W;
+    fn bitand(self, o: W) -> W {
+        W(std::array::from_fn(|i| self.0[i] & o.0[i]))
+    }
+}
+
+impl std::ops::BitOr for W {
+    type Output = W;
+    fn bitor(self, o: W) -> W {
+        W(std::array::from_fn(|i| self.0[i] | o.0[i]))
+    }
+}
+
+impl std::ops::BitXor for W {
+    type Output = W;
+    fn bitxor(self, o: W) -> W {
+        W(std::array::from_fn(|i| self.0[i] ^ o.0[i]))
+    }
+}
+
+impl std::ops::Not for W {
+    type Output = W;
+    fn not(self) -> W {
+        W(std::array::from_fn(|i| !self.0[i]))
+    }
+}
+
+impl std::ops::BitAndAssign for W {
+    fn bitand_assign(&mut self, o: W) {
+        *self = *self & o;
+    }
+}
+
+impl std::ops::BitOrAssign for W {
+    fn bitor_assign(&mut self, o: W) {
+        *self = *self | o;
+    }
+}
+
+impl std::ops::BitXorAssign for W {
+    fn bitxor_assign(&mut self, o: W) {
+        *self = *self ^ o;
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Var {
@@ -24,7 +93,7 @@ pub struct Var {
 
 impl Var {
     fn mask(self) -> Option<W> {
-        (self.slot < BITS).then(|| 1u128 << self.slot)
+        (self.slot < BITS).then(|| W::bit(self.slot))
     }
 }
 
@@ -48,16 +117,16 @@ impl Ufi {
     pub fn initial() -> Ufi {
         Ufi {
             tag: 0,
-            def: 0,
-            pot: 0,
-            n1: 0,
-            n2: 0,
-            n3: 0,
-            n4: 0,
-            i_n: 0,
-            i_nn: 0,
-            i_def_n: 0,
-            i_def_nn: 0,
+            def: W::ZERO,
+            pot: W::ZERO,
+            n1: W::ZERO,
+            n2: W::ZERO,
+            n3: W::ZERO,
+            n4: W::ZERO,
+            i_n: W::ZERO,
+            i_nn: W::ZERO,
+            i_def_n: W::ZERO,
+            i_def_nn: W::ZERO,
             dead_end: false,
         }
     }
@@ -164,7 +233,7 @@ impl Ufi {
             self.i_def_n &= nb3;
             self.i_def_nn &= nb2 | (b1 & b2 & b3 & b4);
         } else {
-            self.n1 = 0;
+            self.n1 = W::ZERO;
             self.n2 = b2 & (nb3 | nb1);
             self.n3 = b3 & (nb1 | nb2);
             self.n4 = !b1 & !b3 & b4 | !b2 & (b1 & !b3 | !b1 & b4);
@@ -506,6 +575,14 @@ impl Ufi {
         if status > 0 { status } else { UNKNOWN }
     }
 
+    pub fn merge_in_place(&mut self, other: &Ufi) -> Ufi {
+        let merged = self.merged_with(other);
+        if self.tag & UNREACHABLE_OR_DEAD == 0 {
+            *self = merged.clone();
+        }
+        merged
+    }
+
     pub fn merged_with(&self, other: &Ufi) -> Ufi {
         if other.tag & UNREACHABLE_OR_DEAD != 0 && !self.dead_end {
             return self.clone();
@@ -554,7 +631,7 @@ impl Ufi {
                         | a2 & (nb1 & b4 | a3 & na4 & b1) & nb3)
                     | nb1 & b2 & b3 & b4;
             } else {
-                out.n1 = 0;
+                out.n1 = W::ZERO;
                 out.n2 = a2 & (na3 | na1);
                 out.n3 = a3 & (na2 & a4 | na1) | a1 & na2 & na4;
                 out.n4 = na1 & a4 | a1 & na3 & na2;
@@ -568,7 +645,7 @@ impl Ufi {
         } else if other_has {
             let (b1, b2, b3, b4) = (other.n1, other.n2, other.n3, other.n4);
             let (nb1, nb2, nb3) = (!b1, !b2, !b3);
-            out.n1 = 0;
+            out.n1 = W::ZERO;
             out.n2 = b2 & (nb3 | nb1);
             out.n3 = b3 & (nb2 & b4 | nb1) | b1 & nb2 & !b4;
             out.n4 = nb1 & b4 | b1 & nb3 & nb2;
@@ -594,14 +671,14 @@ impl Ufi {
             tag: (self.tag & !NULL_FLAG_MASK) | UNROOTED,
             def: self.def,
             pot: self.pot,
-            n1: 0,
-            n2: 0,
-            n3: 0,
-            n4: 0,
-            i_n: !0,
-            i_nn: !0,
-            i_def_n: !0,
-            i_def_nn: !0,
+            n1: W::ZERO,
+            n2: W::ZERO,
+            n3: W::ZERO,
+            n4: W::ZERO,
+            i_n: !W::ZERO,
+            i_nn: !W::ZERO,
+            i_def_n: !W::ZERO,
+            i_def_nn: !W::ZERO,
             dead_end: false,
         }
     }
@@ -610,8 +687,8 @@ impl Ufi {
         if self.dead_end {
             return;
         }
-        self.def = 0;
-        self.pot = 0;
+        self.def = W::ZERO;
+        self.pot = W::ZERO;
     }
 
     pub fn set_reach_mode(&mut self, mode: u8) {
@@ -624,7 +701,7 @@ impl Ufi {
             self.tag |= UNREACHABLE_BY_NULLANALYSIS;
         } else {
             if self.tag & UNREACHABLE == 0 {
-                self.pot = 0;
+                self.pot = W::ZERO;
             }
             self.tag |= mode;
         }
@@ -643,14 +720,15 @@ impl Ufi {
     }
 
     pub fn accept_all_incoming_nullness(&mut self) {
-        self.i_n = !0;
-        self.i_nn = !0;
-        self.i_def_n = !0;
-        self.i_def_nn = !0;
+        self.i_n = !W::ZERO;
+        self.i_nn = !W::ZERO;
+        self.i_def_n = !W::ZERO;
+        self.i_def_nn = !W::ZERO;
     }
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Flow {
     U(Ufi),
     C(Ufi, Ufi),

@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ecj_messages as em;
 use crate::enter::{MethodSource, NestKind, Sources};
-use crate::ir::{ClassUnit, Expr, ExprKind, Initializer, Stmt, StmtKind, VarKind};
+use crate::ir::{ClassUnit, Expr, ExprKind, Initializer, Operand, Stmt, StmtKind, VarKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Used {
@@ -1276,6 +1276,16 @@ fn excluded_by_annotation(
     false
 }
 
+fn unboxes(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::IncDec { target, .. } => !matches!(target.ty, Type::Primitive(_)),
+        ExprKind::CompoundAssign {
+            target, operand, ..
+        } => !matches!(target.ty, Type::Primitive(_)) && matches!(operand, Operand::Prim(_)),
+        _ => false,
+    }
+}
+
 struct Writes<'o> {
     file: FileId,
     out: &'o mut FxHashSet<(FileId, TextSize)>,
@@ -1319,7 +1329,7 @@ impl Writes<'_> {
                         || matches!(
                             target.kind,
                             ExprKind::Local(_) | ExprKind::Captured { .. }
-                        )) =>
+                        ) && !unboxes(e)) =>
             {
                 self.target(target)
             }

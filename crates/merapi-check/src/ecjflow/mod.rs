@@ -15,6 +15,7 @@ pub struct Options {
     pub trivial_if: bool,
     pub null: bool,
     pub asserts: bool,
+    pub comparing_identical: bool,
 }
 
 pub fn analyse(
@@ -34,7 +35,20 @@ pub fn analyse(
         let Some(node) = sources.class_node(index) else {
             continue;
         };
-        let mut w = walk::Walker::new(unit.file, facts.get(&unit.file).unwrap_or(&empty), options);
+        if node.ancestors().skip(1).any(|a| {
+            matches!(
+                a.kind(),
+                merapi_syntax::SyntaxKind::BLOCK | merapi_syntax::SyntaxKind::NEW_EXPR
+            )
+        }) {
+            continue;
+        }
+        let mut w = walk::Walker::new(
+            unit.file,
+            facts.get(&unit.file).unwrap_or(&empty),
+            options,
+            tainted,
+        );
         w.members(&node, &node, tainted);
         out.extend(w.out);
     }

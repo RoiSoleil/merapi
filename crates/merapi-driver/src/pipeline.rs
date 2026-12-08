@@ -1256,6 +1256,8 @@ pub fn compile(
                 .any(|k| c.enabled(k)),
                 asserts: c.get("org.eclipse.jdt.core.compiler.problem.includeNullInfoFromAsserts")
                     == "enabled",
+                comparing_identical: c
+                    .enabled("org.eclipse.jdt.core.compiler.problem.comparingIdentical"),
             });
         let mut use_index = options.ecj.is_some().then(|| {
             let errors = entered
@@ -1292,12 +1294,14 @@ pub fn compile(
             })
             .collect();
         let dead_code: Vec<Vec<Diagnostic>> = match (&use_index, ecj_flow) {
-            (Some((_, tainted)), Some(o)) if o.dead_code || o.null => attributed
-                .par_iter()
-                .map(|(_, a)| {
-                    merapi_check::ecjflow::analyse(&sources_db, &types, &a.units, tainted, o)
-                })
-                .collect(),
+            (Some((_, tainted)), Some(o)) if o.dead_code || o.null || o.comparing_identical => {
+                attributed
+                    .par_iter()
+                    .map(|(_, a)| {
+                        merapi_check::ecjflow::analyse(&sources_db, &types, &a.units, tainted, o)
+                    })
+                    .collect()
+            }
             _ => vec![Vec::new(); attributed.len()],
         };
         if let Some((_, tainted)) = &mut use_index {

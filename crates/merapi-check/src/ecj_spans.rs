@@ -52,6 +52,9 @@ fn unreachable_statement(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> 
         .take_while(|n| n.text_range().start() == pos)
         .filter(|n| ast::Stmt::can_cast(n.kind()))
         .last()?;
+    if stmt.kind() == EXPR_STMT {
+        return Some(trimmed_range(&stmt));
+    }
     Some(crate::deadcode::Dead::stmt_range(&stmt))
 }
 
@@ -167,6 +170,13 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
                 class_name(&root, pos)
             } else if key == messages::UNREACHABLE {
                 unreachable_statement(&root, pos)
+            } else if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                || key == messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR
+            {
+                root.token_at_offset(pos)
+                    .right_biased()
+                    .filter(|t| t.kind() == IDENT && t.text_range().start() == pos)
+                    .map(|t| t.text_range())
             } else {
                 None
             };

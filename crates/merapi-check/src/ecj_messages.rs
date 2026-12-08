@@ -101,3 +101,20 @@ pub const REDUNDANT_CHECK_ON_NON_NULL_EXPRESSION: MessageKey = ecj(
     "W4528",
     "Redundant null check: this expression cannot be null",
 );
+pub const NULL_EXPRESSION_REFERENCE: MessageKey = ecj(
+    "W4529",
+    "Null pointer access: This expression can only be null",
+);
+pub const POTENTIAL_NULL_EXPRESSION_REFERENCE: MessageKey = ecj(
+    "W4530",
+    "Potential null pointer access: This expression may be null",
+);
+pub const REDUNDANT_CHECK_ON_CONST_NON_NULL_FIELD: MessageKey = ecj(
+    "W4531",
+    "Redundant null check: The field {0} is a nonnull constant",
+);
+pub const CONST_NON_NULL_FIELD_COMPARISON: MessageKey = ecj(
+    "W4532",
+    "Null comparison always yields false: The field {0} is a nonnull constant",
+);
+pub const COMPARING_IDENTICAL: MessageKey = ecj("W4533", "Comparing identical expressions");
