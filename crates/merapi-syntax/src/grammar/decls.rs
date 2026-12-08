@@ -307,12 +307,14 @@ pub(crate) struct DeclType {
     restricted: Option<(&'static str, &'static str, merapi_span::TextRange)>,
     array: bool,
     local: bool,
+    annotated_dims: bool,
 }
 
 pub(crate) fn parse_decl_type(p: &mut Parser<'_>, local: bool) -> DeclType {
     let restricted = decl_type_restriction(p, local);
+    let annotated_dims = super::types::annotated_dims(p);
     parse_type_unchecked(p);
-    finish_decl_type(p, restricted, local)
+    finish_decl_type(p, restricted, local, annotated_dims)
 }
 
 fn decl_type_restriction(
@@ -334,11 +336,13 @@ fn finish_decl_type(
     p: &Parser<'_>,
     restricted: Option<(&'static str, &'static str, merapi_span::TextRange)>,
     local: bool,
+    annotated_dims: bool,
 ) -> DeclType {
     DeclType {
         restricted,
         array: p.prev_kind() == R_BRACK,
         local,
+        annotated_dims,
     }
 }
 
@@ -765,11 +769,12 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
     }
     let is_void = p.at(VOID_KW);
     let restricted = decl_type_restriction(p, false);
+    let annotated_dims = super::types::annotated_dims(p);
     if parse_type_or_void(p).is_none() {
         m.complete(p, ERROR);
         return;
     }
-    let decl_type = finish_decl_type(p, restricted, false);
+    let decl_type = finish_decl_type(p, restricted, false, annotated_dims);
     if !matches!(
         p.current(),
         IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
@@ -787,6 +792,7 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
     if p.nth_at(1, L_PAREN) {
         if let Some((name, release, range)) = decl_type.restricted
             && (!p.ecj || name == "value")
+            && !decl_type.annotated_dims
         {
             p.push_error(
                 range,
@@ -891,6 +897,7 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) {
     }
     let mut lambda_kind: Option<LambdaParamKind> = None;
     let mut lambda_error: Option<&'static str> = None;
+    let mut lambda_failed = false;
     if !p.at(R_PAREN) {
         let mut seen_varargs: Option<merapi_span::TextRange> = None;
         let mut first = true;
@@ -899,16 +906,25 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) {
                 p.push_error(range, messages::VARARGS_MUST_BE_LAST, vec![]);
             }
             let start = p.position();
+            let checked = p.lambda_array_params.len();
             let (varargs, kind) = formal_parameter(p, ctx, first);
+            if lambda_failed {
+                p.lambda_array_params.truncate(checked);
+            }
             first = false;
             if let Some(range) = varargs {
                 seen_varargs = Some(range);
             }
-            if ctx == ParamCtx::Lambda && lambda_error.is_none() {
+            if ctx == ParamCtx::Lambda && !lambda_failed {
                 match lambda_kind {
                     None => lambda_kind = Some(kind),
                     Some(current) if current != kind => {
-                        lambda_error = Some(lambda_mix_fragment(current, kind));
+                        lambda_failed = true;
+                        let with_var =
+                            current == LambdaParamKind::Var || kind == LambdaParamKind::Var;
+                        if !with_var || p.source_level == 0 || p.source_level >= 11 {
+                            lambda_error = Some(lambda_mix_fragment(current, kind));
+                        }
                     }
                     Some(_) => {}
                 }
@@ -971,27 +987,25 @@ fn formal_parameter(
         m.complete(p, PARAMETER);
         return (None, LambdaParamKind::Implicit);
     }
-    let kind = if p.at_ckw(VAR_KW) && !matches!(p.nth(1), DOT | LT) {
-        LambdaParamKind::Var
-    } else {
-        LambdaParamKind::Explicit
-    };
-    let restricted = if ctx == ParamCtx::Lambda && !p.ecj && !matches!(p.nth(1), DOT | LT) {
+    let restricted = if ctx == ParamCtx::Lambda
+        && !p.ecj
+        && !matches!(p.nth(1), DOT | LT)
+        && !(p.restricted_array_bracket && p.nth_at(1, AT))
+    {
         restricted_type_name(p, 0)
     } else {
         None
+    };
+    let kind = if (p.at_ckw(VAR_KW) && !matches!(p.nth(1), DOT | LT)) || restricted.is_some() {
+        LambdaParamKind::Var
+    } else {
+        LambdaParamKind::Explicit
     };
     if parse_type(p).is_none() {
         m.complete(p, node);
         return (None, kind);
     }
-    if let Some((name, release)) = restricted
-        && p.prev_kind() == R_BRACK
-        && matches!(p.current(), IDENT | UNDERSCORE)
-    {
-        let range = p.current_range();
-        p.lambda_array_params.push((name, release, range));
-    }
+    let array = p.prev_kind() == R_BRACK;
     let mut varargs = None;
     if p.at(AT) {
         let n = skip_annotations(p, 0);
@@ -1002,6 +1016,13 @@ fn formal_parameter(
     if p.at(ELLIPSIS) {
         varargs = Some(p.current_range());
         p.bump(ELLIPSIS);
+    }
+    if let Some((name, release)) = restricted
+        && (array || varargs.is_some())
+        && matches!(p.current(), IDENT | UNDERSCORE)
+    {
+        let range = p.current_range();
+        p.lambda_array_params.push((name, release, range));
     }
     let allow_this = ctx == ParamCtx::Method && first;
     if allow_this && p.at(THIS_KW) {

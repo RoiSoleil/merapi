@@ -977,7 +977,22 @@ impl Scan {
                 {
                     self.report(Feature::Records, n.text_range().start());
                 }
-                if top.parent().is_none_or(|p| p.kind() != CLASS_LITERAL) {
+                let annotated_after = |node: &SyntaxNode| {
+                    node.descendants().any(|a| {
+                        a.kind() == ANNOTATION && a.text_range().start() > n.text_range().start()
+                    })
+                };
+                let annotated_dims = self.lang.javac <= 27
+                    && top.parent().is_none_or(|p| p.kind() != LOCAL_VAR_DECL)
+                    && (annotated_after(&top)
+                        || top.parent().is_some_and(|p| {
+                            p.kind() == PARAMETER
+                                && p.parent()
+                                    .and_then(|l| l.parent())
+                                    .is_some_and(|l| l.kind() == LAMBDA_EXPR)
+                                && annotated_after(&p)
+                        }));
+                if !annotated_dims && top.parent().is_none_or(|p| p.kind() != CLASS_LITERAL) {
                     self.warn_unrestricted(name.trim(), pos);
                 }
             }

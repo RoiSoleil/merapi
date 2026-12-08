@@ -29,7 +29,7 @@ pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 type Restricted = (&'static str, &'static str, merapi_span::TextRange);
 
 fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
-    if p.ecj {
+    if p.ecj || annotated_dims(p) {
         return None;
     }
     match super::decls::restricted_type_name(p, 0) {
@@ -320,6 +320,10 @@ pub(crate) fn skip_annotation(p: &Parser<'_>, n: usize) -> usize {
         }
     }
     n
+}
+
+pub(crate) fn annotated_dims(p: &Parser<'_>) -> bool {
+    p.restricted_array_bracket && p.nth_at(1, AT) && p.nth_at(skip_annotations(p, 1), L_BRACK)
 }
 
 pub(crate) fn skip_annotations(p: &Parser<'_>, mut n: usize) -> usize {
