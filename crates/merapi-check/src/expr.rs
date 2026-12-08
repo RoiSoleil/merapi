@@ -913,7 +913,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Site::Value(v) => self.value_location(v, node),
                     _ => self.types().location(site_class),
                 };
-                let args_text = self.arg_list(&cargs.exprs);
+                let args_text = if self.cx.sources.options.ecj.active {
+                    self.arg_list(&cargs.exprs)
+                } else {
+                    self.call_args_text(&cargs)
+                };
                 let simple = self.ecj_site_name(&site_ty, site_class);
                 if mc
                     .receiver()
