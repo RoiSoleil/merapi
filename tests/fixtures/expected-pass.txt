@@ -956,3 +956,4 @@ lints/find-throwaway-passes
 lints/find-switch-yield
 errors/lower-error-call-args-flow
 errors/find-type-annotations
+errors/record-generic-members

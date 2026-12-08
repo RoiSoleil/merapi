@@ -421,6 +421,15 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                     .at(at),
             );
         }
+        if !minfo.type_params.is_empty() && !cx.sources.options.ecj.active {
+            out.push(
+                Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
+                    .arg("canonical")
+                    .arg(record_name.clone())
+                    .arg("canonical constructor must not declare type variables")
+                    .at(at),
+            );
+        }
         if kind == CanonicalKind::Explicit
             && let ast::Member::ConstructorDecl(c) = member
         {
@@ -480,7 +489,7 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
     }
     if let ast::Member::MethodDecl(_) = member
         && minfo.params.is_empty()
-        && !minfo.flags.contains(Flags::STATIC)
+        && (!minfo.flags.contains(Flags::STATIC) || !cx.sources.options.ecj.active)
         && let Some((_, ty, _)) = record.components.iter().find(|(n, _, _)| *n == minfo.name)
     {
         let detail = if !minfo.flags.contains(Flags::PUBLIC) {
@@ -490,6 +499,14 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                 "return type of accessor method {}() must match the type of record component {}",
                 minfo.name, minfo.name
             ))
+        } else if cx.sources.options.ecj.active {
+            None
+        } else if !minfo.throws.is_empty() {
+            Some("throws clause not allowed for accessor method".to_string())
+        } else if !minfo.type_params.is_empty() {
+            Some("accessor method must not be generic".to_string())
+        } else if minfo.flags.contains(Flags::STATIC) {
+            Some("accessor method must not be static".to_string())
         } else {
             None
         };

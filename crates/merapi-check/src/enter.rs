@@ -3613,6 +3613,23 @@ impl Sources {
                             ));
                             continue;
                         }
+                        let mut cscope = scope.clone();
+                        let ctype_params =
+                            match c.type_parameters().filter(|_| !self.options.ecj.active) {
+                                Some(tps) => self.declare_type_params(
+                                    &mut cscope,
+                                    &tps,
+                                    TypeVarOwner::Method(MethodId {
+                                        class: id,
+                                        index: methods.len() as u32,
+                                    }),
+                                    &mut type_vars,
+                                    id,
+                                    true,
+                                    &mut diagnostics,
+                                ),
+                                None => Vec::new(),
+                            };
                         let mflags = modifier_flags(c.modifiers().as_ref()).0
                             & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
                         let lcx = LocalCx {
@@ -3641,7 +3658,7 @@ impl Sources {
                             r.canonical = Some((methods.len(), CanonicalKind::Compact));
                         }
                         let throws = self.throws(
-                            &scope,
+                            &cscope,
                             &types,
                             &lcx,
                             c.throws_clause(),
@@ -3657,12 +3674,13 @@ impl Sources {
                                     | class_strict
                                     | if record_varargs { Flags::VARARGS.0 } else { 0 },
                             ),
-                            type_params: Box::new([]),
+                            generic_signature: !ctype_params.is_empty()
+                                || component_types.iter().any(needs_signature),
+                            type_params: ctype_params.into_boxed_slice(),
                             params: component_types.clone().into_boxed_slice(),
                             ret: Type::Void,
                             throws,
                             parameters: parameters.into_boxed_slice(),
-                            generic_signature: component_types.iter().any(needs_signature),
                             signature_throws: false,
                             identity_params: 0,
                         });
@@ -3818,6 +3836,15 @@ impl Sources {
                     };
                     match member {
                         Some(ast::Member::ConstructorDecl(c)) => (
+                            format!(
+                                "constructor {}",
+                                c.name()
+                                    .map(|t| ast::token_name(&t).to_string())
+                                    .unwrap_or_default()
+                            ),
+                            c.type_parameters(),
+                        ),
+                        Some(ast::Member::CompactConstructorDecl(c)) => (
                             format!(
                                 "constructor {}",
                                 c.name()
@@ -4115,15 +4142,14 @@ impl Sources {
             if cyclic {
                 let name = vars[i].name;
                 let (owner, params) = owner_desc(vars[i].owner);
+                let mut d = Diagnostic::error(messages::CYCLIC_INHERITANCE).arg(name.as_str());
                 if let Some(at) = self.type_param_span(class, params, name) {
-                    let mut d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
-                        .arg(name.as_str())
-                        .at(at);
-                    d.where_clause = format!(
-                        "\n  where {name} is a type-variable:\n    {name} extends {name} declared in {owner}"
-                    );
-                    diagnostics.push(d);
+                    d = d.at(at);
                 }
+                d.where_clause = format!(
+                    "\n  where {name} is a type-variable:\n    {name} extends {name} declared in {owner}"
+                );
+                diagnostics.push(d);
                 vars[i].class_bound = Some(self.syms.object_type());
             }
         }
@@ -4137,15 +4163,22 @@ impl Sources {
     ) -> Option<Span> {
         let index = self.class_index(class)?;
         let file = self.files[self.classes()[index].file].file;
-        params?
-            .syntax()
-            .children()
-            .filter_map(ast::TypeParameter::cast)
-            .find(|p| {
-                p.name()
-                    .is_some_and(|t| ast::token_name(&t) == name.as_str())
+        params
+            .and_then(|params| {
+                params
+                    .syntax()
+                    .children()
+                    .filter_map(ast::TypeParameter::cast)
+                    .find(|p| {
+                        p.name()
+                            .is_some_and(|t| ast::token_name(&t) == name.as_str())
+                    })
             })
             .map(|p| node_span(file, crate::attr::start(p.syntax()), p.syntax()))
+            .or_else(|| {
+                let node = self.class_node(index)?;
+                Some(node_span(file, crate::attr::start(&node), &node))
+            })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5113,7 +5146,7 @@ impl TypeScope<'_> {
                         }
                     }
                 }
-                METHOD_DECL | CONSTRUCTOR_DECL => {
+                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
                     let tps = anc.children().find_map(ast::TypeParameters::cast);
                     if type_param_named(tps, name) {
                         if !crossed {
