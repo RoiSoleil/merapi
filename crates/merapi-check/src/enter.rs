@@ -3553,7 +3553,14 @@ impl Sources {
                 method_sources.push(MethodSource::RecordAccessor { component: i });
             }
         }
-        self.check_cyclic_type_vars(&mut type_vars, id, &mut diagnostics);
+        let owner_desc = |owner: TypeVarOwner| match owner {
+            TypeVarOwner::Method(m) => methods
+                .get(m.index as usize)
+                .map(|info| format!("method {}", info.name))
+                .unwrap_or_default(),
+            _ => format!("class {}", self.class_symbol(model, id)),
+        };
+        self.check_cyclic_type_vars(&mut type_vars, id, &owner_desc, &mut diagnostics);
         let local_generic = |t: &Type| {
             t.class_id()
                 .and_then(|c| self.class_index(c))
@@ -3783,6 +3790,7 @@ impl Sources {
         &self,
         vars: &mut [TypeVarInfo],
         class: ClassId,
+        owner_desc: &dyn Fn(TypeVarOwner) -> String,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         for i in 0..vars.len() {
@@ -3806,11 +3814,14 @@ impl Sources {
             if cyclic {
                 let name = vars[i].name;
                 if let Some(at) = self.type_param_span(class, name) {
-                    diagnostics.push(
-                        Diagnostic::error(messages::CYCLIC_INHERITANCE)
-                            .arg(name.as_str())
-                            .at(at),
+                    let mut d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
+                        .arg(name.as_str())
+                        .at(at);
+                    d.where_clause = format!(
+                        "\n  where {name} is a type-variable:\n    {name} extends {name} declared in {}",
+                        owner_desc(vars[i].owner)
                     );
+                    diagnostics.push(d);
                 }
                 vars[i].class_bound = Some(self.syms.object_type());
             }

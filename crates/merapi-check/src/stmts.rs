@@ -313,19 +313,26 @@ impl Attr<'_, '_> {
         }))
     }
 
-    fn identity_failures(&self, t: &Type, out: &mut Vec<Type>) {
+    fn identity_failures(
+        &self,
+        t: &Type,
+        visited: &mut Vec<merapi_model::TypeVarId>,
+        out: &mut Vec<Type>,
+    ) {
         if let Type::TypeVar(v) = t {
+            if visited.contains(v) {
+                return;
+            }
+            visited.push(*v);
             for b in crate::generics::TypeOps::type_var_bounds(self.types(), *v) {
-                if !matches!(b, Type::TypeVar(w) if w == *v) {
-                    self.identity_failures(&b, out);
-                }
+                self.identity_failures(&b, visited, out);
             }
             return;
         }
         let t = t.clone();
         if let Type::Intersection(it) = &t {
             for c in it.explicit_components() {
-                self.identity_failures(c, out);
+                self.identity_failures(c, visited, out);
             }
             return;
         }
@@ -351,7 +358,7 @@ impl Attr<'_, '_> {
                 let v = self.value(&e);
                 let mut failures = Vec::new();
                 if !v.is_error() {
-                    self.identity_failures(&v.ty, &mut failures);
+                    self.identity_failures(&v.ty, &mut Vec::new(), &mut failures);
                 }
                 if !failures.is_empty() {
                     let at = self.span_at(start(node), node);

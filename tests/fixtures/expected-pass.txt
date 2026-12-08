@@ -800,3 +800,4 @@ errors/restricted-names-release15
 errors/restricted-method-return
 errors/record-pattern-type-annotations
 errors/lambda-pretty-nested-block
+errors/sync-mutual-bounds
