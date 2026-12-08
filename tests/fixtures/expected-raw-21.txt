@@ -712,6 +712,8 @@ lints/path
 lints/path-manifest
 lints/path-order
 lints/rawtypes-class-argument
+lints/rawtypes-explicit-lambda-params
+lints/rawtypes-inherited-member-types
 lints/record-component-deprecation
 lints/record-ctor-signature-order
 lints/requires-automatic

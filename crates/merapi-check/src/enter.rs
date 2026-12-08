@@ -5792,7 +5792,7 @@ impl TypeScope<'_> {
         }
         let outer = explicit_outer.or_else(|| {
             if ct.qualifier().is_none() {
-                self.implicit_outer(class, ct.syntax())
+                self.implicit_outer(class, ct.syntax(), ct.type_arguments().is_some())
             } else {
                 None
             }
@@ -5849,7 +5849,12 @@ impl TypeScope<'_> {
             .filter(Type::is_parameterized)
     }
 
-    pub fn implicit_outer(&self, class: ClassId, node: &SyntaxNode) -> Option<Type> {
+    pub fn implicit_outer(
+        &self,
+        class: ClassId,
+        node: &SyntaxNode,
+        keep_raw: bool,
+    ) -> Option<Type> {
         let sources = self.sources;
         if !sources.has_outer_instance(self.model, class)
             || sources
@@ -5887,7 +5892,9 @@ impl TypeScope<'_> {
                     if static_only && needs_signature(&this) {
                         return None;
                     }
-                    return needs_signature(&t).then_some(t);
+                    let raw = keep_raw
+                        && matches!(&t, Type::Class(c) if c.args.is_empty() && self.param_count(c.class) != 0);
+                    return (raw || needs_signature(&t)).then_some(t);
                 }
             }
             if !c.has_outer_this {

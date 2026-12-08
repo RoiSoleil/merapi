@@ -948,3 +948,5 @@ lints/deprecation-method-type-var-shadow
 errors/functional-class-weaker-access
 errors/intersection-bound-weaker-access
 errors/intersection-bound-member-access
+lints/rawtypes-inherited-member-types
+lints/rawtypes-explicit-lambda-params

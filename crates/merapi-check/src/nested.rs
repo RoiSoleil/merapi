@@ -1051,6 +1051,9 @@ impl<'a> Attr<'a, '_> {
             let _ = self.call_args(n.args());
             return Expr::error(pos);
         }
+        if !diamond {
+            self.validate_type(&ast::Type::ClassType(ct.clone()), &created, true);
+        }
         let Some(sup) = created.class_id() else {
             let _ = self.call_args(n.args());
             return Expr::error(pos);

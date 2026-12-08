@@ -798,6 +798,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         let explicit = self.explicit_lambda_params(l);
+        if let Some(tys) = &explicit {
+            for (p, ty) in l.parameters().iter().zip(tys) {
+                let Some(node) = p.ty() else {
+                    continue;
+                };
+                let mut base = ty;
+                for _ in 0..p.dims() + usize::from(p.is_varargs()) {
+                    if let Type::Array(e) = base {
+                        base = e;
+                    }
+                }
+                self.validate_type(&node, base, true);
+            }
+        }
         let info = match self.target_info(&pt, explicit.as_deref(), true) {
             Ok(i) => i,
             Err(frag) => {

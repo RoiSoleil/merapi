@@ -1015,19 +1015,15 @@ impl Attr<'_, '_> {
                         self.error(messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING, at, &[]);
                         return;
                     }
-                    Some(args)
-                        if !self.qualified_by_type_var(ct)
-                            && (matches!(&c.outer, Some(Type::Class(o))
-                                if o.args.is_empty()
-                                    && !self.types().type_params(o.class).is_empty())
-                                || self.raw_qualified_inner(ct, c.class)) =>
-                    {
-                        let at = self.span_at(start(args.syntax()), ct.syntax());
-                        self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
-                        return;
-                    }
                     _ => {}
                 }
+                let inner_raw = ct.type_arguments().filter(|_| {
+                    !self.qualified_by_type_var(ct)
+                        && (matches!(&c.outer, Some(Type::Class(o))
+                            if o.args.is_empty()
+                                && !self.types().type_params(o.class).is_empty())
+                            || self.raw_qualified_inner(ct, c.class))
+                });
                 if let Some(args) = ct.type_arguments() {
                     let args_raw = !(is_outer
                         && self.model().class_name(c.class).as_str() == "java/lang/Class");
@@ -1075,6 +1071,16 @@ impl Attr<'_, '_> {
                     }
                 } else if check_raw {
                     self.check_raw_type(ty, node.syntax());
+                }
+                if let Some(args) = inner_raw {
+                    let at = self.span_at(start(args.syntax()), ct.syntax());
+                    self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
+                }
+                if let Some(q) = ct.qualifier()
+                    && q.type_arguments().is_some()
+                    && let Some(outer @ Type::Class(_)) = &c.outer
+                {
+                    self.validate_type_in(&ast::Type::ClassType(q), outer, false, false);
                 }
             }
             (ast::Type::WildcardType(w), Type::Wildcard(wt)) => {
