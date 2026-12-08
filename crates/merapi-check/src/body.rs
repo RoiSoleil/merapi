@@ -376,9 +376,12 @@ pub fn method(
                 merapi_model::Flags::RECORD.0 | merapi_model::Flags::VALUE_CLASS.0,
             ));
         let mut implicit_super = None;
-        attr.value_early = late_super
-            && explicit.is_none()
-            && cx.info.flags.contains(merapi_model::Flags::VALUE_CLASS);
+        attr.early_owner = Some(pos);
+        attr.early_restricted = cx.sources.options.value_classes()
+            && explicit.as_ref().is_some_and(|(mc, _)| {
+                mc.name()
+                    .is_some_and(|t| t.kind() == merapi_syntax::SyntaxKind::THIS_KW)
+            });
         attr.scopes.push(Vec::new());
         let mut stmts_iter = all.into_iter();
         match explicit {

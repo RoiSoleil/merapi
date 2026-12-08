@@ -568,22 +568,14 @@ impl Attr<'_, '_> {
                         self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
                         return Expr::error(pos);
                     }
-                    if self.in_prologue && !self.early_lhs {
+                    if self.in_prologue
+                        && !self.early_lhs
+                        && !self.early_read_allowed(field, member, at)
+                    {
                         self.error(
                             messages::CANT_REF_BEFORE_CTOR_CALLED,
                             at,
                             &[name.to_string()],
-                        );
-                    }
-                    if self.value_early
-                        && !self.early_lhs
-                        && constant.is_none()
-                        && field.class == self.cx.class
-                    {
-                        self.diags.push(
-                            merapi_diag::Diagnostic::error(merapi_diag::messages::NOT_IMPLEMENTED)
-                                .arg("reading a value class field before super() (local proxy variables)")
-                                .at(at),
                         );
                     }
                     Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
@@ -605,6 +597,43 @@ impl Attr<'_, '_> {
             }
             e
         }
+    }
+
+    fn early_read_allowed(&mut self, field: FieldId, member: MemberRef, at: Span) -> bool {
+        let options = &self.cx.sources.options;
+        if options.javac < 28
+            || field.class != self.cx.class
+            || self.lambda.is_some()
+            || self.early_restricted
+        {
+            return false;
+        }
+        let model = self.model();
+        let Some(info) = model.field(field) else {
+            return false;
+        };
+        let strict = info.flags.contains(Flags::STRICT);
+        let erased = info.ty.erasure(model);
+        if !strict && self.cx.field_has_init(field.index as usize) {
+            return false;
+        }
+        let lang = crate::features::Lang::new(options.source, options.javac, options.preview);
+        if let Some(d) = lang.check(crate::features::Feature::ValueClasses, at) {
+            if d.severity == merapi_diag::Severity::Error {
+                self.diags.push(d);
+                return true;
+            }
+            self.warn("preview", d.key, at, &d.args);
+        }
+        self.cx.uses_preview.set(true);
+        let mut reads = self.cx.early_reads.borrow_mut();
+        if !reads
+            .iter()
+            .any(|(o, m, _)| *o == self.early_owner && *m == member)
+        {
+            reads.push((self.early_owner, member, erased));
+        }
+        true
     }
 
     pub fn local_expr(&self, id: LocalId, pos: TextSize) -> Expr {

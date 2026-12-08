@@ -35,6 +35,7 @@ pub struct ClassCx<'a> {
     pub nested: std::cell::RefCell<Vec<ClassUnit>>,
     pub preview: bool,
     pub uses_preview: std::cell::Cell<bool>,
+    pub early_reads: std::cell::RefCell<Vec<(Option<TextSize>, MemberRef, Type)>>,
     pub(crate) candidates: std::cell::RefCell<crate::resolve::CandidateCache>,
     pub(crate) mref_captures:
         std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, u32, Type), Type>>,
@@ -142,7 +143,8 @@ pub struct Attr<'a, 'c> {
     pub class_header: bool,
     pub select_super: bool,
     pub in_prologue: bool,
-    pub value_early: bool,
+    pub early_owner: Option<TextSize>,
+    pub early_restricted: bool,
     pub prologue_returned: bool,
     pub expected: Option<Type>,
     pub poly_mode: bool,
@@ -255,7 +257,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             class_header: false,
             select_super: false,
             in_prologue: false,
-            value_early: false,
+            early_owner: None,
+            early_restricted: false,
             prologue_returned: false,
             expected: None,
             poly_mode: false,
@@ -1625,6 +1628,7 @@ impl<'a> ClassCx<'a> {
             nested: std::cell::RefCell::new(Vec::new()),
             preview: sources.options.preview,
             uses_preview: std::cell::Cell::new(false),
+            early_reads: Default::default(),
             candidates: Default::default(),
             mref_captures: Default::default(),
             mref_unchecked: Default::default(),
@@ -2059,17 +2063,12 @@ pub fn attribute_with<'a>(
                         let mut attr = Attr::new(&cx, is_static);
                         attr.in_ctor = true;
                         attr.init_field = Some(Some(fi as u32));
-                        attr.value_early = !is_static && cx.info.flags.contains(Flags::VALUE_CLASS);
+                        attr.in_prologue = !is_static
+                            && finfo.flags.contains(Flags::STRICT)
+                            && sources.options.value_classes();
                         attr.suppress |=
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                         let value = attr.initializer(&init, &finfo.ty);
-                        if attr.value_early && mentions_enclosing(&value) {
-                            attr.diags.push(crate::enter::not_implemented(
-                                cx.file,
-                                init.syntax(),
-                                "reading an enclosing instance or captured variable in a value class field initializer",
-                            ));
-                        }
                         diagnostics.extend(attr.diags);
                         initializers.push(Initializer::Field {
                             is_static,
@@ -2335,7 +2334,10 @@ pub fn attribute_with<'a>(
         signature: info
             .generic_signature
             .then(|| Symbol::intern(&model.class_signature(info))),
-        nest: crate::nested::nest_info(&cx),
+        nest: crate::ir::Nest {
+            early_reads: cx.early_reads.take(),
+            ..crate::nested::nest_info(&cx)
+        },
         annotations,
         module,
     };
@@ -2505,16 +2507,4 @@ fn green_has_ident(g: &rowan::GreenNodeData) -> bool {
         rowan::NodeOrToken::Node(n) => green_has_ident(n),
         rowan::NodeOrToken::Token(t) => merapi_syntax::SyntaxKind::from_raw(t.kind().0) == IDENT,
     })
-}
-
-fn mentions_enclosing(e: &Expr) -> bool {
-    if matches!(
-        e.kind,
-        ExprKind::OuterThis { .. } | ExprKind::Captured { .. }
-    ) {
-        return true;
-    }
-    let mut found = false;
-    e.for_each_child(&mut |c| found = found || mentions_enclosing(c));
-    found
 }

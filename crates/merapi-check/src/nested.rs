@@ -117,6 +117,7 @@ impl Sources {
             permitted: self.permitted(model, index),
             lambda_proxies: Vec::new(),
             anon_init_thrown: Vec::new(),
+            early_reads: Vec::new(),
             anon_ctor: class.kind == NestKind::Anonymous
                 && class
                     .anon_info()

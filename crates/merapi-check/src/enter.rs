@@ -614,6 +614,8 @@ struct Discover<'a> {
     counters: FxHashMap<(Symbol, Symbol), u32>,
     diagnostics: &'a mut Vec<Diagnostic>,
     early: bool,
+    value_classes: bool,
+    late_super: bool,
 }
 
 fn declares_class(node: &rowan::GreenNodeData) -> bool {
@@ -781,7 +783,15 @@ impl Discover<'_> {
             return index;
         };
         let saved_early = std::mem::replace(&mut self.early, false);
+        let late = self.value_classes
+            && (node.kind() == RECORD_DECL
+                || decl
+                    .as_ref()
+                    .and_then(decl_modifiers)
+                    .is_some_and(|m| m.has(VALUE_KW)));
+        let saved_late = std::mem::replace(&mut self.late_super, late);
         self.walk_members(&body, index, &internal, is_interface);
+        self.late_super = saved_late;
         self.early = saved_early;
         index
     }
@@ -852,7 +862,15 @@ impl Discover<'_> {
                 self.constructor(c, index, &internal, this_member);
                 continue;
             }
+            let early_init = self.late_super
+                && !member_static
+                && matches!(
+                    member,
+                    ast::Member::FieldDecl(_) | ast::Member::CompactConstructorDecl(_)
+                );
+            let saved_early = std::mem::replace(&mut self.early, early_init);
             self.code(&child, index, &internal, Some(this_member), member_static);
+            self.early = saved_early;
         }
     }
 
@@ -881,7 +899,10 @@ impl Discover<'_> {
                 continue;
             }
             for (i, stmt) in child.children().enumerate() {
-                self.early = prologue_end.is_some_and(|end| i <= end);
+                self.early = match prologue_end {
+                    Some(end) => i <= end,
+                    None => self.late_super,
+                };
                 self.code_node(&stmt, index, internal, Some(member), false);
             }
             self.early = false;
@@ -1011,6 +1032,8 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             counters: FxHashMap::default(),
             diagnostics: &mut diagnostics,
             early: false,
+            value_classes: options.value_classes(),
+            late_super: false,
         };
         let is_package_info = unit
             .path

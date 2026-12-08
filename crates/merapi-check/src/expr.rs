@@ -2673,7 +2673,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]);
             return;
         };
-        if self.cx.field_has_init(index) {
+        let has_init = self.cx.field_has_init(index);
+        if self.early_restricted {
+            let key = if has_init {
+                messages::CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED
+            } else {
+                messages::CANT_REF_BEFORE_CTOR_CALLED
+            };
+            self.error(key, at, &[name]);
+            return;
+        }
+        if has_init && self.cx.info.fields[index].flags.contains(Flags::FINAL) {
+            return;
+        }
+        if has_init {
             self.error(
                 messages::CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED,
                 at,
@@ -2690,6 +2703,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let early = op == EQ
             && self.in_prologue
+            && self.lambda.is_none()
             && match crate::lambda::strip_parens(&l) {
                 ast::Expr::NameExpr(_) => true,
                 ast::Expr::FieldAccess(f) => matches!(

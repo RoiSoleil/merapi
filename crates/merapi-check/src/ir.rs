@@ -744,6 +744,7 @@ pub struct Nest {
     pub permitted: Vec<ClassId>,
     pub lambda_proxies: Vec<(usize, LocalId, Expr)>,
     pub anon_init_thrown: Vec<AnonThrow>,
+    pub early_reads: Vec<(Option<TextSize>, MemberRef, Type)>,
 }
 
 #[derive(Clone, Debug)]
