@@ -54,6 +54,9 @@ pub struct EcjChecks {
     pub field_hiding: bool,
     pub special_param_hiding: bool,
     pub type_hiding: bool,
+    pub unlikely_collection: bool,
+    pub unlikely_equals: bool,
+    pub unlikely_strict: bool,
 }
 
 impl CheckOptions {

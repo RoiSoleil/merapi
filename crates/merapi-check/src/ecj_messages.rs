@@ -140,3 +140,33 @@ pub const VAR_IS_RESERVED_IN_FUTURE: MessageKey = ecj(
     "'var' should not be used as an type name, since it is a reserved word from source level 10 on",
 );
 pub const UNNECESSARY_CAST: MessageKey = ecj("W4540", "Unnecessary cast from {0} to {1}");
+
+pub const UNCLOSED: MessageKey = ecj("W4541", "Resource leak: '{0}' is never closed");
+
+pub const UNCLOSED_AT_EXIT: MessageKey = ecj(
+    "W4542",
+    "Resource leak: '{0}' is not closed at this location",
+);
+
+pub const POTENTIALLY_UNCLOSED: MessageKey =
+    ecj("W4543", "Potential resource leak: '{0}' may not be closed");
+
+pub const POTENTIALLY_UNCLOSED_AT_EXIT: MessageKey = ecj(
+    "W4544",
+    "Potential resource leak: '{0}' may not be closed at this location",
+);
+
+pub const MANDATORY_CLOSE_NOT_SHOWN: MessageKey = ecj(
+    "W4545",
+    "Mandatory close of resource '{0}' has not been shown",
+);
+
+pub const MANDATORY_CLOSE_NOT_SHOWN_AT_EXIT: MessageKey = ecj(
+    "W4546",
+    "Mandatory close of resource '{0}' has not been shown at this location",
+);
+
+pub const EXPLICITLY_CLOSED_AUTOCLOSEABLE: MessageKey = ecj(
+    "W4547",
+    "Resource '{0}' should be managed by try-with-resource",
+);

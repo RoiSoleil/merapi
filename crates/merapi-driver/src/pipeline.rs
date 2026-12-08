@@ -1209,6 +1209,12 @@ pub fn compile(
                             special_param_hiding: c.get(&problem("specialParameterHidingField"))
                                 == "enabled",
                             type_hiding: c.enabled(&problem("typeParameterHiding")),
+                            unlikely_collection: c
+                                .enabled(&problem("unlikelyCollectionMethodArgumentType")),
+                            unlikely_equals: c.enabled(&problem("unlikelyEqualsArgumentType")),
+                            unlikely_strict: c
+                                .get(&problem("unlikelyCollectionMethodArgumentTypeStrict"))
+                                == "enabled",
                         }
                     })
                     .unwrap_or_default(),
@@ -1444,6 +1450,13 @@ pub fn compile(
                     == "enabled",
                 comparing_identical: c
                     .enabled("org.eclipse.jdt.core.compiler.problem.comparingIdentical"),
+                leak: [
+                    "org.eclipse.jdt.core.compiler.problem.unclosedCloseable",
+                    "org.eclipse.jdt.core.compiler.problem.potentiallyUnclosedCloseable",
+                    "org.eclipse.jdt.core.compiler.problem.explicitlyClosedAutoCloseable",
+                ]
+                .iter()
+                .any(|k| c.enabled(k)),
             });
         let mut use_index = options.ecj.is_some().then(|| {
             let errors = entered
@@ -1482,7 +1495,11 @@ pub fn compile(
             .collect();
         let dead_code: Vec<merapi_check::ecjflow::Analysis> = match (&use_index, ecj_flow) {
             (Some((_, tainted)), Some(o))
-                if o.dead_code || o.null || o.comparing_identical || ecj_unused_private =>
+                if o.dead_code
+                    || o.null
+                    || o.comparing_identical
+                    || o.leak
+                    || ecj_unused_private =>
             {
                 attributed
                     .par_iter()

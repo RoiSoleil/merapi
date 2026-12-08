@@ -324,6 +324,10 @@ impl Ufi {
         self.test(v, self.n1 & self.n4 & !self.n2 & !self.n3)
     }
 
+    pub fn is_potentially_assigned(&self, v: Var) -> bool {
+        self.test(v, self.pot)
+    }
+
     pub fn has_null_info_for(&self, v: Var) -> bool {
         if self.tag & UNREACHABLE != 0 || !self.has_nulls() {
             return false;
@@ -899,6 +903,14 @@ impl Flow {
 
     pub fn is_definitely_unknown(&self, v: Var) -> bool {
         self.all(|u| u.is_definitely_unknown(v))
+    }
+
+    pub fn has_null_info_for(&self, v: Var) -> bool {
+        self.any(|u| u.has_null_info_for(v))
+    }
+
+    pub fn is_potentially_assigned(&self, v: Var) -> bool {
+        self.any(|u| u.is_potentially_assigned(v))
     }
 
     pub fn is_potentially_non_null(&self, v: Var) -> bool {

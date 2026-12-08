@@ -489,3 +489,79 @@ fn javac_only_syntax_checks_stay_out_of_ecj_mode() {
         ]
     );
 }
+
+const LEAKS: &str = r#"import java.io.*;
+import java.util.Map;
+
+interface EObject {}
+interface Elem {}
+public class U {
+    void foo1() throws IOException {
+        FileReader fileReader = new FileReader("x");
+        fileReader.read();
+    }
+    void foo2(boolean b) throws IOException {
+        FileReader fileReader2 = new FileReader("x");
+        if (b) fileReader2.close();
+    }
+    void foo3() throws IOException {
+        FileReader r = new FileReader("x");
+        r.close();
+    }
+    int foo4(boolean b) throws IOException {
+        FileReader r = new FileReader("x");
+        if (b) return 1;
+        r.close();
+        return 0;
+    }
+    void foo5() throws IOException {
+        new FileReader("x").read();
+        BufferedReader br = new BufferedReader(new FileReader("y"));
+        br.readLine();
+        Reader a = (Reader) new BufferedReader(new FileReader("a"));
+        a.close();
+    }
+    Reader foo6() throws IOException {
+        FileReader r = new FileReader("x");
+        return r;
+    }
+    void foo7(Map<Elem, Elem> map, EObject key, Elem e) throws IOException {
+        try (FileReader r = new FileReader("x")) {
+            r.read();
+        }
+        StringReader sr = new StringReader("a");
+        sr.read();
+        map.get((Elem) key);
+        map.get((Elem) e);
+    }
+}
+"#;
+
+#[test]
+fn resource_leaks_and_unlikely_casts_read_like_ecj() {
+    let Some(lines) = problems_with(
+        LEAKS,
+        &[
+            "-21",
+            "-warn:+resource,+uselessTypeCheck,+unlikelyCollectionMethodArgumentType",
+        ],
+    ) else {
+        return;
+    };
+    let messages: Vec<&String> = lines.iter().filter(|l| !l.starts_with('\t')).collect();
+    assert_eq!(
+        messages,
+        [
+            "Resource leak: 'fileReader' is never closed",
+            "Potential resource leak: 'fileReader2' may not be closed",
+            "Resource 'r' should be managed by try-with-resource",
+            "Resource leak: 'r' is not closed at this location",
+            "Resource leak: '<unassigned Closeable value>' is never closed",
+            "Resource leak: 'br' is never closed",
+            "Resource 'a' should be managed by try-with-resource",
+            "Resource 'a' should be managed by try-with-resource",
+            "Unnecessary cast from BufferedReader to Reader",
+            "Unnecessary cast from Elem to Elem",
+        ]
+    );
+}

@@ -69,6 +69,8 @@ pub struct Ctx {
     pub on_exc: Vec<Ufi>,
     pub finally_inits: Option<Ufi>,
     pub escaping: Vec<(usize, usize, Ufi)>,
+    pub try_ctx: Option<usize>,
+    pub resource_exits: Vec<(usize, super::leak::Loc, usize, Ufi)>,
 }
 
 impl Ctx {
@@ -99,6 +101,8 @@ impl Ctx {
             on_exc: Vec::new(),
             finally_inits: None,
             escaping: Vec::new(),
+            try_ctx: None,
+            resource_exits: Vec::new(),
         }
     }
 

@@ -1185,6 +1185,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.ecj_record_inferred(node, &cand, targs.is_some());
             self.ecj_call_casts(
                 mc.receiver().as_ref(),
+                Some(&site_ty),
                 &name,
                 targs.as_deref(),
                 mc.args(),
@@ -1680,6 +1681,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let param_types: Box<[Type]> = cand.params.clone().into();
                 if self.cx.sources.options.ecj.active {
                     self.ecj_call_casts(
+                        None,
                         None,
                         "<init>",
                         targs,

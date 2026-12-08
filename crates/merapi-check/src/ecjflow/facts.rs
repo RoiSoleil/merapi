@@ -15,6 +15,22 @@ pub struct Local {
     pub var: Var,
     pub name: String,
     pub frame: u32,
+    pub param: bool,
+    pub pos: TextSize,
+    pub resource: bool,
+}
+
+pub const CLOSEABLE: u8 = 1;
+pub const RESOURCE_FREE: u8 = 2;
+pub const WRAPPER: u8 = 4;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Call {
+    pub is_static: bool,
+    pub closing: bool,
+    pub close_helper: usize,
+    pub fluent: bool,
+    pub files: bool,
 }
 
 #[derive(Default)]
@@ -37,6 +53,9 @@ pub struct Facts {
     pub float_compares: FxHashSet<TextSize>,
     pub primitive_compares: FxHashSet<TextSize>,
     pub frame_sizes: FxHashMap<u32, u32>,
+    pub closeables: FxHashMap<TextSize, u8>,
+    pub null_typed: FxHashSet<TextSize>,
+    pub calls: FxHashMap<TextSize, Call>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +89,7 @@ struct Collect<'a> {
     short: Short<'a>,
     types: &'a Types<'a>,
     tries: Vec<TryFrame>,
+    leak: bool,
 }
 
 fn is_base(t: &Type) -> bool {
@@ -91,6 +111,9 @@ impl Collect<'_> {
             },
             name: l.name.to_string(),
             frame,
+            param: matches!(l.kind, crate::ir::VarKind::Param),
+            pos: l.pos,
+            resource: matches!(l.kind, crate::ir::VarKind::Resource),
         })
     }
 
@@ -220,6 +243,238 @@ impl Collect<'_> {
         AssertKind::None
     }
 
+    fn leak_facts(&mut self, e: &Expr) {
+        if matches!(e.ty, Type::Null) {
+            self.facts.null_typed.insert(e.pos);
+        }
+        if !self.facts.closeables.contains_key(&e.pos) {
+            let bits = self.closeable_bits(&e.ty);
+            self.facts.closeables.insert(e.pos, bits);
+        }
+        if let ExprKind::Invoke {
+            kind, method, args, ..
+        } = &e.kind
+        {
+            let model = self.types.model;
+            let name = method.name.as_str();
+            let declaring = model
+                .methods_named(method.owner, name)
+                .ok()
+                .and_then(|ms| {
+                    ms.into_iter().find(|m| {
+                        model
+                            .method(*m)
+                            .is_some_and(|i| i.descriptor == method.descriptor)
+                    })
+                })
+                .map_or(method.owner, |m| m.class);
+            let owner = model.class_name(declaring).as_str().replace('/', ".");
+            let is_static = matches!(kind, InvokeKind::Static);
+            let auto = Type::class(self.types.syms.auto_closeable);
+            let closing = !is_static
+                && name == "close"
+                && method.descriptor.as_str().starts_with("()")
+                && self.types.is_subtype(&Type::class(declaring), &auto);
+            let helper = match (owner.as_str(), name) {
+                ("com.google.common.io.Closeables", "closeQuietly" | "close")
+                | ("org.apache.commons.io.IOUtils", "closeQuietly")
+                | (
+                    "org.apache.commons.dbutils.DbUtils",
+                    "close"
+                    | "commitAndClose"
+                    | "commitAndCloseQuietly"
+                    | "rollbackAndClose"
+                    | "rollbackAndCloseQuietly",
+                ) => 1,
+                ("org.apache.commons.dbutils.DbUtils", "closeQuietly") => 3,
+                _ => 0,
+            };
+            let close_helper = if is_static
+                && args
+                    .first()
+                    .is_some_and(|a| self.closeable_bits(&a.ty) != 0)
+            {
+                helper
+            } else {
+                0
+            };
+            let fluent = !is_static && self.fluent(declaring, &e.ty);
+            self.facts.calls.insert(
+                e.pos,
+                Call {
+                    is_static,
+                    closing,
+                    close_helper,
+                    fluent,
+                    files: owner == "java.nio.file.Files",
+                },
+            );
+        }
+    }
+
+    fn fluent(&self, owner: merapi_model::ClassId, ret: &Type) -> bool {
+        let Some(ret) = ret.class_id() else {
+            return false;
+        };
+        let model = self.types.model;
+        let mut current = Some(owner);
+        let mut guard = 0;
+        while let Some(c) = current {
+            if c == ret {
+                let name = model.class_name(c).as_str().replace('/', ".");
+                return matches!(
+                    name.as_str(),
+                    "java.io.CharArrayWriter"
+                        | "java.io.Console"
+                        | "java.io.PrintStream"
+                        | "java.io.PrintWriter"
+                        | "java.io.StringWriter"
+                        | "java.io.Writer"
+                        | "java.nio.channels.AsynchronousFileChannel"
+                        | "java.nio.channels.AsynchronousServerSocketChannel"
+                        | "java.nio.channels.FileChannel"
+                        | "java.nio.channels.NetworkChannel"
+                        | "java.nio.channels.SeekableByteChannel"
+                        | "java.nio.channels.SelectableChannel"
+                        | "java.nio.channels.Selector"
+                        | "java.nio.channels.ServerSocketChannel"
+                        | "java.util.Formatter"
+                        | "java.util.Scanner"
+                );
+            }
+            guard += 1;
+            if guard > 64 {
+                break;
+            }
+            current = model.superclass(c).ok().flatten();
+        }
+        false
+    }
+
+    fn closeable_bits(&self, t: &Type) -> u8 {
+        if matches!(t, Type::Null | Type::Primitive(_) | Type::Array(_)) {
+            return 0;
+        }
+        let auto = Type::class(self.types.syms.auto_closeable);
+        let erased = self.types.erasure(t);
+        if !self.types.is_subtype(&erased, &auto) {
+            return 0;
+        }
+        match (t, erased.class_id()) {
+            (Type::Class(_), Some(c)) => CLOSEABLE | self.whitelist(c, 0),
+            _ => CLOSEABLE,
+        }
+    }
+
+    fn whitelist(&self, c: merapi_model::ClassId, depth: u32) -> u8 {
+        let model = self.types.model;
+        let name = model.class_name(c).as_str().replace('/', ".");
+        let Ok(info) = model.complete(c) else {
+            return 0;
+        };
+        if info.is_interface() {
+            return match name.as_str() {
+                "java.util.stream.Stream"
+                | "java.util.stream.DoubleStream"
+                | "java.util.stream.LongStream"
+                | "java.util.stream.IntStream" => RESOURCE_FREE,
+                _ => 0,
+            };
+        }
+        let parts: Vec<&str> = name.split('.').collect();
+        match parts.as_slice() {
+            ["java", "io", simple] => {
+                if matches!(
+                    *simple,
+                    "BufferedInputStream"
+                        | "BufferedOutputStream"
+                        | "BufferedReader"
+                        | "BufferedWriter"
+                        | "InputStreamReader"
+                        | "PrintWriter"
+                        | "LineNumberReader"
+                        | "DataInputStream"
+                        | "DataOutputStream"
+                        | "ObjectInputStream"
+                        | "ObjectOutputStream"
+                        | "FilterInputStream"
+                        | "FilterOutputStream"
+                        | "PushbackInputStream"
+                        | "SequenceInputStream"
+                        | "PrintStream"
+                        | "PushbackReader"
+                        | "OutputStreamWriter"
+                ) {
+                    return WRAPPER;
+                }
+                if matches!(
+                    *simple,
+                    "StringReader"
+                        | "StringWriter"
+                        | "ByteArrayInputStream"
+                        | "ByteArrayOutputStream"
+                        | "CharArrayReader"
+                        | "CharArrayWriter"
+                        | "StringBufferInputStream"
+                ) {
+                    return RESOURCE_FREE;
+                }
+            }
+            ["java", "util", "zip", simple] => {
+                if matches!(
+                    *simple,
+                    "GZIPInputStream"
+                        | "InflaterInputStream"
+                        | "DeflaterInputStream"
+                        | "CheckedInputStream"
+                        | "ZipInputStream"
+                        | "JarInputStream"
+                        | "GZIPOutputStream"
+                        | "InflaterOutputStream"
+                        | "DeflaterOutputStream"
+                        | "CheckedOutputStream"
+                        | "ZipOutputStream"
+                        | "JarOutputStream"
+                ) {
+                    return WRAPPER;
+                }
+            }
+            ["one", "util", "streamex", simple] => {
+                if matches!(
+                    *simple,
+                    "StreamEx" | "IntStreamEx" | "DoubleStreamEx" | "LongStreamEx" | "EntryStream"
+                ) {
+                    return RESOURCE_FREE;
+                }
+            }
+            _ => {}
+        }
+        if matches!(
+            name.as_str(),
+            "java.security.DigestInputStream"
+                | "java.security.DigestOutputStream"
+                | "java.beans.XMLEncoder"
+                | "java.beans.XMLDecoder"
+                | "javax.sound.sampled.AudioInputStream"
+        ) {
+            return WRAPPER;
+        }
+        let Some(sup) = info.superclass_id() else {
+            return 0;
+        };
+        if sup == self.types.syms.object || depth > 32 {
+            return 0;
+        }
+        if info
+            .methods
+            .iter()
+            .any(|m| m.name.as_str() == "close" && m.params.is_empty())
+        {
+            return 0;
+        }
+        self.whitelist(sup, depth + 1)
+    }
+
     fn unchecked(&self, t: &Type) -> bool {
         let syms = self.types.syms;
         if let Some(c) = t.class_id()
@@ -306,6 +561,9 @@ impl Collect<'_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        if self.leak {
+            self.leak_facts(e);
+        }
         if let Some(c) = &e.constant {
             self.facts.constants.insert(e.pos);
             if matches!(e.ty, Type::Primitive(PrimitiveType::Boolean))
@@ -421,7 +679,7 @@ impl Collect<'_> {
     }
 }
 
-pub fn collect(types: &Types<'_>, units: &[ClassUnit]) -> FxHashMap<FileId, Facts> {
+pub fn collect(types: &Types<'_>, units: &[ClassUnit], leak: bool) -> FxHashMap<FileId, Facts> {
     let mut frames: FxHashMap<u32, &[LocalVar]> = FxHashMap::default();
     for unit in units {
         for m in &unit.methods {
@@ -451,6 +709,7 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit]) -> FxHashMap<FileId, Fact
                 short: Short(types.model),
                 types,
                 tries: Vec::new(),
+                leak,
             };
             c.declare_all();
             if let Some(b) = &m.body {
@@ -473,6 +732,7 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit]) -> FxHashMap<FileId, Fact
                         short: Short(types.model),
                         types,
                         tries: Vec::new(),
+                        leak,
                     };
                     c.declare_all();
                     c.expr(value);
@@ -491,6 +751,7 @@ pub fn collect(types: &Types<'_>, units: &[ClassUnit]) -> FxHashMap<FileId, Fact
                         short: Short(types.model),
                         types,
                         tries: Vec::new(),
+                        leak,
                     };
                     c.declare_all();
                     c.block(body);

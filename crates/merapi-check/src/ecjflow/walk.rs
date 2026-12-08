@@ -18,22 +18,23 @@ const COMPLAINED_UNREACHABLE: u8 = 2;
 
 pub struct Walker<'a> {
     file: FileId,
-    facts: &'a Facts,
-    opts: Options,
-    ctxs: Vec<Ctx>,
-    cur: usize,
+    pub(super) facts: &'a Facts,
+    pub(super) opts: Options,
+    pub(super) ctxs: Vec<Ctx>,
+    pub(super) cur: usize,
     cond_status: FxHashMap<TextSize, u32>,
     slots: Vec<Ufi>,
     bool_updates: FxHashMap<TextSize, (Var, bool, bool)>,
     tainted: &'a Tainted,
     outer: Option<(Flow, usize)>,
-    offsets: std::cell::RefCell<(FxHashMap<u32, u32>, u32)>,
+    pub(super) offsets: std::cell::RefCell<(FxHashMap<u32, u32>, u32)>,
+    pub(super) leak: super::leak::Leaks,
     concats: std::cell::RefCell<FxHashMap<TextSize, bool>>,
     pub out: Vec<Diagnostic>,
     pub dead_compounds: Vec<TextSize>,
 }
 
-fn strip(n: &SyntaxNode) -> SyntaxNode {
+pub(super) fn strip(n: &SyntaxNode) -> SyntaxNode {
     let mut n = n.clone();
     while n.kind() == PAREN_EXPR {
         match n.children().find(|c| ast::Expr::can_cast(c.kind())) {
@@ -44,17 +45,17 @@ fn strip(n: &SyntaxNode) -> SyntaxNode {
     n
 }
 
-fn expr_child(n: &SyntaxNode) -> Option<SyntaxNode> {
+pub(super) fn expr_child(n: &SyntaxNode) -> Option<SyntaxNode> {
     n.children().find(|c| ast::Expr::can_cast(c.kind()))
 }
 
-fn cast_operand(n: &SyntaxNode) -> Option<SyntaxNode> {
+pub(super) fn cast_operand(n: &SyntaxNode) -> Option<SyntaxNode> {
     ast::CastExpr::cast(n.clone())
         .and_then(|c| c.expr())
         .map(|e| e.syntax().clone())
 }
 
-fn switch_results(block: &SyntaxNode) -> Vec<SyntaxNode> {
+pub(super) fn switch_results(block: &SyntaxNode) -> Vec<SyntaxNode> {
     fn walk(n: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
         for c in n.children() {
             match c.kind() {
@@ -103,6 +104,21 @@ fn trimmed(node: &SyntaxNode) -> String {
         .collect::<String>()
 }
 
+pub(super) fn has_declarations(b: &SyntaxNode) -> bool {
+    b.children().any(|c| {
+        matches!(
+            ast::Stmt::cast(c),
+            Some(
+                ast::Stmt::LocalVarDecl(_)
+                    | ast::Stmt::ClassDecl(_)
+                    | ast::Stmt::InterfaceDecl(_)
+                    | ast::Stmt::EnumDecl(_)
+                    | ast::Stmt::RecordDecl(_)
+            )
+        )
+    })
+}
+
 fn is_empty_block(s: &SyntaxNode) -> bool {
     s.kind() == BLOCK
         && ast::Block::cast(s.clone()).is_some_and(|b| b.statements().next().is_none())
@@ -122,13 +138,14 @@ impl<'a> Walker<'a> {
             tainted,
             outer: None,
             offsets: Default::default(),
+            leak: Default::default(),
             concats: Default::default(),
             out: Vec::new(),
             dead_compounds: Vec::new(),
         }
     }
 
-    fn report(&mut self, key: MessageKey, args: &[&str], range: TextRange) {
+    pub(super) fn report(&mut self, key: MessageKey, args: &[&str], range: TextRange) {
         let mut d = Diagnostic::warning(key).at(Span::new(self.file, range));
         d.args = args.iter().map(|s| s.to_string()).collect();
         self.out.push(d);
@@ -172,6 +189,9 @@ impl<'a> Walker<'a> {
     }
 
     pub fn members(&mut self, root: &SyntaxNode, node: &SyntaxNode, tainted: &Tainted) {
+        if self.opts.leak {
+            self.rl_lines(root);
+        }
         for child in node.children() {
             if child != *root && crate::enter::is_class_level(&child) && self.outer.is_none() {
                 continue;
@@ -183,13 +203,22 @@ impl<'a> Walker<'a> {
                     }
                     if let Some(body) = child.children().find_map(ast::Block::cast) {
                         let mut flow = self.member_root();
+                        let stmts: Vec<SyntaxNode> =
+                            body.statements().map(|s| s.syntax().clone()).collect();
+                        let initializer = child.kind() == INITIALIZER;
+                        let prev =
+                            self.rl_push_scope(true, false, (!initializer).then(|| stmts.clone()));
                         for p in child.descendants().filter(|n| n.kind() == PARAMETER) {
                             if p.ancestors().any(|a| a.kind() == BLOCK) {
                                 continue;
                             }
                             self.declare_parameter(&p, &mut flow);
                         }
-                        self.statements(body.statements().map(|s| s.syntax().clone()), flow);
+                        let out = self.statements(stmts.into_iter(), flow);
+                        if self.rl_on() && (!initializer || has_declarations(body.syntax())) {
+                            self.rl_end_of_block(&out);
+                        }
+                        self.rl_pop_scope(prev);
                     }
                 }
                 FIELD_DECL => {
@@ -264,6 +293,7 @@ impl<'a> Walker<'a> {
 
     fn start_root(&mut self) -> Flow {
         *self.offsets.borrow_mut() = Default::default();
+        self.rl_clear();
         self.ctxs.clear();
         self.slots.clear();
         self.cond_status.clear();
@@ -284,6 +314,7 @@ impl<'a> Walker<'a> {
     fn declare_parameter(&mut self, p: &SyntaxNode, flow: &mut Flow) {
         let name = ast::Parameter::cast(p.clone()).and_then(|p| p.name());
         if let Some(l) = self.decl_local(name) {
+            self.rl_declare(&l);
             if !flow.unconditional_inits().has_null_info_for(l.var) {
                 flow.mark_null_status(l.var, UNKNOWN);
             }
@@ -291,7 +322,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn local_of(&self, e: &SyntaxNode) -> Option<Local> {
+    pub(super) fn local_of(&self, e: &SyntaxNode) -> Option<Local> {
         let e = strip(e);
         match e.kind() {
             NAME_EXPR => self
@@ -407,11 +438,18 @@ impl<'a> Walker<'a> {
     fn statements(&mut self, stmts: impl Iterator<Item = SyntaxNode>, mut flow: Flow) -> Flow {
         let mut level = Self::initial_level(&flow);
         for s in stmts {
+            let before = level;
             level = self.complain(&s, &flow, level);
+            if level > before && self.rl_on() {
+                self.rl_end_of_block(&flow);
+            }
             if level < COMPLAINED_UNREACHABLE {
                 flow = self.stmt(&s, flow);
             }
             self.merge_finally_null_info(self.cur, &flow);
+            if self.rl_on() {
+                self.rl_clean_up_unassigned(&s, &flow);
+            }
         }
         flow
     }
@@ -421,9 +459,7 @@ impl<'a> Walker<'a> {
             return flow;
         };
         match st {
-            ast::Stmt::Block(b) => {
-                self.statements(b.statements().map(|s| s.syntax().clone()), flow)
-            }
+            ast::Stmt::Block(b) => self.block(&b, flow),
             ast::Stmt::LocalVarDecl(d) => {
                 let mut flow = flow;
                 for decl in d.declarators() {
@@ -483,11 +519,22 @@ impl<'a> Walker<'a> {
             }
             ast::Stmt::ReturnStmt(r) => {
                 let mut flow = flow;
-                if let Some(e) = expr_child(r.syntax()) {
-                    flow = self.expr(&e, flow);
-                    self.check_npe_by_unboxing(&e, &flow);
+                let ret = expr_child(r.syntax());
+                if let Some(e) = &ret {
+                    flow = self.expr(e, flow);
+                    self.check_npe_by_unboxing(e, &flow);
+                    if self.rl_on() && flow.reach_mode() == REACHABLE {
+                        flow = self.rl_return_expression(e, flow);
+                    }
                 }
                 self.record_return(&flow);
+                if self.rl_on() {
+                    let loc = super::leak::Loc {
+                        range: crate::unused::stmt_range(r.syntax()),
+                        kind: super::leak::LocKind::Exit,
+                    };
+                    self.rl_exit(&flow, loc, ret.as_ref());
+                }
                 self.record_abrupt_exit(self.cur);
                 Flow::dead_end()
             }
@@ -500,6 +547,13 @@ impl<'a> Walker<'a> {
                     if let Some(r) = self.facts.throw_raises.get(&key).cloned() {
                         self.raise(&r, &flow);
                     }
+                }
+                if self.rl_on() {
+                    let loc = super::leak::Loc {
+                        range: crate::unused::stmt_range(t.syntax()),
+                        kind: super::leak::LocKind::Exit,
+                    };
+                    self.rl_exit(&flow, loc, None);
                 }
                 self.record_abrupt_exit(self.cur);
                 Flow::dead_end()
@@ -544,12 +598,40 @@ impl<'a> Walker<'a> {
         init: Option<ast::Expr>,
         flow: Flow,
     ) -> Flow {
+        let range = name.as_ref().map(|n| n.text_range());
         let local = self.decl_local(name);
+        if let Some(l) = &local {
+            self.rl_declare(l);
+        }
         let Some(init) = init else {
             return flow;
         };
         self.check_npe_by_unboxing(init.syntax(), &flow);
+        let mut flow = flow;
+        let resource = match (&local, range) {
+            (Some(l), Some(range))
+                if self.rl_on()
+                    && flow.reach_mode() == REACHABLE
+                    && self.rl_any_closeable(init.syntax()) =>
+            {
+                let loc = super::leak::Loc {
+                    range,
+                    kind: super::leak::LocKind::Decl,
+                };
+                let pre = Flow::U(flow.unconditional_copy());
+                self.rl_pre_connect(loc, l, init.syntax(), &mut flow);
+                Some((pre, loc, l.clone()))
+            }
+            _ => None,
+        };
         let mut flow = Flow::U(self.expr(init.syntax(), flow).unconditional_inits());
+        match resource {
+            Some((pre, loc, l)) => {
+                self.rl_resource_assignment(&pre, &mut flow, loc, init.syntax(), &l)
+            }
+            None if self.rl_on() => self.rl_clean_up_after_assignment(false, init.syntax()),
+            None => {}
+        }
         let status = self.null_status(init.syntax(), &flow);
         if let Some(l) = local {
             flow.mark_as_definitely_assigned(l.var);
@@ -679,6 +761,9 @@ impl<'a> Walker<'a> {
             }
             self.update_on_bool(&cond, &mut else_flow, false);
             else_flow = self.stmt(e.syntax(), else_flow);
+        }
+        if self.rl_on() {
+            self.rl_correlate_if_else(&mut then_flow, &mut else_flow);
         }
         let merged = self.merged_if_else(
             then_flow,
@@ -982,6 +1067,16 @@ impl<'a> Walker<'a> {
     }
 
     fn for_stmt(&mut self, f: &ast::ForStmt, flow: Flow) -> Flow {
+        let prev = self.rl_push_scope(false, false, None);
+        let out = self.for_stmt_scoped(f, flow);
+        if self.rl_on() && f.init().is_some_and(|i| i.local_var_decl().is_some()) {
+            self.rl_end_of_block(&out);
+        }
+        self.rl_pop_scope(prev);
+        out
+    }
+
+    fn for_stmt_scoped(&mut self, f: &ast::ForStmt, flow: Flow) -> Flow {
         let initial = Self::initial_level(&flow);
         let mut flow = flow;
         if let Some(init) = f.init() {
@@ -1127,6 +1222,13 @@ impl<'a> Walker<'a> {
     }
 
     fn foreach_stmt(&mut self, f: &ast::ForeachStmt, flow: Flow) -> Flow {
+        let prev = self.rl_push_scope(false, false, None);
+        let out = self.foreach_stmt_scoped(f, flow);
+        self.rl_pop_scope(prev);
+        out
+    }
+
+    fn foreach_stmt_scoped(&mut self, f: &ast::ForeachStmt, flow: Flow) -> Flow {
         let initial = Self::initial_level(&flow);
         let mut flow = flow;
         if let Some(it) = f.iterable() {
@@ -1138,6 +1240,9 @@ impl<'a> Walker<'a> {
             .variable()
             .and_then(|d| d.declarators().next())
             .and_then(|d| self.decl_local(d.name()));
+        if let Some(l) = &element {
+            self.rl_declare(l);
+        }
         let mut cond_info = flow.null_info_less_unconditional_copy();
         if let Some(l) = &element {
             cond_info.mark_as_definitely_assigned(l.var);
@@ -1156,6 +1261,12 @@ impl<'a> Walker<'a> {
         let mut action = Flow::U(action);
         if self.complain(&body, &action, initial) < COMPLAINED_UNREACHABLE {
             action = Flow::U(self.stmt_in(looping, &body, action).unconditional_copy());
+            if self.rl_on() {
+                if let Some(l) = &element {
+                    self.rl_mark_foreach_element(l);
+                }
+                self.rl_end_of_block(&action);
+            }
         }
         let mut exit_branch = flow.clone();
         let on_continue = self.ctxs[looping].inits_on_continue.clone();
@@ -1343,6 +1454,26 @@ impl<'a> Walker<'a> {
     }
 
     fn try_stmt(&mut self, t: &ast::TryStmt, flow: Flow) -> Flow {
+        let prev_scope = self.rl_push_scope(false, false, None);
+        let out = self.try_stmt_scoped(t, flow);
+        self.rl_pop_scope(prev_scope);
+        out
+    }
+
+    fn scoped_statements(&mut self, b: &ast::Block, flow: Flow, fin: Option<&Ufi>) -> Flow {
+        let prev = self.rl_push_scope(false, false, None);
+        if let Some(f) = fin {
+            self.rl_set_finally_info(self.rl_scope(), f.clone());
+        }
+        let out = self.statements(b.statements().map(|s| s.syntax().clone()), flow);
+        if self.rl_on() {
+            self.rl_end_of_block(&out);
+        }
+        self.rl_pop_scope(prev);
+        out
+    }
+
+    fn try_stmt_scoped(&mut self, t: &ast::TryStmt, flow: Flow) -> Flow {
         let finally_block = t.finally().and_then(|f| f.body());
         let outer_ctx = self.cur;
         let inside = finally_block
@@ -1383,12 +1514,10 @@ impl<'a> Walker<'a> {
         if let Some(fb) = &finally_block {
             let saved = self.enter(outer_ctx);
             let fc = self.push_ctx(Kind::Finally, &flow);
+            self.ctxs[fc].try_ctx = Some(handling);
             self.cur = fc;
             let fi = self
-                .statements(
-                    fb.statements().map(|s| s.syntax().clone()),
-                    Flow::U(flow.null_info_less_unconditional_copy()),
-                )
+                .scoped_statements(fb, Flow::U(flow.null_info_less_unconditional_copy()), None)
                 .unconditional_inits();
             self.cur = saved;
             finally_ctx = Some(fc);
@@ -1397,17 +1526,29 @@ impl<'a> Walker<'a> {
             }
             finally_info = Some(fi);
         }
+        let fin_copy = finally_info.as_ref().filter(|f| !f.dead_end).cloned();
         self.ctxs[handling].conditional_level = 0;
         let saved = self.enter(handling);
         let mut try_info = flow.clone();
         let mut has_resources = false;
+        let resource_scope = t
+            .resources()
+            .map(|_| self.rl_push_scope(false, false, None));
         if let Some(spec) = t.resources() {
             for r in spec.resources() {
                 has_resources = true;
                 if let Some(d) = r.declarator() {
                     try_info = self.local_declaration(d.name(), d.initializer(), try_info);
+                    if self.rl_on()
+                        && let Some(l) = self.decl_local(d.name())
+                    {
+                        self.rl_twr_local(&l, finally_block.is_some());
+                    }
                 } else if let Some(e) = r.expr() {
                     try_info = self.expr(e.syntax(), try_info);
+                    if self.rl_on() {
+                        self.rl_twr_close(e.syntax(), &mut try_info);
+                    }
                 }
             }
         }
@@ -1418,7 +1559,10 @@ impl<'a> Walker<'a> {
         if let Some(b) = &body
             && !empty
         {
-            try_info = self.statements(b.statements().map(|s| s.syntax().clone()), try_info);
+            try_info = self.scoped_statements(b, try_info, fin_copy.as_ref());
+        }
+        if let Some(prev) = resource_scope {
+            self.rl_pop_scope(prev);
         }
         self.cur = saved;
         let incoming = try_info.clone();
@@ -1452,6 +1596,7 @@ impl<'a> Walker<'a> {
                 ci
             };
             if let Some(l) = self.decl_local(Self::catch_key(c)) {
+                self.rl_declare(&l);
                 catch_info.mark_as_definitely_assigned(l.var);
                 catch_info.mark_as_definitely_non_null(l.var);
             }
@@ -1466,10 +1611,7 @@ impl<'a> Walker<'a> {
                 self.ctxs[catch_ctx].conditional_level += 1;
             }
             let out = match c.body() {
-                Some(b) => self.statements(
-                    b.statements().map(|s| s.syntax().clone()),
-                    Flow::U(catch_info),
-                ),
+                Some(b) => self.scoped_statements(&b, Flow::U(catch_info), fin_copy.as_ref()),
                 None => Flow::U(catch_info),
             };
             if inside.is_none() {
@@ -1830,7 +1972,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn mark_finally_null_status(&mut self, ci: usize, var: Var, status: u32) {
+    pub(super) fn mark_finally_null_status(&mut self, ci: usize, var: Var, status: u32) {
         let Some(slot) = self.finally_slot(ci) else {
             return;
         };
@@ -2530,6 +2672,9 @@ impl<'a> Walker<'a> {
                 self.record_using_null_reference(p, s, check, &mut flow);
             }
         }
+        if !self.ctxs[ci].resource_exits.is_empty() {
+            self.rl_deferred_exits(ci, &incoming, defer);
+        }
         if update_breaks {
             let targets = self.ctxs[ci].break_targets.clone();
             self.ctxs[ci]
@@ -2564,6 +2709,12 @@ impl<'a> Walker<'a> {
         } else {
             None
         };
+        let pass = self.rl_on()
+            && match node.kind() {
+                METHOD_CALL => flow.reach_mode() == REACHABLE,
+                NEW_EXPR => !self.rl_wrapper(node),
+                _ => false,
+            };
         if let Some(args) = node.children().find(|c| c.kind() == ARG_LIST) {
             for (i, a) in args
                 .children()
@@ -2601,6 +2752,9 @@ impl<'a> Walker<'a> {
                     }
                     AssertKind::None => Flow::U(self.expr(&a, flow).unconditional_inits()),
                 };
+                if pass {
+                    flow = self.rl_passed_to_outside(&a, flow, false);
+                }
             }
         }
         flow
@@ -2757,9 +2911,23 @@ impl<'a> Walker<'a> {
                         self.check_npe(r.syntax(), &mut flow);
                     }
                 }
-                let flow = self.arguments(node, flow);
+                let resources = self.rl_on() && flow.reach_mode() == REACHABLE;
+                if resources {
+                    self.rl_call_closes(node, recv.as_ref().map(|r| r.syntax()), &mut flow);
+                }
+                let mut flow = self.arguments(node, flow);
                 if let Some(r) = self.facts.raises.get(&crate::attr::pref(node)).cloned() {
                     self.raise(&r, &flow);
+                }
+                if resources {
+                    if self.rl_any_closeable(node) {
+                        flow = self.rl_acquisition(node, flow);
+                    }
+                    if !self.rl_is_fluent(node)
+                        && let Some(r) = &recv
+                    {
+                        self.rl_clean_up_unassigned(r.syntax(), &flow);
+                    }
                 }
                 self.record_abrupt_exit(self.cur);
                 flow
@@ -2787,12 +2955,15 @@ impl<'a> Walker<'a> {
                     flow = Flow::U(self.expr(outer.syntax(), flow).unconditional_inits());
                     self.check_npe(outer.syntax(), &mut flow);
                 }
-                let flow = self.arguments(node, flow);
+                let mut flow = self.arguments(node, flow);
                 if let Some(body) = node.children().find(|c| c.kind() == CLASS_BODY) {
                     self.local_type(&body, &flow);
                 }
                 if let Some(r) = self.facts.raises.get(&crate::attr::pref(node)).cloned() {
                     self.raise(&r, &flow);
+                }
+                if self.rl_on() && self.rl_any_closeable(node) {
+                    self.rl_allocation(node, &mut flow);
                 }
                 self.record_abrupt_exit(self.cur);
                 flow
@@ -2846,15 +3017,20 @@ impl<'a> Walker<'a> {
                 self.ctxs[ci].conditional_level = -1;
                 self.cur = ci;
                 let mut lambda_flow = Flow::U(flow.unconditional_copy());
+                let prev = self.rl_push_scope(true, true, None);
                 for p in l.parameters() {
                     self.declare_parameter(p.syntax(), &mut lambda_flow);
                 }
                 if let Some(b) = l.body_block() {
-                    self.statements(b.statements().map(|s| s.syntax().clone()), lambda_flow);
+                    self.block(&b, lambda_flow);
                 } else if let Some(e) = l.body_expr() {
                     let f = self.expr(e.syntax(), lambda_flow);
                     self.check_npe_by_unboxing(e.syntax(), &f);
+                    if self.rl_on() && f.reach_mode() == REACHABLE {
+                        self.rl_return_expression(e.syntax(), f);
+                    }
                 }
+                self.rl_pop_scope(prev);
                 self.cur = saved_cur;
                 flow
             }
@@ -2886,6 +3062,31 @@ impl<'a> Walker<'a> {
             }
             CLASS_BODY => {
                 self.local_type(node, &flow);
+                flow
+            }
+            ARRAY_INITIALIZER if self.rl_on() => {
+                let mut flow = flow;
+                for child in node.children() {
+                    if ast::Expr::can_cast(child.kind()) {
+                        flow = Flow::U(self.expr(&child, flow).unconditional_inits());
+                        if self.rl_any_closeable(&child) {
+                            flow = self.rl_passed_to_outside(&child, flow, false);
+                        }
+                    } else if child.kind() == ARRAY_INITIALIZER {
+                        flow = self.expr(&child, flow);
+                    }
+                }
+                flow
+            }
+            METHOD_REF => {
+                let mut flow = self.children(node, flow);
+                if self.rl_on()
+                    && let Some(m) = ast::MethodRef::cast(node.clone())
+                    && m.name().is_some_and(|n| n.text() == "close")
+                    && let Some(q) = m.qualifier()
+                {
+                    self.rl_method_ref_close(q.syntax(), &mut flow);
+                }
                 flow
             }
             _ => self.children(node, flow),
@@ -3594,10 +3795,26 @@ impl<'a> Walker<'a> {
             None
         };
         self.check_npe_by_unboxing(&rhs, &flow);
-        let flow = if local.is_some() {
+        let mut flow = if local.is_some() {
             flow
         } else {
             self.lhs_receiver(&lhs, flow)
+        };
+        let resource = match &local {
+            Some(l)
+                if self.rl_on()
+                    && flow.reach_mode() == REACHABLE
+                    && (self.rl_any_closeable(&rhs) || self.rl_null_typed(&rhs)) =>
+            {
+                let loc = super::leak::Loc {
+                    range: crate::unused::trimmed_range(node),
+                    kind: super::leak::LocKind::Assign,
+                };
+                let pre = Flow::U(flow.unconditional_copy());
+                self.rl_pre_connect(loc, l, &rhs, &mut flow);
+                Some((pre, loc, l.clone()))
+            }
+            _ => None,
         };
         let mut flow = Flow::U(self.expr(&rhs, flow).unconditional_inits());
         let first = local
@@ -3622,7 +3839,32 @@ impl<'a> Walker<'a> {
             flow.mark_null_status(l.var, status);
             self.mark_finally_null_status(self.cur, l.var, status);
         }
+        match resource {
+            Some((pre, loc, l)) => self.rl_resource_assignment(&pre, &mut flow, loc, &rhs, &l),
+            None if self.rl_on() => {
+                let field = local.is_none() && matches!(lhs.kind(), NAME_EXPR | FIELD_ACCESS);
+                self.rl_clean_up_after_assignment(field, &rhs)
+            }
+            None => {}
+        }
         flow
+    }
+
+    fn block(&mut self, b: &ast::Block, flow: Flow) -> Flow {
+        let scoped = self.opts.leak && has_declarations(b.syntax());
+        let prev = if scoped {
+            Some(self.rl_push_scope(false, false, None))
+        } else {
+            None
+        };
+        let out = self.statements(b.statements().map(|s| s.syntax().clone()), flow);
+        if let Some(prev) = prev {
+            if self.rl_on() {
+                self.rl_end_of_block(&out);
+            }
+            self.rl_pop_scope(prev);
+        }
+        out
     }
 
     fn lhs_receiver(&mut self, lhs: &SyntaxNode, flow: Flow) -> Flow {

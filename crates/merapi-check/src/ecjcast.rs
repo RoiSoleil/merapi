@@ -1,4 +1,4 @@
-use merapi_model::{ClassId, MethodId, PrimitiveType, Type};
+use merapi_model::{ClassId, MethodId, ModuleId, PrimitiveType, Type, Wildcard};
 use merapi_span::Span;
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::SyntaxNode;
@@ -484,6 +484,7 @@ impl Attr<'_, '_> {
                     && let Some(e) = &expected
                     && !target.is_primitive()
                     && !matches!(inner, Type::Error)
+                    && !matches!(e, Type::Error)
                     && self.ecj_compatible(inner, e)
                 {
                     self.ecj_unnecessary(&note);
@@ -786,6 +787,7 @@ impl Attr<'_, '_> {
     pub(crate) fn ecj_call_casts(
         &mut self,
         receiver: Option<&ast::Expr>,
+        site: Option<&Type>,
         name: &str,
         targs: Option<&[Type]>,
         list: Option<ast::ArgList>,
@@ -892,6 +894,11 @@ impl Attr<'_, '_> {
             }
         }
         for note in notes.into_iter().flatten() {
+            if let Some(recv) = site
+                && self.ecj_prevents_unlikely(&note.target, &note.inner, recv, name, cand)
+            {
+                continue;
+            }
             self.ecj_unnecessary(&note);
         }
     }
@@ -950,5 +957,210 @@ impl Attr<'_, '_> {
         let poly = vars.iter().any(|v| m.type_params.contains(v));
         let ret = m.ret.clone();
         self.ecj_inferred.insert(start(node), (ret, poly));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Dangerous {
+    Contains,
+    Remove,
+    RemoveAll,
+    ContainsAll,
+    RetainAll,
+    Get,
+    ContainsKey,
+    ContainsValue,
+    IndexOf,
+    LastIndexOf,
+    Equals,
+}
+
+impl Dangerous {
+    fn detect(name: &str) -> Option<Dangerous> {
+        Some(match name {
+            "contains" => Dangerous::Contains,
+            "remove" => Dangerous::Remove,
+            "removeAll" => Dangerous::RemoveAll,
+            "containsAll" => Dangerous::ContainsAll,
+            "retainAll" => Dangerous::RetainAll,
+            "get" => Dangerous::Get,
+            "containsKey" => Dangerous::ContainsKey,
+            "containsValue" => Dangerous::ContainsValue,
+            "indexOf" => Dangerous::IndexOf,
+            "lastIndexOf" => Dangerous::LastIndexOf,
+            "equals" => Dangerous::Equals,
+            _ => return None,
+        })
+    }
+}
+
+impl Attr<'_, '_> {
+    fn ecj_well_known(&self, name: &str) -> ClassId {
+        self.model().enter_class(ModuleId::UNNAMED, name)
+    }
+
+    fn ecj_type_arg(&self, recv: &Type, class: &str, index: usize) -> Option<Type> {
+        let class = self.ecj_well_known(class);
+        match self.types().as_super(recv, class)? {
+            Type::Class(c) => c.args.get(index).cloned(),
+            _ => None,
+        }
+    }
+
+    fn ecj_unlikely_check(
+        &self,
+        arg: &Type,
+        recv: &Type,
+        name: &str,
+        param: &Type,
+    ) -> Option<(Dangerous, Type, Type)> {
+        let object = self.syms().object;
+        let collection = self.ecj_well_known("java/util/Collection");
+        let param_class = self.types().erasure(param).class_id()?;
+        if param_class != object && param_class != collection {
+            return None;
+        }
+        let suspect = Dangerous::detect(name)?;
+        let is = |class: &str| {
+            let c = self.ecj_well_known(class);
+            self.types().as_super(recv, c).is_some()
+        };
+        if is("java/util/Map") && param_class == object {
+            let index = match suspect {
+                Dangerous::ContainsKey | Dangerous::Get | Dangerous::Remove => Some(0),
+                Dangerous::ContainsValue => Some(1),
+                _ => None,
+            };
+            if let Some(i) = index
+                && let Some(t) = self.ecj_type_arg(recv, "java/util/Map", i)
+            {
+                return Some((suspect, arg.clone(), t));
+            }
+        }
+        if is("java/util/Collection") {
+            if param_class == object {
+                if matches!(suspect, Dangerous::Remove | Dangerous::Contains)
+                    && let Some(t) = self.ecj_type_arg(recv, "java/util/Collection", 0)
+                {
+                    return Some((suspect, arg.clone(), t));
+                }
+            } else if matches!(
+                suspect,
+                Dangerous::RemoveAll | Dangerous::ContainsAll | Dangerous::RetainAll
+            ) && let Some(e) = self.ecj_type_arg(recv, "java/util/Collection", 0)
+                && let Some(a) = self.ecj_type_arg(arg, "java/util/Collection", 0)
+            {
+                return Some((suspect, a, e));
+            }
+            if is("java/util/List")
+                && param_class == object
+                && matches!(suspect, Dangerous::IndexOf | Dangerous::LastIndexOf)
+                && let Some(t) = self.ecj_type_arg(recv, "java/util/List", 0)
+            {
+                return Some((suspect, arg.clone(), t));
+            }
+        }
+        if param_class == object && suspect == Dangerous::Equals {
+            return Some((suspect, arg.clone(), recv.clone()));
+        }
+        None
+    }
+
+    fn ecj_unlikely_erasure(&self, t: &Type) -> Type {
+        match t {
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) => self.ecj_unlikely_erasure(b),
+                _ => Type::class(self.syms().object),
+            },
+            _ => self.types().erasure(t),
+        }
+    }
+
+    fn ecj_is_dangerous(&self, suspect: Dangerous, check: &Type, expected: &Type) -> bool {
+        let boxed = |t: &Type| match t {
+            Type::Primitive(p) => self.syms().boxed(*p),
+            _ => t.clone(),
+        };
+        let mut a = boxed(check);
+        let mut b = boxed(expected);
+        if suspect != Dangerous::Equals && self.cx.sources.options.ecj.unlikely_strict {
+            return !self.ecj_compatible(&a, &b);
+        }
+        let var = |t: &Type| matches!(t, Type::TypeVar(_));
+        if !var(&a) || !var(&b) {
+            a = self.ecj_unlikely_erasure(&a);
+            b = self.ecj_unlikely_erasure(&b);
+        }
+        let dangerous = !self.ecj_compatible(&a, &b) && !self.ecj_compatible(&b, &a);
+        if dangerous
+            && suspect == Dangerous::Equals
+            && !matches!(expected, Type::Array(_) | Type::Primitive(_))
+        {
+            let t1 = self.types().erasure(expected);
+            let t2 = self.types().erasure(check);
+            let mut visited = Vec::new();
+            if self.ecj_common_equals(&t1, &t2, &mut visited) {
+                return false;
+            }
+        }
+        dangerous
+    }
+
+    fn ecj_common_equals(&self, t1: &Type, t2: &Type, visited: &mut Vec<ClassId>) -> bool {
+        let object = self.syms().object;
+        let (Some(c1), Some(c2)) = (t1.class_id(), t2.class_id()) else {
+            return false;
+        };
+        if c1 == object || c2 == object || visited.contains(&c1) {
+            return false;
+        }
+        visited.push(c1);
+        let Ok(info) = self.model().complete(c1) else {
+            return false;
+        };
+        if self.ecj_compatible(t2, t1)
+            && info.methods.iter().any(|m| {
+                m.name.as_str() == "equals"
+                    && m.descriptor.as_str().starts_with("(Ljava/lang/Object;)")
+            })
+        {
+            return true;
+        }
+        let supers: Vec<Type> = info
+            .superclass
+            .iter()
+            .chain(info.interfaces.iter())
+            .map(|s| self.types().erasure(s))
+            .collect();
+        supers
+            .iter()
+            .any(|s| self.ecj_common_equals(s, t2, visited))
+    }
+
+    fn ecj_prevents_unlikely(
+        &self,
+        casted: &Type,
+        uncasted: &Type,
+        recv: &Type,
+        name: &str,
+        cand: &Cand,
+    ) -> bool {
+        let o = &self.cx.sources.options.ecj;
+        if !o.unlikely_collection && !o.unlikely_equals {
+            return false;
+        }
+        if cand.is_static() || cand.params.len() != 1 {
+            return false;
+        }
+        let param = &cand.params[0];
+        match self.ecj_unlikely_check(uncasted, recv, name, param) {
+            Some((s, c, e)) if self.ecj_is_dangerous(s, &c, &e) => {
+                match self.ecj_unlikely_check(casted, recv, name, param) {
+                    Some((s, c, e)) => !self.ecj_is_dangerous(s, &c, &e),
+                    None => true,
+                }
+            }
+            _ => false,
+        }
     }
 }

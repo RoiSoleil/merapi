@@ -1,6 +1,7 @@
 mod context;
 mod facts;
 mod info;
+mod leak;
 mod walk;
 
 use merapi_diag::Diagnostic;
@@ -17,6 +18,7 @@ pub struct Options {
     pub null: bool,
     pub asserts: bool,
     pub comparing_identical: bool,
+    pub leak: bool,
 }
 
 pub type Analysis = (Vec<Diagnostic>, Vec<(FileId, TextSize)>);
@@ -28,7 +30,7 @@ pub fn analyse(
     tainted: &Tainted,
     options: Options,
 ) -> Analysis {
-    let facts = facts::collect(types, units);
+    let facts = facts::collect(types, units, options.leak);
     let empty = facts::Facts::default();
     let mut out = Vec::new();
     let mut dead = Vec::new();
