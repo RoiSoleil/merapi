@@ -1007,7 +1007,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &[],
             );
         }
-        if cand.is_static() && matches!(site, Site::Value(_) | Site::Super) {
+        if self.cx.sources.options.ecj.active {
+            if cand.is_static() {
+                let actual = (!matches!(site, Site::Implicit)).then_some(site_class);
+                let non_static = matches!(site, Site::Value(_));
+                let whole = Span::new(self.cx.file, crate::unused::trimmed_range(node));
+                let site_view = matches!(site, Site::Value(_) | Site::Super).then_some(&site_ty);
+                self.ecj_static_method(&cand, actual, site_view, non_static, whole);
+            }
+        } else if cand.is_static() && matches!(site, Site::Value(_) | Site::Super) {
             self.lint_static_select("method", cand.owner, at);
         }
         self.check_deprecated_cand(&cand, at);

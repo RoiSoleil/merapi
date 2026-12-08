@@ -1191,6 +1191,77 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn ecj_static_owner(&self, site: Option<&Type>, owner: ClassId) -> String {
+        let short = crate::unused::Short(self.model());
+        match site.and_then(|t| self.types().as_super(t, owner)) {
+            Some(t @ Type::Class(_)) => short.short_type(&t),
+            _ => short.short_class(owner),
+        }
+    }
+
+    pub(crate) fn ecj_static_field(
+        &mut self,
+        declaring: ClassId,
+        actual: ClassId,
+        site: Option<&Type>,
+        name: &str,
+        at: Span,
+    ) {
+        let via_type = site.is_none();
+        let owner = self.ecj_static_owner(site, declaring);
+        let args = [owner, name.to_string()];
+        if !via_type {
+            self.warn(
+                "static",
+                crate::ecj_messages::NON_STATIC_ACCESS_TO_STATIC_FIELD,
+                at,
+                &args,
+            );
+        }
+        if declaring != actual && self.class_accessible(declaring) {
+            self.warn(
+                "static",
+                crate::ecj_messages::INDIRECT_ACCESS_TO_STATIC_FIELD,
+                at,
+                &args,
+            );
+        }
+    }
+
+    pub(crate) fn ecj_static_method(
+        &mut self,
+        cand: &crate::resolve::Cand,
+        actual: Option<ClassId>,
+        site: Option<&Type>,
+        non_static: bool,
+        at: Span,
+    ) {
+        let owner = self.ecj_static_owner(site, cand.owner);
+        let short = crate::unused::Short(self.model());
+        let params = cand.method.map(|m| short.params(m)).unwrap_or_default();
+        let args = [owner, cand.name.to_string(), params];
+        let interface = self
+            .model()
+            .complete(cand.owner)
+            .is_ok_and(|i| i.flags.contains(merapi_model::Flags::INTERFACE));
+        if non_static && !interface {
+            self.warn(
+                "static",
+                crate::ecj_messages::NON_STATIC_ACCESS_TO_STATIC_METHOD,
+                at,
+                &args,
+            );
+        }
+        if actual.is_some_and(|a| a != cand.owner) {
+            self.warn(
+                "static",
+                crate::ecj_messages::INDIRECT_ACCESS_TO_STATIC_METHOD,
+                at,
+                &args,
+            );
+        }
+    }
+
     pub(crate) fn lint_static_select(&mut self, kind: &str, owner: ClassId, at: Span) {
         let anonymous = self.cx.sources.class_index(owner).is_some_and(|i| {
             self.cx.sources.classes()[i].kind == crate::enter::NestKind::Anonymous

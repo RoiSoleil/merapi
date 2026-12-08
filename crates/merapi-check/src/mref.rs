@@ -1005,6 +1005,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         self.check_mref_thrown(&inst, &desc, at);
         self.check_mref_deprecated(&lookup, at);
+        if self.cx.sources.options.ecj.active
+            && lookup.kind == Kind::Static
+            && let Some(mid) = lookup.method
+            && self.types().erasure(q.ty()).class_id() != Some(mid.class)
+        {
+            let short = crate::unused::Short(self.model());
+            let name = self.model().method(mid).map(|i| i.name.to_string()).unwrap_or_default();
+            let args = [short.short_class(mid.class), name, short.params(mid)];
+            let whole = merapi_span::Span::new(self.cx.file, crate::unused::trimmed_range(node));
+            self.warn(
+                "static",
+                crate::ecj_messages::INDIRECT_ACCESS_TO_STATIC_METHOD,
+                whole,
+                &args,
+            );
+        }
         if crate::identity::candidate(&pt)
             && self.identity_on()
             && let Some(qualifier) = node.first_child()

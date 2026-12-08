@@ -118,3 +118,19 @@ pub const CONST_NON_NULL_FIELD_COMPARISON: MessageKey = ecj(
     "Null comparison always yields false: The field {0} is a nonnull constant",
 );
 pub const COMPARING_IDENTICAL: MessageKey = ecj("W4533", "Comparing identical expressions");
+pub const NON_STATIC_ACCESS_TO_STATIC_FIELD: MessageKey = ecj(
+    "W4534",
+    "The static field {0}.{1} should be accessed in a static way",
+);
+pub const NON_STATIC_ACCESS_TO_STATIC_METHOD: MessageKey = ecj(
+    "W4535",
+    "The static method {1}({2}) from the type {0} should be accessed in a static way",
+);
+pub const INDIRECT_ACCESS_TO_STATIC_FIELD: MessageKey = ecj(
+    "W4536",
+    "The static field {0}.{1} should be accessed directly",
+);
+pub const INDIRECT_ACCESS_TO_STATIC_METHOD: MessageKey = ecj(
+    "W4537",
+    "The static method {1}({2}) from the type {0} should be accessed directly ",
+);

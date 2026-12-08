@@ -877,6 +877,14 @@ impl Attr<'_, '_> {
                     {
                         return Resolved::Type(m);
                     }
+                    if self.cx.sources.options.ecj.active
+                        && model
+                            .field(f)
+                            .is_some_and(|i| i.flags.contains(Flags::STATIC))
+                    {
+                        let name_at = Span::new(self.cx.file, tok.text_range());
+                        self.ecj_static_field(f.class, c, None, &name, name_at);
+                    }
                     let e = self.field_expr(c, f, None, pos, at, true);
                     self.check_field_init(f, e.constant.is_some(), false, tok, pos, at);
                     return Resolved::Value(e);
@@ -963,11 +971,16 @@ impl Attr<'_, '_> {
                                 .field(f)
                                 .is_some_and(|i| i.flags.contains(Flags::STATIC));
                             let site_ok = self.site_type_accessible(&e.ty);
-                            if is_static && site_ok {
+                            let ecj = self.cx.sources.options.ecj.active;
+                            if is_static && ecj {
+                                let name_at = Span::new(self.cx.file, tok.text_range());
+                                self.ecj_static_field(f.class, class, Some(&e.ty), &name, name_at);
+                            }
+                            if is_static && site_ok && !ecj {
                                 self.lint_static_select("variable", f.class, at);
                             }
                             let mut fe = self.field_expr(class, f, Some(e), pos, at, false);
-                            if is_static && !site_ok {
+                            if is_static && !site_ok && !ecj {
                                 self.lint_static_select("variable", f.class, at);
                             }
                             if <ast::ThisExpr as ast::AstNode>::cast(site_node.clone())
