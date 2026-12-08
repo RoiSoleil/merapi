@@ -709,6 +709,7 @@ lints/classfile-param-annotations-interface
 lints/classfile-param-annotations-parameters
 lints/dangling-doc-comments
 lints/deprecated-types
+lints/deprecation-method-type-var-shadow
 lints/exports
 lints/find-boolean-numeric
 lints/find-diamond

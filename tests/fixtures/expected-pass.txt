@@ -944,3 +944,4 @@ errors/receiver-header-order
 errors/sealed-member-permits-order
 errors/supertype-kind-positions
 errors/receiver-qualifier-access
+lints/deprecation-method-type-var-shadow

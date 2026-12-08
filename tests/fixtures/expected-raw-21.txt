@@ -673,6 +673,7 @@ lints/classfile-order-classes
 lints/classfile-order-lazy-constant
 lints/classfile-order-package-info
 lints/classfile-param-annotations-interface
+lints/deprecation-method-type-var-shadow
 lints/exports
 lints/identity
 lints/identity-requires
