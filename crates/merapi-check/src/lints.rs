@@ -36,6 +36,14 @@ pub(crate) fn signature_deprecations(
     let mut out = Vec::new();
     let interleaved = cx.sources.options.javac <= 25;
     let mut per_member: Vec<Vec<merapi_diag::Diagnostic>> = Vec::new();
+    let mut method_of: Vec<Option<usize>> = vec![None; members.len()];
+    for (mi, m) in cx.header.methods.iter().enumerate() {
+        if let crate::enter::MethodSource::Declared { member } = *m
+            && let Some(slot) = method_of.get_mut(member)
+        {
+            *slot = Some(mi);
+        }
+    }
     if let Some(node) = cx.sources.class_node(cx.index) {
         let mut attr = Attr::new(cx, false);
         let at = attr.span_at(cx.sources.class_pos(cx.index), &node);
@@ -51,14 +59,14 @@ pub(crate) fn signature_deprecations(
         for (index, member) in members.iter().enumerate() {
             if interleaved {
                 let mut own = Vec::new();
-                member_signature_deprecations(cx, index, member, &mut own);
+                member_signature_deprecations(cx, method_of[index], member, &mut own);
                 let (now, deferred) = own
                     .into_iter()
                     .partition(|d| d.key.code == lm::AUXILIARY_CLASS_ACCESSED.code);
                 out.extend::<Vec<_>>(now);
                 per_member.push(deferred);
             } else {
-                member_signature_deprecations(cx, index, member, &mut out);
+                member_signature_deprecations(cx, method_of[index], member, &mut out);
             }
         }
         return (out, per_member);
@@ -115,7 +123,7 @@ pub(crate) fn signature_deprecations(
             if matches!(member, ast::Member::CompactConstructorDecl(_)) {
                 component_types(&mut own, None);
             } else {
-                member_signature_deprecations(cx, index, member, &mut own);
+                member_signature_deprecations(cx, method_of[index], member, &mut own);
             }
             let (now, deferred) = own
                 .into_iter()
@@ -143,11 +151,11 @@ pub(crate) fn signature_deprecations(
     for (index, member) in members.iter().enumerate().filter(|(_, m)| is_ctor(m)) {
         match member {
             ast::Member::CompactConstructorDecl(_) => component_types(&mut out, None),
-            _ => member_signature_deprecations(cx, index, member, &mut out),
+            _ => member_signature_deprecations(cx, method_of[index], member, &mut out),
         }
     }
     for (index, member) in members.iter().enumerate().filter(|(_, m)| !is_ctor(m)) {
-        member_signature_deprecations(cx, index, member, &mut out);
+        member_signature_deprecations(cx, method_of[index], member, &mut out);
     }
     if canonical.is_none() && has_ctor {
         component_types(&mut out, None);
@@ -172,17 +180,12 @@ pub(crate) fn signature_deprecations(
 
 fn member_signature_deprecations(
     cx: &crate::attr::ClassCx<'_>,
-    index: usize,
+    method: Option<usize>,
     member: &ast::Member,
     out: &mut Vec<merapi_diag::Diagnostic>,
 ) {
     let mut attr = Attr::new(cx, false);
-    if let Some(mi) = cx
-        .header
-        .methods
-        .iter()
-        .position(|m| *m == crate::enter::MethodSource::Declared { member: index })
-    {
+    if let Some(mi) = method {
         for v in cx.info.methods[mi].type_params.iter() {
             if let Some(info) = cx.model.type_var_info(*v) {
                 attr.scope.vars.push((info.name, *v, false));

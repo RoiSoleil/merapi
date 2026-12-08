@@ -926,7 +926,15 @@ impl ClassCx<'_> {
                     index,
                     info: absm,
                 };
-                let abs_params = self.params_in(&abs, lc);
+                let seen = |m: &Meth<'_>| -> Vec<Type> {
+                    m.info
+                        .params
+                        .iter()
+                        .map(|p| mt.member_type_of(&site, m.owner, p, false))
+                        .collect()
+                };
+                let abs_params = seen(&abs);
+                let abs_erased = mt.erasure_all(&abs_params);
                 let imp = chain.iter().find_map(|&c| {
                     let info = self.model.complete(c).ok()?;
                     info.methods.iter().enumerate().find_map(|(index, m)| {
@@ -941,9 +949,13 @@ impl ClassCx<'_> {
                             && !m.flags.intersects(Flags(
                                 Flags::SYNTHETIC.0 | Flags::BRIDGE.0 | Flags::ABSTRACT.0,
                             ))
+                            && !m.flags.contains(Flags::PRIVATE)
                             && (c == sup || self.is_member_of(&cand, sup))
-                            && self.params_in(&cand, c) == abs_params)
-                            .then_some(cand)
+                            && {
+                                let params = seen(&cand);
+                                params == abs_params || params == abs_erased
+                            })
+                        .then_some(cand)
                     })
                 });
                 let Some(imp) = imp else {

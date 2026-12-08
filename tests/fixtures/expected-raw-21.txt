@@ -479,6 +479,7 @@ errors/interface-field-type-variable
 errors/interface-rules
 errors/interface-super-field-access
 errors/intersection-bound-captured-returns
+errors/intersection-bound-member-access
 errors/intersection-bound-thrown
 errors/intersection-bound-weaker-access
 errors/jumps

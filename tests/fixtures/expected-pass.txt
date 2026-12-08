@@ -947,3 +947,4 @@ errors/receiver-qualifier-access
 lints/deprecation-method-type-var-shadow
 errors/functional-class-weaker-access
 errors/intersection-bound-weaker-access
+errors/intersection-bound-member-access

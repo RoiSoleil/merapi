@@ -1405,12 +1405,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
     }
 }
 
-struct Member {
-    name: Symbol,
-    descriptor: Symbol,
-    method: bool,
-    flags: Flags,
-}
+type MemberKey = (Symbol, bool, Symbol);
 
 pub fn synthetic_conflicts(
     types: &crate::types::Types<'_>,
@@ -1422,45 +1417,38 @@ pub fn synthetic_conflicts(
         .enumerate()
         .map(|(i, u)| (u.class, i))
         .collect();
-    let members = |class: ClassId| -> Vec<Member> {
+    let build = |class: ClassId| -> FxHashMap<MemberKey, (bool, bool)> {
+        let mut map: FxHashMap<MemberKey, (bool, bool)> = FxHashMap::default();
+        let mut add = |name: Symbol, method: bool, descriptor: Symbol, flags: Flags| {
+            if flags.contains(Flags::BRIDGE) {
+                return;
+            }
+            let e = map.entry((name, method, descriptor)).or_default();
+            if flags.contains(Flags::SYNTHETIC) {
+                e.0 = true;
+            } else {
+                e.1 = true;
+            }
+        };
         if let Some(&i) = index.get(&class) {
             let u = &units[i];
-            u.fields
-                .iter()
-                .map(|f| Member {
-                    name: f.name,
-                    descriptor: f.descriptor,
-                    method: false,
-                    flags: f.flags,
-                })
-                .chain(u.methods.iter().map(|m| Member {
-                    name: m.name,
-                    descriptor: m.descriptor,
-                    method: true,
-                    flags: m.flags,
-                }))
-                .collect()
-        } else {
-            let Ok(info) = model.complete(class) else {
-                return Vec::new();
-            };
-            info.fields
-                .iter()
-                .map(|f| Member {
-                    name: f.name,
-                    descriptor: f.descriptor,
-                    method: false,
-                    flags: f.flags,
-                })
-                .chain(info.methods.iter().map(|m| Member {
-                    name: m.name,
-                    descriptor: m.descriptor,
-                    method: true,
-                    flags: m.flags,
-                }))
-                .collect()
+            for f in &u.fields {
+                add(f.name, false, f.descriptor, f.flags);
+            }
+            for m in &u.methods {
+                add(m.name, true, m.descriptor, m.flags);
+            }
+        } else if let Ok(info) = model.complete(class) {
+            for f in info.fields.iter() {
+                add(f.name, false, f.descriptor, f.flags);
+            }
+            for m in info.methods.iter() {
+                add(m.name, true, m.descriptor, m.flags);
+            }
         }
+        map
     };
+    let mut cache: FxHashMap<ClassId, FxHashMap<MemberKey, (bool, bool)>> = FxHashMap::default();
     let mut out = Vec::new();
     let mut first = None;
     for u in units {
@@ -1483,8 +1471,9 @@ pub fn synthetic_conflicts(
                 None => break,
             }
         }
-        let chain: Vec<(ClassId, Vec<Member>)> =
-            chain.into_iter().map(|c| (c, members(c))).collect();
+        for &c in &chain {
+            cache.entry(c).or_insert_with(|| build(c));
+        }
         let synthetic_fields = u
             .fields
             .iter()
@@ -1516,31 +1505,26 @@ pub fn synthetic_conflicts(
                 continue;
             }
             let synthetic = flags.contains(Flags::SYNTHETIC);
-            'chain: for (owner, ms) in &chain {
-                for m in ms {
-                    if m.name != name
-                        || m.method != method
-                        || m.descriptor != descriptor
-                        || m.flags.contains(Flags::BRIDGE)
-                        || m.flags.contains(Flags::SYNTHETIC) == synthetic
-                    {
-                        continue;
-                    }
-                    let location = if synthetic { *owner } else { u.class };
-                    out.push(
-                        merapi_diag::Diagnostic::error(
-                            crate::messages::CANNOT_GENERATE_CLASS_SYNTHETIC_CONFLICT,
-                        )
-                        .arg(types.class_symbol(location))
-                        .arg(name.to_string())
-                        .at(merapi_span::Span::new(
-                            u.file,
-                            merapi_span::TextRange::empty(pos),
-                        )),
-                    );
-                    first = Some(top);
-                    break 'chain;
-                }
+            let key = (name, method, descriptor);
+            let owner = chain.iter().copied().find(|c| {
+                cache[c]
+                    .get(&key)
+                    .is_some_and(|&(syn, user)| if synthetic { user } else { syn })
+            });
+            if let Some(owner) = owner {
+                let location = if synthetic { owner } else { u.class };
+                out.push(
+                    merapi_diag::Diagnostic::error(
+                        crate::messages::CANNOT_GENERATE_CLASS_SYNTHETIC_CONFLICT,
+                    )
+                    .arg(types.class_symbol(location))
+                    .arg(name.to_string())
+                    .at(merapi_span::Span::new(
+                        u.file,
+                        merapi_span::TextRange::empty(pos),
+                    )),
+                );
+                first = Some(top);
             }
         }
     }
