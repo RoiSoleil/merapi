@@ -234,6 +234,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             .copied()
             .filter(|id| !ctor || id.class == site)
             .collect();
+        if !methods.iter().any(|&id| {
+            self.model()
+                .method(id)
+                .is_some_and(|info| info.params.iter().any(|t| self.bad_class_of(t).is_some()))
+        }) {
+            return None;
+        }
         let mt = self.types().mt?;
         let unbound = !ctor
             && matches!(q, Qual::Type(_))
