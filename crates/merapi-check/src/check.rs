@@ -1047,6 +1047,11 @@ impl ClassCx<'_> {
                 && !m.flags.contains(Flags::SYNTHETIC)
                 && if compound.is_some() {
                     !m.flags.contains(Flags::PRIVATE)
+                        && !(m.flags.contains(Flags::STATIC)
+                            && self
+                                .model
+                                .complete(id.class)
+                                .is_ok_and(|i| i.is_interface()))
                 } else {
                     mt.is_inherited_in(id, self.class)
                 }
