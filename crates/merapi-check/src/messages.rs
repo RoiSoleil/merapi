@@ -8,6 +8,22 @@ pub const CANT_RESOLVE_VAR: MessageKey = MessageKey {
     raw: "compiler.err.cant.resolve.location: kindname.variable, {0}, , , {1:loc}",
 };
 
+pub const CANT_RESOLVE_VAR_NO_LOCATION: MessageKey = MessageKey {
+    code: "M2673",
+    merapi: "cannot find variable `{0}`",
+    javac: "cannot find symbol\n  symbol: variable {0}",
+    ecj: "{0} cannot be resolved or is not a field",
+    raw: "compiler.err.cant.resolve: kindname.variable, {0}, , ",
+};
+
+pub const CANT_RESOLVE_METHOD_NO_LOCATION: MessageKey = MessageKey {
+    code: "M2674",
+    merapi: "cannot find method `{0}({1})`",
+    javac: "cannot find symbol\n  symbol: method {0}({1})",
+    ecj: "The method {0}({1}) is undefined",
+    raw: "compiler.err.cant.resolve.args: kindname.method, {0}, , {1}",
+};
+
 pub const CANT_RESOLVE_TYPE: MessageKey = MessageKey {
     code: "M2002",
     merapi: "cannot find class `{0}` in {1}",

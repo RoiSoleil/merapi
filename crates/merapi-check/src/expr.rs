@@ -317,6 +317,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some(Resolved::Error)
                     }
                     crate::enter::Lookup::TypeVar(v, _) => Some(Resolved::TypeVar(v)),
+                    crate::enter::Lookup::Erroneous => Some(Resolved::Error),
                     _ => None,
                 }
             }
@@ -429,7 +430,14 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn args(&mut self, list: Option<ast::ArgList>) -> Vec<Expr> {
         match list {
-            Some(l) => l.args().map(|a| self.value(&a)).collect(),
+            Some(l) => l
+                .args()
+                .map(|a| match crate::lambda::strip_parens(&a) {
+                    ast::Expr::LambdaExpr(le) => self.lambda_expr(&le, Some(Type::Error)),
+                    ast::Expr::MethodRef(m) => self.method_ref_expr(&m, Some(Type::Error)),
+                    _ => self.value(&a),
+                })
+                .collect(),
             None => Vec::new(),
         }
     }
@@ -880,11 +888,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 let args_text = self.arg_list(&cargs.exprs);
                 let simple = self.ecj_site_name(&site_ty, site_class);
-                self.error(
-                    messages::CANT_RESOLVE_METHOD,
-                    at,
-                    &[name, args_text, location, simple],
-                );
+                if mc
+                    .receiver()
+                    .is_some_and(|r| crate::resolve::this_or_super(r.syntax()))
+                {
+                    self.error(messages::CANT_RESOLVE_METHOD_NO_LOCATION, at, &[name, args_text]);
+                } else {
+                    self.error(
+                        messages::CANT_RESOLVE_METHOD,
+                        at,
+                        &[name, args_text, location, simple],
+                    );
+                }
             }
             return Expr::error(pos);
         }

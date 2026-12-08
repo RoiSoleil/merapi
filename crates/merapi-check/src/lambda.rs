@@ -128,7 +128,20 @@ pub(crate) fn pretty(node: &ast::Expr) -> String {
             let sep = if l.has_explicit_types() { ", " } else { "," };
             let body = l
                 .body_block()
-                .map(|b| b.syntax().text().to_string())
+                .map(|b| {
+                    let text = b.syntax().text().to_string();
+                    let inner = text
+                        .trim()
+                        .trim_start_matches('{')
+                        .trim_end_matches('}')
+                        .trim()
+                        .to_string();
+                    if inner.is_empty() {
+                        "{ }".to_string()
+                    } else {
+                        format!("{{ {inner} }}")
+                    }
+                })
                 .or_else(|| l.body_expr().map(|e| e.syntax().text().to_string()))
                 .unwrap_or_default();
             format!("({})->{}", params.join(sep), body)

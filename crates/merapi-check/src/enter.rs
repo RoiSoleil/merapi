@@ -73,6 +73,7 @@ pub struct FileData {
 #[derive(Default)]
 pub struct FileScope {
     pub single: FxHashMap<Symbol, ClassId>,
+    pub erroneous: Vec<Symbol>,
     pub on_demand: Vec<Symbol>,
     pub static_single: Vec<(ClassId, Symbol)>,
     pub static_single_at: Vec<Span>,
@@ -1883,6 +1884,11 @@ impl Sources {
                             .arg(texts.join("."))
                             .at(at),
                     );
+                }
+                if !import.is_static() {
+                    scope
+                        .erroneous
+                        .push(Symbol::intern(&texts[class_segments - 1]));
                 }
                 continue;
             };
@@ -4340,6 +4346,7 @@ pub enum Lookup {
     Found(ClassId),
     TypeVar(TypeVarId, bool),
     Ambiguous(ClassId, ClassId),
+    Erroneous,
     NotFound,
 }
 
@@ -4839,6 +4846,9 @@ impl TypeScope<'_> {
             }
             return Lookup::Found(c);
         }
+        if self.sources.options.javac >= 27 && scope.erroneous.contains(&sym) {
+            return Lookup::Erroneous;
+        }
         for (owner, n) in &scope.static_single {
             if *n == sym
                 && let Some(c) = self.sources.find_member_type(self.model, *owner, name)
@@ -5126,6 +5136,7 @@ impl TypeScope<'_> {
                         return (Type::TypeVar(var), false);
                     }
                     Lookup::Found(c) => c,
+                    Lookup::Erroneous => return (Type::Error, false),
                     _ => match self.type_or_package(ct, diagnostics, false) {
                         TypeOrPackage::Type(c) => c,
                         _ => return (Type::Error, false),
@@ -5403,6 +5414,7 @@ impl TypeScope<'_> {
         match ct.qualifier() {
             None => match self.lookup_type(&name, ct.syntax()) {
                 Lookup::Found(c) => TypeOrPackage::Type(c),
+                Lookup::Erroneous => TypeOrPackage::Missing,
                 Lookup::Ambiguous(..) | Lookup::NotFound if allow_package => {
                     TypeOrPackage::Package(name)
                 }

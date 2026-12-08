@@ -818,6 +818,7 @@ impl Attr<'_, '_> {
                     return Resolved::Error;
                 }
                 Lookup::TypeVar(v, false) => return Resolved::TypeVar(v),
+                Lookup::Erroneous => return Resolved::Error,
                 _ => {}
             }
         }
@@ -928,6 +929,10 @@ impl Attr<'_, '_> {
                     }
                     return Resolved::Error;
                 }
+                if this_or_super(site_node) {
+                    self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]);
+                    return Resolved::Error;
+                }
                 let location = self.types().location(c);
                 self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
                 Resolved::Error
@@ -1025,6 +1030,10 @@ impl Attr<'_, '_> {
                                 *named = false;
                             }
                             return Resolved::Value(fe);
+                        }
+                        if this_or_super(site_node) {
+                            self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]);
+                            return Resolved::Error;
                         }
                         let location = self.value_location(&e, site_node);
                         self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
@@ -1836,6 +1845,18 @@ impl Attr<'_, '_> {
         true
     }
 
+    pub(crate) fn call_args_text(&self, cargs: &crate::infer::CallArgs) -> String {
+        if !cargs.has_poly() || self.types().mt.is_none() {
+            return self.arg_list(&cargs.exprs);
+        }
+        cargs
+            .types
+            .iter()
+            .map(|a| self.arg_type_display(a))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
     pub fn arg_list(&self, args: &[Expr]) -> String {
         let types: Vec<Type> = args.iter().map(|a| a.ty.clone()).collect();
         self.types().display_list(&types)
@@ -2104,4 +2125,9 @@ fn assign_lhs(tok: &SyntaxToken) -> bool {
         }
     }
     false
+}
+
+pub(crate) fn this_or_super(node: &SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::{SUPER_EXPR, THIS_EXPR};
+    matches!(node.kind(), THIS_EXPR | SUPER_EXPR)
 }

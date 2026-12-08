@@ -762,3 +762,5 @@ errors/underscore-identifiers
 errors/underscore-identifiers-release8
 errors/underscore-identifiers-release17
 errors/var-top-level-pattern
+errors/failed-import-recovery
+errors/cant-resolve-this-site
