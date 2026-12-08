@@ -499,6 +499,7 @@ errors/mref-unchecked-erased-return
 errors/mref-unchecked-lint
 errors/mref-unchecked-lint-verbose
 errors/multi-class-order
+errors/multiple-case-patterns-source-21
 errors/name-clash-anonymous-class
 errors/name-clash-generic-superclass-levels
 errors/name-clash-two-inherited-methods

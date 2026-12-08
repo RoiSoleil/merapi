@@ -656,7 +656,9 @@ impl Scan {
             self.value_type_name(g, kind, depth);
         }
         let rule = kind == SWITCH_RULE && !self.allows(Feature::SwitchRules);
-        let label = kind == SWITCH_LABEL && !self.allows(Feature::SwitchMultipleCaseLabels);
+        let label = kind == SWITCH_LABEL
+            && (!self.allows(Feature::SwitchMultipleCaseLabels)
+                || !self.allows(Feature::UnnamedVariables));
         for (j, child) in g.children().enumerate() {
             match child {
                 rowan::NodeOrToken::Node(c) => {
@@ -998,6 +1000,24 @@ impl Scan {
     }
 
     fn child_token(&mut self, n: &SyntaxNode, t: &SyntaxToken) {
+        if t.kind() == COMMA
+            && n.kind() == SWITCH_LABEL
+            && self.allows(Feature::SwitchMultipleCaseLabels)
+        {
+            let prev =
+                std::iter::successors(t.prev_sibling_or_token(), |p| p.prev_sibling_or_token())
+                    .find(|p| !p.kind().is_trivia());
+            let next =
+                std::iter::successors(t.next_sibling_or_token(), |p| p.next_sibling_or_token())
+                    .find(|p| !p.kind().is_trivia());
+            if prev.is_some_and(|p| p.kind() == CASE_PATTERN)
+                && let Some(next) = next.filter(|p| p.kind() == CASE_PATTERN)
+            {
+                self.report(Feature::UnnamedVariables, next.text_range().start());
+            }
+            self.token(t);
+            return;
+        }
         if t.kind() == COMMA
             && n.kind() == SWITCH_LABEL
             && std::iter::successors(t.prev_sibling_or_token(), |p| p.prev_sibling_or_token())

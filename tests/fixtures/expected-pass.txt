@@ -900,3 +900,4 @@ errors/interface-field-type-variable
 errors/local-interface-source-15
 errors/inner-constructor-reference-without-this
 errors/method-reference-qualifier-checks
+errors/multiple-case-patterns-source-21
