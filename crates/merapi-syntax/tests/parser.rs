@@ -1077,3 +1077,35 @@ fn string_templates() {
         messages::ILLEGAL_ESC_CHAR
     );
 }
+
+#[test]
+fn javac_only_restricted_checks_stay_out_of_ecj_mode() {
+    let text = "class T {\n    record[] f;\n    void m(Object o) {\n        F a = (record[] x) -> {};\n        F b = (record... y) -> {};\n        switch (1) { case 1 -> int z = 0; default -> {} }\n        for (record r : new record[0]) {}\n    }\n}\n";
+    let keys = |ecj: bool| -> Vec<&'static str> {
+        let parse = parse_with(
+            text,
+            ParseOptions {
+                source_level: if ecj { 0 } else { 21 },
+                ecj,
+                restricted_array_bracket: !ecj,
+                ..ParseOptions::default()
+            },
+        );
+        parse.errors().iter().map(|e| e.key.code).collect()
+    };
+    let javac = keys(false);
+    for key in [
+        messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code,
+        messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY.code,
+        messages::VARIABLE_NOT_ALLOWED.code,
+    ] {
+        assert!(javac.contains(&key), "{key} missing from {javac:?}");
+    }
+    assert_eq!(
+        keys(true),
+        [
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code,
+            messages::SWITCH_CASE_UNEXPECTED_STATEMENT.code
+        ]
+    );
+}
