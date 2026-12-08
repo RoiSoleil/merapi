@@ -3553,12 +3553,49 @@ impl Sources {
                 method_sources.push(MethodSource::RecordAccessor { component: i });
             }
         }
-        let owner_desc = |owner: TypeVarOwner| match owner {
-            TypeVarOwner::Method(m) => methods
-                .get(m.index as usize)
-                .map(|info| format!("method {}", info.name))
-                .unwrap_or_default(),
-            _ => format!("class {}", self.class_symbol(model, id)),
+        let decl_members = self.members(index);
+        let owner_desc = |owner: TypeVarOwner| -> (String, Option<ast::TypeParameters>) {
+            match owner {
+                TypeVarOwner::Method(m) => {
+                    let member = match method_sources.get(m.index as usize) {
+                        Some(MethodSource::Declared { member }) => decl_members.get(*member),
+                        _ => None,
+                    };
+                    match member {
+                        Some(ast::Member::ConstructorDecl(c)) => (
+                            format!(
+                                "constructor {}",
+                                c.name()
+                                    .map(|t| ast::token_name(&t).to_string())
+                                    .unwrap_or_default()
+                            ),
+                            c.type_parameters(),
+                        ),
+                        Some(ast::Member::MethodDecl(md)) => (
+                            format!(
+                                "method {}",
+                                md.name()
+                                    .map(|t| ast::token_name(&t).to_string())
+                                    .unwrap_or_default()
+                            ),
+                            md.type_parameters(),
+                        ),
+                        _ => (String::new(), None),
+                    }
+                }
+                _ => {
+                    let kind = match self.decl(index) {
+                        Some(ast::TypeDecl::InterfaceDecl(_)) => "interface",
+                        Some(ast::TypeDecl::RecordDecl(_)) => "record",
+                        Some(ast::TypeDecl::EnumDecl(_)) => "enum",
+                        _ => "class",
+                    };
+                    (
+                        format!("{kind} {}", self.class_symbol(model, id)),
+                        self.decl_type_params(index),
+                    )
+                }
+            }
         };
         self.check_cyclic_type_vars(&mut type_vars, id, &owner_desc, &mut diagnostics);
         let local_generic = |t: &Type| {
@@ -3790,7 +3827,7 @@ impl Sources {
         &self,
         vars: &mut [TypeVarInfo],
         class: ClassId,
-        owner_desc: &dyn Fn(TypeVarOwner) -> String,
+        owner_desc: &dyn Fn(TypeVarOwner) -> (String, Option<ast::TypeParameters>),
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         for i in 0..vars.len() {
@@ -3813,13 +3850,13 @@ impl Sources {
             };
             if cyclic {
                 let name = vars[i].name;
-                if let Some(at) = self.type_param_span(class, name) {
+                let (owner, params) = owner_desc(vars[i].owner);
+                if let Some(at) = self.type_param_span(class, params, name) {
                     let mut d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
                         .arg(name.as_str())
                         .at(at);
                     d.where_clause = format!(
-                        "\n  where {name} is a type-variable:\n    {name} extends {name} declared in {}",
-                        owner_desc(vars[i].owner)
+                        "\n  where {name} is a type-variable:\n    {name} extends {name} declared in {owner}"
                     );
                     diagnostics.push(d);
                 }
@@ -3828,12 +3865,17 @@ impl Sources {
         }
     }
 
-    fn type_param_span(&self, class: ClassId, name: Symbol) -> Option<Span> {
+    fn type_param_span(
+        &self,
+        class: ClassId,
+        params: Option<ast::TypeParameters>,
+        name: Symbol,
+    ) -> Option<Span> {
         let index = self.class_index(class)?;
         let file = self.files[self.classes()[index].file].file;
-        let decl = self.decl(index)?;
-        decl.syntax()
-            .descendants()
+        params?
+            .syntax()
+            .children()
             .filter_map(ast::TypeParameter::cast)
             .find(|p| {
                 p.name()
