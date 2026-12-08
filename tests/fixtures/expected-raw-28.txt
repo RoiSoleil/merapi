@@ -21,6 +21,7 @@ basic/break-out-of-scope-frame
 basic/break-out-of-switch-expression
 basic/bridge-inherited-annotations
 basic/bridges
+basic/bridges-anonymous-super-in-later-file
 basic/bridges-follow-translation-order
 basic/bridges-of-nested-subclass-of-enclosing
 basic/cast-array-creation
@@ -61,6 +62,7 @@ basic/early-construction-type-vars
 basic/enum-basic
 basic/enum-features
 basic/enum-switch
+basic/erasure-cast-protected-from-inner
 basic/explicit-type-arg-class-bound
 basic/fbounded-intersection-mixins
 basic/fbounded-mutual-uninferred-vars
@@ -119,6 +121,7 @@ basic/inherited-member-type-owner
 basic/inner-class-outer-while-entering
 basic/interfaces
 basic/intersection-bound-member-return
+basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
 basic/intersection-thrown-substituted
 basic/jump-threading
@@ -396,6 +399,7 @@ errors/cyclic-packages
 errors/cyclic-path
 errors/cyclic-static-imports
 errors/cyclic-static-single-imports
+errors/cyclic-type-var-owners
 errors/da-finals
 errors/da-locals
 errors/default-method-weaker-implementation
@@ -520,6 +524,7 @@ errors/name-clash-varargs
 errors/name-clash-via-interface
 errors/names-and-throws
 errors/nested-capture-lambda
+errors/nested-class-location
 errors/nested-flow
 errors/nested-static-anon
 errors/new-with-wildcard-type-arguments
@@ -582,6 +587,7 @@ errors/record-ctor-invocation
 errors/record-equals-erasure-clash
 errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
+errors/record-missing-header
 errors/record-non-canonical-ctor
 errors/record-pattern-modifiers
 errors/record-pattern-raw-type-var
@@ -595,10 +601,15 @@ errors/release8-api
 errors/release8-bootclasspath-append-conflict
 errors/repeated-interface
 errors/resource-variable-below-9
+errors/restricted-array-member-positions
+errors/restricted-lambda-array-params
+errors/restricted-lambda-array-params-release10
 errors/restricted-method-return
 errors/restricted-names-patterns
 errors/restricted-names-release15
 errors/restricted-names-release8
+errors/restricted-record-starts-release16
+errors/restricted-record-starts-release8
 errors/restricted-type-names
 errors/sealed-errors
 errors/signature-polymorphic-cast
@@ -723,6 +734,7 @@ lints/preview28-record-component-note
 lints/preview28-value-serial
 lints/rawtypes-class-argument
 lints/record-component-deprecation
+lints/record-ctor-signature-order
 lints/requires-automatic
 lints/restricted
 lints/restricted-method-refs

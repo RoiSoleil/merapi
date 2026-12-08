@@ -904,3 +904,6 @@ errors/multiple-case-patterns-source-21
 errors/deprecated-annotation-no-effect
 errors/import-unqualified-name
 basic/anonymous-local-super-in-constructor-prologue
+basic/erasure-cast-protected-from-inner
+basic/intersection-bound-static-interface-methods
+basic/bridges-anonymous-super-in-later-file

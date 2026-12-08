@@ -21,6 +21,7 @@ basic/break-out-of-scope-frame
 basic/break-out-of-switch-expression
 basic/bridge-inherited-annotations
 basic/bridges
+basic/bridges-anonymous-super-in-later-file
 basic/bridges-follow-translation-order
 basic/bridges-of-nested-subclass-of-enclosing
 basic/cast-array-creation
@@ -61,6 +62,7 @@ basic/early-construction-type-vars
 basic/enum-basic
 basic/enum-features
 basic/enum-switch
+basic/erasure-cast-protected-from-inner
 basic/explicit-type-arg-class-bound
 basic/fbounded-intersection-mixins
 basic/fbounded-mutual-uninferred-vars
@@ -119,6 +121,7 @@ basic/inherited-member-type-owner
 basic/inner-class-outer-while-entering
 basic/interfaces
 basic/intersection-bound-member-return
+basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
 basic/intersection-thrown-substituted
 basic/jump-threading
@@ -308,6 +311,7 @@ basic/uninferred-var-argument
 basic/unnamed-vars
 basic/var-locals
 basic/var-projection
+basic/var-type-name-below-source-10
 basic/var-upward-recursive-capture
 basic/void-lambda-nested-call-thrown
 basic/wildcard-captured-upper-bound
