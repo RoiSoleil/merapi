@@ -87,6 +87,18 @@ fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
         "args" if arg == "no arguments" => out.push_str("compiler.misc.no.args"),
         _ if arg == "unnamed package" => out.push_str("compiler.misc.unnamed.package"),
         "file" => out.push_str(raw_file_name(arg)),
+        "tok" => out.push_str(match arg {
+            "<identifier>" => "token.identifier",
+            "<character>" => "token.character",
+            "<string>" => "token.string",
+            "<integer>" => "token.integer",
+            "<long integer>" => "token.long-integer",
+            "<float>" => "token.float",
+            "<double>" => "token.double",
+            "<bad symbol>" => "token.bad-symbol",
+            "<end of input>" => "token.end-of-input",
+            _ => arg,
+        }),
         "loc" => match split_kind(arg) {
             Some((kind, rest)) if !arg.starts_with('(') => match rest.split_once(" of type ") {
                 Some((name, ty)) => {

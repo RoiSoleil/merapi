@@ -181,7 +181,7 @@ pub const EXPECTED: MessageKey = MessageKey {
     merapi: "expected {0}, found {1}",
     javac: "{0} expected",
     ecj: "Syntax error on token \"{2}\", {3} expected",
-    raw: "compiler.err.expected: {0}",
+    raw: "compiler.err.expected: {0:tok}",
 };
 
 pub const EXPECTED2: MessageKey = MessageKey {
@@ -189,7 +189,7 @@ pub const EXPECTED2: MessageKey = MessageKey {
     merapi: "expected {0} or {1}, found {2}",
     javac: "{0} or {1} expected",
     ecj: "Syntax error on token \"{3}\", {4} expected",
-    raw: "compiler.err.expected2: {0}, {1}",
+    raw: "compiler.err.expected2: {0:tok}, {1:tok}",
 };
 
 pub const EXPECTED3: MessageKey = MessageKey {
@@ -197,7 +197,7 @@ pub const EXPECTED3: MessageKey = MessageKey {
     merapi: "expected {0}, {1} or {2}, found {3}",
     javac: "{0}, {1}, or {2} expected",
     ecj: "Syntax error on token \"{4}\", {5} expected",
-    raw: "compiler.err.expected3: {0}, {1}, {2}",
+    raw: "compiler.err.expected3: {0:tok}, {1:tok}, {2:tok}",
 };
 
 pub const EXPECTED4: MessageKey = MessageKey {
@@ -205,7 +205,7 @@ pub const EXPECTED4: MessageKey = MessageKey {
     merapi: "expected {0}, {1}, {2} or {3}, found {4}",
     javac: "{0}, {1}, {2}, or {3} expected",
     ecj: "Syntax error on token \"{5}\", {6} expected",
-    raw: "compiler.err.expected4: {0}, {1}, {2}, {3}",
+    raw: "compiler.err.expected4: {0:tok}, {1:tok}, {2:tok}, {3:tok}",
 };
 
 pub const PREMATURE_EOF: MessageKey = MessageKey {
