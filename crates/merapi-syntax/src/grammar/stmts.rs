@@ -158,7 +158,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         }
         _ => {}
     }
-    if is_record_start(p) && (p.source_level == 0 || p.source_level >= 16) {
+    if is_record_start(p) {
         let m = p.start();
         modifiers(p);
         return Some(type_decl(p, m).kind());
@@ -213,7 +213,10 @@ fn local_class_follows(p: &Parser<'_>, mut n: usize) -> bool {
                 n = super::types::skip_annotation(p, n);
             }
             IDENT => {
-                if p.nth_at_ckw(n, RECORD_KW) && p.nth_at(n + 1, IDENT) {
+                if p.nth_at_ckw(n, RECORD_KW)
+                    && p.nth_at(n + 1, IDENT)
+                    && super::decls::records_allowed(p)
+                {
                     return true;
                 }
                 if p.at_non_sealed(n) {

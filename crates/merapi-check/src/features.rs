@@ -824,14 +824,24 @@ impl Scan {
                     _ => n.text_range().start(),
                 };
                 let name = n.text().to_string();
+                let next_is_name = n
+                    .last_token()
+                    .and_then(|t| t.next_token())
+                    .into_iter()
+                    .flat_map(|t| std::iter::successors(Some(t), |t| t.next_token()))
+                    .find(|t| !t.kind().is_trivia())
+                    .is_some_and(|t| t.kind() == IDENT);
                 if name.trim() == "record"
-                    && top.parent().is_some_and(|p| {
-                        p.kind() == LOCAL_VAR_DECL
-                            && p.parent().is_some_and(|b| b.kind() == BLOCK)
-                            && p.first_child().is_some_and(|c| c == top)
-                            && p.children().any(|c| c.kind() == VARIABLE_DECLARATOR)
-                    })
                     && top == *n
+                    && next_is_name
+                    && top.parent().is_some_and(|p| match p.kind() {
+                        LOCAL_VAR_DECL => p.parent().is_some_and(|b| {
+                            !matches!(b.kind(), FOR_INIT | FOR_STMT | FOREACH_STMT | RESOURCE)
+                        }),
+                        FIELD_DECL => true,
+                        METHOD_DECL => !p.children().any(|c| c.kind() == TYPE_PARAMETERS),
+                        _ => false,
+                    })
                 {
                     self.report(Feature::Records, n.text_range().start());
                 }

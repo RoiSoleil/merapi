@@ -161,7 +161,10 @@ fn allowed_after_sealed(p: &Parser<'_>, mut lookahead: usize) -> bool {
             VOID_KW | BOOLEAN_KW | BYTE_KW | SHORT_KW | CHAR_KW | INT_KW | LONG_KW | FLOAT_KW
             | DOUBLE_KW => return true,
             IDENT => {
-                if p.nth_at_ckw(lookahead, RECORD_KW) && p.nth_at(lookahead + 1, IDENT) {
+                if p.nth_at_ckw(lookahead, RECORD_KW)
+                    && p.nth_at(lookahead + 1, IDENT)
+                    && records_allowed(p)
+                {
                     return true;
                 } else if p.at_non_sealed(lookahead) {
                     lookahead += 3;
@@ -227,8 +230,16 @@ pub(crate) fn annotation(p: &mut Parser<'_>) -> CompletedMarker {
     m.complete(p, ANNOTATION)
 }
 
-pub(crate) fn is_record_start(p: &Parser<'_>) -> bool {
+pub(crate) fn is_record_keyword_start(p: &Parser<'_>) -> bool {
     p.at_ckw(RECORD_KW) && p.nth_at(1, IDENT)
+}
+
+pub(crate) fn records_allowed(p: &Parser<'_>) -> bool {
+    p.ecj || p.source_level == 0 || p.source_level >= 16
+}
+
+pub(crate) fn is_record_start(p: &Parser<'_>) -> bool {
+    is_record_keyword_start(p) && records_allowed(p)
 }
 
 pub(crate) fn is_declaration(p: &Parser<'_>) -> bool {

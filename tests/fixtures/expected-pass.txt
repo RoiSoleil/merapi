@@ -806,3 +806,5 @@ basic/preview28-early-reads-ctors
 errors/restricted-names-patterns
 errors/cyclic-type-var-owners
 errors/nested-class-location
+errors/restricted-record-starts-release8
+errors/restricted-record-starts-release16
