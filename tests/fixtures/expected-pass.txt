@@ -852,3 +852,4 @@ errors/field-ambiguous-through-superinterfaces
 errors/inherit-different-type-arguments
 errors/type-annotations-in-expressions
 errors/private-member-type-qualified-access
+errors/anonymous-reads-blank-final-before-init

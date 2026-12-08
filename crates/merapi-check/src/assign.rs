@@ -2,7 +2,7 @@ use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{Flags, PrimitiveType, Type};
 use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bits::Bits;
 use crate::flow::{FlowFacts, Jump, is_false, is_true};
@@ -39,9 +39,55 @@ enum FlowKind {
     SpeculativeLoop,
 }
 
+pub type AnonReads = FxHashMap<merapi_model::ClassId, Vec<(MemberRef, TextSize)>>;
+
+pub fn anon_outer_reads(units: &[ClassUnit]) -> AnonReads {
+    fn collect(e: &Expr, class: merapi_model::ClassId, out: &mut Vec<(MemberRef, TextSize)>) {
+        if let ExprKind::Field {
+            field,
+            named,
+            receiver,
+        } = &e.kind
+            && field.owner != class
+            && (*named
+                || matches!(receiver.kind, ExprKind::OuterThis { class: c } if c == field.owner))
+        {
+            out.push((*field, e.pos));
+            return;
+        }
+        e.for_each_child(&mut |c| collect(c, class, out));
+    }
+    let mut map = AnonReads::default();
+    let anonymous = |u: &ClassUnit| {
+        u.name
+            .as_str()
+            .rsplit('$')
+            .next()
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    for u in units.iter().filter(|u| anonymous(u)) {
+        let mut out = Vec::new();
+        for init in u.initializers.iter().filter(|i| !i.is_static()) {
+            match init {
+                Initializer::Field { value, .. } => collect(value, u.class, &mut out),
+                Initializer::Block { body, .. } => {
+                    for st in &body.stmts {
+                        crate::walk::stmt_exprs(st, &mut |e| collect(e, u.class, &mut out));
+                    }
+                }
+            }
+        }
+        if !out.is_empty() {
+            map.insert(u.class, out);
+        }
+    }
+    map
+}
+
 struct Assign<'u> {
     unit: &'u ClassUnit,
     facts: &'u FlowFacts,
+    anon_reads: &'u AnonReads,
     file: FileId,
     diagnostics: Vec<Diagnostic>,
     vars: Vec<Var>,
@@ -480,11 +526,22 @@ impl<'u> Assign<'u> {
                     }
                 }
             }
-            ExprKind::New { args, refs, .. } => {
+            ExprKind::New {
+                args, refs, class, ..
+            } => {
                 for a in args {
                     self.scan_expr(a);
                 }
                 self.capture_refs(refs);
+                if let Some(reads) = self.anon_reads.get(class) {
+                    let saved = self.inits.clone();
+                    for (field, pos) in reads {
+                        if let Some(i) = self.field_index(field) {
+                            self.check_init(*pos, VarRef::Field(i));
+                        }
+                    }
+                    self.inits = saved;
+                }
             }
             ExprKind::NewArray { dims } => {
                 for d in dims {
@@ -1180,10 +1237,12 @@ fn is_boolean(t: &Type) -> bool {
 pub fn assign(
     unit: &ClassUnit,
     facts: &FlowFacts,
+    anon_reads: &AnonReads,
 ) -> (Vec<Diagnostic>, FxHashSet<(usize, LocalId)>) {
     let mut a = Assign {
         unit,
         facts,
+        anon_reads,
         file: unit.file,
         diagnostics: Vec::new(),
         vars: Vec::new(),

@@ -323,6 +323,7 @@ errors/annotation-targets
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
+errors/anonymous-reads-blank-final-before-init
 errors/assign-non-variable
 errors/bad-class-file-array
 errors/bad-class-file-binary-array
