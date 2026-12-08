@@ -467,7 +467,7 @@ pub const ANNOTATION_MISSING_ELEMENT_VALUE: MessageKey = MessageKey {
 pub const INVALID_LAMBDA_PARAMETER_DECLARATION: MessageKey = MessageKey {
     code: "M1136",
     merapi: "invalid lambda parameter declaration: {0}",
-    javac: "invalid lambda parameter declaration\n({0})",
+    javac: "invalid lambda parameter declaration\n  ({0})",
     ecj: "'var' cannot be mixed with non-var parameters",
     raw: "compiler.err.invalid.lambda.parameter.declaration: {0:frag}",
 };
