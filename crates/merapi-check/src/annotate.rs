@@ -1530,6 +1530,22 @@ pub(crate) fn restore_deferred(saved: Vec<Diagnostic>) {
     DEFERRED.with(|d| *d.borrow_mut() = saved);
 }
 
+pub(crate) type Queues = [Vec<Diagnostic>; 3];
+
+pub(crate) fn snapshot_queues() -> Queues {
+    [
+        DEFERRED.with(|d| d.borrow().clone()),
+        VALIDATION.with(|d| d.borrow().clone()),
+        LATE.with(|d| d.borrow().clone()),
+    ]
+}
+
+pub(crate) fn restore_queues([deferred, validation, late]: Queues) {
+    DEFERRED.with(|d| *d.borrow_mut() = deferred);
+    VALIDATION.with(|d| *d.borrow_mut() = validation);
+    LATE.with(|d| *d.borrow_mut() = late);
+}
+
 #[derive(Default)]
 pub struct AnnotationDiagnostics {
     pub annotate: Vec<Diagnostic>,

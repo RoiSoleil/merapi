@@ -355,7 +355,7 @@ struct Saved {
     mref_captures: rustc_hash::FxHashMap<(TextSize, u32, Type), Type>,
     mref_unchecked: std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>,
     clashed: usize,
-    deferred: Vec<Diagnostic>,
+    deferred: crate::annotate::Queues,
 }
 
 impl<'a, 'c> Attr<'a, 'c> {
@@ -437,8 +437,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn save_cx(&self) -> Saved {
         let cx = self.cx;
-        let deferred = crate::annotate::take_deferred();
-        crate::annotate::restore_deferred(deferred.clone());
+        let deferred = crate::annotate::snapshot_queues();
         Saved {
             nested: std::mem::take(&mut *cx.nested.borrow_mut()),
             ids: cx.ids.get(),
@@ -462,7 +461,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         *cx.mref_captures.borrow_mut() = saved.mref_captures;
         *cx.mref_unchecked.borrow_mut() = saved.mref_unchecked;
         cx.clashed.borrow_mut().truncate(saved.clashed);
-        crate::annotate::restore_deferred(saved.deferred);
+        crate::annotate::restore_queues(saved.deferred);
     }
 
     fn rerun(
