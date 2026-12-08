@@ -171,6 +171,7 @@ basic/mref-capture-return
 basic/mref-capture-stable
 basic/mref-exact-loose-params
 basic/mref-exact-static-form
+basic/mref-generic-return-capture
 basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
 basic/mref-intersection-receiver

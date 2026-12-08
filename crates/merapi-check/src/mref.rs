@@ -1141,6 +1141,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if !void {
             let mt = self.types().mt.expect("merapi-types");
+            if let Some((from, to)) = self
+                .nested_insts
+                .get(&mref_key(pos))
+                .filter(|i| i.method == lookup.method)
+                .and_then(|i| i.captured_ret.clone())
+            {
+                self.cx
+                    .mref_captures
+                    .borrow_mut()
+                    .entry((pos, CAPTURE_RESULT, from))
+                    .or_insert(to);
+            }
             let captured =
                 self.mref_result_capture(pos, &res_ty, matches!(desc.ret, Type::Infer(_)));
             let mut w = Warner::new();
