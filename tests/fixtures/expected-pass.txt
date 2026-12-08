@@ -775,3 +775,4 @@ errors/enum-label-qualified-release17
 errors/switch-rule-declarations
 basic/break-out-of-switch-expression
 errors/switch-expression-jumps
+errors/switch-wrong-break

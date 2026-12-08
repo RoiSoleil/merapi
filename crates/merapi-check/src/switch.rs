@@ -271,7 +271,16 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn yield_stmt(&mut self, y: &ast::YieldStmt, node: &SyntaxNode) -> StmtKind {
         let pos = start(node);
         let Some(e) = y.expr() else {
-            return StmtKind::Empty;
+            let Some(cx) = self.yields.last_mut() else {
+                return StmtKind::Empty;
+            };
+            cx.found.push((pos, Type::Error, None));
+            if let Some(args) = cx.args.as_mut() {
+                args.push((u32::from(pos), u32::from(pos), ArgType::Standalone(Type::Error)));
+            }
+            let target = cx.target;
+            let value = Expr::error(pos);
+            return StmtKind::Yield { target, value };
         };
         let Some(cx) = self.yields.last() else {
             let at = self.span_at(pos, node);

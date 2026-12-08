@@ -814,18 +814,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 match found {
                     None => {
                         self.error(messages::UNDEF_LABEL, at, &[name.to_string()]);
-                        StmtKind::Empty
+                        StmtKind::Break(TargetId(u32::MAX))
                     }
                     Some(_) if pending => {
                         self.error(crossing, at, &[]);
-                        StmtKind::Empty
+                        StmtKind::Break(TargetId(u32::MAX))
                     }
                     Some(t) if is_break => StmtKind::Break(t.id),
                     Some(t) => match t.loop_target {
                         Some(l) => StmtKind::Continue(l),
                         None => {
                             self.error(messages::NOT_LOOP_LABEL, at, &[name.to_string()]);
-                            StmtKind::Empty
+                            StmtKind::Break(TargetId(u32::MAX))
                         }
                     },
                 }
@@ -845,7 +845,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 match found {
                     _ if pending && !into_switch => {
                         self.error(crossing, at, &[]);
-                        StmtKind::Empty
+                        StmtKind::Break(TargetId(u32::MAX))
                     }
                     Some(t) if is_break => StmtKind::Break(t.id),
                     Some(t) => StmtKind::Continue(t.id),
@@ -856,7 +856,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             messages::CONT_OUTSIDE
                         };
                         self.error(key, at, &[]);
-                        StmtKind::Empty
+                        StmtKind::Break(TargetId(u32::MAX))
                     }
                 }
             }
