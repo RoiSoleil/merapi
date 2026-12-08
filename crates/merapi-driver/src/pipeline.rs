@@ -129,12 +129,15 @@ fn ecj_restricted_type_name(d: &Diagnostic) -> bool {
         && d.args
             .first()
             .is_some_and(|n| merapi_check::ecj_spans::restricted_feature(n).is_some());
-    rewritten || d.key.code == merapi_check::ecj_messages::VAR_IS_RESERVED.code
+    rewritten
+        || d.key.code == merapi_check::ecj_messages::VAR_IS_RESERVED.code
+        || d.key.code == merapi_check::ecj_messages::VAR_IS_RESERVED_IN_FUTURE.code
 }
 
 fn ecj_restricted_type_names(diagnostics: &mut [Diagnostic], compliance: u32, source: u32) {
     for d in diagnostics {
-        if d.key.code == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED.code
+        if (d.key.code == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED.code
+            || d.key.code == merapi_check::messages::RESTRICTED_TYPE_NOT_ALLOWED_LATER.code)
             && d.args.first().is_some_and(|n| n == "var")
         {
             if source >= 10 {
@@ -143,6 +146,12 @@ fn ecj_restricted_type_names(diagnostics: &mut [Diagnostic], compliance: u32, so
             } else {
                 d.key = merapi_check::ecj_messages::VAR_IS_RESERVED_IN_FUTURE;
                 d.severity = merapi_diag::Severity::Warning;
+            }
+            if let Some(label) = d.primary.as_mut()
+                && label.span.range.is_empty()
+            {
+                let start = label.span.range.start();
+                label.span.range = merapi_span::TextRange::at(start, 3.into());
             }
             d.args.clear();
             continue;
