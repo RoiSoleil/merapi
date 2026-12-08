@@ -20,6 +20,7 @@ basic/break-out-of-scope-frame
 basic/break-out-of-switch-expression
 basic/bridge-inherited-annotations
 basic/bridges
+basic/bridges-follow-translation-order
 basic/bridges-of-nested-subclass-of-enclosing
 basic/cast-array-creation
 basic/cast-lambda-wildcard-target
@@ -34,6 +35,7 @@ basic/concat-split
 basic/conditional-arg-captured-branch
 basic/conditional-arg-pattern-binding
 basic/conditional-poly-classification
+basic/constant-true-assert-dropped
 basic/constants
 basic/control-flow
 basic/ctor-explicit-type-args
@@ -313,12 +315,14 @@ basic/uninferred-var-argument
 basic/unnamed-vars
 basic/var-locals
 basic/var-projection
+basic/var-type-name-below-source-10
 basic/var-upward-recursive-capture
 basic/void-lambda-nested-call-thrown
 basic/wildcard-captured-upper-bound
 basic/wildcard-formal-bound
 basic/wildcard-implicit-bound
 errors/abstract
+errors/abstract-default-erased-signature-ambiguous
 errors/abstract-overrider-thrown-intersection
 errors/already-defined
 errors/ambiguous
@@ -329,6 +333,7 @@ errors/annotation-targets
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
+errors/anonymous-reads-blank-final-before-init
 errors/assign-non-variable
 errors/bad-class-file-array
 errors/bad-class-file-binary-array
@@ -383,6 +388,7 @@ errors/cyclic-static-imports
 errors/cyclic-static-single-imports
 errors/da-finals
 errors/da-locals
+errors/default-method-weaker-implementation
 errors/deprecation-for-removal
 errors/deref-array
 errors/diamond-source-class-throws-var
@@ -400,6 +406,7 @@ errors/early-super-field-javac28
 errors/enum-constant-body-position
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
+errors/enum-static-ref-in-lambda
 errors/erroneous-superclass
 errors/erroneous-superclass-ctor
 errors/exceptions
@@ -410,6 +417,7 @@ errors/expected-identifier-raw
 errors/extraneous-semicolon
 errors/failed-import-recovery
 errors/field-ambiguity-scopes
+errors/field-ambiguous-through-superinterfaces
 errors/final-assign
 errors/final-fields-attr
 errors/flexible-ctor-errors
@@ -432,9 +440,11 @@ errors/import-inherited-member-same-file
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members
 errors/incompatible-types
+errors/inherit-different-type-arguments
 errors/inherit-final-keeps-supertype
 errors/inherited-inner-class-in-own-header
 errors/initializer-complete
+errors/inner-static-declarations-below-16
 errors/interface-rules
 errors/intersection-bound-thrown
 errors/jumps
@@ -514,6 +524,7 @@ errors/primitive-patterns
 errors/primitive-patterns-removed
 errors/primitive-selector-javac28
 errors/private-access
+errors/private-member-type-qualified-access
 errors/private-not-inherited
 errors/private-site-access
 errors/public-class-name
@@ -537,6 +548,7 @@ errors/release10-api
 errors/release8-api
 errors/release8-bootclasspath-append-conflict
 errors/repeated-interface
+errors/resource-variable-below-9
 errors/restricted-method-return
 errors/restricted-names-patterns
 errors/restricted-names-release15
@@ -581,6 +593,7 @@ errors/thrown-inference
 errors/throws-not-throwable
 errors/top-level-enum-record-modifiers
 errors/twr-effectively-final
+errors/type-annotations-in-expressions
 errors/type-variable-deref
 errors/unchecked-call-poly-arg
 errors/underscore-identifiers
