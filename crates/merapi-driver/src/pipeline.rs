@@ -1408,13 +1408,18 @@ pub fn compile(
         let wanted: Vec<bool> = attributed
             .iter()
             .map(|(_, a)| {
+                let lower = |d: &Diagnostic| {
+                    options.ecj.is_none() && merapi_check::find::lower_phase_error(d)
+                };
                 clean &= !a
                     .diagnostics
                     .iter()
-                    .any(|d| d.severity == merapi_diag::Severity::Error);
-                options.ecj.is_some()
+                    .any(|d| d.severity == merapi_diag::Severity::Error && !lower(d));
+                let wanted = options.ecj.is_some()
                     || !stop(CompileState::Flow, 1)
-                    || (clean && !stop(CompileState::Flow, 0))
+                    || (clean && !stop(CompileState::Flow, 0));
+                clean &= !a.diagnostics.iter().any(lower);
+                wanted
             })
             .collect();
         let this_escape = reporter
@@ -1572,22 +1577,27 @@ pub fn compile(
                 deferred_lints = rest;
                 reporter.emit(&mine);
             }
+            let (lower, diagnostics): (Vec<Diagnostic>, Vec<Diagnostic>) = if options.ecj.is_some()
+            {
+                (Vec::new(), a.diagnostics)
+            } else {
+                a.diagnostics
+                    .into_iter()
+                    .partition(merapi_check::find::lower_phase_error)
+            };
             if options.ecj.is_some() {
-                reporter.emit(&merapi_check::ecj_spans::adjust(
-                    &sources_db,
-                    &a.diagnostics,
-                ));
+                reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &diagnostics));
             } else if !early_classfile.is_empty() {
                 let package_info =
                     sources_db.classes()[i].node.kind == merapi_syntax::SyntaxKind::PACKAGE_DECL;
                 reporter.emit(&merge_classfile(
-                    &a.diagnostics,
+                    &diagnostics,
                     &mut early_classfile,
                     i,
                     package_info,
                 ));
             } else {
-                reporter.emit(&a.diagnostics);
+                reporter.emit(&diagnostics);
             }
             if let Some(node) = sources_db.class_node(i) {
                 let file = sources_db.files[sources_db.classes()[i].file].file;
@@ -1610,9 +1620,15 @@ pub fn compile(
                 } else {
                     reporter.emit(&flow);
                 }
+                if !stop(CompileState::Flow, reporter.error_count()) {
+                    reporter.emit(&a.find);
+                }
                 if jdk < 25 || !stop(CompileState::Warn, reporter.error_count()) {
                     reporter.emit(&warn);
                 }
+            }
+            if !stop(CompileState::TransTypes, reporter.error_count()) {
+                reporter.emit(&lower);
             }
             reporter.emit(&ecj);
             if reporter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
@@ -1620,9 +1636,6 @@ pub fn compile(
                     if implicit_none && implicit.contains(&unit.file) {
                         continue;
                     }
-                if !stop(CompileState::Flow, reporter.error_count()) {
-                    reporter.emit(&a.find);
-                }
                     if unit.name.as_str().ends_with("/package-info")
                         && !needs_package_info(&model, &unit, options.pkginfo)
                     {
