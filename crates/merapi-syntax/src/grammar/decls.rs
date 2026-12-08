@@ -237,6 +237,7 @@ pub(crate) fn restricted_type_name(
         RECORD_KW => Some(("record", "14")),
         SEALED_KW => Some(("sealed", "15")),
         PERMITS_KW => Some(("permits", "15")),
+        VALUE_KW if p.value_restricted => Some(("value", "28")),
         _ => None,
     }
 }
@@ -736,6 +737,15 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         return;
     }
     if p.nth_at(1, L_PAREN) {
+        if let Some((name, _, range)) = decl_type.restricted
+            && name == "value"
+        {
+            p.push_error(
+                range,
+                messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
+                vec![name.into()],
+            );
+        }
         ident_or_error(p);
         method_declarator_rest(p, false);
         m.complete(p, METHOD_DECL);

@@ -213,6 +213,7 @@ impl Scan {
             self.out.push(
                 Diagnostic::warning(messages::RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW)
                     .arg("record")
+                    .arg("14")
                     .at(at),
             );
         }
@@ -351,6 +352,63 @@ impl Scan {
         }
     }
 
+    fn value_type_name(
+        &mut self,
+        g: &rowan::GreenNodeData,
+        kind: merapi_syntax::SyntaxKind,
+        depth: usize,
+    ) {
+        let is_value = |n: &rowan::GreenNodeData| {
+            n.children()
+                .filter_map(|c| c.into_token())
+                .any(|t| t.text() == "value")
+        };
+        let name = match kind {
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL
+            | TYPE_PARAMETER => {
+                if !is_value(g) {
+                    return;
+                }
+                let n = self.red(depth);
+                n.children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.text() == "value")
+            }
+            LOCAL_VAR_DECL => {
+                let mut ty = g.children().find_map(|c| c.into_node());
+                while let Some(t) = ty.filter(|t| kind_of(t.kind()) == ARRAY_TYPE) {
+                    ty = t.children().find_map(|c| c.into_node());
+                }
+                let declarators = g
+                    .children()
+                    .filter_map(|c| c.into_node())
+                    .filter(|c| kind_of(c.kind()) == VARIABLE_DECLARATOR)
+                    .count();
+                if declarators != 1
+                    || !ty.is_some_and(|t| {
+                        kind_of(t.kind()) == CLASS_TYPE && t.children().count() == 1 && is_value(t)
+                    })
+                {
+                    return;
+                }
+                let n = self.red(depth);
+                n.children()
+                    .find(|c| c.kind() == VARIABLE_DECLARATOR)
+                    .and_then(|d| child_token(&d, IDENT))
+            }
+            _ => None,
+        };
+        if let Some(t) = name {
+            let at = Span::new(self.file, TextRange::empty(t.text_range().start()));
+            self.out.push(
+                Diagnostic::warning(messages::RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW)
+                    .arg("value")
+                    .arg(self.lang.javac.to_string())
+                    .at(at),
+            );
+        }
+    }
+
     fn walk(&mut self, g: &rowan::GreenNodeData, index: usize) {
         let kind = kind_of(g.kind());
         self.kinds.push(kind);
@@ -360,6 +418,9 @@ impl Scan {
         if self.node_wanted(g, kind) {
             let n = self.red(depth);
             self.check(&n);
+        }
+        if self.lang.javac >= 28 && !self.lang.value_classes() {
+            self.value_type_name(g, kind, depth);
         }
         let rule = kind == SWITCH_RULE && !self.allows(Feature::SwitchRules);
         let label = kind == SWITCH_LABEL && !self.allows(Feature::SwitchMultipleCaseLabels);

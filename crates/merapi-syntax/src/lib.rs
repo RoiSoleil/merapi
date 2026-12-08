@@ -103,6 +103,7 @@ pub struct ParseOptions {
     pub no_yield_statements: bool,
     pub string_templates: bool,
     pub no_value_classes: bool,
+    pub value_restricted: bool,
 }
 
 impl ParseOptions {
@@ -112,6 +113,7 @@ impl ParseOptions {
             no_yield_statements: false,
             string_templates: false,
             no_value_classes: false,
+            value_restricted: false,
         }
     }
 }
@@ -129,6 +131,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         p.no_yield_statements = options.no_yield_statements;
         p.string_templates = options.string_templates;
         p.no_value_classes = options.no_value_classes;
+        p.value_restricted = options.value_restricted;
         grammar::compilation_unit(&mut p);
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };

@@ -2349,7 +2349,7 @@ pub const RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW: MessageKey = MessageKey {
     merapi: "`{0}` may become a restricted type name in a future release",
     javac: "'{0}' may become a restricted type name in a future release and may be unusable for type declarations or as the element type of an array",
     ecj: "'{0}' is not a valid type name",
-    raw: "compiler.warn.restricted.type.not.allowed.preview: {0}",
+    raw: "compiler.warn.restricted.type.not.allowed.preview: {0}, {1}",
 };
 
 pub const INVALID_YIELD_FUTURE: MessageKey = MessageKey {

@@ -748,3 +748,6 @@ errors/annotation-decl-modifier-position
 errors/preview28-value-annotation-type
 errors/preview28-value-volatile-field
 errors/expected-identifier-raw
+errors/preview28-value-restricted-names
+errors/preview28-value-restricted-field
+errors/value-restricted-name-warning
