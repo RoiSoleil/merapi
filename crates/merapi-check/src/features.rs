@@ -28,6 +28,8 @@ pub enum Feature {
     ModuleImports,
     StringTemplates,
     ValueClasses,
+    ReifiableTypesInstanceof,
+    UnconditionalPatternsInInstanceof,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,7 +106,8 @@ impl Feature {
             | Feature::SwitchRules
             | Feature::SwitchExpressions => 14,
             Feature::TextBlocks => 15,
-            Feature::PatternMatchingInstanceof => 16,
+            Feature::PatternMatchingInstanceof | Feature::ReifiableTypesInstanceof => 16,
+            Feature::UnconditionalPatternsInInstanceof => 21,
             Feature::CaseNull | Feature::PatternSwitch | Feature::RecordPatterns => 21,
             Feature::UnnamedVariables => 22,
             Feature::ImplicitClasses | Feature::FlexibleConstructors | Feature::ModuleImports => 25,
@@ -151,6 +154,8 @@ impl Feature {
             Feature::ModuleImports => "module imports",
             Feature::StringTemplates => "string templates",
             Feature::ValueClasses => "value classes",
+            Feature::ReifiableTypesInstanceof => "reifiable types in instanceof",
+            Feature::UnconditionalPatternsInInstanceof => "unconditional patterns in instanceof",
         }
     }
 

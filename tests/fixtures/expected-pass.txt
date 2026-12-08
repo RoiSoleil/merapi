@@ -892,3 +892,6 @@ errors/lambda-constant-return-ambiguity
 errors/erased-cast-to-inaccessible-class
 errors/inaccessible-varargs-element-type
 basic/mref-generic-return-capture
+errors/abstract-same-signature-different-erasure
+errors/instanceof-unconditional-pattern-source-20
+errors/instanceof-reifiable-source-15

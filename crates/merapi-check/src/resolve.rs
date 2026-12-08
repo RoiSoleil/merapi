@@ -1845,6 +1845,7 @@ impl Attr<'_, '_> {
             return match (a_abstract, b_abstract) {
                 (true, false) => Pick::Found(m2),
                 (false, true) => Pick::Found(m1),
+                (true, true) if !self.same_declared_erasure(a, b) => Pick::Ambiguous(vec![m2, m1]),
                 (true, true) => Pick::Found(m2),
                 (false, false) => Pick::Ambiguous(vec![m2, m1]),
             };

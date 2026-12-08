@@ -2155,6 +2155,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if v.ty.is_reference()
             && !self.types().is_reifiable(&target)
+            && self.instanceof_feature(node, crate::features::Feature::ReifiableTypesInstanceof)
+        {
+            return Expr::new(ExprKind::Error, bool_ty(), pos);
+        }
+        if v.ty.is_reference()
+            && !self.types().is_reifiable(&target)
             && self.types().is_castable_conv(&v.ty, &target)
                 == crate::generics::Conversion::Unchecked
         {

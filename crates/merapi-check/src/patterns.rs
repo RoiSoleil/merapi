@@ -293,6 +293,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut target = pattern.ty.clone();
         let is_record = matches!(pattern.kind, PatternKind::Record { .. });
         let mut failed = rejected || v.is_error() || matches!(target, Type::Error);
+        if !failed && !is_record && self.types().is_subtype(&expr_ty, &target) {
+            self.instanceof_feature(
+                node,
+                crate::features::Feature::UnconditionalPatternsInInstanceof,
+            );
+        }
+        if !failed
+            && !target.is_primitive()
+            && !self.types().is_reifiable(&target)
+            && self.instanceof_feature(node, crate::features::Feature::ReifiableTypesInstanceof)
+        {
+            target = Type::Error;
+            failed = true;
+        }
         if !failed && !target.is_primitive() && !self.types().is_reifiable(&target) {
             let at = self.span_of(e.syntax());
             if !self.castable_pattern(at, &expr_ty, &target) {
@@ -306,7 +320,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::INCOMPATIBLE_TYPES, at, &args);
             failed = true;
         }
-        let _ = is_record;
         self.bindings = Bindings {
             when_true: bindings,
             when_false: Vec::new(),
@@ -350,6 +363,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::INSTANCEOF_REIFIABLE_NOT_SAFE, at, &args);
             return false;
         }
+        true
+    }
+
+    pub(crate) fn instanceof_feature(
+        &mut self,
+        node: &SyntaxNode,
+        feature: crate::features::Feature,
+    ) -> bool {
+        let level = self.cx.sources.options.source;
+        if feature.allowed_in(level) {
+            return false;
+        }
+        let pos = node
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == merapi_syntax::SyntaxKind::INSTANCEOF_KW)
+            .map_or_else(|| pref(node), |t| t.text_range().start());
+        let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
+        self.diags.push(feature.diagnostic(level, at));
         true
     }
 

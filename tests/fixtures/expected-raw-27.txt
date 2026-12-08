@@ -315,6 +315,7 @@ basic/wildcard-implicit-bound
 errors/abstract
 errors/abstract-default-erased-signature-ambiguous
 errors/abstract-overrider-thrown-intersection
+errors/abstract-same-signature-different-erasure
 errors/already-defined
 errors/ambiguous
 errors/ambiguous-functional-args
@@ -459,6 +460,8 @@ errors/inherited-inner-class-in-own-header
 errors/inherited-method-clashes
 errors/initializer-complete
 errors/inner-static-declarations-below-16
+errors/instanceof-reifiable-source-15
+errors/instanceof-unconditional-pattern-source-20
 errors/interface-rules
 errors/interface-super-field-access
 errors/intersection-bound-captured-returns
