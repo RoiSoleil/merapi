@@ -404,6 +404,7 @@ errors/expected-identifier-raw
 errors/extraneous-semicolon
 errors/failed-import-recovery
 errors/field-ambiguity-scopes
+errors/field-ambiguous-through-superinterfaces
 errors/final-assign
 errors/final-fields-attr
 errors/flexible-ctor-errors

@@ -322,7 +322,9 @@ impl Attr<'_, '_> {
                 (FieldLookup::Found(a), FieldLookup::Found(b)) if a.class != b.class => {
                     FieldLookup::Ambiguous(a, b)
                 }
-                (FieldLookup::Found(a), FieldLookup::Ambiguous(..)) => FieldLookup::Found(a),
+                (FieldLookup::Found(a), FieldLookup::Ambiguous(b, _)) => {
+                    FieldLookup::Ambiguous(a, b)
+                }
                 (FieldLookup::NotFound, other) => other,
                 (current, _) => current,
             };

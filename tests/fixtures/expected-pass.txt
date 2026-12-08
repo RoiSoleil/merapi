@@ -848,3 +848,4 @@ basic/bridges-follow-translation-order
 errors/default-method-weaker-implementation
 errors/inner-static-declarations-below-16
 errors/resource-variable-below-9
+errors/field-ambiguous-through-superinterfaces
