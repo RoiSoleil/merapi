@@ -200,10 +200,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
             }
             ast::Expr::MethodCall(mc) => {
+                if mc.is_constructor_invocation() && self.cx.sources.options.javac >= 22 {
+                    return self.ctor_invocation(mc).0;
+                }
                 if mc.is_constructor_invocation() {
                     let at = self.span_of(node);
                     let name = mc.name().map(|t| t.text().to_string()).unwrap_or_default();
-                    self.error(messages::CALL_MUST_BE_FIRST, at, &[name]);
+                    self.error(messages::CALL_MUST_BE_FIRST_STMT_IN_CTOR, at, &[name]);
                     return Expr::error(pos);
                 }
                 self.call(mc)

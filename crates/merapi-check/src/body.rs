@@ -389,23 +389,24 @@ pub fn method(
                 let early = explicit_at.unwrap_or(0);
                 let feature = crate::features::Feature::FlexibleConstructors;
                 let level = cx.sources.options.source;
-                if early > 0 && !feature.allowed_in(level) {
-                    let pos = crate::attr::pref(mc.syntax());
-                    let at = node_span(cx.file, pos, mc.syntax());
-                    attr.diags.push(if cx.sources.options.javac < 22 {
-                        Diagnostic::error(crate::messages::CALL_MUST_BE_FIRST_STMT_IN_CTOR)
-                            .arg(mc.name().map(|t| t.text().to_string()).unwrap_or_default())
-                            .at(at)
-                    } else {
-                        feature.diagnostic(level, at)
-                    });
+                let misplaced = early > 0 && !feature.allowed_in(level);
+                let at = node_span(cx.file, crate::attr::pref(mc.syntax()), mc.syntax());
+                let legacy = cx.sources.options.javac < 22;
+                if misplaced && !legacy {
+                    attr.diags.push(feature.diagnostic(level, at));
                 }
                 let saved = std::mem::replace(&mut attr.in_prologue, true);
-                attr.prologue_returned = false;
                 for s in stmts_iter.by_ref().take(early) {
                     attr.stmt_into(&s, &mut prologue);
                 }
                 attr.in_prologue = saved;
+                if misplaced && legacy {
+                    attr.diags.push(
+                        Diagnostic::error(crate::messages::CALL_MUST_BE_FIRST_STMT_IN_CTOR)
+                            .arg(mc.name().map(|t| t.text().to_string()).unwrap_or_default())
+                            .at(at),
+                    );
+                }
                 stmts_iter.next();
                 let (call, is_this) = attr.ctor_invocation(&mc);
                 calls_this = is_this;
@@ -446,7 +447,6 @@ pub fn method(
         let saved = attr.in_prologue;
         if implicit_super.is_some() {
             attr.in_prologue = true;
-            attr.prologue_returned = false;
         }
         for s in rest {
             attr.stmt_into(&s, &mut prologue);

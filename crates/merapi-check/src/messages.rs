@@ -2376,6 +2376,30 @@ pub const POSSIBLE_LOSS_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
     raw: "compiler.err.prob.found.req: (compiler.misc.incompatible.type.in.switch.expression: (compiler.misc.possible.loss.of.precision: {0}, {1}))",
 };
 
+pub const LOCAL_CANT_BE_INST_STATIC: MessageKey = MessageKey {
+    code: "M2677",
+    merapi: "local class `{0}` cannot be instantiated from a static context",
+    javac: "local class {0} cannot be instantiated from a static context",
+    ecj: "Cannot instantiate local class {0} in a static context",
+    raw: "compiler.err.local.cant.be.inst.static: kindname.class, {0}",
+};
+
+pub const CTOR_CALLS_NOT_ALLOWED_HERE: MessageKey = MessageKey {
+    code: "M2675",
+    merapi: "an explicit constructor invocation must be a top-level statement of the constructor",
+    javac: "explicit constructor invocation not allowed here",
+    ecj: "Constructor call must be the first statement in a constructor",
+    raw: "compiler.err.ctor.calls.not.allowed.here",
+};
+
+pub const REDUNDANT_SUPERCLASS_INIT: MessageKey = MessageKey {
+    code: "M2676",
+    merapi: "a constructor can invoke another constructor only once",
+    javac: "redundant explicit constructor invocation",
+    ecj: "Constructor call must be the first statement in a constructor",
+    raw: "compiler.err.redundant.superclass.init",
+};
+
 pub const RETURN_BEFORE_SUPERCLASS_INITIALIZED: MessageKey = MessageKey {
     code: "M2339",
     merapi: "`return` not allowed before an explicit constructor invocation",

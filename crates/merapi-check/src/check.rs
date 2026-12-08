@@ -1,6 +1,11 @@
 use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, Flags, MethodId, MethodInfo, Type, TypeVarId};
 use merapi_span::{Span, Symbol, TextRange, TextSize};
+use merapi_syntax::SyntaxKind::{
+    BLOCK, CLASS_BODY, COMPACT_CONSTRUCTOR_DECL, CONSTRUCTOR_DECL, ENUM_BODY, EXPR_STMT, LAMBDA_EXPR,
+    METHOD_CALL, METHOD_DECL, RETURN_STMT,
+};
+use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::ClassCx;
@@ -1389,4 +1394,139 @@ pub(crate) fn is_unentered_synthetic(m: &merapi_model::MethodInfo) -> bool {
     m.flags.contains(Flags::SYNTHETIC)
         && !m.flags.contains(Flags::BRIDGE)
         && !m.name.as_str().starts_with("lambda$")
+}
+
+pub fn implicit_super_last(sources: &crate::enter::Sources, flags: Flags) -> bool {
+    let options = &sources.options;
+    let f = crate::features::Feature::ValueClasses;
+    let allowed = f.allowed_in(options.source) && (!f.preview_in(options.javac) || options.preview);
+    allowed && (flags.contains(Flags::VALUE_CLASS) || flags.contains(Flags::RECORD))
+}
+
+pub fn super_init_calls(
+    file: merapi_span::FileId,
+    class_node: &SyntaxNode,
+    value: bool,
+) -> Vec<Diagnostic> {
+    let body = if matches!(class_node.kind(), CLASS_BODY | ENUM_BODY) {
+        Some(class_node.clone())
+    } else {
+        class_node
+            .children()
+            .find(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
+    };
+    let mut checker = SuperThisChecker {
+        file,
+        out: Vec::new(),
+        value,
+        constructor: false,
+        body: None,
+        early_return: None,
+        init_call: false,
+    };
+    if let Some(body) = body {
+        for member in body.children() {
+            match member.kind() {
+                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => checker.method(&member),
+                _ => checker.scan(&member),
+            }
+        }
+    }
+    checker.out
+}
+
+struct SuperThisChecker {
+    file: merapi_span::FileId,
+    out: Vec<Diagnostic>,
+    value: bool,
+    constructor: bool,
+    body: Option<SyntaxNode>,
+    early_return: Option<TextSize>,
+    init_call: bool,
+}
+
+impl SuperThisChecker {
+    fn method(&mut self, m: &SyntaxNode) {
+        self.constructor = matches!(m.kind(), CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL);
+        self.body = m.children().find(|c| c.kind() == BLOCK);
+        if let Some(body) = self.body.clone() {
+            for stmt in body.children() {
+                self.scan(&stmt);
+            }
+        }
+        if self.constructor && self.value {
+            self.init_call = true;
+        }
+        if self.constructor
+            && self.init_call
+            && let Some(pos) = self.early_return
+        {
+            self.error(messages::RETURN_BEFORE_SUPERCLASS_INITIALIZED, pos, &[]);
+        }
+        self.constructor = false;
+        self.body = None;
+        self.early_return = None;
+        self.init_call = false;
+    }
+
+    fn error(&mut self, key: MessageKey, pos: TextSize, args: &[String]) {
+        let mut d = Diagnostic::error(key).at(Span::new(self.file, TextRange::empty(pos)));
+        d.args = args.to_vec();
+        self.out.push(d);
+    }
+
+    fn scan(&mut self, n: &SyntaxNode) {
+        let kind = n.kind();
+        if crate::enter::class_decl_kind(kind) || kind == CLASS_BODY {
+            return;
+        }
+        match kind {
+            LAMBDA_EXPR => {
+                let saved = (
+                    self.constructor,
+                    self.body.take(),
+                    self.early_return.take(),
+                    self.init_call,
+                );
+                self.constructor = false;
+                self.init_call = false;
+                for c in n.children() {
+                    self.scan(&c);
+                }
+                (self.constructor, self.body, self.early_return, self.init_call) = saved;
+                return;
+            }
+            RETURN_STMT => {
+                if self.constructor && !self.init_call && self.early_return.is_none() {
+                    self.early_return = Some(n.text_range().start());
+                }
+            }
+            METHOD_CALL => {
+                if let Some(mc) = ast::MethodCall::cast(n.clone())
+                    && mc.is_constructor_invocation()
+                {
+                    let pos = mc
+                        .args()
+                        .map_or(n.text_range().end(), |a| a.syntax().text_range().start());
+                    let top = n.parent().is_some_and(|p| {
+                        p.kind() == EXPR_STMT && p.parent().is_some_and(|b| Some(&b) == self.body.as_ref())
+                    });
+                    let name = mc.name().map(|t| t.text().to_string()).unwrap_or_default();
+                    if !self.constructor {
+                        self.error(messages::CALL_MUST_BE_FIRST, pos, &[name]);
+                    } else if !top {
+                        self.error(messages::CTOR_CALLS_NOT_ALLOWED_HERE, pos, &[]);
+                    } else if self.init_call {
+                        self.error(messages::REDUNDANT_SUPERCLASS_INIT, pos, &[]);
+                    } else {
+                        self.init_call = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        for c in n.children() {
+            self.scan(&c);
+        }
+    }
 }

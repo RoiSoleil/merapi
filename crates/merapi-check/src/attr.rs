@@ -145,7 +145,6 @@ pub struct Attr<'a, 'c> {
     pub in_prologue: bool,
     pub early_owner: Option<TextSize>,
     pub early_restricted: bool,
-    pub prologue_returned: bool,
     pub expected: Option<Type>,
     pub poly_mode: bool,
     pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall<'c>>>,
@@ -259,7 +258,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             in_prologue: false,
             early_owner: None,
             early_restricted: false,
-            prologue_returned: false,
             expected: None,
             poly_mode: false,
             last_partial: None,
@@ -580,9 +578,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Some(expr) => {
                     if let ast::Expr::MethodCall(mc) = &expr
                         && mc.is_constructor_invocation()
+                        && self.cx.sources.options.javac >= 22
+                    {
+                        StmtKind::Expr(self.ctor_invocation(mc).0)
+                    } else if let ast::Expr::MethodCall(mc) = &expr
+                        && mc.is_constructor_invocation()
                     {
                         self.error(
-                            messages::CALL_MUST_BE_FIRST,
+                            messages::CALL_MUST_BE_FIRST_STMT_IN_CTOR,
                             self.span_of(mc.syntax()),
                             &[mc.name().map(|t| t.text().to_string()).unwrap_or_default()],
                         );
@@ -881,15 +884,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .arg("compact constructor must not have return statements")
                     .at(compact),
             );
-            if self.in_prologue && !self.prologue_returned {
-                self.prologue_returned = true;
-                self.error(messages::RETURN_BEFORE_SUPERCLASS_INITIALIZED, at, &[]);
-            }
             return StmtKind::Return(None);
-        }
-        if self.in_prologue && !self.prologue_returned {
-            self.prologue_returned = true;
-            self.error(messages::RETURN_BEFORE_SUPERCLASS_INITIALIZED, at, &[]);
         }
         match (r.expr(), ret) {
             (Some(e), Some(Type::Void)) => {
@@ -2341,6 +2336,13 @@ pub fn attribute_with<'a>(
         annotations,
         module,
     };
+    if sources.options.javac >= 22 {
+        diagnostics.extend(crate::check::super_init_calls(
+            cx.file,
+            &class_node,
+            crate::check::implicit_super_last(sources, info.flags),
+        ));
+    }
     diagnostics.extend(crate::check::cyclic_constructors(&unit));
     let mut units = vec![unit];
     units.extend(cx.nested.take());
