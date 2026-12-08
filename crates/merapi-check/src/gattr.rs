@@ -566,6 +566,61 @@ impl Attr<'_, '_> {
         self.validate_type(node, &ty, check_raw);
     }
 
+    fn receiver_name_type(
+        &mut self,
+        node: &merapi_syntax::SyntaxNode,
+        this_tok: Option<&merapi_syntax::SyntaxToken>,
+        is_static: bool,
+    ) -> Option<(Type, Span)> {
+        if let Some(t) = this_tok {
+            if is_static {
+                return None;
+            }
+            let at = self.span_at(t.text_range().start(), node);
+            return Some((self.cx.this_type.clone(), at));
+        }
+        let name = node
+            .children()
+            .find(|c| c.kind() == merapi_syntax::SyntaxKind::NAME)?;
+        let tokens: Vec<merapi_syntax::SyntaxToken> = name
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| !t.kind().is_trivia())
+            .collect();
+        let [qual, dot, this] = tokens.as_slice() else {
+            return None;
+        };
+        if qual.kind() != merapi_syntax::SyntaxKind::IDENT
+            || this.kind() != merapi_syntax::SyntaxKind::THIS_KW
+        {
+            return None;
+        }
+        let at = self.span_at(dot.text_range().start(), node);
+        let class = match self.scope.lookup_type_in_scope(qual.text(), &name) {
+            crate::enter::Lookup::Found(c) => c,
+            _ => return None,
+        };
+        if class == self.cx.class {
+            if is_static {
+                self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+                return None;
+            }
+            return Some((self.cx.this_type.clone(), at));
+        }
+        match self.outer_level_this(class) {
+            Some((ty, true)) if !is_static => Some((ty, at)),
+            Some(_) => {
+                self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+                None
+            }
+            None => {
+                let shown = self.types().class_symbol(class);
+                self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
+                None
+            }
+        }
+    }
+
     pub fn check_receiver(
         &mut self,
         recv: &ast::ReceiverParameter,
@@ -596,6 +651,7 @@ impl Attr<'_, '_> {
             let at = self.span_at(t.text_range().start(), node);
             self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
         }
+        let name_ty = self.receiver_name_type(node, this_tok.as_ref(), is_static);
         if !matches!(ty, Type::Error) {
             let type_pos = crate::enter::javac_type_pos(ty_node.syntax());
             let at = self.span_at(type_pos, node);
@@ -607,6 +663,16 @@ impl Attr<'_, '_> {
                         if !mt.is_same_type(&expected, &ty) {
                             let args = [self.display(&expected), self.display(&ty)];
                             self.error(messages::INCORRECT_CONSTRUCTOR_RECEIVER_TYPE, at, &args);
+                        }
+                        if let Some((found, name_at)) = &name_ty
+                            && !self.types().is_same_type(&expected, found)
+                        {
+                            let args = [self.display(&expected), self.display(found)];
+                            self.error(
+                                messages::INCORRECT_CONSTRUCTOR_RECEIVER_NAME,
+                                *name_at,
+                                &args,
+                            );
                         }
                     }
                     None => {
@@ -623,6 +689,12 @@ impl Attr<'_, '_> {
                 if !mt.is_same_type(&expected, &ty) {
                     let args = [self.display(&expected), self.display(&ty)];
                     self.error(messages::INCORRECT_RECEIVER_TYPE, at, &args);
+                }
+                if let Some((found, name_at)) = &name_ty
+                    && !self.types().is_same_type(&expected, found)
+                {
+                    let args = [self.display(&expected), self.display(found)];
+                    self.error(messages::INCORRECT_RECEIVER_NAME, *name_at, &args);
                 }
             }
         }

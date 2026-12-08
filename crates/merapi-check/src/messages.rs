@@ -2832,6 +2832,22 @@ pub const INCORRECT_RECEIVER_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.incorrect.receiver.type: {0}, {1}",
 };
 
+pub const INCORRECT_CONSTRUCTOR_RECEIVER_NAME: MessageKey = MessageKey {
+    code: "M2711",
+    merapi: "the receiver name `{1}` does not match the enclosing outer class type `{0}`",
+    javac: "the receiver name does not match the enclosing outer class type\n  required: {0}\n  found:    {1}",
+    ecj: "The explicit 'this' parameter is expected to be qualified with {0}",
+    raw: "compiler.err.incorrect.constructor.receiver.name: {0}, {1}",
+};
+
+pub const INCORRECT_RECEIVER_NAME: MessageKey = MessageKey {
+    code: "M2712",
+    merapi: "the receiver name `{1}` does not match the enclosing class type `{0}`",
+    javac: "the receiver name does not match the enclosing class type\n  required: {0}\n  found:    {1}",
+    ecj: "The explicit 'this' parameter is expected to be qualified with {0}",
+    raw: "compiler.err.incorrect.receiver.name: {0}, {1}",
+};
+
 pub const INCORRECT_CONSTRUCTOR_RECEIVER_TYPE: MessageKey = MessageKey {
     code: "M2696",
     merapi: "the receiver type `{1}` does not match the enclosing outer class type `{0}`",
