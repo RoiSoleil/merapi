@@ -12,7 +12,7 @@ use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxNode, SyntaxToken};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ir::Const;
 use crate::messages;
@@ -40,6 +40,7 @@ pub struct CheckOptions {
     pub raw_diags: bool,
     pub javac: u32,
     pub lints: u64,
+    pub record_uses: bool,
 }
 
 impl CheckOptions {
@@ -195,6 +196,7 @@ pub struct Sources {
     by_name: OnceLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     cycles: OnceLock<crate::cycles::Cycles>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
+    pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
         parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
@@ -316,7 +318,7 @@ fn package_of(cu: &ast::CompilationUnit) -> String {
         .unwrap_or_default()
 }
 
-fn decl_name(decl: &ast::TypeDecl) -> Option<SyntaxToken> {
+pub(crate) fn decl_name(decl: &ast::TypeDecl) -> Option<SyntaxToken> {
     match decl {
         ast::TypeDecl::ClassDecl(d) => d.name(),
         ast::TypeDecl::InterfaceDecl(d) => d.name(),
@@ -1198,6 +1200,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         by_name: OnceLock::new(),
         cycles: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
+        uses: parking_lot::Mutex::new(FxHashSet::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),
@@ -1270,6 +1273,14 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
 impl Sources {
     pub fn classes(&self) -> &[SourceClass] {
         self.classes.get().map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn record_use(&self, what: crate::unused::Used, file: FileId, pos: TextSize) {
+        if self.options.record_uses {
+            self.uses
+                .lock()
+                .insert(crate::unused::Use { what, file, pos });
+        }
     }
 
     pub fn class_index(&self, id: ClassId) -> Option<usize> {
@@ -1574,6 +1585,10 @@ impl Sources {
         self.enum_constants(index)
             .iter()
             .any(|c| c.body().is_some())
+    }
+
+    pub fn scope_if_resolved(&self, file: usize) -> Option<&FileScope> {
+        self.files[file].scope.get()
     }
 
     pub fn scope(&self, model: &Model, file: usize) -> &FileScope {
@@ -4252,7 +4267,7 @@ pub enum Lookup {
     NotFound,
 }
 
-fn is_class_level(node: &SyntaxNode) -> bool {
+pub(crate) fn is_class_level(node: &SyntaxNode) -> bool {
     class_decl_kind(node.kind())
         || (node.kind() == COMPILATION_UNIT
             && ast::CompilationUnit::cast(node.clone())
@@ -4590,6 +4605,18 @@ impl TypeScope<'_> {
     }
 
     pub fn lookup_type(&self, name: &str, node: &SyntaxNode) -> Lookup {
+        let found = self.lookup_type_in_scope(name, node);
+        if let Lookup::Found(c) = found {
+            self.sources.record_use(
+                crate::unused::Used::Class(c),
+                self.file_id(),
+                node.text_range().start(),
+            );
+        }
+        found
+    }
+
+    fn lookup_type_in_scope(&self, name: &str, node: &SyntaxNode) -> Lookup {
         let sources = self.sources;
         let sym = Symbol::intern(name);
         let mut static_only = false;
@@ -4717,7 +4744,22 @@ impl TypeScope<'_> {
     fn global_type(&self, name: &str) -> Lookup {
         let sym = Symbol::intern(name);
         let scope = self.sources.scope(self.model, self.file_index);
+        let used = |key: crate::unused::ImportUse| {
+            let file = self.file_id();
+            self.sources.record_use(
+                crate::unused::Used::Import(file, key),
+                file,
+                TextSize::from(0),
+            );
+        };
         if let Some(&c) = scope.single.get(&sym) {
+            if !self.sources.files[self.file_index]
+                .classes
+                .iter()
+                .any(|&i| self.sources.classes()[i].id == c)
+            {
+                used(crate::unused::ImportUse::Single(sym));
+            }
             return Lookup::Found(c);
         }
         for (owner, n) in &scope.static_single {
@@ -4731,6 +4773,7 @@ impl TypeScope<'_> {
                     self.sources.files[self.file_index].module,
                 )
             {
+                used(crate::unused::ImportUse::Static(*owner, Some(sym)));
                 return Lookup::Found(c);
             }
         }
@@ -4764,13 +4807,25 @@ impl TypeScope<'_> {
             };
             let candidate = match candidate {
                 Some(c) => match self.sources.import_access(self.model, c, package, module) {
-                    None => return Lookup::Found(c),
+                    None => {
+                        used(if is_static {
+                            crate::unused::ImportUse::Static(scope.static_on_demand[i], None)
+                        } else {
+                            crate::unused::ImportUse::OnDemand(scope.on_demand[i])
+                        });
+                        return Lookup::Found(c);
+                    }
                     Some(true) => Some(c),
                     Some(false) => None,
                 },
                 None => None,
             };
             if let Some(c) = candidate {
+                used(if is_static {
+                    crate::unused::ImportUse::Static(scope.static_on_demand[i], None)
+                } else {
+                    crate::unused::ImportUse::OnDemand(scope.on_demand[i])
+                });
                 match found {
                     Some(prev) if prev != c => return Lookup::Ambiguous(c, prev),
                     _ => found = Some(c),
@@ -4795,6 +4850,16 @@ impl TypeScope<'_> {
 
     pub fn member_type(&self, owner: ClassId, name: &str) -> Option<ClassId> {
         self.sources.find_member_type(self.model, owner, name)
+    }
+
+    fn member_type_at(&self, owner: ClassId, name: &str, node: &SyntaxNode) -> Option<ClassId> {
+        let found = self.member_type(owner, name)?;
+        self.sources.record_use(
+            crate::unused::Used::Class(found),
+            self.file_id(),
+            node.text_range().start(),
+        );
+        Some(found)
     }
 
     fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
@@ -5049,7 +5114,7 @@ impl TypeScope<'_> {
                 let Some(owner) = qt.class_id() else {
                     return (Type::Error, false);
                 };
-                match self.member_type(owner, &name) {
+                match self.member_type_at(owner, &name, ct.syntax()) {
                     Some(c) if via_type_var && !self.sources.has_outer_instance(self.model, c) => c,
                     Some(c) if is_bad_class_file(self.model, c) => c,
                     Some(c) => {
@@ -5291,18 +5356,20 @@ impl TypeScope<'_> {
                         diagnostics.push(d);
                         TypeOrPackage::Missing
                     }
-                    TypeOrPackage::Type(owner) => match self.member_type(owner, &name) {
-                        Some(c) => TypeOrPackage::Type(c),
-                        None => {
-                            diagnostics.push(
-                                Diagnostic::error(messages::CANT_RESOLVE_TYPE)
-                                    .arg(name)
-                                    .arg(self.sources.location(self.model, owner))
-                                    .at(at),
-                            );
-                            TypeOrPackage::Missing
+                    TypeOrPackage::Type(owner) => {
+                        match self.member_type_at(owner, &name, ct.syntax()) {
+                            Some(c) => TypeOrPackage::Type(c),
+                            None => {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                        .arg(name)
+                                        .arg(self.sources.location(self.model, owner))
+                                        .at(at),
+                                );
+                                TypeOrPackage::Missing
+                            }
                         }
-                    },
+                    }
                     TypeOrPackage::Package(p) => {
                         let internal = format!("{}/{}", p.replace('.', "/"), name);
                         let file_data = &self.sources.files[self.file_index];

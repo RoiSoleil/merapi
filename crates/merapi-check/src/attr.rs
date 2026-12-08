@@ -1509,6 +1509,7 @@ pub struct Attributed {
 #[derive(Clone, Debug)]
 pub struct OuterLocal {
     pub name: Symbol,
+    pub pos: TextSize,
     pub frame: u32,
     pub local: LocalId,
     pub ty: Type,

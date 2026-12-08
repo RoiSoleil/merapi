@@ -519,6 +519,9 @@ impl Attr<'_, '_> {
             return Expr::error(pos);
         }
         self.check_deprecated(flags, field.class, name.to_string(), at);
+        self.cx
+            .sources
+            .record_use(crate::unused::Used::Field(field), at.file, pos);
         let owner_is_interface = self.types().is_interface(site);
         let member = MemberRef {
             owner: site,
@@ -608,6 +611,11 @@ impl Attr<'_, '_> {
         let ty = self.locals[id.index()].ty.clone();
         let mut e = Expr::new(ExprKind::Local(id), ty, pos);
         e.constant = self.info[id.index()].constant.clone();
+        self.cx.sources.record_use(
+            crate::unused::Used::Local(self.cx.file, self.locals[id.index()].pos),
+            self.cx.file,
+            pos,
+        );
         e
     }
 
@@ -732,6 +740,9 @@ impl Attr<'_, '_> {
                     {
                         continue;
                     }
+                    self.cx
+                        .sources
+                        .record_static_import(self.cx.scope.file_index, c, sym);
                     let e = self.field_expr(c, f, None, pos, at, true);
                     return Resolved::Value(e);
                 }
@@ -753,6 +764,9 @@ impl Attr<'_, '_> {
             }
         }
         if let Some((c, f)) = star {
+            self.cx
+                .sources
+                .record_static_import(self.cx.scope.file_index, c, Symbol::intern("*"));
             let e = self.field_expr(c, f, None, pos, at, true);
             return Resolved::Value(e);
         }

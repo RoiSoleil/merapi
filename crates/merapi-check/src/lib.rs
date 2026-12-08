@@ -32,6 +32,7 @@ pub mod lambda_to_method;
 pub mod lint;
 pub mod lint_messages;
 pub type Green = rowan::GreenNode;
+pub mod ecj_messages;
 mod lints;
 pub mod lower;
 pub mod messages;
@@ -51,6 +52,7 @@ mod this_escape;
 pub mod transpatterns;
 pub mod transtypes;
 pub mod types;
+pub mod unused;
 pub mod walk;
 
 pub use access::private_access;

@@ -573,6 +573,7 @@ impl<'a> Attr<'a, '_> {
                 let info = &self.info[id.index()];
                 out.push(OuterLocal {
                     name: var.name,
+                    pos: var.pos,
                     frame: self.frame,
                     local: id,
                     ty: var.ty.clone(),
@@ -822,6 +823,11 @@ impl<'a> Attr<'a, '_> {
                     pos,
                 );
                 e.constant = l.constant.clone();
+                self.cx.sources.record_use(
+                    crate::unused::Used::Local(self.cx.file, l.pos),
+                    self.cx.file,
+                    pos,
+                );
                 return Some(Resolved::Value(e));
             }
             let (found, hidden) = self.lookup_accessible_field(level.class, name, level.class);

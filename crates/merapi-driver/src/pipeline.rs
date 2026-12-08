@@ -746,14 +746,19 @@ pub fn compile(
             lint_cache.extend(unlinted.into_iter().zip(linted));
         }
         let mut syntax_errors = false;
+        let mut broken_files: Vec<FileId> = Vec::new();
         let mut deferred_lints: Vec<Diagnostic> = Vec::new();
         let mut units = Vec::with_capacity(files.len());
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
             reporter.add_tree(*file, &unit.green);
-            syntax_errors |= diagnostics
+            if diagnostics
                 .iter()
-                .any(|d| d.severity == merapi_diag::Severity::Error);
+                .any(|d| d.severity == merapi_diag::Severity::Error)
+            {
+                syntax_errors = true;
+                broken_files.push(*file);
+            }
             match lint_cache.get(file) {
                 Some((all, deferred)) => {
                     reporter.emit(all);
@@ -965,6 +970,16 @@ pub fn compile(
         let file_modules: std::collections::HashMap<FileId, merapi_model::ModuleId> =
             units.iter().map(|u| (u.file, u.module)).collect();
         reporter.times.mark("model");
+        let ecj_unused_private = options.ecj.as_ref().is_some_and(|c| {
+            [
+                "unusedPrivateMember",
+                "unusedLocal",
+                "unusedParameter",
+                "unusedImport",
+            ]
+            .iter()
+            .any(|k| c.enabled(&format!("org.eclipse.jdt.core.compiler.problem.{k}")))
+        });
         let entered = merapi_check::enter(
             &model,
             units,
@@ -976,6 +991,7 @@ pub fn compile(
                 raw_diags: reporter.emitter.raw(),
                 javac: jdk,
                 lints: reporter.lint.enabled,
+                record_uses: ecj_unused_private,
             },
         );
         let sources_db = entered.sources.clone();
@@ -1155,6 +1171,25 @@ pub fn compile(
         let this_escape = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("this-escape"));
+        let use_index = ecj_unused_private.then(|| {
+            let errors = entered
+                .diagnostics
+                .iter()
+                .chain(&header_diags)
+                .chain(attributed.iter().flat_map(|(_, a)| {
+                    a.diagnostics
+                        .iter()
+                        .chain(&a.annotate_diagnostics)
+                        .chain(&a.validate_diagnostics)
+                }))
+                .filter(|d| d.severity == merapi_diag::Severity::Error)
+                .filter_map(|d| d.primary.as_ref())
+                .map(|l| (l.span.file, l.span.range.start()));
+            (
+                merapi_check::unused::UseIndex::new(&sources_db),
+                merapi_check::unused::Tainted::new(&sources_db, errors, &broken_files),
+            )
+        });
         let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
             .par_iter()
             .zip(&wanted)
@@ -1170,9 +1205,24 @@ pub fn compile(
                 })
             })
             .collect();
+        let ecj_warnings: Vec<Vec<Diagnostic>> = attributed
+            .par_iter()
+            .map(|(_, a)| match &use_index {
+                Some((index, tainted)) => merapi_check::unused::unused_declarations(
+                    &model,
+                    &mtypes,
+                    &sources_db,
+                    index,
+                    tainted,
+                    &a.units,
+                ),
+                None => Vec::new(),
+            })
+            .collect();
         reporter.times.mark("flow");
         let mut attributed_files = std::collections::HashSet::new();
-        for ((i, a), flow) in attributed.into_iter().zip(flows) {
+        for (((i, a), flow), ecj) in attributed.into_iter().zip(flows).zip(ecj_warnings) {
+            reporter.emit(&ecj);
             if !deferred_lints.is_empty()
                 && let Some(node) = sources_db.class_node(i)
             {
@@ -1216,6 +1266,19 @@ pub fn compile(
                         continue;
                     }
                     todo.push(unit);
+                }
+            }
+        }
+        if let Some((index, tainted)) = &use_index {
+            for file_index in 0..sources_db.files.len() {
+                if attributed_files.contains(&sources_db.files[file_index].file) {
+                    reporter.emit(&merapi_check::unused::unused_imports(
+                        &model,
+                        &sources_db,
+                        index,
+                        tainted,
+                        file_index,
+                    ));
                 }
             }
         }

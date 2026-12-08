@@ -1151,6 +1151,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(m) = lookup.method else {
             return;
         };
+        self.cx
+            .sources
+            .record_use(crate::unused::Used::Method(m), at.file, at.range.start());
         let Some(info) = self.model().method(m) else {
             return;
         };

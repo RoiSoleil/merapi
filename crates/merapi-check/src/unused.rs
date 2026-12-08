@@ -1,0 +1,1080 @@
+use merapi_diag::Diagnostic;
+use merapi_model::{ClassId, FieldId, Flags, MethodId, Model, Nesting, Type, Wildcard};
+use merapi_span::{FileId, Span, TextRange, TextSize};
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::ecj_messages as em;
+use crate::enter::{MethodSource, NestKind, Sources};
+use crate::ir::{ClassUnit, Expr, ExprKind, Initializer, Stmt, StmtKind};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Used {
+    Field(FieldId),
+    Method(MethodId),
+    Class(ClassId),
+    Local(FileId, TextSize),
+    Import(FileId, ImportUse),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ImportUse {
+    Single(merapi_span::Symbol),
+    OnDemand(merapi_span::Symbol),
+    Static(ClassId, Option<merapi_span::Symbol>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Use {
+    pub what: Used,
+    pub file: FileId,
+    pub pos: TextSize,
+}
+
+pub struct UseIndex {
+    sites: FxHashMap<Used, Vec<(FileId, TextSize)>>,
+}
+
+impl Sources {
+    pub fn record_static_import(
+        &self,
+        file_index: usize,
+        class: ClassId,
+        name: merapi_span::Symbol,
+    ) {
+        if !self.options.record_uses {
+            return;
+        }
+        let file = self.files[file_index].file;
+        let scope = self.scope_if_resolved(file_index);
+        let single = scope.is_some_and(|s| {
+            s.static_single
+                .iter()
+                .any(|&(c, n)| c == class && n == name)
+        });
+        let key = ImportUse::Static(class, single.then_some(name));
+        self.record_use(Used::Import(file, key), file, TextSize::from(0));
+    }
+}
+
+impl UseIndex {
+    fn has(&self, what: Used) -> bool {
+        self.sites.contains_key(&what)
+    }
+
+    pub fn new(sources: &Sources) -> UseIndex {
+        let mut sites: FxHashMap<Used, Vec<(FileId, TextSize)>> = FxHashMap::default();
+        for u in sources.uses.lock().iter() {
+            sites.entry(u.what).or_default().push((u.file, u.pos));
+        }
+        UseIndex { sites }
+    }
+
+    fn used_outside(
+        &self,
+        what: Used,
+        file: FileId,
+        inside: TextRange,
+        ignored: &FxHashSet<(FileId, TextSize)>,
+    ) -> bool {
+        self.sites.get(&what).is_some_and(|sites| {
+            sites.iter().any(|&(f, pos)| {
+                !(f == file && (inside.contains(pos) || inside.start() == pos))
+                    && !ignored.contains(&(f, pos))
+            })
+        })
+    }
+}
+
+pub struct Tainted {
+    ranges: FxHashSet<(FileId, TextRange)>,
+    files: FxHashSet<FileId>,
+}
+
+fn context_node(node: &SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    matches!(
+        node.kind(),
+        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+    ) || crate::enter::is_class_level(node)
+}
+
+impl Tainted {
+    pub fn new(
+        sources: &Sources,
+        errors: impl IntoIterator<Item = (FileId, TextSize)>,
+        broken: &[FileId],
+    ) -> Tainted {
+        let mut ranges = FxHashSet::default();
+        let mut files = FxHashSet::default();
+        let roots: FxHashMap<FileId, SyntaxNode> = sources
+            .files
+            .iter()
+            .map(|f| (f.file, SyntaxNode::new_root(f.green.clone())))
+            .collect();
+        for file in broken {
+            if let Some(root) = roots.get(file) {
+                ranges.insert((*file, root.text_range()));
+            }
+        }
+        for (file, pos) in errors {
+            files.insert(file);
+            let Some(root) = roots.get(&file) else {
+                continue;
+            };
+            if pos > root.text_range().end() {
+                continue;
+            }
+            let Some(token) = root.token_at_offset(pos).right_biased() else {
+                continue;
+            };
+            if let Some(context) = token.parent_ancestors().find(context_node) {
+                ranges.insert((file, context.text_range()));
+            }
+        }
+        files.extend(broken.iter().copied());
+        Tainted { ranges, files }
+    }
+
+    fn covers(&self, file: FileId, node: &SyntaxNode) -> bool {
+        !self.ranges.is_empty()
+            && node
+                .ancestors()
+                .any(|n| self.ranges.contains(&(file, n.text_range())))
+    }
+}
+
+pub fn unused_imports(
+    model: &Model,
+    sources: &Sources,
+    index: &UseIndex,
+    tainted: &Tainted,
+    file_index: usize,
+) -> Vec<Diagnostic> {
+    let data = &sources.files[file_index];
+    let file = data.file;
+    let mut out = Vec::new();
+    if tainted.files.contains(&file) {
+        return out;
+    }
+    let resolve = |texts: &[String]| -> Option<ClassId> {
+        (0..texts.len()).find_map(|i| {
+            let mut c = sources.find(model, file_index, &texts[..=i].join("/"))?;
+            for t in &texts[i + 1..] {
+                c = sources.find_member_type(model, c, t)?;
+            }
+            Some(c)
+        })
+    };
+    let mut seen: FxHashSet<(bool, bool, String)> = FxHashSet::default();
+    for import in sources.root(file_index).imports() {
+        if import.is_module() {
+            continue;
+        }
+        let Some(name) = import.name() else {
+            continue;
+        };
+        let texts: Vec<String> = name
+            .segments()
+            .map(|t| ast::token_name(&t).to_string())
+            .collect();
+        let Some(last) = texts.last() else {
+            continue;
+        };
+        let is_static = import.is_static();
+        let on_demand = import.is_on_demand();
+        let duplicate = !seen.insert((is_static, on_demand, texts.join(".")));
+        let used = !duplicate
+            && match (is_static, on_demand) {
+                (true, true) => resolve(&texts)
+                    .is_some_and(|c| index.has(Used::Import(file, ImportUse::Static(c, None)))),
+                (true, false) => resolve(&texts[..texts.len() - 1]).is_some_and(|c| {
+                    index.has(Used::Import(
+                        file,
+                        ImportUse::Static(c, Some(merapi_span::Symbol::intern(last))),
+                    ))
+                }),
+                (false, true) => {
+                    let sym = match resolve(&texts) {
+                        Some(c) => model.class_name(c),
+                        None => merapi_span::Symbol::intern(&texts.join("/")),
+                    };
+                    index.has(Used::Import(file, ImportUse::OnDemand(sym)))
+                }
+                (false, false) => {
+                    let same_package = resolve(&texts).is_some_and(|c| {
+                        model.class_package(c)
+                            == model.lookup_package(data.module, data.package.as_str())
+                            && model
+                                .complete(c)
+                                .is_ok_and(|i| matches!(i.nesting, Nesting::TopLevel))
+                    });
+                    !same_package
+                        && index.has(Used::Import(
+                            file,
+                            ImportUse::Single(merapi_span::Symbol::intern(last)),
+                        ))
+                }
+            };
+        if used {
+            continue;
+        }
+        out.push(
+            Diagnostic::warning(em::UNUSED_IMPORT)
+                .arg(texts.join("."))
+                .at(Span::new(file, name.syntax().text_range())),
+        );
+    }
+    out
+}
+
+struct Unused<'a> {
+    model: &'a Model,
+    mtypes: &'a merapi_types::Types<'a>,
+    sources: &'a Sources,
+    index: &'a UseIndex,
+    tainted: &'a Tainted,
+    writes: FxHashSet<(FileId, TextSize)>,
+    out: Vec<Diagnostic>,
+}
+
+pub fn unused_declarations(
+    model: &Model,
+    mtypes: &merapi_types::Types<'_>,
+    sources: &Sources,
+    index: &UseIndex,
+    tainted: &Tainted,
+    units: &[ClassUnit],
+) -> Vec<Diagnostic> {
+    let mut u = Unused {
+        model,
+        mtypes,
+        sources,
+        index,
+        tainted,
+        writes: FxHashSet::default(),
+        out: Vec::new(),
+    };
+    for unit in units {
+        u.collect_writes(unit);
+    }
+    for unit in units {
+        u.locals(unit);
+    }
+    let mut classes: Vec<usize> = units
+        .iter()
+        .filter_map(|unit| sources.class_index(unit.class))
+        .collect();
+    classes.sort_unstable();
+    classes.dedup();
+    let indirect = u.indirectly_used(&classes);
+    for &i in &classes {
+        u.class(i, &indirect);
+    }
+    u.out
+}
+
+impl Unused<'_> {
+    fn collect_writes(&mut self, unit: &ClassUnit) {
+        let file = unit.file;
+        let mut w = Writes {
+            file,
+            out: &mut self.writes,
+        };
+        for m in &unit.methods {
+            if let Some(body) = &m.body {
+                body.stmts.iter().for_each(|s| w.stmt(s));
+            }
+        }
+        for init in &unit.initializers {
+            match init {
+                Initializer::Field { value, .. } => w.expr(value, true),
+                Initializer::Block { body, .. } => body.stmts.iter().for_each(|s| w.stmt(s)),
+            }
+        }
+    }
+
+    fn locals(&mut self, unit: &ClassUnit) {
+        let file = unit.file;
+        let Some(file_index) = self.sources.files.iter().position(|f| f.file == file) else {
+            return;
+        };
+        let root = SyntaxNode::new_root(self.sources.files[file_index].green.clone());
+        let mut groups: Vec<&[crate::ir::LocalVar]> = Vec::new();
+        for m in &unit.methods {
+            if m.body.is_some() {
+                groups.push(&m.locals);
+            }
+        }
+        for init in &unit.initializers {
+            match init {
+                Initializer::Field { locals, .. } | Initializer::Block { locals, .. } => {
+                    groups.push(locals)
+                }
+            }
+        }
+        for locals in groups {
+            for var in locals {
+                if var.synthetic
+                    || var.kind != crate::ir::VarKind::Local
+                    || var.name.as_str() == "_"
+                {
+                    continue;
+                }
+                let Some(token) = root.token_at_offset(var.pos).right_biased() else {
+                    continue;
+                };
+                if token.text_range().start() != var.pos {
+                    continue;
+                }
+                let Some(parent) = token.parent() else {
+                    continue;
+                };
+                if self.tainted.covers(file, &parent) {
+                    continue;
+                }
+                if self.index.used_outside(
+                    Used::Local(file, var.pos),
+                    file,
+                    TextRange::empty(var.pos),
+                    &self.writes,
+                ) {
+                    continue;
+                }
+                self.out.push(
+                    Diagnostic::warning(em::UNUSED_LOCAL)
+                        .arg(var.name.as_str())
+                        .at(Span::new(file, token.text_range())),
+                );
+            }
+        }
+    }
+
+    fn enclosed_by_private(&self, index: usize) -> bool {
+        let classes = self.sources.classes();
+        let mut current = Some(index);
+        while let Some(i) = current {
+            let class = &classes[i];
+            if matches!(class.kind, NestKind::Local | NestKind::Anonymous) {
+                return true;
+            }
+            if self.class_flags(class.id).contains(Flags::PRIVATE) {
+                return true;
+            }
+            current = class.outer;
+        }
+        false
+    }
+
+    fn class_flags(&self, class: ClassId) -> Flags {
+        self.model
+            .complete(class)
+            .map(|i| i.flags)
+            .unwrap_or(Flags(0))
+    }
+
+    fn indirectly_used(&self, classes: &[usize]) -> FxHashSet<ClassId> {
+        let mut out = FxHashSet::default();
+        for &i in classes {
+            let id = self.sources.classes()[i].id;
+            if self.class_flags(id).contains(Flags::PRIVATE) {
+                continue;
+            }
+            let mut sup = self.model.complete(id).ok().and_then(|c| c.superclass_id());
+            while let Some(s) = sup
+                && self.sources.class_index(s).is_some()
+                && self.class_flags(s).contains(Flags::PRIVATE)
+            {
+                out.insert(s);
+                sup = self.model.complete(s).ok().and_then(|c| c.superclass_id());
+            }
+        }
+        out
+    }
+
+    fn class(&mut self, index: usize, indirect_set: &FxHashSet<ClassId>) {
+        let class = &self.sources.classes()[index];
+        let id = class.id;
+        let Some(node) = self.sources.class_node(index) else {
+            return;
+        };
+        let file = self.sources.files[class.file].file;
+        if self.tainted.covers(file, &node) {
+            return;
+        }
+        let Ok(info) = self.model.complete(id) else {
+            return;
+        };
+        let private_scope = self.enclosed_by_private(index);
+        let indirect = indirect_set.contains(&id);
+        if private_scope && matches!(class.kind, NestKind::Member | NestKind::Local) {
+            let mods = decl_modifiers(&node);
+            let indirectly = class
+                .outer
+                .is_some_and(|o| indirect_set.contains(&self.sources.classes()[o].id))
+                && !info.flags.contains(Flags::PRIVATE);
+            if !indirectly
+                && !self.index.used_outside(
+                    Used::Class(id),
+                    file,
+                    node.text_range(),
+                    &FxHashSet::default(),
+                )
+                && !excluded_by_annotation(mods.as_ref(), Kind::Type)
+                && let Some(name) =
+                    ast::TypeDecl::cast(node.clone()).and_then(|d| crate::enter::decl_name(&d))
+            {
+                let at = Span::new(file, name.text_range());
+                self.out.push(
+                    Diagnostic::warning(em::UNUSED_PRIVATE_TYPE)
+                        .arg(self.short_class(id))
+                        .at(at),
+                );
+            }
+        }
+        let Some(header) = self.sources.header(self.model, index) else {
+            return;
+        };
+        let members = self.sources.members(index);
+        if info.methods.iter().any(|m| m.flags.contains(Flags::NATIVE)) {
+            return;
+        }
+        const METHOD_SOURCE: &str = "org/junit/jupiter/params/provider/MethodSource";
+        let scope = self.sources.scope(self.model, class.file);
+        let junit = scope
+            .single
+            .get(&merapi_span::Symbol::intern("MethodSource"))
+            .is_some_and(|c| self.model.class_name(*c).as_str() == METHOD_SOURCE);
+        let method_sources = junit_method_sources(&members, junit);
+        for (i, source) in header.fields.iter().enumerate() {
+            if source.member == usize::MAX {
+                continue;
+            }
+            let Some(ast::Member::FieldDecl(decl)) = members.get(source.member) else {
+                continue;
+            };
+            let Some(declarator) = decl.declarators().nth(source.declarator) else {
+                continue;
+            };
+            let Some(field) = info.fields.get(i) else {
+                continue;
+            };
+            if !field.flags.contains(Flags::PRIVATE) && !private_scope {
+                continue;
+            }
+            if indirect && !field.flags.contains(Flags::PRIVATE) {
+                continue;
+            }
+            let fid = FieldId {
+                class: id,
+                index: i as u32,
+            };
+            if self.index.used_outside(
+                Used::Field(fid),
+                file,
+                declarator.syntax().text_range(),
+                &self.writes,
+            ) {
+                continue;
+            }
+            if self.serial_field(id, field) {
+                continue;
+            }
+            if excluded_by_annotation(decl.modifiers().as_ref(), Kind::Field) {
+                continue;
+            }
+            let Some(name) = declarator.name() else {
+                continue;
+            };
+            self.out.push(
+                Diagnostic::warning(em::UNUSED_PRIVATE_FIELD)
+                    .arg(self.short_class(id))
+                    .arg(field.name.as_str())
+                    .at(Span::new(file, name.text_range())),
+            );
+        }
+        let ctors_non_private = info
+            .methods
+            .iter()
+            .zip(header.methods.iter())
+            .any(|(m, s)| {
+                m.name.as_str() == "<init>"
+                    && !m.flags.contains(Flags::PRIVATE)
+                    && matches!(s, MethodSource::Declared { .. })
+            });
+        for (i, source) in header.methods.iter().enumerate() {
+            let MethodSource::Declared { member } = *source else {
+                continue;
+            };
+            let Some(m) = info.methods.get(i) else {
+                continue;
+            };
+            let mid = MethodId {
+                class: id,
+                index: i as u32,
+            };
+            let (decl, mods, name, end) = match members.get(member) {
+                Some(ast::Member::MethodDecl(d)) => (
+                    d.syntax().clone(),
+                    d.modifiers(),
+                    d.name(),
+                    header_end(d.throws_clause(), d.parameters()),
+                ),
+                Some(ast::Member::ConstructorDecl(d)) => (
+                    d.syntax().clone(),
+                    d.modifiers(),
+                    d.name(),
+                    header_end(d.throws_clause(), d.parameters()),
+                ),
+                _ => continue,
+            };
+            let Some(name) = name else {
+                continue;
+            };
+            if self.tainted.covers(file, &decl) {
+                continue;
+            }
+            if self.index.used_outside(
+                Used::Method(mid),
+                file,
+                decl.text_range(),
+                &FxHashSet::default(),
+            ) {
+                continue;
+            }
+            let ctor = m.name.as_str() == "<init>";
+            if ctor {
+                if m.flags.contains(Flags::PRIVATE) {
+                    if !ctors_non_private {
+                        continue;
+                    }
+                } else if !private_scope {
+                    continue;
+                }
+                if !self.ctor_reportable(id, mid, &decl, m) {
+                    continue;
+                }
+                if excluded_by_annotation(mods.as_ref(), Kind::Method) {
+                    continue;
+                }
+                let end = end.unwrap_or_else(|| name.text_range().end());
+                self.out.push(
+                    Diagnostic::warning(em::UNUSED_PRIVATE_CONSTRUCTOR)
+                        .arg(self.short_class(id))
+                        .arg(self.params(mid))
+                        .at(Span::new(
+                            file,
+                            TextRange::new(name.text_range().start(), end),
+                        )),
+                );
+                continue;
+            }
+            if m.flags.contains(Flags::ABSTRACT)
+                || (m.params.is_empty() && method_sources.contains(m.name.as_str()))
+            {
+                continue;
+            }
+            if !m.flags.contains(Flags::PRIVATE) && (!private_scope || self.overrides(id, mid, m)) {
+                continue;
+            }
+            if self.serial_method(m) {
+                continue;
+            }
+            if excluded_by_annotation(mods.as_ref(), Kind::Method) {
+                continue;
+            }
+            let end = end.unwrap_or_else(|| name.text_range().end());
+            self.out.push(
+                Diagnostic::warning(em::UNUSED_PRIVATE_METHOD)
+                    .arg(self.short_class(id))
+                    .arg(m.name.as_str())
+                    .arg(self.params(mid))
+                    .at(Span::new(
+                        file,
+                        TextRange::new(name.text_range().start(), end),
+                    )),
+            );
+        }
+    }
+
+    fn ctor_reportable(
+        &self,
+        class: ClassId,
+        ctor: MethodId,
+        decl: &SyntaxNode,
+        m: &merapi_model::MethodInfo,
+    ) -> bool {
+        if calls_this(decl) {
+            return true;
+        }
+        let Ok(info) = self.model.complete(class) else {
+            return false;
+        };
+        let Some(sup) = info.superclass_id() else {
+            return false;
+        };
+        let Ok(sinfo) = self.model.complete(sup) else {
+            return false;
+        };
+        let Some(no_arg) = sinfo
+            .methods
+            .iter()
+            .find(|s| s.name.as_str() == "<init>" && s.params.is_empty())
+        else {
+            return false;
+        };
+        if no_arg.flags.contains(Flags::PRIVATE) && !self.same_outermost(class, sup) {
+            return false;
+        }
+        if !no_arg.flags.intersects(Flags(
+            Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0,
+        )) && self.model.class_package(class) != self.model.class_package(sup)
+        {
+            return false;
+        }
+        if m.flags.contains(Flags::PUBLIC)
+            && m.params.is_empty()
+            && info.flags.contains(Flags::STATIC)
+            && self.is_subclass_of(class, "java/io/Externalizable")
+        {
+            return false;
+        }
+        let _ = ctor;
+        true
+    }
+
+    fn same_outermost(&self, a: ClassId, b: ClassId) -> bool {
+        self.outermost(a) == self.outermost(b)
+    }
+
+    fn outermost(&self, class: ClassId) -> ClassId {
+        let mut c = class;
+        while let Ok(info) = self.model.complete(c) {
+            match info.nesting {
+                Nesting::Member { outer: o } => c = o,
+                Nesting::Local { enclosing: o } | Nesting::Anonymous { enclosing: o } => c = o,
+                Nesting::TopLevel => break,
+            }
+        }
+        c
+    }
+
+    fn is_subclass_of(&self, class: ClassId, name: &str) -> bool {
+        self.model
+            .find(name)
+            .is_some_and(|base| self.mtypes.is_subclass(class, base))
+    }
+
+    fn serial_field(&self, class: ClassId, field: &merapi_model::FieldInfo) -> bool {
+        let flags = Flags(Flags::STATIC.0 | Flags::FINAL.0);
+        if !field.flags.contains(flags) {
+            return false;
+        }
+        let serial = match field.name.as_str() {
+            "serialVersionUID" => {
+                matches!(field.ty, Type::Primitive(merapi_model::PrimitiveType::Long))
+            }
+            "serialPersistentFields" => match &field.ty {
+                Type::Array(e) => {
+                    e.class_id().map(|c| self.model.class_name(c).to_string())
+                        == Some("java/io/ObjectStreamField".to_string())
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        serial && self.is_subclass_of(class, "java/io/Serializable")
+    }
+
+    fn serial_method(&self, m: &merapi_model::MethodInfo) -> bool {
+        if m.flags.contains(Flags::STATIC) {
+            return false;
+        }
+        matches!(
+            (m.name.as_str(), m.descriptor.as_str()),
+            ("readObject", "(Ljava/io/ObjectInputStream;)V")
+                | ("writeObject", "(Ljava/io/ObjectOutputStream;)V")
+                | ("readResolve", "()Ljava/lang/Object;")
+                | ("writeReplace", "()Ljava/lang/Object;")
+        )
+    }
+
+    fn overrides(&self, class: ClassId, mid: MethodId, m: &merapi_model::MethodInfo) -> bool {
+        if m.flags.contains(Flags::STATIC) {
+            return false;
+        }
+        let this = self.mtypes.declared_type(class);
+        for sup in self.mtypes.closure(&this).iter() {
+            let Some(sc) = sup.class_id() else {
+                continue;
+            };
+            if sc == class {
+                continue;
+            }
+            let Ok(info) = self.model.complete(sc) else {
+                continue;
+            };
+            for (j, other) in info.methods.iter().enumerate() {
+                if other.name != m.name
+                    || other.params.len() != m.params.len()
+                    || other
+                        .flags
+                        .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
+                {
+                    continue;
+                }
+                let oid = MethodId {
+                    class: sc,
+                    index: j as u32,
+                };
+                if self.mtypes.overrides(mid, oid, class, false) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn short_class(&self, class: ClassId) -> String {
+        let Ok(info) = self.model.complete(class) else {
+            return String::new();
+        };
+        let mut name = match info.nesting {
+            Nesting::Member { outer }
+                if info
+                    .flags
+                    .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0)) =>
+            {
+                format!("{}.{}", self.raw_short(outer), info.simple_name)
+            }
+            Nesting::Member { outer } => {
+                format!("{}.{}", self.short_class(outer), info.simple_name)
+            }
+            Nesting::Anonymous { .. } => {
+                let base = info
+                    .interfaces
+                    .first()
+                    .or(info.superclass.as_ref())
+                    .map(|t| self.short_type(t))
+                    .unwrap_or_default();
+                return format!("new {base}(){{}}");
+            }
+            _ => info.simple_name.to_string(),
+        };
+        if !info.type_params.is_empty() {
+            let vars: Vec<String> = info
+                .type_params
+                .iter()
+                .map(|v| self.type_var_name(*v))
+                .collect();
+            name.push('<');
+            name.push_str(&vars.join(","));
+            name.push('>');
+        }
+        name
+    }
+
+    fn type_var_name(&self, v: merapi_model::TypeVarId) -> String {
+        if let Ok(info) = self.model.complete(v.class)
+            && let Some(var) = info.type_vars.get(v.index as usize)
+        {
+            return var.name.to_string();
+        }
+        self.model
+            .type_var_info(v)
+            .map(|i| i.name.to_string())
+            .unwrap_or_default()
+    }
+
+    fn short_type(&self, t: &Type) -> String {
+        match t {
+            Type::Primitive(p) => p.keyword().to_string(),
+            Type::Array(e) => format!("{}[]", self.short_type(e)),
+            Type::TypeVar(v) => self.type_var_name(*v),
+            Type::Class(c) => {
+                let base = match (&c.outer, self.model.complete(c.class).map(|i| i.nesting)) {
+                    (Some(outer), _) => {
+                        format!("{}.{}", self.short_type(outer), self.simple(c.class))
+                    }
+                    (None, Ok(Nesting::Member { outer })) => {
+                        format!("{}.{}", self.raw_short(outer), self.simple(c.class))
+                    }
+                    _ => self.simple(c.class),
+                };
+                if c.args.is_empty() {
+                    base
+                } else {
+                    let args: Vec<String> = c.args.iter().map(|a| self.short_type(a)).collect();
+                    format!("{base}<{}>", args.join(","))
+                }
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => "?".to_string(),
+                Wildcard::Extends(b) => format!("? extends {}", self.short_type(b)),
+                Wildcard::Super(b) => format!("? super {}", self.short_type(b)),
+            },
+            Type::Void => "void".to_string(),
+            _ => String::new(),
+        }
+    }
+
+    fn raw_short(&self, class: ClassId) -> String {
+        match self.model.complete(class).map(|i| i.nesting) {
+            Ok(Nesting::Member { outer }) => {
+                format!("{}.{}", self.raw_short(outer), self.simple(class))
+            }
+            _ => self.simple(class),
+        }
+    }
+
+    fn simple(&self, class: ClassId) -> String {
+        self.model
+            .complete(class)
+            .map(|i| i.simple_name.to_string())
+            .unwrap_or_default()
+    }
+
+    fn params(&self, m: MethodId) -> String {
+        let Some(info) = self.model.method(m) else {
+            return String::new();
+        };
+        let varargs = info.flags.contains(Flags::VARARGS);
+        let n = info.params.len();
+        info.params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match p {
+                Type::Array(e) if varargs && i + 1 == n => format!("{}...", self.short_type(e)),
+                _ => self.short_type(p),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn junit_method_sources(members: &[ast::Member], imported: bool) -> FxHashSet<String> {
+    let mut out = FxHashSet::default();
+    for member in members {
+        let ast::Member::MethodDecl(m) = member else {
+            continue;
+        };
+        let Some(mods) = m.modifiers() else {
+            continue;
+        };
+        for a in mods.annotations() {
+            let is_source = a.name().is_some_and(|n| {
+                let text = n.text();
+                (imported && text == "MethodSource")
+                    || text == "org.junit.jupiter.params.provider.MethodSource"
+            });
+            if !is_source {
+                continue;
+            }
+            let value = a.args().and_then(|args| {
+                let pairs: Vec<SyntaxNode> = args
+                    .syntax()
+                    .children()
+                    .filter(|c| c.kind() == merapi_syntax::SyntaxKind::ANNOTATION_PAIR)
+                    .collect();
+                if pairs.is_empty() {
+                    return Some(args.syntax().clone());
+                }
+                pairs.into_iter().find(|p| {
+                    ast::AnnotationPair::cast(p.clone())
+                        .and_then(|p| p.name())
+                        .is_some_and(|n| n.text() == "value")
+                })
+            });
+            match value {
+                Some(node) => out.extend(string_values(&node, members)),
+                None => {
+                    if let Some(name) = m.name() {
+                        out.insert(name.text().to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn string_values(node: &SyntaxNode, members: &[ast::Member]) -> Vec<String> {
+    use merapi_syntax::SyntaxKind::*;
+    let constant = |name: &str| -> Option<String> {
+        members.iter().find_map(|m| {
+            let ast::Member::FieldDecl(f) = m else {
+                return None;
+            };
+            let d = f
+                .declarators()
+                .find(|d| d.name().is_some_and(|n| n.text() == name))?;
+            let init = d.initializer()?;
+            let tok = init.syntax().first_token()?;
+            (init.syntax().kind() == LITERAL && tok.kind() == STRING_LITERAL)
+                .then(|| tok.text().trim_matches('"').to_string())
+        })
+    };
+    let concat = |e: &SyntaxNode| -> Option<String> {
+        let mut out = String::new();
+        for t in e
+            .descendants_with_tokens()
+            .filter_map(|t| t.into_token())
+            .filter(|t| !t.kind().is_trivia())
+        {
+            match t.kind() {
+                STRING_LITERAL => out.push_str(t.text().trim_matches('"')),
+                IDENT => out.push_str(&constant(t.text())?),
+                PLUS | L_PAREN | R_PAREN => {}
+                _ => return None,
+            }
+        }
+        Some(out)
+    };
+    let mut values = Vec::new();
+    for e in node.children() {
+        if e.kind() == ELEMENT_VALUE_ARRAY {
+            values.extend(e.children().filter_map(|c| concat(&c)));
+        } else if e.kind() != NAME {
+            values.extend(concat(&e));
+        }
+    }
+    values
+}
+
+fn calls_this(decl: &SyntaxNode) -> bool {
+    let Some(body) = decl.children().find_map(ast::Block::cast) else {
+        return false;
+    };
+    let Some(first) = body.syntax().children().next() else {
+        return false;
+    };
+    first
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| !t.kind().is_trivia())
+        .is_some_and(|t| t.kind() == merapi_syntax::SyntaxKind::THIS_KW)
+        && first
+            .descendants()
+            .any(|n| n.kind() == merapi_syntax::SyntaxKind::METHOD_CALL)
+}
+
+fn header_end(
+    throws: Option<ast::ThrowsClause>,
+    params: Option<ast::ParameterList>,
+) -> Option<TextSize> {
+    throws
+        .map(|t| t.syntax().text_range().end())
+        .or_else(|| params.map(|p| p.syntax().text_range().end()))
+}
+
+fn decl_modifiers(node: &SyntaxNode) -> Option<ast::Modifiers> {
+    node.children().find_map(ast::Modifiers::cast)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Type,
+    Field,
+    Method,
+}
+
+fn excluded_by_annotation(mods: Option<&ast::Modifiers>, kind: Kind) -> bool {
+    let Some(mods) = mods else {
+        return false;
+    };
+    for a in mods.annotations() {
+        let Some(name) = a.name() else {
+            continue;
+        };
+        let text = name.text();
+        let simple = text.rsplit('.').next().unwrap_or(&text).to_string();
+        match simple.as_str() {
+            "SuppressWarnings" | "Deprecated" | "SafeVarargs" => {}
+            "NonNull" | "Nullable" | "NonNullByDefault" => {}
+            "Inject" | "Autowired" => {
+                if kind != Kind::Field {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+struct Writes<'o> {
+    file: FileId,
+    out: &'o mut FxHashSet<(FileId, TextSize)>,
+}
+
+impl Writes<'_> {
+    fn stmt(&mut self, s: &Stmt) {
+        if let StmtKind::Expr(e) = &s.kind {
+            self.expr(e, false);
+            return;
+        }
+        let mut exprs: Vec<&Expr> = Vec::new();
+        let mut stmts: Vec<&Stmt> = Vec::new();
+        s.for_each_part(&mut |e| exprs.push(e), &mut |st| stmts.push(st));
+        for e in exprs {
+            self.expr(e, true);
+        }
+        for st in stmts {
+            self.stmt(st);
+        }
+    }
+
+    fn target(&mut self, t: &Expr) {
+        if matches!(
+            t.kind,
+            ExprKind::Field { .. }
+                | ExprKind::StaticField { .. }
+                | ExprKind::Local(_)
+                | ExprKind::Captured { .. }
+        ) {
+            self.out.insert((self.file, t.pos));
+        }
+    }
+
+    fn expr(&mut self, e: &Expr, value: bool) {
+        match &e.kind {
+            ExprKind::Assign { target, .. } => self.target(target),
+            ExprKind::CompoundAssign { target, .. } | ExprKind::IncDec { target, .. }
+                if !value
+                    && (matches!(target.ty, Type::Primitive(_))
+                        || matches!(
+                            target.kind,
+                            ExprKind::Local(_) | ExprKind::Captured { .. }
+                        )) =>
+            {
+                self.target(target)
+            }
+            ExprKind::Lambda(l) => {
+                l.body.stmts.iter().for_each(|s| self.stmt(s));
+                return;
+            }
+            ExprKind::Let { stmts, expr } => {
+                stmts.iter().for_each(|s| self.stmt(s));
+                self.expr(expr, value);
+                return;
+            }
+            ExprKind::Switch(sw) => {
+                self.expr(&sw.selector, true);
+                for c in &sw.cases {
+                    if let Some(g) = &c.guard {
+                        self.expr(g, true);
+                    }
+                    c.stmts.iter().for_each(|s| self.stmt(s));
+                }
+                return;
+            }
+            _ => {}
+        }
+        let mut children: Vec<&Expr> = Vec::new();
+        e.for_each_child(&mut |c| children.push(c));
+        for c in children {
+            self.expr(c, true);
+        }
+    }
+}

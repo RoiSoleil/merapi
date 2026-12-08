@@ -410,6 +410,11 @@ impl Attr<'_, '_> {
     }
 
     pub fn check_deprecated_cand(&mut self, cand: &Cand, at: Span) {
+        if let Some(m) = cand.method {
+            self.cx
+                .sources
+                .record_use(crate::unused::Used::Method(m), at.file, at.range.start());
+        }
         if cand.flags.contains(merapi_model::Flags::PREVIEW_API) {
             let (tvars, params) = self.declared_signature(cand);
             let mut tys = tvars;

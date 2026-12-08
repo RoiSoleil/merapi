@@ -1004,6 +1004,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.lint_static_select("method", cand.owner, at);
         }
         self.check_deprecated_cand(&cand, at);
+        if via_static_import {
+            self.cx.sources.record_static_import(
+                self.cx.scope.file_index,
+                site_class,
+                merapi_span::Symbol::intern(&name),
+            );
+        }
         if cand.flags.contains(Flags::RESTRICTED) {
             let (desc, _) = self.method_desc(&cand);
             let owner = self.types().class_symbol(cand.owner);
