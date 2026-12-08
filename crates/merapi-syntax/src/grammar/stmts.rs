@@ -635,6 +635,13 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
             match kind {
                 None => p.error_here(messages::ILLEGAL_START_OF_STMT),
                 Some(EXPR_STMT | BLOCK | THROW_STMT) => {}
+                Some(LOCAL_VAR_DECL) => {
+                    let range = p.last_declarator_name.unwrap_or(start);
+                    p.push_error_force(range, messages::VARIABLE_NOT_ALLOWED);
+                }
+                Some(CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL) => {
+                    p.push_error(start, messages::CLASS_NOT_ALLOWED, vec![]);
+                }
                 Some(_) => p.push_error(start, messages::SWITCH_CASE_UNEXPECTED_STATEMENT, vec![]),
             }
         }

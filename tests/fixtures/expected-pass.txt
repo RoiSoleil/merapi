@@ -772,3 +772,4 @@ errors/preview28-return-before-implicit-super
 errors/early-indirect-outer-capture
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
+errors/switch-rule-declarations
