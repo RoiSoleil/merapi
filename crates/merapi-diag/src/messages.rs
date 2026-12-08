@@ -117,7 +117,15 @@ pub const PREVIEW_DISABLED_CLASSFILE: MessageKey = MessageKey {
     merapi: "class file for {0} uses preview features of Java SE {1}: use `--enable-preview` to load it",
     javac: "class file for {0} uses preview features of Java SE {1}.\n  (use --enable-preview to allow loading of class files which contain preview features)",
     ecj: "class file for {0} uses preview features of Java SE {1}.",
-    raw: "compiler.err.preview.feature.disabled.classfile: {0}, {1}",
+    raw: "compiler.err.preview.feature.disabled.classfile: {0:file}, {1}",
+};
+
+pub const PREVIEW_FEATURE_USE_CLASSFILE: MessageKey = MessageKey {
+    code: "M0023",
+    merapi: "class file for {0} uses preview features of Java SE {1}",
+    javac: "class file for {0} uses preview features of Java SE {1}.",
+    ecj: "class file for {0} uses preview features of Java SE {1}.",
+    raw: "compiler.warn.preview.feature.use.classfile: {0:file}, {1}",
 };
 
 pub const BAD_SOURCE_NO_MODULE: MessageKey = MessageKey {

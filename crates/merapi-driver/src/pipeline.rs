@@ -395,6 +395,37 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+fn preview_classfiles(
+    model: &Model,
+    options: &Options,
+    reporter: &crate::report::Reporter<'_, '_, '_>,
+) -> Vec<Diagnostic> {
+    let enabled = options.flags.iter().any(|f| f == "--enable-preview");
+    let lint = reporter
+        .lint
+        .is_enabled(merapi_check::lint::category_bit("preview"));
+    model
+        .take_preview_classfiles()
+        .into_iter()
+        .filter(|_| !enabled || lint)
+        .map(|(path, major)| {
+            let shown = merapi_diag::display_path(&path);
+            let release = major.saturating_sub(44).to_string();
+            let key = if enabled {
+                messages::PREVIEW_FEATURE_USE_CLASSFILE
+            } else {
+                messages::PREVIEW_DISABLED_CLASSFILE
+            };
+            let d = if enabled {
+                Diagnostic::warning(key).lint("preview")
+            } else {
+                Diagnostic::error(key)
+            };
+            d.arg(shown).arg(release)
+        })
+        .collect()
+}
+
 fn classfile_warnings(
     model: &Model,
     sources: &SourceMap,
@@ -1105,6 +1136,7 @@ pub fn compile(
         reporter.emit(&entered.diagnostics);
         reporter.times.mark("enter");
         let header_diags = sources_db.complete_all(&model);
+        reporter.emit(&preview_classfiles(&model, options, &reporter));
         reporter.emit(&header_diags);
         reporter.times.mark("complete");
         if enter_only {
@@ -1467,6 +1499,7 @@ pub fn compile(
             })
             .collect();
         reporter.emit(&leftovers);
+        reporter.emit(&preview_classfiles(&model, options, &reporter));
         if classfile_notes {
             let options = merapi_model::ClassfileLintOptions {
                 javac: lint_javac,

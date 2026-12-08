@@ -217,6 +217,7 @@ pub struct Model {
     classfile_lint: std::sync::atomic::AtomicU8,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
+    preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
 }
 
 thread_local! {
@@ -353,6 +354,7 @@ impl Model {
             requested_sources: parking_lot::Mutex::new(Vec::new()),
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
+            preview_classfiles: parking_lot::Mutex::new(Vec::new()),
         })
     }
 
@@ -473,6 +475,10 @@ impl Model {
 
     pub fn unnamed_module_jars(&self) -> &[PathBuf] {
         &self.unnamed_jars
+    }
+
+    pub fn take_preview_classfiles(&self) -> Vec<(PathBuf, u16)> {
+        std::mem::take(&mut *self.preview_classfiles.lock())
     }
 
     pub fn enable_classfile_lint(&self, full: bool, reject_param_annotations: bool) {
@@ -1607,6 +1613,12 @@ impl Model {
             ClassSource::ClassPath(i) => {
                 let entry = &self.class_path[*i as usize];
                 let bytes = entry.read(name)?.ok_or_else(not_found)?;
+                if bytes.get(4..6) == Some(&[0xFF, 0xFF][..]) {
+                    let major = u16::from_be_bytes([bytes[6], bytes[7]]);
+                    self.preview_classfiles
+                        .lock()
+                        .push((entry_class_file(entry, name), major));
+                }
                 let mode = self.classfile_lint.load(Ordering::Relaxed);
                 if mode == 0 {
                     return reader::read_class(self, class, &bytes);

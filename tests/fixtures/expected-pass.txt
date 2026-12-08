@@ -736,3 +736,5 @@ errors/early-field-read-disabled
 errors/preview28-early-field-refs
 errors/preview28-strict-flow
 lints/preview28-value-serial
+lints/preview28-classfile
+errors/preview28-classfile-disabled
