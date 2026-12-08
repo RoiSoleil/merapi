@@ -1377,6 +1377,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if level.early {
                         let owner = self.types().class_display(level.class);
                         self.error(messages::NO_ENCL_INSTANCE_IN_SCOPE, at, &[owner]);
+                        if self.cx.sources.options.ecj.active {
+                            return Expr::error(pos);
+                        }
                     } else if !level.instance {
                         let params = self.types().display_list(&cand.params);
                         let owner = self.types().class_symbol(site_class);

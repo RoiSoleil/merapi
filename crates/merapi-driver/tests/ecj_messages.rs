@@ -423,3 +423,28 @@ class D {
         ]
     );
 }
+
+const EARLY_OUTER_CALL: &str = "public class M3 {
+    class A {
+        void m(int i) {}
+
+        A(int k) {
+            Runnable r = new Runnable() {
+                public void run() {
+                    int y;
+                    m(y);
+                }
+            };
+            super();
+        }
+    }
+}
+";
+
+#[test]
+fn early_outer_call_arguments_are_not_flow_analyzed_in_ecj_mode() {
+    let Some(lines) = ecj_problems(&[("M3.java", EARLY_OUTER_CALL)], &["--release", "25"]) else {
+        return;
+    };
+    assert!(lines.iter().all(|l| !l.contains("initialized")), "{lines:?}");
+}
