@@ -34,6 +34,7 @@ pub mod lint_messages;
 pub type Green = rowan::GreenNode;
 pub mod deadcode;
 pub mod ecj_messages;
+pub mod ecj_spans;
 mod hiding;
 mod lints;
 pub mod lower;

@@ -1325,7 +1325,11 @@ pub fn compile(
             if !stop(CompileState::Flow, reporter.error_count())
                 && let Some((flow, warn)) = flow
             {
-                reporter.emit(&flow);
+                if options.ecj.is_some() {
+                    reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &flow));
+                } else {
+                    reporter.emit(&flow);
+                }
                 if jdk < 25 || !stop(CompileState::Warn, reporter.error_count()) {
                     reporter.emit(&warn);
                 }

@@ -338,10 +338,16 @@ pub(crate) fn trimmed_range(node: &SyntaxNode) -> TextRange {
 
 pub(crate) fn statement_range(node: &SyntaxNode) -> TextRange {
     let range = trimmed_range(node);
-    let explicit_ctor = node
-        .first_token()
-        .is_some_and(|t| matches!(t.text(), "super" | "this"))
-        && node.kind() == merapi_syntax::SyntaxKind::METHOD_CALL;
+    let explicit_ctor = node.kind() == merapi_syntax::SyntaxKind::METHOD_CALL
+        && node
+            .children()
+            .find(|n| n.kind() == merapi_syntax::SyntaxKind::ARG_LIST)
+            .and_then(|args| args.first_token())
+            .and_then(|t| {
+                std::iter::successors(t.prev_token(), |t| t.prev_token())
+                    .find(|t| !t.kind().is_trivia())
+            })
+            .is_some_and(|t| matches!(t.text(), "super" | "this"));
     if explicit_ctor
         && let Some(semi) = node
             .last_token()
