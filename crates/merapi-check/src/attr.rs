@@ -1995,6 +1995,13 @@ pub fn attribute_with<'a>(
                         attr.suppress |=
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                         let value = attr.initializer(&init, &finfo.ty);
+                        if attr.value_early && mentions_enclosing(&value) {
+                            attr.diags.push(crate::enter::not_implemented(
+                                cx.file,
+                                init.syntax(),
+                                "reading an enclosing instance or captured variable in a value class field initializer",
+                            ));
+                        }
                         diagnostics.extend(attr.diags);
                         initializers.push(Initializer::Field {
                             is_static,
@@ -2430,4 +2437,16 @@ fn green_has_ident(g: &rowan::GreenNodeData) -> bool {
         rowan::NodeOrToken::Node(n) => green_has_ident(n),
         rowan::NodeOrToken::Token(t) => merapi_syntax::SyntaxKind::from_raw(t.kind().0) == IDENT,
     })
+}
+
+fn mentions_enclosing(e: &Expr) -> bool {
+    if matches!(
+        e.kind,
+        ExprKind::OuterThis { .. } | ExprKind::Captured { .. }
+    ) {
+        return true;
+    }
+    let mut found = false;
+    e.for_each_child(&mut |c| found = found || mentions_enclosing(c));
+    found
 }

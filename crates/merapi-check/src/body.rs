@@ -427,9 +427,15 @@ pub fn method(
             generated: false,
         };
         let rest: Vec<ast::Stmt> = stmts_iter.collect();
+        let saved = attr.in_prologue;
+        if implicit_super.is_some() {
+            attr.in_prologue = true;
+            attr.prologue_returned = false;
+        }
         for s in rest {
             attr.stmt_into(&s, &mut prologue);
         }
+        attr.in_prologue = saved;
         if compact {
             let end_pos = b.syntax().text_range().end();
             let assigns = attr.component_assignments(&params, end_pos);
