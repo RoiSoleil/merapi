@@ -2044,7 +2044,20 @@ impl Sources {
                 } else {
                     "class"
                 };
-                format!("{kind} {}", self.source_class_name(i))
+                if self.syms.raw {
+                    return format!("{kind} {}", self.source_class_name(i));
+                }
+                let classes = self.classes();
+                let mut current = c;
+                let mut name = current.simple_name.to_string();
+                while current.kind == NestKind::Member
+                    && current.has_outer_this
+                    && let Some(o) = current.outer
+                {
+                    current = &classes[o];
+                    name = format!("{}.{name}", current.simple_name);
+                }
+                format!("{kind} {name}")
             }
             None => types.location(class),
         }

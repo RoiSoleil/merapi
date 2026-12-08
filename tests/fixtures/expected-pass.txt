@@ -805,3 +805,4 @@ basic/preview28-early-reads-patterns
 basic/preview28-early-reads-ctors
 errors/restricted-names-patterns
 errors/cyclic-type-var-owners
+errors/nested-class-location
