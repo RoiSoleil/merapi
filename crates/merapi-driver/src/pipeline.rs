@@ -1200,7 +1200,9 @@ pub fn compile(
                     .diagnostics
                     .iter()
                     .any(|d| d.severity == merapi_diag::Severity::Error);
-                !stop(CompileState::Flow, 1) || (clean && !stop(CompileState::Flow, 0))
+                options.ecj.is_some()
+                    || !stop(CompileState::Flow, 1)
+                    || (clean && !stop(CompileState::Flow, 0))
             })
             .collect();
         let this_escape = reporter
@@ -1214,7 +1216,7 @@ pub fn compile(
                 c.get("org.eclipse.jdt.core.compiler.problem.deadCodeInTrivialIfStatement")
                     == "enabled"
             });
-        let mut use_index = (ecj_unused_private || ecj_dead_code.is_some()).then(|| {
+        let mut use_index = options.ecj.is_some().then(|| {
             let errors = entered
                 .diagnostics
                 .iter()
@@ -1316,17 +1318,32 @@ pub fn compile(
                 deferred_lints = rest;
                 reporter.emit(&mine);
             }
-            reporter.emit(&a.diagnostics);
+            if options.ecj.is_some() {
+                reporter.emit(&merapi_check::ecj_spans::adjust(
+                    &sources_db,
+                    &a.diagnostics,
+                ));
+            } else {
+                reporter.emit(&a.diagnostics);
+            }
             if let Some(node) = sources_db.class_node(i) {
                 let file = sources_db.files[sources_db.classes()[i].file].file;
                 reporter.attributed(file, node.text_range());
                 attributed_files.insert(file);
             }
-            if !stop(CompileState::Flow, reporter.error_count())
+            if (options.ecj.is_some() || !stop(CompileState::Flow, reporter.error_count()))
                 && let Some((flow, warn)) = flow
             {
-                if options.ecj.is_some() {
-                    reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &flow));
+                if let Some((_, tainted)) = &use_index {
+                    let kept: Vec<Diagnostic> = flow
+                        .into_iter()
+                        .filter(|d| {
+                            d.primary.as_ref().is_none_or(|l| {
+                                !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
+                            })
+                        })
+                        .collect();
+                    reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));
                 } else {
                     reporter.emit(&flow);
                 }

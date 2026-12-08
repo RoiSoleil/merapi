@@ -87,6 +87,17 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn ecj_site_name(&self, site: &Type, class: ClassId) -> String {
+        if !self.cx.sources.options.ecj.active {
+            return self.types().class_symbol(class);
+        }
+        let short = Short(self.model());
+        match site {
+            Type::Class(_) => short.short_type(site),
+            _ => short.short_class(class),
+        }
+    }
+
     pub(crate) fn check_local_hiding(&self, name: Symbol, kind: VarKind, pos: TextSize) {
         let checks = self.cx.sources.options.ecj;
         if !checks.local_hiding || name.as_str() == "_" || self.lookup_local(name).is_some() {

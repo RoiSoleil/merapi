@@ -55,7 +55,7 @@ struct Ctx {
     continues: Reach,
 }
 
-struct Dead<'a> {
+pub(crate) struct Dead<'a> {
     file: FileId,
     constants: &'a FxHashMap<TextSize, bool>,
     trivial_if: bool,
@@ -269,7 +269,7 @@ impl Dead<'_> {
         }
     }
 
-    fn stmt_range(s: &SyntaxNode) -> TextRange {
+    pub(crate) fn stmt_range(s: &SyntaxNode) -> TextRange {
         match s.kind() {
             EXPR_STMT => s
                 .children()

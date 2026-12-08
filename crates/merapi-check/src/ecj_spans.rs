@@ -45,6 +45,74 @@ fn class_name(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
     Some(name.text_range())
 }
 
+fn unreachable_statement(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
+    let token = root.token_at_offset(pos).right_biased()?;
+    let stmt = token
+        .parent_ancestors()
+        .take_while(|n| n.text_range().start() == pos)
+        .filter(|n| ast::Stmt::can_cast(n.kind()))
+        .last()?;
+    Some(crate::deadcode::Dead::stmt_range(&stmt))
+}
+
+fn method_name(call: &SyntaxNode) -> Option<TextRange> {
+    let args = call.children().find(|n| n.kind() == ARG_LIST)?;
+    let name = std::iter::successors(args.first_token()?.prev_token(), |t| t.prev_token())
+        .find(|t| !t.kind().is_trivia())?;
+    Some(name.text_range())
+}
+
+fn whole_expression(root: &SyntaxNode, range: TextRange) -> Option<TextRange> {
+    let token = root.token_at_offset(range.start()).right_biased()?;
+    let mut best = None;
+    for n in token.parent_ancestors() {
+        let r = trimmed_range(&n);
+        if r.start() > range.start() || r.end() < range.end() {
+            continue;
+        }
+        if r.end() != range.end() {
+            break;
+        }
+        if ast::Expr::can_cast(n.kind()) {
+            best = Some(r);
+        } else if n.kind() != ARG_LIST {
+            break;
+        }
+    }
+    best
+}
+
+fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> Option<TextRange> {
+    if key == messages::CANT_RESOLVE_METHOD || key == messages::REF_AMBIGUOUS {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let call = token
+            .parent_ancestors()
+            .find(|n| n.kind() == METHOD_CALL && n.text_range().contains_range(range))?;
+        let name = method_name(&call)?;
+        return range.contains_range(name).then_some(name);
+    }
+    if key == messages::UNEXPECTED_RETURN_VALUE {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let ret = token.parent_ancestors().find(|n| n.kind() == RETURN_STMT)?;
+        return Some(trimmed_range(&ret));
+    }
+    if key == messages::INCOMPATIBLE_TYPES
+        || key == messages::POSSIBLE_LOSS
+        || key == messages::UNCHECKED_ASSIGN
+        || key == messages::UNCHECKED_CAST_TO_TYPE
+        || key == messages::INCONVERTIBLE_CAST
+        || key == messages::INCOMPARABLE_TYPES
+        || key == messages::INCOMPATIBLE_IN_CONDITIONAL
+        || key == messages::POSSIBLE_LOSS_IN_CONDITIONAL
+    {
+        if range.is_empty() {
+            return None;
+        }
+        return whole_expression(root, range);
+    }
+    None
+}
+
 pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {
     diagnostics
         .iter()
@@ -53,9 +121,6 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
             let Some(label) = d.primary.as_mut() else {
                 return d;
             };
-            if !label.span.range.is_empty() {
-                return d;
-            }
             let Some(file) = sources.files.iter().find(|f| f.file == label.span.file) else {
                 return d;
             };
@@ -64,11 +129,20 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
             if pos >= root.text_range().end() {
                 return d;
             }
+            if let Some(range) = widen(&root, label.span.range, d.key) {
+                label.span = Span::new(label.span.file, range);
+                return d;
+            }
+            if !label.span.range.is_empty() {
+                return d;
+            }
             let key = d.key;
             let range = if key == messages::UNREPORTED_EXCEPTION {
                 exception_site(&root, pos)
             } else if key == messages::UNREPORTED_EXCEPTION_DEFAULT_CTOR {
                 class_name(&root, pos)
+            } else if key == messages::UNREACHABLE {
+                unreachable_statement(&root, pos)
             } else {
                 None
             };

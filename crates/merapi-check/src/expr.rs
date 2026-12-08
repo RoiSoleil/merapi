@@ -879,7 +879,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     _ => self.types().location(site_class),
                 };
                 let args_text = self.arg_list(&cargs.exprs);
-                let simple = self.types().class_symbol(site_class);
+                let simple = self.ecj_site_name(&site_ty, site_class);
                 self.error(
                     messages::CANT_RESOLVE_METHOD,
                     at,
@@ -968,7 +968,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(messages::PRIVATE_ACCESS, at, &[desc, owner]);
             } else {
                 let location = self.types().location(site_class);
-                let simple = self.types().class_symbol(site_class);
+                let simple = self.ecj_site_name(&site_ty, site_class);
                 self.error(
                     messages::CANT_RESOLVE_METHOD,
                     at,

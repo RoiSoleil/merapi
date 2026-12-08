@@ -220,6 +220,23 @@ impl Tainted {
                 .any(|n| self.flow.contains(&(file, n.text_range())))
     }
 
+    pub fn covers_at(&self, sources: &Sources, file: FileId, pos: TextSize) -> bool {
+        if self.ranges.is_empty() {
+            return false;
+        }
+        let Some(f) = sources.files.iter().find(|f| f.file == file) else {
+            return false;
+        };
+        let root = SyntaxNode::new_root(f.green.clone());
+        if pos >= root.text_range().end() {
+            return false;
+        }
+        root.token_at_offset(pos)
+            .right_biased()
+            .and_then(|t| t.parent())
+            .is_some_and(|n| self.covers(file, &n))
+    }
+
     pub(crate) fn covers(&self, file: FileId, node: &SyntaxNode) -> bool {
         !self.ranges.is_empty()
             && node
