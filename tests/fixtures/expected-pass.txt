@@ -945,3 +945,5 @@ errors/sealed-member-permits-order
 errors/supertype-kind-positions
 errors/receiver-qualifier-access
 lints/deprecation-method-type-var-shadow
+errors/functional-class-weaker-access
+errors/intersection-bound-weaker-access

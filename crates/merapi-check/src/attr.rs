@@ -2003,6 +2003,7 @@ pub fn attribute_with<'a>(
     let mut annotate_diagnostics = anno_diags.annotate;
     let mut validate_diagnostics = anno_diags.validate;
     diagnostics.extend(anno_diags.attr);
+    diagnostics.extend(cx.check_type_param_bounds(&info.type_params, &class_node));
     diagnostics.extend(crate::sealed::check(&cx));
     diagnostics.extend(cx.check_value_supertype());
     diagnostics.extend(cx.check_implementations());
@@ -2296,6 +2297,10 @@ pub fn attribute_with<'a>(
             | ast::Member::ConstructorDecl(_)
             | ast::Member::CompactConstructorDecl(_) => {
                 if let Some(mi) = method_of_member(member_index) {
+                    diagnostics.extend(cx.check_type_param_bounds(
+                        &cx.info.methods[mi].type_params,
+                        member.syntax(),
+                    ));
                     diagnostics.extend(crate::records::check_member(&cx, mi, member));
                     diagnostics.extend(cx.check_method_override(mi, member));
                     let (unit, d) = crate::body::method(&cx, mi, member);

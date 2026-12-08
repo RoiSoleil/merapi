@@ -3,7 +3,7 @@ use merapi_model::{ClassId, Flags, MethodId, MethodInfo, Type, TypeVarId};
 use merapi_span::{Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{
     BLOCK, CLASS_BODY, COMPACT_CONSTRUCTOR_DECL, CONSTRUCTOR_DECL, ENUM_BODY, EXPR_STMT,
-    LAMBDA_EXPR, METHOD_CALL, METHOD_DECL, RETURN_STMT,
+    LAMBDA_EXPR, METHOD_CALL, METHOD_DECL, RETURN_STMT, TYPE_PARAMETER, TYPE_PARAMETERS,
 };
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -877,6 +877,118 @@ impl ClassCx<'_> {
                 };
                 self.check_override_pair(&mut out, pos, &imp, &abs);
             }
+        }
+        out
+    }
+
+    pub fn check_synthetic_implementations(
+        &self,
+        bounds: &[Type],
+        pos: TextSize,
+    ) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        let Some(mt) = self.types.mt else {
+            return out;
+        };
+        let sup = bounds
+            .first()
+            .and_then(Type::class_id)
+            .filter(|&c| !self.is_interface_class(c))
+            .unwrap_or(self.syms.object);
+        let site = match bounds {
+            [one] => one.clone(),
+            _ => mt.make_intersection(bounds.to_vec()),
+        };
+        let closure: Vec<ClassId> = mt
+            .closure(&site)
+            .iter()
+            .filter_map(Type::class_id)
+            .collect();
+        let chain = self.superclass_chain(sup);
+        for lc in closure {
+            let Ok(linfo) = self.model.complete(lc) else {
+                continue;
+            };
+            if !linfo.flags.contains(Flags::ABSTRACT) {
+                continue;
+            }
+            for (index, absm) in linfo.methods.iter().enumerate().rev() {
+                if !absm
+                    .flags
+                    .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
+                    || absm.flags.contains(Flags::STATIC)
+                    || is_unentered_synthetic(absm)
+                {
+                    continue;
+                }
+                let abs = Meth {
+                    owner: lc,
+                    index,
+                    info: absm,
+                };
+                let abs_params = self.params_in(&abs, lc);
+                let imp = chain.iter().find_map(|&c| {
+                    let info = self.model.complete(c).ok()?;
+                    info.methods.iter().enumerate().find_map(|(index, m)| {
+                        let cand = Meth {
+                            owner: c,
+                            index,
+                            info: m,
+                        };
+                        (m.name == absm.name
+                            && !m.is_constructor()
+                            && !m.is_static_init()
+                            && !m.flags.intersects(Flags(
+                                Flags::SYNTHETIC.0 | Flags::BRIDGE.0 | Flags::ABSTRACT.0,
+                            ))
+                            && (c == sup || self.is_member_of(&cand, sup))
+                            && self.params_in(&cand, c) == abs_params)
+                            .then_some(cand)
+                    })
+                });
+                let Some(imp) = imp else {
+                    continue;
+                };
+                if imp.owner == abs.owner && std::ptr::eq(imp.info, abs.info) {
+                    continue;
+                }
+                self.check_override_pair(&mut out, pos, &imp, &abs);
+            }
+        }
+        out
+    }
+
+    pub fn check_type_param_bounds(
+        &self,
+        vars: &[TypeVarId],
+        decl: &SyntaxNode,
+    ) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        if self.syms.ecj {
+            return out;
+        }
+        let Some(params) = decl.children().find(|n| n.kind() == TYPE_PARAMETERS) else {
+            return out;
+        };
+        for (&var, param) in vars
+            .iter()
+            .zip(params.children().filter(|n| n.kind() == TYPE_PARAMETER))
+        {
+            let Some(info) = self.model.type_var_info(var) else {
+                continue;
+            };
+            if matches!(info.class_bound, Some(Type::TypeVar(_)))
+                || info.class_bound.iter().count() + info.interface_bounds.len() < 2
+            {
+                continue;
+            }
+            let bounds: Vec<Type> = info
+                .class_bound
+                .iter()
+                .chain(info.interface_bounds.iter())
+                .cloned()
+                .collect();
+            out.extend(self.check_synthetic_implementations(&bounds, crate::attr::start(&param)));
         }
         out
     }

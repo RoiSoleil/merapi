@@ -1039,6 +1039,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         };
+        self.check_synthetic_class(&info.target, pos);
         let desc = info.desc.clone();
         if let Some(class) = self.mref_bad_candidate(&q, m, &desc.params) {
             if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {

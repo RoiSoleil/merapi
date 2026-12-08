@@ -2007,6 +2007,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some(mt) => mt.make_intersection(comps.clone()),
                         None => Type::intersection(comps.clone(), false),
                     };
+                    if !self.speculative {
+                        self.check_synthetic_class(&Type::intersection(comps.clone(), false), pos);
+                    }
                     (t, comps)
                 }
             }

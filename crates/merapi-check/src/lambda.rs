@@ -388,6 +388,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.error(messages::FUNCTIONAL_PROB, at, &[msg, ecj.to_string()]);
     }
 
+    pub(crate) fn check_synthetic_class(&mut self, ty: &Type, pos: TextSize) {
+        if self.syms().ecj {
+            return;
+        }
+        let bounds: Vec<Type> = match ty {
+            Type::Intersection(i) => i.components.to_vec(),
+            Type::Class(_) => vec![ty.clone()],
+            _ => return,
+        };
+        let found = self.cx.check_synthetic_implementations(&bounds, pos);
+        self.diags.extend(found);
+    }
+
     pub(crate) fn explicit_lambda_params(&mut self, l: &ast::LambdaExpr) -> Option<Vec<Type>> {
         let params = l.parameters();
         if params.is_empty() {
@@ -796,6 +809,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return self.recover_lambda(l);
             }
         };
+        self.check_synthetic_class(&info.target, pos);
         let nparams = l.parameters().len();
         if nparams != info.desc.params.len() {
             let frag = self.wrong_arity(&info.target);

@@ -458,6 +458,7 @@ errors/flow-per-method
 errors/flow-try-switch
 errors/foreach-typevar-implicit-lambda
 errors/foreach-typevar-wildcard-reiterated
+errors/functional-class-weaker-access
 errors/functional-thrown-nested-generic
 errors/generic-class-static-context
 errors/generic-method-same-signature
@@ -497,6 +498,7 @@ errors/interface-rules
 errors/interface-super-field-access
 errors/intersection-bound-captured-returns
 errors/intersection-bound-thrown
+errors/intersection-bound-weaker-access
 errors/jumps
 errors/lambda-constant-return-ambiguity
 errors/lambda-flow
