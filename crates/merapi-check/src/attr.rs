@@ -498,7 +498,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn stmt_into(&mut self, s: &ast::Stmt, out: &mut Vec<Stmt>) {
-        merapi_model::set_read_pos(u32::from(s.syntax().text_range().start()));
+        merapi_model::set_read_pos(self.cx.file, u32::from(s.syntax().text_range().start()));
         if let ast::Stmt::LocalVarDecl(decl) = s {
             self.local_var_decl(decl, out);
             return;

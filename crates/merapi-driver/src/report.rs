@@ -417,6 +417,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 && let Some(class) = d.args.get(1)
                 && !self.bad_classes.insert(class.clone())
             {
+                if let Some(fallback) = &d.fallback {
+                    self.error(fallback);
+                }
                 continue;
             }
             if (d.key == cm::PREVIEW_FEATURE_USE || d.key == cm::PREVIEW_FEATURE_USE_PLURAL)

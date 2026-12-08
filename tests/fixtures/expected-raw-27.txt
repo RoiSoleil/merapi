@@ -328,10 +328,18 @@ errors/bad-class-file-ctor-ref-overload
 errors/bad-class-file-generic-method
 errors/bad-class-file-import
 errors/bad-class-file-mref
+errors/bad-class-file-mref-arg-mismatch
+errors/bad-class-file-mref-expr-qualifier
 errors/bad-class-file-mref-not-functional
 errors/bad-class-file-mref-overload
 errors/bad-class-file-mref-param
+errors/bad-class-file-mref-unbound
+errors/bad-class-file-mref-varargs
+errors/bad-class-file-mref-void
+errors/bad-class-file-nested-name
+errors/bad-class-file-nested-relookup
 errors/bad-class-file-new
+errors/bad-class-file-qualified-type
 errors/bad-class-file-type-var
 errors/bad-class-file-use
 errors/bad-class-file-use-condition
@@ -594,6 +602,8 @@ lints/classfile-local-constructors
 lints/classfile-local-constructors-default
 lints/classfile-order-attribution
 lints/classfile-order-classes
+lints/classfile-order-enter
+lints/classfile-order-lazy-constant
 lints/classfile-param-annotations
 lints/classfile-param-annotations-interface
 lints/classfile-param-annotations-parameters

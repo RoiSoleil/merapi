@@ -219,7 +219,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn mref_bad_candidate(&self, q: &Qual, m: &ast::MethodRef, arity: usize) -> Option<ClassId> {
+    fn mref_bad_candidate(&self, q: &Qual, m: &ast::MethodRef, args: &[Type]) -> Option<ClassId> {
         let ctor = m.is_constructor_ref();
         let site = self.site_class(q.ty())?;
         let methods = if ctor {
@@ -229,20 +229,76 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .methods_named(site, &Self::mref_name(m)?)
                 .ok()?
         };
-        methods.iter().find_map(|&id| {
-            if ctor && id.class != site {
-                return None;
+        let methods: Vec<MethodId> = methods
+            .iter()
+            .copied()
+            .filter(|id| !ctor || id.class == site)
+            .collect();
+        let mt = self.types().mt?;
+        let unbound = !ctor
+            && matches!(q, Qual::Type(_))
+            && args.first().is_some_and(|a| {
+                mt.is_subtype_unchecked(&mt.erasure(a), &mt.erasure(q.ty()), &mut Warner::new())
+            });
+        let lookups = [Some(args), unbound.then(|| &args[1..])];
+        for args in lookups.into_iter().flatten() {
+            for phase in 0..3 {
+                let mut applicable = false;
+                for &id in &methods {
+                    match self.mref_check_args(id, args, phase) {
+                        Err(class) => return Some(class),
+                        Ok(ok) => applicable |= ok,
+                    }
+                }
+                if applicable {
+                    break;
+                }
             }
-            let info = self.model().method(id)?;
-            let k = info.params.len();
-            let fits = k == arity
-                || (!ctor && !info.flags.contains(Flags::STATIC) && k + 1 == arity)
-                || (info.is_varargs() && arity + 1 >= k);
-            if !fits {
-                return None;
+        }
+        None
+    }
+
+    fn mref_check_args(&self, id: MethodId, args: &[Type], phase: u8) -> Result<bool, ClassId> {
+        let (Some(info), Some(mt)) = (self.model().method(id), self.types().mt) else {
+            return Ok(false);
+        };
+        let varargs = phase == 2;
+        if varargs && !info.is_varargs() {
+            return Ok(false);
+        }
+        let params = &info.params;
+        if !varargs && args.len() != params.len() {
+            return Ok(false);
+        }
+        let fixed = if varargs {
+            params.len() - 1
+        } else {
+            params.len()
+        };
+        for (i, a) in args.iter().enumerate() {
+            let formal = if i < fixed {
+                params[i].clone()
+            } else {
+                match params.last().and_then(|t| mt.elemtype(t)) {
+                    Some(t) => t,
+                    None => return Ok(false),
+                }
+            };
+            if let Some(class) = self.bad_class_of(&formal) {
+                return Err(class);
             }
-            info.params.iter().find_map(|t| self.bad_class_of(t))
-        })
+            let (a, f) = (mt.erasure(a), mt.erasure(&formal));
+            let mut warn = Warner::new();
+            let ok = if phase == 0 {
+                mt.is_subtype_unchecked(&a, &f, &mut warn)
+            } else {
+                mt.is_convertible(&a, &f, &mut warn)
+            };
+            if !ok {
+                return Ok(false);
+            }
+        }
+        Ok(args.len() >= fixed)
     }
 
     fn mref_name(m: &ast::MethodRef) -> Option<String> {
@@ -914,7 +970,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         let desc = info.desc.clone();
-        if let Some(class) = self.mref_bad_candidate(&q, m, desc.params.len()) {
+        if let Some(class) = self.mref_bad_candidate(&q, m, &desc.params) {
             if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {
                 self.diags.push(d);
             }

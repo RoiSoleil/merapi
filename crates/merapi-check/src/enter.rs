@@ -5518,6 +5518,15 @@ impl TypeScope<'_> {
                 token_span(file, &name)
             }
         };
+        if ct.qualifier().is_some() {
+            return bad_member_class_file(
+                self.model,
+                class,
+                at,
+                messages::CANT_RESOLVE_TYPE,
+                |outer| self.sources.location(self.model, outer),
+            );
+        }
         bad_class_file(self.model, class, at)
     }
 
@@ -5656,20 +5665,46 @@ impl TypeScope<'_> {
 }
 
 fn class_file_names(model: &Model, class: ClassId) -> (String, String) {
-    let internal = model.class_name(class);
-    let internal = internal.as_str();
-    if let Some((outer, name)) = internal.rsplit_once('$')
-        && let Some(outer_id) = model.find_class(model.class_module(class), outer)
-        && model.is_completed(outer_id)
-        && model
-            .complete(outer_id)
-            .is_ok_and(|info| info.member_classes.contains(&class))
-    {
-        let (_, qualified) = class_file_names(model, outer_id);
+    if let Some(outer) = member_owner(model, class) {
+        let (_, qualified) = class_file_names(model, outer);
+        let name = model.class_name(class);
+        let name = name.as_str().rsplit_once('$').map_or("", |(_, n)| n);
         return (name.to_string(), format!("{qualified}.{name}"));
     }
+    let internal = model.class_name(class);
+    let internal = internal.as_str();
     let simple = internal.rsplit('/').next().unwrap_or(internal);
     (simple.to_string(), internal.replace('/', "."))
+}
+
+fn member_owner(model: &Model, class: ClassId) -> Option<ClassId> {
+    let internal = model.class_name(class);
+    let (outer, _) = internal.as_str().rsplit_once('$')?;
+    let outer = model.find_class(model.class_module(class), outer)?;
+    model
+        .complete(outer)
+        .is_ok_and(|info| info.member_classes.contains(&class))
+        .then_some(outer)
+}
+
+pub fn bad_member_class_file(
+    model: &Model,
+    class: ClassId,
+    at: Span,
+    key: merapi_diag::MessageKey,
+    location: impl Fn(ClassId) -> String,
+) -> Option<Diagnostic> {
+    let mut d = bad_class_file(model, class, at)?;
+    if let Some(outer) = member_owner(model, class) {
+        let (simple, _) = class_file_names(model, class);
+        d.fallback = Some(Box::new(
+            Diagnostic::error(key)
+                .arg(simple)
+                .arg(location(outer))
+                .at(at),
+        ));
+    }
+    Some(d)
 }
 
 pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {

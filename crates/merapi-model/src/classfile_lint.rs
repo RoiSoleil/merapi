@@ -1076,7 +1076,8 @@ impl Model {
         &self,
         record: &(ClassId, PathBuf, ClassfileNotes),
         options: ClassfileLintOptions,
-        out: &mut Vec<ClassfileFinding>,
+        key: u64,
+        out: &mut Vec<(u64, ClassfileFinding)>,
     ) -> Vec<bool> {
         let (class, file, notes) = record;
         let mut found = Vec::new();
@@ -1129,12 +1130,12 @@ impl Model {
             keeps.push(keep);
         }
         if options.lint {
-            out.extend(found);
+            out.extend(found.into_iter().map(|f| (key, f)));
         }
         keeps
     }
 
-    fn take_records(&self, walk: &mut Walk, out: &mut Vec<ClassfileFinding>) {
+    fn take_records(&self, walk: &mut Walk, out: &mut Vec<(u64, ClassfileFinding)>) {
         let mut records: Vec<(u64, Record)> = std::mem::take(&mut *self.classfile_notes.lock())
             .into_iter()
             .map(|r| (self.first_read(r.0), r))
@@ -1142,8 +1143,7 @@ impl Model {
         records.sort_by(|a, b| (a.0, &a.1.1, a.1.0).cmp(&(b.0, &b.1.1, b.1.0)));
         for (key, record) in records {
             let key = if key == u64::MAX { walk.key } else { key };
-            let keeps = self.read_findings(&record, walk.options, out);
-            walk.keys.resize(out.len(), key);
+            let keeps = self.read_findings(&record, walk.options, key, out);
             walk.queue.push_back((record, keeps, key));
         }
     }
@@ -1151,15 +1151,15 @@ impl Model {
     pub fn classfile_findings(
         &self,
         options: ClassfileLintOptions,
+        state: &mut ClassfileWalkState,
     ) -> Vec<(u64, ClassfileFinding)> {
         let mut walk = Walk {
             options,
-            failed: Vec::new(),
-            read: std::collections::HashSet::new(),
+            failed: std::mem::take(&mut state.failed),
+            read: std::mem::take(&mut state.read),
             current: PathBuf::new(),
             queue: std::collections::VecDeque::new(),
             key: u64::MAX,
-            keys: Vec::new(),
         };
         let mut out = Vec::new();
         self.take_records(&mut walk, &mut out);
@@ -1184,15 +1184,16 @@ impl Model {
                     } else {
                         self.check_annotation(&mut check, a);
                     }
-                    walk.keys.resize(out.len(), walk.key);
                 }
             }
         }
-        walk.keys.resize(out.len(), walk.key);
-        walk.keys.into_iter().zip(out).collect()
+        state.failed = walk.failed;
+        state.read = walk.read;
+        out.sort_by_key(|(key, _)| *key);
+        out
     }
 
-    fn touch(&self, walk: &mut Walk, out: &mut Vec<ClassfileFinding>, name: &str) {
+    fn touch(&self, walk: &mut Walk, out: &mut Vec<(u64, ClassfileFinding)>, name: &str) {
         let id = self.enter_class(ModuleId::UNNAMED, name);
         if self.is_completed(id) || !walk.read.insert(name.to_string()) {
             return;
@@ -1228,12 +1229,15 @@ impl Model {
                     .any(|m| m.name.as_str() == element && m.params.is_empty())
             });
             if !exists {
-                found.push(ClassfileFinding::AnnotationMethodNotFound {
-                    file: check.file.clone(),
-                    annotation: a.ty.clone(),
-                    element: element.clone(),
-                    missing: std::mem::take(&mut reason).then(|| a.ty.replace('/', ".")),
-                });
+                found.push((
+                    check.walk.key,
+                    ClassfileFinding::AnnotationMethodNotFound {
+                        file: check.file.clone(),
+                        annotation: a.ty.clone(),
+                        element: element.clone(),
+                        missing: std::mem::take(&mut reason).then(|| a.ty.replace('/', ".")),
+                    },
+                ));
             }
             let mut nested = Check {
                 file: check.file,
@@ -1244,7 +1248,7 @@ impl Model {
             self.check_values(&mut nested, values);
         }
         if check.walk.options.javac >= 27 && info.is_none() {
-            found.retain(|f| {
+            found.retain(|(_, f)| {
                 !matches!(
                     f,
                     ClassfileFinding::AnnotationMethodNotFound { .. }
@@ -1270,13 +1274,16 @@ impl Model {
                         if reason {
                             check.walk.failed.push(ty.clone());
                         }
-                        check.out.push(ClassfileFinding::UnknownEnumConstant {
-                            file: check.file.clone(),
-                            current: check.walk.current.clone(),
-                            enum_type: ty.clone(),
-                            name: name.clone(),
-                            missing: reason.then(|| ty.replace('/', ".")),
-                        });
+                        check.out.push((
+                            check.walk.key,
+                            ClassfileFinding::UnknownEnumConstant {
+                                file: check.file.clone(),
+                                current: check.walk.current.clone(),
+                                enum_type: ty.clone(),
+                                name: name.clone(),
+                                missing: reason.then(|| ty.replace('/', ".")),
+                            },
+                        ));
                     }
                 }
             }
@@ -1286,6 +1293,12 @@ impl Model {
 
 type Record = (ClassId, PathBuf, ClassfileNotes);
 
+#[derive(Default)]
+pub struct ClassfileWalkState {
+    failed: Vec<String>,
+    read: std::collections::HashSet<String>,
+}
+
 struct Walk {
     options: ClassfileLintOptions,
     failed: Vec<String>,
@@ -1293,12 +1306,11 @@ struct Walk {
     current: PathBuf,
     queue: std::collections::VecDeque<(Record, Vec<bool>, u64)>,
     key: u64,
-    keys: Vec<u64>,
 }
 
 struct Check<'a> {
     file: &'a PathBuf,
     full: bool,
     walk: &'a mut Walk,
-    out: &'a mut Vec<ClassfileFinding>,
+    out: &'a mut Vec<(u64, ClassfileFinding)>,
 }

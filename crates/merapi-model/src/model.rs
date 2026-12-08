@@ -217,6 +217,7 @@ pub struct Model {
     prefer_source: bool,
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
     classfile_lint: std::sync::atomic::AtomicU8,
+    read_phase: std::sync::atomic::AtomicU64,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
@@ -227,16 +228,21 @@ thread_local! {
     static BUSY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SPECULATION: std::cell::Cell<Speculation> = const { std::cell::Cell::new(Speculation::Off) };
     static READ_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+    static READ_FILE: std::cell::Cell<Option<merapi_span::FileId>> = const { std::cell::Cell::new(None) };
 }
 
-pub fn set_read_unit(unit: Option<usize>) {
-    READ_AT.with(|r| r.set(unit.map_or(u64::MAX, |u| (u as u64) << 32)));
+pub fn set_read_unit(unit: Option<(usize, merapi_span::FileId)>) {
+    READ_AT.with(|r| r.set(unit.map_or(u64::MAX, |(u, _)| (u as u64) << 32)));
+    READ_FILE.with(|f| f.set(unit.map(|(_, file)| file)));
 }
 
-pub fn set_read_pos(pos: u32) {
+pub fn set_read_pos(file: merapi_span::FileId, pos: u32) {
+    if READ_FILE.with(|f| f.get()) != Some(file) {
+        return;
+    }
     READ_AT.with(|r| {
         let at = r.get();
-        if at != u64::MAX {
+        if at != u64::MAX && u64::from(pos) > at & 0xffff_ffff {
             r.set(at & !0xffff_ffff | u64::from(pos));
         }
     });
@@ -369,6 +375,7 @@ impl Model {
             prefer_source: false,
             requested_sources: parking_lot::Mutex::new(Vec::new()),
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
+            read_phase: std::sync::atomic::AtomicU64::new(0),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
         })
@@ -495,6 +502,11 @@ impl Model {
 
     pub fn take_preview_classfiles(&self) -> Vec<(PathBuf, u16)> {
         std::mem::take(&mut *self.preview_classfiles.lock())
+    }
+
+    pub fn end_early_reads(&self) {
+        self.read_phase
+            .store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn enable_classfile_lint(&self, full: bool, reject_param_annotations: bool) {
@@ -1566,16 +1578,20 @@ impl Model {
 
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
-        let at = READ_AT.with(|r| r.get());
-        if at < entry.first_read.load(std::sync::atomic::Ordering::Relaxed)
-            && self
-                .classfile_lint
-                .load(std::sync::atomic::Ordering::Relaxed)
-                != 0
+        if self
+            .classfile_lint
+            .load(std::sync::atomic::Ordering::Relaxed)
+            != 0
         {
-            entry
-                .first_read
-                .fetch_min(at, std::sync::atomic::Ordering::Relaxed);
+            let at = match READ_AT.with(|r| r.get()) {
+                u64::MAX => self.read_phase.load(std::sync::atomic::Ordering::Relaxed),
+                at => at,
+            };
+            if at < entry.first_read.load(std::sync::atomic::Ordering::Relaxed) {
+                entry
+                    .first_read
+                    .fetch_min(at, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         let cell = entry.info_cell();
         if let Some(done) = cell.get() {

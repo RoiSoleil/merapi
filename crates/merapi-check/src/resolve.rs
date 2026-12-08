@@ -866,6 +866,14 @@ impl Attr<'_, '_> {
                         self.error(messages::CLASS_NOT_PUBLIC, at, &[name, p]);
                         return Resolved::Error;
                     }
+                    if crate::enter::is_bad_class_file(model, c) {
+                        if !self.constant_only
+                            && let Some(d) = crate::enter::bad_class_file(model, c, at)
+                        {
+                            self.diags.push(d);
+                        }
+                        return Resolved::Error;
+                    }
                     return Resolved::Type(c);
                 }
                 if allow_pkg {
@@ -929,6 +937,20 @@ impl Attr<'_, '_> {
                     return Resolved::Value(e);
                 }
                 if allow_type && let Some(m) = self.cx.scope.member_type(c, &name) {
+                    if crate::enter::is_bad_class_file(model, m) {
+                        if !self.constant_only
+                            && let Some(d) = crate::enter::bad_member_class_file(
+                                model,
+                                m,
+                                at,
+                                messages::CANT_RESOLVE_VAR,
+                                |outer| self.types().location(outer),
+                            )
+                        {
+                            self.diags.push(d);
+                        }
+                        return Resolved::Error;
+                    }
                     return Resolved::Type(m);
                 }
                 if crate::enter::is_bad_class_file(model, c) {

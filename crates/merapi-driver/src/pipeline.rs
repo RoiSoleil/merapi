@@ -445,6 +445,7 @@ fn classfile_warnings(
     model: &Model,
     sources: &SourceMap,
     options: merapi_model::ClassfileLintOptions,
+    state: &mut merapi_model::ClassfileWalkState,
 ) -> Vec<(u64, Diagnostic)> {
     let javac = options.javac;
     use merapi_check::lint_messages as lm;
@@ -463,7 +464,7 @@ fn classfile_warnings(
     };
     let tagged = |d: Diagnostic, tag: bool| if tag { d.lint("classfile") } else { d };
     model
-        .classfile_findings(options)
+        .classfile_findings(options, state)
         .into_iter()
         .map(|(key, finding)| {
             let d = match finding {
@@ -1232,6 +1233,7 @@ pub fn compile(
         } else {
             vec![false; count]
         };
+        model.end_early_reads();
         let attribute_one = |i: usize| {
             if skipped[i] {
                 return None;
@@ -1242,7 +1244,10 @@ pub fn compile(
                     return None;
                 }
             }
-            merapi_model::set_read_unit(Some(i));
+            merapi_model::set_read_unit(Some((
+                i,
+                sources_db.files[sources_db.classes()[i].file].file,
+            )));
             let a = merapi_check::attribute(&model, Some(&mtypes), &sources_db, i);
             merapi_model::set_read_unit(None);
             a.map(|a| (i, a))
@@ -1489,8 +1494,9 @@ pub fn compile(
             lint: classfile_lint,
             save_parameter_names: found || options.flags.iter().any(|f| f == "-parameters"),
         };
+        let mut classfile_state = merapi_model::ClassfileWalkState::default();
         let (early_classfile, late_classfile): (Vec<_>, Vec<_>) = if classfile_notes {
-            classfile_warnings(&model, sources, classfile_options)
+            classfile_warnings(&model, sources, classfile_options, &mut classfile_state)
         } else {
             Vec::new()
         }
@@ -1595,7 +1601,12 @@ pub fn compile(
         if classfile_notes {
             let late: Vec<Diagnostic> = early_classfile
                 .chain(late_classfile)
-                .chain(classfile_warnings(&model, sources, classfile_options))
+                .chain(classfile_warnings(
+                    &model,
+                    sources,
+                    classfile_options,
+                    &mut classfile_state,
+                ))
                 .map(|(_, d)| d)
                 .collect();
             reporter.emit(&late);
