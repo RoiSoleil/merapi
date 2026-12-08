@@ -147,8 +147,6 @@ pub struct Attr<'a, 'c> {
     pub early_owner: Option<TextSize>,
     pub early_restricted: bool,
     pub case_label_uses: Vec<(crate::ir::LocalId, TextSize)>,
-    pub value_early: bool,
-    pub prologue_returned: bool,
     pub expected: Option<Type>,
     pub poly_mode: bool,
     pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall<'c>>>,
@@ -265,8 +263,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             early_owner: None,
             early_restricted: false,
             case_label_uses: Vec::new(),
-            value_early: false,
-            prologue_returned: false,
             expected: None,
             poly_mode: false,
             last_partial: None,
@@ -2637,18 +2633,6 @@ fn green_has_ident(g: &rowan::GreenNodeData) -> bool {
         rowan::NodeOrToken::Node(n) => green_has_ident(n),
         rowan::NodeOrToken::Token(t) => merapi_syntax::SyntaxKind::from_raw(t.kind().0) == IDENT,
     })
-}
-
-fn mentions_enclosing(e: &Expr) -> bool {
-    if matches!(
-        e.kind,
-        ExprKind::OuterThis { .. } | ExprKind::Captured { .. }
-    ) {
-        return true;
-    }
-    let mut found = false;
-    e.for_each_child(&mut |c| found = found || mentions_enclosing(c));
-    found
 }
 
 fn inner_static_declarations(cx: &ClassCx<'_>, members: &[ast::Member]) -> Vec<Diagnostic> {

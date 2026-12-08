@@ -2824,7 +2824,6 @@ pub const VARARGS_AND_OLD_ARRAY_SYNTAX: MessageKey = MessageKey {
     raw: "compiler.err.varargs.and.old.array.syntax",
 };
 
-
 pub const INCORRECT_RECEIVER_TYPE: MessageKey = MessageKey {
     code: "M2695",
     merapi: "the receiver type `{1}` does not match the enclosing class type `{0}`",
@@ -2834,7 +2833,7 @@ pub const INCORRECT_RECEIVER_TYPE: MessageKey = MessageKey {
 };
 
 pub const INCORRECT_CONSTRUCTOR_RECEIVER_TYPE: MessageKey = MessageKey {
-    code: "M2666",
+    code: "M2696",
     merapi: "the receiver type `{1}` does not match the enclosing outer class type `{0}`",
     javac: "the receiver type does not match the enclosing outer class type\n  required: {0}\n  found:    {1}",
     ecj: "The declared type of the explicit 'this' parameter is expected to be {0}",
@@ -2842,7 +2841,7 @@ pub const INCORRECT_CONSTRUCTOR_RECEIVER_TYPE: MessageKey = MessageKey {
 };
 
 pub const RECEIVER_PARAMETER_NOT_APPLICABLE_CONSTRUCTOR_TOPLEVEL_CLASS: MessageKey = MessageKey {
-    code: "M2667",
+    code: "M2697",
     merapi: "a constructor of a top-level class cannot declare a receiver parameter",
     javac: "receiver parameter not applicable for constructor of top-level class",
     ecj: "Explicit 'this' parameter is allowed only in instance methods of non-anonymous classes and inner class constructors",
@@ -2850,7 +2849,7 @@ pub const RECEIVER_PARAMETER_NOT_APPLICABLE_CONSTRUCTOR_TOPLEVEL_CLASS: MessageK
 };
 
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
-    code: "M2668",
+    code: "M2698",
     merapi: "annotations are not allowed on record patterns",
     javac: "annotations not allowed on record patterns",
     ecj: "Annotations are not allowed on record patterns",
@@ -2858,7 +2857,7 @@ pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
 };
 
 pub const LIMIT_DIMENSIONS: MessageKey = MessageKey {
-    code: "M2669",
+    code: "M2699",
     merapi: "array type has too many dimensions (the limit is 255)",
     javac: "array type has too many dimensions",
     ecj: "The array type has too many dimensions",
@@ -2866,7 +2865,7 @@ pub const LIMIT_DIMENSIONS: MessageKey = MessageKey {
 };
 
 pub const ALREADY_DEFINED_SINGLE_IMPORT: MessageKey = MessageKey {
-    code: "M2670",
+    code: "M2700",
     merapi: "a type with the same simple name is already imported: `{0}`",
     javac: "a type with the same simple name is already defined by the single-type-import of {0}",
     ecj: "The import {0} collides with another import statement",
@@ -2874,7 +2873,7 @@ pub const ALREADY_DEFINED_SINGLE_IMPORT: MessageKey = MessageKey {
 };
 
 pub const ALREADY_DEFINED_STATIC_SINGLE_IMPORT: MessageKey = MessageKey {
-    code: "M2671",
+    code: "M2701",
     merapi: "a type with the same simple name is already statically imported: `{0}`",
     javac: "a type with the same simple name is already defined by the static single-type-import of {0}",
     ecj: "The import {0} collides with another import statement",
@@ -2882,7 +2881,7 @@ pub const ALREADY_DEFINED_STATIC_SINGLE_IMPORT: MessageKey = MessageKey {
 };
 
 pub const ALREADY_DEFINED_THIS_UNIT: MessageKey = MessageKey {
-    code: "M2672",
+    code: "M2702",
     merapi: "`{0}` is already defined in this compilation unit",
     javac: "{0} is already defined in this compilation unit",
     ecj: "The import {0} conflicts with a type defined in the same file",
@@ -2890,7 +2889,7 @@ pub const ALREADY_DEFINED_THIS_UNIT: MessageKey = MessageKey {
 };
 
 pub const IMPORT_REQUIRES_CANONICAL: MessageKey = MessageKey {
-    code: "M2673",
+    code: "M2703",
     merapi: "import requires the canonical name `{0}`",
     javac: "import requires canonical name for {0}",
     ecj: "The import {0} cannot be resolved",
@@ -2898,7 +2897,7 @@ pub const IMPORT_REQUIRES_CANONICAL: MessageKey = MessageKey {
 };
 
 pub const PKG_CLASHES_WITH_CLASS_OF_SAME_NAME: MessageKey = MessageKey {
-    code: "M2674",
+    code: "M2704",
     merapi: "package `{0}` clashes with a class of the same name",
     javac: "package {0} clashes with class of same name",
     ecj: "The package {0} collides with a type",
@@ -2906,7 +2905,7 @@ pub const PKG_CLASHES_WITH_CLASS_OF_SAME_NAME: MessageKey = MessageKey {
 };
 
 pub const IMPROPERLY_FORMED_TYPE_PARAM_MISSING: MessageKey = MessageKey {
-    code: "M2675",
+    code: "M2705",
     merapi: "improperly formed type: the member type needs type arguments when its outer type has some",
     javac: "improperly formed type, some parameters are missing",
     ecj: "The member type {0} must be parameterized, since it is qualified with a parameterized type",
@@ -2914,7 +2913,7 @@ pub const IMPROPERLY_FORMED_TYPE_PARAM_MISSING: MessageKey = MessageKey {
 };
 
 pub const IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM: MessageKey = MessageKey {
-    code: "M2676",
+    code: "M2706",
     merapi: "improperly formed type: type arguments are given on a member of a raw type",
     javac: "improperly formed type, type arguments given on a raw type",
     ecj: "The member type {0} cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type {1}",
@@ -2922,7 +2921,7 @@ pub const IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM: MessageKey = MessageKey {
 };
 
 pub const GENERIC_THROWABLE: MessageKey = MessageKey {
-    code: "M2677",
+    code: "M2707",
     merapi: "a generic class may not extend `java.lang.Throwable`",
     javac: "a generic class may not extend java.lang.Throwable",
     ecj: "The generic class {0} may not subclass java.lang.Throwable",
@@ -2930,7 +2929,7 @@ pub const GENERIC_THROWABLE: MessageKey = MessageKey {
 };
 
 pub const ENCLOSING_CLASS_TYPE_NON_DENOTABLE: MessageKey = MessageKey {
-    code: "M2678",
+    code: "M2708",
     merapi: "the enclosing class type `{0}` of an anonymous class is not denotable",
     javac: "enclosing class type: {0}\nis non-denotable, try casting to a denotable type",
     ecj: "The enclosing type {0} of the anonymous class is not denotable",
@@ -2938,7 +2937,7 @@ pub const ENCLOSING_CLASS_TYPE_NON_DENOTABLE: MessageKey = MessageKey {
 };
 
 pub const NON_STATIC_CLASS: MessageKey = MessageKey {
-    code: "M2679",
+    code: "M2709",
     merapi: "inner class `{0}` of a generic class cannot be named from a static context",
     javac: "non-static class {0} cannot be referenced from a static context",
     ecj: "Cannot make a static reference to the non-static type {0}",
@@ -2946,7 +2945,7 @@ pub const NON_STATIC_CLASS: MessageKey = MessageKey {
 };
 
 pub const ILLEGAL_DEFAULT_SUPER_CALL_OVERRIDDEN: MessageKey = MessageKey {
-    code: "M2680",
+    code: "M2710",
     merapi: "bad type qualifier `{0}` in a default super call: method `{1}` is overridden in `{2}`",
     javac: "bad type qualifier {0} in default super call\n  method {1} is overridden in {2}",
     ecj: "Illegal reference to super method {1} from type {0}, cannot bypass the more specific override from type {2}",
