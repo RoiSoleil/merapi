@@ -872,6 +872,14 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) {
     let start_range = p.current_range();
     let m = p.start();
     if !p.expect(L_PAREN) {
+        if ctx == ParamCtx::Record
+            && !p.ecj
+            && !p.at(R_PAREN)
+            && !p.current().is_primitive_type()
+            && !matches!(p.current(), IDENT | UNDERSCORE | AT | FINAL_KW)
+        {
+            p.error_here(messages::ILLEGAL_START_OF_TYPE);
+        }
         m.complete(p, node);
         return;
     }

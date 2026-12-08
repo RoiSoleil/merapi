@@ -808,3 +808,4 @@ errors/cyclic-type-var-owners
 errors/nested-class-location
 errors/restricted-record-starts-release8
 errors/restricted-record-starts-release16
+errors/record-missing-header
