@@ -696,3 +696,8 @@ errors/switch-missing-cases
 errors/synchronized-null
 errors/value-classes-disabled
 basic/preview28-value-class-descriptors
+basic/preview28-value-class-enclosing
+basic/record-pattern-generic-components
+errors/preview28-value-early-construction
+errors/preview28-value-modifier-kinds
+errors/preview28-synchronized-int
