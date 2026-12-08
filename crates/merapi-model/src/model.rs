@@ -475,9 +475,11 @@ impl Model {
         &self.unnamed_jars
     }
 
-    pub fn enable_classfile_lint(&self, full: bool) {
-        self.classfile_lint
-            .store(1 + u8::from(full), Ordering::Relaxed);
+    pub fn enable_classfile_lint(&self, full: bool, reject_param_annotations: bool) {
+        self.classfile_lint.store(
+            1 + u8::from(full) + 4 * u8::from(reject_param_annotations),
+            Ordering::Relaxed,
+        );
     }
 
     pub fn bad_class_path(&self) -> &[(PathBuf, Error)] {
@@ -1584,7 +1586,13 @@ impl Model {
                 if mode == 0 {
                     return reader::read_class(self, class, &bytes);
                 }
-                let (info, notes) = reader::read_class_noting(self, class, &bytes, Some(mode > 1))?;
+                let (info, notes) = reader::read_class_noting(
+                    self,
+                    class,
+                    &bytes,
+                    Some(mode & 3 > 1),
+                    mode & 4 != 0,
+                )?;
                 if let Some(notes) = notes {
                     self.record_classfile_notes(class, entry_class_file(entry, name), notes);
                 }
@@ -1596,7 +1604,7 @@ impl Model {
         }
     }
 
-    pub(crate) fn class_file_path(&self, class: ClassId) -> Option<PathBuf> {
+    pub fn class_file_path(&self, class: ClassId) -> Option<PathBuf> {
         let name = self.class_name(class);
         match self.source(class) {
             ClassSource::Platform => Some(PathBuf::from(format!("{}.class", name.as_str()))),

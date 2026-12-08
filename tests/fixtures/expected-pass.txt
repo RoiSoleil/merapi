@@ -707,3 +707,5 @@ lints/classfile-param-annotations
 lints/classfile-param-annotations-parameters
 lints/classfile-local-constructors
 lints/classfile-local-constructors-default
+lints/classfile-bad-param-annotations
+lints/classfile-bad-param-annotations-owner

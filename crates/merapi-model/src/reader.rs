@@ -10,6 +10,7 @@ use merapi_classfile::{
 use merapi_span::Symbol;
 
 use crate::classfile_lint::{ClassfileNotes, Collector, Place};
+use crate::error::BadClassDetail;
 use crate::error::{Error, Result};
 use crate::flags::Flags;
 use crate::ids::{ClassId, MethodId, ModuleId, TypeVarId};
@@ -485,7 +486,7 @@ fn constant_fits(ty: &Type, value: &ConstValue) -> bool {
 }
 
 pub(crate) fn read_class(model: &Model, class: ClassId, bytes: &[u8]) -> Result<ClassInfo> {
-    read_class_noting(model, class, bytes, None).map(|(info, _)| info)
+    read_class_noting(model, class, bytes, None, false).map(|(info, _)| info)
 }
 
 pub(crate) fn read_class_noting(
@@ -493,9 +494,15 @@ pub(crate) fn read_class_noting(
     class: ClassId,
     bytes: &[u8],
     lint: Option<bool>,
+    strict: bool,
 ) -> Result<(ClassInfo, Option<ClassfileNotes>)> {
     let name = model.class_name(class);
-    read_class_inner(model, class, bytes, lint).map_err(|m| Error::bad_class(name.as_str(), m))
+    let mut detail = None;
+    read_class_inner(model, class, bytes, lint, strict, &mut detail).map_err(|m| {
+        let mut error = Error::bad_class(name.as_str(), m);
+        error.detail = detail.map(Box::new);
+        error
+    })
 }
 
 fn read_class_inner(
@@ -503,6 +510,8 @@ fn read_class_inner(
     class: ClassId,
     bytes: &[u8],
     lint: Option<bool>,
+    strict: bool,
+    detail: &mut Option<BadClassDetail>,
 ) -> std::result::Result<(ClassInfo, Option<ClassfileNotes>), String> {
     let name = model.class_name(class);
     let cf = ClassFile::parse(bytes).map_err(fmt_err)?;
@@ -511,11 +520,31 @@ fn read_class_inner(
         lint.map(|full| Collector::new(cf.major_version, cf.minor_version, cf.access_flags, full));
     let this_name = cf.name().map_err(fmt_err)?;
     if this_name != name.as_str() {
+        let wrong = this_name.to_str_lossy().replace('/', ".");
+        *detail = Some(BadClassDetail {
+            text: format!("class file contains wrong class: {wrong}"),
+            raw: format!("(compiler.misc.class.file.wrong.class: {wrong})"),
+        });
         return Err(format!(
             "class file contains wrong class: {}",
             this_name.to_str_lossy()
         ));
     }
+    if strict && let Some(c) = collector.as_mut() {
+        c.reject_param_annotations(name.as_str());
+    }
+    let rejected =
+        |collector: &mut Option<Collector>, detail: &mut Option<BadClassDetail>| match collector
+            .as_mut()
+            .and_then(|c| c.error.take())
+        {
+            Some(d) => {
+                let text = d.text.clone();
+                *detail = Some(d);
+                Err(text)
+            }
+            None => Ok(()),
+        };
     if cf.access_flags & 0x8000 != 0 {
         return Err("module-info is not a class".to_string());
     }
@@ -551,6 +580,7 @@ fn read_class_inner(
         if let Some(c) = collector.as_mut() {
             c.attribute(cp, &attribute, Place::Class);
         }
+        rejected(&mut collector, detail)?;
         member_flags(cp, &attribute, &mut extra)?;
         if let Attribute::RuntimeVisibleAnnotations(a) = &attribute
             && cf.access_flags & 0x2000 != 0
@@ -725,6 +755,7 @@ fn read_class_inner(
             if let Some(c) = collector.as_mut() {
                 c.attribute(cp, &attribute, Place::Field);
             }
+            rejected(&mut collector, detail)?;
             member_flags(cp, &attribute, &mut extra)?;
             match attribute {
                 Attribute::Signature(index) => fsig = Some(cp.utf8(index).map_err(fmt_err)?),
@@ -787,11 +818,15 @@ fn read_class_inner(
         let mut has_method_parameters = false;
         let mut identity_params = Vec::new();
         let mut identity_vars = 0u64;
+        if let Some(c) = collector.as_mut() {
+            c.begin_method(mname, mdesc, m.access_flags);
+        }
         for raw in m.attributes.iter() {
             let attribute = raw.decode(cp).map_err(fmt_err)?;
             if let Some(c) = collector.as_mut() {
                 c.attribute(cp, &attribute, Place::Method);
             }
+            rejected(&mut collector, detail)?;
             member_flags(cp, &attribute, &mut extra)?;
             match attribute {
                 Attribute::Signature(i) => msig = Some(cp.utf8(i).map_err(fmt_err)?),
@@ -835,6 +870,7 @@ fn read_class_inner(
         if let Some(c) = collector.as_mut() {
             c.end_method(cp, mname.as_str().as_bytes(), mdesc.as_str());
         }
+        rejected(&mut collector, detail)?;
         if is_interface
             && !mflags.intersects(Flags::ABSTRACT)
             && mname.as_str() != "<clinit>"
@@ -994,7 +1030,7 @@ fn read_class_inner(
         source_file,
         annotation_meta,
     };
-    Ok((info, collector.and_then(Collector::finish)))
+    Ok((info, collector.and_then(|c| c.finish(cp))))
 }
 
 pub(crate) fn read_module_info(bytes: &[u8]) -> Result<ModuleInfo> {

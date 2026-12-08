@@ -216,6 +216,7 @@ pub struct Reporter<'e, 'o, 'w> {
     lint_warnings: LintSet,
     nonlint_warnings: usize,
     reported: HashSet<(FileId, u32)>,
+    bad_classes: HashSet<String>,
     source_level: HashSet<(FileId, &'static str, String)>,
     deprecation: Aggregator,
     removal: Aggregator,
@@ -259,6 +260,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             lint_warnings: 0,
             nonlint_warnings: 0,
             reported: HashSet::new(),
+            bad_classes: HashSet::new(),
             source_level: HashSet::new(),
             deprecation: Aggregator::default(),
             removal: Aggregator::default(),
@@ -405,6 +407,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 {
                     ecj.collect(d);
                 }
+                continue;
+            }
+            if d.key == cm::CANT_ACCESS_BAD_CLASS_FILE
+                && let Some(class) = d.args.get(3)
+                && !self.bad_classes.insert(class.clone())
+            {
                 continue;
             }
             if (d.key == cm::PREVIEW_FEATURE_USE || d.key == cm::PREVIEW_FEATURE_USE_PLURAL)

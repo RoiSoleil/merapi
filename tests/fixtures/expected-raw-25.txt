@@ -495,6 +495,8 @@ lints/capture-fbound-where
 lints/cast-polymorphic
 lints/classfile
 lints/classfile-annotation-type
+lints/classfile-bad-param-annotations
+lints/classfile-bad-param-annotations-owner
 lints/classfile-enum-default
 lints/classfile-jar
 lints/classfile-local-constructors

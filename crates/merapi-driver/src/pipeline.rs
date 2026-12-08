@@ -911,7 +911,7 @@ pub fn compile(
             .is_enabled(merapi_check::lint::category_bit("classfile"));
         let classfile_notes = classfile_lint || lint_javac < 27;
         if classfile_notes {
-            model.enable_classfile_lint(classfile_lint);
+            model.enable_classfile_lint(classfile_lint, lint_javac < 24);
         }
         let mut output_modules: std::collections::HashMap<FileId, String> =
             std::collections::HashMap::new();

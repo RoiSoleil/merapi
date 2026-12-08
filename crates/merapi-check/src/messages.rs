@@ -2575,3 +2575,11 @@ pub const INCUBATING_MODULES: MessageKey = MessageKey {
     ecj: "using incubating module(s): {0}",
     raw: "compiler.warn.incubating.modules: {0}",
 };
+
+pub const CANT_ACCESS_BAD_CLASS_FILE: MessageKey = MessageKey {
+    code: "M2664",
+    merapi: "cannot access `{0}`: bad class file `{1}`: {2}",
+    javac: "cannot access {0}\n  bad class file: {1}\n    {2}\n    Please remove or make sure it appears in the correct subdirectory of the classpath.",
+    ecj: "cannot access {0}\n  bad class file: {1}\n    {2}",
+    raw: "compiler.err.cant.access: {3}, (compiler.misc.bad.class.file.header: {1:file}, {4})",
+};

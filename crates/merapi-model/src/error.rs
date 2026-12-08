@@ -11,9 +11,16 @@ pub enum ErrorKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BadClassDetail {
+    pub text: String,
+    pub raw: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
     pub kind: ErrorKind,
     pub message: String,
+    pub detail: Option<Box<BadClassDetail>>,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -23,6 +30,7 @@ impl Error {
         Error {
             kind,
             message: message.into(),
+            detail: None,
         }
     }
 

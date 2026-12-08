@@ -1873,6 +1873,18 @@ impl Sources {
                     }
                 }
             }
+            if !import.is_static()
+                && !import.is_on_demand()
+                && texts.len() >= 2
+                && let Some(d) = bad_class_file(
+                    model,
+                    class,
+                    span(fid, dot_pos(texts.len() - 2), import_end),
+                )
+            {
+                scope.diagnostics.push(d);
+                continue;
+            }
             if import.is_static() {
                 if import.is_on_demand() {
                     scope.star_order.push((true, scope.static_on_demand.len()));
@@ -4363,6 +4375,12 @@ impl Sources {
                         .find(|(_, n)| **n == Some(name))
                         .map(|(c, _)| *c);
                     if let Some(c) = found
+                        && let Err(e) = model.complete(c)
+                        && e.detail.is_some()
+                    {
+                        return Some(c);
+                    }
+                    if let Some(c) = found
                         && let Ok(ci) = model.complete(c)
                         && matches!(ci.nesting, Nesting::Member { outer } if outer == owner)
                     {
@@ -5072,6 +5090,10 @@ impl TypeScope<'_> {
                 _ => return (Type::Error, false),
             },
         };
+        if let Some(d) = self.bad_class_access(ct, class) {
+            diagnostics.push(d);
+            return (Type::Error, false);
+        }
         let outer = explicit_outer.or_else(|| {
             if ct.qualifier().is_none() {
                 self.implicit_outer(class, ct.syntax())
@@ -5186,6 +5208,23 @@ impl TypeScope<'_> {
         self.resolve_generic_class(ct, diagnostics).0.class_id()
     }
 
+    pub fn bad_class_access(&self, ct: &ast::ClassType, class: ClassId) -> Option<Diagnostic> {
+        let file = self.file_id();
+        let at = match (ct.qualifier(), first_token(ct.syntax(), DOT)) {
+            (Some(_), Some(dot)) => token_span(file, &dot),
+            _ => {
+                let name = ct.name().or_else(|| {
+                    ct.syntax()
+                        .children()
+                        .find_map(ast::NameExpr::cast)
+                        .and_then(|n| n.name())
+                })?;
+                token_span(file, &name)
+            }
+        };
+        bad_class_file(self.model, class, at)
+    }
+
     fn type_or_package(
         &self,
         ct: &ast::ClassType,
@@ -5230,6 +5269,12 @@ impl TypeScope<'_> {
                     None => token_span(file, &name_tok),
                 };
                 match self.type_or_package(&q, diagnostics, true) {
+                    TypeOrPackage::Type(owner)
+                        if let Some(d) = self.bad_class_access(&q, owner) =>
+                    {
+                        diagnostics.push(d);
+                        TypeOrPackage::Missing
+                    }
                     TypeOrPackage::Type(owner) => match self.member_type(owner, &name) {
                         Some(c) => TypeOrPackage::Type(c),
                         None => {
@@ -5309,6 +5354,28 @@ impl TypeScope<'_> {
             }
         }
     }
+}
+
+pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
+    if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
+        return None;
+    }
+    let error = model.complete(class).err()?;
+    let detail = error.detail.as_ref()?;
+    let path = model.class_file_path(class)?;
+    let internal = model.class_name(class);
+    let internal = internal.as_str();
+    let simple = internal.rsplit('/').next().unwrap_or(internal);
+    let simple = simple.rsplit('$').next().unwrap_or(simple);
+    Some(
+        Diagnostic::error(messages::CANT_ACCESS_BAD_CLASS_FILE)
+            .arg(simple)
+            .arg(path.to_string_lossy().into_owned())
+            .arg(detail.text.clone())
+            .arg(internal.replace(['/', '$'], "."))
+            .arg(detail.raw.clone())
+            .at(at),
+    )
 }
 
 pub fn primitive_of(kind: merapi_syntax::SyntaxKind) -> Option<PrimitiveType> {

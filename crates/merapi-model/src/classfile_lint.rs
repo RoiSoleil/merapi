@@ -5,10 +5,12 @@ use merapi_classfile::{
     MethodSignature,
 };
 
+use crate::error::BadClassDetail;
 use crate::flags::Flags;
 use crate::ids::{ClassId, ModuleId};
 use crate::model::Model;
 use crate::symbols::Nesting;
+use merapi_span::Symbol;
 
 const VERSIONED: &[(&str, u16, bool, bool)] = &[
     ("EnclosingMethod", 49, true, false),
@@ -37,6 +39,8 @@ const SYNTHETIC_OR_MANDATED: u16 = 0x1000 | 0x8000;
 pub(crate) struct AnnotationProxy {
     ty: String,
     pairs: Vec<(String, Vec<ValueProxy>)>,
+    elements: bool,
+    pending: u16,
 }
 
 impl AnnotationProxy {
@@ -175,7 +179,12 @@ fn annotation(cp: &ConstantPool<'_>, a: &Annotation<'_>) -> Option<AnnotationPro
         value(cp, &pair.value, &mut values);
         pairs.push((name, values));
     }
-    Some(AnnotationProxy { ty, pairs })
+    Some(AnnotationProxy {
+        ty,
+        elements: !pairs.is_empty(),
+        pairs,
+        pending: 0,
+    })
 }
 
 fn raw_has_enum(a: &Annotation<'_>) -> bool {
@@ -205,13 +214,12 @@ fn annotations(
             if let Some(a) = annotation(cp, &a) {
                 out.push(a);
             }
-        } else if !a.elements.is_empty()
-            && let Ok(ty) = cp.utf8(a.type_index)
-            && let Some(ty) = descriptor_class(&ty.to_str_lossy())
-        {
+        } else if !a.elements.is_empty() {
             out.push(AnnotationProxy {
-                ty,
-                pairs: vec![(String::new(), Vec::new())],
+                ty: String::new(),
+                pairs: Vec::new(),
+                elements: true,
+                pending: a.type_index,
             });
         }
     }
@@ -254,6 +262,139 @@ pub(crate) struct Collector {
     notes: ClassfileNotes,
     method: ParamAnnotations,
     parameters: Vec<Vec<AnnotationProxy>>,
+    strict: Option<Strict>,
+    pub(crate) error: Option<BadClassDetail>,
+}
+
+struct Strict {
+    this_name: String,
+    member_inner: bool,
+    name: Symbol,
+    descriptor: Symbol,
+    access: u16,
+}
+
+fn parse_type(s: &[u8], at: &mut usize, raw: bool) -> Option<String> {
+    let c = *s.get(*at)?;
+    *at += 1;
+    let base = match c {
+        b'B' => "byte",
+        b'C' => "char",
+        b'D' => "double",
+        b'F' => "float",
+        b'I' => "int",
+        b'J' => "long",
+        b'S' => "short",
+        b'Z' => "boolean",
+        b'V' => "void",
+        b'[' => return Some(format!("{}[]", parse_type(s, at, raw)?)),
+        b'T' => {
+            let end = *at + s[*at..].iter().position(|&b| b == b';')?;
+            let name = std::str::from_utf8(&s[*at..end]).ok()?.to_string();
+            *at = end + 1;
+            return Some(name);
+        }
+        b'L' => return parse_class(s, at, raw),
+        _ => return None,
+    };
+    Some(base.to_string())
+}
+
+fn parse_class(s: &[u8], at: &mut usize, raw: bool) -> Option<String> {
+    let mut out = String::new();
+    let mut first = true;
+    let mut outer_args = false;
+    loop {
+        let end = *at
+            + s[*at..]
+                .iter()
+                .position(|&b| matches!(b, b'<' | b';' | b'.'))?;
+        let name = std::str::from_utf8(&s[*at..end]).ok()?;
+        *at = end;
+        let shown = if raw {
+            name.replace(['/', '$'], ".")
+        } else {
+            let simple = name.rsplit('/').next().unwrap_or(name);
+            simple.rsplit('$').next().unwrap_or(simple).to_string()
+        };
+        if first {
+            out = shown;
+        } else if raw || outer_args {
+            out.push('.');
+            out.push_str(&shown);
+        } else {
+            out = shown;
+        }
+        first = false;
+        let mut has_args = false;
+        if s.get(*at) == Some(&b'<') {
+            *at += 1;
+            let mut args = Vec::new();
+            while s.get(*at) != Some(&b'>') {
+                let arg = match *s.get(*at)? {
+                    b'*' => {
+                        *at += 1;
+                        "?".to_string()
+                    }
+                    b'+' => {
+                        *at += 1;
+                        format!("? extends {}", parse_type(s, at, raw)?)
+                    }
+                    b'-' => {
+                        *at += 1;
+                        format!("? super {}", parse_type(s, at, raw)?)
+                    }
+                    _ => parse_type(s, at, raw)?,
+                };
+                args.push(arg);
+            }
+            *at += 1;
+            out.push('<');
+            out.push_str(&args.join(","));
+            out.push('>');
+            has_args = true;
+        }
+        outer_args = has_args;
+        match *s.get(*at)? {
+            b';' => {
+                *at += 1;
+                return Some(out);
+            }
+            b'.' => *at += 1,
+            _ => return None,
+        }
+    }
+}
+
+fn method_params(sig: &str, raw: bool) -> Option<Vec<String>> {
+    let s = sig.as_bytes();
+    let mut at = 0;
+    if s.first() == Some(&b'<') {
+        let mut depth = 0;
+        while at < s.len() {
+            match s[at] {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        at += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+    }
+    if s.get(at) != Some(&b'(') {
+        return None;
+    }
+    at += 1;
+    let mut out = Vec::new();
+    while s.get(at) != Some(&b')') {
+        out.push(parse_type(s, &mut at, raw)?);
+    }
+    Some(out)
 }
 
 impl Collector {
@@ -268,7 +409,79 @@ impl Collector {
             },
             method: ParamAnnotations::default(),
             parameters: Vec::new(),
+            strict: None,
+            error: None,
         }
+    }
+
+    pub(crate) fn reject_param_annotations(&mut self, this_name: &str) {
+        self.strict = Some(Strict {
+            this_name: this_name.to_string(),
+            member_inner: false,
+            name: Symbol::intern(""),
+            descriptor: Symbol::intern(""),
+            access: 0,
+        });
+    }
+
+    pub(crate) fn begin_method(&mut self, name: Symbol, descriptor: Symbol, access: u16) {
+        if let Some(strict) = &mut self.strict {
+            strict.name = name;
+            strict.descriptor = descriptor;
+            strict.access = access;
+        }
+    }
+
+    fn method_display(&self, cp: &ConstantPool<'_>, signature: bool, raw: bool) -> String {
+        let Some(strict) = &self.strict else {
+            return String::new();
+        };
+        let name = if strict.name.as_str() == "<init>" {
+            if raw {
+                strict.this_name.replace(['/', '$'], ".")
+            } else {
+                let simple = strict
+                    .this_name
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&strict.this_name);
+                simple.rsplit('$').next().unwrap_or(simple).to_string()
+            }
+        } else {
+            strict.name.as_str().to_string()
+        };
+        let signature = self
+            .method
+            .signature_index
+            .filter(|_| signature)
+            .and_then(|i| cp.utf8(i).ok())
+            .map(|t| t.to_str_lossy().to_string());
+        let mut params = match &signature {
+            Some(sig) => method_params(sig, raw).unwrap_or_default(),
+            None => {
+                let mut params = method_params(strict.descriptor.as_str(), raw).unwrap_or_default();
+                if strict.name.as_str() == "<init>" && strict.member_inner && !params.is_empty() {
+                    params.remove(0);
+                }
+                params
+            }
+        };
+        if strict.access & 0x0080 != 0
+            && let Some(last) = params.last_mut()
+            && let Some(element) = last.strip_suffix("[]")
+        {
+            *last = format!("{element}...");
+        }
+        format!("{name}({})", params.join(","))
+    }
+
+    fn bad_param_annotations(&mut self, cp: &ConstantPool<'_>) {
+        let text = self.method_display(cp, true, false);
+        let raw = self.method_display(cp, true, true);
+        self.error = Some(BadClassDetail {
+            text: format!("bad RuntimeInvisibleParameterAnnotations attribute: {text}"),
+            raw: format!("(compiler.misc.bad.runtime.invisible.param.annotations: {raw})"),
+        });
     }
 
     pub(crate) fn attribute(&mut self, cp: &ConstantPool<'_>, attr: &Attribute<'_>, place: Place) {
@@ -300,6 +513,10 @@ impl Collector {
                 let m = &mut self.method;
                 match m.count {
                     None => m.count = Some(p.len()),
+                    Some(n) if n != p.len() && self.strict.is_some() => {
+                        self.bad_param_annotations(cp);
+                        return;
+                    }
                     Some(n) if n != p.len() => {
                         m.count = None;
                         m.mismatches += 1;
@@ -336,11 +553,29 @@ impl Collector {
                         vec![AnnotationProxy {
                             ty: String::new(),
                             pairs: vec![(String::new(), values)],
+                            elements: true,
+                            pending: 0,
                         }],
                     ));
                 }
             }
+            Attribute::Record(components) if place == Place::Class => {
+                for component in components.iter().flatten() {
+                    for raw in component.attributes.iter() {
+                        if let Ok(attr) = raw.decode(cp) {
+                            self.attribute(cp, &attr, Place::Field);
+                        }
+                    }
+                }
+            }
+            Attribute::InnerClasses(table)
+                if place == Place::Class && self.strict.is_some() && !notes.full =>
+            {
+                self.own_inner_entry(cp, table);
+            }
             Attribute::InnerClasses(table) if place == Place::Class && notes.full => {
+                self.own_inner_entry(cp, table);
+                let notes = &mut self.notes;
                 for entry in table.iter() {
                     let Ok(Some(outer)) = cp.optional_class_name(entry.outer_class) else {
                         continue;
@@ -365,10 +600,62 @@ impl Collector {
         }
     }
 
+    fn own_inner_entry(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        table: &merapi_classfile::Table<'_, merapi_classfile::InnerClass>,
+    ) {
+        let Some(strict) = &mut self.strict else {
+            return;
+        };
+        for entry in table.iter() {
+            if let Ok(inner) = cp.class_name(entry.inner_class)
+                && inner.as_bytes() == strict.this_name.as_bytes()
+                && let Ok(Some(_)) = cp.optional_class_name(entry.outer_class)
+            {
+                strict.member_inner = entry.access_flags & (0x0008 | 0x0200) == 0;
+            }
+        }
+    }
+
     pub(crate) fn end_method(&mut self, cp: &ConstantPool<'_>, name: &[u8], descriptor: &str) {
+        if let Some(strict) = &self.strict
+            && let Some(len) = self.method.count
+        {
+            let signature = self
+                .method
+                .signature_index
+                .and_then(|i| cp.utf8(i).ok())
+                .and_then(|t| {
+                    MethodSignature::parse(&t.to_str_lossy())
+                        .ok()
+                        .map(|s| s.parameters.len())
+                });
+            let adjusted = usize::from(name == b"<init>" && strict.member_inner);
+            let count = signature.unwrap_or_else(|| {
+                MethodDescriptor::parse(descriptor)
+                    .map_or(0, |d| d.parameters.len())
+                    .saturating_sub(adjusted)
+            });
+            if len < count {
+                let flat = strict.this_name.replace('/', ".");
+                self.error = Some(BadClassDetail {
+                    text: format!("class file is invalid for class {flat}"),
+                    raw: format!("(compiler.misc.bad.class.file: {flat})"),
+                });
+                return;
+            }
+            if len > count {
+                self.bad_param_annotations(cp);
+                return;
+            }
+        }
         let mut params = std::mem::take(&mut self.method);
         let parameters = std::mem::take(&mut self.parameters);
         if params.count.is_none() && params.mismatches == 0 {
+            return;
+        }
+        if !self.notes.full && !parameters.iter().flatten().any(AnnotationProxy::has_enum) {
             return;
         }
         let group = Some(self.notes.params.len());
@@ -385,7 +672,7 @@ impl Collector {
         self.notes.params.push(params);
     }
 
-    pub(crate) fn finish(mut self) -> Option<ClassfileNotes> {
+    pub(crate) fn finish(mut self, cp: &ConstantPool<'_>) -> Option<ClassfileNotes> {
         let notes = &mut self.notes;
         if self.method.mismatches > 0 {
             notes.params.push(ParamAnnotations {
@@ -405,7 +692,22 @@ impl Collector {
                 .flat_map(|(_, list)| list)
                 .any(AnnotationProxy::has_enum)
         };
-        keep.then_some(self.notes)
+        if !keep {
+            return None;
+        }
+        for a in self.notes.annotations.iter_mut().flat_map(|(_, list)| list) {
+            if a.pending != 0 {
+                if let Ok(ty) = cp.utf8(a.pending)
+                    && let Some(ty) = descriptor_class(&ty.to_str_lossy())
+                {
+                    a.ty = ty;
+                } else {
+                    a.elements = false;
+                }
+                a.pending = 0;
+            }
+        }
+        Some(self.notes)
     }
 }
 
@@ -622,7 +924,7 @@ impl Model {
     }
 
     fn check_annotation(&self, check: &mut Check<'_>, a: &AnnotationProxy) {
-        if !a.pairs.is_empty() {
+        if a.elements {
             self.touch(check.walk, check.out, &a.ty);
         }
         if !check.full {
