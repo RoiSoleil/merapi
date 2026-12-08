@@ -431,6 +431,7 @@ errors/incompatible-types
 errors/inherit-final-keeps-supertype
 errors/inherited-inner-class-in-own-header
 errors/initializer-complete
+errors/inner-static-declarations-below-16
 errors/interface-rules
 errors/intersection-bound-thrown
 errors/jumps

@@ -846,3 +846,4 @@ basic/var-type-name-below-source-10
 errors/abstract-default-erased-signature-ambiguous
 basic/bridges-follow-translation-order
 errors/default-method-weaker-implementation
+errors/inner-static-declarations-below-16

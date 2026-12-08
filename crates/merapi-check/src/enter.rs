@@ -393,11 +393,23 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModTarget {
-    TopClass { enumeration: bool, record: bool },
-    MemberClass { enumeration: bool, record: bool },
-    Field { iface: bool },
+    TopClass {
+        enumeration: bool,
+        record: bool,
+    },
+    MemberClass {
+        enumeration: bool,
+        record: bool,
+        static_ok: bool,
+    },
+    Field {
+        iface: bool,
+    },
     Ctor,
-    Method { iface: bool, value: bool },
+    Method {
+        iface: bool,
+        value: bool,
+    },
 }
 
 const FLAG_NAMES: [(u32, &str); 15] = [
@@ -503,9 +515,10 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
         ModTarget::MemberClass {
             enumeration,
             record,
+            static_ok,
         } => {
             let mut mask = access
-                | Flags::STATIC.0
+                | if static_ok { Flags::STATIC.0 } else { 0 }
                 | Flags::FINAL.0
                 | Flags::ABSTRACT.0
                 | Flags::STRICT.0
@@ -632,6 +645,7 @@ struct Discover<'a> {
     early: bool,
     value_classes: bool,
     late_super: bool,
+    source: u32,
 }
 
 fn declares_class(node: &rowan::GreenNodeData) -> bool {
@@ -700,9 +714,26 @@ impl Discover<'_> {
             if outer_is_interface {
                 checked |= Flags::PUBLIC.0 | Flags::STATIC.0;
             }
+            let in_inner = self.source < 16
+                && outer
+                    .and_then(|o| o.checked_sub(self.base))
+                    .and_then(|o| self.classes.get(o))
+                    .is_some_and(|c| match c.kind {
+                        NestKind::Top => false,
+                        NestKind::Member => c.has_outer_this,
+                        NestKind::Local | NestKind::Anonymous => true,
+                    })
+                && !outer_is_interface;
+            if in_inner && matches!(node.kind(), ENUM_DECL | RECORD_DECL) {
+                self.diagnostics.push(
+                    Diagnostic::error(messages::STATIC_DECLARATION_NOT_ALLOWED_IN_INNER_CLASSES)
+                        .at(decl_span),
+                );
+            }
             let target = ModTarget::MemberClass {
                 enumeration: node.kind() == ENUM_DECL,
                 record: node.kind() == RECORD_DECL,
+                static_ok: !in_inner,
             };
             if matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
                 self.diagnostics.extend(strictfp_warning(flags, decl_span));
@@ -1056,6 +1087,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             early: false,
             value_classes: options.value_classes(),
             late_super: false,
+            source: options.source,
         };
         let is_package_info = unit
             .path

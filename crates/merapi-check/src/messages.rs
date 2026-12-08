@@ -2759,3 +2759,19 @@ pub const STATIC_IMPORT_ONLY_CLASSES: MessageKey = MessageKey {
     ecj: "static import only from classes and interfaces",
     raw: "compiler.err.static.imp.only.classes.and.interfaces",
 };
+
+pub const ICLS_CANT_HAVE_STATIC_DECL: MessageKey = MessageKey {
+    code: "M2656",
+    merapi: "inner class `{0}` cannot declare static members other than constants",
+    javac: "Illegal static declaration in inner class {0}\n  modifier 'static' is only allowed in constant variable declarations",
+    ecj: "The member {0} cannot be declared static; static declarations are only permitted in static or top level types",
+    raw: "compiler.err.icls.cant.have.static.decl: {0}",
+};
+
+pub const STATIC_DECLARATION_NOT_ALLOWED_IN_INNER_CLASSES: MessageKey = MessageKey {
+    code: "M2657",
+    merapi: "static declarations are not allowed in inner classes",
+    javac: "static declarations not allowed in inner classes",
+    ecj: "The member enum or record cannot be declared in an inner class",
+    raw: "compiler.err.static.declaration.not.allowed.in.inner.classes",
+};

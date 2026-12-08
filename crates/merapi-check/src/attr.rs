@@ -1865,6 +1865,7 @@ pub fn attribute_with<'a>(
     diagnostics.extend(crate::sealed::check(&cx));
     diagnostics.extend(cx.check_value_supertype());
     diagnostics.extend(cx.check_implementations());
+    diagnostics.extend(inner_static_declarations(&cx, members));
     if let Some(mt) = mt
         && let Some(anno) = sources.functional_interface_annotation(model, index)
         && info.is_interface()
@@ -2541,4 +2542,76 @@ fn green_has_ident(g: &rowan::GreenNodeData) -> bool {
         rowan::NodeOrToken::Node(n) => green_has_ident(n),
         rowan::NodeOrToken::Token(t) => merapi_syntax::SyntaxKind::from_raw(t.kind().0) == IDENT,
     })
+}
+
+fn mentions_enclosing(e: &Expr) -> bool {
+    if matches!(
+        e.kind,
+        ExprKind::OuterThis { .. } | ExprKind::Captured { .. }
+    ) {
+        return true;
+    }
+    let mut found = false;
+    e.for_each_child(&mut |c| found = found || mentions_enclosing(c));
+    found
+}
+
+fn inner_static_declarations(cx: &ClassCx<'_>, members: &[ast::Member]) -> Vec<Diagnostic> {
+    let class = &cx.sources.classes()[cx.index];
+    let anonymous = class.kind == crate::enter::NestKind::Anonymous;
+    if cx.sources.options.source >= 16
+        || class.outer.is_none()
+        || (cx.info.flags.contains(Flags::STATIC) && !anonymous)
+    {
+        return Vec::new();
+    }
+    let has_static = |m: Option<ast::Modifiers>| m.is_some_and(|m| m.has(STATIC_KW));
+    let mut positions = Vec::new();
+    for member in members {
+        match member {
+            ast::Member::FieldDecl(f) if has_static(f.modifiers()) => {
+                for d in f.declarators() {
+                    let Some(name) = d.name() else {
+                        continue;
+                    };
+                    let constant = cx
+                        .info
+                        .fields
+                        .iter()
+                        .position(|x| x.name.as_str() == name.text())
+                        .is_some_and(|i| crate::body::field_constant(cx, i).is_some());
+                    if !constant {
+                        positions.push(name.text_range().start());
+                    }
+                }
+            }
+            ast::Member::MethodDecl(m) if has_static(m.modifiers()) => {
+                if let Some(name) = m.name() {
+                    positions.push(name.text_range().start());
+                }
+            }
+            ast::Member::Initializer(i) if i.is_static() => {
+                positions.push(i.syntax().text_range().start());
+            }
+            ast::Member::InterfaceDecl(_) | ast::Member::AnnotationTypeDecl(_) => {
+                if let Some(keyword) = member
+                    .syntax()
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == INTERFACE_KW)
+                {
+                    positions.push(keyword.text_range().start());
+                }
+            }
+            _ => {}
+        }
+    }
+    positions
+        .into_iter()
+        .map(|pos| {
+            Diagnostic::error(messages::ICLS_CANT_HAVE_STATIC_DECL)
+                .arg(cx.types.class_display(cx.class))
+                .at(Span::new(cx.file, merapi_span::TextRange::empty(pos)))
+        })
+        .collect()
 }
