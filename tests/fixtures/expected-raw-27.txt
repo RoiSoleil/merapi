@@ -350,6 +350,7 @@ errors/cyclic-packages
 errors/cyclic-path
 errors/cyclic-static-imports
 errors/cyclic-static-single-imports
+errors/cyclic-type-var-owners
 errors/da-finals
 errors/da-locals
 errors/deprecation-for-removal
@@ -438,6 +439,7 @@ errors/name-clash-varargs
 errors/name-clash-via-interface
 errors/names-and-throws
 errors/nested-capture-lambda
+errors/nested-class-location
 errors/nested-flow
 errors/nested-static-anon
 errors/non-static
@@ -474,6 +476,7 @@ errors/record-ctor-invocation
 errors/record-equals-erasure-clash
 errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
+errors/record-missing-header
 errors/record-non-canonical-ctor
 errors/record-pattern-raw-type-var
 errors/record-pattern-type-annotations
@@ -485,10 +488,15 @@ errors/release10-api
 errors/release8-api
 errors/release8-bootclasspath-append-conflict
 errors/repeated-interface
+errors/restricted-array-member-positions
+errors/restricted-lambda-array-params
+errors/restricted-lambda-array-params-release10
 errors/restricted-method-return
 errors/restricted-names-patterns
 errors/restricted-names-release15
 errors/restricted-names-release8
+errors/restricted-record-starts-release16
+errors/restricted-record-starts-release8
 errors/restricted-type-names
 errors/sealed-errors
 errors/signature-polymorphic-cast
@@ -594,6 +602,7 @@ lints/path-manifest
 lints/path-order
 lints/rawtypes-class-argument
 lints/record-component-deprecation
+lints/record-ctor-signature-order
 lints/requires-automatic
 lints/restricted
 lints/restricted-method-refs
