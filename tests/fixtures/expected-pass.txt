@@ -744,3 +744,6 @@ errors/record-non-canonical-ctor
 errors/preview28-compact-ctor-super
 errors/preview28-record-ctor-invocation
 errors/late-super-paren-this
+errors/annotation-decl-modifier-position
+errors/preview28-value-annotation-type
+errors/preview28-value-volatile-field

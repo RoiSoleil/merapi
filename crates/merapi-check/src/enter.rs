@@ -353,7 +353,12 @@ pub fn decl_keyword_pos(decl: &ast::TypeDecl) -> TextSize {
     let node = decl.syntax();
     node.children_with_tokens()
         .filter_map(|e| e.into_token())
-        .find(|t| matches!(t.kind(), CLASS_KW | INTERFACE_KW | ENUM_KW | RECORD_KW | AT))
+        .find(|t| matches!(t.kind(), CLASS_KW | INTERFACE_KW | ENUM_KW | RECORD_KW))
+        .or_else(|| {
+            node.children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == AT)
+        })
         .map(|t| t.text_range().start())
         .unwrap_or_else(|| node.text_range().start())
 }
@@ -392,7 +397,7 @@ pub enum ModTarget {
     Method { iface: bool, value: bool },
 }
 
-const FLAG_NAMES: [(u32, &str); 14] = [
+const FLAG_NAMES: [(u32, &str); 15] = [
     (Flags::PUBLIC.0, "public"),
     (Flags::PRIVATE.0, "private"),
     (Flags::PROTECTED.0, "protected"),
@@ -405,6 +410,7 @@ const FLAG_NAMES: [(u32, &str); 14] = [
     (Flags::INTERFACE.0, "interface"),
     (Flags::ABSTRACT.0, "abstract"),
     (Flags::STRICT.0, "strictfp"),
+    (Flags::ANNOTATION.0, "annotation"),
     (Flags::DEFAULT.0, "default"),
     (Flags::VALUE_CLASS.0, "value"),
 ];
@@ -437,10 +443,16 @@ pub fn value_modifier_error(decl: &ast::TypeDecl, at: Span) -> Option<Diagnostic
                 .arg("value")
                 .at(at),
         ),
-        ast::TypeDecl::InterfaceDecl(_) | ast::TypeDecl::AnnotationTypeDecl(_) => Some(
+        ast::TypeDecl::InterfaceDecl(_) => Some(
             Diagnostic::error(messages::ILLEGAL_COMBINATION_OF_MODIFIERS)
                 .arg("value")
                 .arg("interface")
+                .at(at),
+        ),
+        ast::TypeDecl::AnnotationTypeDecl(_) => Some(
+            Diagnostic::error(messages::ILLEGAL_COMBINATION_OF_MODIFIERS)
+                .arg("value")
+                .arg("annotation")
                 .at(at),
         ),
         _ => None,
@@ -539,7 +551,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
             }
         }
     };
-    let illegal = f & !mask;
+    let illegal = f & !mask & !Flags::ANNOTATION.0;
     if illegal != 0 {
         return Some(
             Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
@@ -547,7 +559,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
                 .at(at),
         );
     }
-    let disjoint: [(u32, u32); 7] = [
+    let disjoint: [(u32, u32); 8] = [
         (
             Flags::ABSTRACT.0,
             Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::DEFAULT.0,
@@ -560,6 +572,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
         (Flags::PUBLIC.0, Flags::PRIVATE.0 | Flags::PROTECTED.0),
         (Flags::PRIVATE.0, Flags::PUBLIC.0 | Flags::PROTECTED.0),
         (Flags::FINAL.0, Flags::VOLATILE.0),
+        (Flags::VALUE_CLASS.0, Flags::ANNOTATION.0),
         (Flags::VALUE_CLASS.0, Flags::INTERFACE.0),
     ];
     for (i, (a, b)) in disjoint.iter().enumerate() {
@@ -677,6 +690,9 @@ impl Discover<'_> {
             let mut checked = flags.0;
             if is_interface {
                 checked |= Flags::INTERFACE.0;
+            }
+            if node.kind() == ANNOTATION_TYPE_DECL {
+                checked |= Flags::ANNOTATION.0;
             }
             if outer_is_interface {
                 checked |= Flags::PUBLIC.0 | Flags::STATIC.0;
@@ -1145,13 +1161,12 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             let pos = decl_keyword_pos(&decl);
             let decl_span = node_span(unit.file, pos, decl.syntax());
             let flags = modifier_flags(decl_modifiers(&decl).as_ref());
-            let checked = if matches!(
-                decl,
-                ast::TypeDecl::InterfaceDecl(_) | ast::TypeDecl::AnnotationTypeDecl(_)
-            ) {
-                Flags(flags.0 | Flags::INTERFACE.0)
-            } else {
-                flags
+            let checked = match decl {
+                ast::TypeDecl::InterfaceDecl(_) => Flags(flags.0 | Flags::INTERFACE.0),
+                ast::TypeDecl::AnnotationTypeDecl(_) => {
+                    Flags(flags.0 | Flags::INTERFACE.0 | Flags::ANNOTATION.0)
+                }
+                _ => flags,
             };
             if matches!(
                 decl,
@@ -2989,11 +3004,19 @@ impl Sources {
                             for _ in 0..d.dims() {
                                 ty = Type::array(ty);
                             }
+                            let implicit_final = if strict_fields != 0
+                                && !class.is_interface
+                                && !raw_fflags.contains(Flags::STATIC)
+                            {
+                                Flags::FINAL.0
+                            } else {
+                                0
+                            };
                             if let Some(d) = check_flags(
                                 ModTarget::Field {
                                     iface: class.is_interface,
                                 },
-                                raw_fflags,
+                                Flags(raw_fflags.0 | implicit_final),
                                 token_span(file.file, &name_tok),
                             ) {
                                 diagnostics.push(d);
