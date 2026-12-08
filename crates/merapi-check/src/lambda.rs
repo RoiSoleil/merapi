@@ -878,7 +878,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let pos = start(l.syntax());
         let mut fork = self.fork();
         let n = l.parameters().len();
+        let found = crate::find::mark();
         let _ = fork.lambda_body(l, &vec![Type::Error; n], &Type::Error, false);
+        crate::find::truncate(found);
         Expr::error(pos)
     }
 

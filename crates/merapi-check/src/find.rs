@@ -66,6 +66,24 @@ pub(crate) fn truncate(mark: usize) {
     FOUND.with(|f| f.borrow_mut().truncate(mark));
 }
 
+pub(crate) fn dedupe(mark: usize) {
+    FOUND.with(|f| {
+        let mut f = f.borrow_mut();
+        let mut i = mark;
+        while i < f.len() {
+            let n = &f[i];
+            let seen = f[..mark].iter().any(|o| {
+                o.start == n.start && o.end == n.end && o.diag.key.code == n.diag.key.code
+            });
+            if seen {
+                f.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    });
+}
+
 pub(crate) fn active() -> bool {
     ACTIVE.with(|a| a.get())
 }
@@ -429,6 +447,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         a.is_static = self.is_static;
         a.lambda_start = self.lambda_start;
         a.in_compact = self.in_compact;
+        a.in_ctor = self.in_ctor;
+        a.in_prologue = self.in_prologue;
         a.enum_params = self.enum_params;
         a.init_field = self.init_field;
         a.bindings = self.bindings.clone();

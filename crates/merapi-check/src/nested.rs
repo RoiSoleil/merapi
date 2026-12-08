@@ -606,7 +606,7 @@ impl<'a> Attr<'a, '_> {
         let found = crate::find::mark();
         let attributed =
             crate::attr::attribute_with(cx.model, cx.types.mt, cx.sources, index, outers);
-        if self.speculative {
+        if self.speculative || self.constant_only {
             crate::find::truncate(found);
         }
         let Some(mut a) = attributed else {
@@ -623,6 +623,12 @@ impl<'a> Attr<'a, '_> {
         }
         let refs = capture_refs(&a.units, self.frame);
         let mut nested = cx.nested.borrow_mut();
+        if nested
+            .iter()
+            .any(|u| a.units.iter().any(|n| n.class == u.class))
+        {
+            crate::find::dedupe(found);
+        }
         nested.retain(|u| !a.units.iter().any(|n| n.class == u.class));
         nested.extend(a.units);
         refs
