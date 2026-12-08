@@ -375,7 +375,7 @@ pub enum ModTarget {
     MemberClass { enumeration: bool, record: bool },
     Field { iface: bool },
     Ctor,
-    Method { iface: bool },
+    Method { iface: bool, value: bool },
 }
 
 const FLAG_NAMES: [(u32, &str); 14] = [
@@ -410,6 +410,27 @@ fn first_flag(flags: u32) -> &'static str {
         .find(|(f, _)| flags & f != 0)
         .map(|(_, n)| *n)
         .unwrap_or("")
+}
+
+pub fn value_modifier_error(decl: &ast::TypeDecl, at: Span) -> Option<Diagnostic> {
+    let mods = decl_modifiers(decl)?;
+    if !mods.has(VALUE_KW) {
+        return None;
+    }
+    match decl {
+        ast::TypeDecl::EnumDecl(_) => Some(
+            Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                .arg("value")
+                .at(at),
+        ),
+        ast::TypeDecl::InterfaceDecl(_) | ast::TypeDecl::AnnotationTypeDecl(_) => Some(
+            Diagnostic::error(messages::ILLEGAL_COMBINATION_OF_MODIFIERS)
+                .arg("value")
+                .arg("interface")
+                .at(at),
+        ),
+        _ => None,
+    }
 }
 
 pub fn value_sealed_error(mods: Option<&ast::Modifiers>, at: Span) -> Option<Diagnostic> {
@@ -474,16 +495,24 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
         }
         ModTarget::Field { iface: true } => Flags::FINAL.0 | Flags::STATIC.0 | Flags::PUBLIC.0,
         ModTarget::Ctor => access,
-        ModTarget::Method { iface: false } => {
+        ModTarget::Method {
+            iface: false,
+            value,
+        } => {
+            let synchronized = if value && f & Flags::STATIC.0 == 0 {
+                0
+            } else {
+                Flags::SYNCHRONIZED.0
+            };
             access
                 | Flags::ABSTRACT.0
                 | Flags::STATIC.0
                 | Flags::NATIVE.0
-                | Flags::SYNCHRONIZED.0
+                | synchronized
                 | Flags::FINAL.0
                 | Flags::STRICT.0
         }
-        ModTarget::Method { iface: true } => {
+        ModTarget::Method { iface: true, .. } => {
             if f & (Flags::DEFAULT.0 | Flags::STATIC.0 | Flags::PRIVATE.0) != 0 {
                 Flags::ABSTRACT.0
                     | Flags::PRIVATE.0
@@ -646,6 +675,11 @@ impl Discover<'_> {
             ));
             self.diagnostics
                 .extend(check_flags(target, Flags(checked), decl_span));
+        }
+        if kind == NestKind::Local
+            && let Some(d) = &decl
+        {
+            self.diagnostics.extend(value_modifier_error(d, decl_span));
         }
         let early = self.early && matches!(kind, NestKind::Local | NestKind::Anonymous);
         let early_outer = !early
@@ -2505,7 +2539,7 @@ impl Sources {
             if class.node.kind == MODULE_DECL {
                 class_flags = 0x8000;
             }
-        } else if mods.as_ref().is_some_and(|m| m.has(VALUE_KW)) {
+        } else if class.node.kind != ENUM_DECL && mods.as_ref().is_some_and(|m| m.has(VALUE_KW)) {
             class_flags |= Flags::VALUE_CLASS.0;
             if class_flags & Flags::ABSTRACT.0 == 0 {
                 class_flags |= Flags::FINAL.0;
@@ -2931,18 +2965,10 @@ impl Sources {
                             raw_mflags,
                             token_span(file.file, &name_tok),
                         ));
-                        let value_sync = class_flags & Flags::VALUE_CLASS.0 != 0
-                            && raw_mflags.contains(Flags::SYNCHRONIZED)
-                            && !raw_mflags.contains(Flags::STATIC);
-                        if value_sync {
-                            diagnostics.push(
-                                Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
-                                    .arg("synchronized")
-                                    .at(token_span(file.file, &name_tok)),
-                            );
-                        } else if let Some(d) = check_flags(
+                        if let Some(d) = check_flags(
                             ModTarget::Method {
                                 iface: class.is_interface,
+                                value: class_flags & Flags::VALUE_CLASS.0 != 0,
                             },
                             raw_mflags,
                             token_span(file.file, &name_tok),
