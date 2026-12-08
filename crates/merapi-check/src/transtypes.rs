@@ -52,6 +52,22 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         class
     }
 
+    fn inner_subclass(&self, mut class: ClassId, base: ClassId) -> bool {
+        for _ in 0..64 {
+            if self.types.is_subclass(class, base) {
+                return true;
+            }
+            match self.types.model.complete(class).map(|i| i.nesting) {
+                Ok(Nesting::Member { outer }) => class = outer,
+                Ok(Nesting::Local { enclosing } | Nesting::Anonymous { enclosing }) => {
+                    class = enclosing
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
+
     fn check_cast_access(&mut self, target: &Type, pos: merapi_span::TextSize) {
         let Some((from, file)) = self.class else {
             return;
@@ -74,7 +90,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             self.outermost(from) == self.outermost(c)
         } else {
             model.class_package(from) == model.class_package(c)
-                || flags.contains(Flags::PROTECTED) && self.types.is_subclass(from, owner)
+                || flags.contains(Flags::PROTECTED) && self.inner_subclass(from, owner)
         };
         if accessible {
             return;
