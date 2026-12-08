@@ -2775,3 +2775,11 @@ pub const STATIC_DECLARATION_NOT_ALLOWED_IN_INNER_CLASSES: MessageKey = MessageK
     ecj: "The member enum or record cannot be declared in an inner class",
     raw: "compiler.err.static.declaration.not.allowed.in.inner.classes",
 };
+
+pub const CANT_INHERIT_DIFF_ARG: MessageKey = MessageKey {
+    code: "M2658",
+    merapi: "{0} cannot be inherited with different arguments: <{1}> and <{2}>",
+    javac: "{0} cannot be inherited with different arguments: <{1}> and <{2}>",
+    ecj: "The interface {0} cannot be implemented more than once with different arguments: {0}<{1}> and {0}<{2}>",
+    raw: "compiler.err.cant.inherit.diff.arg: {0}, {1}, {2}",
+};

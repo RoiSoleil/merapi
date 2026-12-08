@@ -114,6 +114,51 @@ impl Types<'_> {
         }
     }
 
+    pub fn class_bound_conflicts(&self, t: &Type) -> Vec<(ClassId, Vec<Type>, Vec<Type>)> {
+        let mut seen = rustc_hash::FxHashMap::default();
+        let mut out = Vec::new();
+        self.collect_class_bound_conflicts(t, &mut seen, &mut out, 0);
+        out
+    }
+
+    fn collect_class_bound_conflicts(
+        &self,
+        t: &Type,
+        seen: &mut rustc_hash::FxHashMap<ClassId, Type>,
+        out: &mut Vec<(ClassId, Vec<Type>, Vec<Type>)>,
+        depth: u32,
+    ) {
+        if depth > 64 || matches!(t, Type::Error) {
+            return;
+        }
+        let is_class = matches!(t, Type::Class(_));
+        for it in self.interfaces(t) {
+            let Type::Class(c) = &it else {
+                continue;
+            };
+            if let Some(old) = seen.insert(c.class, it.clone()) {
+                let old_params = all_params(&old);
+                let new_params = all_params(&it);
+                let equivalent = old_params.len() == new_params.len()
+                    && old_params
+                        .iter()
+                        .zip(&new_params)
+                        .all(|(a, b)| self.contains_type_equivalent(a, b, &[]));
+                if !equivalent {
+                    out.push((c.class, old_params, new_params));
+                }
+            }
+            self.collect_class_bound_conflicts(&it, seen, out, depth + 1);
+        }
+        let Some(st) = self.supertype(t) else {
+            return;
+        };
+        if is_class && !matches!(st, Type::Class(_)) {
+            return;
+        }
+        self.collect_class_bound_conflicts(&st, seen, out, depth + 1);
+    }
+
     pub fn direct_supertypes(&self, t: &Type) -> Vec<Type> {
         match t {
             Type::Intersection(i) => i.explicit_components().to_vec(),
@@ -362,5 +407,16 @@ impl Types<'_> {
                 _ => false,
             },
         }
+    }
+}
+
+fn all_params(t: &Type) -> Vec<Type> {
+    match t {
+        Type::Class(c) => {
+            let mut out = c.outer.as_ref().map(all_params).unwrap_or_default();
+            out.extend(c.args.iter().cloned());
+            out
+        }
+        _ => Vec::new(),
     }
 }
