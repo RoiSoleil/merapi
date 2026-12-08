@@ -1,7 +1,9 @@
 basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/accessible-receiver-sites
+basic/annotated-static-member-of-parameterized
 basic/annotations
+basic/anonymous-extends-type-annotations
 basic/anonymous-inner-qualified-owner
 basic/arith-int
 basic/arith-wide
@@ -10,11 +12,13 @@ basic/array-ctor-ref-exact
 basic/arrays
 basic/assert-classlit
 basic/assert-interface
+basic/assertion-flag-field-order
 basic/boolean-condition-target
 basic/boxing
 basic/break-out-of-scope-frame
 basic/bridge-inherited-annotations
 basic/bridges
+basic/bridges-of-nested-subclass-of-enclosing
 basic/cast-array-creation
 basic/cast-lambda-wildcard-target
 basic/cast-primitive-to-reference
@@ -28,6 +32,7 @@ basic/concat-split
 basic/conditional-arg-captured-branch
 basic/conditional-arg-pattern-binding
 basic/conditional-poly-classification
+basic/constant-true-assert-dropped
 basic/constants
 basic/control-flow
 basic/ctor-explicit-type-args
@@ -36,12 +41,14 @@ basic/ctor-ref-type-qualifier
 basic/cyclic-check-inherited-member
 basic/debug-vars
 basic/deep-expressions
+basic/default-beats-abstract-superclass-method
 basic/default-over-private-method
 basic/default-overrides-inherited-abstract
 basic/definite-assignment
 basic/deprecation-note
 basic/deprecation-signature-order
 basic/diamond-anonymous
+basic/diamond-anonymous-ctor-signature
 basic/diamond-binary-class-throws-var
 basic/eager-capture-lambda-return
 basic/enum-basic
@@ -52,6 +59,7 @@ basic/fbounded-intersection-mixins
 basic/fbounded-mutual-uninferred-vars
 basic/fbounded-uninferred-vars
 basic/fields-compound
+basic/final-constant-locals-not-stored
 basic/flow-targets
 basic/foreach-captured-element
 basic/foreach-intersection-wildcard-formal-bound
@@ -76,6 +84,7 @@ basic/header-reentrant-tagcloud
 basic/hello
 basic/iface-member-types
 basic/iface-object-methods
+basic/implicit-outer-instance-choice
 basic/import-package-named-like-member
 basic/inaccessible-field-enclosing
 basic/inaccessible-field-shadows-type
@@ -106,6 +115,7 @@ basic/intersection-thrown-substituted
 basic/jump-threading
 basic/lambda-basic
 basic/lambda-body-replay-phases
+basic/lambda-bridges-bridged-interface
 basic/lambda-captured-return-slots
 basic/lambda-conditional
 basic/lambda-control
@@ -154,9 +164,11 @@ basic/mref-exact-loose-params
 basic/mref-exact-static-form
 basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
+basic/mref-intersection-receiver
 basic/mref-result-uncaptured-release21
 basic/mref-review-shapes
 basic/mref-type-var-site
+basic/mref-typevar-intersection-bound-structural
 basic/mref-unbound-raw-receiver
 basic/mref-unchecked-erased-return
 basic/mref-unchecked-lint
@@ -213,6 +225,8 @@ basic/private-access-subclass
 basic/private-access-subclass-release8
 basic/protected-constants-super
 basic/protected-constants-super-release8
+basic/qualified-diamond-poly-argument
+basic/qualified-super-boxed-incdec
 basic/qualified-super-field
 basic/qualified-super-field-compound
 basic/qualified-super-field-write
@@ -233,6 +247,7 @@ basic/record-constructor-order
 basic/record-equals-overload
 basic/record-features
 basic/record-header-member-type
+basic/record-implicit-canonical-order
 basic/record-pattern-type-var-bound
 basic/recursion
 basic/release17
@@ -350,6 +365,7 @@ errors/generics-supertype
 errors/guard-effectively-final
 errors/header-cant-resolve
 errors/header-errors
+errors/illegal-forward-and-enum-static-ref
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/inaccessible-inherited-field
@@ -433,6 +449,7 @@ errors/release-target8-modules
 errors/release10-api
 errors/release8-api
 errors/release8-bootclasspath-append-conflict
+errors/repeated-interface
 errors/signature-polymorphic-cast
 errors/source-removed
 errors/source-target-conflict
@@ -452,9 +469,12 @@ errors/syntax
 errors/throw-type-var-checked
 errors/thrown-inference
 errors/throws-not-throwable
+errors/top-level-enum-record-modifiers
 errors/twr-effectively-final
+errors/type-variable-deref
 errors/unchecked-call-poly-arg
 errors/unreachable
+errors/var-below-source-10
 errors/var-decl-not-allowed
 errors/var-upward-recursive-capture
 errors/void-value

@@ -684,3 +684,4 @@ basic/assertion-flag-field-order
 basic/bridges-of-nested-subclass-of-enclosing
 basic/diamond-anonymous-ctor-signature
 basic/record-implicit-canonical-order
+basic/record-constructor-order
