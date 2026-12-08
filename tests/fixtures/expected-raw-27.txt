@@ -410,6 +410,7 @@ errors/lambda-flow
 errors/lambda-functional-anno
 errors/lambda-pending-call-thrown
 errors/lambda-pending-infer-caught
+errors/lambda-pretty-nested-block
 errors/lambda-receiver-capture
 errors/lambda-replay-target-mismatch
 errors/lambda-review-flow
@@ -475,6 +476,7 @@ errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
 errors/record-non-canonical-ctor
 errors/record-pattern-raw-type-var
+errors/record-pattern-type-annotations
 errors/release-extdirs-conflict
 errors/release-invalid
 errors/release-option-conflict
@@ -483,6 +485,10 @@ errors/release10-api
 errors/release8-api
 errors/release8-bootclasspath-append-conflict
 errors/repeated-interface
+errors/restricted-method-return
+errors/restricted-names-patterns
+errors/restricted-names-release15
+errors/restricted-names-release8
 errors/restricted-type-names
 errors/sealed-errors
 errors/signature-polymorphic-cast
@@ -515,6 +521,7 @@ errors/switch-not-exhaustive-raw
 errors/switch-rule-declarations
 errors/switch-wrong-break
 errors/switch-wrong-yield
+errors/sync-mutual-bounds
 errors/synchronized-null
 errors/syntax
 errors/throw-type-var-checked
@@ -573,6 +580,7 @@ lints/identity
 lints/identity-release
 lints/identity-requires
 lints/lambda-mref-raw-unchecked
+lints/lint-key-identity
 lints/maxwarns
 lints/missing-explicit-ctor-module
 lints/nested-signature-deprecation
@@ -609,6 +617,7 @@ lints/unchecked-override-suppressed
 lints/unchecked-override-where
 lints/varargs-unsafe
 lints/werror-custom
+lints/werror-keys
 lints/werror-plain
 lints/where-numbering
 lints/xlint-basic
