@@ -3817,7 +3817,13 @@ impl Sources {
                             ),
                             md.type_parameters(),
                         ),
-                        _ => (String::new(), None),
+                        _ => (
+                            methods
+                                .get(m.index as usize)
+                                .map(|info| format!("method {}", info.name))
+                                .unwrap_or_default(),
+                            None,
+                        ),
                     }
                 }
                 _ => {
@@ -4113,9 +4119,12 @@ impl Sources {
     ) -> Option<Span> {
         let index = self.class_index(class)?;
         let file = self.files[self.classes()[index].file].file;
-        params?
-            .syntax()
-            .children()
+        let nodes: Vec<SyntaxNode> = match params {
+            Some(params) => params.syntax().children().collect(),
+            None => self.decl(index)?.syntax().descendants().collect(),
+        };
+        nodes
+            .into_iter()
             .filter_map(ast::TypeParameter::cast)
             .find(|p| {
                 p.name()
