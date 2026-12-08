@@ -32,6 +32,7 @@ pub(crate) struct BridgeCache {
     declared: Shared<Vec<M>>,
     members: Shared<Vec<M>>,
     computed: Shared<Vec<(M, M)>>,
+    order: std::sync::OnceLock<FxHashMap<ClassId, u32>>,
 }
 
 fn shared_get<V>(map: &Shared<V>, c: ClassId) -> Option<Arc<V>> {
@@ -62,7 +63,7 @@ struct Bridges<'a> {
     truncated: Cell<bool>,
     active: RefCell<Vec<ClassId>>,
     subclass: RefCell<FxHashMap<(ClassId, ClassId), bool>>,
-    enclosing: RefCell<Option<(ClassId, Vec<ClassId>)>>,
+    order: &'a FxHashMap<ClassId, u32>,
 }
 
 const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
@@ -329,7 +330,7 @@ impl Bridges<'_> {
                 base: self.declared(id),
                 own,
             }
-        } else if self.encloses(id, origin) {
+        } else if self.translated_later(id, origin) {
             MembersWithOwn {
                 base: self.declared(id),
                 own: &[],
@@ -342,21 +343,11 @@ impl Bridges<'_> {
         }
     }
 
-    fn encloses(&self, outer: ClassId, inner: ClassId) -> bool {
-        if let Some((c, chain)) = &*self.enclosing.borrow()
-            && *c == inner
-        {
-            return chain.contains(&outer);
+    fn translated_later(&self, class: ClassId, origin: ClassId) -> bool {
+        match (self.order.get(&class), self.order.get(&origin)) {
+            (Some(c), Some(o)) => c > o,
+            _ => false,
         }
-        let mut chain = Vec::new();
-        let mut c = self.sources.outer_class(self.model, inner);
-        while let Some(o) = c {
-            chain.push(o);
-            c = self.sources.outer_class(self.model, o);
-        }
-        let found = chain.contains(&outer);
-        *self.enclosing.borrow_mut() = Some((inner, chain));
-        found
     }
 
     fn binary_implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)]) -> Option<M> {
@@ -520,7 +511,10 @@ pub fn bridges(
         truncated: Cell::new(false),
         active: RefCell::new(Vec::new()),
         subclass: RefCell::new(FxHashMap::default()),
-        enclosing: RefCell::new(None),
+        order: sources
+            .bridges
+            .order
+            .get_or_init(|| translation_order(model, sources)),
     };
     let own = b.computed(class);
     let superclass = b.superclass(class);
@@ -623,4 +617,114 @@ pub fn bridges(
             (unit, target)
         })
         .collect()
+}
+
+struct Translation<'a> {
+    sources: &'a crate::enter::Sources,
+    children: Vec<Vec<usize>>,
+    superclass: Vec<Option<usize>>,
+    top: Vec<usize>,
+    marked: Vec<bool>,
+    flowed: Vec<bool>,
+    desugared: Vec<bool>,
+    order: FxHashMap<ClassId, u32>,
+}
+
+fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMap<ClassId, u32> {
+    use crate::enter::NestKind;
+    let classes = sources.classes();
+    let n = classes.len();
+    let mut children = vec![Vec::new(); n];
+    let mut top = vec![0; n];
+    for (i, c) in classes.iter().enumerate() {
+        match c.outer {
+            Some(o) => {
+                children[o].push(i);
+                top[i] = top[o];
+            }
+            None => top[i] = i,
+        }
+    }
+    let superclass = classes
+        .iter()
+        .map(|c| {
+            if !c.supported || !matches!(c.kind, NestKind::Top | NestKind::Member) {
+                return None;
+            }
+            let s = model.complete(c.id).ok()?.superclass_id()?;
+            sources.class_index(s)
+        })
+        .collect();
+    let mut t = Translation {
+        sources,
+        children,
+        superclass,
+        top,
+        marked: vec![false; n],
+        flowed: vec![false; n],
+        desugared: vec![false; n],
+        order: FxHashMap::default(),
+    };
+    for (i, c) in classes.iter().enumerate() {
+        if c.outer.is_none() && c.supported {
+            t.flowed[i] = true;
+            t.desugar(i);
+        }
+    }
+    t.order
+}
+
+impl Translation<'_> {
+    fn desugar(&mut self, env: usize) {
+        if self.desugared[env] {
+            return;
+        }
+        let mut deps = Vec::new();
+        self.scan(env, env, &mut deps);
+        for d in deps {
+            if !self.flowed[d] {
+                self.flowed[d] = true;
+                self.desugar(d);
+            }
+        }
+        if self.desugared[env] {
+            return;
+        }
+        self.desugared[env] = true;
+        self.translate(env);
+    }
+
+    fn scan(&self, env: usize, class: usize, deps: &mut Vec<usize>) {
+        let mut st = self.superclass[class];
+        while let Some(s) = st {
+            let outermost = self.top[s];
+            if outermost != env {
+                if !deps.contains(&outermost) {
+                    deps.push(outermost);
+                    self.scan(env, outermost, deps);
+                }
+                break;
+            }
+            st = self.superclass[s];
+        }
+        for &c in &self.children[class] {
+            self.scan(env, c, deps);
+        }
+    }
+
+    fn translate(&mut self, class: usize) {
+        if let Some(s) = self.superclass[class] {
+            self.translate(s);
+        }
+        if self.marked[class] {
+            return;
+        }
+        self.marked[class] = true;
+        for i in 0..self.children[class].len() {
+            let c = self.children[class][i];
+            self.translate(c);
+        }
+        let next = self.order.len() as u32;
+        self.order.insert(self.sources.classes()[class].id, next);
+    }
 }

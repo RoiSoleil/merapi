@@ -844,3 +844,4 @@ basic/constant-true-assert-dropped
 errors/enum-static-ref-in-lambda
 basic/var-type-name-below-source-10
 errors/abstract-default-erased-signature-ambiguous
+basic/bridges-follow-translation-order

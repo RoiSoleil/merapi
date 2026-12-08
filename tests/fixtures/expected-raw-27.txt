@@ -20,6 +20,7 @@ basic/break-out-of-scope-frame
 basic/break-out-of-switch-expression
 basic/bridge-inherited-annotations
 basic/bridges
+basic/bridges-follow-translation-order
 basic/bridges-of-nested-subclass-of-enclosing
 basic/cast-array-creation
 basic/cast-lambda-wildcard-target
