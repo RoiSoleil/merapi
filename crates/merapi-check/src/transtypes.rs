@@ -1,5 +1,6 @@
-use merapi_model::{ModuleId, PrimitiveType, Type};
-use merapi_span::Symbol;
+use merapi_diag::Diagnostic;
+use merapi_model::{ClassId, Flags, ModuleId, Nesting, PrimitiveType, Type};
+use merapi_span::{FileId, Span, Symbol, TextRange};
 use rustc_hash::FxHashMap;
 
 use crate::ir::*;
@@ -12,6 +13,8 @@ pub struct TransTypes<'a, 'b> {
     fields: FxHashMap<Symbol, Type>,
     methods: FxHashMap<Symbol, (Vec<Type>, Type)>,
     yields: Vec<(TargetId, Type)>,
+    class: Option<(ClassId, FileId)>,
+    diags: Vec<Diagnostic>,
 }
 
 fn take(e: &mut Expr) -> Expr {
@@ -31,7 +34,64 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             fields: FxHashMap::default(),
             methods: FxHashMap::default(),
             yields: Vec::new(),
+            class: None,
+            diags: Vec::new(),
         }
+    }
+
+    fn outermost(&self, mut class: ClassId) -> ClassId {
+        for _ in 0..64 {
+            match self.types.model.complete(class).map(|i| i.nesting) {
+                Ok(Nesting::Member { outer }) => class = outer,
+                Ok(Nesting::Local { enclosing } | Nesting::Anonymous { enclosing }) => {
+                    class = enclosing
+                }
+                _ => break,
+            }
+        }
+        class
+    }
+
+    fn check_cast_access(&mut self, target: &Type, pos: merapi_span::TextSize) {
+        let Some((from, file)) = self.class else {
+            return;
+        };
+        let Some(c) = target.class_id() else {
+            return;
+        };
+        let model = self.types.model;
+        let Ok(info) = model.complete(c) else {
+            return;
+        };
+        let flags = info.flags;
+        let owner = match info.nesting {
+            Nesting::Member { outer } => outer,
+            _ => return,
+        };
+        let accessible = if flags.contains(Flags::PUBLIC) {
+            true
+        } else if flags.contains(Flags::PRIVATE) {
+            self.outermost(from) == self.outermost(c)
+        } else {
+            model.class_package(from) == model.class_package(c)
+                || flags.contains(Flags::PROTECTED) && self.types.is_subclass(from, owner)
+        };
+        if accessible {
+            return;
+        }
+        let key = if flags.contains(Flags::PRIVATE) {
+            crate::messages::PRIVATE_ACCESS
+        } else if flags.contains(Flags::PROTECTED) {
+            crate::messages::PROTECTED_ACCESS
+        } else {
+            crate::messages::NOT_PUBLIC_ACCESS
+        };
+        self.diags.push(
+            Diagnostic::error(key)
+                .arg(self.types.class_symbol(c))
+                .arg(self.types.class_symbol(owner))
+                .at(Span::new(file, TextRange::empty(pos))),
+        );
     }
 
     fn parse_one(&self, s: &str) -> (Type, usize) {
@@ -121,6 +181,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             return e;
         }
         let pos = e.pos;
+        self.check_cast_access(&target, pos);
         Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos)
     }
 
@@ -534,14 +595,18 @@ impl<'a, 'b> TransTypes<'a, 'b> {
     }
 }
 
-pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) {
+pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) -> Vec<Diagnostic> {
     crate::types::clear_captures();
+    let class = Some((unit.class, unit.file));
+    let mut diags = Vec::new();
     for m in unit.methods.iter_mut() {
         let Some(body) = &mut m.body else {
             continue;
         };
         let mut tt = TransTypes::new(types, &m.locals, &m.ret);
+        tt.class = class;
         tt.block(body);
+        diags.append(&mut tt.diags);
     }
     for init in unit.initializers.iter_mut() {
         match init {
@@ -552,14 +617,19 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) {
                 ..
             } => {
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
+                tt.class = class;
                 let pt = tt.field_type(field.descriptor);
                 let v = take(value);
                 *value = tt.expr(v, Some(&pt));
+                diags.append(&mut tt.diags);
             }
             Initializer::Block { locals, body, .. } => {
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
+                tt.class = class;
                 tt.block(body);
+                diags.append(&mut tt.diags);
             }
         }
     }
+    diags
 }

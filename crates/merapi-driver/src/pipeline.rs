@@ -1617,10 +1617,20 @@ pub fn compile(
             return reporter.finish();
         }
         reporter.times.mark("report");
-        todo.par_iter_mut().for_each(|unit| {
-            merapi_check::translate_class(&types, unit);
-            merapi_check::transpatterns::trans_patterns(&types, unit, major_version, jdk);
-        });
+        let erasure_errors: Vec<Vec<merapi_diag::Diagnostic>> = todo
+            .par_iter_mut()
+            .map(|unit| {
+                let diags = merapi_check::translate_class(&types, unit);
+                merapi_check::transpatterns::trans_patterns(&types, unit, major_version, jdk);
+                diags
+            })
+            .collect();
+        for diags in &erasure_errors {
+            reporter.emit(diags);
+        }
+        if reporter.error_count() > 0 {
+            return reporter.finish();
+        }
         reporter.flush();
         for u in todo.iter().filter(|u| u.preview) {
             reporter.uses_preview(u.file);
