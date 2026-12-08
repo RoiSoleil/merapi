@@ -2558,6 +2558,9 @@ impl Types<'_> {
             }
             let a1 = f1.contains(Flags::ABSTRACT);
             let a2 = f2.contains(Flags::ABSTRACT);
+            if a1 != a2 && !self.same_erased_params(m1, m2) {
+                return Best::Ambiguous(vec![m2, m1]);
+            }
             if a1 && !a2 {
                 return Best::Found(m2);
             }
@@ -2573,6 +2576,18 @@ impl Types<'_> {
             return Best::Found(m2);
         }
         Best::Ambiguous(vec![m2, m1])
+    }
+
+    fn same_erased_params(&self, m1: MethodId, m2: MethodId) -> bool {
+        let (Some(i1), Some(i2)) = (self.model.method(m1), self.model.method(m2)) else {
+            return true;
+        };
+        i1.params.len() == i2.params.len()
+            && i1
+                .params
+                .iter()
+                .zip(i2.params.iter())
+                .all(|(a, b)| self.erasure(a) == self.erasure(b))
     }
 
     fn signature_more_specific(

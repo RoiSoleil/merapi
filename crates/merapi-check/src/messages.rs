@@ -123,7 +123,7 @@ pub const CANT_APPLY_SYMBOLS: MessageKey = MessageKey {
 pub const REF_AMBIGUOUS: MessageKey = MessageKey {
     code: "M2013",
     merapi: "call to `{0}` is ambiguous: both {1} in {2} and {3} in {4} match",
-    javac: "reference to {0} is ambiguous\n  both {1} in {2} and {3} in {4} match",
+    javac: "reference to {0} is ambiguous\n  both {1} in {2} and {3} in {4} match{6}",
     ecj: "The method {0}({5}) is ambiguous for the type {2}",
     raw: "compiler.err.ref.ambiguous: {0}, {1:ks}, {2}, {3:ks}, {4}",
 };

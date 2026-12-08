@@ -1475,7 +1475,9 @@ impl Attr<'_, '_> {
                                         &types.erasure(&out[i].ret),
                                         &types.erasure(&candidate.ret),
                                     )));
-                    if !implemented {
+                    if !self.same_declared_erasure(&out[i], &candidate) {
+                        out.push(candidate);
+                    } else if !implemented {
                         out[i] = candidate;
                     }
                 }
@@ -1774,6 +1776,22 @@ impl Attr<'_, '_> {
         Selection::None
     }
 
+    fn same_declared_erasure(&self, a: &Cand, b: &Cand) -> bool {
+        let model = self.model();
+        let (Some(x), Some(y)) = (
+            a.method.and_then(|m| model.method(m)),
+            b.method.and_then(|m| model.method(m)),
+        ) else {
+            return true;
+        };
+        let types = self.types();
+        x.params.len() == y.params.len()
+            && x.params
+                .iter()
+                .zip(y.params.iter())
+                .all(|(p, q)| types.is_same_type(&types.erasure(p), &types.erasure(q)))
+    }
+
     fn pick_pair(&self, cands: &[Cand], m1: usize, m2: usize, phase: u8, k: usize) -> Pick {
         if m1 == m2 {
             return Pick::Found(m1);
@@ -1798,6 +1816,9 @@ impl Attr<'_, '_> {
             }
             let a_abstract = a.flags.contains(Flags::ABSTRACT);
             let b_abstract = b.flags.contains(Flags::ABSTRACT);
+            if a_abstract != b_abstract && !self.same_declared_erasure(a, b) {
+                return Pick::Ambiguous(vec![m2, m1]);
+            }
             return match (a_abstract, b_abstract) {
                 (true, false) => Pick::Found(m2),
                 (false, true) => Pick::Found(m1),
@@ -2049,7 +2070,10 @@ impl Attr<'_, '_> {
 
     pub fn report_ambiguous(&mut self, a: &Cand, b: &Cand, name: &str, at: Span) {
         let types = self.types();
-        let describe = |c: &Cand| {
+        let model = self.model();
+        let mut shown_types = Vec::new();
+        let mut describe = |c: &Cand| {
+            let declared = c.method.and_then(|m| model.method(m));
             let kind = if c.name.as_str() == "<init>" {
                 "constructor"
             } else {
@@ -2060,15 +2084,29 @@ impl Attr<'_, '_> {
             } else {
                 c.name.to_string()
             };
-            format!("{kind} {}({})", shown, types.display_list(&c.params))
+            let Some(m) = declared else {
+                return format!("{kind} {}({})", shown, types.display_list(&c.params));
+            };
+            shown_types.extend(m.params.iter().cloned());
+            shown_types.extend(m.type_params.iter().map(|&v| Type::TypeVar(v)));
+            let mut params = types.display_list(&m.params);
+            if m.is_varargs() && params.ends_with("[]") {
+                params.truncate(params.len() - 2);
+                params.push_str("...");
+            }
+            let tvars = crate::check::type_params_prefix(types, &m.type_params);
+            format!("{kind} {tvars}{shown}({params})")
         };
+        let first = describe(a);
+        let second = describe(b);
         let args = [
             name.to_string(),
-            describe(a),
+            first,
             types.class_symbol(a.owner),
-            describe(b),
+            second,
             types.class_symbol(b.owner),
             types.display_list(&a.params),
+            types.where_clause(&shown_types),
         ];
         self.error(messages::REF_AMBIGUOUS, at, &args);
     }

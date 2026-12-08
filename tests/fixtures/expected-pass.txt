@@ -842,3 +842,5 @@ lints/classfile-order-lazy-constant
 lints/classfile-mref-overload-unread
 basic/constant-true-assert-dropped
 errors/enum-static-ref-in-lambda
+basic/var-type-name-below-source-10
+errors/abstract-default-erased-signature-ambiguous
