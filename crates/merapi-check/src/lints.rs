@@ -29,7 +29,10 @@ fn integral_value(c: &Const) -> Option<i64> {
 pub(crate) fn signature_deprecations(
     cx: &crate::attr::ClassCx<'_>,
     members: &[ast::Member],
-) -> (Vec<merapi_diag::Diagnostic>, Vec<Vec<merapi_diag::Diagnostic>>) {
+) -> (
+    Vec<merapi_diag::Diagnostic>,
+    Vec<Vec<merapi_diag::Diagnostic>>,
+) {
     let mut out = Vec::new();
     let interleaved = cx.sources.options.javac <= 25;
     let mut per_member: Vec<Vec<merapi_diag::Diagnostic>> = Vec::new();
@@ -69,27 +72,31 @@ pub(crate) fn signature_deprecations(
         }
         out.extend(attr.diags);
     };
-    let type_text = |t: Option<ast::Type>| {
+    let resolver = Attr::new(cx, false);
+    let resolve = |t: Option<ast::Type>| {
         t.map(|t| {
-            t.syntax()
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| !t.kind().is_trivia())
-                .map(|t| t.text().to_string())
-                .collect::<String>()
+            let mut ignored = Vec::new();
+            resolver.scope.resolve_type(&t, &mut ignored)
         })
     };
-    let component_texts: Vec<_> = components.iter().map(|c| type_text(c.ty())).collect();
+    let component_types_resolved: Vec<_> = components.iter().map(|c| resolve(c.ty())).collect();
     let canonical = members.iter().position(|m| match m {
         ast::Member::CompactConstructorDecl(_) => true,
         ast::Member::ConstructorDecl(c) => {
-            let texts: Vec<_> = c
+            let params: Vec<_> = c
                 .parameters()
                 .iter()
                 .flat_map(|l| l.params())
-                .map(|p| type_text(p.ty()))
+                .map(|p| resolve(p.ty()))
                 .collect();
-            texts == component_texts
+            params.len() == component_types_resolved.len()
+                && params
+                    .iter()
+                    .zip(&component_types_resolved)
+                    .all(|(a, b)| match (a, b) {
+                        (Some(a), Some(b)) => resolver.types().is_same_type(a, b),
+                        _ => false,
+                    })
         }
         _ => false,
     });
