@@ -509,6 +509,7 @@ errors/local-interface-source-15
 errors/lossy
 errors/lower-error-after-flow
 errors/lower-error-before-flow
+errors/lower-error-call-args-flow
 errors/member-class-modifiers
 errors/merged-abstract-thrown
 errors/method-reference-qualifier-checks
