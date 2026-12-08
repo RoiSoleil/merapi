@@ -752,3 +752,5 @@ errors/preview28-value-restricted-names
 errors/preview28-value-restricted-field
 errors/value-restricted-name-warning
 errors/preview28-syntax-error-no-preview-note
+errors/preview28-sync-typevar-bound
+errors/preview28-sync-intersection-cast

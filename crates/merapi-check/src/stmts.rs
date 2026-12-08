@@ -313,6 +313,34 @@ impl Attr<'_, '_> {
         }))
     }
 
+    fn identity_failures(&self, t: &Type, out: &mut Vec<Type>) {
+        if let Type::TypeVar(v) = t {
+            for b in crate::generics::TypeOps::type_var_bounds(self.types(), *v) {
+                if !matches!(b, Type::TypeVar(w) if w == *v) {
+                    self.identity_failures(&b, out);
+                }
+            }
+            return;
+        }
+        let t = t.clone();
+        if let Type::Intersection(it) = &t {
+            for c in it.explicit_components() {
+                self.identity_failures(c, out);
+            }
+            return;
+        }
+        let concrete_value = self.value_classes_enabled()
+            && t.class_id().is_some_and(|c| {
+                self.model().complete(c).is_ok_and(|i| {
+                    i.flags.contains(merapi_model::Flags::VALUE_CLASS)
+                        && !i.flags.contains(merapi_model::Flags::ABSTRACT)
+                })
+            });
+        if !t.is_reference() || matches!(t, Type::Null) || concrete_value {
+            out.push(t);
+        }
+    }
+
     pub(crate) fn synchronized_stmt(
         &mut self,
         s: &ast::SynchronizedStmt,
@@ -321,24 +349,21 @@ impl Attr<'_, '_> {
         let lock = match s.lock() {
             Some(e) => {
                 let v = self.value(&e);
-                let concrete_value = self.value_classes_enabled()
-                    && v.ty.class_id().is_some_and(|c| {
-                        self.model().complete(c).is_ok_and(|i| {
-                            i.flags.contains(merapi_model::Flags::VALUE_CLASS)
-                                && !i.flags.contains(merapi_model::Flags::ABSTRACT)
-                        })
-                    });
-                if !v.is_error()
-                    && (!v.ty.is_reference() || matches!(v.ty, Type::Null) || concrete_value)
-                {
+                let mut failures = Vec::new();
+                if !v.is_error() {
+                    self.identity_failures(&v.ty, &mut failures);
+                }
+                if !failures.is_empty() {
                     let at = self.span_at(start(node), node);
-                    let shown = self.display(&v.ty);
                     let key = if self.value_classes_enabled() {
                         messages::TYPE_FOUND_REQ_IDENTITY
                     } else {
                         messages::TYPE_FOUND_REQ_REFERENCE
                     };
-                    self.error(key, at, &[shown]);
+                    for t in &failures {
+                        let shown = self.display(t);
+                        self.error(key, at, &[shown]);
+                    }
                     Expr::error(v.pos)
                 } else {
                     let value_based = v.ty.class_id().is_some_and(|c| {
