@@ -2696,6 +2696,38 @@ pub const FILE_PATCHED_AND_MSP: MessageKey = MessageKey {
     raw: "compiler.err.file.patched.and.msp: {0}, {1}",
 };
 
+pub const SUPER_FIELD_ASSIGN_IN_EARLY_CONTEXT: MessageKey = MessageKey {
+    code: "M3035",
+    merapi: "cannot assign field `{0}` of class `{1}` before the superclass constructor has been called",
+    javac: "reference to {0} may only appear after an explicit constructor invocation",
+    ecj: "Cannot assign field '{0}' from class '{1}' in an early construction context",
+    raw: "compiler.err.cant.ref.before.ctor.called: {0}",
+};
+
+pub const JAVA_FEATURE_NOT_SUPPORTED: MessageKey = MessageKey {
+    code: "M3036",
+    merapi: "{0} is not supported in -source {2} (use -source {1} or higher to enable {0})",
+    javac: "{0} is not supported in -source {2}\n  (use -source {1} or higher to enable {0})",
+    ecj: "The Java feature '{0}' is only available with source level {1} and above",
+    raw: "compiler.err.feature.not.supported.in.source: {0}, {2}, {1}",
+};
+
+pub const RECEIVER_QUALIFIED_IN_METHOD: MessageKey = MessageKey {
+    code: "M3037",
+    merapi: "the receiver parameter of a method cannot have a qualifying name",
+    javac: "the receiver parameter of a method cannot have a qualifying name",
+    ecj: "The explicit 'this' parameter for a method cannot have a qualifying name",
+    raw: "compiler.err.incorrect.receiver.name",
+};
+
+pub const ECJ_TYPE_NOT_VISIBLE: MessageKey = MessageKey {
+    code: "M3038",
+    merapi: "class `{0}` is not accessible here",
+    javac: "{0} is not public in its enclosing class; cannot be accessed from outside package",
+    ecj: "The type {0} is not visible",
+    raw: "compiler.err.not.def.public.cant.access: {0}",
+};
+
 pub const NOT_IN_MODULE_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
     code: "M3026",
     merapi: "this file is not in a module on the module source path",

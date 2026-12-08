@@ -212,7 +212,7 @@ pub fn method(
         _ => None,
     };
     if let Some(r) = receiver {
-        attr.check_receiver(&r, is_ctor, minfo.flags.contains(Flags::STATIC));
+        attr.receiver_annotations(&r);
     }
     attr.signature_types = true;
     match member {
@@ -400,9 +400,19 @@ pub fn method(
                 let level = cx.sources.options.source;
                 let misplaced = early > 0 && !feature.allowed_in(level);
                 let at = node_span(cx.file, crate::attr::pref(mc.syntax()), mc.syntax());
-                let legacy = cx.sources.options.javac < 22;
-                if misplaced && !legacy {
-                    attr.diags.push(feature.diagnostic(level, at));
+                let ecj = cx.sources.options.ecj.active;
+                let legacy = !ecj && cx.sources.options.javac < 22;
+                if misplaced && ecj {
+                    attr.diags.push(
+                        Diagnostic::error(crate::messages::JAVA_FEATURE_NOT_SUPPORTED)
+                            .arg("Flexible Constructor Bodies")
+                            .arg("25")
+                            .arg(level.to_string())
+                            .at(merapi_span::Span::new(
+                                cx.file,
+                                crate::unused::statement_range(mc.syntax()),
+                            )),
+                    );
                 }
                 let saved = std::mem::replace(&mut attr.in_prologue, true);
                 for s in stmts_iter.by_ref().take(early) {

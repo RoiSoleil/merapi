@@ -1899,6 +1899,7 @@ pub fn super_init_calls(
     file: merapi_span::FileId,
     class_node: &SyntaxNode,
     value: bool,
+    flexible_source: Option<u32>,
 ) -> Vec<Diagnostic> {
     let body = if matches!(class_node.kind(), CLASS_BODY | ENUM_BODY) {
         Some(class_node.clone())
@@ -1911,7 +1912,9 @@ pub fn super_init_calls(
         file,
         out: Vec::new(),
         value,
+        flexible_source,
         constructor: false,
+        first_statement: false,
         body: None,
         early_return: None,
         init_call: false,
@@ -1933,7 +1936,9 @@ struct SuperThisChecker {
     file: merapi_span::FileId,
     out: Vec<Diagnostic>,
     value: bool,
+    flexible_source: Option<u32>,
     constructor: bool,
+    first_statement: bool,
     body: Option<SyntaxNode>,
     early_return: Option<TextSize>,
     init_call: bool,
@@ -1944,10 +1949,13 @@ impl SuperThisChecker {
         self.constructor = matches!(m.kind(), CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL);
         self.body = m.children().find(|c| c.kind() == BLOCK);
         if let Some(body) = self.body.clone() {
+            self.first_statement = true;
             for stmt in body.children() {
                 self.scan(&stmt);
+                self.first_statement = false;
             }
         }
+        self.first_statement = false;
         if self.constructor && self.value {
             self.init_call = true;
         }
@@ -2019,6 +2027,14 @@ impl SuperThisChecker {
                     } else if self.init_call {
                         self.error(messages::REDUNDANT_SUPERCLASS_INIT, pos, &[]);
                     } else {
+                        if !self.first_statement
+                            && let Some(level) = self.flexible_source
+                        {
+                            self.out.push(
+                                crate::features::Feature::FlexibleConstructors
+                                    .diagnostic(level, Span::new(self.file, TextRange::empty(pos))),
+                            );
+                        }
                         self.init_call = true;
                     }
                 }

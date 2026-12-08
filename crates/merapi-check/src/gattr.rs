@@ -587,19 +587,20 @@ impl Attr<'_, '_> {
             .filter_map(|e| e.into_token())
             .filter(|t| !t.kind().is_trivia())
             .collect();
-        let [qual, dot, this] = tokens.as_slice() else {
+        let (this, rest) = tokens.split_last()?;
+        if this.kind() != merapi_syntax::SyntaxKind::THIS_KW || rest.len() % 2 != 0 {
             return None;
-        };
-        if qual.kind() != merapi_syntax::SyntaxKind::IDENT
-            || this.kind() != merapi_syntax::SyntaxKind::THIS_KW
+        }
+        let segments: Vec<&merapi_syntax::SyntaxToken> = rest.iter().step_by(2).collect();
+        let dots: Vec<&merapi_syntax::SyntaxToken> = rest.iter().skip(1).step_by(2).collect();
+        if segments
+            .iter()
+            .any(|t| t.kind() != merapi_syntax::SyntaxKind::IDENT)
         {
             return None;
         }
-        let at = self.span_at(dot.text_range().start(), node);
-        let class = match self.scope.lookup_type_in_scope(qual.text(), &name) {
-            crate::enter::Lookup::Found(c) => c,
-            _ => return None,
-        };
+        let at = self.span_at(dots.last()?.text_range().start(), node);
+        let class = self.receiver_qualifier(&segments, &dots, &name, node)?;
         if class == self.cx.class {
             if is_static {
                 self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
@@ -618,6 +619,175 @@ impl Attr<'_, '_> {
                 self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
                 None
             }
+        }
+    }
+
+    fn receiver_qualifier(
+        &mut self,
+        segments: &[&merapi_syntax::SyntaxToken],
+        dots: &[&merapi_syntax::SyntaxToken],
+        name: &merapi_syntax::SyntaxNode,
+        node: &merapi_syntax::SyntaxNode,
+    ) -> Option<ClassId> {
+        enum Qualifier {
+            Class(ClassId),
+            Package(String),
+        }
+        let first = segments.first()?;
+        let mut current = match self.scope.lookup_type_in_scope(first.text(), name) {
+            crate::enter::Lookup::Found(c) => Qualifier::Class(c),
+            _ if segments.len() > 1 => Qualifier::Package(first.text().to_string()),
+            _ => {
+                let at = self.span_at(first.text_range().start(), node);
+                let location = self.cx.sources.location(self.model(), self.cx.class);
+                self.error(
+                    messages::CANT_RESOLVE_TYPE,
+                    at,
+                    &[first.text().to_string(), location],
+                );
+                return None;
+            }
+        };
+        for (i, segment) in segments.iter().enumerate().skip(1) {
+            let at = self.span_at(dots[i - 1].text_range().start(), node);
+            let text = segment.text().to_string();
+            current = match current {
+                Qualifier::Class(c) => {
+                    match self.cx.sources.find_member_type(self.model(), c, &text) {
+                        Some(m) => Qualifier::Class(m),
+                        None => {
+                            let location = self.cx.sources.location(self.model(), c);
+                            self.error(messages::CANT_RESOLVE_TYPE, at, &[text, location]);
+                            return None;
+                        }
+                    }
+                }
+                Qualifier::Package(p) => {
+                    let file_index = self.cx.scope.file_index;
+                    let internal = format!("{}/{}", p.replace('.', "/"), text);
+                    if let Some(c) = self.cx.sources.find(self.model(), file_index, &internal) {
+                        Qualifier::Class(c)
+                    } else if i + 1 < segments.len() {
+                        Qualifier::Package(format!("{p}.{text}"))
+                    } else {
+                        let module = self.cx.sources.files[file_index].module;
+                        let package = p.replace('.', "/");
+                        let pid = self.model().lookup_package(module, &package);
+                        let has_sources = self
+                            .cx
+                            .sources
+                            .files
+                            .iter()
+                            .any(|f| f.package.as_str() == package && f.module == module);
+                        if !self.model().package_exists(pid) && !has_sources {
+                            self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[p]);
+                        } else {
+                            self.error(
+                                messages::CANT_RESOLVE_TYPE,
+                                at,
+                                &[text, format!("package {p}")],
+                            );
+                        }
+                        return None;
+                    }
+                }
+            };
+        }
+        match current {
+            Qualifier::Class(c) => Some(c),
+            Qualifier::Package(_) => None,
+        }
+    }
+
+    fn check_receiver_ecj(
+        &mut self,
+        node: &SyntaxNode,
+        ty_node: &ast::Type,
+        ty: &Type,
+        is_ctor: bool,
+        is_static: bool,
+    ) {
+        if matches!(ty, Type::Error) {
+            return;
+        }
+        let Some(this_tok) = node
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == merapi_syntax::SyntaxKind::THIS_KW)
+        else {
+            return;
+        };
+        let file = self.cx.file;
+        let end = this_tok.text_range().end();
+        let name = node
+            .children()
+            .find(|c| c.kind() == merapi_syntax::SyntaxKind::NAME);
+        let anonymous = matches!(
+            self.model().complete(self.cx.class).map(|i| i.nesting),
+            Ok(merapi_model::Nesting::Anonymous { .. })
+        );
+        let disallowed = Span::new(file, this_tok.text_range());
+        if is_static || anonymous {
+            self.error(
+                messages::RECEIVER_PARAMETER_NOT_APPLICABLE_CONSTRUCTOR_TOPLEVEL_CLASS,
+                disallowed,
+                &[],
+            );
+            return;
+        }
+        let mut expected_class = self.cx.class;
+        if is_ctor {
+            let nested = self.model().complete(self.cx.class).ok().filter(|i| {
+                !i.flags.contains(merapi_model::Flags::STATIC)
+                    && matches!(
+                        i.nesting,
+                        merapi_model::Nesting::Member { .. } | merapi_model::Nesting::Local { .. }
+                    )
+            });
+            match nested.and(self.cx.sources.outer_class(self.cx.model, self.cx.class)) {
+                Some(outer) => expected_class = outer,
+                None => {
+                    self.error(
+                        messages::RECEIVER_PARAMETER_NOT_APPLICABLE_CONSTRUCTOR_TOPLEVEL_CLASS,
+                        disallowed,
+                        &[],
+                    );
+                    return;
+                }
+            }
+        }
+        let qualifier: Vec<String> = name
+            .iter()
+            .flat_map(|n| n.children_with_tokens())
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+            .map(|t| t.text().to_string())
+            .collect();
+        let qualified_at = Span::new(
+            file,
+            merapi_span::TextRange::new(
+                name.as_ref()
+                    .map_or(this_tok.text_range().start(), |n| n.text_range().start()),
+                end,
+            ),
+        );
+        if is_ctor {
+            let simple = self.types().simple_name(expected_class);
+            if qualifier.len() != 1 || qualifier[0] != simple {
+                self.error(
+                    messages::INCORRECT_CONSTRUCTOR_RECEIVER_NAME,
+                    qualified_at,
+                    &[simple],
+                );
+            }
+        } else if !qualifier.is_empty() {
+            self.error(messages::RECEIVER_QUALIFIED_IN_METHOD, qualified_at, &[]);
+        }
+        let expected = self.types().this_type(expected_class);
+        if !self.types().is_same_type(&expected, ty) {
+            let at = Span::new(file, crate::unused::trimmed_range(ty_node.syntax()));
+            let shown = self.ecj_site_name(&expected, expected_class);
+            self.error(messages::INCORRECT_RECEIVER_TYPE, at, &[shown]);
         }
     }
 
@@ -647,34 +817,21 @@ impl Attr<'_, '_> {
             .children_with_tokens()
             .filter_map(|e| e.into_token())
             .find(|t| t.kind() == merapi_syntax::SyntaxKind::THIS_KW);
-        if is_static && let Some(t) = &this_tok {
-            let at = self.span_at(t.text_range().start(), node);
-            self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
-        }
-        let name_ty = self.receiver_name_type(node, this_tok.as_ref(), is_static);
-        if !matches!(ty, Type::Error) {
-            let type_pos = crate::enter::javac_type_pos(ty_node.syntax());
-            let at = self.span_at(type_pos, node);
-            let mt = self.types();
-            if is_ctor {
+        if self.cx.sources.options.ecj.active {
+            self.check_receiver_ecj(node, &ty_node, &ty, is_ctor, is_static);
+        } else {
+            if is_static && let Some(t) = &this_tok {
+                let at = self.span_at(t.text_range().start(), node);
+                self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
+            }
+            let name_ty = self.receiver_name_type(node, this_tok.as_ref(), is_static);
+            let expected = if is_ctor {
                 match self.cx.sources.outer_class(self.cx.model, self.cx.class) {
-                    Some(outer) => {
-                        let expected = mt.this_type(outer);
-                        if !mt.is_same_type(&expected, &ty) {
-                            let args = [self.display(&expected), self.display(&ty)];
-                            self.error(messages::INCORRECT_CONSTRUCTOR_RECEIVER_TYPE, at, &args);
-                        }
-                        if let Some((found, name_at)) = &name_ty
-                            && !self.types().is_same_type(&expected, found)
-                        {
-                            let args = [self.display(&expected), self.display(found)];
-                            self.error(
-                                messages::INCORRECT_CONSTRUCTOR_RECEIVER_NAME,
-                                *name_at,
-                                &args,
-                            );
-                        }
-                    }
+                    Some(outer) => Some((
+                        self.types().this_type(outer),
+                        messages::INCORRECT_CONSTRUCTOR_RECEIVER_TYPE,
+                        messages::INCORRECT_CONSTRUCTOR_RECEIVER_NAME,
+                    )),
                     None => {
                         let at = self.span_at(name_pos, node);
                         self.error(
@@ -682,19 +839,28 @@ impl Attr<'_, '_> {
                             at,
                             &[],
                         );
+                        None
                     }
                 }
             } else {
-                let expected = mt.this_type(self.cx.class);
-                if !mt.is_same_type(&expected, &ty) {
+                Some((
+                    self.types().this_type(self.cx.class),
+                    messages::INCORRECT_RECEIVER_TYPE,
+                    messages::INCORRECT_RECEIVER_NAME,
+                ))
+            };
+            if let Some((expected, type_key, name_key)) = expected {
+                if !matches!(ty, Type::Error) && !self.types().is_same_type(&expected, &ty) {
+                    let type_pos = crate::enter::javac_type_pos(ty_node.syntax());
+                    let at = self.span_at(type_pos, node);
                     let args = [self.display(&expected), self.display(&ty)];
-                    self.error(messages::INCORRECT_RECEIVER_TYPE, at, &args);
+                    self.error(type_key, at, &args);
                 }
                 if let Some((found, name_at)) = &name_ty
                     && !self.types().is_same_type(&expected, found)
                 {
                     let args = [self.display(&expected), self.display(found)];
-                    self.error(messages::INCORRECT_RECEIVER_NAME, *name_at, &args);
+                    self.error(name_key, *name_at, &args);
                 }
             }
         }
@@ -708,10 +874,19 @@ impl Attr<'_, '_> {
                 &[crate::enter::flag_set(flags.0)],
             );
         }
+    }
+
+    pub fn receiver_annotations(&mut self, recv: &ast::ReceiverParameter) {
+        let node = recv.syntax();
+        let Some(ty_node) = node.children().find_map(ast::Type::cast) else {
+            return;
+        };
+        let mut ignored = Vec::new();
+        let ty = self.scope.resolve_type(&ty_node, &mut ignored);
         if !matches!(ty, Type::Error)
-            && let Some(m) = &mods
+            && let Some(m) = node.children().find_map(ast::Modifiers::cast)
         {
-            self.receiver_declaration_annotations(m);
+            self.receiver_declaration_annotations(&m);
         }
     }
 

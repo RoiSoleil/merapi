@@ -170,6 +170,11 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
                 exception_site(&root, pos)
             } else if key == messages::UNREPORTED_EXCEPTION_DEFAULT_CTOR {
                 class_name(&root, pos)
+            } else if key == messages::ECJ_TYPE_NOT_VISIBLE {
+                node_at(&root, pos, |n| {
+                    matches!(n.kind(), METHOD_CALL | FIELD_ACCESS | NAME_EXPR)
+                })
+                .map(|n| trimmed_range(&n))
             } else if key == messages::UNREACHABLE {
                 unreachable_statement(&root, pos)
             } else if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED

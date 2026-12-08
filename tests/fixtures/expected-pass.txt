@@ -910,3 +910,7 @@ basic/bridges-anonymous-super-in-later-file
 errors/super-args-field-assign-release21
 errors/receiver-parameter-names
 lints/classfile-order-package-info
+errors/early-field-assign-prologue-release21
+errors/receiver-qualifier-resolution
+errors/early-qualified-this-assign
+errors/early-qualified-this-assign-release21

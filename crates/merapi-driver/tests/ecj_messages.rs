@@ -61,3 +61,175 @@ fn unchecked_override_messages_read_like_ecj() {
         .collect();
     assert_eq!(lines, EXPECTED, "{stderr}{stdout}");
 }
+
+fn ecj_problems(files: &[(&str, &str)], args: &[&str]) -> Option<Vec<String>> {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return None;
+    };
+    let work = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        std::fs::write(work.path().join(name), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .arg("--mode=ecj")
+        .args(args)
+        .args(["-d", "none"])
+        .args(files.iter().map(|(name, _)| name))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    Some(
+        stdout
+            .lines()
+            .chain(stderr.lines())
+            .filter(|l| {
+                !l.starts_with('\t')
+                    && !l.starts_with("----------")
+                    && !l.contains(". ERROR in ")
+                    && !l.contains(" problem")
+            })
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+#[test]
+fn single_name_imports_cannot_be_resolved_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[("A.java", "import static Foo;\nimport Bar;\nclass A {}\n")],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The import Foo cannot be resolved",
+            "The import Bar cannot be resolved",
+        ]
+    );
+}
+
+const EARLY_ASSIGN: &str = "class B { int inheritedX; B(int i) {} }
+class C extends B {
+    int y = 3;
+    int z;
+    C(int s) { super(this.y = s); }
+    C(long s) { super(z = 1); }
+    C(short s) { super(this.z = 1); }
+    C(byte s) { super(this.inheritedX = 1); }
+    C(char s) { super(inheritedX = 1); }
+    C(float s) { z = 1; super(0); }
+    C(double s) { y = 1; super(0); }
+    C(boolean s) { inheritedX = 1; super(0); }
+}
+";
+
+#[test]
+fn early_field_assignments_read_like_ecj_before_flexible_constructors() {
+    let Some(lines) = ecj_problems(&[("C.java", EARLY_ASSIGN)], &["--release", "21"]) else {
+        return;
+    };
+    let feature = "The Java feature 'Flexible Constructor Bodies' is only available with source level 25 and above";
+    assert_eq!(
+        lines,
+        [
+            "Cannot assign field 'y' in an early construction context, because it has an initializer",
+            "Cannot refer to an instance field z while explicitly invoking a constructor",
+            feature,
+            "Cannot assign field 'inheritedX' from class 'B' in an early construction context",
+            "Cannot refer to an instance field inheritedX while explicitly invoking a constructor",
+            feature,
+            feature,
+            feature,
+        ]
+    );
+}
+
+#[test]
+fn early_field_assignments_read_like_ecj_with_flexible_constructors() {
+    let Some(lines) = ecj_problems(&[("C.java", EARLY_ASSIGN)], &["--release", "25"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Cannot assign field 'y' in an early construction context, because it has an initializer",
+            "Cannot assign field 'inheritedX' from class 'B' in an early construction context",
+            "Cannot assign field 'inheritedX' from class 'B' in an early construction context",
+            "Cannot assign field 'y' in an early construction context, because it has an initializer",
+            "Cannot assign field 'inheritedX' from class 'B' in an early construction context",
+        ]
+    );
+}
+
+#[test]
+fn receiver_parameters_read_like_ecj() {
+    let source = "package p;
+public class Outer {
+  class Inner {
+    Inner(Missing Outer.this) {}
+    Inner(Outer Missing.this, int a) {}
+    Inner(Outer p.Outer.this, long a) {}
+    void m(Missing this) {}
+    void n(Inner Missing.this) {}
+    void o(Outer this) {}
+  }
+  Outer(Outer this, int x) {}
+}
+";
+    let Some(lines) = ecj_problems(&[("Outer.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Missing cannot be resolved to a type",
+            "The explicit 'this' parameter is expected to be qualified with Outer",
+            "The explicit 'this' parameter is expected to be qualified with Outer",
+            "Missing cannot be resolved to a type",
+            "The explicit 'this' parameter for a method cannot have a qualifying name",
+            "The declared type of the explicit 'this' parameter is expected to be Outer.Inner",
+            "Explicit 'this' parameter is allowed only in instance methods of non-anonymous classes and inner class constructors",
+        ]
+    );
+}
+
+#[test]
+fn inaccessible_generic_casts_read_like_ecj() {
+    let outer = "package p;
+public class Outer {
+  static class Node {}
+  public static java.util.List<Node> nodes() { return null; }
+}
+";
+    let user = "package q;
+import p.Outer;
+class Use {
+  void a() { int x = \"s\"; }
+  void m() {
+    var n = Outer.nodes().get(0);
+    Object o = Outer.nodes().get(0);
+    System.out.println(n);
+    System.out.println(o);
+  }
+}
+";
+    let Some(lines) = ecj_problems(
+        &[("Outer.java", outer), ("Use.java", user)],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Type mismatch: cannot convert from String to int",
+            "The type Outer.Node is not visible",
+        ]
+    );
+}

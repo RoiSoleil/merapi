@@ -2001,6 +2001,17 @@ pub fn attribute_with<'a>(
     }
     let (mut signature, mut member_signatures) =
         crate::lints::signature_deprecations(&cx, cx.members());
+    let receivers = receiver_checks(&cx);
+    if !receivers.is_empty() {
+        let pos = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.range.start());
+        for d in receivers {
+            let at = signature
+                .iter()
+                .position(|s| pos(s) > pos(&d))
+                .unwrap_or(signature.len());
+            signature.insert(at, d);
+        }
+    }
     let signature_at = diagnostics.len();
     diagnostics.extend(crate::lints::autocloseable_class(
         &cx,
@@ -2457,6 +2468,10 @@ pub fn attribute_with<'a>(
             cx.file,
             &class_node,
             crate::check::implicit_super_last(sources, info.flags),
+            (!sources.options.ecj.active
+                && !crate::features::Feature::FlexibleConstructors
+                    .allowed_in(sources.options.source))
+            .then_some(sources.options.source),
         ));
     }
     diagnostics.extend(crate::check::cyclic_constructors(&unit));
@@ -2749,4 +2764,41 @@ fn class_bound_conflicts(
     }
     report(&mt.declared_type(cx.class), decl_pos);
     out
+}
+
+fn receiver_checks(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    for (member_index, member) in cx.members().iter().enumerate() {
+        let (receiver, is_ctor) = match member {
+            ast::Member::MethodDecl(m) => (m.parameters().and_then(|l| l.receiver()), false),
+            ast::Member::ConstructorDecl(c) => (c.parameters().and_then(|l| l.receiver()), true),
+            _ => continue,
+        };
+        let Some(r) = receiver else {
+            continue;
+        };
+        let Some(minfo) = cx
+            .header
+            .methods
+            .iter()
+            .position(|m| {
+                *m == crate::enter::MethodSource::Declared {
+                    member: member_index,
+                }
+            })
+            .and_then(|i| cx.info.methods.get(i))
+        else {
+            continue;
+        };
+        let is_static = minfo.flags.contains(Flags::STATIC);
+        let mut attr = Attr::new(cx, is_static);
+        for v in minfo.type_params.iter() {
+            if let Some(info) = cx.model.type_var_info(*v) {
+                attr.scope.vars.push((info.name, *v, false));
+            }
+        }
+        attr.check_receiver(&r, is_ctor, is_static);
+        diags.extend(attr.diags);
+    }
+    diags
 }

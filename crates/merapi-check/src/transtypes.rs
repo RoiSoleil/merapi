@@ -80,6 +80,18 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             return;
         };
         let flags = info.flags;
+        if self.types.syms.ecj
+            && matches!(info.nesting, Nesting::TopLevel)
+            && !flags.contains(Flags::PUBLIC)
+            && model.class_package(from) != model.class_package(c)
+        {
+            self.diags.push(
+                Diagnostic::error(crate::messages::ECJ_TYPE_NOT_VISIBLE)
+                    .arg(crate::unused::Short(model).short_class(c))
+                    .at(Span::new(file, TextRange::empty(pos))),
+            );
+            return;
+        }
         let owner = match info.nesting {
             Nesting::Member { outer } => outer,
             _ => return,
@@ -93,6 +105,14 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 || flags.contains(Flags::PROTECTED) && self.inner_subclass(from, owner)
         };
         if accessible {
+            return;
+        }
+        if self.types.syms.ecj {
+            self.diags.push(
+                Diagnostic::error(crate::messages::ECJ_TYPE_NOT_VISIBLE)
+                    .arg(crate::unused::Short(model).short_class(c))
+                    .at(Span::new(file, TextRange::empty(pos))),
+            );
             return;
         }
         let key = if flags.contains(Flags::PRIVATE) {

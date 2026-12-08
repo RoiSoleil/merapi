@@ -567,28 +567,36 @@ fn merge_classfile(
     own_only: bool,
 ) -> Vec<Diagnostic> {
     let unit = unit as u64;
-    let due = |k: u64, pos: Option<u32>| {
-        let u = k >> 32;
-        let here = u == unit && pos.is_none_or(|p| (k as u32) < p);
-        here || (!own_only && u < unit)
-    };
-    let mut take = |pos: Option<u32>, out: &mut Vec<Diagnostic>| {
-        let (taken, rest): (Vec<_>, Vec<_>) = std::mem::take(warnings)
-            .into_iter()
-            .partition(|(k, _)| due(*k, pos));
-        *warnings = rest;
-        out.extend(taken.into_iter().map(|(_, w)| w));
-    };
-    let mut out = Vec::with_capacity(diagnostics.len());
+    let mut reached = Vec::with_capacity(diagnostics.len());
+    let mut max = 0u32;
     for d in diagnostics {
         let pos = d
             .primary
             .as_ref()
             .map_or(u32::MAX, |l| u32::from(l.span.range.start()));
-        take(Some(pos), &mut out);
+        max = max.max(pos);
+        reached.push(max);
+    }
+    let mut slots: Vec<Vec<Diagnostic>> = vec![Vec::new(); diagnostics.len() + 1];
+    let mut rest = Vec::new();
+    for (k, w) in std::mem::take(warnings) {
+        let u = k >> 32;
+        if u == unit {
+            slots[reached.partition_point(|&p| p <= k as u32)].push(w);
+        } else if !own_only && u < unit {
+            slots[0].push(w);
+        } else {
+            rest.push((k, w));
+        }
+    }
+    *warnings = rest;
+    let mut out = Vec::with_capacity(diagnostics.len());
+    let mut slots = slots.into_iter();
+    for d in diagnostics {
+        out.extend(slots.next().into_iter().flatten());
         out.push(d.clone());
     }
-    take(None, &mut out);
+    out.extend(slots.flatten());
     out
 }
 
@@ -1373,7 +1381,17 @@ pub fn compile(
         }
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
-        let attributed: Vec<_> = attributed.into_iter().flatten().collect();
+        let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();
+        if options.ecj.is_some() {
+            attributed.par_iter_mut().for_each(|(_, a)| {
+                let errors: Vec<Diagnostic> = a
+                    .units
+                    .iter()
+                    .flat_map(|u| merapi_check::translate_class(&types, &mut u.clone()))
+                    .collect();
+                a.diagnostics.extend(errors);
+            });
+        }
         for (_, a) in &attributed {
             reporter.emit(&a.annotate_diagnostics);
         }

@@ -1871,15 +1871,7 @@ impl Sources {
                 }
                 continue;
             }
-            let class_segments = if import.is_static() && !import.is_on_demand() {
-                texts.len().saturating_sub(1)
-            } else {
-                texts.len()
-            };
-            if class_segments == 0 {
-                continue;
-            }
-            if class_segments == 1 && self.options.ecj.active && !import.is_static() {
+            if texts.len() == 1 && self.options.ecj.active && !import.is_on_demand() {
                 scope.diagnostics.push(
                     Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
                         .arg(texts[0].clone())
@@ -1891,6 +1883,14 @@ impl Sources {
                             name.syntax().text_range().end(),
                         )),
                 );
+                continue;
+            }
+            let class_segments = if import.is_static() && !import.is_on_demand() {
+                texts.len().saturating_sub(1)
+            } else {
+                texts.len()
+            };
+            if class_segments == 0 {
                 continue;
             }
             let found = match dotted(class_segments) {

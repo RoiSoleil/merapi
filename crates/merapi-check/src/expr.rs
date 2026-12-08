@@ -2950,38 +2950,45 @@ impl<'a, 'c> Attr<'a, 'c> {
         let at = self.span_of(l.syntax());
         let name = field.name.to_string();
         let options = &self.cx.sources.options;
-        if !crate::features::Feature::FlexibleConstructors.allowed_in(options.source)
-            && options.javac < 22
-            && !options.ecj.active
-        {
+        let feature = crate::features::Feature::FlexibleConstructors;
+        let level = options.source;
+        let flexible = feature.allowed_in(level);
+        let javac = options.javac;
+        if options.ecj.active {
+            self.check_early_assign_ecj(field, l, flexible);
+            return;
+        }
+        let this_receiver = match crate::lambda::strip_parens(l) {
+            ast::Expr::FieldAccess(f) => f
+                .receiver()
+                .map(|r| crate::lambda::strip_parens(&r))
+                .filter(|r| matches!(r, ast::Expr::ThisExpr(_))),
+            _ => None,
+        };
+        if !flexible && javac < 22 {
             if in_ctor_call_args(l.syntax()) {
-                let receiver = match crate::lambda::strip_parens(l) {
-                    ast::Expr::FieldAccess(f) => {
-                        f.receiver().map(|r| crate::lambda::strip_parens(&r))
-                    }
-                    _ => None,
-                };
-                match receiver {
-                    Some(r @ ast::Expr::ThisExpr(_)) => {
-                        let at = self.span_of(r.syntax());
+                match this_receiver {
+                    Some(r) => {
+                        let at = self.this_at(r.syntax());
                         self.error(
                             messages::CANT_REF_BEFORE_CTOR_CALLED,
                             at,
                             &["this".to_string()],
                         );
                     }
-                    _ => self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]),
+                    None => self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]),
                 }
             }
             return;
         }
-        let index = self
-            .cx
-            .info
-            .fields
-            .iter()
-            .position(|f| f.name == field.name && f.descriptor == field.descriptor);
-        let Some(index) = index.filter(|_| field.owner == self.cx.class) else {
+        if javac < 28
+            && !flexible
+            && let Some(r) = &this_receiver
+        {
+            let at = self.this_at(r.syntax());
+            self.diags.push(feature.diagnostic(level, at));
+        }
+        let Some(index) = self.own_field_index(field) else {
             self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]);
             return;
         };
@@ -2998,17 +3005,69 @@ impl<'a, 'c> Attr<'a, 'c> {
         if has_init && self.cx.info.fields[index].flags.contains(Flags::FINAL) {
             return;
         }
-        let feature = crate::features::Feature::FlexibleConstructors;
-        let level = self.cx.sources.options.source;
-        if !feature.allowed_in(level) {
+        if !flexible && (javac < 28 && this_receiver.is_none() || javac >= 28 && !has_init) {
             self.diags.push(feature.diagnostic(level, at));
-            return;
         }
         if has_init {
             self.error(
                 messages::CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED,
                 at,
                 &[name],
+            );
+        }
+    }
+
+    fn own_field_index(&self, field: &MemberRef) -> Option<usize> {
+        if field.owner != self.cx.class {
+            return None;
+        }
+        self.cx
+            .info
+            .fields
+            .iter()
+            .position(|f| f.name == field.name && f.descriptor == field.descriptor)
+    }
+
+    fn check_early_assign_ecj(&mut self, field: &MemberRef, l: &ast::Expr, flexible: bool) {
+        let lhs = crate::lambda::strip_parens(l);
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(lhs.syntax()));
+        let name = field.name.to_string();
+        if !flexible {
+            if !in_ctor_call_args(l.syntax()) {
+                return;
+            }
+            if matches!(lhs, ast::Expr::NameExpr(_)) {
+                self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[name]);
+                return;
+            }
+        }
+        let Some(index) = self.own_field_index(field) else {
+            let declaring = self
+                .field_flags(field)
+                .map_or(field.owner, |(f, _)| f.class);
+            let owner = self.ecj_site_name(&self.types().this_type(declaring), declaring);
+            self.error(
+                messages::SUPER_FIELD_ASSIGN_IN_EARLY_CONTEXT,
+                at,
+                &[name, owner],
+            );
+            return;
+        };
+        if self.cx.field_has_init(index) {
+            self.error(
+                messages::CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED,
+                at,
+                &[name],
+            );
+        } else if !flexible {
+            self.error(
+                messages::JAVA_FEATURE_NOT_SUPPORTED,
+                at,
+                &[
+                    "Flexible Constructor Bodies".to_string(),
+                    "25".to_string(),
+                    self.cx.sources.options.source.to_string(),
+                ],
             );
         }
     }
@@ -3026,9 +3085,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ast::Expr::NameExpr(_) => true,
                 ast::Expr::FieldAccess(f) => {
                     match f.receiver().as_ref().map(crate::lambda::strip_parens) {
-                        Some(ast::Expr::ThisExpr(t)) => {
-                            t.qualifier().is_none() || self.cx.sources.options.javac >= 28
-                        }
+                        Some(ast::Expr::ThisExpr(_)) => true,
                         Some(ast::Expr::SuperExpr(_)) => self.cx.sources.options.javac >= 28,
                         _ => false,
                     }

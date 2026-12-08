@@ -411,8 +411,11 @@ errors/early-assign-final-lambda
 errors/early-construction-method
 errors/early-construction-refs
 errors/early-construction-this
+errors/early-field-assign-prologue-release21
 errors/early-field-read-disabled
 errors/early-indirect-outer-capture
+errors/early-qualified-this-assign
+errors/early-qualified-this-assign-release21
 errors/enclosing-class-non-denotable
 errors/enum-constant-body-position
 errors/enum-label-qualified
@@ -549,6 +552,7 @@ errors/raw-qualified-inner-type
 errors/receiver-declaration-annotation
 errors/receiver-parameter-names
 errors/receiver-parameters
+errors/receiver-qualifier-resolution
 errors/record-accessor-override
 errors/record-ctor-invocation
 errors/record-equals-erasure-clash
