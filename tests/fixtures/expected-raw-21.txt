@@ -5,7 +5,6 @@ basic/annotated-static-member-of-parameterized
 basic/annotations
 basic/anonymous-extends-type-annotations
 basic/anonymous-inner-qualified-owner
-basic/anonymous-local-super-in-constructor-prologue
 basic/arith-int
 basic/arith-wide
 basic/array-clone
@@ -389,6 +388,7 @@ errors/cyclic-packages
 errors/cyclic-path
 errors/cyclic-static-imports
 errors/cyclic-static-single-imports
+errors/cyclic-type-var-owners
 errors/da-finals
 errors/da-locals
 errors/default-method-weaker-implementation
@@ -503,6 +503,7 @@ errors/name-clash-varargs
 errors/name-clash-via-interface
 errors/names-and-throws
 errors/nested-capture-lambda
+errors/nested-class-location
 errors/nested-flow
 errors/new-with-wildcard-type-arguments
 errors/non-static
@@ -548,6 +549,7 @@ errors/record-ctor-invocation
 errors/record-equals-erasure-clash
 errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
+errors/record-missing-header
 errors/record-non-canonical-ctor
 errors/record-pattern-modifiers
 errors/record-pattern-raw-type-var
@@ -561,10 +563,14 @@ errors/release8-api
 errors/release8-bootclasspath-append-conflict
 errors/repeated-interface
 errors/resource-variable-below-9
+errors/restricted-array-member-positions
+errors/restricted-lambda-array-params
+errors/restricted-lambda-array-params-release10
 errors/restricted-method-return
 errors/restricted-names-patterns
 errors/restricted-names-release15
 errors/restricted-names-release8
+errors/restricted-record-starts-release8
 errors/restricted-type-names
 errors/signature-polymorphic-cast
 errors/source-15-local-enum-and-labels
@@ -662,6 +668,7 @@ lints/path-manifest
 lints/path-order
 lints/rawtypes-class-argument
 lints/record-component-deprecation
+lints/record-ctor-signature-order
 lints/requires-automatic
 lints/restricted-method-refs
 lints/serial-kinds
