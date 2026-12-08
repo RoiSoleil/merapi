@@ -29,8 +29,10 @@ fn integral_value(c: &Const) -> Option<i64> {
 pub(crate) fn signature_deprecations(
     cx: &crate::attr::ClassCx<'_>,
     members: &[ast::Member],
-) -> Vec<merapi_diag::Diagnostic> {
+) -> (Vec<merapi_diag::Diagnostic>, Vec<Vec<merapi_diag::Diagnostic>>) {
     let mut out = Vec::new();
+    let interleaved = cx.sources.options.javac <= 25;
+    let mut per_member: Vec<Vec<merapi_diag::Diagnostic>> = Vec::new();
     if let Some(node) = cx.sources.class_node(cx.index) {
         let mut attr = Attr::new(cx, false);
         let at = attr.span_at(cx.sources.class_pos(cx.index), &node);
@@ -44,9 +46,15 @@ pub(crate) fn signature_deprecations(
         .and_then(|r| r.header());
     let Some(header) = header else {
         for member in members {
-            member_signature_deprecations(cx, member, &mut out);
+            if interleaved {
+                let mut own = Vec::new();
+                member_signature_deprecations(cx, member, &mut own);
+                per_member.push(own);
+            } else {
+                member_signature_deprecations(cx, member, &mut out);
+            }
         }
-        return out;
+        return (out, per_member);
     };
     let components: Vec<ast::RecordComponent> = header.components().collect();
     let component_types = |out: &mut Vec<merapi_diag::Diagnostic>, only: Option<&str>| {
@@ -86,18 +94,20 @@ pub(crate) fn signature_deprecations(
         _ => false,
     });
     component_types(&mut out, None);
-    if cx.sources.options.javac <= 25 {
+    if interleaved {
         if canonical.is_none() {
             component_types(&mut out, None);
         }
         for member in members {
+            let mut own = Vec::new();
             if matches!(member, ast::Member::CompactConstructorDecl(_)) {
-                component_types(&mut out, None);
+                component_types(&mut own, None);
             } else {
-                member_signature_deprecations(cx, member, &mut out);
+                member_signature_deprecations(cx, member, &mut own);
             }
+            per_member.push(own);
         }
-        return out;
+        return (out, per_member);
     }
     let has_ctor = members.iter().any(|m| {
         matches!(
@@ -134,7 +144,7 @@ pub(crate) fn signature_deprecations(
             component_types(&mut out, Some(name.text()));
         }
     }
-    out
+    (out, per_member)
 }
 
 fn member_signature_deprecations(

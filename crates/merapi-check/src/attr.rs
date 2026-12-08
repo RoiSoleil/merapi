@@ -1904,7 +1904,8 @@ pub fn attribute_with<'a>(
         attr.lint_overloads(&cx, cx.members());
         diagnostics.extend(attr.diags);
     }
-    let mut signature = crate::lints::signature_deprecations(&cx, cx.members());
+    let (mut signature, mut member_signatures) =
+        crate::lints::signature_deprecations(&cx, cx.members());
     let signature_at = diagnostics.len();
     diagnostics.extend(crate::lints::autocloseable_class(
         &cx,
@@ -2007,6 +2008,9 @@ pub fn attribute_with<'a>(
         methods.push(unit);
     }
     for (member_index, member) in members.iter().enumerate() {
+        if let Some(own) = member_signatures.get_mut(member_index) {
+            diagnostics.append(own);
+        }
         match member {
             ast::Member::FieldDecl(f) => {
                 if let Some(t) = f.ty() {
