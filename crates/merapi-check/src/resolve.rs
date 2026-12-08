@@ -577,6 +577,20 @@ impl Attr<'_, '_> {
                             at,
                             &[name.to_string()],
                         );
+                    } else if !self.in_prologue
+                        && self.cx.sources.options.javac >= 28
+                        && self
+                            .cx
+                            .outers
+                            .iter()
+                            .find(|l| l.early)
+                            .is_some_and(|l| l.class == field.class)
+                    {
+                        self.error(
+                            messages::CANT_REF_BEFORE_CTOR_CALLED,
+                            at,
+                            &[name.to_string()],
+                        );
                     }
                     Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
                 }

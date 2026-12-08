@@ -806,6 +806,12 @@ impl<'a> Attr<'a, '_> {
                 }
                 return None;
             }
+            if self.in_prologue {
+                if let Some(at) = at {
+                    self.this_unavailable(true, at);
+                }
+                return None;
+            }
             return Some(Expr::new(ExprKind::This, self.cx.this_type.clone(), pos));
         }
         let mut blocked = None;

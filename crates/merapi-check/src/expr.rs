@@ -104,6 +104,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         Expr::error(v.pos)
     }
 
+    fn early_super_select(&self, sup: &SyntaxNode) -> bool {
+        self.cx.sources.options.javac >= 28
+            && self.in_prologue
+            && sup
+                .parent()
+                .and_then(ast::FieldAccess::cast)
+                .and_then(|f| f.receiver())
+                .is_some_and(|r| r.syntax() == sup)
+    }
+
     fn early_field_select(&mut self, this: &SyntaxNode, class: ClassId) -> bool {
         if self.cx.sources.options.javac < 28 {
             return false;
@@ -190,7 +200,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && !self.early_lhs
                     && !self.early_field_select(node, self.cx.class)
                 {
-                    let at = self.span_of(node);
+                    let at = self.this_at(node);
                     self.error(
                         messages::CANT_REF_BEFORE_CTOR_CALLED,
                         at,
@@ -412,7 +422,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
                             return Resolved::Error;
                         }
-                        if self.in_prologue {
+                        if self.in_prologue && !self.early_super_select(recv.syntax()) {
                             let at = self.span_of(recv.syntax());
                             self.error(
                                 messages::CANT_REF_BEFORE_CTOR_CALLED,
@@ -420,11 +430,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 &["super".to_string()],
                             );
                         }
+                        if self.erroneous_superclass() {
+                            self.super_not_found(recv.syntax());
+                            return Resolved::Error;
+                        }
                         let sup = self.cx.info.superclass.clone().unwrap_or(Type::Error);
                         Resolved::Value(Expr::new(ExprKind::This, sup, pref(recv.syntax())))
                     }
                     other => Resolved::Value(self.value(other)),
                 };
+                if let (ast::Expr::SuperExpr(_), Resolved::Value(v)) = (&recv, &site)
+                    && !self.early_lhs
+                    && self.early_super_select(recv.syntax())
+                    && let Some(c) = v.ty.class_id()
+                {
+                    self.early_field_select(recv.syntax(), c);
+                }
                 self.resolve_select(site, &name, node, recv.syntax(), allow_type, allow_pkg)
             }
             other => Resolved::Value(self.value(other)),
@@ -490,8 +511,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::NON_STATIC_THIS, at, &super_arg);
                     return None;
                 }
-                if self.in_prologue {
-                    let at = self.span_of(s.syntax());
+                if self.in_prologue && !self.early_super_select(s.syntax()) {
                     self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &super_arg);
                     return None;
                 }
@@ -530,8 +550,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
                 return None;
             }
-            if self.in_prologue {
-                let at = self.span_of(s.syntax());
+            if self.in_prologue && !self.early_super_select(s.syntax()) {
                 self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &super_arg);
                 return None;
             }
@@ -2750,10 +2769,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.lambda.is_none()
             && match crate::lambda::strip_parens(&l) {
                 ast::Expr::NameExpr(_) => true,
-                ast::Expr::FieldAccess(f) => matches!(
-                    f.receiver().as_ref().map(crate::lambda::strip_parens),
-                    Some(ast::Expr::ThisExpr(t)) if t.qualifier().is_none()
-                ),
+                ast::Expr::FieldAccess(f) => match f.receiver().as_ref().map(crate::lambda::strip_parens) {
+                    Some(ast::Expr::ThisExpr(t)) => {
+                        t.qualifier().is_none() || self.cx.sources.options.javac >= 28
+                    }
+                    Some(ast::Expr::SuperExpr(_)) => self.cx.sources.options.javac >= 28,
+                    _ => false,
+                },
                 _ => false,
             };
         let saved_early = std::mem::replace(&mut self.early_lhs, early);
