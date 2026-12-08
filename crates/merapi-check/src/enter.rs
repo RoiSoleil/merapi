@@ -2171,10 +2171,10 @@ impl Sources {
                 }
                 let full = format!("{package}/{}", class.simple_name);
                 let prefix = format!("{full}/");
-                let exists =
-                    self.files.iter().any(|f| {
-                        f.package.as_str() == full || f.package.as_str().starts_with(&prefix)
-                    }) || model.package_exists(model.package(file.module, &full));
+                let exists = self.files.iter().any(|f| {
+                    f.module == file.module
+                        && (f.package.as_str() == full || f.package.as_str().starts_with(&prefix))
+                }) || model.package_exists(model.package(file.module, &full));
                 if exists {
                     let pos = self.class_pos(i);
                     scope.diagnostics.push(
