@@ -116,6 +116,33 @@ fn load_source(
     })
 }
 
+fn ecj_restricted_type_names(diagnostics: &mut [Diagnostic], source: u32) {
+    for d in diagnostics {
+        if d.key.code != merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED.code
+            && d.key.code != merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code
+        {
+            continue;
+        }
+        let Some(feature) = d
+            .args
+            .first()
+            .and_then(|n| merapi_check::ecj_spans::restricted_feature(n))
+        else {
+            continue;
+        };
+        d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;
+        if source >= feature {
+            d.severity = merapi_diag::Severity::Error;
+            d.args.truncate(1);
+            d.args.push(feature.to_string());
+        } else {
+            d.severity = merapi_diag::Severity::Warning;
+            d.args.truncate(1);
+            d.args.push(source.to_string());
+        }
+    }
+}
+
 fn parse_file(
     sources: &SourceMap,
     file: FileId,
@@ -716,7 +743,10 @@ pub fn compile(
             .collect();
         let size = |file: &FileId| sources.get(*file).text().len();
         let fresh = largest_first(&missing, size, |&file| parse_file(sources, file, lang));
-        for (file, unit, diagnostics) in fresh {
+        for (file, unit, mut diagnostics) in fresh {
+            if options.ecj.is_some() {
+                ecj_restricted_type_names(&mut diagnostics, lang.source);
+            }
             parsed_cache.insert(file, (unit, diagnostics));
         }
         if text_blocks || dangling {
@@ -752,10 +782,11 @@ pub fn compile(
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
             reporter.add_tree(*file, &unit.green);
-            if diagnostics
-                .iter()
-                .any(|d| d.severity == merapi_diag::Severity::Error)
-            {
+            if diagnostics.iter().any(|d| {
+                d.severity == merapi_diag::Severity::Error
+                    && (options.ecj.is_none()
+                        || d.key.code != merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED.code)
+            }) {
                 syntax_errors = true;
                 broken_files.push(*file);
             }

@@ -113,6 +113,30 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
     None
 }
 
+pub fn restricted_type_name(d: &mut Diagnostic, source: u32) {
+    if d.key != messages::CANT_RESOLVE_TYPE && d.key != messages::CANT_RESOLVE_TYPE_NO_LOCATION {
+        return;
+    }
+    let Some(feature) = d.args.first().and_then(|n| restricted_feature(n)) else {
+        return;
+    };
+    if source < feature {
+        return;
+    }
+    d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;
+    d.args.truncate(1);
+    d.args.push(feature.to_string());
+}
+
+pub fn restricted_feature(name: &str) -> Option<u32> {
+    match name {
+        "yield" => Some(14),
+        "record" => Some(16),
+        "sealed" | "permits" | "non-sealed" => Some(17),
+        _ => None,
+    }
+}
+
 pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {
     diagnostics
         .iter()

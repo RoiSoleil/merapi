@@ -126,6 +126,15 @@ impl EcjReport {
     }
 
     pub fn collect(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) {
+        let mut d = d.clone();
+        let compliance = self.config.compliance();
+        let level = compliance
+            .strip_prefix("1.")
+            .unwrap_or(compliance)
+            .parse()
+            .unwrap_or(0);
+        merapi_check::ecj_spans::restricted_type_name(&mut d, level);
+        let d = &d;
         let Some(severity) = self.severity(d) else {
             return;
         };

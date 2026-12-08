@@ -65,6 +65,12 @@ Done:
   - the first type of a unit also covers its imports;
   - mandatory errors are never suppressed, optional errors only with `suppressOptionalErrors`.
 
+Measured on all classes: 6799/13783 (49%), up from 6625/13783 before these warnings.
+
+Problem ranges (`ecj_spans.rs`): javac points at one position where ECJ underlines a source range. In `ecj` mode the common problems are widened to ECJ's ranges: unhandled exceptions (the invocation, allocation or `throw`), the default constructor problem (the type name), unreachable code (the statement), undefined or ambiguous methods (the selector), type mismatches and casts (the whole expression), `return` with a value in a `void` method. ECJ also runs flow analysis when attribution failed (`AbstractMethodDeclaration.analyseCode` skips only methods marked `ignoreFurtherInvestigation`), so `ecj` mode always runs it and drops flow problems inside members with errors.
+
+Restricted identifiers: a type reference or declaration named `yield`, `record`, `sealed` or `permits` is `RestrictedTypeName` (`ProblemReporter.validateRestrictedKeywords`), with the Java version of the feature, and does not stop the compilation as javac's syntax error does.
+
 Next:
 
 - **Unused parameters** (`MethodScope.checkUnusedParameters`, off by default).
