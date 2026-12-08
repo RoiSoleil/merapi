@@ -2264,7 +2264,10 @@ impl Sources {
             erroneous_superclass: false,
         };
         let class = &self.classes()[index];
-        if class.supers.get().is_none() && self.entering(index) {
+        if class.supers.get().is_none()
+            && (self.entering(index)
+                || (class.kind == NestKind::Anonymous && class.anon.read().is_none()))
+        {
             return &ENTERING;
         }
         class.supers.get_or_init(|| {
