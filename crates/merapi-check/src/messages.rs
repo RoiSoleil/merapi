@@ -992,6 +992,14 @@ pub const CANT_REF_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
     raw: "compiler.err.cant.ref.before.ctor.called: {0}",
 };
 
+pub const CANT_REF_BEFORE_CTOR_CALLED_LEGACY: MessageKey = MessageKey {
+    code: "M2141",
+    merapi: "cannot reference `{0}` before the superclass constructor has been called",
+    javac: "cannot reference {0} before supertype constructor has been called",
+    ecj: "Cannot refer to an instance field {0} while explicitly invoking a constructor",
+    raw: "compiler.err.cant.ref.before.ctor.called: {0}",
+};
+
 pub const MOD_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     code: "M2145",
     merapi: "modifier `{0}` is not allowed here",
@@ -2292,6 +2300,14 @@ pub const CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED: MessageKey = MessageKey {
     code: "M2333",
     merapi: "assignment to initialized field `{0}` may only appear after an explicit constructor invocation",
     javac: "assignment to initialized field '{0}' may only appear after an explicit constructor invocation",
+    ecj: "Cannot assign field '{0}' in an early construction context, because it has an initializer",
+    raw: "compiler.err.cant.assign.initialized.before.ctor.called: {0}",
+};
+
+pub const CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED_LEGACY: MessageKey = MessageKey {
+    code: "M2333",
+    merapi: "assignment to initialized field `{0}` may only appear after an explicit constructor invocation",
+    javac: "cannot assign initialized field '{0}' before supertype constructor has been called",
     ecj: "Cannot assign field '{0}' in an early construction context, because it has an initializer",
     raw: "compiler.err.cant.assign.initialized.before.ctor.called: {0}",
 };

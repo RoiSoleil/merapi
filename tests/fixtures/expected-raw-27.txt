@@ -418,6 +418,7 @@ errors/early-field-read-disabled
 errors/early-indirect-outer-capture
 errors/early-qualified-this-assign
 errors/early-qualified-this-assign-release21
+errors/early-reference-messages
 errors/enclosing-class-non-denotable
 errors/enum-constant-body-position
 errors/enum-label-qualified

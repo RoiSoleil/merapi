@@ -26,7 +26,11 @@ class E {
         }
 
         C(int i, String s) {
-            this(initialized = i, 0L);
+            this(initialized = i, s, 0);
+        }
+
+        C(int i, String s, int j) {
+            this(inherited = i, 0L);
         }
 
         C(int i, long l) {

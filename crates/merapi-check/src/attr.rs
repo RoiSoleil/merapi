@@ -338,6 +338,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.constant_only {
             return;
         }
+        let key = match key.code {
+            _ if self.cx.sources.options.javac > 25 => key,
+            c if c == messages::CANT_REF_BEFORE_CTOR_CALLED.code => {
+                messages::CANT_REF_BEFORE_CTOR_CALLED_LEGACY
+            }
+            c if c == messages::CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED.code => {
+                messages::CANT_ASSIGN_INITIALIZED_BEFORE_CTOR_CALLED_LEGACY
+            }
+            _ => key,
+        };
         let mut d = Diagnostic::error(key).at(at);
         d.args = args.to_vec();
         d.where_clause = caps;
