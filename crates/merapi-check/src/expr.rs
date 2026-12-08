@@ -2295,7 +2295,8 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub fn lvalue(&mut self, e: Expr, node: &SyntaxNode) -> Option<Expr> {
         let mut node = node.clone();
-        while node.kind() == PAREN_EXPR
+        while !self.cx.sources.options.ecj.active
+            && node.kind() == PAREN_EXPR
             && let Some(inner) = node.children().find(|c| ast::Expr::can_cast(c.kind()))
         {
             node = inner;
