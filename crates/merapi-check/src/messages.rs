@@ -2783,3 +2783,11 @@ pub const CANT_INHERIT_DIFF_ARG: MessageKey = MessageKey {
     ecj: "The interface {0} cannot be implemented more than once with different arguments: {0}<{1}> and {0}<{2}>",
     raw: "compiler.err.cant.inherit.diff.arg: {0}, {1}, {2}",
 };
+
+pub const INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE_IN_CONTEXT: MessageKey = MessageKey {
+    code: "M2659",
+    merapi: "container `{0}` is not applicable in this type context",
+    javac: "container {0} is not applicable in this type context",
+    ecj: "The container annotation type @{0} is disallowed for this location",
+    raw: "compiler.err.invalid.repeatable.annotation.not.applicable.in.context: {0}",
+};

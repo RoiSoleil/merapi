@@ -239,6 +239,7 @@ fn target_names(cx: &ClassCx<'_>, c: ClassId) -> Vec<String> {
 thread_local! {
     static DEFERRED: std::cell::RefCell<Vec<Diagnostic>> = const { std::cell::RefCell::new(Vec::new()) };
     static VALIDATION: std::cell::RefCell<Vec<Diagnostic>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LATE: std::cell::RefCell<Vec<Diagnostic>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl Attr<'_, '_> {
@@ -804,7 +805,7 @@ impl Attr<'_, '_> {
                 }
                 continue;
             }
-            if let Some(container) = self.repeated_container(&group, kind, element) {
+            if let Some(container) = self.repeated_container(&group, kind, element, None) {
                 let first = group[0];
                 containers.push((container.ty, first.pos, first.node.clone()));
                 let names = target_names(self.cx, container.ty);
@@ -840,6 +841,7 @@ impl Attr<'_, '_> {
         group: &[&Occurrence],
         kind: DeclKind,
         element: &str,
+        type_use: Option<bool>,
     ) -> Option<Compound> {
         let ty = group[0].compound.ty;
         let shown = self.display(&Type::class(ty));
@@ -913,14 +915,36 @@ impl Attr<'_, '_> {
         let first = group[0];
         let at = self.span_at(first.pos, &first.node);
         let names = target_names(self.cx, container);
-        let applicable = names.iter().any(|t| decl_applicable(t, kind))
-            || (names.iter().any(|t| t == "TYPE_USE") && type_use_applicable(kind));
-        if !applicable && kind != DeclKind::RecordComponent {
-            self.error(
-                messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
-                at,
-                &[container_shown.clone(), element.to_string()],
-            );
+        match type_use {
+            Some(type_param) => {
+                let applicable = names
+                    .iter()
+                    .any(|t| t == "TYPE_USE" || (type_param && t == "TYPE_PARAMETER"));
+                if !applicable && type_param {
+                    self.error(
+                        messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
+                        at,
+                        &[container_shown.clone(), element.to_string()],
+                    );
+                } else if !applicable {
+                    self.error(
+                        messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE_IN_CONTEXT,
+                        at,
+                        std::slice::from_ref(&container_shown),
+                    );
+                }
+            }
+            None => {
+                let applicable = names.iter().any(|t| decl_applicable(t, kind))
+                    || (names.iter().any(|t| t == "TYPE_USE") && type_use_applicable(kind));
+                if !applicable && kind != DeclKind::RecordComponent {
+                    self.error(
+                        messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
+                        at,
+                        &[container_shown.clone(), element.to_string()],
+                    );
+                }
+            }
         }
         let missing = self.model().complete(container).is_ok_and(|info| {
             info.methods.iter().any(|m| {
@@ -1072,9 +1096,7 @@ impl Attr<'_, '_> {
             let mark = self.diags.len();
             let mut out = Vec::new();
             self.inner_type_annotations(t, &Type::Error, Vec::new(), &mut out);
-            let mut moved: Vec<Diagnostic> = self.diags.drain(mark..).collect();
-            moved.extend(VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut())));
-            DEFERRED.with(|d| d.borrow_mut().extend(moved));
+            self.defer_type_annotation_diags(mark);
         }
     }
 
@@ -1084,12 +1106,12 @@ impl Attr<'_, '_> {
             Some(t) => t.iter().any(|n| {
                 n.as_str() == "TYPE_USE" || (type_param && n.as_str() == "TYPE_PARAMETER")
             }),
-            None => type_param,
+            None => type_param && self.cx.sources.options.source >= 14,
         };
         if !ok {
             let at = self.span_at(start(a.syntax()), a.syntax());
             let shown = self.display(&Type::class(c.ty));
-            self.error(
+            self.validation_error(
                 messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
                 at,
                 &[shown],
@@ -1105,11 +1127,97 @@ impl Attr<'_, '_> {
         path: &[(u8, u8)],
         out: &mut Vec<(Compound, Vec<(u8, u8)>)>,
     ) {
-        for a in node.children().filter_map(ast::Annotation::cast) {
-            if let Some(c) = self.type_use(&a, false) {
-                out.push((c, path.to_vec()));
+        let list: Vec<ast::Annotation> =
+            node.children().filter_map(ast::Annotation::cast).collect();
+        for c in self.type_use_list(list, false, "") {
+            out.push((c, path.to_vec()));
+        }
+    }
+
+    fn type_use_list(
+        &mut self,
+        list: Vec<ast::Annotation>,
+        type_param: bool,
+        element: &str,
+    ) -> Vec<Compound> {
+        let mut occurrences = Vec::new();
+        for a in list {
+            if let Some(compound) = self.type_use(&a, type_param) {
+                occurrences.push(Occurrence {
+                    compound,
+                    pos: start(a.syntax()),
+                    node: a.syntax().clone(),
+                    is_type: true,
+                    is_decl: false,
+                });
             }
         }
+        let mut order: Vec<ClassId> = Vec::new();
+        for o in &occurrences {
+            if !order.contains(&o.compound.ty) {
+                order.push(o.compound.ty);
+            }
+        }
+        let mut out = Vec::new();
+        for ty in order {
+            let group: Vec<&Occurrence> =
+                occurrences.iter().filter(|o| o.compound.ty == ty).collect();
+            if group.len() == 1 {
+                out.push(group[0].compound.clone());
+            } else if let Some(container) = self.repeated_container(
+                &group,
+                DeclKind::Local { var: false },
+                element,
+                Some(type_param),
+            ) {
+                out.push(container);
+            }
+        }
+        out
+    }
+
+    pub(crate) fn expr_type_annotations(&mut self, node: &SyntaxNode) {
+        if self.speculative || !node.descendants().any(|n| n.kind() == ANNOTATION) {
+            return;
+        }
+        let mark = self.diags.len();
+        let mut out = Vec::new();
+        match ast::Type::cast(node.clone()) {
+            Some(t) => self.inner_type_annotations(&t, &Type::Error, Vec::new(), &mut out),
+            None => {
+                let mut group = Vec::new();
+                for e in node.children_with_tokens() {
+                    match e {
+                        rowan::NodeOrToken::Node(n) => {
+                            if let Some(a) = ast::Annotation::cast(n.clone()) {
+                                group.push(a);
+                            } else if n.kind() == DIM_EXPR {
+                                self.direct_annotations(&n, &[], &mut out);
+                            } else if n.kind() == DIMS {
+                                self.expr_type_annotations(&n);
+                            }
+                        }
+                        rowan::NodeOrToken::Token(t) => {
+                            if t.kind() == L_BRACK && !group.is_empty() {
+                                let list = std::mem::take(&mut group);
+                                let _ = self.type_use_list(list, false, "");
+                            }
+                        }
+                    }
+                }
+                if !group.is_empty() {
+                    let _ = self.type_use_list(group, false, "");
+                }
+            }
+        }
+        self.defer_type_annotation_diags(mark);
+    }
+
+    fn defer_type_annotation_diags(&mut self, mark: usize) {
+        let moved: Vec<Diagnostic> = self.diags.drain(mark..).collect();
+        DEFERRED.with(|d| d.borrow_mut().extend(moved));
+        let late = VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut()));
+        LATE.with(|d| d.borrow_mut().extend(late));
     }
 
     pub(crate) fn inner_type_annotations(
@@ -1253,6 +1361,7 @@ impl ClassCx<'_> {
         tps: Option<ast::TypeParameters>,
         vars: &[merapi_model::TypeVarId],
         class: bool,
+        element: &str,
     ) -> Vec<TypeCompound> {
         let mut out = Vec::new();
         let Some(tps) = tps else {
@@ -1264,14 +1373,12 @@ impl ClassCx<'_> {
             } else {
                 TypeTarget::MethodTypeParameter(i as u8)
             };
-            for a in tp.annotations() {
-                if let Some(c) = attr.type_use(&a, true) {
-                    out.push(TypeCompound {
-                        anno: c,
-                        target,
-                        path: Vec::new(),
-                    });
-                }
+            for c in attr.type_use_list(tp.annotations().collect(), true, element) {
+                out.push(TypeCompound {
+                    anno: c,
+                    target,
+                    path: Vec::new(),
+                });
             }
             let info = vars
                 .get(i)
@@ -1376,7 +1483,9 @@ impl ClassCx<'_> {
 }
 
 pub(crate) fn take_deferred() -> Vec<Diagnostic> {
-    DEFERRED.with(|d| std::mem::take(&mut *d.borrow_mut()))
+    let mut out = DEFERRED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    out.extend(LATE.with(|d| std::mem::take(&mut *d.borrow_mut())));
+    out
 }
 
 pub(crate) fn restore_deferred(saved: Vec<Diagnostic>) {
@@ -1456,6 +1565,7 @@ fn collect_annotations(
             sources.decl_type_params(index),
             &info.type_params,
             true,
+            &cx.types.class_symbol(cx.class),
         );
         attr.class_header = false;
         let (superclass, interfaces): (Option<ast::Type>, Vec<ast::Type>) = match d {
@@ -1664,7 +1774,12 @@ fn collect_annotations(
         if let Some((t, dims)) = &raw_ret {
             types.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
         }
-        types.extend(cx.type_parameters(attr, tparams, &minfo.type_params, false));
+        let element = format!(
+            "{}{}",
+            crate::check::type_params_prefix(&cx.types, &minfo.type_params),
+            member_display(cx, minfo.name, &minfo.params)
+        );
+        types.extend(cx.type_parameters(attr, tparams, &minfo.type_params, false, &element));
         let mut param_annos = Vec::new();
         if let Some(list) = &params {
             if let Some(recv) = list.receiver() {

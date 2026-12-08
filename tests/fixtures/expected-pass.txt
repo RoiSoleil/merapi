@@ -850,3 +850,4 @@ errors/inner-static-declarations-below-16
 errors/resource-variable-below-9
 errors/field-ambiguous-through-superinterfaces
 errors/inherit-different-type-arguments
+errors/type-annotations-in-expressions

@@ -568,6 +568,7 @@ errors/thrown-inference
 errors/throws-not-throwable
 errors/top-level-enum-record-modifiers
 errors/twr-effectively-final
+errors/type-annotations-in-expressions
 errors/type-variable-deref
 errors/unchecked-call-poly-arg
 errors/underscore-identifiers

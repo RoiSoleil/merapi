@@ -645,6 +645,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.check_raw_type(t, n.syntax());
                     }
                 }
+                for a in ta.args() {
+                    self.expr_type_annotations(a.syntax());
+                }
                 match resolved {
                     Some(t) => Some(t),
                     None => {
@@ -1399,6 +1402,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut diags = Vec::new();
         let resolved = self.scope.type_args(&ta, &mut diags);
         self.diags.extend(diags);
+        for a in ta.args() {
+            self.expr_type_annotations(a.syntax());
+        }
         resolved.map(Some).ok_or(())
     }
 
@@ -1615,6 +1621,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(ct) = n.ty() else {
             return Expr::error(pos);
         };
+        self.expr_type_annotations(ct.syntax());
         let mut diags = Vec::new();
         let (created, diamond) = match &qualifier {
             Some(q) => self.qualified_member_type(q, &ct, &mut diags),
@@ -1748,6 +1755,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let elem = self.resolve_type_node(&elem_node);
         let check_raw = !self.cx.sources.options.ecj.active;
         self.validate_type(&elem_node, &elem, check_raw);
+        self.expr_type_annotations(elem_node.syntax());
+        self.expr_type_annotations(node);
         if !matches!(elem, Type::Error) && !self.types().is_reifiable(&elem) {
             let at = self.span_at(pos, node);
             self.error(messages::GENERIC_ARRAY_CREATION, at, &[]);
@@ -1890,6 +1899,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (t, Vec::new())
             }
         };
+        self.expr_type_annotations(ty.syntax());
         self.identity_type_node(&target, ty.syntax());
         if crate::lambda::is_functional_expr(&inner) {
             if matches!(target, Type::Error) {
@@ -2008,6 +2018,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() && target.is_primitive() && self.primitive_patterns_removed() {
             self.class_or_array_required(ty.syntax(), &target);
         }
+        if let Some(mods) = node.children().find(|c| c.kind() == MODIFIERS) {
+            self.expr_type_annotations(&mods);
+        }
+        self.expr_type_annotations(ty.syntax());
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
