@@ -704,6 +704,9 @@ impl Discover<'_> {
                 enumeration: node.kind() == ENUM_DECL,
                 record: node.kind() == RECORD_DECL,
             };
+            if matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
+                self.diagnostics.extend(strictfp_warning(flags, decl_span));
+            }
             self.diagnostics.extend(value_sealed_error(
                 decl.as_ref().and_then(decl_modifiers).as_ref(),
                 decl_span,
@@ -5123,7 +5126,11 @@ impl TypeScope<'_> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> (Type, bool) {
         let resolved = self.resolve_generic_class_inner(ct, diagnostics);
-        let restricted = match ct.name().map(|t| ast::token_name(&t).to_string()).as_deref() {
+        let restricted = match ct
+            .name()
+            .map(|t| ast::token_name(&t).to_string())
+            .as_deref()
+        {
             Some("yield") => self.sources.options.source >= 14,
             Some("var") => self.sources.options.source >= 10,
             _ => false,

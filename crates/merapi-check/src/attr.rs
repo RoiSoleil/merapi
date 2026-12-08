@@ -1759,6 +1759,17 @@ pub fn attribute_with<'a>(
     let info = cx.info;
     let header = cx.header;
     let mut diagnostics = Vec::new();
+    if sources.classes()[index].kind == crate::enter::NestKind::Local
+        && let Some(d @ (ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_))) =
+            sources.decl(index)
+    {
+        let flags = crate::enter::modifier_flags(crate::enter::decl_modifiers(&d).as_ref());
+        let pos = crate::enter::decl_keyword_pos(&d);
+        diagnostics.extend(crate::enter::strictfp_warning(
+            flags,
+            crate::enter::node_span(cx.file, pos, d.syntax()),
+        ));
+    }
     if matches!(
         sources.classes()[index].kind,
         crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
