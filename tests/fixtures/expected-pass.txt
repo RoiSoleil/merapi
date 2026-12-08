@@ -791,3 +791,4 @@ lints/record-component-deprecation
 lints/nested-signature-deprecation
 lints/preview28-record-component-note
 lints/strictfp-classes
+lints/restricted-method-refs
