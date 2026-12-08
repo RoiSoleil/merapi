@@ -218,6 +218,8 @@ pub struct Model {
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
     classfile_lint: std::sync::atomic::AtomicU8,
     read_phase: std::sync::atomic::AtomicU64,
+    max_class_major: std::sync::atomic::AtomicU16,
+    newer_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
@@ -231,17 +233,30 @@ thread_local! {
     static READ_FILE: std::cell::Cell<Option<merapi_span::FileId>> = const { std::cell::Cell::new(None) };
 }
 
-pub fn set_read_unit(unit: Option<(usize, merapi_span::FileId)>) {
+fn set_read_unit(unit: Option<(usize, merapi_span::FileId)>) {
     READ_AT.with(|r| r.set(unit.map_or(u64::MAX, |(u, _)| (u as u64) << 32)));
     READ_FILE.with(|f| f.set(unit.map(|(_, file)| file)));
 }
 
-static READ_TRACKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[must_use]
+pub struct ReadUnit(());
+
+impl ReadUnit {
+    pub fn enter(model: &Model, unit: usize, file: merapi_span::FileId) -> ReadUnit {
+        if model.classfile_lint.load(Ordering::Relaxed) != 0 {
+            set_read_unit(Some((unit, file)));
+        }
+        ReadUnit(())
+    }
+}
+
+impl Drop for ReadUnit {
+    fn drop(&mut self) {
+        set_read_unit(None);
+    }
+}
 
 pub fn set_read_pos(file: merapi_span::FileId, pos: u32) {
-    if !READ_TRACKING.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
     if READ_FILE.with(|f| f.get()) != Some(file) {
         return;
     }
@@ -381,6 +396,8 @@ impl Model {
             requested_sources: parking_lot::Mutex::new(Vec::new()),
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
             read_phase: std::sync::atomic::AtomicU64::new(0),
+            max_class_major: std::sync::atomic::AtomicU16::new(0),
+            newer_classfiles: parking_lot::Mutex::new(Vec::new()),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
         })
@@ -509,13 +526,46 @@ impl Model {
         std::mem::take(&mut *self.preview_classfiles.lock())
     }
 
+    pub fn set_max_class_major(&self, major: u16) {
+        self.max_class_major.store(major, Ordering::Relaxed);
+    }
+
+    pub fn take_newer_classfiles(&self) -> Vec<(PathBuf, u16)> {
+        std::mem::take(&mut *self.newer_classfiles.lock())
+    }
+
+    fn check_class_version(&self, class: ClassId, path: PathBuf, bytes: &[u8]) -> Result<()> {
+        let max = self.max_class_major.load(Ordering::Relaxed);
+        if max == 0 || bytes.len() < 8 || !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+            return Ok(());
+        }
+        let minor = u16::from_be_bytes([bytes[4], bytes[5]]);
+        let major = u16::from_be_bytes([bytes[6], bytes[7]]);
+        if major <= max && u32::from(major) * 1000 + u32::from(minor) >= 45_003 {
+            return Ok(());
+        }
+        if major == max + 1 && minor != 0xFFFF {
+            self.newer_classfiles.lock().push((path, major));
+            return Ok(());
+        }
+        let mut error = Error::bad_class(
+            self.class_name(class).as_str(),
+            format!("class file has wrong version {major}.{minor}, should be {max}.0"),
+        );
+        error.detail = Some(Box::new(crate::error::BadClassDetail {
+            text: format!("class file has wrong version {major}.{minor}, should be {max}.0"),
+            raw: format!("(compiler.misc.wrong.version: {major}, {minor}, {max}, 0)"),
+            where_clause: String::new(),
+        }));
+        Err(error)
+    }
+
     pub fn end_early_reads(&self) {
         self.read_phase
             .store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn enable_classfile_lint(&self, full: bool, reject_param_annotations: bool) {
-        READ_TRACKING.store(true, Ordering::Relaxed);
         self.classfile_lint.store(
             1 + u8::from(full) + 4 * u8::from(reject_param_annotations),
             Ordering::Relaxed,
@@ -1686,6 +1736,7 @@ impl Model {
             ClassSource::ClassPath(i) => {
                 let entry = &self.class_path[*i as usize];
                 let bytes = entry.read(name)?.ok_or_else(not_found)?;
+                self.check_class_version(class, entry_class_file(entry, name), &bytes)?;
                 if bytes.get(4..6) == Some(&[0xFF, 0xFF][..]) {
                     let major = u16::from_be_bytes([bytes[6], bytes[7]]);
                     self.preview_classfiles

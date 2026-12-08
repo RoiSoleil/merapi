@@ -109,7 +109,7 @@ pub const BIG_MAJOR_VERSION: MessageKey = MessageKey {
     merapi: "{0}: major version {1} is newer than {2}, the highest major version this compiler supports",
     javac: "{0}: major version {1} is newer than {2}, the highest major version supported by this compiler.\n  It is recommended that the compiler be upgraded.",
     ecj: "{0}: major version {1} is newer than {2}, the highest major version supported by this compiler.",
-    raw: "compiler.warn.big.major.version: {0}, {1}, {2}",
+    raw: "compiler.warn.big.major.version: {0:file}, {1}, {2}",
 };
 
 pub const PREVIEW_DISABLED_CLASSFILE: MessageKey = MessageKey {

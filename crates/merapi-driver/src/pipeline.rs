@@ -421,32 +421,42 @@ fn preview_classfiles(
     options: &Options,
     reporter: &crate::report::Reporter<'_, '_, '_>,
 ) -> Vec<Diagnostic> {
+    let newer = model.take_newer_classfiles();
     let found = model.take_preview_classfiles();
     if options.ecj.is_some() {
         return Vec::new();
     }
+    let newer = newer.into_iter().map(|(path, major)| {
+        Diagnostic::warning(messages::BIG_MAJOR_VERSION)
+            .arg(merapi_diag::display_path(&path))
+            .arg(major.to_string())
+            .arg((major - 1).to_string())
+    });
     let enabled = options.flags.iter().any(|f| f == "--enable-preview");
     let lint = reporter
         .lint
         .is_enabled(merapi_check::lint::category_bit("preview"));
-    found
-        .into_iter()
-        .filter(|_| !enabled || lint)
-        .map(|(path, major)| {
-            let shown = merapi_diag::display_path(&path);
-            let release = major.saturating_sub(44).to_string();
-            let key = if enabled {
-                messages::PREVIEW_FEATURE_USE_CLASSFILE
-            } else {
-                messages::PREVIEW_DISABLED_CLASSFILE
-            };
-            let d = if enabled {
-                Diagnostic::warning(key).lint("preview")
-            } else {
-                Diagnostic::error(key)
-            };
-            d.arg(shown).arg(release)
-        })
+    newer
+        .chain(
+            found
+                .into_iter()
+                .filter(|_| !enabled || lint)
+                .map(|(path, major)| {
+                    let shown = merapi_diag::display_path(&path);
+                    let release = major.saturating_sub(44).to_string();
+                    let key = if enabled {
+                        messages::PREVIEW_FEATURE_USE_CLASSFILE
+                    } else {
+                        messages::PREVIEW_DISABLED_CLASSFILE
+                    };
+                    let d = if enabled {
+                        Diagnostic::warning(key).lint("preview")
+                    } else {
+                        Diagnostic::error(key)
+                    };
+                    d.arg(shown).arg(release)
+                }),
+        )
         .collect()
 }
 
@@ -1103,6 +1113,7 @@ pub fn compile(
         if classfile_notes {
             model.enable_classfile_lint(classfile_lint, lint_javac < 24);
         }
+        model.set_max_class_major((44 + jdk) as u16);
         let mut output_modules: std::collections::HashMap<FileId, String> =
             std::collections::HashMap::new();
         for (unit, name) in units.iter_mut().zip(&setup.file_modules) {
@@ -1280,12 +1291,13 @@ pub fn compile(
                     return None;
                 }
             }
-            merapi_model::set_read_unit(Some((
+            let read = merapi_model::ReadUnit::enter(
+                &model,
                 i,
                 sources_db.files[sources_db.classes()[i].file].file,
-            )));
+            );
             let a = merapi_check::attribute(&model, Some(&mtypes), &sources_db, i);
-            merapi_model::set_read_unit(None);
+            drop(read);
             a.map(|a| (i, a))
         };
         let mut order: Vec<usize> = (0..count).collect();

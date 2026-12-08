@@ -381,6 +381,7 @@ errors/cant-resolve-var
 errors/capture-where-after-message
 errors/case-label-definite-assignment
 errors/case-underscore-guard
+errors/class-file-version-newer
 errors/class-type-required
 errors/compact-ctor-return
 errors/compound-boxed-final

@@ -18,8 +18,8 @@ pub use flags::Flags;
 pub use ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};
 pub use members::FieldLookup;
 pub use model::{
-    ClassSource, Model, ModelOptions, ModuleGraph, ModuleKind, PackageAccess, SourceCompleter,
-    set_read_pos, set_read_unit, speculation_aborted,
+    ClassSource, Model, ModelOptions, ModuleGraph, ModuleKind, PackageAccess, ReadUnit,
+    SourceCompleter, set_read_pos, speculation_aborted,
 };
 pub use modules::{
     ALL_DEFAULT, ALL_MODULE_PATH, ALL_SYSTEM, ALL_UNNAMED, AddExports, AddReads, ModuleOptions,

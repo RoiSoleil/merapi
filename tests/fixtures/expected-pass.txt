@@ -971,3 +971,4 @@ errors/package-private-not-inherited-across-packages
 lints/cast-redundant-javac-only
 basic/raw-qualifier-inherited-member-type
 modules/type-clashes-required-package
+errors/class-file-version-newer
