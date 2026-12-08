@@ -56,6 +56,7 @@ pub mod walk;
 pub use access::private_access;
 pub use attr::{Attributed, attribute};
 pub use dangling::dangling_doc_comments;
+pub use enter::class_decl_kind as is_type_decl;
 pub use enter::{
     CheckOptions, Entered, NestKind, ParsedFile, SourceClass, Sources, enter, needs_signature,
 };

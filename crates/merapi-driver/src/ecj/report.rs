@@ -1,14 +1,59 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use merapi_diag::{Diagnostic, Severity};
-use merapi_span::FileId;
+use merapi_span::{FileId, TextRange};
+use merapi_syntax::SyntaxKind::{ANNOTATION, MODIFIERS, STRING_LITERAL};
 
-use super::{Config, ERROR, IGNORE, INFO, WARNING, problem_for_template};
+use super::{Config, DISABLED, ENABLED, ERROR, IGNORE, INFO, WARNING, problem_for_template};
 
 pub struct EcjReport {
     config: Arc<Config>,
     buffered: Vec<Diagnostic>,
     errors: usize,
+    suppressions: HashMap<FileId, Vec<(TextRange, Vec<String>)>>,
+}
+
+fn suppression_ranges(green: &merapi_check::Green) -> Vec<(TextRange, Vec<String>)> {
+    let root = merapi_syntax::SyntaxNode::new_root(green.clone());
+    let mut out = Vec::new();
+    for node in root.descendants().filter(|n| n.kind() == MODIFIERS) {
+        let Some(decl) = node.parent() else {
+            continue;
+        };
+        let mut tokens = Vec::new();
+        for a in node.children().filter(|a| a.kind() == ANNOTATION) {
+            let name = a
+                .children()
+                .next()
+                .map(|n| n.text().to_string())
+                .unwrap_or_default();
+            if name != "SuppressWarnings" && name != "java.lang.SuppressWarnings" {
+                continue;
+            }
+            tokens.extend(
+                a.descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .filter(|t| t.kind() == STRING_LITERAL)
+                    .map(|t| t.text().trim_matches('"').to_string()),
+            );
+        }
+        if !tokens.is_empty() {
+            let first_type = decl.parent().is_some_and(|p| {
+                p.kind() == merapi_syntax::SyntaxKind::COMPILATION_UNIT
+                    && p.children()
+                        .find(|c| merapi_check::is_type_decl(c.kind()))
+                        .is_some_and(|c| c == decl)
+            });
+            let range = if first_type {
+                TextRange::new(0.into(), decl.text_range().end())
+            } else {
+                decl.text_range()
+            };
+            out.push((range, tokens));
+        }
+    }
+    out
 }
 
 impl EcjReport {
@@ -17,6 +62,7 @@ impl EcjReport {
             config,
             buffered: Vec::new(),
             errors: 0,
+            suppressions: HashMap::new(),
         }
     }
 
@@ -45,10 +91,47 @@ impl EcjReport {
         }
     }
 
-    pub fn collect(&mut self, d: &Diagnostic) {
+    fn suppressed(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) -> bool {
+        let (Some(label), Some(tree)) = (&d.primary, tree) else {
+            return false;
+        };
+        let Some(token) = problem_for_template(d.key.ecj).and_then(|p| p.option.and(p.token))
+        else {
+            return false;
+        };
+        let at = label.span.range.start();
+        self.suppressions
+            .entry(label.span.file)
+            .or_insert_with(|| suppression_ranges(tree))
+            .iter()
+            .any(|(range, tokens)| {
+                range.contains(at) && tokens.iter().any(|t| t == token || t == "all")
+            })
+    }
+
+    fn suppressible(&self, d: &Diagnostic, severity: Severity) -> bool {
+        if self
+            .config
+            .get("org.eclipse.jdt.core.compiler.problem.suppressWarnings")
+            == DISABLED
+        {
+            return false;
+        }
+        severity != Severity::Error
+            || (d.severity != Severity::Error
+                && self
+                    .config
+                    .get("org.eclipse.jdt.core.compiler.problem.suppressOptionalErrors")
+                    == ENABLED)
+    }
+
+    pub fn collect(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) {
         let Some(severity) = self.severity(d) else {
             return;
         };
+        if self.suppressible(d, severity) && self.suppressed(d, tree) {
+            return;
+        }
         let mut d = d.clone();
         d.severity = severity;
         if severity == Severity::Error {

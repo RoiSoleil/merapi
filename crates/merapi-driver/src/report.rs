@@ -405,7 +405,11 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                     && !self.suppressed_at(d)
                     && let Some(ecj) = &mut self.ecj
                 {
-                    ecj.collect(d);
+                    let tree = d
+                        .primary
+                        .as_ref()
+                        .and_then(|l| self.trees.get(&l.span.file));
+                    ecj.collect(d, tree);
                 }
                 continue;
             }
@@ -436,7 +440,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn emit_mandatory(&mut self, d: &Diagnostic) {
         if let Some(ecj) = &mut self.ecj {
-            ecj.collect(d);
+            ecj.collect(d, None);
             return;
         }
         self.write(d);

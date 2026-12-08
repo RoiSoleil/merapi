@@ -140,6 +140,10 @@ impl Config {
         self.settings.get(key).map_or("", String::as_str)
     }
 
+    pub fn enabled(&self, key: &str) -> bool {
+        !matches!(self.get(key), "" | super::IGNORE)
+    }
+
     pub fn no_output(&self) -> bool {
         self.destination.as_deref() == Some(NONE)
     }
