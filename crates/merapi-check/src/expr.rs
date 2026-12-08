@@ -2707,7 +2707,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && match crate::lambda::strip_parens(&l) {
                 ast::Expr::NameExpr(_) => true,
                 ast::Expr::FieldAccess(f) => matches!(
-                    f.receiver(),
+                    f.receiver().as_ref().map(crate::lambda::strip_parens),
                     Some(ast::Expr::ThisExpr(t)) if t.qualifier().is_none()
                 ),
                 _ => false,
