@@ -368,6 +368,34 @@ fn bound_mismatches_name_the_bounded_parameter_like_ecj() {
 }
 
 #[test]
+fn members_of_raw_supertypes_read_like_ecj() {
+    let src =
+        include_str!("../../../tests/fixtures/lints/rawtypes-inherited-member-types/src/R.java");
+    let Some(lines) = ecj_problems(&[("R.java", src)], &["--release", "25"]) else {
+        return;
+    };
+    let lines: Vec<String> = lines
+        .into_iter()
+        .filter(|l| !l.contains(". WARNING in "))
+        .collect();
+    let raw = "R is a raw type. References to generic type R<E> should be parameterized";
+    let member = "The member type R.A<String> must be qualified with a parameterized type, since it is not static";
+    assert_eq!(
+        lines,
+        [
+            raw,
+            raw,
+            member,
+            member,
+            "R.A is a raw type. References to generic type R<E>.A<X> should be parameterized",
+            raw,
+            member,
+            member,
+        ]
+    );
+}
+
+#[test]
 fn inapplicable_single_candidates_read_like_ecj() {
     let src = "import java.util.function.Function;
 class D {

@@ -560,6 +560,7 @@ errors/qualified-super
 errors/qualified-super-errors
 errors/qualified-this-final-assign
 errors/raw-qualified-inner-type
+errors/raw-qualified-member-type
 errors/receiver-before-bodies
 errors/receiver-declaration-annotation
 errors/receiver-header-order
@@ -689,6 +690,7 @@ lints/classfile-order-lazy-constant
 lints/classfile-order-package-info
 lints/classfile-param-annotations-interface
 lints/deprecation-method-type-var-shadow
+lints/deprecation-parameterized-qualifier
 lints/exports
 lints/find-boolean-numeric
 lints/find-diamond

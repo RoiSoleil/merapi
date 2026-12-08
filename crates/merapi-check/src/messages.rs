@@ -2996,7 +2996,7 @@ pub const IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM: MessageKey = MessageKey {
     code: "M2706",
     merapi: "improperly formed type: type arguments are given on a member of a raw type",
     javac: "improperly formed type, type arguments given on a raw type",
-    ecj: "The member type {0} cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type {1}",
+    ecj: "The member type {0} must be qualified with a parameterized type, since it is not static",
     raw: "compiler.err.improperly.formed.type.inner.raw.param",
 };
 

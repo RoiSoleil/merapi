@@ -950,3 +950,5 @@ errors/intersection-bound-weaker-access
 errors/intersection-bound-member-access
 lints/rawtypes-inherited-member-types
 lints/rawtypes-explicit-lambda-params
+lints/deprecation-parameterized-qualifier
+errors/raw-qualified-member-type

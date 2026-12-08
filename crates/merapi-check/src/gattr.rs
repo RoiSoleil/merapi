@@ -1096,14 +1096,45 @@ impl Attr<'_, '_> {
                     self.check_raw_type(ty, node.syntax());
                 }
                 if let Some(args) = inner_raw {
-                    let at = self.span_at(start(args.syntax()), ct.syntax());
-                    self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
+                    if self.syms().ecj {
+                        let mut top = ct.syntax().clone();
+                        while let Some(p) = top
+                            .parent()
+                            .filter(|p| p.kind() == merapi_syntax::SyntaxKind::CLASS_TYPE)
+                        {
+                            top = p;
+                        }
+                        let range = if top == *ct.syntax() {
+                            let end = ct
+                                .name()
+                                .map_or(ct.syntax().text_range().end(), |n| n.text_range().end());
+                            merapi_span::TextRange::new(start(ct.syntax()), end)
+                        } else {
+                            crate::unused::trimmed_range(&top)
+                        };
+                        let shown: Vec<String> = c.args.iter().map(|a| self.display(a)).collect();
+                        let member = format!(
+                            "{}<{}>",
+                            crate::unused::Short(self.model()).raw_short(c.class),
+                            shown.join(",")
+                        );
+                        self.error(
+                            messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM,
+                            Span::new(self.cx.file, range),
+                            &[member],
+                        );
+                    } else {
+                        let at = self.span_at(start(args.syntax()), ct.syntax());
+                        self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
+                    }
                 }
                 if let Some(q) = ct.qualifier()
                     && q.type_arguments().is_some()
                     && let Some(outer @ Type::Class(_)) = &c.outer
                 {
+                    let saved = std::mem::replace(&mut self.signature_types, true);
                     self.validate_type_in(&ast::Type::ClassType(q), outer, false, false);
+                    self.signature_types = saved;
                 }
             }
             (ast::Type::WildcardType(w), Type::Wildcard(wt)) => {
