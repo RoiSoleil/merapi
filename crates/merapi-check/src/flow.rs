@@ -273,10 +273,26 @@ impl Alive {
                 d.arg(missing.join(", "))
             }
         } else {
-            let key = if expression {
-                messages::NOT_EXHAUSTIVE_DETAILS
+            let key = match (expression, self.missing_cases) {
+                (true, false) => messages::NOT_EXHAUSTIVE_DETAILS,
+                (false, false) => messages::NOT_EXHAUSTIVE_STATEMENT_DETAILS,
+                (true, true) => messages::NOT_EXHAUSTIVE_CASES,
+                (false, true) => messages::NOT_EXHAUSTIVE_STATEMENT_CASES,
+            };
+            let items = missing
+                .iter()
+                .map(|m| raw_pattern(m))
+                .collect::<Vec<_>>()
+                .join(",");
+            let raw = if self.missing_cases {
+                let header = if missing.len() == 1 {
+                    "missing.case"
+                } else {
+                    "missing.cases"
+                };
+                format!("(compiler.misc.{header},{{{items}}})")
             } else {
-                messages::NOT_EXHAUSTIVE_STATEMENT_DETAILS
+                items
             };
             let lines: Vec<String> = missing.iter().map(|m| format!("      {m}")).collect();
             let header = match (self.missing_cases, missing.len()) {
@@ -288,6 +304,7 @@ impl Alive {
                 .arg(missing.join(", "))
                 .arg(lines.join("\n"))
                 .arg(header)
+                .arg(raw)
         };
         self.diagnostics.push(d.at(at));
     }
@@ -639,4 +656,50 @@ pub fn flow_nest(units: &[ClassUnit], types: &Types<'_>) -> Vec<Diagnostic> {
         diagnostics.extend(crate::capture::capture(unit, types, f));
     }
     diagnostics
+}
+
+fn split_top(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '<' => depth += 1,
+            ')' | '>' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = s[start..].trim();
+    if !last.is_empty() {
+        out.push(last);
+    }
+    out
+}
+
+fn raw_pattern(p: &str) -> String {
+    let p = p.trim();
+    if let Some(ty) = p.strip_suffix(" _") {
+        return format!("(compiler.misc.binding.pattern: {ty})");
+    }
+    if let (Some(open), true) = (p.find('('), p.ends_with(')')) {
+        let nested: Vec<String> = split_top(&p[open + 1..p.len() - 1])
+            .into_iter()
+            .map(raw_pattern)
+            .collect();
+        return format!(
+            "(compiler.misc.record.pattern: {}, {})",
+            &p[..open],
+            nested.join(",")
+        );
+    }
+    match p.rsplit_once('.') {
+        Some((ty, constant)) => {
+            format!("(compiler.misc.enum.constant.pattern: {ty}, {constant})")
+        }
+        None => p.to_string(),
+    }
 }

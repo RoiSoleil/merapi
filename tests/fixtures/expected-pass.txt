@@ -754,3 +754,4 @@ errors/value-restricted-name-warning
 errors/preview28-syntax-error-no-preview-note
 errors/preview28-sync-typevar-bound
 errors/preview28-sync-intersection-cast
+errors/switch-not-exhaustive-raw
