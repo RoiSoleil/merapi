@@ -331,6 +331,10 @@ impl Attr<'_, '_> {
             return owner == site
                 && (owner == me || outermost_class(model, owner) == outermost_class(model, me));
         }
+        let package_private = !flags.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0));
+        if package_private && !self.package_inherited(owner, site) {
+            return false;
+        }
         if flags.contains(Flags::PUBLIC) || owner == me {
             return true;
         }
@@ -352,6 +356,32 @@ impl Attr<'_, '_> {
                     && !interface(c)
                     && (flags.contains(Flags::STATIC) || self.types().is_subclass(site, c))
             })
+    }
+
+    fn package_inherited(&self, owner: ClassId, site: ClassId) -> bool {
+        if site == owner || !self.types().is_subclass(site, owner) {
+            return true;
+        }
+        let model = self.model();
+        let package = model.class_package(owner);
+        let mut c = site;
+        for _ in 0..64 {
+            if c == owner {
+                return true;
+            }
+            if model.class_package(c) != package {
+                return false;
+            }
+            match model
+                .complete(c)
+                .ok()
+                .and_then(|i| i.superclass.as_ref().and_then(|t| t.class_id()))
+            {
+                Some(s) => c = s,
+                None => return true,
+            }
+        }
+        true
     }
 
     pub fn type_var_bound_classes(&self, v: TypeVarId) -> Vec<ClassId> {

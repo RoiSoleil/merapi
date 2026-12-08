@@ -1181,6 +1181,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, owner]);
             return Expr::error(pos);
         }
+        if self.cx.sources.options.ecj.active {
+            self.ecj_record_inferred(node, &cand, targs.is_some());
+            self.ecj_call_casts(
+                mc.receiver().as_ref(),
+                &name,
+                targs.as_deref(),
+                mc.args(),
+                &cands,
+                &cand,
+                &args,
+            );
+        }
         self.check_raw_call(&cand, node);
         let resource_site = match &site {
             Site::Value(v) => match v.kind {
@@ -1666,6 +1678,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.warn_unchecked_call(&cand, raw, at);
                 }
                 let param_types: Box<[Type]> = cand.params.clone().into();
+                if self.cx.sources.options.ecj.active {
+                    self.ecj_call_casts(
+                        None,
+                        "<init>",
+                        targs,
+                        arg_list.clone(),
+                        &cands,
+                        &cand,
+                        &args,
+                    );
+                }
                 self.check_deprecated_cand(&cand, at);
                 self.check_call_args(&cand, phase, &args, None, at);
                 if let Some(clazz) = &identity_new {
@@ -2042,10 +2065,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);
         }
+        let errors = |a: &Self| {
+            a.diags
+                .iter()
+                .filter(|d| d.severity == merapi_diag::Severity::Error)
+                .count()
+        };
+        let ecj_errors = self.cx.sources.options.ecj.active.then(|| errors(self));
         let v = self.value(&inner);
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::error(pos);
         }
+        let inner_ok = ecj_errors.is_some_and(|n| n == errors(self));
         let syms = self.syms();
         let ok = match (&v.ty, &target) {
             (Type::Primitive(a), Type::Primitive(b)) => {
@@ -2060,8 +2091,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if !ok {
             let at = self.span_of(inner.syntax());
-            let args = [self.display(&v.ty), self.display(&target)];
+            let args = if self.cx.sources.options.ecj.active {
+                [self.ecj_cast_name(&v.ty), self.ecj_cast_name(&target)]
+            } else {
+                [self.display(&v.ty), self.display(&target)]
+            };
             self.error(messages::INCONVERTIBLE_CAST, at, &args);
+            if inner_ok {
+                self.ecj_illegal_cast(node, &v.ty, &target);
+            }
             return Expr::error(pos);
         }
         self.warn_unsafe_varargs_use(&v, &target);
@@ -2075,6 +2113,23 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
         } else if self.cx.sources.options.ecj.active && components.len() <= 1 {
             self.check_raw_type(&target, ty.syntax());
+        }
+        if inner_ok {
+            let unchecked = v.ty.is_reference()
+                && target.is_reference()
+                && self.types().is_castable_conv(&v.ty, &target)
+                    == crate::generics::Conversion::Unchecked;
+            let polymorphic = match &v.kind {
+                ExprKind::Invoke { method, .. } => self
+                    .model()
+                    .methods_named(method.owner, method.name.as_str())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|id| self.model().method(id))
+                    .any(|m| m.flags.contains(merapi_model::Flags::SIGNATURE_POLYMORPHIC)),
+                _ => false,
+            };
+            self.ecj_cast(node, &inner, &v.ty, &target, unchecked, polymorphic);
         }
         self.lint_redundant_cast(&v, &target, &ty, node);
         match (&v.ty, &target) {
@@ -2513,6 +2568,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(bop) = binary_op(op) else {
             return Expr::error(pos);
         };
+        if self.cx.sources.options.ecj.active {
+            self.ecj_operand_casts(op, &l, &lhs.ty, &r, &rhs.ty);
+        }
         self.binary_values(bop, lhs, rhs, pos, node)
     }
 
@@ -2722,6 +2780,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn expr_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
+        if self.cx.sources.options.ecj.active {
+            self.ecj_expect(e, target);
+        }
         let inner = crate::lambda::strip_parens(e);
         if let ast::Expr::ConditionalExpr(c) = &inner
             && poly_target(target)
@@ -3222,6 +3283,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if let Operand::Prim(p) = operand {
             self.lint_compound(bop, p, &value_ty, value_constant.as_ref(), &ty, value_at);
+        }
+        if self.cx.sources.options.ecj.active {
+            self.ecj_compound_cast(op, &ty, &r, &value_ty);
         }
         Expr::new(
             ExprKind::CompoundAssign {

@@ -139,3 +139,4 @@ pub const VAR_IS_RESERVED_IN_FUTURE: MessageKey = ecj(
     "W4539",
     "'var' should not be used as an type name, since it is a reserved word from source level 10 on",
 );
+pub const UNNECESSARY_CAST: MessageKey = ecj("W4540", "Unnecessary cast from {0} to {1}");

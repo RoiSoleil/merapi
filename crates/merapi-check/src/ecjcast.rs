@@ -1,0 +1,954 @@
+use merapi_model::{ClassId, MethodId, PrimitiveType, Type};
+use merapi_span::Span;
+use merapi_syntax::SyntaxKind::{self, *};
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+
+use crate::attr::{Attr, start};
+use crate::generics::TypeOps;
+use crate::ir::Expr;
+use crate::resolve::{Cand, Selection};
+
+#[derive(Clone)]
+pub(crate) struct EcjCast {
+    pub(crate) inner: Type,
+    pub(crate) target: Type,
+    pub(crate) tagged: bool,
+    pub(crate) poly: bool,
+    pub(crate) at: Span,
+}
+
+const T_OBJECT: u32 = 1;
+const T_BOOLEAN: u32 = 5;
+const T_LONG: u32 = 7;
+const T_DOUBLE: u32 = 8;
+const T_FLOAT: u32 = 9;
+const T_INT: u32 = 10;
+const T_STRING: u32 = 11;
+const T_NULL: u32 = 12;
+const NO_ID: u32 = u32::MAX;
+
+const WELL_KNOWN: &[(&str, u32)] = &[
+    ("java/lang/Object", 1),
+    ("java/lang/String", 11),
+    ("java/lang/Class", 16),
+    ("java/lang/StringBuffer", 17),
+    ("java/lang/System", 18),
+    ("java/lang/Error", 19),
+    ("java/lang/reflect/Constructor", 20),
+    ("java/lang/Throwable", 21),
+    ("java/lang/NoClassDefFoundError", 22),
+    ("java/lang/ClassNotFoundException", 23),
+    ("java/lang/RuntimeException", 24),
+    ("java/lang/Exception", 25),
+    ("java/lang/Byte", 26),
+    ("java/lang/Short", 27),
+    ("java/lang/Character", 28),
+    ("java/lang/Integer", 29),
+    ("java/lang/Long", 30),
+    ("java/lang/Float", 31),
+    ("java/lang/Double", 32),
+    ("java/lang/Boolean", 33),
+    ("java/lang/Void", 34),
+    ("java/lang/AssertionError", 35),
+    ("java/lang/Cloneable", 36),
+    ("java/io/Serializable", 37),
+    ("java/lang/Iterable", 38),
+    ("java/util/Iterator", 39),
+    ("java/lang/StringBuilder", 40),
+    ("java/lang/Enum", 41),
+    ("java/lang/IllegalArgumentException", 42),
+    ("java/io/PrintStream", 53),
+    ("java/io/IOException", 58),
+    ("java/util/Collection", 59),
+    ("java/lang/AutoCloseable", 62),
+    ("java/util/Objects", 74),
+    ("java/util/Map", 91),
+    ("java/util/List", 92),
+    ("java/lang/Record", 93),
+];
+
+fn prim_id(p: PrimitiveType) -> u32 {
+    match p {
+        PrimitiveType::Char => 2,
+        PrimitiveType::Byte => 3,
+        PrimitiveType::Short => 4,
+        PrimitiveType::Boolean => T_BOOLEAN,
+        PrimitiveType::Long => T_LONG,
+        PrimitiveType::Double => T_DOUBLE,
+        PrimitiveType::Float => T_FLOAT,
+        PrimitiveType::Int => T_INT,
+    }
+}
+
+fn numeric(id: u32) -> bool {
+    matches!(id, 2 | 3 | 4 | 7 | 8 | 9 | 10)
+}
+
+fn integral(id: u32) -> bool {
+    matches!(id, 2 | 3 | 4 | 7 | 10)
+}
+
+fn promote(a: u32, b: u32) -> u32 {
+    if a == T_DOUBLE || b == T_DOUBLE {
+        T_DOUBLE
+    } else if a == T_FLOAT || b == T_FLOAT {
+        T_FLOAT
+    } else if a == T_LONG || b == T_LONG {
+        T_LONG
+    } else {
+        T_INT
+    }
+}
+
+fn unary_promote(a: u32) -> u32 {
+    if a == T_LONG { T_LONG } else { T_INT }
+}
+
+fn signature(op: SyntaxKind, l: u32, r: u32) -> Option<(u32, u32, u32)> {
+    match op {
+        PLUS | PLUSEQ if l == T_STRING || r == T_STRING => {
+            let own = |x: u32| matches!(x, 1..=5 | 7..=12).then_some(x);
+            Some((own(l)?, own(r)?, T_STRING))
+        }
+        PLUS | PLUSEQ | MINUS | MINUSEQ | STAR | STAREQ | SLASH | SLASHEQ | PERCENT | PERCENTEQ
+            if numeric(l) && numeric(r) =>
+        {
+            let p = promote(l, r);
+            Some((p, p, p))
+        }
+        SHL | SHLEQ | SHR | SHREQ | USHR | USHREQ if integral(l) && integral(r) => {
+            Some((unary_promote(l), unary_promote(r), unary_promote(l)))
+        }
+        LT | LTEQ | GT | GTEQ if numeric(l) && numeric(r) => {
+            let p = promote(l, r);
+            Some((p, p, T_BOOLEAN))
+        }
+        AMP | AMPEQ | PIPE | PIPEEQ | CARET | CARETEQ if l == T_BOOLEAN && r == T_BOOLEAN => {
+            Some((T_BOOLEAN, T_BOOLEAN, T_BOOLEAN))
+        }
+        AMP | AMPEQ | PIPE | PIPEEQ | CARET | CARETEQ if integral(l) && integral(r) => {
+            let p = promote(l, r);
+            Some((p, p, p))
+        }
+        EQ2 | NEQ if numeric(l) && numeric(r) => {
+            let p = promote(l, r);
+            Some((p, p, T_BOOLEAN))
+        }
+        EQ2 | NEQ if l == T_BOOLEAN && r == T_BOOLEAN => Some((T_BOOLEAN, T_BOOLEAN, T_BOOLEAN)),
+        EQ2 | NEQ if l == T_NULL && r == T_NULL => Some((T_NULL, T_NULL, T_BOOLEAN)),
+        _ => None,
+    }
+}
+
+pub(crate) fn outermost_paren(node: &SyntaxNode) -> SyntaxNode {
+    let mut n = node.clone();
+    while let Some(p) = n.parent().filter(|p| p.kind() == PAREN_EXPR) {
+        n = p;
+    }
+    n
+}
+
+pub(crate) fn cast_node(e: &SyntaxNode) -> Option<SyntaxNode> {
+    let mut n = e.clone();
+    loop {
+        match n.kind() {
+            PAREN_EXPR => n = n.children().find(|c| ast::Expr::can_cast(c.kind()))?,
+            CAST_EXPR => return Some(n),
+            _ => return None,
+        }
+    }
+}
+
+fn stripped(e: &SyntaxNode) -> SyntaxNode {
+    let mut n = e.clone();
+    while n.kind() == PAREN_EXPR {
+        match n.children().find(|c| ast::Expr::can_cast(c.kind())) {
+            Some(c) => n = c,
+            None => break,
+        }
+    }
+    n
+}
+
+enum Context {
+    Disabled,
+    Own,
+    Assigned,
+    Returned,
+    LambdaReturn,
+    FieldReceiver,
+    Unary,
+    Enclosing(ast::NewExpr),
+}
+
+fn in_elided_lambda(node: &SyntaxNode) -> Option<bool> {
+    for a in node.ancestors().skip(1) {
+        match a.kind() {
+            LAMBDA_EXPR => {
+                let l = ast::LambdaExpr::cast(a)?;
+                return Some(!l.parameters().is_empty() && !l.has_explicit_types());
+            }
+            METHOD_DECL | CONSTRUCTOR_DECL | CLASS_BODY | INITIALIZER => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn context(outer: &SyntaxNode) -> Context {
+    let Some(p) = outer.parent() else {
+        return Context::Own;
+    };
+    let is = |e: Option<ast::Expr>| e.is_some_and(|e| e.syntax() == outer);
+    match p.kind() {
+        CAST_EXPR | ARG_LIST => Context::Disabled,
+        METHOD_CALL if is(ast::MethodCall::cast(p.clone()).and_then(|m| m.receiver())) => {
+            Context::Disabled
+        }
+        ARRAY_ACCESS if is(ast::ArrayAccess::cast(p.clone()).and_then(|a| a.array())) => {
+            Context::Disabled
+        }
+        FIELD_ACCESS if is(ast::FieldAccess::cast(p.clone()).and_then(|f| f.receiver())) => {
+            Context::FieldReceiver
+        }
+        BINARY_EXPR => match ast::BinaryExpr::cast(p).and_then(|b| b.op()) {
+            Some(AMP2 | PIPE2) => Context::Own,
+            _ => Context::Disabled,
+        },
+        PREFIX_EXPR => match ast::PrefixExpr::cast(p).and_then(|e| e.op()) {
+            Some(MINUS | PLUS | TILDE | BANG) => Context::Unary,
+            _ => Context::Own,
+        },
+        ASSIGN_EXPR => {
+            let a = ast::AssignExpr::cast(p);
+            let rhs = is(a.as_ref().and_then(|a| a.rhs()));
+            match a.and_then(|a| a.op()) {
+                Some(EQ) if rhs => Context::Assigned,
+                Some(_) if rhs => Context::Disabled,
+                _ => Context::Own,
+            }
+        }
+        CONDITIONAL_EXPR => {
+            if is(ast::ConditionalExpr::cast(p).and_then(|c| c.condition())) {
+                Context::Own
+            } else {
+                Context::Disabled
+            }
+        }
+        NEW_EXPR => match ast::NewExpr::cast(p) {
+            Some(n) if is(n.outer()) => Context::Enclosing(n),
+            _ => Context::Own,
+        },
+        VARIABLE_DECLARATOR => Context::Assigned,
+        RETURN_STMT => match in_elided_lambda(&p) {
+            Some(true) => Context::LambdaReturn,
+            _ => Context::Returned,
+        },
+        LAMBDA_EXPR => {
+            let elided = ast::LambdaExpr::cast(p)
+                .is_some_and(|l| !l.parameters().is_empty() && !l.has_explicit_types());
+            if elided {
+                Context::LambdaReturn
+            } else {
+                Context::Returned
+            }
+        }
+        SWITCH_RULE | YIELD_STMT => Context::Returned,
+        _ => Context::Own,
+    }
+}
+
+impl Attr<'_, '_> {
+    fn ecj_id(&self, t: &Type) -> u32 {
+        match t {
+            Type::Primitive(p) => prim_id(*p),
+            Type::Void => 6,
+            Type::Null => T_NULL,
+            Type::Class(c) if c.args.is_empty() => {
+                let name = self.model().class_name(c.class);
+                WELL_KNOWN
+                    .iter()
+                    .find(|(n, _)| *n == name.as_str())
+                    .map_or(NO_ID, |(_, id)| *id)
+            }
+            _ => NO_ID,
+        }
+    }
+
+    fn ecj_boxing(&self, t: &Type) -> Type {
+        match t {
+            Type::Primitive(p) => self.syms().boxed(*p),
+            _ => match self.unboxed(t) {
+                Some(p) => Type::Primitive(p),
+                None => t.clone(),
+            },
+        }
+    }
+
+    fn ecj_compatible(&self, s: &Type, t: &Type) -> bool {
+        match (s, t) {
+            (Type::Primitive(a), Type::Primitive(b)) => a == b || crate::types::prim_widens(*a, *b),
+            (Type::Primitive(_), _) | (_, Type::Primitive(_)) => false,
+            _ => self.types().is_subtype(s, t) || self.is_unchecked_conversion(s, t),
+        }
+    }
+
+    fn ecj_parameterized(t: &Type) -> bool {
+        match t {
+            Type::Class(c) => {
+                !c.args.is_empty() || c.outer.as_ref().is_some_and(Self::ecj_parameterized)
+            }
+            _ => false,
+        }
+    }
+
+    fn ecj_ref_tagged(&self, s: &Type, t: &Type, leaf: &Type) -> bool {
+        let types = self.types();
+        match (s, t) {
+            (Type::Null, _) => true,
+            (_, Type::Intersection(i)) => {
+                i.components.iter().any(|c| self.ecj_ref_tagged(s, c, leaf))
+            }
+            (Type::Array(_), _) if types.is_same_type(s, t) => true,
+            (Type::Array(se), Type::Array(te)) => {
+                if se.is_primitive() || te.is_primitive() {
+                    false
+                } else {
+                    self.ecj_ref_tagged(se, te, leaf)
+                }
+            }
+            (Type::Array(_), Type::Class(c)) => c.class == self.syms().object,
+            (Type::Array(_), _) => false,
+            (Type::Intersection(i), _) => {
+                i.components.iter().any(|c| self.ecj_ref_tagged(c, t, leaf))
+            }
+            (_, Type::Class(c)) => {
+                let Some(m) = types.as_super(s, c.class) else {
+                    return false;
+                };
+                types.is_same_type(&m, t)
+                    && types.is_same_type(&m, leaf)
+                    && (!Self::ecj_parameterized(s) || types.is_same_type(s, t))
+            }
+            _ => types.is_same_type(s, t) && types.is_same_type(t, leaf),
+        }
+    }
+
+    fn ecj_tagged(&self, s: &Type, t: &Type) -> bool {
+        match (s, t) {
+            (Type::Error, _) | (_, Type::Error) => false,
+            (Type::Primitive(a), Type::Primitive(b)) => a == b || crate::types::prim_widens(*a, *b),
+            (_, Type::Primitive(b)) => self
+                .unboxed(s)
+                .is_some_and(|a| a == *b || crate::types::prim_widens(a, *b)),
+            (Type::Primitive(a), _) => self.types().is_subtype(&self.syms().boxed(*a), t),
+            _ => {
+                let mut leaf = t;
+                while let Type::Array(e) = leaf {
+                    leaf = e;
+                }
+                self.ecj_ref_tagged(s, t, leaf)
+            }
+        }
+    }
+
+    pub(crate) fn ecj_cast_name(&self, t: &Type) -> String {
+        match t {
+            Type::Null => "null".to_string(),
+            Type::Intersection(i) => {
+                let mut comps: Vec<&Type> = i.explicit_components().iter().collect();
+                let is_class =
+                    |t: &Type| t.class_id().is_some_and(|c| !self.types().is_interface(c));
+                if !comps.first().is_some_and(|t| is_class(t)) {
+                    comps.sort_by_key(|t| (!is_class(t), self.display(t)));
+                }
+                comps
+                    .iter()
+                    .map(|c| self.ecj_cast_name(c))
+                    .collect::<Vec<_>>()
+                    .join(" & ")
+            }
+            _ => {
+                let s = crate::unused::Short(self.model()).short_type(t);
+                if s.is_empty() { self.display(t) } else { s }
+            }
+        }
+    }
+
+    fn ecj_unnecessary(&mut self, note: &EcjCast) {
+        if note.poly {
+            return;
+        }
+        let args = [
+            self.ecj_cast_name(&note.inner),
+            self.ecj_cast_name(&note.target),
+        ];
+        self.warn(
+            "cast",
+            crate::ecj_messages::UNNECESSARY_CAST,
+            note.at,
+            &args,
+        );
+    }
+
+    pub(crate) fn ecj_cast_of(&self, e: &SyntaxNode) -> Option<EcjCast> {
+        let n = cast_node(e)?;
+        self.ecj_casts.get(&start(&n)).cloned()
+    }
+
+    pub(crate) fn ecj_expect(&mut self, e: &ast::Expr, target: &Type) {
+        if let Some(n) = cast_node(e.syntax()) {
+            self.ecj_expected = Some((start(&n), target.clone()));
+        }
+    }
+
+    fn ecj_cast_indirect(
+        &self,
+        inner: &SyntaxNode,
+        target: &Type,
+        expected: Option<&Type>,
+    ) -> bool {
+        let inner = stripped(inner);
+        if inner.kind() == METHOD_CALL
+            && let Some((ret, _)) = self.ecj_inferred.get(&start(&inner))
+        {
+            match expected {
+                None => return true,
+                Some(e) if !self.ecj_compatible(ret, e) => return true,
+                _ => {}
+            }
+        }
+        matches!(expected, Some(e) if target.is_primitive() && !self.ecj_compatible(target, e))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ecj_cast(
+        &mut self,
+        node: &SyntaxNode,
+        inner_node: &ast::Expr,
+        inner: &Type,
+        target: &Type,
+        unchecked: bool,
+        disabled: bool,
+    ) {
+        let pos = start(node);
+        let expected = match self.ecj_expected.take() {
+            Some((p, t)) if p == pos => Some(t),
+            other => {
+                self.ecj_expected = other;
+                None
+            }
+        };
+        let outer = outermost_paren(node);
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(&outer));
+        let functional = crate::lambda::is_functional_expr(inner_node);
+        let note = EcjCast {
+            inner: inner.clone(),
+            target: target.clone(),
+            tagged: self.ecj_tagged(inner, target),
+            poly: functional,
+            at,
+        };
+        if let Some(nested) = self.ecj_cast_of(inner_node.syntax()) {
+            self.ecj_cast_cast(&nested, target);
+        }
+        let var_local = outer.parent().is_some_and(|d| {
+            d.kind() == VARIABLE_DECLARATOR
+                && d.parent()
+                    .filter(|l| l.kind() == LOCAL_VAR_DECL)
+                    .and_then(|l| l.children().find_map(ast::Type::cast))
+                    .is_some_and(|t| t.syntax().text().to_string().trim() == "var")
+        });
+        let own_disabled =
+            disabled || functional || (var_local && !self.types().is_same_type(inner, target));
+        let ctx = context(&outer);
+        let own = |a: &Self| {
+            note.tagged
+                && !own_disabled
+                && !unchecked
+                && !a.ecj_cast_indirect(inner_node.syntax(), target, expected.as_ref())
+        };
+        match ctx {
+            Context::Disabled => {}
+            Context::Own => {
+                if own(self) {
+                    self.ecj_unnecessary(&note);
+                }
+            }
+            Context::Assigned | Context::Returned => {
+                if own(self) {
+                    self.ecj_unnecessary(&note);
+                } else if !note.tagged
+                    && (matches!(ctx, Context::Assigned) || !own_disabled)
+                    && let Some(e) = &expected
+                    && !target.is_primitive()
+                    && !matches!(inner, Type::Error)
+                    && self.ecj_compatible(inner, e)
+                {
+                    self.ecj_unnecessary(&note);
+                }
+            }
+            Context::LambdaReturn => {
+                if note.tagged
+                    && self
+                        .types()
+                        .is_same_type(inner, expected.as_ref().unwrap_or(target))
+                {
+                    self.ecj_unnecessary(&note);
+                }
+            }
+            Context::FieldReceiver => {
+                if self.types().is_same_type(inner, target) {
+                    self.ecj_unnecessary(&note);
+                }
+            }
+            Context::Unary => {
+                if (note.tagged || !target.is_primitive())
+                    && self.ecj_id(inner) == self.ecj_id(target)
+                {
+                    self.ecj_unnecessary(&note);
+                }
+            }
+            Context::Enclosing(n) => self.ecj_enclosing_cast(&note, &n),
+        }
+        self.ecj_casts.insert(pos, note);
+    }
+
+    pub(crate) fn ecj_illegal_cast(&mut self, node: &SyntaxNode, inner: &Type, target: &Type) {
+        let pos = start(node);
+        let expected = match self.ecj_expected.take() {
+            Some((p, t)) if p == pos => t,
+            other => {
+                self.ecj_expected = other;
+                return;
+            }
+        };
+        let outer = outermost_paren(node);
+        if !matches!(context(&outer), Context::Assigned)
+            || target.is_primitive()
+            || !self.ecj_compatible(inner, &expected)
+        {
+            return;
+        }
+        let note = EcjCast {
+            inner: inner.clone(),
+            target: target.clone(),
+            tagged: false,
+            poly: false,
+            at: Span::new(self.cx.file, crate::unused::trimmed_range(&outer)),
+        };
+        self.ecj_unnecessary(&note);
+    }
+
+    fn ecj_cast_cast(&mut self, nested: &EcjCast, outer_target: &Type) {
+        if !nested.tagged {
+            return;
+        }
+        let mut inner = nested.inner.clone();
+        if let Some(p) = self.unboxed(&inner) {
+            inner = Type::Primitive(p);
+        }
+        let loses = match self.ecj_id(&nested.target) {
+            T_FLOAT | 31 => matches!(self.ecj_id(&inner), T_INT | T_LONG),
+            T_DOUBLE | 32 => self.ecj_id(&inner) == T_LONG,
+            _ => false,
+        };
+        if loses {
+            return;
+        }
+        let s = &nested.inner;
+        let ok = match (s, outer_target) {
+            (Type::Primitive(a), Type::Primitive(b)) => {
+                (*a == PrimitiveType::Boolean) == (*b == PrimitiveType::Boolean)
+            }
+            (Type::Primitive(a), t) => self.types().is_subtype(&self.syms().boxed(*a), t),
+            (s, Type::Primitive(b)) => match self.unboxed(s) {
+                Some(a) => a == *b || crate::types::prim_widens(a, *b),
+                None => self.types().is_castable(s, &self.syms().boxed(*b)),
+            },
+            (s, t) => self.types().is_castable(s, t),
+        };
+        if ok {
+            self.ecj_unnecessary(nested);
+        }
+    }
+
+    fn ecj_enclosing_cast(&mut self, note: &EcjCast, n: &ast::NewExpr) {
+        if self.types().is_same_type(&note.inner, &note.target) {
+            self.ecj_unnecessary(note);
+            return;
+        }
+        let (Some(inner), Some(target)) = (note.inner.class_id(), note.target.class_id()) else {
+            return;
+        };
+        let Some(name) = n
+            .ty()
+            .and_then(|t| t.syntax().last_token())
+            .map(|t| t.text().to_string())
+        else {
+            return;
+        };
+        let member = self.cx.scope.member_type(target, &name);
+        if member.is_some() && self.cx.scope.member_type(inner, &name) == member {
+            self.ecj_unnecessary(note);
+        }
+    }
+
+    pub(crate) fn ecj_operand_casts(
+        &mut self,
+        op: SyntaxKind,
+        l: &ast::Expr,
+        lt: &Type,
+        r: &ast::Expr,
+        rt: &Type,
+    ) {
+        let left = self.ecj_cast_of(l.syntax());
+        let right = self.ecj_cast_of(r.syntax());
+        if left.is_none() && right.is_none() {
+            return;
+        }
+        if matches!(lt, Type::Error) || matches!(rt, Type::Error) {
+            return;
+        }
+        if matches!(op, EQ2 | NEQ) {
+            let base = |t: &Type| t.is_primitive() || matches!(t, Type::Null);
+            let (mut l2, mut r2) = (lt.clone(), rt.clone());
+            if lt.is_primitive() {
+                if !base(rt) {
+                    r2 = self.ecj_boxing(rt);
+                }
+            } else if rt.is_primitive() {
+                l2 = self.ecj_boxing(lt);
+            }
+            if base(&l2) && base(&r2) {
+                let (li, ri) = (self.ecj_id(&l2), self.ecj_id(&r2));
+                if let Some(sig) = signature(op, li, ri) {
+                    self.ecj_argument_operands(op, sig, left, li, right, ri);
+                }
+                return;
+            }
+            let lu = left.as_ref().filter(|n| n.tagged);
+            let ru = right.as_ref().filter(|n| n.tagged);
+            if lu.is_none() && ru.is_none() {
+                return;
+            }
+            let al = lu.map_or(&l2, |n| &n.inner).clone();
+            let ar = ru.map_or(&r2, |n| &n.inner).clone();
+            let needed = |a: &Type, b: &Type| Self::ecj_parameterized(a) && b.is_primitive();
+            if needed(&al, &ar) || needed(&ar, &al) {
+                return;
+            }
+            let castable = |s: &Type, t: &Type| {
+                !s.is_primitive() && !t.is_primitive() && self.types().is_castable(s, t)
+            };
+            if castable(&al, &ar) || castable(&ar, &al) {
+                if let Some(n) = lu {
+                    self.ecj_unnecessary(n);
+                }
+                if let Some(n) = ru {
+                    self.ecj_unnecessary(n);
+                }
+            }
+            return;
+        }
+        let mut li = self.ecj_id(lt);
+        let mut ri = self.ecj_id(rt);
+        if !lt.is_primitive() && ri != T_STRING && ri != T_NULL {
+            li = self.ecj_id(&self.ecj_boxing(lt));
+        }
+        if !rt.is_primitive() && li != T_STRING && li != T_NULL {
+            ri = self.ecj_id(&self.ecj_boxing(rt));
+        }
+        if li > 15 || ri > 15 {
+            if li == T_STRING {
+                ri = T_OBJECT;
+            } else if ri == T_STRING {
+                li = T_OBJECT;
+            } else {
+                return;
+            }
+        }
+        if let Some(sig) = signature(op, li, ri) {
+            self.ecj_argument_operands(op, sig, left, li, right, ri);
+        }
+    }
+
+    pub(crate) fn ecj_compound_cast(
+        &mut self,
+        op: SyntaxKind,
+        lt: &Type,
+        r: &ast::Expr,
+        rt: &Type,
+    ) {
+        let Some(right) = self.ecj_cast_of(r.syntax()) else {
+            return;
+        };
+        let mut lhs = lt.clone();
+        let mut expr = rt.clone();
+        let (lt_id, rt_id) = (self.ecj_id(lt), self.ecj_id(rt));
+        if !lt.is_primitive() && rt_id != T_STRING && rt_id != T_NULL {
+            lhs = self.ecj_boxing(lt);
+        }
+        let lhs_id = self.ecj_id(&lhs);
+        if !rt.is_primitive() && lhs_id != T_STRING && lhs_id != T_NULL {
+            expr = self.ecj_boxing(rt);
+        }
+        let mut expr_id = self.ecj_id(&expr);
+        if lhs_id > 15 || expr_id > 15 {
+            if lhs_id != T_STRING {
+                return;
+            }
+            expr_id = T_OBJECT;
+        }
+        if let Some(sig) = signature(op, lhs_id, expr_id) {
+            self.ecj_argument_operands(op, sig, None, lt_id, Some(right), rt_id);
+        }
+    }
+
+    fn ecj_argument_operands(
+        &mut self,
+        op: SyntaxKind,
+        sig: (u32, u32, u32),
+        left: Option<EcjCast>,
+        lid: u32,
+        right: Option<EcjCast>,
+        rid: u32,
+    ) {
+        let boxing = !matches!(op, EQ2 | NEQ);
+        let mut sides = [(left, lid, false), (right, rid, false)];
+        let mut alt = [lid, rid];
+        for (k, (note, id, is_cast)) in sides.iter_mut().enumerate() {
+            let Some(n) = note.as_ref() else {
+                continue;
+            };
+            if !n.tagged && n.target.is_primitive() {
+                continue;
+            }
+            if matches!(n.inner, Type::Error) {
+                return;
+            }
+            let a = self.ecj_id(&n.inner);
+            alt[k] = a;
+            let identity = a == *id
+                || if boxing {
+                    self.ecj_id(&self.ecj_boxing(&n.inner)) == *id
+                } else {
+                    self.types().is_same_type(&n.inner, &n.target)
+                };
+            if identity {
+                let n = n.clone();
+                self.ecj_unnecessary(&n);
+            } else if a == T_NULL {
+                alt[k] = *id;
+            } else {
+                *is_cast = true;
+            }
+        }
+        if !sides[0].2 && !sides[1].2 {
+            return;
+        }
+        if alt[0] > 15 || alt[1] > 15 {
+            if alt[0] == T_STRING {
+                alt[1] = T_OBJECT;
+            } else if alt[1] == T_STRING {
+                alt[0] = T_OBJECT;
+            } else {
+                return;
+            }
+        }
+        if signature(op, alt[0], alt[1]) == Some(sig) {
+            for (note, _, is_cast) in sides {
+                if is_cast && let Some(n) = note {
+                    self.ecj_unnecessary(&n);
+                }
+            }
+        }
+    }
+
+    fn ecj_overrides(&self, a: MethodId, b: MethodId) -> bool {
+        let model = self.model();
+        let (Some(ma), Some(mb)) = (model.method(a), model.method(b)) else {
+            return false;
+        };
+        let (oa, ob) = (a.class, b.class);
+        ma.name == mb.name
+            && ma.params.len() == mb.params.len()
+            && ma
+                .params
+                .iter()
+                .zip(mb.params.iter())
+                .all(|(x, y)| self.types().erasure(x) == self.types().erasure(y))
+            && (self.types().is_subclass(oa, ob) || self.types().is_subclass(ob, oa))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ecj_call_casts(
+        &mut self,
+        receiver: Option<&ast::Expr>,
+        name: &str,
+        targs: Option<&[Type]>,
+        list: Option<ast::ArgList>,
+        cands: &[Cand],
+        cand: &Cand,
+        args: &[Expr],
+    ) {
+        if let Some(recv) = receiver
+            && let Some(note) = self.ecj_cast_of(recv.syntax())
+        {
+            self.ecj_receiver_cast(&note, name, targs, cand, args);
+        }
+        let Some(list) = list else {
+            return;
+        };
+        let nodes: Vec<ast::Expr> = list.args().collect();
+        if nodes.len() != args.len() {
+            return;
+        }
+        let mut alt: Option<Vec<Expr>> = None;
+        let mut notes: Vec<Option<EcjCast>> = vec![None; nodes.len()];
+        for (i, n) in nodes.iter().enumerate() {
+            let Some(note) = self.ecj_cast_of(n.syntax()) else {
+                continue;
+            };
+            if !note.tagged && note.target.is_primitive() {
+                continue;
+            }
+            let inner = cast_node(n.syntax())
+                .and_then(ast::CastExpr::cast)
+                .and_then(|c| c.expr())
+                .map(|e| stripped(e.syntax()));
+            if inner.as_ref().is_some_and(|e| {
+                matches!(
+                    e.kind(),
+                    LAMBDA_EXPR | METHOD_REF | CONDITIONAL_EXPR | SWITCH_EXPR
+                ) || (e.kind() == METHOD_CALL
+                    && self
+                        .ecj_inferred
+                        .get(&start(e))
+                        .is_some_and(|(_, poly)| *poly))
+                    || (e.kind() == NEW_EXPR
+                        && e.descendants().any(|d| {
+                            d.kind() == TYPE_ARGUMENTS
+                                && d.children().next().is_none()
+                                && d.ancestors().nth(1).is_some_and(|a| a == *e)
+                        }))
+            }) {
+                return;
+            }
+            if matches!(note.inner, Type::Error) {
+                return;
+            }
+            if self.types().is_same_type(&note.inner, &args[i].ty) {
+                self.ecj_unnecessary(&note);
+            } else if matches!(note.inner, Type::Null)
+                || note.target.is_primitive()
+                    && cand
+                        .params
+                        .get(i)
+                        .or(cand.params.last())
+                        .is_some_and(|p| !p.is_primitive())
+            {
+                continue;
+            } else {
+                let alt = alt.get_or_insert_with(|| args.to_vec());
+                alt[i].ty = note.inner.clone();
+                notes[i] = Some(note);
+            }
+        }
+        let Some(alt) = alt else {
+            return;
+        };
+        if cand.infer || cand.method.is_none() {
+            return;
+        }
+        let Selection::Found(index, _) = self.select(cands, &alt) else {
+            return;
+        };
+        if cands[index].method != cand.method {
+            return;
+        }
+        if cand.varargs && cand.params.len() == args.len() {
+            let last = args.len() - 1;
+            let Some(Type::Array(elem)) = cand.params.last() else {
+                return;
+            };
+            let dims = |t: &Type| {
+                let mut d = 0;
+                let mut t = t;
+                while let Type::Array(e) = t {
+                    d += 1;
+                    t = e;
+                }
+                d
+            };
+            let lt = &alt[last].ty;
+            if dims(cand.params.last().unwrap()) != dims(lt) {
+                return;
+            }
+            if self.ecj_compatible(lt, elem) && self.ecj_compatible(lt, cand.params.last().unwrap())
+            {
+                return;
+            }
+        }
+        for note in notes.into_iter().flatten() {
+            self.ecj_unnecessary(&note);
+        }
+    }
+
+    fn ecj_receiver_cast(
+        &mut self,
+        note: &EcjCast,
+        name: &str,
+        targs: Option<&[Type]>,
+        cand: &Cand,
+        args: &[Expr],
+    ) {
+        let inner = &note.inner;
+        let owner = cand.owner;
+        let Some(class): Option<ClassId> = self.types().erasure(inner).class_id() else {
+            return;
+        };
+        if self.types().as_super(inner, owner).is_none() {
+            return;
+        }
+        let generic = |c: ClassId| {
+            self.model()
+                .complete(c)
+                .is_ok_and(|i| !i.type_params.is_empty())
+        };
+        if matches!(inner, Type::Class(c) if c.args.is_empty() && generic(c.class))
+            && generic(owner)
+        {
+            return;
+        }
+        let (cands, _) = self.method_candidates(inner, class, name, targs);
+        let Selection::Found(i, _) = self.select(&cands, args) else {
+            return;
+        };
+        let same = match (cands[i].method, cand.method) {
+            (Some(a), Some(b)) => a == b || self.ecj_overrides(a, b),
+            _ => false,
+        };
+        if same {
+            self.ecj_unnecessary(note);
+        }
+    }
+
+    pub(crate) fn ecj_record_inferred(&mut self, node: &SyntaxNode, cand: &Cand, explicit: bool) {
+        if explicit {
+            return;
+        }
+        let Some(m) = cand.method.and_then(|m| self.model().method(m)) else {
+            return;
+        };
+        if m.type_params.is_empty() {
+            return;
+        }
+        let mut vars = Vec::new();
+        self.types().collect_type_vars(&m.ret, &mut vars);
+        let poly = vars.iter().any(|v| m.type_params.contains(v));
+        let ret = m.ret.clone();
+        self.ecj_inferred.insert(start(node), (ret, poly));
+    }
+}

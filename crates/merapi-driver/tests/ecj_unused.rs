@@ -368,6 +368,63 @@ fn invisible_static_fields_skip_static_access_warnings_like_ecj() {
     assert!(lines.iter().all(|l| !l.contains("should be accessed")));
 }
 
+const CASTS: &str = r#"import java.util.ArrayList;
+import java.util.List;
+
+public class U {
+    void foo(String s) {}
+    void bar(Object o) {}
+    int m(ArrayList<String> al, Object o, Integer a, long l3, String s) {
+        String t = (String) "hello";
+        float f = (float) 12;
+        int n = (int) 3L;
+        List<String> list = (List<String>) al;
+        Object x = (List<?>) o;
+        foo((String) "hello");
+        bar((Object) s);
+        long l1 = ((long) 1) + 2L;
+        l3 += (long) 12;
+        s += (List<String>) al;
+        a = (Integer) a + (Integer) 2;
+        boolean b = ((Object) s) == o;
+        int len = ((String) s).length();
+        int h = -(int) n;
+        return (int) n;
+    }
+}
+"#;
+
+#[test]
+fn unnecessary_casts_read_like_ecj() {
+    let Some(lines) = problems_with(CASTS, &["-21", "-warn:+uselessTypeCheck"]) else {
+        return;
+    };
+    let casts: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with("Unnecessary cast"))
+        .collect();
+    assert_eq!(
+        casts,
+        [
+            "Unnecessary cast from String to String",
+            "Unnecessary cast from int to float",
+            "Unnecessary cast from ArrayList<String> to List<String>",
+            "Unnecessary cast from Object to List<?>",
+            "Unnecessary cast from String to String",
+            "Unnecessary cast from String to Object",
+            "Unnecessary cast from int to long",
+            "Unnecessary cast from int to long",
+            "Unnecessary cast from ArrayList<String> to List<String>",
+            "Unnecessary cast from Integer to Integer",
+            "Unnecessary cast from int to Integer",
+            "Unnecessary cast from String to Object",
+            "Unnecessary cast from String to String",
+            "Unnecessary cast from int to int",
+            "Unnecessary cast from int to int",
+        ]
+    );
+}
+
 const RESTRICTED_MEMBERS: &str = r#"import java.util.List;
 class record {
     private int unused;
