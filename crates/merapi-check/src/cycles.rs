@@ -521,7 +521,7 @@ impl Sources {
         };
         for c in 0..n {
             if self.classes()[c].kind != NestKind::Anonymous {
-                let _read = merapi_model::ReadUnit::enter_phase(model, 0, c);
+                let _read = merapi_model::ReadUnit::enter_phase(model, 2, c);
                 checker.ensure(c);
             }
         }

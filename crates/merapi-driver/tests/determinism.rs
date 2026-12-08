@@ -189,3 +189,65 @@ fn bridges_of_a_deep_source_hierarchy_do_not_depend_on_threads() {
         }
     }
 }
+
+fn classfile_lint_output(fixture: &Path, threads: &str) -> String {
+    let work = tempfile::tempdir().unwrap();
+    let mut sources: Vec<PathBuf> = Vec::new();
+    let mut pending = vec![fixture.join("src")];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "java") {
+                sources.push(path.strip_prefix(fixture).unwrap().to_path_buf());
+            }
+        }
+    }
+    sources.sort();
+    let options = std::fs::read_to_string(fixture.join("options")).unwrap_or_default();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+    if let Some(jdk) = jdk::latest() {
+        command.env("JAVA_HOME", jdk.home);
+    }
+    let output = command
+        .env("RAYON_NUM_THREADS", threads)
+        .current_dir(fixture)
+        .arg("--mode=javac")
+        .args(options.split_whitespace())
+        .arg("-d")
+        .arg(work.path())
+        .args(&sources)
+        .output()
+        .unwrap();
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+#[test]
+fn classfile_lint_order_ignores_thread_count() {
+    if jdk::latest().is_none() {
+        return;
+    }
+    let lints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/lints");
+    let mut fixtures: Vec<PathBuf> = std::fs::read_dir(&lints)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("classfile"))
+                && std::fs::read_to_string(p.join("options"))
+                    .is_ok_and(|o| o.contains("-Xlint:classfile"))
+        })
+        .collect();
+    fixtures.sort();
+    assert!(!fixtures.is_empty());
+    for fixture in fixtures {
+        let serial = classfile_lint_output(&fixture, "1");
+        let parallel = classfile_lint_output(&fixture, "4");
+        assert_eq!(serial, parallel, "{}", fixture.display());
+    }
+}

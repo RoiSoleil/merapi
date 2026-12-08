@@ -1113,7 +1113,10 @@ pub fn compile(
         if classfile_notes {
             model.enable_classfile_lint(classfile_lint, lint_javac < 24);
         }
-        model.set_max_class_major((44 + jdk) as u16);
+        if options.mode != merapi_diag::Mode::Ecj {
+            model
+                .set_max_class_major((44 + jdk_feature(&java_home).unwrap_or(JAVA_FEATURE)) as u16);
+        }
         let mut output_modules: std::collections::HashMap<FileId, String> =
             std::collections::HashMap::new();
         for (unit, name) in units.iter_mut().zip(&setup.file_modules) {

@@ -889,3 +889,34 @@ fn deep_hierarchies_read_like_ecj() {
         "{text}"
     );
 }
+
+#[test]
+fn ecj_mode_reads_class_files_newer_than_the_jdk() {
+    let Some(jdk) = jdk::discover().into_iter().next() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/errors/class-file-version-newer/lib/pb/V.class");
+    let mut bytes = std::fs::read(fixture).unwrap();
+    let major = (44 + jdk.feature + 2) as u16;
+    bytes[6..8].copy_from_slice(&major.to_be_bytes());
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("lib/pb")).unwrap();
+    std::fs::write(work.path().join("lib/pb/V.class"), bytes).unwrap();
+    std::fs::write(
+        work.path().join("T.java"),
+        "class T {\n    int a = pb.V.f();\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .args(["--mode=ecj", "-cp", "lib", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(!stdout.contains("version") && !stderr.contains("version"), "{stdout}{stderr}");
+}

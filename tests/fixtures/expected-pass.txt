@@ -975,3 +975,4 @@ errors/class-file-version-newer
 lints/classfile-order-enter-classes
 errors/bad-class-file-simple-name
 errors/bad-class-file-star-import
+lints/classfile-order-imports

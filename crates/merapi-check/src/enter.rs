@@ -4363,12 +4363,21 @@ impl Sources {
 
     pub fn complete_all(&self, model: &Model) -> Vec<Diagnostic> {
         let parallel = rayon::current_num_threads() > 1;
+        let first_class = |file: usize| {
+            self.classes()
+                .iter()
+                .position(|c| c.file == file)
+                .unwrap_or(self.classes().len() + file)
+        };
+        let imports = |file: usize| {
+            let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));
+            self.read_imported_classes(model, file);
+        };
         if parallel {
             use rayon::prelude::*;
-            (0..self.files.len()).into_par_iter().for_each(|file| {
-                let _read = merapi_model::ReadUnit::enter_phase(model, 1, file);
-                self.read_imported_classes(model, file);
-            });
+            (0..self.files.len()).into_par_iter().for_each(imports);
+        } else if model.classfile_lint_enabled() {
+            (0..self.files.len()).for_each(imports);
         }
         let mut out = Vec::new();
         let mut import_slots = Vec::new();
@@ -4385,10 +4394,9 @@ impl Sources {
             let _read = merapi_model::ReadUnit::enter_phase(model, 2, index);
             self.supers(model, index);
         }
-        if parallel {
+        if parallel && !model.classfile_lint_enabled() {
             use rayon::prelude::*;
             roots.par_iter().for_each(|&index| {
-                let _read = merapi_model::ReadUnit::enter_phase(model, 5, 0);
                 model.complete_speculatively(self.classes()[index].id);
             });
         }

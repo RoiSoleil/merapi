@@ -239,28 +239,41 @@ fn set_read_unit(unit: Option<(usize, merapi_span::FileId)>) {
 }
 
 #[must_use]
-pub struct ReadUnit(());
+pub struct ReadUnit {
+    at: u64,
+    file: Option<merapi_span::FileId>,
+}
 
 impl ReadUnit {
+    fn saved() -> ReadUnit {
+        ReadUnit {
+            at: READ_AT.with(|r| r.get()),
+            file: READ_FILE.with(|f| f.get()),
+        }
+    }
+
     pub fn enter(model: &Model, unit: usize, file: merapi_span::FileId) -> ReadUnit {
+        let saved = ReadUnit::saved();
         if model.classfile_lint.load(Ordering::Relaxed) != 0 {
             set_read_unit(Some((unit, file)));
         }
-        ReadUnit(())
+        saved
     }
 
     pub fn enter_phase(model: &Model, phase: u32, index: usize) -> ReadUnit {
+        let saved = ReadUnit::saved();
         if model.classfile_lint.load(Ordering::Relaxed) != 0 {
-            READ_AT.with(|r| r.set(u64::from(phase) << 28 | index as u64));
+            READ_AT.with(|r| r.set((index as u64) << 4 | u64::from(phase)));
             READ_FILE.with(|f| f.set(None));
         }
-        ReadUnit(())
+        saved
     }
 }
 
 impl Drop for ReadUnit {
     fn drop(&mut self) {
-        set_read_unit(None);
+        READ_AT.with(|r| r.set(self.at));
+        READ_FILE.with(|f| f.set(self.file));
     }
 }
 
@@ -566,6 +579,10 @@ impl Model {
             where_clause: String::new(),
         }));
         Err(error)
+    }
+
+    pub fn classfile_lint_enabled(&self) -> bool {
+        self.classfile_lint.load(Ordering::Relaxed) != 0
     }
 
     pub fn end_early_reads(&self) {
@@ -1647,14 +1664,13 @@ impl Model {
             .load(std::sync::atomic::Ordering::Relaxed)
             != 0
         {
+            let first = entry.first_read.load(Ordering::Relaxed);
             let at = match READ_AT.with(|r| r.get()) {
-                u64::MAX => self.read_phase.load(std::sync::atomic::Ordering::Relaxed),
+                u64::MAX if first == u64::MAX => self.read_phase.load(Ordering::Relaxed),
                 at => at,
             };
-            if at < entry.first_read.load(std::sync::atomic::Ordering::Relaxed) {
-                entry
-                    .first_read
-                    .fetch_min(at, std::sync::atomic::Ordering::Relaxed);
+            if at < first {
+                entry.first_read.fetch_min(at, Ordering::Relaxed);
             }
         }
         let cell = entry.info_cell();

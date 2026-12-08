@@ -719,6 +719,7 @@ lints/classfile-order-attribution
 lints/classfile-order-classes
 lints/classfile-order-enter
 lints/classfile-order-enter-classes
+lints/classfile-order-imports
 lints/classfile-order-lazy-constant
 lints/classfile-order-package-info
 lints/classfile-param-annotations
