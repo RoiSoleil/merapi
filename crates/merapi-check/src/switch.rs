@@ -633,7 +633,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let primary = pattern.ty.clone();
                             if primary.is_primitive() && self.primitive_patterns_removed() {
                                 self.class_or_array_required(p.syntax(), &primary);
-                            } else if kind != SelKind::Error {
+                            } else if kind != SelKind::Error || !self.primitive_patterns_removed() {
                                 if primary.is_primitive() {
                                     self.check_preview_primitive(p.syntax());
                                 }
