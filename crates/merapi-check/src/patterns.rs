@@ -187,6 +187,20 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> LocalId {
         self.check_local_hiding(name, VarKind::Binding, pos);
         let id = LocalId(self.locals.len() as u32);
+        if self.cx.sources.options.ecj.active {
+            if let Some(existing) = self.lookup_local(name) {
+                let (kind, owner) = self.owner_desc.clone();
+                let outside_lambda = self
+                    .lambda_start
+                    .is_some_and(|first| existing.index() < first);
+                let key = if outside_lambda {
+                    messages::LAMBDA_REDECLARES_LOCAL
+                } else {
+                    messages::ALREADY_DEFINED_LOCAL
+                };
+                self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
+            }
+        }
         let found = self
             .scopes
             .iter()
@@ -199,7 +213,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .find(|id| self.locals[id.index()].name == name)
                     .map(|&id| (id, depth))
             });
-        if let Some((existing, depth)) = found {
+        if let Some((existing, depth)) = found.filter(|_| !self.cx.sources.options.ecj.active) {
             if self.locals[existing.index()].kind == VarKind::Binding
                 && self.record_scope.is_none_or(|r| depth >= r)
                 && !self.clashes.contains(&existing)
@@ -390,7 +404,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let is_final = tp.modifiers().is_some_and(|m| m.has(FINAL_KW));
                 let ty = match tp.ty() {
                     Some(ast::Type::ClassType(c)) if is_var(&c) => {
-                        if top && node.parent().is_some_and(|p| p.kind() != CASE_PATTERN) {
+                        if top && self.cx.sources.options.ecj.active {
+                            let at = self.span_of(c.syntax());
+                            self.error(messages::VAR_NOT_ALLOWED_HERE, at, &[]);
+                            Type::Error
+                        } else if top && node.parent().is_some_and(|p| p.kind() != CASE_PATTERN) {
                             Type::Error
                         } else {
                             self.identity_type_at(target, start(c.syntax()));

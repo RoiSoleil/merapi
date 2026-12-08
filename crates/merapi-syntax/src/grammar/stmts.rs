@@ -425,7 +425,9 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
             let vd = p.start();
             let head = variable_declarator_head(p);
             if p.at(COLON) {
-                super::decls::check_restricted_decl_type(p, decl_type, false, head.dims);
+                if !p.ecj {
+                    super::decls::check_restricted_decl_type(p, decl_type, false, head.dims);
+                }
                 vd.complete(p, VARIABLE_DECLARATOR);
                 decl.complete(p, LOCAL_VAR_DECL);
                 init.abandon(p);
@@ -636,13 +638,13 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
             match kind {
                 None => p.error_here(messages::ILLEGAL_START_OF_STMT),
                 Some(EXPR_STMT | BLOCK | THROW_STMT) => {}
-                Some(LOCAL_VAR_DECL) => {
+                Some(LOCAL_VAR_DECL) if !p.ecj => {
                     let range = p.last_declarator_name.unwrap_or(start);
                     p.push_error_force(range, messages::VARIABLE_NOT_ALLOWED);
                 }
                 Some(
                     CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL,
-                ) => {
+                ) if !p.ecj => {
                     p.push_error(start, messages::CLASS_NOT_ALLOWED, vec![]);
                 }
                 Some(_) => p.push_error(start, messages::SWITCH_CASE_UNEXPECTED_STATEMENT, vec![]),

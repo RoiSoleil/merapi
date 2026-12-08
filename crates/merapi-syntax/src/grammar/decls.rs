@@ -258,7 +258,7 @@ pub(crate) fn restricted_type_name(
     let allowed = |since: u32| source == 0 || source >= since;
     match p.nth_ckw(n) {
         VAR_KW if allowed(10) => Some(("var", "10")),
-        YIELD_KW if !p.no_yield_statements => Some(("yield", "14")),
+        YIELD_KW if p.ecj || !p.no_yield_statements => Some(("yield", "14")),
         RECORD_KW if allowed(16) => Some(("record", "14")),
         SEALED_KW | PERMITS_KW if allowed(17) => Some((
             if p.nth_ckw(n) == SEALED_KW {

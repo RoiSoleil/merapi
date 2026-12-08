@@ -226,8 +226,51 @@ impl Scan {
             TEXT_BLOCK if t.parent().is_none_or(|p| p.kind() != STRING_TEMPLATE) => {
                 self.report(Feature::TextBlocks, t.text_range().start())
             }
+            UNDERSCORE if self.lang.ecj => self.ecj_underscore(t),
             UNDERSCORE => self.underscore(t),
             _ => {}
+        }
+    }
+
+    fn ecj_underscore(&mut self, t: &SyntaxToken) {
+        if self.case_underscore_rejected() {
+            let top_level = t
+                .parent()
+                .filter(|p| p.kind() == MATCH_ALL_PATTERN)
+                .and_then(|p| p.parent())
+                .is_some_and(|p| p.kind() == CASE_PATTERN);
+            if top_level {
+                let at = Span::new(self.file, TextRange::empty(t.text_range().start()));
+                self.out.push(
+                    Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE).at(at),
+                );
+            }
+            return;
+        }
+        if self.source < 9 {
+            return;
+        }
+        let named = t.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                VARIABLE_DECLARATOR
+                    | TYPE_PATTERN
+                    | MATCH_ALL_PATTERN
+                    | PARAMETER
+                    | CATCH_PARAMETER
+                    | LAMBDA_PARAMETERS
+                    | LAMBDA_EXPR
+            )
+        });
+        if named {
+            let pos = if t.parent().is_some_and(|p| p.kind() == MATCH_ALL_PATTERN) {
+                std::iter::successors(t.next_token(), |x| x.next_token())
+                    .find(|x| !x.kind().is_trivia())
+                    .map_or(t.text_range().end(), |x| x.text_range().start())
+            } else {
+                t.text_range().start()
+            };
+            self.report(Feature::UnnamedVariables, pos);
         }
     }
 
@@ -404,6 +447,10 @@ impl Scan {
     fn token_wanted(&self, kind: merapi_syntax::SyntaxKind) -> bool {
         match kind {
             TEXT_BLOCK => !self.allows(Feature::TextBlocks),
+            UNDERSCORE if self.lang.ecj => {
+                (self.source >= 9 && !self.allows(Feature::UnnamedVariables))
+                    || self.case_underscore_rejected()
+            }
             UNDERSCORE => true,
             _ => false,
         }
@@ -416,6 +463,10 @@ impl Scan {
         match kind {
             SWITCH_EXPR => !self.allows(Feature::SwitchExpressions),
             IMPORT_DECL => !self.allows(Feature::ModuleImports),
+            TYPE_PATTERN if self.lang.ecj => {
+                !self.allows(Feature::PatternMatchingInstanceof)
+                    && self.ancestor(1) == Some(INSTANCEOF_EXPR)
+            }
             TYPE_PATTERN => {
                 matches!(self.ancestor(1), Some(INSTANCEOF_EXPR | CASE_PATTERN))
                     && (self.source >= 10 || !self.allows(Feature::PatternMatchingInstanceof))
@@ -451,6 +502,14 @@ impl Scan {
                 self.source >= 10
                     && !self.allows(Feature::VarSyntaxImplicitLambdas)
                     && self.ancestor(2) == Some(LAMBDA_EXPR)
+            }
+            CLASS_TYPE if self.lang.ecj => {
+                self.source < 10
+                    && g.children().count() == 1
+                    && g.children().any(|c| {
+                        c.as_token()
+                            .is_some_and(|t| kind_of(t.kind()) == IDENT && t.text() == "var")
+                    })
             }
             CLASS_TYPE => {
                 g.children().count() == 1
@@ -549,7 +608,7 @@ impl Scan {
             let n = self.red(depth);
             self.check(&n);
         }
-        if self.lang.javac >= 28 && !self.lang.value_classes() {
+        if self.lang.javac >= 28 && !self.lang.value_classes() && !self.lang.ecj {
             self.value_type_name(g, kind, depth);
         }
         let rule = kind == SWITCH_RULE && !self.allows(Feature::SwitchRules);
@@ -593,6 +652,16 @@ impl Scan {
             IMPORT_DECL => {
                 if let Some(t) = child_token(n, MODULE_KW) {
                     self.report(Feature::ModuleImports, t.text_range().start());
+                }
+            }
+            TYPE_PATTERN if self.lang.ecj => {
+                if n.parent().is_some_and(|p| p.kind() == INSTANCEOF_EXPR)
+                    && let Some(name) = ast::TypePattern::cast(n.clone()).and_then(|p| p.name())
+                {
+                    self.report(
+                        Feature::PatternMatchingInstanceof,
+                        name.text_range().start(),
+                    );
                 }
             }
             TYPE_PATTERN
@@ -717,6 +786,28 @@ impl Scan {
                         .arg("{")
                         .at(at),
                 );
+            }
+            CLASS_TYPE if self.lang.ecj => {
+                let pos = match n.parent() {
+                    Some(p) if p.kind() == LOCAL_VAR_DECL => p
+                        .children()
+                        .find(|c| c.kind() == VARIABLE_DECLARATOR)
+                        .and_then(|d| child_token(&d, IDENT))
+                        .map(|t| t.text_range().start()),
+                    Some(p) if matches!(p.kind(), FIELD_DECL | TYPE_ARGUMENTS) => {
+                        Some(n.text_range().start())
+                    }
+                    _ => None,
+                };
+                if let Some(pos) = pos {
+                    let at = Span::new(self.file, TextRange::empty(pos));
+                    self.out.push(
+                        Diagnostic::warning(messages::RESTRICTED_TYPE_NOT_ALLOWED_LATER)
+                            .arg("var")
+                            .arg("10")
+                            .at(at),
+                    );
+                }
             }
             CLASS_TYPE => {
                 let mut top = n.clone();

@@ -411,12 +411,15 @@ fn preview_classfiles(
     options: &Options,
     reporter: &crate::report::Reporter<'_, '_, '_>,
 ) -> Vec<Diagnostic> {
+    let found = model.take_preview_classfiles();
+    if options.ecj.is_some() {
+        return Vec::new();
+    }
     let enabled = options.flags.iter().any(|f| f == "--enable-preview");
     let lint = reporter
         .lint
         .is_enabled(merapi_check::lint::category_bit("preview"));
-    model
-        .take_preview_classfiles()
+    found
         .into_iter()
         .filter(|_| !enabled || lint)
         .map(|(path, major)| {

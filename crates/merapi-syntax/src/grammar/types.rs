@@ -29,6 +29,9 @@ pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 type Restricted = (&'static str, &'static str, merapi_span::TextRange);
 
 fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
+    if p.ecj {
+        return None;
+    }
     match super::decls::restricted_type_name(p, 0) {
         Some((name, release)) if name != "var" && !matches!(p.nth(1), DOT | LT) => {
             Some((name, release, p.current_range()))

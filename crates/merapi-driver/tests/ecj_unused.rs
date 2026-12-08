@@ -367,3 +367,46 @@ fn restricted_type_names_silence_their_type_like_ecj() {
         ]
     );
 }
+
+const JAVAC_ONLY_SYNTAX: &str = r#"class yield {}
+public class U {
+    record[] f;
+    void m(Object o) {
+        if (o instanceof var y) {}
+        switch (1) { case 1: int z = 0; }
+        for (record r : new record[0]) {}
+    }
+}
+"#;
+
+#[test]
+fn javac_only_syntax_checks_stay_out_of_ecj_mode() {
+    let Some(lines) = problems_with(JAVAC_ONLY_SYNTAX, &["-8"]) else {
+        return;
+    };
+    let messages: Vec<&String> = lines.iter().filter(|l| !l.starts_with('\t')).collect();
+    assert_eq!(
+        messages,
+        [
+            "'yield' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 8",
+            "'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 8",
+            "pattern matching in instanceof is only available with source level 16 and above",
+        ]
+    );
+    let Some(lines) = problems_with(JAVAC_ONLY_SYNTAX, &["-21"]) else {
+        return;
+    };
+    let messages: Vec<&String> = lines.iter().filter(|l| !l.starts_with('\t')).collect();
+    let record = "'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 16";
+    assert_eq!(
+        messages,
+        [
+            "'yield' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 14",
+            record,
+            record,
+            "'var' is not allowed here",
+            record,
+            record,
+        ]
+    );
+}
