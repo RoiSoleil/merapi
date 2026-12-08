@@ -458,6 +458,15 @@ impl Scan {
                         self.ancestor(1),
                         Some(THROWS_CLAUSE | NEW_EXPR | ARRAY_CREATION_EXPR | CLASS_TYPE)
                     )
+                    && !(self.ancestor(1) == Some(TYPE_PATTERN)
+                        && self.ancestor(2) == Some(INSTANCEOF_EXPR)
+                        && !self.allows(Feature::PatternMatchingInstanceof))
+                    && !(self.ancestor(1) == Some(TYPE_PATTERN)
+                        && self.ancestor(2) == Some(PATTERN_LIST)
+                        && g.children().any(|c| {
+                            c.as_token()
+                                .is_some_and(|t| kind_of(t.kind()) == IDENT && t.text() == "var")
+                        }))
             }
             CLASS_DECL | INTERFACE_DECL | ENUM_DECL | ANNOTATION_TYPE_DECL | TYPE_PARAMETER => g
                 .children()
@@ -592,6 +601,12 @@ impl Scan {
                 }
                 if self.allows(Feature::PatternMatchingInstanceof) {
                     return;
+                }
+                if let Some(t) = n.children().find(|c| c.kind() == CLASS_TYPE)
+                    && t.children().next().is_none()
+                {
+                    let name = t.text().to_string();
+                    self.warn_unrestricted(name.trim(), t.text_range().start());
                 }
                 if let Some(name) = ast::TypePattern::cast(n.clone()).and_then(|p| p.name()) {
                     if name.kind() != UNDERSCORE {

@@ -803,3 +803,4 @@ errors/lambda-pretty-nested-block
 errors/sync-mutual-bounds
 basic/preview28-early-reads-patterns
 basic/preview28-early-reads-ctors
+errors/restricted-names-patterns
