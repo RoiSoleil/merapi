@@ -2982,7 +2982,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let feature = crate::features::Feature::FlexibleConstructors;
         let level = self.cx.sources.options.source;
-        if !feature.allowed_in(level) {
+        if !feature.allowed_in(level) && self.cx.sources.options.javac >= 22 {
             self.diags.push(feature.diagnostic(level, at));
         }
     }

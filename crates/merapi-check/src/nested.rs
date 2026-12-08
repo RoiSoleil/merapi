@@ -821,6 +821,9 @@ impl<'a> Attr<'a, '_> {
         let Some(o) = sources.instance_outer_class(self.model(), sup) else {
             return false;
         };
+        if local {
+            return self.exact_this(o, Some(at), pos).is_none();
+        }
         self.implicit_this(o, Some(at), pos).is_none()
     }
 
