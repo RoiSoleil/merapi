@@ -243,6 +243,8 @@ basic/record-equals-overload
 basic/record-features
 basic/record-header-member-type
 basic/record-implicit-canonical-order
+basic/record-pattern-generic-components
+basic/record-pattern-int-components
 basic/record-pattern-type-var-bound
 basic/recursion
 basic/release17
@@ -321,6 +323,7 @@ errors/cant-resolve-method-args
 errors/cant-resolve-type
 errors/cant-resolve-var
 errors/capture-where-after-message
+errors/case-underscore-guard
 errors/compound-boxed-final
 errors/compound-boxed-narrowing
 errors/compound-concat-reference
@@ -373,6 +376,7 @@ errors/import-inherited-member-same-file
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members
 errors/incompatible-types
+errors/inherit-final-keeps-supertype
 errors/inherited-inner-class-in-own-header
 errors/initializer-complete
 errors/interface-rules
@@ -467,6 +471,8 @@ errors/switch-labels
 errors/switch-lambda-result-errors
 errors/switch-lambda-result-exhaustive
 errors/switch-lambda-thrown
+errors/switch-missing-cases
+errors/synchronized-null
 errors/syntax
 errors/throw-type-var-checked
 errors/thrown-inference
