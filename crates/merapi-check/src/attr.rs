@@ -13,6 +13,11 @@ use crate::enter::{
     FieldSource, Header, MethodSource, Sources, TypeScope, node_span, not_implemented,
 };
 use crate::ir::*;
+
+thread_local! {
+    static FOREACH_VARS: std::cell::RefCell<rustc_hash::FxHashSet<merapi_model::TypeVarId>> =
+        std::cell::RefCell::new(rustc_hash::FxHashSet::default());
+}
 use crate::messages;
 use crate::types::{Symtab, Types, fits, prim_widens};
 
@@ -953,9 +958,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         iterable_mode = true;
                         Some(match it.as_class().and_then(|c| c.args.first()) {
                             Some(a @ Type::Wildcard(w))
-                                if !matches!(**w, merapi_model::Wildcard::Extends(_)) =>
+                                if !matches!(**w, merapi_model::Wildcard::Extends(_))
+                                    && !iterated_again =>
                             {
                                 wildcard_formal_upper(types, &base, iterable_class)
+                let iterated_again = match other {
+                    Type::TypeVar(v) if types.type_var_bounds(*v).len() == 1 => {
+                        !FOREACH_VARS.with(|vars| vars.borrow_mut().insert(*v))
+                    }
+                    _ => false,
+                };
                                     .unwrap_or_else(|| types.upper_bound(a))
                             }
                             Some(a) => types.upper_bound(a),
@@ -1809,6 +1821,7 @@ pub fn attribute<'a>(
         return None;
     }
     let outers = member_outers(model, sources, index);
+    FOREACH_VARS.with(|v| v.borrow_mut().clear());
     let mut a = attribute_with(model, mt, sources, index, outers)?;
     if let Some(map) = sources.switch_map_unit(model, index) {
         if let Some(top) = a.units.first_mut() {
