@@ -169,6 +169,7 @@ const DEAD_COMPOUND: &str = r#"public class U {
     void m() { int x = 0; if (false) { x++; } }
     void n() { int c = 0; if (false) { c += 2; } }
     void p() { int a = 0; a++; }
+    void q() { Object o = null; int y = 0; if (o != null) { y++; } }
 }
 "#;
 
@@ -181,7 +182,13 @@ fn compound_uses_in_dead_code_count_as_reads_like_ecj() {
         .iter()
         .filter(|l| l.ends_with(" is not used"))
         .collect();
-    assert_eq!(unused, ["The value of the local variable a is not used"]);
+    assert_eq!(
+        unused,
+        [
+            "The value of the local variable a is not used",
+            "The value of the local variable y is not used",
+        ]
+    );
 }
 
 const RESTRICTED: &str = r#"import java.util.List;
@@ -344,6 +351,21 @@ fn static_access_names_the_receiver_view_like_ecj() {
             "The static method g() from the type G<Integer> should be accessed directly ",
         ]
     );
+}
+
+const STATIC_INVISIBLE: &str = r#"class A { private static int f; }
+class B extends A {}
+public class U {
+    int g() { return B.f; }
+}
+"#;
+
+#[test]
+fn invisible_static_fields_skip_static_access_warnings_like_ecj() {
+    let Some(lines) = problems_with(STATIC_INVISIBLE, &["-21", "-warn:+static-access"]) else {
+        return;
+    };
+    assert!(lines.iter().all(|l| !l.contains("should be accessed")));
 }
 
 const RESTRICTED_MEMBERS: &str = r#"import java.util.List;

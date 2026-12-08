@@ -958,6 +958,7 @@ impl Attr<'_, '_> {
                         return Resolved::Type(m);
                     }
                     if self.cx.sources.options.ecj.active
+                        && accessible
                         && model
                             .field(f)
                             .is_some_and(|i| i.flags.contains(Flags::STATIC))

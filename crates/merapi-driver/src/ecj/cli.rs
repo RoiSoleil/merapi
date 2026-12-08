@@ -161,7 +161,7 @@ impl Config {
     }
 
     pub fn compliance_level(&self) -> u32 {
-        version_to_level(self.compliance()).unwrap_or(LATEST)
+        version_to_level(self.compliance()).unwrap_or(8)
     }
 
     fn put(&mut self, key: &str, value: &str) {
@@ -183,10 +183,13 @@ pub fn version_to_level(version: &str) -> Option<u32> {
         "1.6" => Some(6),
         "1.7" => Some(7),
         "1.8" => Some(8),
+        _ if version.starts_with("1.") => None,
         _ => version
-            .parse::<u32>()
-            .ok()
-            .filter(|v| (9..=LATEST).contains(v)),
+            .split(['.', '-'])
+            .next()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| v >= 1)
+            .map(|v| v.min(LATEST)),
     }
 }
 
@@ -1693,6 +1696,10 @@ mod tests {
         assert_eq!(config.compliance(), "17");
         let config = configure(args(&["X.java"])).unwrap();
         assert_eq!(config.compliance(), "1.8");
+        assert_eq!(config.compliance_level(), 8);
+        assert_eq!(version_to_level("17.0.2"), Some(17));
+        assert_eq!(version_to_level("99"), Some(LATEST));
+        assert_eq!(version_to_level("1.9"), None);
         assert_eq!(
             configure(args(&["-1.5", "X.java"])).unwrap_err(),
             "Unrecognized option : -1.5"
