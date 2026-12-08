@@ -643,6 +643,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                             .unwrap_or_else(|| Type::class(c));
                         (c, ty, Site::Super)
                     }
+                    None if outer_super.is_none() && self.erroneous_superclass() => {
+                        self.super_not_found(s.syntax());
+                        let _ = self.args(mc.args());
+                        return Expr::error(pos);
+                    }
                     None => {
                         let sup = match &outer_super {
                             Some((c, _)) => self
@@ -1209,6 +1214,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         )
     }
 
+    pub(crate) fn erroneous_superclass(&self) -> bool {
+        self.cx
+            .sources
+            .supers(self.model(), self.cx.index)
+            .erroneous_superclass
+    }
+
+    fn super_not_found(&mut self, node: &SyntaxNode) {
+        let at = self.span_of(node);
+        let location = self.types().location(self.cx.class);
+        self.error(
+            messages::CANT_RESOLVE_VAR,
+            at,
+            &["super".to_string(), location],
+        );
+    }
+
     pub fn ctor_invocation(&mut self, mc: &ast::MethodCall) -> (Expr, bool) {
         let node = mc.syntax();
         let pos = pref(node);
@@ -1225,7 +1247,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .clone()
                 .and_then(|t| t.class_id().map(|c| (c, t)))
         };
-        let Some((site, site_ty)) = site else {
+        let Some((site, site_ty)) = site.filter(|_| is_this || !self.erroneous_superclass())
+        else {
             self.in_prologue = prologue;
             return (Expr::error(pos), is_this);
         };

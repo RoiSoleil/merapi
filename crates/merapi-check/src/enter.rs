@@ -130,6 +130,7 @@ pub struct Supers {
     pub interfaces: Vec<Type>,
     pub diagnostics: Vec<Diagnostic>,
     pub superclass_error: bool,
+    pub erroneous_superclass: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2073,6 +2074,7 @@ impl Sources {
             interfaces: Vec::new(),
             diagnostics: Vec::new(),
             superclass_error: false,
+            erroneous_superclass: false,
         };
         let class = &self.classes()[index];
         if class.supers.get().is_none() && self.entering(index) {
@@ -2407,6 +2409,7 @@ impl Sources {
                 interfaces: anon.map(|a| a.interfaces.clone()).unwrap_or_default(),
                 diagnostics: Vec::new(),
                 superclass_error: false,
+                erroneous_superclass: false,
             };
         }
         let file = &self.files[class.file];
@@ -2417,6 +2420,7 @@ impl Sources {
         let types = Types::new(model, &self.syms);
         let mut superclass = None;
         let mut superclass_error = false;
+        let mut erroneous_superclass = false;
         let mut interfaces = Vec::new();
         if let Some(decl) = self.decl(index) {
             let (extends, implements) = match &decl {
@@ -2500,6 +2504,7 @@ impl Sources {
                     && let Some(t) = ext.types().next()
                 {
                     let ty = scope.resolve_type(&t, &mut diagnostics);
+                    erroneous_superclass = matches!(ty, Type::Error);
                     if check_super(&ty, t.syntax(), false, &mut diagnostics) {
                         superclass = Some(ty);
                     } else {
@@ -2557,6 +2562,7 @@ impl Sources {
             interfaces,
             diagnostics,
             superclass_error,
+            erroneous_superclass,
         }
     }
 
