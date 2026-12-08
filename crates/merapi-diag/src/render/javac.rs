@@ -125,7 +125,15 @@ pub(crate) fn render_raw(diagnostic: &Diagnostic, message: &str, sources: &Sourc
                 .unwrap_or_default();
             let _ = write!(out, "{}:{}:{}: ", name, position.line, column + 1);
         }
-        None => out.push_str("- "),
+        None => match diagnostic
+            .file
+            .map(|f| sources.get(f).path().to_string_lossy().into_owned())
+        {
+            Some(path) if path.ends_with(".class") || path.ends_with(".class)") => {
+                let _ = write!(out, "{}:-:-: ", crate::catalog::raw_file_name(&path));
+            }
+            _ => out.push_str("- "),
+        },
     }
     out.push_str(message);
     out.push('\n');

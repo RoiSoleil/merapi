@@ -57,6 +57,14 @@ fn split_kind(text: &str) -> Option<(&'static str, &str)> {
     })
 }
 
+pub(crate) fn raw_file_name(path: &str) -> &str {
+    let path = match path.strip_suffix(')').and_then(|p| p.rsplit_once('(')) {
+        Some((_, entry)) => entry,
+        None => path,
+    };
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
 fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
     match conversion {
         "kind" => out.push_str(raw_kind_name(arg).unwrap_or(arg)),
@@ -78,7 +86,7 @@ fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
         },
         "args" if arg == "no arguments" => out.push_str("compiler.misc.no.args"),
         _ if arg == "unnamed package" => out.push_str("compiler.misc.unnamed.package"),
-        "file" => out.push_str(arg.rsplit(['/', '\\']).next().unwrap_or(arg)),
+        "file" => out.push_str(raw_file_name(arg)),
         "loc" => match split_kind(arg) {
             Some((kind, rest)) if !arg.starts_with('(') => match rest.split_once(" of type ") {
                 Some((name, ty)) => {

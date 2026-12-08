@@ -1580,22 +1580,31 @@ impl Model {
             ClassSource::ClassPath(i) => {
                 let entry = &self.class_path[*i as usize];
                 let bytes = entry.read(name)?.ok_or_else(not_found)?;
-                let info = reader::read_class(self, class, &bytes)?;
                 let mode = self.classfile_lint.load(Ordering::Relaxed);
-                if mode > 0 {
-                    let file = match entry {
-                        Entry::Directory(_) => entry.path().join(format!("{name}.class")),
-                        Entry::Jar(_) => {
-                            PathBuf::from(format!("{}(/{name}.class)", entry.path().display()))
-                        }
-                    };
-                    self.record_classfile_notes(class, file, &bytes, mode > 1);
+                if mode == 0 {
+                    return reader::read_class(self, class, &bytes);
+                }
+                let (info, notes) = reader::read_class_noting(self, class, &bytes, Some(mode > 1))?;
+                if let Some(notes) = notes {
+                    self.record_classfile_notes(class, entry_class_file(entry, name), notes);
                 }
                 Ok(info)
             }
             ClassSource::Bytes(bytes) => reader::read_class(self, class, bytes),
             ClassSource::Source(completer) => completer.complete(self, class),
             ClassSource::Missing => Err(not_found()),
+        }
+    }
+
+    pub(crate) fn class_file_path(&self, class: ClassId) -> Option<PathBuf> {
+        let name = self.class_name(class);
+        match self.source(class) {
+            ClassSource::Platform => Some(PathBuf::from(format!("{}.class", name.as_str()))),
+            ClassSource::ClassPath(i) => Some(entry_class_file(
+                &self.class_path[*i as usize],
+                name.as_str(),
+            )),
+            _ => None,
         }
     }
 
@@ -1642,5 +1651,12 @@ impl TypeContext for Model {
 
     fn object_class(&self) -> ClassId {
         Model::object_class(self)
+    }
+}
+
+fn entry_class_file(entry: &Entry, name: &str) -> PathBuf {
+    match entry {
+        Entry::Directory(_) => entry.path().join(format!("{name}.class")),
+        Entry::Jar(_) => PathBuf::from(format!("{}(/{name}.class)", entry.path().display())),
     }
 }

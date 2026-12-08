@@ -9,6 +9,7 @@ use merapi_classfile::{
 };
 use merapi_span::Symbol;
 
+use crate::classfile_lint::{ClassfileNotes, Collector, Place};
 use crate::error::{Error, Result};
 use crate::flags::Flags;
 use crate::ids::{ClassId, MethodId, ModuleId, TypeVarId};
@@ -484,18 +485,30 @@ fn constant_fits(ty: &Type, value: &ConstValue) -> bool {
 }
 
 pub(crate) fn read_class(model: &Model, class: ClassId, bytes: &[u8]) -> Result<ClassInfo> {
+    read_class_noting(model, class, bytes, None).map(|(info, _)| info)
+}
+
+pub(crate) fn read_class_noting(
+    model: &Model,
+    class: ClassId,
+    bytes: &[u8],
+    lint: Option<bool>,
+) -> Result<(ClassInfo, Option<ClassfileNotes>)> {
     let name = model.class_name(class);
-    read_class_inner(model, class, bytes).map_err(|m| Error::bad_class(name.as_str(), m))
+    read_class_inner(model, class, bytes, lint).map_err(|m| Error::bad_class(name.as_str(), m))
 }
 
 fn read_class_inner(
     model: &Model,
     class: ClassId,
     bytes: &[u8],
-) -> std::result::Result<ClassInfo, String> {
+    lint: Option<bool>,
+) -> std::result::Result<(ClassInfo, Option<ClassfileNotes>), String> {
     let name = model.class_name(class);
     let cf = ClassFile::parse(bytes).map_err(fmt_err)?;
     let cp = &cf.constant_pool;
+    let mut collector =
+        lint.map(|full| Collector::new(cf.major_version, cf.minor_version, cf.access_flags, full));
     let this_name = cf.name().map_err(fmt_err)?;
     if this_name != name.as_str() {
         return Err(format!(
@@ -535,6 +548,9 @@ fn read_class_inner(
     let mut class_identity = 0u64;
     for raw in cf.attributes.iter() {
         let attribute = raw.decode(cp).map_err(fmt_err)?;
+        if let Some(c) = collector.as_mut() {
+            c.attribute(cp, &attribute, Place::Class);
+        }
         member_flags(cp, &attribute, &mut extra)?;
         if let Attribute::RuntimeVisibleAnnotations(a) = &attribute
             && cf.access_flags & 0x2000 != 0
@@ -706,6 +722,9 @@ fn read_class_inner(
         let mut const_index = None;
         for raw in f.attributes.iter() {
             let attribute = raw.decode(cp).map_err(fmt_err)?;
+            if let Some(c) = collector.as_mut() {
+                c.attribute(cp, &attribute, Place::Field);
+            }
             member_flags(cp, &attribute, &mut extra)?;
             match attribute {
                 Attribute::Signature(index) => fsig = Some(cp.utf8(index).map_err(fmt_err)?),
@@ -770,6 +789,9 @@ fn read_class_inner(
         let mut identity_vars = 0u64;
         for raw in m.attributes.iter() {
             let attribute = raw.decode(cp).map_err(fmt_err)?;
+            if let Some(c) = collector.as_mut() {
+                c.attribute(cp, &attribute, Place::Method);
+            }
             member_flags(cp, &attribute, &mut extra)?;
             match attribute {
                 Attribute::Signature(i) => msig = Some(cp.utf8(i).map_err(fmt_err)?),
@@ -810,6 +832,9 @@ fn read_class_inner(
             }
         }
         mflags |= extra.0;
+        if let Some(c) = collector.as_mut() {
+            c.end_method(cp, mname.as_str().as_bytes(), mdesc.as_str());
+        }
         if is_interface
             && !mflags.intersects(Flags::ABSTRACT)
             && mname.as_str() != "<clinit>"
@@ -943,7 +968,7 @@ fn read_class_inner(
         }
     }
 
-    Ok(ClassInfo {
+    let info = ClassInfo {
         name,
         module,
         package: model.class_package(class),
@@ -968,7 +993,8 @@ fn read_class_inner(
         record_components: record_components.into_boxed_slice(),
         source_file,
         annotation_meta,
-    })
+    };
+    Ok((info, collector.and_then(Collector::finish)))
 }
 
 pub(crate) fn read_module_info(bytes: &[u8]) -> Result<ModuleInfo> {

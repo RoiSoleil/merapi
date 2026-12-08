@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use merapi_classfile::{
-    Annotation, Annotations, Attribute, Attributes, ClassFile, ConstantPool, ElementValue,
-    MethodDescriptor, MethodSignature,
+    Annotation, Annotations, Attribute, ConstantPool, ElementValue, MethodDescriptor,
+    MethodSignature,
 };
 
 use crate::flags::Flags;
@@ -41,24 +41,10 @@ pub(crate) struct AnnotationProxy {
 
 impl AnnotationProxy {
     fn has_enum(&self) -> bool {
-        self.pairs.iter().flat_map(|(_, v)| v).any(|v| match v {
-            ValueProxy::Enum(..) => true,
-            ValueProxy::Annotation(a) => a.has_enum(),
-        })
-    }
-
-    fn referenced(&self, full: bool, out: &mut Vec<String>) {
-        if full && !self.ty.is_empty() {
-            out.push(self.ty.clone());
-        }
-        for (_, values) in &self.pairs {
-            for v in values {
-                match v {
-                    ValueProxy::Enum(t, _) => out.push(t.clone()),
-                    ValueProxy::Annotation(a) => a.referenced(full, out),
-                }
-            }
-        }
+        self.pairs
+            .iter()
+            .flat_map(|(_, v)| v)
+            .any(ValueProxy::has_enum)
     }
 }
 
@@ -68,10 +54,20 @@ enum ValueProxy {
     Annotation(AnnotationProxy),
 }
 
+impl ValueProxy {
+    fn has_enum(&self) -> bool {
+        match self {
+            ValueProxy::Enum(..) => true,
+            ValueProxy::Annotation(a) => a.has_enum(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 struct ParamAnnotations {
     init: bool,
     descriptor: usize,
+    signature_index: Option<u16>,
     signature: Option<usize>,
     method_parameters: Option<Vec<u16>>,
     count: Option<usize>,
@@ -89,8 +85,9 @@ pub(crate) struct ClassfileNotes {
     future: Vec<(&'static str, u16)>,
     major: u16,
     minor: u16,
+    access: u16,
     full: bool,
-    annotations: Vec<(Option<usize>, AnnotationProxy)>,
+    annotations: Vec<(Option<usize>, Vec<AnnotationProxy>)>,
     params: Vec<ParamAnnotations>,
     inner: Vec<InnerEntry>,
 }
@@ -119,6 +116,7 @@ pub enum ClassfileFinding {
     },
     UnknownEnumConstant {
         file: PathBuf,
+        current: PathBuf,
         enum_type: String,
         name: String,
         missing: Option<String>,
@@ -180,156 +178,235 @@ fn annotation(cp: &ConstantPool<'_>, a: &Annotation<'_>) -> Option<AnnotationPro
     Some(AnnotationProxy { ty, pairs })
 }
 
-fn keep(notes: &mut ClassfileNotes, group: Option<usize>, a: AnnotationProxy) {
-    if notes.full || a.has_enum() {
-        notes.annotations.push((group, a));
+fn raw_has_enum(a: &Annotation<'_>) -> bool {
+    a.elements
+        .iter()
+        .flatten()
+        .any(|pair| value_has_enum(&pair.value))
+}
+
+fn value_has_enum(v: &ElementValue<'_>) -> bool {
+    match v {
+        ElementValue::Enum { .. } => true,
+        ElementValue::Annotation(a) => raw_has_enum(a),
+        ElementValue::Array(values) => values.iter().flatten().any(|v| value_has_enum(&v)),
+        _ => false,
     }
 }
 
 fn annotations(
     cp: &ConstantPool<'_>,
     list: &Annotations<'_>,
-    group: Option<usize>,
-    notes: &mut ClassfileNotes,
+    full: bool,
+    out: &mut Vec<AnnotationProxy>,
 ) {
     for a in list.iter().flatten() {
-        if let Some(a) = annotation(cp, &a) {
-            keep(notes, group, a);
-        }
-    }
-}
-
-fn inner_entries(cp: &ConstantPool<'_>, attributes: &Attributes<'_>, notes: &mut ClassfileNotes) {
-    for raw in attributes.iter() {
-        let Ok(Attribute::InnerClasses(table)) = raw.decode(cp) else {
-            continue;
-        };
-        for entry in table.iter() {
-            if entry.inner_name == 0 {
-                continue;
+        if full || raw_has_enum(&a) {
+            if let Some(a) = annotation(cp, &a) {
+                out.push(a);
             }
-            let (Ok(Some(outer)), Ok(name)) = (
-                cp.optional_class_name(entry.outer_class),
-                cp.utf8(entry.inner_name),
-            ) else {
-                continue;
-            };
-            notes.inner.push(InnerEntry {
-                member: format!("{}${}", outer.to_str_lossy(), name.to_str_lossy()),
-                is_static: entry.access_flags & 0x0008 != 0,
+        } else if !a.elements.is_empty()
+            && let Ok(ty) = cp.utf8(a.type_index)
+            && let Some(ty) = descriptor_class(&ty.to_str_lossy())
+        {
+            out.push(AnnotationProxy {
+                ty,
+                pairs: vec![(String::new(), Vec::new())],
             });
         }
     }
 }
 
-fn scan(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    Class,
+    Field,
+    Method,
+}
+
+fn versioned(
     cp: &ConstantPool<'_>,
-    attributes: &Attributes<'_>,
-    class: bool,
-    mut method: Option<&mut ParamAnnotations>,
-    notes: &mut ClassfileNotes,
-) {
-    let group = notes.params.len();
-    for raw in attributes.iter() {
-        let Ok(name) = raw.name(cp) else {
-            continue;
-        };
-        let name = name.to_str_lossy();
-        if let Some(&(known, major, on_class, on_member)) =
-            VERSIONED.iter().find(|(n, ..)| *n == name)
-            && (if class { on_class } else { on_member })
+    attr: &Attribute<'_>,
+) -> Option<&'static (&'static str, u16, bool, bool)> {
+    let name: &[u8] = match attr {
+        Attribute::EnclosingMethod(_) => b"EnclosingMethod",
+        Attribute::Signature(_) => b"Signature",
+        Attribute::AnnotationDefault(_) => b"AnnotationDefault",
+        Attribute::RuntimeInvisibleAnnotations(_) => b"RuntimeInvisibleAnnotations",
+        Attribute::RuntimeVisibleAnnotations(_) => b"RuntimeVisibleAnnotations",
+        Attribute::RuntimeInvisibleParameterAnnotations(_) => {
+            b"RuntimeInvisibleParameterAnnotations"
+        }
+        Attribute::RuntimeVisibleParameterAnnotations(_) => b"RuntimeVisibleParameterAnnotations",
+        Attribute::RuntimeVisibleTypeAnnotations(_) => b"RuntimeVisibleTypeAnnotations",
+        Attribute::RuntimeInvisibleTypeAnnotations(_) => b"RuntimeInvisibleTypeAnnotations",
+        Attribute::MethodParameters(_) => b"MethodParameters",
+        Attribute::Module(_) => b"Module",
+        Attribute::Record(_) => b"Record",
+        Attribute::PermittedSubclasses(_) => b"PermittedSubclasses",
+        Attribute::Unknown { name_index, .. } => cp.utf8(*name_index).ok()?.as_bytes(),
+        _ => return None,
+    };
+    VERSIONED.iter().find(|(n, ..)| n.as_bytes() == name)
+}
+
+pub(crate) struct Collector {
+    notes: ClassfileNotes,
+    method: ParamAnnotations,
+    parameters: Vec<Vec<AnnotationProxy>>,
+}
+
+impl Collector {
+    pub(crate) fn new(major: u16, minor: u16, access: u16, full: bool) -> Collector {
+        Collector {
+            notes: ClassfileNotes {
+                major,
+                minor,
+                access,
+                full,
+                ..ClassfileNotes::default()
+            },
+            method: ParamAnnotations::default(),
+            parameters: Vec::new(),
+        }
+    }
+
+    pub(crate) fn attribute(&mut self, cp: &ConstantPool<'_>, attr: &Attribute<'_>, place: Place) {
+        let notes = &mut self.notes;
+        if notes.major < 59
+            && let Some(&(known, major, on_class, on_member)) = versioned(cp, attr)
+            && (if place == Place::Class {
+                on_class
+            } else {
+                on_member
+            })
             && notes.major < major
         {
-            notes.future.push((known, major));
-            continue;
+            if notes.full {
+                notes.future.push((known, major));
+            }
+            return;
         }
-        match raw.decode(cp) {
-            Ok(Attribute::RuntimeVisibleAnnotations(a))
-            | Ok(Attribute::RuntimeInvisibleAnnotations(a)) => annotations(cp, &a, None, notes),
-            Ok(Attribute::RuntimeVisibleParameterAnnotations(p))
-            | Ok(Attribute::RuntimeInvisibleParameterAnnotations(p)) => {
-                if let Some(m) = method.as_deref_mut() {
-                    match m.count {
-                        None => m.count = Some(p.len()),
-                        Some(n) if n != p.len() => {
-                            m.count = None;
-                            m.mismatches += 1;
-                        }
-                        Some(_) => {}
+        match attr {
+            Attribute::RuntimeVisibleAnnotations(a) | Attribute::RuntimeInvisibleAnnotations(a) => {
+                let mut list = Vec::new();
+                annotations(cp, a, notes.full, &mut list);
+                if !list.is_empty() {
+                    notes.annotations.push((None, list));
+                }
+            }
+            Attribute::RuntimeVisibleParameterAnnotations(p)
+            | Attribute::RuntimeInvisibleParameterAnnotations(p) => {
+                let m = &mut self.method;
+                match m.count {
+                    None => m.count = Some(p.len()),
+                    Some(n) if n != p.len() => {
+                        m.count = None;
+                        m.mismatches += 1;
+                        self.parameters.clear();
+                        return;
+                    }
+                    Some(_) => {}
+                }
+                if self.parameters.len() < p.len() {
+                    self.parameters.resize_with(p.len(), Vec::new);
+                }
+                for (list, out) in p.iter().zip(self.parameters.iter_mut()) {
+                    if let Ok(list) = list {
+                        annotations(cp, &list, notes.full, out);
                     }
                 }
-                for list in p.iter().flatten() {
-                    annotations(cp, &list, Some(group), notes);
-                }
             }
-            Ok(Attribute::Signature(index)) => {
-                if let Some(m) = method.as_deref_mut()
-                    && let Ok(text) = cp.utf8(index)
-                    && let Ok(sig) = MethodSignature::parse(&text.to_str_lossy())
-                {
-                    m.signature = Some(sig.parameters.len());
-                }
+            Attribute::Signature(index) if place == Place::Method => {
+                self.method.signature_index = Some(*index);
             }
-            Ok(Attribute::MethodParameters(table)) => {
-                if let Some(m) = method.as_deref_mut() {
-                    m.method_parameters = Some(table.iter().map(|p| p.access_flags).collect());
-                }
+            Attribute::MethodParameters(table) if place == Place::Method => {
+                self.method.method_parameters =
+                    Some(table.iter().map(|p| p.access_flags).collect());
             }
-            Ok(Attribute::AnnotationDefault(v)) => {
+            Attribute::AnnotationDefault(v) => {
+                if !notes.full && !value_has_enum(v) {
+                    return;
+                }
                 let mut values = Vec::new();
-                value(cp, &v, &mut values);
-                for v in values {
-                    let a = match v {
-                        ValueProxy::Annotation(a) => a,
-                        ValueProxy::Enum(t, c) => AnnotationProxy {
+                value(cp, v, &mut values);
+                if notes.full || values.iter().any(ValueProxy::has_enum) {
+                    notes.annotations.push((
+                        None,
+                        vec![AnnotationProxy {
                             ty: String::new(),
-                            pairs: vec![(String::new(), vec![ValueProxy::Enum(t, c)])],
+                            pairs: vec![(String::new(), values)],
+                        }],
+                    ));
+                }
+            }
+            Attribute::InnerClasses(table) if place == Place::Class && notes.full => {
+                for entry in table.iter() {
+                    let Ok(Some(outer)) = cp.optional_class_name(entry.outer_class) else {
+                        continue;
+                    };
+                    let name = match entry.inner_name {
+                        0 => "1".to_string(),
+                        index => match cp.utf8(index) {
+                            Ok(name) if !name.as_bytes().is_empty() => {
+                                name.to_str_lossy().to_string()
+                            }
+                            Ok(_) => "1".to_string(),
+                            Err(_) => continue,
                         },
                     };
-                    keep(notes, None, a);
+                    notes.inner.push(InnerEntry {
+                        member: format!("{}${name}", outer.to_str_lossy()),
+                        is_static: entry.access_flags & 0x0008 != 0,
+                    });
                 }
             }
             _ => {}
         }
     }
-}
 
-pub(crate) fn notes(bytes: &[u8], full: bool) -> Option<ClassfileNotes> {
-    let cf = ClassFile::parse(bytes).ok()?;
-    let cp = &cf.constant_pool;
-    let mut notes = ClassfileNotes {
-        major: cf.major_version,
-        minor: cf.minor_version,
-        full,
-        ..ClassfileNotes::default()
-    };
-    scan(cp, &cf.attributes, true, None, &mut notes);
-    if full {
-        inner_entries(cp, &cf.attributes, &mut notes);
-    }
-    for f in cf.fields.iter() {
-        scan(cp, &f.attributes, false, None, &mut notes);
-    }
-    for m in cf.methods.iter() {
-        let (Ok(name), Ok(desc)) = (m.name(cp), m.descriptor(cp)) else {
-            continue;
-        };
-        let desc = desc.to_str_lossy();
-        let mut params = ParamAnnotations {
-            init: name.to_str_lossy() == "<init>",
-            descriptor: MethodDescriptor::parse(&desc).map_or(0, |d| d.parameters.len()),
-            ..ParamAnnotations::default()
-        };
-        scan(cp, &m.attributes, false, Some(&mut params), &mut notes);
-        if params.count.is_some() || params.mismatches > 0 {
-            notes.params.push(params);
+    pub(crate) fn end_method(&mut self, cp: &ConstantPool<'_>, name: &[u8], descriptor: &str) {
+        let mut params = std::mem::take(&mut self.method);
+        let parameters = std::mem::take(&mut self.parameters);
+        if params.count.is_none() && params.mismatches == 0 {
+            return;
         }
+        let group = Some(self.notes.params.len());
+        for list in parameters.into_iter().filter(|l| !l.is_empty()) {
+            self.notes.annotations.push((group, list));
+        }
+        params.init = name == b"<init>";
+        params.descriptor = MethodDescriptor::parse(descriptor).map_or(0, |d| d.parameters.len());
+        if let Some(text) = params.signature_index.and_then(|i| cp.utf8(i).ok())
+            && let Ok(sig) = MethodSignature::parse(&text.to_str_lossy())
+        {
+            params.signature = Some(sig.parameters.len());
+        }
+        self.notes.params.push(params);
     }
-    (!notes.future.is_empty()
-        || !notes.annotations.is_empty()
-        || !notes.params.is_empty()
-        || !notes.inner.is_empty())
-    .then_some(notes)
+
+    pub(crate) fn finish(mut self) -> Option<ClassfileNotes> {
+        let notes = &mut self.notes;
+        if self.method.mismatches > 0 {
+            notes.params.push(ParamAnnotations {
+                count: None,
+                ..self.method
+            });
+        }
+        let keep = if notes.full {
+            !notes.future.is_empty()
+                || !notes.annotations.is_empty()
+                || !notes.params.is_empty()
+                || !notes.inner.is_empty()
+        } else {
+            notes
+                .annotations
+                .iter()
+                .flat_map(|(_, list)| list)
+                .any(AnnotationProxy::has_enum)
+        };
+        keep.then_some(self.notes)
+    }
 }
 
 impl Model {
@@ -337,14 +414,9 @@ impl Model {
         &self,
         class: ClassId,
         file: PathBuf,
-        bytes: &[u8],
-        full: bool,
+        notes: ClassfileNotes,
     ) {
-        if let Some(mut notes) = notes(bytes, full) {
-            let module = self.class_module(class);
-            notes.inner.retain(|e| self.is_defined(module, &e.member));
-            self.classfile_notes.lock().push((class, file, notes));
-        }
+        self.classfile_notes.lock().push((class, file, notes));
     }
 
     fn directly_or_indirectly_local(&self, class: ClassId) -> bool {
@@ -364,6 +436,7 @@ impl Model {
     fn keeps_param_annotations(
         &self,
         class: ClassId,
+        access: u16,
         p: &ParamAnnotations,
         save_parameter_names: bool,
     ) -> bool {
@@ -384,6 +457,7 @@ impl Model {
         let force_local = p.init
             && local
             && owner.enclosing_method.is_some_and(|m| m.method.is_none())
+            && access & 0x0008 == 0
             && !owner.flags.intersects(no_outer);
         let same_type = p.signature.is_none() && !adjusted;
         let count = p
@@ -428,109 +502,129 @@ impl Model {
         }
     }
 
-    pub fn classfile_findings(&self, options: ClassfileLintOptions) -> Vec<ClassfileFinding> {
-        let drop_missing = options.javac >= 27;
-        let mut failed: Vec<String> = Vec::new();
-        let mut loaded = 0;
-        loop {
-            let pending: Vec<String> = {
-                let notes = self.classfile_notes.lock();
-                if notes.len() == loaded {
-                    break;
-                }
-                let mut names = Vec::new();
-                for (_, _, n) in &notes[loaded..] {
-                    for (_, a) in &n.annotations {
-                        a.referenced(n.full, &mut names);
-                    }
-                }
-                loaded = notes.len();
-                names
-            };
-            for name in pending {
-                let _ = self.complete(self.enter_class(ModuleId::UNNAMED, &name));
+    fn read_findings(
+        &self,
+        record: &(ClassId, PathBuf, ClassfileNotes),
+        options: ClassfileLintOptions,
+        out: &mut Vec<ClassfileFinding>,
+    ) -> Vec<bool> {
+        let (class, file, notes) = record;
+        let mut found = Vec::new();
+        let mut warned: Vec<&'static str> = Vec::new();
+        for &(name, major) in &notes.future {
+            if !warned.contains(&name) {
+                warned.push(name);
+                found.push(ClassfileFinding::FutureAttr {
+                    file: file.clone(),
+                    name,
+                    major,
+                    class_major: notes.major,
+                    class_minor: notes.minor,
+                });
             }
         }
-        let mut recorded = std::mem::take(&mut *self.classfile_notes.lock());
-        recorded.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
-        let mut out = Vec::new();
-        let mut warned: Vec<&'static str> = Vec::new();
-        let mut kept: Vec<Vec<bool>> = Vec::with_capacity(recorded.len());
-        for (class, file, notes) in &recorded {
-            for &(name, major) in &notes.future {
-                if !warned.contains(&name) {
-                    warned.push(name);
-                    out.push(ClassfileFinding::FutureAttr {
+        if options.javac >= 26 {
+            let module = self.class_module(*class);
+            for entry in &notes.inner {
+                if !self.is_defined(module, &entry.member) {
+                    continue;
+                }
+                let member = self.enter_class(module, &entry.member);
+                let Ok(info) = self.complete(member) else {
+                    continue;
+                };
+                if info.flags.contains(Flags::STATIC) != entry.is_static {
+                    found.push(ClassfileFinding::InconsistentInnerClasses {
                         file: file.clone(),
-                        name,
-                        major,
-                        class_major: notes.major,
-                        class_minor: notes.minor,
+                        member: entry.member.clone(),
+                        display: self.class_display(member),
                     });
                 }
             }
-            if options.javac >= 26 {
-                for entry in &notes.inner {
-                    let member = self.enter_class(self.class_module(*class), &entry.member);
-                    let Ok(info) = self.complete(member) else {
-                        continue;
-                    };
-                    if info.flags.contains(Flags::STATIC) != entry.is_static {
-                        out.push(ClassfileFinding::InconsistentInnerClasses {
-                            file: file.clone(),
-                            member: entry.member.clone(),
-                            display: self.class_display(member),
-                        });
-                    }
-                }
-            }
-            let mut keeps = Vec::with_capacity(notes.params.len());
-            for p in &notes.params {
-                if options.javac < 24 {
-                    keeps.push(true);
-                    continue;
-                }
-                for _ in 0..p.mismatches {
-                    out.push(ClassfileFinding::ParamAnnotationsMismatch { file: file.clone() });
-                }
-                let keep = self.keeps_param_annotations(*class, p, options.save_parameter_names);
-                if p.count.is_some() && !keep {
-                    out.push(ClassfileFinding::ParamAnnotationsDropped { file: file.clone() });
-                }
-                keeps.push(keep);
-            }
-            kept.push(keeps);
         }
-        if !options.lint {
-            out.clear();
+        let mut keeps = Vec::with_capacity(notes.params.len());
+        for p in &notes.params {
+            if options.javac < 24 {
+                keeps.push(true);
+                continue;
+            }
+            for _ in 0..p.mismatches {
+                found.push(ClassfileFinding::ParamAnnotationsMismatch { file: file.clone() });
+            }
+            let keep =
+                self.keeps_param_annotations(*class, notes.access, p, options.save_parameter_names);
+            if p.count.is_some() && !keep {
+                found.push(ClassfileFinding::ParamAnnotationsDropped { file: file.clone() });
+            }
+            keeps.push(keep);
         }
-        for ((_, file, notes), keeps) in recorded.iter().zip(&kept) {
-            for (group, a) in &notes.annotations {
+        if options.lint {
+            out.extend(found);
+        }
+        keeps
+    }
+
+    fn take_records(&self, walk: &mut Walk, out: &mut Vec<ClassfileFinding>) {
+        let mut records = std::mem::take(&mut *self.classfile_notes.lock());
+        records.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
+        for record in records {
+            let keeps = self.read_findings(&record, walk.options, out);
+            walk.queue.push_back((record, keeps));
+        }
+    }
+
+    pub fn classfile_findings(&self, options: ClassfileLintOptions) -> Vec<ClassfileFinding> {
+        let mut walk = Walk {
+            options,
+            failed: Vec::new(),
+            read: std::collections::HashSet::new(),
+            current: PathBuf::new(),
+            queue: std::collections::VecDeque::new(),
+        };
+        let mut out = Vec::new();
+        self.take_records(&mut walk, &mut out);
+        while let Some(((_, file, notes), keeps)) = walk.queue.pop_front() {
+            for (group, list) in &notes.annotations {
                 if group.is_some_and(|g| !keeps.get(g).copied().unwrap_or(true)) {
                     continue;
                 }
-                let mut found = Vec::new();
-                let mut check = Check {
-                    file,
-                    full: notes.full,
-                    drop_missing,
-                    failed: &mut failed,
-                    out: &mut found,
-                };
-                if a.ty.is_empty() {
-                    for (_, values) in &a.pairs {
-                        self.check_values(&mut check, values);
+                walk.current = file.clone();
+                for a in list {
+                    let mut check = Check {
+                        file: &file,
+                        full: notes.full,
+                        walk: &mut walk,
+                        out: &mut out,
+                    };
+                    if a.ty.is_empty() {
+                        for (_, values) in &a.pairs {
+                            self.check_values(&mut check, values);
+                        }
+                    } else {
+                        self.check_annotation(&mut check, a);
                     }
-                } else {
-                    self.check_annotation(&mut check, a);
                 }
-                out.extend(found);
             }
         }
         out
     }
 
+    fn touch(&self, walk: &mut Walk, out: &mut Vec<ClassfileFinding>, name: &str) {
+        let id = self.enter_class(ModuleId::UNNAMED, name);
+        if self.is_completed(id) || !walk.read.insert(name.to_string()) {
+            return;
+        }
+        let _ = self.complete(id);
+        self.take_records(walk, out);
+        if let Some(path) = self.class_file_path(id) {
+            walk.current = path;
+        }
+    }
+
     fn check_annotation(&self, check: &mut Check<'_>, a: &AnnotationProxy) {
+        if !a.pairs.is_empty() {
+            self.touch(check.walk, check.out, &a.ty);
+        }
         if !check.full {
             for (_, values) in &a.pairs {
                 self.check_values(check, values);
@@ -539,9 +633,9 @@ impl Model {
         }
         let id = self.enter_class(ModuleId::UNNAMED, &a.ty);
         let info = self.complete(id).ok();
-        let mut reason = info.is_none() && !check.failed.contains(&a.ty);
+        let mut reason = info.is_none() && !check.walk.failed.contains(&a.ty);
         if reason {
-            check.failed.push(a.ty.clone());
+            check.walk.failed.push(a.ty.clone());
         }
         let mut found = Vec::new();
         for (element, values) in &a.pairs {
@@ -561,15 +655,21 @@ impl Model {
             let mut nested = Check {
                 file: check.file,
                 full: check.full,
-                drop_missing: check.drop_missing,
-                failed: &mut *check.failed,
+                walk: &mut *check.walk,
                 out: &mut found,
             };
             self.check_values(&mut nested, values);
         }
-        if !(check.drop_missing && info.is_none()) {
-            check.out.extend(found);
+        if check.walk.options.javac >= 27 && info.is_none() {
+            found.retain(|f| {
+                !matches!(
+                    f,
+                    ClassfileFinding::AnnotationMethodNotFound { .. }
+                        | ClassfileFinding::UnknownEnumConstant { .. }
+                )
+            });
         }
+        check.out.extend(found);
     }
 
     fn check_values(&self, check: &mut Check<'_>, values: &[ValueProxy]) {
@@ -577,17 +677,19 @@ impl Model {
             match v {
                 ValueProxy::Annotation(a) => self.check_annotation(check, a),
                 ValueProxy::Enum(ty, name) => {
+                    self.touch(check.walk, check.out, ty);
                     let id = self.enter_class(ModuleId::UNNAMED, ty);
                     let info = self.complete(id).ok();
                     let exists =
                         info.is_some_and(|i| i.fields.iter().any(|f| f.name.as_str() == name));
                     if !exists {
-                        let reason = info.is_none() && !check.failed.contains(ty);
+                        let reason = info.is_none() && !check.walk.failed.contains(ty);
                         if reason {
-                            check.failed.push(ty.clone());
+                            check.walk.failed.push(ty.clone());
                         }
                         check.out.push(ClassfileFinding::UnknownEnumConstant {
                             file: check.file.clone(),
+                            current: check.walk.current.clone(),
                             enum_type: ty.clone(),
                             name: name.clone(),
                             missing: reason.then(|| ty.replace('/', ".")),
@@ -599,10 +701,19 @@ impl Model {
     }
 }
 
+type Record = (ClassId, PathBuf, ClassfileNotes);
+
+struct Walk {
+    options: ClassfileLintOptions,
+    failed: Vec<String>,
+    read: std::collections::HashSet<String>,
+    current: PathBuf,
+    queue: std::collections::VecDeque<(Record, Vec<bool>)>,
+}
+
 struct Check<'a> {
     file: &'a PathBuf,
     full: bool,
-    drop_missing: bool,
-    failed: &'a mut Vec<String>,
+    walk: &'a mut Walk,
     out: &'a mut Vec<ClassfileFinding>,
 }

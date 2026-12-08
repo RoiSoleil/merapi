@@ -493,6 +493,12 @@ errors/yield-call
 lints/auxiliaryclass
 lints/capture-fbound-where
 lints/cast-polymorphic
+lints/classfile
+lints/classfile-annotation-type
+lints/classfile-enum-default
+lints/classfile-jar
+lints/classfile-local-constructors
+lints/classfile-local-constructors-default
 lints/classfile-param-annotations
 lints/classfile-param-annotations-parameters
 lints/dangling-doc-comments

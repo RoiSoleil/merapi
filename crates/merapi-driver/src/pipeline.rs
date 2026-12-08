@@ -407,6 +407,7 @@ fn classfile_warnings(
             }
             ClassfileFinding::UnknownEnumConstant {
                 file: path,
+                current,
                 enum_type,
                 name,
                 missing,
@@ -422,7 +423,7 @@ fn classfile_warnings(
                         .arg(""),
                 }
                 .arg(qualified(&enum_type))
-                .arg(path.to_string_lossy().into_owned());
+                .arg(current.to_string_lossy().into_owned());
                 if javac >= 27 {
                     d.lint("classfile").in_file(file(&path))
                 } else {
