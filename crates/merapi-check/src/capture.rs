@@ -1,6 +1,6 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{FieldLookup, Flags};
-use merapi_span::{FileId, Span, TextRange};
+use merapi_span::{FileId, Span, TextRange, TextSize};
 
 use crate::flow::FlowFacts;
 use crate::ir::*;
@@ -188,14 +188,50 @@ impl Capture<'_, '_> {
         }
         s.for_each_part(&mut |e| in_expr(e, &mut found), &mut |_| {});
         for g in found {
-            self.guard_expr(g);
+            let start = min_pos(g);
+            self.guard_expr(g, start);
         }
     }
 
-    fn guard_expr(&mut self, e: &Expr) {
+    fn guard_assign(&mut self, target: &Expr, start: TextSize) {
+        let name = match &target.kind {
+            ExprKind::Local(id) if self.table[id.index()].pos < start => {
+                self.table[id.index()].name
+            }
+            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => field.name,
+            _ => return,
+        };
+        if !self.reported.contains(&target.pos) {
+            self.reported.push(target.pos);
+            self.diagnostics.push(
+                Diagnostic::error(messages::CANNOT_ASSIGN_NOT_DECLARED_GUARD)
+                    .arg(name.to_string())
+                    .at(Span::new(self.file, TextRange::empty(target.pos))),
+            );
+        }
+    }
+
+    fn guard_expr(&mut self, e: &Expr, start: TextSize) {
         match &e.kind {
+            ExprKind::Assign { target, value } => {
+                if !matches!(target.kind, ExprKind::Local(_)) {
+                    self.guard_expr(target, start);
+                }
+                self.guard_expr(value, start);
+                self.guard_assign(target, start);
+            }
+            ExprKind::CompoundAssign { target, value, .. } => {
+                self.guard_expr(target, start);
+                self.guard_expr(value, start);
+                self.guard_assign(target, start);
+            }
+            ExprKind::IncDec { target, .. } => {
+                self.guard_expr(target, start);
+                self.guard_assign(target, start);
+            }
             ExprKind::Local(id) => {
                 if e.constant.is_none()
+                    && self.table[id.index()].pos < start
                     && !self.facts.is_effectively_final(self.table, *id)
                     && !self.reported.contains(&e.pos)
                 {
@@ -210,7 +246,7 @@ impl Capture<'_, '_> {
                 }
             }
             ExprKind::Lambda(_) => {}
-            _ => e.for_each_child(&mut |c| self.guard_expr(c)),
+            _ => e.for_each_child(&mut |c| self.guard_expr(c, start)),
         }
     }
 
@@ -322,4 +358,10 @@ pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Di
         }
     }
     c.diagnostics
+}
+
+fn min_pos(e: &Expr) -> TextSize {
+    let mut start = e.pos;
+    e.for_each_child(&mut |c| start = start.min(min_pos(c)));
+    start
 }

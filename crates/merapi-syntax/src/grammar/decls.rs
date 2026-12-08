@@ -1,8 +1,8 @@
 use super::exprs::{arg_list, element_value, variable_initializer};
 use super::stmts::{block, block_statement, is_definite_statement_start};
 use super::types::{
-    at_dims, declarator_dims, parse_type, parse_type_or_void, parse_type_unchecked, scan_type, skip_annotation,
-    skip_annotations, type_annotations, type_list, type_parameters,
+    at_dims, declarator_dims, parse_type, parse_type_or_void, parse_type_unchecked, scan_type,
+    skip_annotation, skip_annotations, type_annotations, type_list, type_parameters,
 };
 use super::{MODIFIER_KEYWORDS, ident_or_error, is_lax_ident, qualified_name, recover_after_error};
 use crate::SyntaxKind::{self, *};
@@ -64,6 +64,29 @@ fn modifier_flag(kind: SyntaxKind) -> u32 {
         VALUE_KW => 1 << 14,
         _ => 0,
     }
+}
+
+pub(crate) fn javac_lowest_modifier(flags: u32) -> Option<&'static str> {
+    [
+        (PUBLIC_KW, "public"),
+        (PRIVATE_KW, "private"),
+        (PROTECTED_KW, "protected"),
+        (STATIC_KW, "static"),
+        (FINAL_KW, "final"),
+        (SYNCHRONIZED_KW, "synchronized"),
+        (VOLATILE_KW, "volatile"),
+        (TRANSIENT_KW, "transient"),
+        (NATIVE_KW, "native"),
+        (ABSTRACT_KW, "abstract"),
+        (STRICTFP_KW, "strictfp"),
+        (DEFAULT_KW, "default"),
+        (SEALED_KW, "sealed"),
+        (NON_SEALED_KW, "non-sealed"),
+        (VALUE_KW, "value"),
+    ]
+    .into_iter()
+    .find(|(k, _)| flags & modifier_flag(*k) != 0)
+    .map(|(_, name)| name)
 }
 
 pub(crate) struct Modifiers {

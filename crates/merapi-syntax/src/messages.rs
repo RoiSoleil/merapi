@@ -640,6 +640,22 @@ pub const PROCESSOR_MISSING_FROM_STRING_TEMPLATE: MessageKey = MessageKey {
     raw: "compiler.err.processor.missing.from.string.template.expression",
 };
 
+pub const PATTERN_MOD_NOT_ALLOWED_HERE: MessageKey = MessageKey {
+    code: "M1158",
+    merapi: "modifier `{0}` is not allowed on a pattern",
+    javac: "modifier {0} not allowed here",
+    ecj: "Illegal modifier {0} for a pattern variable",
+    raw: "compiler.err.mod.not.allowed.here: {0}",
+};
+
+pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
+    code: "M1159",
+    merapi: "annotations are not allowed on record patterns",
+    javac: "annotations not allowed on record patterns",
+    ecj: "Annotations are not allowed on record patterns",
+    raw: "compiler.err.record.patterns.annotations.not.allowed",
+};
+
 pub const ALL: &[MessageKey] = &[
     ILLEGAL_CHAR,
     UNCLOSED_STR_LIT,
@@ -721,4 +737,6 @@ pub const ALL: &[MessageKey] = &[
     STRING_TEMPLATE_NOT_WELL_FORMED,
     TEXT_BLOCK_TEMPLATE_NOT_WELL_FORMED,
     PROCESSOR_MISSING_FROM_STRING_TEMPLATE,
+    PATTERN_MOD_NOT_ALLOWED_HERE,
+    RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
 ];

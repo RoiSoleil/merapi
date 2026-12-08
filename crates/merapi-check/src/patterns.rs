@@ -186,19 +186,41 @@ impl<'a, 'c> Attr<'a, 'c> {
         is_final: bool,
     ) -> LocalId {
         self.check_local_hiding(name, VarKind::Binding, pos);
-        if let Some(existing) = self.lookup_local(name) {
-            let (kind, owner) = self.owner_desc.clone();
-            let outside_lambda = self
-                .lambda_start
-                .is_some_and(|first| existing.index() < first);
-            let key = if outside_lambda {
-                messages::LAMBDA_REDECLARES_LOCAL
-            } else {
-                messages::ALREADY_DEFINED_LOCAL
-            };
-            self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
-        }
         let id = LocalId(self.locals.len() as u32);
+        let found = self
+            .scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(depth, scope)| {
+                scope
+                    .iter()
+                    .rev()
+                    .find(|id| self.locals[id.index()].name == name)
+                    .map(|&id| (id, depth))
+            });
+        if let Some((existing, depth)) = found {
+            if self.locals[existing.index()].kind == VarKind::Binding
+                && self.record_scope.is_none_or(|r| depth >= r)
+                && !self.clashes.contains(&existing)
+            {
+                if !matches!(ty, Type::Error) {
+                    self.error(messages::MATCH_BINDING_EXISTS, at, &[]);
+                    self.clashes.push(id);
+                }
+            } else if !self.clashes.contains(&existing) {
+                let (kind, owner) = self.owner_desc.clone();
+                let outside_lambda = self
+                    .lambda_start
+                    .is_some_and(|first| existing.index() < first);
+                let key = if outside_lambda {
+                    messages::LAMBDA_REDECLARES_LOCAL
+                } else {
+                    messages::ALREADY_DEFINED_LOCAL
+                };
+                self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
+            }
+        }
         self.locals.push(LocalVar {
             name,
             ty,
@@ -476,6 +498,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut out_bindings = Vec::new();
         let mut nested_types = Vec::new();
         self.scopes.push(Vec::new());
+        let saved_record_scope = self.record_scope.replace(self.scopes.len() - 1);
         for (i, np) in nested.iter().enumerate() {
             let (cty, accessor) = match expected.get(i) {
                 Some((name, desc, t)) => (
@@ -513,7 +536,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.castable_pattern(pat_at, &cty, &p.ty);
                 }
             }
-            nested_types.push(p.ty.clone());
+            let shown = match (
+                &p.ty,
+                ast::TypePattern::cast(np.syntax().clone()).and_then(|t| t.ty()),
+            ) {
+                (Type::Error, Some(ast::Type::ClassType(c))) if is_var(&c) => {
+                    if self.types().syms.raw {
+                        "compiler.misc.type.none".to_string()
+                    } else {
+                        "<none>".to_string()
+                    }
+                }
+                (Type::Error, Some(t)) => t.syntax().text().to_string().trim().to_string(),
+                (ty, _) => self.display(ty),
+            };
+            nested_types.push(shown);
             if let Some(scope) = self.scopes.last_mut() {
                 scope.extend_from_slice(&inner);
             }
@@ -526,6 +563,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
             }
         }
+        self.record_scope = saved_record_scope;
         self.scopes.pop();
         if record.is_some() && expected.len() != nested.len() {
             let req = expected
@@ -533,11 +571,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .map(|(_, _, t)| self.display(t))
                 .collect::<Vec<_>>()
                 .join(",");
-            let found = nested_types
-                .iter()
-                .map(|t| self.display(t))
-                .collect::<Vec<_>>()
-                .join(",");
+            let found = nested_types.join(",");
             self.error(
                 messages::INCORRECT_NUMBER_OF_NESTED_PATTERNS,
                 at,
@@ -598,6 +632,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
                 _ => {}
+            }
+        }
+        for (p, t) in params.iter().zip(&inst) {
+            if let Some(t @ Type::Class(_)) = t {
+                for b in types.type_var_bounds(*p) {
+                    if !mentions_params(&b, &params) && !types.is_subtype(t, &b) {
+                        return None;
+                    }
+                }
             }
         }
         let args: Vec<Type> = params

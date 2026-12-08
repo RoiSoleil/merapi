@@ -1,4 +1,4 @@
-use super::decls::{BodyCtx, ParamCtx, annotation, class_body, formal_parameters, modifiers};
+use super::decls::{BodyCtx, ParamCtx, annotation, class_body, formal_parameters};
 use super::ident_or_error;
 use super::stmts::{block, par_expr, switch_block};
 use super::types::{
@@ -115,7 +115,9 @@ fn instanceof_rhs(p: &mut Parser<'_>) {
         return;
     }
     let m = p.start();
-    modifiers(p);
+    let mods = pattern_modifiers(p);
+    let type_range = p.current_range();
+    let annotations = p.type_annotation_starts.len();
     if parse_type(p).is_none() {
         m.abandon(p);
         return;
@@ -126,37 +128,118 @@ fn instanceof_rhs(p: &mut Parser<'_>) {
             m.complete(p, TYPE_PATTERN);
         }
         L_PAREN => {
-            record_pattern_rest(p, m);
+            record_pattern_rest(p, m, mods, annotations);
         }
-        _ => m.abandon(p),
+        _ => {
+            if mods.flags & FINAL_FLAG != 0 {
+                p.push_error(
+                    type_range,
+                    messages::PATTERN_MOD_NOT_ALLOWED_HERE,
+                    vec!["final".into()],
+                );
+            }
+            m.abandon(p);
+        }
+    }
+}
+
+const FINAL_FLAG: u32 = 1 << 5;
+
+#[derive(Clone, Copy)]
+pub(crate) struct PatternMods {
+    flags: u32,
+    start: merapi_span::TextRange,
+    annotation: Option<merapi_span::TextRange>,
+}
+
+impl PatternMods {
+    pub(crate) fn any(&self) -> bool {
+        self.flags != 0 || self.annotation.is_some()
+    }
+}
+
+pub(crate) fn pattern_modifiers(p: &mut Parser<'_>) -> PatternMods {
+    let start = p.current_range();
+    let mut annotation = None;
+    let mut n = 0;
+    loop {
+        match p.nth(n) {
+            AT if !p.nth_at(n + 1, INTERFACE_KW) => {
+                annotation.get_or_insert(p.nth_range(n));
+                n = super::types::skip_annotation(p, n);
+            }
+            k if super::MODIFIER_KEYWORDS.contains(k) => n += 1,
+            _ => break,
+        }
+    }
+    let flags = super::decls::modifiers(p).map_or(0, |m| m.flags);
+    if let Some(name) = super::decls::javac_lowest_modifier(flags & !FINAL_FLAG) {
+        let range = p.current_range();
+        p.push_error(
+            range,
+            messages::PATTERN_MOD_NOT_ALLOWED_HERE,
+            vec![name.into()],
+        );
+    }
+    PatternMods {
+        flags,
+        start,
+        annotation,
     }
 }
 
 pub(crate) fn pattern(p: &mut Parser<'_>) {
     let m = p.start();
-    modifiers(p);
-    pattern_rest(p, m);
+    let mods = pattern_modifiers(p);
+    pattern_rest(p, m, mods);
 }
 
-pub(crate) fn pattern_rest(p: &mut Parser<'_>, m: Marker) {
+pub(crate) fn pattern_rest(p: &mut Parser<'_>, m: Marker, mods: PatternMods) {
     if p.at(UNDERSCORE) && !p.nth_at(1, L_PAREN) && !p.nth_at(1, DOT) && !p.nth_at(1, LT) {
         p.bump(UNDERSCORE);
         m.complete(p, MATCH_ALL_PATTERN);
         return;
     }
+    let annotations = p.type_annotation_starts.len();
     if parse_type(p).is_none() {
-        m.complete(p, TYPE_PATTERN);
+        if p.at(L_PAREN) {
+            record_pattern_rest(p, m, mods, annotations);
+        } else {
+            m.complete(p, TYPE_PATTERN);
+        }
         return;
     }
     if p.at(L_PAREN) {
-        record_pattern_rest(p, m);
+        record_pattern_rest(p, m, mods, annotations);
         return;
     }
     ident_or_error(p);
     m.complete(p, TYPE_PATTERN);
 }
 
-fn record_pattern_rest(p: &mut Parser<'_>, m: Marker) {
+fn record_pattern_rest(p: &mut Parser<'_>, m: Marker, mods: PatternMods, annotations: usize) {
+    if let Some(range) = mods.annotation {
+        p.push_error(
+            range,
+            messages::RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
+            vec![],
+        );
+    }
+    if mods.flags & FINAL_FLAG != 0 {
+        p.push_error(
+            mods.start,
+            messages::PATTERN_MOD_NOT_ALLOWED_HERE,
+            vec!["final".into()],
+        );
+    }
+    let inner: Vec<_> = p.type_annotation_starts.drain(annotations..).collect();
+    for range in inner {
+        p.push_error(
+            range,
+            messages::RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
+            vec![],
+        );
+    }
     let list = p.start();
     p.bump(L_PAREN);
     if !p.at(R_PAREN) {

@@ -6,6 +6,10 @@ use crate::parser::{CompletedMarker, Marker, Parser};
 
 pub(crate) fn type_annotations(p: &mut Parser<'_>) -> bool {
     let mut any = false;
+    if p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
+        let range = p.current_range();
+        p.type_annotation_starts.push(range);
+    }
     while p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
         annotation(p);
         any = true;
@@ -31,9 +35,16 @@ fn restricted_here(p: &Parser<'_>) -> Option<(&'static str, merapi_span::TextRan
     }
 }
 
-fn report_restricted(p: &mut Parser<'_>, restricted: Option<(&'static str, merapi_span::TextRange)>) {
+fn report_restricted(
+    p: &mut Parser<'_>,
+    restricted: Option<(&'static str, merapi_span::TextRange)>,
+) {
     if let Some((name, range)) = restricted {
-        p.push_error(range, messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE, vec![name.into()]);
+        p.push_error(
+            range,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
+            vec![name.into()],
+        );
     }
 }
 

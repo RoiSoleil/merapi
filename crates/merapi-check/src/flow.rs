@@ -123,6 +123,7 @@ struct Alive {
     facts: FlowFacts,
     legacy_exhaustive: bool,
     missing_cases: bool,
+    live_breaks: Vec<TargetId>,
 }
 
 enum Nested<'e> {
@@ -477,6 +478,9 @@ impl Alive {
             }
             StmtKind::Synchronized { body, .. } => self.stats(&body.stmts),
             StmtKind::Break(t) => {
+                if self.alive == Liveness::Alive {
+                    self.live_breaks.push(*t);
+                }
                 self.pending.push(Jump::Break(*t));
                 self.alive = Liveness::Dead;
             }
@@ -504,6 +508,7 @@ pub(crate) fn stmt_can_complete(file: FileId, s: &Stmt) -> bool {
         facts: FlowFacts::default(),
         legacy_exhaustive: false,
         missing_cases: false,
+        live_breaks: Vec::new(),
     };
     flow.scan_stat(s);
     flow.alive != Liveness::Dead
@@ -520,9 +525,10 @@ pub(crate) fn breaks_to(file: FileId, s: &Stmt, target: TargetId) -> bool {
         facts: FlowFacts::default(),
         legacy_exhaustive: false,
         missing_cases: false,
+        live_breaks: Vec::new(),
     };
     flow.scan_stat(s);
-    flow.pending.contains(&Jump::Break(target))
+    flow.live_breaks.contains(&target)
 }
 
 pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
@@ -536,6 +542,7 @@ pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
         facts: FlowFacts::default(),
         legacy_exhaustive: false,
         missing_cases: false,
+        live_breaks: Vec::new(),
     };
     flow.stats(&block.stmts);
     flow.alive != Liveness::Dead
@@ -552,6 +559,7 @@ pub(crate) fn block_facts(file: FileId, block: &Block) -> FlowFacts {
         facts: FlowFacts::default(),
         legacy_exhaustive: false,
         missing_cases: false,
+        live_breaks: Vec::new(),
     };
     flow.stats(&block.stmts);
     flow.facts
@@ -568,6 +576,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
         facts: FlowFacts::default(),
         legacy_exhaustive: types.syms.javac < 26,
         missing_cases: types.syms.javac >= 28,
+        live_breaks: Vec::new(),
     };
     for statics in [true, false] {
         for entry in unit.init_order.iter().filter(|e| e.is_static == statics) {

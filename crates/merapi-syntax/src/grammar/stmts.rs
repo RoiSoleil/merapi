@@ -640,7 +640,9 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
                     let range = p.last_declarator_name.unwrap_or(start);
                     p.push_error_force(range, messages::VARIABLE_NOT_ALLOWED);
                 }
-                Some(CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL) => {
+                Some(
+                    CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL,
+                ) => {
                     p.push_error(start, messages::CLASS_NOT_ALLOWED, vec![]);
                 }
                 Some(_) => p.push_error(start, messages::SWITCH_CASE_UNEXPECTED_STATEMENT, vec![]),
@@ -668,11 +670,11 @@ fn case_label(p: &mut Parser<'_>, allow_default: bool) -> (bool, bool) {
     }
     let m = p.start();
     let pm = p.start();
-    let has_mods = modifiers(p).is_some();
+    let mods = exprs::pattern_modifiers(p);
     let is_pattern =
-        has_mods || super::types::analyze_pattern(p, 0) == super::types::PatternResult::Pattern;
+        mods.any() || super::types::analyze_pattern(p, 0) == super::types::PatternResult::Pattern;
     if is_pattern {
-        exprs::pattern_rest(p, pm);
+        exprs::pattern_rest(p, pm, mods);
         m.complete(p, CASE_PATTERN);
         return (true, false);
     }

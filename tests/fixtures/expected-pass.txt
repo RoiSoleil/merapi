@@ -778,3 +778,8 @@ errors/switch-expression-jumps
 errors/switch-wrong-break
 errors/restricted-type-names
 errors/switch-wrong-yield
+errors/pattern-binding-clash
+errors/pattern-modifiers
+errors/guard-assignments
+errors/pattern-infer-bounds
+errors/binding-scope-dead-break
