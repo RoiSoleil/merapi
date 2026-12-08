@@ -74,7 +74,34 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !keeps {
             self.bindings = Default::default();
         }
-        v
+        self.bad_class_use(v, e.syntax())
+    }
+
+    fn bad_class_use(&mut self, v: Expr, node: &SyntaxNode) -> Expr {
+        if v.is_error() {
+            return v;
+        }
+        let params: &[Type] = match &v.kind {
+            ExprKind::Invoke { param_types, .. } => param_types,
+            _ => &[],
+        };
+        let bad = params
+            .iter()
+            .chain(std::iter::once(&v.ty))
+            .filter_map(|t| match t {
+                Type::Class(_) => self.types().erasure(t).class_id(),
+                _ => None,
+            })
+            .find(|&c| crate::enter::is_bad_class_file(self.model(), c));
+        let Some(class) = bad else {
+            return v;
+        };
+        let pos = pref(node);
+        if let Some(d) = crate::enter::bad_class_file(self.model(), class, self.span_at(pos, node))
+        {
+            self.diags.push(d);
+        }
+        Expr::error(v.pos)
     }
 
     fn early_field_select(&mut self, this: &SyntaxNode, class: ClassId) -> bool {
@@ -823,6 +850,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         if cands.is_empty() && crate::enter::is_bad_class_file(self.model(), site_class) {
+            if let Some(d) = crate::enter::bad_class_file(self.model(), site_class, at) {
+                self.diags.push(d);
+            }
             return Expr::error(pos);
         }
         if cands.is_empty() {

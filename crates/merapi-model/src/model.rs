@@ -1405,6 +1405,24 @@ impl Model {
         self.class_entry(class).name
     }
 
+    pub(crate) fn class_file_signature(&self, class: ClassId) -> Option<String> {
+        let ClassSource::ClassPath(i) = self.source(class) else {
+            return None;
+        };
+        let name = self.class_name(class);
+        let bytes = self.class_path[*i as usize].read(name.as_str()).ok()??;
+        let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;
+        let cp = &cf.constant_pool;
+        cf.attributes
+            .iter()
+            .find_map(|raw| match raw.decode(cp).ok()? {
+                merapi_classfile::Attribute::Signature(index) => {
+                    cp.utf8(index).ok().map(|t| t.to_str_lossy().to_string())
+                }
+                _ => None,
+            })
+    }
+
     pub fn completion_failed(&self, class: ClassId) -> bool {
         self.class_entry(class)
             .info_cell()

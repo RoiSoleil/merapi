@@ -534,18 +534,35 @@ fn read_class_inner(
     if strict && let Some(c) = collector.as_mut() {
         c.reject_param_annotations(name.as_str());
     }
-    let rejected =
-        |collector: &mut Option<Collector>, detail: &mut Option<BadClassDetail>| match collector
-            .as_mut()
-            .and_then(|c| c.error.take())
+    let rejected = |collector: &mut Option<Collector>, detail: &mut Option<BadClassDetail>| {
+        if let Some(c) = collector.as_mut()
+            && c.error.is_some()
         {
+            let outers = c.enclosing_classes();
+            if !outers.is_empty() {
+                let module = model.class_module(class);
+                let signatures = outers
+                    .into_iter()
+                    .map(|outer| {
+                        let sig = model
+                            .find_class(module, &outer)
+                            .and_then(|id| model.class_file_signature(id))
+                            .unwrap_or_default();
+                        (outer, sig)
+                    })
+                    .collect();
+                c.rerender(cp, signatures);
+            }
+        }
+        match collector.as_mut().and_then(|c| c.error.take()) {
             Some(d) => {
                 let text = d.text.clone();
                 *detail = Some(d);
                 Err(text)
             }
             None => Ok(()),
-        };
+        }
+    };
     if cf.access_flags & 0x8000 != 0 {
         return Err("module-info is not a class".to_string());
     }

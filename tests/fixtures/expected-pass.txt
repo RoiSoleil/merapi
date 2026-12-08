@@ -719,3 +719,11 @@ lints/classfile-bad-param-annotations-member
 lints/classfile-bad-param-annotations-member-order
 lints/classfile-bad-param-annotations-member-deep
 errors/bad-class-file-import
+errors/bad-class-file-use
+errors/bad-class-file-use-field
+errors/bad-class-file-use-condition
+lints/classfile-bad-param-annotations-where-bounds
+lints/classfile-bad-param-annotations-where-enclosing
+lints/classfile-bad-param-annotations-where-interface
+lints/classfile-bad-param-annotations-dollar-init
+lints/classfile-bad-param-annotations-dollar-class

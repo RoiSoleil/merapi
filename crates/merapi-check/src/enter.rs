@@ -5051,6 +5051,7 @@ impl TypeScope<'_> {
                 };
                 match self.member_type(owner, &name) {
                     Some(c) if via_type_var && !self.sources.has_outer_instance(self.model, c) => c,
+                    Some(c) if is_bad_class_file(self.model, c) => c,
                     Some(c) => {
                         if self.sources.has_outer_instance(self.model, c) {
                             let declared = self.sources.outer_class(self.model, c);
@@ -5371,9 +5372,26 @@ impl TypeScope<'_> {
     }
 }
 
+fn class_file_names(model: &Model, class: ClassId) -> (String, String) {
+    let internal = model.class_name(class);
+    let internal = internal.as_str();
+    if let Some((outer, name)) = internal.rsplit_once('$')
+        && let Some(outer_id) = model.find_class(model.class_module(class), outer)
+        && model
+            .complete(outer_id)
+            .is_ok_and(|info| info.member_classes.contains(&class))
+    {
+        let (_, qualified) = class_file_names(model, outer_id);
+        return (name.to_string(), format!("{qualified}.{name}"));
+    }
+    let simple = internal.rsplit('/').next().unwrap_or(internal);
+    (simple.to_string(), internal.replace('/', "."))
+}
+
 pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {
     matches!(model.source(class), merapi_model::ClassSource::ClassPath(_))
         && model.complete(class).is_err_and(|e| e.detail.is_some())
+        && model.class_file_path(class).is_some()
 }
 
 pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
@@ -5383,15 +5401,12 @@ pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnos
     let error = model.complete(class).err()?;
     let detail = error.detail.as_ref()?;
     let path = model.class_file_path(class)?;
-    let internal = model.class_name(class);
-    let internal = internal.as_str();
-    let simple = internal.rsplit('/').next().unwrap_or(internal);
-    let simple = simple.rsplit('$').next().unwrap_or(simple);
+    let (simple, qualified) = class_file_names(model, class);
     let mut d = Diagnostic::error(messages::CANT_ACCESS_BAD_CLASS_FILE)
         .arg(simple)
         .arg(path.to_string_lossy().into_owned())
         .arg(detail.text.clone())
-        .arg(internal.replace(['/', '$'], "."))
+        .arg(qualified)
         .arg(detail.raw.clone())
         .at(at);
     d.where_clause = detail.where_clause.clone();

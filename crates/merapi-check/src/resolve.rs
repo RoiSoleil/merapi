@@ -871,6 +871,9 @@ impl Attr<'_, '_> {
                     return Resolved::Type(m);
                 }
                 if crate::enter::is_bad_class_file(model, c) {
+                    if let Some(d) = crate::enter::bad_class_file(model, c, at) {
+                        self.diags.push(d);
+                    }
                     return Resolved::Error;
                 }
                 let location = self.types().location(c);
@@ -930,6 +933,12 @@ impl Attr<'_, '_> {
                         let Some(class) = self.types().erasure(t).class_id() else {
                             return Resolved::Error;
                         };
+                        if crate::enter::is_bad_class_file(model, class) {
+                            if let Some(d) = crate::enter::bad_class_file(model, class, at) {
+                                self.diags.push(d);
+                            }
+                            return Resolved::Error;
+                        }
                         let lookup = self.lookup_field(class, &name, class);
                         if let FieldLookup::Ambiguous(a, b) = lookup {
                             self.ambiguous_field(a, b, &name, at);

@@ -322,6 +322,9 @@ errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/bad-class-file-import
+errors/bad-class-file-use
+errors/bad-class-file-use-condition
+errors/bad-class-file-use-field
 errors/bad-operands
 errors/candidate-scope-order
 errors/cant-resolve-method-args
@@ -506,6 +509,8 @@ lints/cast-polymorphic
 lints/classfile
 lints/classfile-annotation-type
 lints/classfile-bad-param-annotations
+lints/classfile-bad-param-annotations-dollar-class
+lints/classfile-bad-param-annotations-dollar-init
 lints/classfile-bad-param-annotations-field
 lints/classfile-bad-param-annotations-generic
 lints/classfile-bad-param-annotations-leak
@@ -514,6 +519,9 @@ lints/classfile-bad-param-annotations-member-deep
 lints/classfile-bad-param-annotations-member-order
 lints/classfile-bad-param-annotations-nested
 lints/classfile-bad-param-annotations-owner
+lints/classfile-bad-param-annotations-where-bounds
+lints/classfile-bad-param-annotations-where-enclosing
+lints/classfile-bad-param-annotations-where-interface
 lints/classfile-enum-default
 lints/classfile-inner-classes
 lints/classfile-jar

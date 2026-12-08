@@ -269,7 +269,6 @@ pub(crate) struct Collector {
 struct Strict {
     this_name: String,
     member_inner: bool,
-    interface: bool,
     class_signature: Option<String>,
     field: Symbol,
     name: Symbol,
@@ -277,6 +276,33 @@ struct Strict {
     access: u16,
     is_member: bool,
     members: Vec<Member>,
+    outer_signatures: Vec<(String, String)>,
+    unresolved: bool,
+}
+
+impl Strict {
+    fn this_display(&self, raw: bool) -> String {
+        let own = self
+            .members
+            .iter()
+            .find(|m| m.inner == self.this_name && !m.outer_failed);
+        match own {
+            Some(_) if raw => Printer {
+                raw,
+                vars: Vec::new(),
+                members: &self.members,
+            }
+            .class_name(&self.this_name),
+            Some(m) => m.name.clone(),
+            None if raw => self.this_name.replace('/', "."),
+            None => self
+                .this_name
+                .rsplit('/')
+                .next()
+                .unwrap_or(&self.this_name)
+                .to_string(),
+        }
+    }
 }
 
 struct Member {
@@ -294,7 +320,13 @@ struct Printer<'a> {
     members: &'a [Member],
 }
 
-type TypeParams = Vec<(String, Vec<String>)>;
+struct TypeParam {
+    name: String,
+    bounds: Vec<String>,
+    used: Vec<String>,
+}
+
+type TypeParams = Vec<TypeParam>;
 
 impl Printer<'_> {
     fn member(&self, internal: &str) -> Option<&Member> {
@@ -426,6 +458,7 @@ impl Printer<'_> {
             let name = std::str::from_utf8(&s[*at..end]).ok()?.to_string();
             *at = end + 1;
             let mut bounds = Vec::new();
+            let outer = std::mem::take(&mut self.vars);
             if s.get(*at) != Some(&b':') {
                 bounds.push(self.ty(s, at)?);
             }
@@ -433,7 +466,8 @@ impl Printer<'_> {
                 *at += 1;
                 bounds.push(self.ty(s, at)?);
             }
-            out.push((name, bounds));
+            let used = std::mem::replace(&mut self.vars, outer);
+            out.push(TypeParam { name, bounds, used });
         }
         *at += 1;
         Some(out)
@@ -476,7 +510,6 @@ impl Collector {
         self.strict = Some(Strict {
             this_name: this_name.to_string(),
             member_inner: false,
-            interface: self.notes.access & 0x0200 != 0,
             class_signature: None,
             field: Symbol::intern(""),
             name: Symbol::intern(""),
@@ -484,6 +517,8 @@ impl Collector {
             access: 0,
             is_member: false,
             members: Vec::new(),
+            outer_signatures: Vec::new(),
+            unresolved: false,
         });
     }
 
@@ -495,20 +530,16 @@ impl Collector {
         }
     }
 
-    fn method_display(&self, cp: &ConstantPool<'_>, raw: bool) -> (String, String) {
+    fn method_display(&self, cp: &ConstantPool<'_>, raw: bool) -> (String, String, bool) {
         let Some(strict) = &self.strict else {
-            return (String::new(), String::new());
+            return (String::new(), String::new(), false);
         };
         let simple = |name: &str| {
             let simple = name.rsplit('/').next().unwrap_or(name);
             simple.rsplit('$').next().unwrap_or(simple).to_string()
         };
         let name = if strict.name.as_str() == "<init>" {
-            if raw {
-                strict.this_name.replace(['/', '$'], ".")
-            } else {
-                simple(&strict.this_name)
-            }
+            strict.this_display(raw)
         } else {
             strict.name.as_str().to_string()
         };
@@ -548,56 +579,105 @@ impl Collector {
         let prefix = if tparams.is_empty() {
             String::new()
         } else {
-            let names: Vec<&str> = tparams.iter().map(|(n, _)| n.as_str()).collect();
+            let names: Vec<&str> = tparams.iter().map(|p| p.name.as_str()).collect();
             format!("<{}>", names.join(","))
         };
         let shown = format!("{prefix}{name}({})", params.join(","));
         if raw {
-            return (shown, String::new());
+            return (shown, String::new(), false);
         }
-        let mut order: Vec<String> = tparams.iter().map(|(n, _)| n.clone()).collect();
+        let mut seeds: Vec<String> = tparams.iter().map(|p| p.name.clone()).collect();
         for v in &printer.vars {
-            if !order.contains(v) {
-                order.push(v.clone());
+            if !seeds.contains(v) {
+                seeds.push(v.clone());
             }
         }
-        let mut class_params = Vec::new();
+        let mut scopes: Vec<(String, TypeParams)> = vec![(format!("method {shown}"), tparams)];
+        let this_kind = format!("class {}", simple(&strict.this_name));
+        let mut sigs: Vec<(String, &str)> = Vec::new();
         if let Some(sig) = &strict.class_signature {
+            sigs.push((this_kind, sig));
+        }
+        for (outer, sig) in &strict.outer_signatures {
+            sigs.push((format!("class {}", printer.class_name(outer)), sig));
+        }
+        for (owner, sig) in sigs {
             let mut at = 0;
-            class_params = printer
+            let params = printer
                 .type_params(sig.as_bytes(), &mut at)
                 .unwrap_or_default();
+            scopes.push((owner, params));
         }
-        let mut lines = Vec::new();
-        let mut names = Vec::new();
-        for v in &order {
-            let (bounds, owner) = if let Some((_, b)) = tparams.iter().find(|(n, _)| n == v) {
-                (b.clone(), format!("method {shown}"))
-            } else if let Some((_, b)) = class_params.iter().find(|(n, _)| n == v) {
-                let kind = if strict.interface {
-                    "interface"
-                } else {
-                    "class"
-                };
-                (b.clone(), format!("{kind} {}", simple(&strict.this_name)))
-            } else {
+        let find = |v: &str| {
+            scopes
+                .iter()
+                .find_map(|(owner, ps)| ps.iter().find(|p| p.name == v).map(|p| (owner, p)))
+        };
+        let mut order: Vec<String> = Vec::new();
+        let mut stack: Vec<String> = seeds.into_iter().rev().collect();
+        let mut unresolved = false;
+        while let Some(v) = stack.pop() {
+            if order.contains(&v) {
+                continue;
+            }
+            let Some((_, p)) = find(&v) else {
+                unresolved = true;
                 continue;
             };
-            names.push(v.clone());
-            lines.push(format!(
-                "\n    {v} extends {} declared in {owner}",
-                bounds.join(",")
-            ));
+            order.push(v);
+            for u in p.used.iter().rev() {
+                stack.push(u.clone());
+            }
         }
-        if names.is_empty() {
-            return (shown, String::new());
+        let mut lines = Vec::new();
+        for v in &order {
+            let Some((owner, p)) = find(v) else {
+                continue;
+            };
+            let bounds = if p.bounds.is_empty() {
+                "Object".to_string()
+            } else {
+                p.bounds.join(",")
+            };
+            lines.push(format!("\n    {v} extends {bounds} declared in {owner}"));
         }
-        let head = if names.len() == 1 {
-            format!("\n  where {} is a type-variable:", names[0])
+        if order.is_empty() {
+            return (shown, String::new(), unresolved);
+        }
+        let head = if order.len() == 1 {
+            format!("\n  where {} is a type-variable:", order[0])
         } else {
-            format!("\n  where {} are type-variables:", names.join(","))
+            format!("\n  where {} are type-variables:", order.join(","))
         };
-        (shown, head + &lines.concat())
+        (shown, head + &lines.concat(), unresolved)
+    }
+
+    pub(crate) fn enclosing_classes(&self) -> Vec<String> {
+        let Some(strict) = &self.strict else {
+            return Vec::new();
+        };
+        if !strict.unresolved {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut current = strict.this_name.as_str();
+        while let Some(m) = strict
+            .members
+            .iter()
+            .find(|m| m.inner == current && !m.is_static)
+        {
+            out.push(m.outer.clone());
+            current = &m.outer;
+        }
+        out
+    }
+
+    pub(crate) fn rerender(&mut self, cp: &ConstantPool<'_>, signatures: Vec<(String, String)>) {
+        if let Some(strict) = &mut self.strict {
+            strict.outer_signatures = signatures;
+            strict.unresolved = false;
+        }
+        self.bad_param_annotations(cp);
     }
 
     pub(crate) fn begin_field(&mut self, name: Symbol) {
@@ -616,17 +696,7 @@ impl Collector {
                 strict.field.as_str().to_string(),
                 strict.field.as_str().to_string(),
             ),
-            Place::Class => {
-                let simple = strict
-                    .this_name
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&strict.this_name);
-                (
-                    simple.rsplit('$').next().unwrap_or(simple).to_string(),
-                    strict.this_name.replace(['/', '$'], "."),
-                )
-            }
+            Place::Class => (strict.this_display(false), strict.this_display(true)),
         };
         self.error = Some(BadClassDetail {
             text: format!("bad RuntimeInvisibleParameterAnnotations attribute: {text}"),
@@ -636,8 +706,11 @@ impl Collector {
     }
 
     fn bad_param_annotations(&mut self, cp: &ConstantPool<'_>) {
-        let (text, where_clause) = self.method_display(cp, false);
-        let (raw, _) = self.method_display(cp, true);
+        let (text, where_clause, unresolved) = self.method_display(cp, false);
+        let (raw, _, _) = self.method_display(cp, true);
+        if let Some(strict) = &mut self.strict {
+            strict.unresolved = unresolved;
+        }
         self.error = Some(BadClassDetail {
             text: format!("bad RuntimeInvisibleParameterAnnotations attribute: {text}"),
             raw: format!("(compiler.misc.bad.runtime.invisible.param.annotations: {raw})"),
