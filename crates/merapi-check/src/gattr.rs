@@ -351,7 +351,7 @@ impl Attr<'_, '_> {
             "unchecked",
             messages::UNCHECKED_VARARGS_NON_REIFIABLE,
             at,
-            &[shown],
+            &[shown, ast::token_name(&tok).to_string()],
         );
     }
 

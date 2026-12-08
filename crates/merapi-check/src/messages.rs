@@ -1220,7 +1220,7 @@ pub const UNCHECKED_VARARGS_NON_REIFIABLE: MessageKey = MessageKey {
     code: "W2010",
     merapi: "possible heap pollution from the parameterized varargs type `{0}`",
     javac: "Possible heap pollution from parameterized vararg type {0}",
-    ecj: "Type safety: Potential heap pollution via varargs parameter {0}",
+    ecj: "Type safety: Potential heap pollution via varargs parameter {1}",
     raw: "compiler.warn.unchecked.varargs.non.reifiable.type: {0}",
 };
 

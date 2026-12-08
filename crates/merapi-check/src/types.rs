@@ -55,6 +55,7 @@ pub struct Symtab {
     pub class: ClassId,
     pub raw: bool,
     pub javac: u32,
+    pub ecj: bool,
 }
 
 impl Symtab {
@@ -75,6 +76,7 @@ impl Symtab {
             class: class("java/lang/Class"),
             raw,
             javac,
+            ecj: false,
         }
     }
 
@@ -527,7 +529,7 @@ impl<'a> Types<'a> {
     }
 
     pub fn where_clause(&self, tys: &[Type]) -> String {
-        if self.syms.raw {
+        if self.syms.raw || self.syms.ecj {
             return String::new();
         }
         let mut vars = Vec::new();

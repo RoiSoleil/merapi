@@ -1217,7 +1217,11 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),
         anon_next,
-        syms: Symtab::new(model, options.raw_diags, options.javac),
+        syms: {
+            let mut syms = Symtab::new(model, options.raw_diags, options.javac);
+            syms.ecj = options.ecj.active;
+            syms
+        },
         options,
     });
     let mut kept = Vec::with_capacity(classes.len());
