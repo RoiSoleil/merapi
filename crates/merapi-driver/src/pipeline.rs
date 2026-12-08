@@ -1365,10 +1365,7 @@ pub fn compile(
         }
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
-        let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();
-        attributed.sort_by_key(|(i, _)| {
-            sources_db.classes()[*i].node.kind != merapi_syntax::SyntaxKind::PACKAGE_DECL
-        });
+        let attributed: Vec<_> = attributed.into_iter().flatten().collect();
         for (_, a) in &attributed {
             reporter.emit(&a.annotate_diagnostics);
         }
@@ -1515,7 +1512,17 @@ pub fn compile(
         .into_iter()
         .partition(|(k, _)| *k != u64::MAX);
         let mut early_classfile = early_classfile.into_iter().peekable();
-        for (((i, a), flow), ecj) in attributed.into_iter().zip(flows).zip(ecj_warnings) {
+        let mut results: Vec<_> = attributed
+            .into_iter()
+            .zip(flows)
+            .zip(ecj_warnings)
+            .collect();
+        if options.ecj.is_none() {
+            results.sort_by_key(|(((i, _), _), _)| {
+                sources_db.classes()[*i].node.kind != merapi_syntax::SyntaxKind::PACKAGE_DECL
+            });
+        }
+        for (((i, a), flow), ecj) in results {
             if !deferred_lints.is_empty()
                 && let Some(node) = sources_db.class_node(i)
             {
