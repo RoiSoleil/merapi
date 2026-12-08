@@ -1136,6 +1136,10 @@ pub fn compile(
                         }
                     })
                     .unwrap_or_default(),
+                exhaustive_details: !options
+                    .flags
+                    .iter()
+                    .any(|f| f == "-XDexhaustivityMaxBaseChecks=0"),
             },
         );
         let sources_db = entered.sources.clone();

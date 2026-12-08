@@ -87,6 +87,7 @@ fn raw_argument(out: &mut String, arg: &str, conversion: &str) {
         "args" if arg == "no arguments" => out.push_str("compiler.misc.no.args"),
         _ if arg == "unnamed package" => out.push_str("compiler.misc.unnamed.package"),
         "file" => out.push_str(raw_file_name(arg)),
+        _ if arg == "<null>" => out.push_str("compiler.misc.type.null"),
         "tok" => out.push_str(match arg {
             "<identifier>" => "token.identifier",
             "<character>" => "token.character",

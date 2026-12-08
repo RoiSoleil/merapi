@@ -300,6 +300,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             return false;
         }
         if expr_ty.is_primitive() || patt_ty.is_primitive() {
+            if self.primitive_patterns_removed()
+                && !(expr_ty.is_primitive() && patt_ty.is_primitive() && expr_ty == patt_ty)
+            {
+                let args = [self.display(expr_ty), self.display(patt_ty)];
+                self.error(messages::PATTERN_NOT_APPLICABLE, at, &args);
+                return false;
+            }
             return true;
         }
         if conv == Conversion::Unchecked {

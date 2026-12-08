@@ -1873,6 +1873,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let v = self.value(&e);
         let target = self.resolve_type_node(&ty);
         self.validate_type(&ty, &target, false);
+        if v.is_error() && target.is_primitive() && self.primitive_patterns_removed() {
+            self.class_or_array_required(ty.syntax(), &target);
+        }
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }

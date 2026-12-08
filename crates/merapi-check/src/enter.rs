@@ -42,6 +42,7 @@ pub struct CheckOptions {
     pub lints: u64,
     pub record_uses: bool,
     pub ecj: EcjChecks,
+    pub exhaustive_details: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

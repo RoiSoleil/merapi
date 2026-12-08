@@ -595,9 +595,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     }
                                 }
                             } else if kind == SelKind::Error {
-                                let mark = self.diags.len();
-                                let _ = self.value(&e);
-                                self.diags.truncate(mark);
+                                if seltype.is_primitive() && self.primitive_patterns_removed() {
+                                    let v = self.value(&e);
+                                    if !v.is_error() {
+                                        let ty = v.ty.clone();
+                                        let c = self.assign_convert(v, &seltype, e.syntax());
+                                        if let (false, Some(k)) = (c.is_error(), c.constant) {
+                                            pats.push((CaseLabel::Const(k, ty), lpos));
+                                        }
+                                    }
+                                } else {
+                                    let mark = self.diags.len();
+                                    let _ = self.value(&e);
+                                    self.diags.truncate(mark);
+                                }
                             } else if pattern_switch {
                                 self.pattern_switch_constant(
                                     &e,
@@ -615,6 +626,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             } else if let Some(c) = self.case_constant(
                                 &e,
                                 switch_kind,
+                                &seltype,
                                 &label_ty,
                                 &mut seen,
                                 cpos,
@@ -661,12 +673,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 guard_expr.as_ref().is_none_or(|g| {
                                     g.constant.as_ref().and_then(Const::as_bool) == Some(true)
                                 }) && !label.guard().is_some_and(|_| guard_expr.is_none());
-                            let erased_pt = self.types().erasure(&primary);
+                            let erased_pt =
+                                if primary.is_primitive() && self.primitive_patterns_removed() {
+                                    Type::Error
+                                } else {
+                                    self.types().erasure(&primary)
+                                };
                             let is_record = matches!(pattern.kind, PatternKind::Record { .. });
                             let unconditional = unguarded
                                 && !is_record
                                 && !matches!(erased_pt, Type::Error)
-                                && self.unconditionally_exact(&seltype, &erased_pt);
+                                && if self.primitive_patterns_removed() {
+                                    let boxed = match self.types().erasure(&seltype) {
+                                        Type::Primitive(p) => self.syms().boxed(p),
+                                        t => t,
+                                    };
+                                    self.types().is_subtype(&boxed, &erased_pt)
+                                } else {
+                                    self.unconditionally_exact(&seltype, &erased_pt)
+                                };
                             if unconditional {
                                 if has_unconditional {
                                     self.error(
@@ -760,7 +785,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         self.scopes.pop();
         self.targets.pop();
-        if pattern_switch {
+        let error_primitive_patterns = kind == SelKind::Error
+            && seltype.is_primitive()
+            && self.primitive_patterns_removed()
+            && cases.iter().any(|c| {
+                c.pats
+                    .iter()
+                    .any(|(l, _)| matches!(l, CaseLabel::Pattern(_) | CaseLabel::Null))
+            });
+        if pattern_switch || error_primitive_patterns {
             self.check_case_structure(&cases, &label_positions, &case_nodes, has_default);
             self.check_dominance(&cases, &label_positions, &case_nodes, unconditional_label);
         }
@@ -768,12 +801,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         let needs_exhaustive = pattern_switch;
         let mut exhaustive = false;
         let mut missing = Vec::new();
-        if !unconditional && (expression || needs_exhaustive) && kind != SelKind::Error {
-            let (ok, m) = self.exhausts(&seltype, &cases, boolean_switch);
+        let error_primitive = kind == SelKind::Error
+            && seltype.is_primitive()
+            && self.primitive_patterns_removed();
+        if !unconditional
+            && (expression || needs_exhaustive || error_primitive_patterns)
+            && (kind != SelKind::Error || error_primitive)
+        {
+            let (ok, m) =
+                self.exhausts(&seltype, &cases, boolean_switch && !error_primitive);
             exhaustive = ok;
-            missing = m;
+            missing = if self.cx.sources.options.exhaustive_details {
+                m
+            } else {
+                Vec::new()
+            };
         }
-        if kind == SelKind::Error {
+        if kind == SelKind::Error && !error_primitive {
             exhaustive = true;
         }
         let temps = match kind {
@@ -946,7 +990,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .map(Type::Primitive)
                     .unwrap_or_else(|| t.clone()),
             };
+            if !seltype.is_primitive()
+                && self
+                    .assign_convert(v.clone(), seltype, e.syntax())
+                    .is_error()
+            {
+                return;
+            }
             self.assign_convert(v, &prim, e.syntax())
+        } else if self.primitive_patterns_removed() && self.syms().unboxed(seltype).is_some() {
+            if self
+                .assign_convert(v.clone(), seltype, e.syntax())
+                .is_error()
+            {
+                return;
+            }
+            v
         } else {
             v
         };
@@ -1277,6 +1336,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         &mut self,
         e: &ast::Expr,
         kind: SwitchKind,
+        seltype: &Type,
         label_ty: &Type,
         seen: &mut Vec<Const>,
         case_pos: TextSize,
@@ -1287,6 +1347,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         let at = self.span_of(e.syntax());
+        if kind == SwitchKind::Int
+            && !seltype.is_primitive()
+            && self
+                .assign_convert(v.clone(), seltype, e.syntax())
+                .is_error()
+        {
+            return None;
+        }
         let v = self.assign_convert(v, label_ty, e.syntax());
         if v.is_error() {
             return None;
