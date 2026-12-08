@@ -760,6 +760,30 @@ pub const STRICT_FIELD_NOT_INITIALIZED_BEFORE_SUPER: MessageKey = MessageKey {
     raw: "compiler.err.strict.field.not.have.been.initialized.before.super: {0}",
 };
 
+pub const NON_CANONICAL_CONSTRUCTOR_INVOKE_ANOTHER_CONSTRUCTOR: MessageKey = MessageKey {
+    code: "M2665",
+    merapi: "constructor is not canonical, so it must invoke another constructor of class `{0}`",
+    javac: "constructor is not canonical, so it must invoke another constructor of class {0}",
+    ecj: "A non-canonical constructor must invoke another constructor of the same class",
+    raw: "compiler.err.non.canonical.constructor.invoke.another.constructor: {0}",
+};
+
+pub const FIRST_STATEMENT_MUST_BE_CALL_TO_ANOTHER_CONSTRUCTOR: MessageKey = MessageKey {
+    code: "M2666",
+    merapi: "constructor is not canonical, so its first statement must invoke another constructor of class `{0}`",
+    javac: "constructor is not canonical, so its first statement must invoke another constructor of class {0}",
+    ecj: "A non-canonical constructor must start with an explicit invocation to a constructor",
+    raw: "compiler.err.first.statement.must.be.call.to.another.constructor: {0}",
+};
+
+pub const CALL_MUST_BE_FIRST_STMT_IN_CTOR: MessageKey = MessageKey {
+    code: "M2667",
+    merapi: "call to {0} must be the first statement in a constructor",
+    javac: "call to {0} must be first statement in constructor",
+    ecj: "Constructor call must be the first statement in a constructor",
+    raw: "compiler.err.call.must.be.first.stmt.in.ctor: {0}",
+};
+
 pub const VALUE_FINALIZE: MessageKey = MessageKey {
     code: "M2663",
     merapi: "value classes cannot declare a `finalize` method",

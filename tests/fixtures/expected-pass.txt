@@ -739,3 +739,8 @@ lints/preview28-value-serial
 lints/preview28-classfile
 errors/preview28-classfile-disabled
 basic/preview28-paren-this-assign
+errors/record-ctor-invocation
+errors/record-non-canonical-ctor
+errors/preview28-compact-ctor-super
+errors/preview28-record-ctor-invocation
+errors/late-super-paren-this

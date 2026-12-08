@@ -391,8 +391,14 @@ pub fn method(
                 let level = cx.sources.options.source;
                 if early > 0 && !feature.allowed_in(level) {
                     let pos = crate::attr::pref(mc.syntax());
-                    attr.diags
-                        .push(feature.diagnostic(level, node_span(cx.file, pos, mc.syntax())));
+                    let at = node_span(cx.file, pos, mc.syntax());
+                    attr.diags.push(if cx.sources.options.javac < 22 {
+                        Diagnostic::error(crate::messages::CALL_MUST_BE_FIRST_STMT_IN_CTOR)
+                            .arg(mc.name().map(|t| t.text().to_string()).unwrap_or_default())
+                            .at(at)
+                    } else {
+                        feature.diagnostic(level, at)
+                    });
                 }
                 let saved = std::mem::replace(&mut attr.in_prologue, true);
                 attr.prologue_returned = false;

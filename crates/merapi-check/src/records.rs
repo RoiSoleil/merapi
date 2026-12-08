@@ -393,6 +393,34 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
             );
             return out;
         }
+        let body = match member {
+            ast::Member::ConstructorDecl(c) => c.body(),
+            ast::Member::CompactConstructorDecl(c) => c.body(),
+            _ => None,
+        };
+        let ctor_call = |s: ast::Stmt| match s {
+            ast::Stmt::ExprStmt(es) => matches!(
+                es.expr(),
+                Some(ast::Expr::MethodCall(mc)) if mc.is_constructor_invocation()
+            ),
+            _ => false,
+        };
+        let calls_ctor = body.is_some_and(|b| {
+            if cx.sources.options.javac >= 22 {
+                b.statements().any(ctor_call)
+            } else {
+                b.statements().next().is_some_and(ctor_call)
+            }
+        });
+        if calls_ctor && (!cx.sources.options.value_classes() || kind == CanonicalKind::Compact) {
+            out.push(
+                Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
+                    .arg("canonical")
+                    .arg(record_name.clone())
+                    .arg("canonical constructor must not contain explicit constructor invocation")
+                    .at(at),
+            );
+        }
         if kind == CanonicalKind::Explicit
             && let ast::Member::ConstructorDecl(c) = member
         {
@@ -418,6 +446,35 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                         .at(at),
                 );
             }
+        }
+        return out;
+    }
+    if let ast::Member::ConstructorDecl(c) = member {
+        let this_call = |s: &ast::Stmt| match s {
+            ast::Stmt::ExprStmt(es) => matches!(
+                es.expr(),
+                Some(ast::Expr::MethodCall(mc)) if mc.is_constructor_invocation()
+                    && mc.name().is_some_and(|t| t.kind() == merapi_syntax::SyntaxKind::THIS_KW)
+            ),
+            _ => false,
+        };
+        let stmts: Vec<ast::Stmt> = c
+            .body()
+            .map(|b| b.statements().collect())
+            .unwrap_or_default();
+        let key = if cx.sources.options.javac >= 22 {
+            (!stmts.iter().any(this_call))
+                .then_some(messages::NON_CANONICAL_CONSTRUCTOR_INVOKE_ANOTHER_CONSTRUCTOR)
+        } else {
+            (!stmts.first().is_some_and(this_call))
+                .then_some(messages::FIRST_STATEMENT_MUST_BE_CALL_TO_ANOTHER_CONSTRUCTOR)
+        };
+        if let Some(key) = key {
+            out.push(
+                Diagnostic::error(key)
+                    .arg(cx.types.display(&Type::class(cx.class)))
+                    .at(at),
+            );
         }
         return out;
     }
