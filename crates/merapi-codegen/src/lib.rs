@@ -468,7 +468,15 @@ pub fn generate(
             .collect();
         cb.attributes.push(Attr::PermittedSubclasses(permitted));
     }
-    let inner = inner_classes(model, unit, &mut cb, attr_start, &annos.descriptors);
+    let identity = unit.preview && opts.value_classes;
+    let inner = inner_classes(
+        model,
+        unit,
+        &mut cb,
+        attr_start,
+        &annos.descriptors,
+        identity,
+    );
     if !inner.is_empty() {
         cb.attributes.push(Attr::InnerClasses(inner));
     }
@@ -708,6 +716,7 @@ fn inner_classes(
     cb: &mut ClassBuilder,
     attr_start: u16,
     annotation_descriptors: &[String],
+    identity: bool,
 ) -> Vec<InnerClass> {
     let mut names: Vec<Vec<u8>> = Vec::new();
     let count = cb.pool.len() as u16;
@@ -819,7 +828,7 @@ fn inner_classes(
                 inner_class,
                 outer_class,
                 inner_name,
-                access_flags: if unit.preview { 0x0039 } else { 0x0019 },
+                access_flags: if identity { 0x0039 } else { 0x0019 },
             });
             continue;
         }
@@ -842,7 +851,7 @@ fn inner_classes(
         let mut flags = info.flags.0 & 0x761F;
         if flags & Flags::INTERFACE.0 != 0 {
             flags |= Flags::ABSTRACT.0;
-        } else if unit.preview && !info.flags.contains(Flags::VALUE_CLASS) {
+        } else if identity && !info.flags.contains(Flags::VALUE_CLASS) {
             flags |= Flags::SUPER.0;
         }
         out.push(InnerClass {
