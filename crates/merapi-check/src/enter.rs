@@ -4120,12 +4120,21 @@ impl Sources {
     ) -> Option<Span> {
         let index = self.class_index(class)?;
         let file = self.files[self.classes()[index].file].file;
-        let nodes: Vec<SyntaxNode> = match params {
-            Some(params) => params.syntax().children().collect(),
-            None => self.decl(index)?.syntax().descendants().collect(),
+        let lists: Vec<ast::TypeParameters> = match params {
+            Some(params) => vec![params],
+            None => self
+                .members(index)
+                .iter()
+                .filter_map(|m| match m {
+                    ast::Member::MethodDecl(md) => md.type_parameters(),
+                    ast::Member::ConstructorDecl(c) => c.type_parameters(),
+                    _ => None,
+                })
+                .collect(),
         };
-        nodes
-            .into_iter()
+        lists
+            .iter()
+            .flat_map(|l| l.syntax().children())
             .filter_map(ast::TypeParameter::cast)
             .find(|p| {
                 p.name()
