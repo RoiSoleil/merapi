@@ -562,25 +562,33 @@ fn classfile_warnings(
 
 fn merge_classfile(
     diagnostics: &[Diagnostic],
-    warnings: &mut std::iter::Peekable<std::vec::IntoIter<(u64, Diagnostic)>>,
+    warnings: &mut Vec<(u64, Diagnostic)>,
     unit: usize,
+    own_only: bool,
 ) -> Vec<Diagnostic> {
+    let unit = unit as u64;
+    let due = |k: u64, pos: Option<u32>| {
+        let u = k >> 32;
+        let here = u == unit && pos.is_none_or(|p| (k as u32) < p);
+        here || (!own_only && u < unit)
+    };
+    let mut take = |pos: Option<u32>, out: &mut Vec<Diagnostic>| {
+        let (taken, rest): (Vec<_>, Vec<_>) = std::mem::take(warnings)
+            .into_iter()
+            .partition(|(k, _)| due(*k, pos));
+        *warnings = rest;
+        out.extend(taken.into_iter().map(|(_, w)| w));
+    };
     let mut out = Vec::with_capacity(diagnostics.len());
     for d in diagnostics {
         let pos = d
             .primary
             .as_ref()
             .map_or(u32::MAX, |l| u32::from(l.span.range.start()));
-        while let Some((_, w)) = warnings.next_if(|(k, _)| {
-            (k >> 32) < unit as u64 || (k >> 32) == unit as u64 && (*k as u32) < pos
-        }) {
-            out.push(w);
-        }
+        take(Some(pos), &mut out);
         out.push(d.clone());
     }
-    while let Some((_, w)) = warnings.next_if(|(k, _)| (k >> 32) <= unit as u64) {
-        out.push(w);
-    }
+    take(None, &mut out);
     out
 }
 
@@ -1511,7 +1519,7 @@ pub fn compile(
         }
         .into_iter()
         .partition(|(k, _)| *k != u64::MAX);
-        let mut early_classfile = early_classfile.into_iter().peekable();
+        let mut early_classfile = early_classfile;
         let mut results: Vec<_> = attributed
             .into_iter()
             .zip(flows)
@@ -1546,8 +1554,15 @@ pub fn compile(
                     &sources_db,
                     &a.diagnostics,
                 ));
-            } else if early_classfile.peek().is_some() {
-                reporter.emit(&merge_classfile(&a.diagnostics, &mut early_classfile, i));
+            } else if !early_classfile.is_empty() {
+                let package_info =
+                    sources_db.classes()[i].node.kind == merapi_syntax::SyntaxKind::PACKAGE_DECL;
+                reporter.emit(&merge_classfile(
+                    &a.diagnostics,
+                    &mut early_classfile,
+                    i,
+                    package_info,
+                ));
             } else {
                 reporter.emit(&a.diagnostics);
             }
@@ -1619,6 +1634,7 @@ pub fn compile(
         reporter.emit(&preview_classfiles(&model, options, &reporter));
         if classfile_notes {
             let late: Vec<Diagnostic> = early_classfile
+                .into_iter()
                 .chain(late_classfile)
                 .chain(classfile_warnings(
                     &model,
