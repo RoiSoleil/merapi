@@ -6,6 +6,7 @@ basic/annotations
 basic/anon-init-exceptions
 basic/anonymous-extends-type-annotations
 basic/anonymous-inner-qualified-owner
+basic/anonymous-local-super-in-constructor-prologue
 basic/arith-int
 basic/arith-wide
 basic/array-clone

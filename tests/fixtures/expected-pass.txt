@@ -903,3 +903,4 @@ errors/method-reference-qualifier-checks
 errors/multiple-case-patterns-source-21
 errors/deprecated-annotation-no-effect
 errors/import-unqualified-name
+basic/anonymous-local-super-in-constructor-prologue
