@@ -775,3 +775,11 @@ pub const OVERRIDE_UNCHECKED_THROWN: MessageKey = MessageKey {
     ecj: "Exception {1} is not compatible with throws clause in {0}",
     raw: "compiler.warn.override.unchecked.thrown: {0:frag}, {1}",
 };
+
+pub const INEXACT_NON_VARARGS_CALL: MessageKey = MessageKey {
+    code: "W4091",
+    merapi: "non-varargs call of a varargs method with an inexact argument type for the last parameter; cast to `{0}` for a varargs call, or to `{1}` for a non-varargs call",
+    javac: "non-varargs call of varargs method with inexact argument type for last parameter;\n  cast to {0} for a varargs call\n  cast to {1} for a non-varargs call and to suppress this warning",
+    ecj: "Type {1} of the last argument to the method should explicitly be cast to {1} for the invocation of a varargs method. It could alternatively be cast to {0} for a varargs invocation",
+    raw: "compiler.warn.inexact.non-varargs.call: {0}, {1}",
+};

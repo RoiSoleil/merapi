@@ -1421,6 +1421,48 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub fn warn_inexact_varargs(
+        &mut self,
+        cand: &crate::resolve::Cand,
+        phase: u8,
+        args: &[Expr],
+        list: Option<&ast::ArgList>,
+    ) {
+        if phase >= 3
+            || self.speculative
+            || !cand.flags.contains(Flags::VARARGS)
+            || cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC)
+        {
+            return;
+        }
+        let (Some(last), Some(var_param @ Type::Array(elem))) = (args.last(), cand.params.last())
+        else {
+            return;
+        };
+        if args.len() != cand.params.len() {
+            return;
+        }
+        let types = self.types();
+        if matches!(
+            types.is_subtype_unchecked(&last.ty, elem),
+            crate::generics::Conversion::No
+        ) || types.erasure(var_param) == types.erasure(&last.ty)
+        {
+            return;
+        }
+        let shown = [types.display(elem), types.display(var_param)];
+        let pos = list
+            .and_then(|l| l.args().last())
+            .map_or(last.pos, |a| pref(a.syntax()));
+        let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
+        self.diags.push(
+            Diagnostic::warning(crate::lint_messages::INEXACT_NON_VARARGS_CALL)
+                .arg(shown[0].clone())
+                .arg(shown[1].clone())
+                .at(at),
+        );
+    }
+
     pub fn warn_unsafe_varargs_args(
         &mut self,
         cand: &crate::resolve::Cand,

@@ -1244,6 +1244,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.ret = ret;
             args
         } else {
+            self.warn_inexact_varargs(&cand, phase, &args, mc.args().as_ref());
             self.warn_unsafe_varargs_args(&cand, phase, &args);
             self.convert_args(&cand, phase, args, pos)
         };
@@ -1658,6 +1659,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some(clazz) = &identity_new {
                     self.identity_type_node(&created, clazz);
                 }
+                self.warn_inexact_varargs(&cand, phase, &args, arg_list.as_ref());
                 self.identity_args(cand.method, cand.flags, &args, arg_list);
                 self.warn_unsafe_varargs_args(&cand, phase, &args);
                 let args = self.convert_args(&cand, phase, args, pos);
@@ -1717,6 +1719,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
         self.diags.extend(diags);
+        if self.new_wildcard_args(&ct, &created) {
+            let _ = self.call_args(n.args());
+            return Expr::error(pos);
+        }
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
         if diamond {
             self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));

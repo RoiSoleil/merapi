@@ -876,3 +876,17 @@ errors/private-member-via-type-variable
 errors/unchecked-thrown-override
 errors/source-24-early-assignment
 errors/annotated-type-qualifier
+errors/inexact-varargs-call
+errors/text-block-escaped-trailing-space
+errors/deprecated-annotation-element
+errors/ambiguous-static-import-field
+errors/generic-method-same-signature
+errors/merged-abstract-thrown
+errors/new-with-wildcard-type-arguments
+errors/diamond-anonymous-inaccessible-argument
+errors/type-variable-member-type-ambiguity
+errors/static-class-from-parameterized-qualifier
+errors/intersection-bound-captured-returns
+errors/array-creation-with-type-arguments
+errors/lambda-constant-return-ambiguity
+errors/erased-cast-to-inaccessible-class

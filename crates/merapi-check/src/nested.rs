@@ -1025,6 +1025,17 @@ impl<'a> Attr<'a, '_> {
         if diamond && !feature.allowed_in(level) {
             self.diamond_source_error(&ct, &created, feature.fragment(level));
         }
+        if self.new_wildcard_args(&ct, &created) {
+            if let Type::Class(c) = &created
+                && let Some(w) = c.args.iter().find(|a| matches!(a, Type::Wildcard(_)))
+            {
+                let at = self.span_at(start(ct.syntax()), ct.syntax());
+                let shown = self.display(w);
+                self.error(messages::TYPE_FOUND_REQ_EXACT, at, &[shown]);
+            }
+            let _ = self.call_args(n.args());
+            return Expr::error(pos);
+        }
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
         if diamond {
             self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));
@@ -1099,6 +1110,10 @@ impl<'a> Attr<'a, '_> {
                 return Expr::error(pos);
             };
             let mut allparams = Vec::new();
+            let inferred_args = match &inferred {
+                Type::Class(c) => c.args.to_vec(),
+                _ => Vec::new(),
+            };
             let mut cur = Some(&inferred);
             let mut first = true;
             while let Some(Type::Class(c)) = cur {
@@ -1135,6 +1150,23 @@ impl<'a> Attr<'a, '_> {
             }
             if self.speculative {
                 return Expr::new(ExprKind::Error, inferred, pos);
+            }
+            if let Some((c, owner, flags)) = inferred_args
+                .iter()
+                .find_map(|t| self.inaccessible_member_class(t))
+            {
+                let env_node = node
+                    .parent()
+                    .filter(|p| p.kind() == ARG_LIST)
+                    .and_then(|p| p.parent())
+                    .unwrap_or_else(|| node.clone());
+                let at = self.span_at(crate::attr::pref(&env_node), &env_node);
+                let key = Self::access_error_key(flags);
+                let shown = [
+                    self.types().class_symbol(c),
+                    self.types().class_symbol(owner),
+                ];
+                self.error(key, at, &shown);
             }
             if sup_info.is_interface() {
                 info.superclass = Some(self.syms().object_type());
@@ -1352,6 +1384,35 @@ impl<'a> Attr<'a, '_> {
         });
         let at = self.diamond_span(ct);
         self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
+    }
+
+    fn inaccessible_member_class(&self, t: &Type) -> Option<(ClassId, ClassId, Flags)> {
+        let c = match t {
+            Type::Array(e) => return self.inaccessible_member_class(e),
+            Type::Class(c) => c.class,
+            _ => return None,
+        };
+        let info = self.model().complete(c).ok()?;
+        let merapi_model::Nesting::Member { outer } = info.nesting else {
+            return None;
+        };
+        (!self.accessible(outer, info.flags, outer)).then_some((c, outer, info.flags))
+    }
+
+    pub fn new_wildcard_args(&mut self, ct: &ast::ClassType, created: &Type) -> bool {
+        let Type::Class(c) = created else {
+            return false;
+        };
+        let Some(w) = c.args.iter().find(|a| matches!(a, Type::Wildcard(_))) else {
+            return false;
+        };
+        let pos = ct
+            .type_arguments()
+            .map_or_else(|| start(ct.syntax()), |a| start(a.syntax()));
+        let at = self.span_at(pos, ct.syntax());
+        let shown = self.display(w);
+        self.error(messages::TYPE_FOUND_REQ_EXACT, at, &[shown]);
+        true
     }
 
     pub fn diamond_inner_raw(

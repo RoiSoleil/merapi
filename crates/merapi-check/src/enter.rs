@@ -3392,7 +3392,9 @@ impl Sources {
                                 );
                             }
                         }
-                        if let Some(dup) = self.duplicate_method(&lcx, &methods, name, &params) {
+                        if let Some(dup) =
+                            self.duplicate_method(&lcx, &methods, name, &params, &mtype_params)
+                        {
                             diagnostics.push(
                                 Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
                                     .arg("method")
@@ -3511,7 +3513,9 @@ impl Sources {
                             class: id,
                             vars: &type_vars,
                         };
-                        if let Some(dup) = self.duplicate_method(&lcx, &methods, name, &params) {
+                        if let Some(dup) =
+                            self.duplicate_method(&lcx, &methods, name, &params, &ctype_params)
+                        {
                             diagnostics.push(
                                 Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
                                     .arg("constructor")
@@ -3906,14 +3910,17 @@ impl Sources {
         methods: &[MethodInfo],
         name: Symbol,
         params: &[Type],
+        tparams: &[TypeVarId],
     ) -> Option<usize> {
         methods.iter().position(|m| {
             m.name == name
                 && m.params.len() == params.len()
-                && m.params
+                && (m
+                    .params
                     .iter()
                     .zip(params)
                     .all(|(a, b)| a.erasure(cx) == b.erasure(cx))
+                    || same_generic_args(cx, &m.type_params, &m.params, tparams, params))
         })
     }
 
@@ -5576,6 +5583,23 @@ impl TypeScope<'_> {
                                     .collect()
                             })
                             .unwrap_or_default();
+                        let found: Vec<ClassId> = bounds
+                            .iter()
+                            .filter_map(|b| b.class_id().and_then(|c| self.member_type(c, &name)))
+                            .collect();
+                        if let Some(&other) = found.iter().find(|&&c| c != found[0]) {
+                            let d = self
+                                .sources
+                                .ambiguity_args(self.model, &name, found[0], other)
+                                .into_iter()
+                                .fold(Diagnostic::error(messages::REF_AMBIGUOUS), Diagnostic::arg);
+                            let pos = first_token(ct.syntax(), DOT).map_or_else(
+                                || tok.text_range().start(),
+                                |d| d.text_range().start(),
+                            );
+                            diagnostics.push(d.at(span(self.file_id(), pos, pos)));
+                            return (Type::Error, false);
+                        }
                         bounds
                             .iter()
                             .find(|b| {
@@ -5640,13 +5664,36 @@ impl TypeScope<'_> {
                     }
                 }
             }
-            Some(q) => match self.type_or_package(ct, diagnostics, false) {
-                TypeOrPackage::Type(c) => {
-                    explicit_outer = self.inherited_member_outer(&q, c);
-                    c
+            Some(q) => {
+                let mut chain = vec![q.clone()];
+                while let Some(next) = chain.last().and_then(|x| x.qualifier()) {
+                    chain.push(next);
                 }
-                _ => return (Type::Error, false),
-            },
+                for x in chain.iter().rev() {
+                    if x.qualifier().is_some_and(|y| y.type_arguments().is_some())
+                        && let TypeOrPackage::Type(c) =
+                            self.type_or_package(x, &mut Vec::new(), false)
+                        && !self.sources.has_outer_instance(self.model, c)
+                    {
+                        let pos = first_token(x.syntax(), DOT).map_or_else(
+                            || crate::attr::start(x.syntax()),
+                            |d| d.text_range().start(),
+                        );
+                        diagnostics.push(
+                            Diagnostic::error(messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE)
+                                .at(span(self.file_id(), pos, pos)),
+                        );
+                        return (Type::Error, false);
+                    }
+                }
+                match self.type_or_package(ct, diagnostics, false) {
+                    TypeOrPackage::Type(c) => {
+                        explicit_outer = self.inherited_member_outer(&q, c);
+                        c
+                    }
+                    _ => return (Type::Error, false),
+                }
+            }
         };
         if let Some(d) = self.bad_class_access(ct, class) {
             diagnostics.push(d);
@@ -6020,4 +6067,54 @@ pub fn primitive_of(kind: merapi_syntax::SyntaxKind) -> Option<PrimitiveType> {
         DOUBLE_KW => PrimitiveType::Double,
         _ => return None,
     })
+}
+
+fn same_generic_args(
+    cx: &dyn TypeContext,
+    vars1: &[TypeVarId],
+    params1: &[Type],
+    vars2: &[TypeVarId],
+    params2: &[Type],
+) -> bool {
+    if vars1.is_empty() || vars1.len() != vars2.len() {
+        return false;
+    }
+    let bounds_match = vars1.iter().zip(vars2).all(|(a, b)| {
+        let (Some(ia), Some(ib)) = (cx.type_var(*a), cx.type_var(*b)) else {
+            return false;
+        };
+        let ba: Vec<&Type> = ia.bounds().collect();
+        let bb: Vec<Type> = ib.bounds().map(|t| rename_vars(t, vars2, vars1)).collect();
+        ba.len() == bb.len() && bb.iter().all(|t| ba.contains(&t))
+    });
+    bounds_match
+        && params1
+            .iter()
+            .zip(params2)
+            .all(|(a, b)| *a == rename_vars(b, vars2, vars1))
+}
+
+fn rename_vars(t: &Type, from: &[TypeVarId], to: &[TypeVarId]) -> Type {
+    match t {
+        Type::TypeVar(v) => match from.iter().position(|f| f == v) {
+            Some(i) => Type::TypeVar(to[i]),
+            None => t.clone(),
+        },
+        Type::Class(c) => Type::Class(std::sync::Arc::new(merapi_model::ClassType {
+            class: c.class,
+            args: c.args.iter().map(|a| rename_vars(a, from, to)).collect(),
+            outer: c.outer.as_ref().map(|o| rename_vars(o, from, to)),
+        })),
+        Type::Array(e) => Type::Array(std::sync::Arc::new(rename_vars(e, from, to))),
+        Type::Wildcard(w) => Type::Wildcard(std::sync::Arc::new(match &**w {
+            merapi_model::Wildcard::Unbounded => merapi_model::Wildcard::Unbounded,
+            merapi_model::Wildcard::Extends(b) => {
+                merapi_model::Wildcard::Extends(rename_vars(b, from, to))
+            }
+            merapi_model::Wildcard::Super(b) => {
+                merapi_model::Wildcard::Super(rename_vars(b, from, to))
+            }
+        })),
+        _ => t.clone(),
+    }
 }

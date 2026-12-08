@@ -522,6 +522,7 @@ impl Scan {
                         && has_token(&|k| k == PRIVATE_KW))
             }
             PERMITS_CLAUSE => !self.allows(Feature::SealedClasses),
+            ARRAY_CREATION_EXPR => has_token(&|k| k == TYPE_ARGUMENTS),
             RESOURCE => {
                 !self.allows(Feature::VarInTryWithResources)
                     && !has_token(&|k| k == VARIABLE_DECLARATOR)
@@ -681,6 +682,19 @@ impl Scan {
     }
 
     fn check(&mut self, n: &SyntaxNode) {
+        if n.kind() == ARRAY_CREATION_EXPR {
+            if let Some(args) = n.children().find(|c| c.kind() == TYPE_ARGUMENTS) {
+                let pos = args
+                    .children()
+                    .next()
+                    .map_or_else(|| args.text_range().start(), |a| a.text_range().start());
+                self.out.push(
+                    Diagnostic::error(messages::CANNOT_CREATE_ARRAY_WITH_TYPE_ARGUMENTS)
+                        .at(Span::new(self.file, TextRange::empty(pos))),
+                );
+            }
+            return;
+        }
         if n.kind() == PARAMETER && child_token(n, ELLIPSIS).is_some() {
             let after_name = child_token(n, IDENT).map(|t| t.text_range().end());
             if let Some(end) = after_name

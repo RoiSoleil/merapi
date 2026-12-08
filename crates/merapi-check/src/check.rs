@@ -966,8 +966,8 @@ impl ClassCx<'_> {
                 if !self.compatible_abstracts(
                     mt,
                     &mut out,
-                    &bounds[l],
-                    &bounds[m],
+                    &mt.capture(&bounds[l]),
+                    &mt.capture(&bounds[m]),
                     &site,
                     Some(pos),
                 ) {

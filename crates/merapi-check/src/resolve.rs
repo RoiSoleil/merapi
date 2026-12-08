@@ -98,14 +98,6 @@ pub struct Cand {
     pub via: Option<ClassId>,
 }
 
-pub fn thrown_types(info: &merapi_model::MethodInfo, model: &merapi_model::Model) -> Box<[Type]> {
-    info.throws
-        .iter()
-        .filter(|t| !matches!(t, Type::TypeVar(_)))
-        .map(|t| t.erasure(model))
-        .collect()
-}
-
 impl Cand {
     pub fn is_static(&self) -> bool {
         self.flags.contains(Flags::STATIC)
@@ -766,8 +758,13 @@ impl Attr<'_, '_> {
         let file = &self.cx.sources.files[self.cx.scope.file_index];
         let importing = model.lookup_package(file.module, file.package.as_str());
         let mut star: Option<(ClassId, FieldId)> = None;
+        let mut single: Option<(ClassId, FieldId)> = None;
         let mut ambiguous: Option<FieldId> = None;
         for (c, on_demand) in statics {
+            if on_demand && let Some((sc, sf)) = single {
+                let e = self.field_expr(sc, sf, None, pos, at, true);
+                return Resolved::Value(e);
+            }
             if let FieldLookup::Found(f) = self.lookup_field(c, &name, c)
                 && let Some(info) = model.field(f)
                 && info.flags.contains(Flags::STATIC)
@@ -784,11 +781,27 @@ impl Attr<'_, '_> {
                     {
                         continue;
                     }
-                    self.cx
-                        .sources
-                        .record_static_import(self.cx.scope.file_index, c, sym);
-                    let e = self.field_expr(c, f, None, pos, at, true);
-                    return Resolved::Value(e);
+                    match single {
+                        Some((_, prev)) if prev != f => {
+                            let var = format!("variable {name}");
+                            let first = self.types().class_symbol(prev.class);
+                            let second = self.types().class_symbol(f.class);
+                            self.error(
+                                messages::REF_AMBIGUOUS,
+                                at,
+                                &[name.clone(), var.clone(), first, var, second],
+                            );
+                            return Resolved::Error;
+                        }
+                        Some(_) => {}
+                        None => {
+                            self.cx
+                                .sources
+                                .record_static_import(self.cx.scope.file_index, c, sym);
+                            single = Some((c, f));
+                        }
+                    }
+                    continue;
                 }
                 match star {
                     Some((_, prev)) if prev != f && ambiguous.is_none() => {
@@ -806,6 +819,10 @@ impl Attr<'_, '_> {
                     None => star = Some((c, f)),
                 }
             }
+        }
+        if let Some((c, f)) = single {
+            let e = self.field_expr(c, f, None, pos, at, true);
+            return Resolved::Value(e);
         }
         if let Some((c, f)) = star {
             self.cx
@@ -1435,20 +1452,18 @@ impl Attr<'_, '_> {
                     if types.is_subclass(id.class, out[i].owner)
                         && self.accessible(id.class, info.flags, site)
                     {
-                        let merged =
-                            self.intersect_thrown(&out[i].thrown, &thrown_types(info, model));
                         let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                         candidate.method = Some(id);
+                        let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
                         candidate.thrown = merged.into_boxed_slice();
                         out[i] = candidate;
                         continue;
                     }
                 }
                 if both_abstract {
-                    let other = thrown_types(info, model);
-                    let merged = self.intersect_thrown(&out[i].thrown, &other);
                     let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                     candidate.method = Some(id);
+                    let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
                     let types = self.types();
                     let sub = |a: &[Type], b: &[Type]| {
                         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| types.is_subtype(x, y))

@@ -2960,3 +2960,19 @@ pub const CLASH_WITH_PKG_OF_SAME_NAME: MessageKey = MessageKey {
     ecj: "The type {1} collides with a package",
     raw: "compiler.err.clash.with.pkg.of.same.name: {0:kind}, {1}",
 };
+
+pub const TYPE_FOUND_REQ_EXACT: MessageKey = MessageKey {
+    code: "M2682",
+    merapi: "unexpected type: class or interface without bounds required, found `{0}`",
+    javac: "unexpected type\n  required: class or interface without bounds\n  found:    {0}",
+    ecj: "Cannot instantiate the type {0}",
+    raw: "compiler.err.type.found.req: {0}, (compiler.misc.type.req.exact)",
+};
+
+pub const CANNOT_CREATE_ARRAY_WITH_TYPE_ARGUMENTS: MessageKey = MessageKey {
+    code: "M2683",
+    merapi: "cannot create an array with type arguments",
+    javac: "cannot create array with type arguments",
+    ecj: "Syntax error on token \"<\", delete this token",
+    raw: "compiler.err.cannot.create.array.with.type.arguments",
+};

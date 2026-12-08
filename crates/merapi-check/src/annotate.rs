@@ -375,7 +375,15 @@ impl Attr<'_, '_> {
                 ok = false;
                 continue;
             };
-            let _ = deprecated;
+            if deprecated.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0)) {
+                self.check_deprecated_where(
+                    deprecated,
+                    ty,
+                    format!("{name}()"),
+                    String::new(),
+                    name_at,
+                );
+            }
             if assigned.iter().any(|(n, _)| *n == name) {
                 let shown = self.display(&Type::class(ty));
                 self.validation_error(
@@ -451,7 +459,7 @@ impl Attr<'_, '_> {
         ty: ClassId,
         name: Symbol,
         at: merapi_span::Span,
-    ) -> Option<(Type, bool)> {
+    ) -> Option<(Type, Flags)> {
         let model = self.model();
         if let Ok(info) = model.complete(ty)
             && let Some(m) = info
@@ -459,7 +467,7 @@ impl Attr<'_, '_> {
                 .iter()
                 .find(|m| m.name == name && m.params.is_empty() && !m.flags.contains(Flags::STATIC))
         {
-            return Some((m.ret.clone(), m.flags.contains(Flags::DEPRECATED)));
+            return Some((m.ret.clone(), m.flags));
         }
         let inherited = self
             .model()

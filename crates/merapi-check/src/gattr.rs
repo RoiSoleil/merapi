@@ -424,7 +424,7 @@ impl Attr<'_, '_> {
         self.check_deprecated_where(flags, owner, desc, String::new(), at);
     }
 
-    fn check_deprecated_where(
+    pub(crate) fn check_deprecated_where(
         &mut self,
         flags: merapi_model::Flags,
         owner: ClassId,

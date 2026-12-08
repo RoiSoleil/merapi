@@ -27,6 +27,7 @@ pub(crate) struct SpecReturn<'c> {
     pub pos: u32,
     pub at: TextSize,
     pub standalone: bool,
+    pub constant: Option<i32>,
 }
 
 pub(crate) struct LambdaBody<'c> {
@@ -535,6 +536,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     ty: v.ty.clone(),
                     pos: u32::from(pos),
                     at: v.pos,
+                    constant: int_constant(&v),
                 };
                 if let Some(cx) = self.lambda.as_mut() {
                     cx.returns.push(r);
@@ -717,6 +719,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         ty: v.ty.clone(),
                         pos,
                         at: v.pos,
+                        constant: int_constant(&v),
                     };
                     if let Some(cx) = self.lambda.as_mut() {
                         cx.returns.push(ret_spec);
@@ -730,6 +733,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         pos: u32::from(start(node)),
                         at: start(node),
                         standalone: true,
+                        constant: None,
                     };
                     if let Some(cx) = self.lambda.as_mut() {
                         cx.returns.push(ret_spec);
@@ -1218,6 +1222,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
             }
             if let Some(r) = r
                 && let Some(arg) = &r.arg
+                && !constant_assignable(cx, r.constant, ret)
             {
                 let thrown = self
                     .check_return_arg(cx, arg, ret, r.at)
@@ -1241,6 +1246,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                         MethodCheckDetail::functional(pos, "missing return value"),
                     ));
                 }
+                (Some(_), false) if constant_assignable(cx, r.constant, ret) => {}
                 (Some(arg), false) => {
                     let strict = std::mem::replace(&mut cx.strict, false);
                     let checked =
@@ -1273,6 +1279,37 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         cx.strict = strict;
         checked
     }
+}
+
+fn int_constant(v: &Expr) -> Option<i32> {
+    match v.ty {
+        Type::Primitive(
+            merapi_model::PrimitiveType::Int
+            | merapi_model::PrimitiveType::Short
+            | merapi_model::PrimitiveType::Char
+            | merapi_model::PrimitiveType::Byte,
+        ) => v.constant.as_ref().and_then(|c| c.as_int()),
+        _ => None,
+    }
+}
+
+fn constant_assignable(cx: &ArgCheck<'_, '_>, constant: Option<i32>, ret: &Type) -> bool {
+    let Some(value) = constant else {
+        return false;
+    };
+    let target = match ret {
+        Type::Primitive(p) => Some(*p),
+        Type::Class(_) => cx.types.unboxed_type(ret),
+        _ => None,
+    };
+    matches!(
+        target,
+        Some(
+            p @ (merapi_model::PrimitiveType::Byte
+            | merapi_model::PrimitiveType::Short
+            | merapi_model::PrimitiveType::Char)
+        ) if crate::types::fits(p, value)
+    )
 }
 
 pub(crate) fn stuck_vars_of(
