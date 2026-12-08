@@ -468,6 +468,7 @@ errors/inherit-final-keeps-supertype
 errors/inherited-inner-class-in-own-header
 errors/inherited-method-clashes
 errors/initializer-complete
+errors/inner-constructor-reference-without-this
 errors/inner-static-declarations-below-16
 errors/instanceof-reifiable-source-15
 errors/instanceof-unconditional-pattern-source-20
@@ -494,6 +495,7 @@ errors/local-interface-source-15
 errors/lossy
 errors/member-class-modifiers
 errors/merged-abstract-thrown
+errors/method-reference-qualifier-checks
 errors/method-type-var-bound-cycle
 errors/missing-return
 errors/missing-symbol

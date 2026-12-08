@@ -898,3 +898,5 @@ errors/instanceof-reifiable-source-15
 errors/class-type-required
 errors/interface-field-type-variable
 errors/local-interface-source-15
+errors/inner-constructor-reference-without-this
+errors/method-reference-qualifier-checks

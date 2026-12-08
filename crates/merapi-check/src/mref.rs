@@ -1074,6 +1074,57 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             return Expr::error(pos);
         }
+        if lookup.kind == Kind::Static
+            && matches!(&q, Qual::Type(Type::Class(c)) if !c.args.is_empty())
+            && let Some(targs_node) = node
+                .children_with_tokens()
+                .take_while(|e| e.kind() != merapi_syntax::SyntaxKind::COLON2)
+                .filter_map(|e| e.into_node())
+                .find_map(|n| {
+                    n.descendants()
+                        .find(|d| d.kind() == merapi_syntax::SyntaxKind::TYPE_ARGUMENTS)
+                })
+        {
+            let at = self.span_at(start(&targs_node), node);
+            let frag =
+                "The method reference has a parameterized qualifier but refers to a static method"
+                    .to_string();
+            self.error(
+                messages::INVALID_MREF,
+                at,
+                &[
+                    "method".to_string(),
+                    "parameterized qualifier on static method reference".to_string(),
+                    frag,
+                ],
+            );
+            return Expr::error(pos);
+        }
+        if lookup.kind == Kind::Ctor
+            && !self.speculative
+            && let Some(class) = lookup.site.class_id()
+            && self.cx.sources.has_outer_instance(self.model(), class)
+            && self
+                .outer_instance_of(class, false, Some(at), pos)
+                .is_none()
+        {
+            return Expr::error(pos);
+        }
+        if matches!(q, Qual::Super(..))
+            && let Some(id) = lookup.method
+            && let Some(info) = self.model().method(id)
+            && info.flags.contains(Flags::ABSTRACT)
+            && !info.flags.contains(Flags::STATIC)
+        {
+            let desc = format!("{}({})", info.name, self.types().display_list(&info.params));
+            let owner = self.types().class_symbol(id.class);
+            self.error(
+                messages::ABSTRACT_CANT_BE_ACCESSED_DIRECTLY,
+                at,
+                &["method".to_string(), desc, owner],
+            );
+            return Expr::error(pos);
+        }
         let void = matches!(desc.ret, Type::Void);
         let target = if void {
             Target::None

@@ -480,6 +480,7 @@ errors/local-interface-source-15
 errors/lossy
 errors/member-class-modifiers
 errors/merged-abstract-thrown
+errors/method-reference-qualifier-checks
 errors/method-type-var-bound-cycle
 errors/missing-return
 errors/missing-symbol
