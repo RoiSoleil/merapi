@@ -371,7 +371,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn compressed_functional(&mut self, e: &MethodCheckError) -> bool {
-        if !self.cx.sources.options.compact_diags {
+        if !self.cx.sources.options.compact_diags && !self.syms().ecj {
             return false;
         }
         let MethodCheckError::ArgMismatch {
@@ -389,7 +389,23 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.cx.file,
             merapi_span::TextRange::empty(merapi_span::TextSize::from(pos)),
         );
-        self.error(messages::COMPRESSED_PROB, at, &[frag.clone(), frag]);
+        let mut inner = detail;
+        while let merapi_types::MethodCheckDetail::Functional {
+            nested: Some(n), ..
+        } = inner
+        {
+            inner = n;
+        }
+        let ecj = match inner {
+            merapi_types::MethodCheckDetail::InconvertibleTypes { found, req }
+            | merapi_types::MethodCheckDetail::PossibleLossOfPrecision { found, req } => format!(
+                "Type mismatch: cannot convert from {} to {}",
+                self.display(found),
+                self.display(req)
+            ),
+            _ => frag.clone(),
+        };
+        self.error(messages::COMPRESSED_PROB, at, &[frag, ecj]);
         true
     }
 

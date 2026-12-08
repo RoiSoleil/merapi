@@ -1972,7 +1972,13 @@ impl Attr<'_, '_> {
         } else {
             name.to_string()
         };
-        let args_text = if args.is_empty() {
+        let ecj = self.syms().ecj;
+        let args_text = if ecj {
+            args.iter()
+                .map(|a| self.display(&a.ty))
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else if args.is_empty() {
             "no arguments".to_string()
         } else {
             self.arg_list(args)
@@ -2009,7 +2015,17 @@ impl Attr<'_, '_> {
             let mut numbered_tys = c.params.clone();
             numbered_tys.push(owner_ty.clone());
             let (required, reason, owner_shown) = self.numbered(&numbered_tys, || {
-                let required = if c.params.is_empty() {
+                let required = if ecj {
+                    let mut shown: Vec<String> =
+                        c.params.iter().map(|p| self.types().display(p)).collect();
+                    if c.varargs
+                        && let Some(last) = shown.last_mut()
+                        && let Some(base) = last.strip_suffix("[]")
+                    {
+                        *last = format!("{base}...");
+                    }
+                    shown.join(", ")
+                } else if c.params.is_empty() {
                     "no arguments".to_string()
                 } else {
                     self.types().display_list(&c.params)

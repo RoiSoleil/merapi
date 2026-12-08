@@ -348,3 +348,32 @@ fn final_assignments_after_errors_read_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn inapplicable_single_candidates_read_like_ecj() {
+    let src = "import java.util.function.Function;
+class D {
+  void one(int x) {}
+  void vararg(int... xs) {}
+  void fun(Function<String, Integer> f) {}
+  void use() {
+    one(\"s\");
+    vararg(\"a\", \"b\");
+    one();
+    fun(s -> s);
+  }
+}
+";
+    let Some(lines) = ecj_problems(&[("D.java", src)], &["--release", "25"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The method one(int) in the type D is not applicable for the arguments (String)",
+            "The method vararg(int...) in the type D is not applicable for the arguments (String, String)",
+            "The method one(int) in the type D is not applicable for the arguments ()",
+            "Type mismatch: cannot convert from String to Integer",
+        ]
+    );
+}
