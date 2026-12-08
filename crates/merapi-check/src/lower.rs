@@ -21,6 +21,7 @@ struct Nest {
     frame_owner: FxHashMap<u32, usize>,
     free: Vec<Option<Vec<Free>>>,
     visiting: FxHashSet<usize>,
+    legacy: Vec<Option<(TextSize, Free)>>,
 }
 
 impl Nest {
@@ -84,6 +85,10 @@ impl Nest {
                 }
                 _ => {}
             });
+        }
+        if let Some((pos, f)) = self.legacy[c].clone() {
+            seq += 1;
+            found.push((pos, seq, f));
         }
         for (pos, d) in news {
             if d == c || self.within(d, c) {
@@ -877,13 +882,141 @@ fn outer_this_name(
     Symbol::intern(&name)
 }
 
+fn has_outer_instance(
+    units: &[ClassUnit],
+    index: &FxHashMap<ClassId, usize>,
+    class: ClassId,
+) -> bool {
+    index
+        .get(&class)
+        .is_some_and(|&d| units[d].nest.has_outer_this)
+}
+
+fn legacy_trigger(
+    model: &Model,
+    units: &[ClassUnit],
+    index: &FxHashMap<ClassId, usize>,
+    outer: &[Option<usize>],
+    c: usize,
+) -> Option<TextSize> {
+    let within = |mut a: usize| loop {
+        if a == c {
+            return true;
+        }
+        match outer[a] {
+            Some(o) => a = o,
+            None => return false,
+        }
+    };
+    let enclosing = |owner: ClassId| {
+        let mut cur = Some(c);
+        while let Some(i) = cur {
+            if units[i].class == owner {
+                return true;
+            }
+            cur = outer[i];
+        }
+        false
+    };
+    let mut first: Option<TextSize> = None;
+    let sup_outer = model
+        .complete(units[c].class)
+        .ok()
+        .and_then(|info| info.superclass.as_ref().and_then(|t| t.class_id()))
+        .is_some_and(|s| has_outer_instance(units, index, s));
+    if sup_outer {
+        first = Some(units[c].decl_pos);
+    }
+    for (u, unit) in units.iter().enumerate() {
+        if !within(u) {
+            continue;
+        }
+        walk_unit(unit, &mut |e, _| {
+            let hit = match &e.kind {
+                ExprKind::Local(_)
+                | ExprKind::Captured { .. }
+                | ExprKind::This
+                | ExprKind::OuterThis { .. } => true,
+                ExprKind::StaticField { named, .. } => *named,
+                ExprKind::Invoke {
+                    receiver: None,
+                    method,
+                    ..
+                } => enclosing(method.owner),
+                ExprKind::New { class, .. } => has_outer_instance(units, index, *class),
+                _ => false,
+            };
+            if hit && first.is_none_or(|p| e.pos < p) {
+                first = Some(e.pos);
+            }
+        });
+    }
+    first
+}
+
+enum Legacy {
+    Capture(TextSize, Free),
+    Outer,
+}
+
+fn legacy_outer_this(
+    model: &Model,
+    units: &[ClassUnit],
+    index: &FxHashMap<ClassId, usize>,
+    outer: &[Option<usize>],
+    instance_outer: &[Option<usize>],
+    c: usize,
+) -> Option<Legacy> {
+    let anonymous = model
+        .complete(units[c].class)
+        .is_ok_and(|info| matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }));
+    if !units[c].nest.local || !anonymous {
+        return None;
+    }
+    let k = outer[c]?;
+    let target = instance_outer[k]?;
+    if !units[k].nest.has_outer_this {
+        return None;
+    }
+    let at = units[c].decl_pos;
+    let ctor = units[k].methods.iter().find(|m| {
+        matches!(m.kind, MethodKind::Constructor { .. })
+            && m.body.as_ref().is_some_and(|b| m.pos <= at && at <= b.end)
+    })?;
+    let mut in_lambda = false;
+    crate::nested::walk_stmts(&ctor.body.as_ref()?.stmts, &mut |e, _| {
+        if let ExprKind::Lambda(l) = &e.kind
+            && e.pos <= at
+            && at <= l.body.end
+        {
+            in_lambda = true;
+        }
+    });
+    if in_lambda {
+        return None;
+    }
+    let pos = legacy_trigger(model, units, index, outer, c)?;
+    if units[c].nest.has_outer_this && instance_outer[c] == Some(target) {
+        return Some(Legacy::Outer);
+    }
+    Some(Legacy::Capture(
+        pos,
+        Free {
+            frame: ctor.frame,
+            local: LocalId(ctor.locals.len() as u32),
+            name: outer_this_name(units, instance_outer, outer, k),
+            ty: Type::class(units[target].class),
+        },
+    ))
+}
+
 fn serializable(model: &Model, class: ClassId) -> bool {
     model
         .find("java/io/Serializable")
         .is_some_and(|s| model.is_subclass(class, s).unwrap_or(false))
 }
 
-pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
+pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16, javac: u32) {
     let index: FxHashMap<ClassId, usize> = units
         .iter()
         .enumerate()
@@ -910,12 +1043,24 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             }
         }
     }
+    let mut legacy_capture = vec![None; units.len()];
+    let mut legacy_outer = vec![false; units.len()];
+    if javac < 22 {
+        for c in 0..units.len() {
+            match legacy_outer_this(model, units, &index, &outer, &instance_outer, c) {
+                Some(Legacy::Capture(pos, f)) => legacy_capture[c] = Some((pos, f)),
+                Some(Legacy::Outer) => legacy_outer[c] = true,
+                None => {}
+            }
+        }
+    }
     let mut nest = Nest {
         index: index.clone(),
         outer: outer.clone(),
         frame_owner,
         free: vec![None; units.len()],
         visiting: FxHashSet::default(),
+        legacy: legacy_capture,
     };
     let mut captured: Vec<Vec<CapturedVar>> = Vec::with_capacity(units.len());
     for c in 0..units.len() {
@@ -961,7 +1106,13 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
             if !units[c].nest.has_outer_this {
                 return None;
             }
-            let name = outer_this_name(units, &instance_outer, &outer, c);
+            let name = match outer[c] {
+                Some(k) if legacy_outer[c] => Symbol::intern(&format!(
+                    "val${}",
+                    outer_this_name(units, &instance_outer, &outer, k)
+                )),
+                _ => outer_this_name(units, &instance_outer, &outer, c),
+            };
             Some(MemberRef {
                 owner: units[c].class,
                 name,
@@ -1108,7 +1259,11 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
         let outer_field = rw.outer_this[c];
         let value_class = units[c].flags.contains(Flags::VALUE_CLASS);
         let stores_outer = outer_field.is_some()
-            && (!optimize || rw.used[c] || serializable(model, units[c].class) || value_class);
+            && (!optimize
+                || rw.used[c]
+                || legacy_outer[c]
+                || serializable(model, units[c].class)
+                || value_class);
         let strict = if value_class { Flags::STRICT.0 } else { 0 };
         let unit = &mut units[c];
         for v in &caps {
@@ -1153,7 +1308,12 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                 m.signature = Some(Symbol::intern(&sig));
             }
             if outer_param.is_some() {
-                let mut flags = vec![(Flags::FINAL.0 | Flags::MANDATED.0) as u16];
+                let outer_flag = if legacy_outer[c] {
+                    Flags::SYNTHETIC.0
+                } else {
+                    Flags::MANDATED.0
+                };
+                let mut flags = vec![(Flags::FINAL.0 | outer_flag) as u16];
                 let declared_count = m.params.len() - 1 - cps.len();
                 for &p in &m.params[1..1 + declared_count] {
                     let f = if m.locals[p.index()].is_final {
@@ -1208,6 +1368,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                     pos,
                 });
             }
+            let captured_stores = pre.len();
             if let (Some(p), Some(f)) = (outer_param, outer_field) {
                 let oty = Type::class(rw.classes[instance_outer[c].unwrap_or(c)]);
                 let mut value = Expr::new(ExprKind::Local(p), oty.clone(), pos);
@@ -1240,6 +1401,10 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16) {
                         pos,
                     });
                 }
+            }
+            if javac < 22 && pre.len() > captured_stores {
+                let outer_stores = pre.len() - captured_stores;
+                pre.rotate_right(outer_stores);
             }
             if pre.is_empty() {
                 continue;

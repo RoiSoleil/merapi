@@ -958,3 +958,4 @@ errors/lower-error-call-args-flow
 errors/find-type-annotations
 errors/record-generic-members
 lints/lower-error-call-this-escape-find
+basic/anon-in-inner-ctor-captures

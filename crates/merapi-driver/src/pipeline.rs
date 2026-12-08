@@ -1737,7 +1737,7 @@ pub fn compile(
         }
         nests
             .par_iter_mut()
-            .for_each(|units| merapi_check::lower_nest(&model, units, major_version));
+            .for_each(|units| merapi_check::lower_nest(&model, units, major_version, jdk));
         nests.par_iter_mut().for_each(|units| {
             for unit in units.iter_mut() {
                 merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version, jdk);
