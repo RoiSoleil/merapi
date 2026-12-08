@@ -76,32 +76,33 @@ pub(crate) fn signature_deprecations(
         }
         out.extend(attr.diags);
     };
-    let resolver = Attr::new(cx, false);
-    let resolve = |t: Option<ast::Type>| {
-        t.map(|t| {
-            let mut ignored = Vec::new();
-            resolver.scope.resolve_type(&t, &mut ignored)
-        })
-    };
-    let component_types_resolved: Vec<_> = components.iter().map(|c| resolve(c.ty())).collect();
-    let canonical = members.iter().position(|m| match m {
-        ast::Member::CompactConstructorDecl(_) => true,
-        ast::Member::ConstructorDecl(c) => {
-            let params: Vec<_> = c
-                .parameters()
+    let erased_components: Vec<Type> = cx
+        .header
+        .record
+        .as_ref()
+        .map(|r| {
+            r.components
                 .iter()
-                .flat_map(|l| l.params())
-                .map(|p| resolve(p.ty()))
-                .collect();
-            params.len() == component_types_resolved.len()
-                && params
-                    .iter()
-                    .zip(&component_types_resolved)
-                    .all(|(a, b)| match (a, b) {
-                        (Some(a), Some(b)) => resolver.types().is_same_type(a, b),
-                        _ => false,
-                    })
-        }
+                .map(|(_, t, _)| cx.types.erasure(t))
+                .collect()
+        })
+        .unwrap_or_default();
+    let canonical = members.iter().enumerate().position(|(member, m)| match m {
+        ast::Member::CompactConstructorDecl(_) => true,
+        ast::Member::ConstructorDecl(_) => cx
+            .header
+            .methods
+            .iter()
+            .position(|s| *s == crate::enter::MethodSource::Declared { member })
+            .and_then(|i| cx.info.methods.get(i))
+            .is_some_and(|info| {
+                info.params.len() == erased_components.len()
+                    && info
+                        .params
+                        .iter()
+                        .zip(&erased_components)
+                        .all(|(a, b)| cx.types.erasure(a) == *b)
+            }),
         _ => false,
     });
     component_types(&mut out, None);
@@ -130,16 +131,23 @@ pub(crate) fn signature_deprecations(
             ast::Member::ConstructorDecl(_) | ast::Member::CompactConstructorDecl(_)
         )
     });
-    match canonical.map(|i| &members[i]) {
-        Some(m @ ast::Member::ConstructorDecl(_)) => member_signature_deprecations(cx, m, &mut out),
-        Some(_) => component_types(&mut out, None),
-        None if !has_ctor => component_types(&mut out, None),
-        None => {}
+    let is_ctor = |m: &ast::Member| {
+        matches!(
+            m,
+            ast::Member::ConstructorDecl(_) | ast::Member::CompactConstructorDecl(_)
+        )
+    };
+    if !has_ctor {
+        component_types(&mut out, None);
     }
-    for (i, member) in members.iter().enumerate() {
-        if Some(i) != canonical {
-            member_signature_deprecations(cx, member, &mut out);
+    for member in members.iter().filter(|m| is_ctor(m)) {
+        match member {
+            ast::Member::CompactConstructorDecl(_) => component_types(&mut out, None),
+            _ => member_signature_deprecations(cx, member, &mut out),
         }
+    }
+    for member in members.iter().filter(|m| !is_ctor(m)) {
+        member_signature_deprecations(cx, member, &mut out);
     }
     if canonical.is_none() && has_ctor {
         component_types(&mut out, None);

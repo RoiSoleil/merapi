@@ -812,3 +812,4 @@ errors/record-missing-header
 errors/restricted-array-member-positions
 errors/restricted-lambda-array-params-release10
 errors/restricted-lambda-array-params
+lints/record-ctor-signature-order
