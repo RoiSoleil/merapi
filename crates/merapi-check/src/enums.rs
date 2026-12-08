@@ -495,7 +495,13 @@ impl Attr<'_, '_> {
         case_pos: TextSize,
         case_node: &merapi_syntax::SyntaxNode,
     ) -> Option<Const> {
-        let at = self.span_of(e.syntax());
+        if !matches!(e, ast::Expr::NameExpr(_))
+            && !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source)
+        {
+            let at = self.span_of(e.syntax());
+            self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
+            return None;
+        }
         let name = match e {
             ast::Expr::NameExpr(n) => n.name().map(|t| ast::token_name(&t).to_string()),
             ast::Expr::FieldAccess(f) => {
@@ -512,10 +518,12 @@ impl Attr<'_, '_> {
         };
         let names = self.enum_constant_names(enum_class);
         let Some(name) = name.filter(|n| names.iter().any(|c| c.as_str() == n)) else {
-            let v = self.value(e);
-            if !v.is_error() {
-                self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
+            if !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source) {
+                let at = self.span_of(e.syntax());
+                self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
+                return None;
             }
+            self.other_enum_label(e, enum_class);
             return None;
         };
         let sym = Symbol::intern(&name);
@@ -533,6 +541,7 @@ impl Attr<'_, '_> {
         let c = Const::Int(value);
         let _ = (case_pos, case_node);
         if seen.contains(&c) {
+            let at = self.span_at(crate::attr::start(e.syntax()), e.syntax());
             self.error(messages::DUPLICATE_CASE_LABEL, at, &[]);
             return None;
         }

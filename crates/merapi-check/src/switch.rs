@@ -900,7 +900,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         seen: &mut Vec<(ClassId, Symbol)>,
         label_at: Span,
     ) -> Option<Symbol> {
-        let at = self.span_of(e.syntax());
         let name = match e {
             ast::Expr::NameExpr(n) => n.name().map(|t| ast::token_name(&t).to_string()),
             ast::Expr::FieldAccess(f) => {
@@ -917,9 +916,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let names = self.enum_constant_names(enum_class);
         let Some(name) = name.filter(|n| names.iter().any(|c| c.as_str() == n)) else {
-            let v = self.value(e);
-            if !v.is_error() {
-                self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
+            let (class, sym) = self.other_enum_label(e, enum_class)?;
+            if seen.contains(&(class, sym)) {
+                self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
+            } else {
+                seen.push((class, sym));
             }
             return None;
         };
@@ -1084,6 +1085,32 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.enum_constant_names(c)
             .contains(&name)
             .then_some((c, name))
+    }
+
+    pub(crate) fn other_enum_label(
+        &mut self,
+        e: &ast::Expr,
+        enum_class: ClassId,
+    ) -> Option<(ClassId, Symbol)> {
+        let at = self.span_of(e.syntax());
+        let seltype = Type::class(enum_class);
+        if let Some((class, name)) = self.qualified_enum_constant(e) {
+            let cty = Type::class(class);
+            if !self.types().is_castable(&seltype, &cty) {
+                let args = [self.display(&cty), self.display(&seltype)];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+            }
+            return Some((class, name));
+        }
+        if self.is_type_name(e) {
+            self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
+            return None;
+        }
+        let v = self.value(e);
+        if !v.is_error() {
+            self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
+        }
+        None
     }
 
     fn is_type_name(&mut self, e: &ast::Expr) -> bool {

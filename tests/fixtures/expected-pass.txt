@@ -770,3 +770,5 @@ errors/early-super-field-javac28
 errors/local-class-static-context
 errors/preview28-return-before-implicit-super
 errors/early-indirect-outer-capture
+errors/enum-label-qualified
+errors/enum-label-qualified-release17

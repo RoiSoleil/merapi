@@ -1540,7 +1540,7 @@ pub const ENUM_LABEL_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
     code: "M2275",
     merapi: "an enum switch constant case label must be an enumeration constant",
     javac: "an enum switch constant case label must be an enumeration constant",
-    ecj: "The qualified case label {0} must be replaced with the unqualified enum constant {1}",
+    ecj: "The qualified case label must be replaced with the unqualified enum constant",
     raw: "compiler.err.enum.label.must.be.enum.constant",
 };
 
@@ -2374,6 +2374,14 @@ pub const POSSIBLE_LOSS_IN_SWITCH_EXPRESSION: MessageKey = MessageKey {
     javac: "incompatible types: bad type in switch expression\n    possible lossy conversion from {0} to {1}",
     ecj: "Type mismatch: cannot convert from {0} to {1}",
     raw: "compiler.err.prob.found.req: (compiler.misc.incompatible.type.in.switch.expression: (compiler.misc.possible.loss.of.precision: {0}, {1}))",
+};
+
+pub const ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM: MessageKey = MessageKey {
+    code: "M2678",
+    merapi: "an enum switch case label must be the unqualified name of an enumeration constant",
+    javac: "an enum switch case label must be the unqualified name of an enumeration constant",
+    ecj: "The qualified case label must be replaced with the unqualified enum constant",
+    raw: "compiler.err.enum.label.must.be.unqualified.enum",
 };
 
 pub const LOCAL_CANT_BE_INST_STATIC: MessageKey = MessageKey {
