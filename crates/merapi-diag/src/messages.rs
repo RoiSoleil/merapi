@@ -461,7 +461,7 @@ pub const HOST_MESSAGE: MessageKey = MessageKey {
     merapi: "{0}",
     javac: "{0}",
     ecj: "{0}",
-    raw: "",
+    raw: "{0}",
 };
 
 pub const IMPLICIT_PROCESSING: MessageKey = MessageKey {

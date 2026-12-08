@@ -13,13 +13,14 @@ const PLAIN_TEXT: &[&str] = &[
     "RELEASE_OPTION_CONFLICT",
     "INVALID_SOURCE",
     "INVALID_TARGET",
-    "HOST_MESSAGE",
     "JVM_UNAVAILABLE",
     "JAVAC_FALLBACK",
     "NATIVE_HEADER_COLLISION",
     "COUNT_ERROR_RECOMPILE",
     "COUNT_WARN_RECOMPILE",
 ];
+
+const PASS_THROUGH: &[&str] = &["HOST_MESSAGE"];
 
 const CATALOGS: &[&str] = &[
     "../merapi-diag/src/messages.rs",
@@ -52,6 +53,10 @@ fn every_message_has_a_javac_key_unless_printed_as_text() {
                 problems.push(format!(
                     "{name}: listed as plain text but has a raw template"
                 ));
+            } else if PASS_THROUGH.contains(&name) {
+                if !raw.starts_with("{0}\"") {
+                    problems.push(format!("{name}: raw template is not passed through"));
+                }
             } else if !empty && !raw.starts_with("compiler.") {
                 problems.push(format!("{name}: raw template is not a compiler.* key"));
             }
