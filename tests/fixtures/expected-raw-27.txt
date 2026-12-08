@@ -243,6 +243,7 @@ basic/record-equals-overload
 basic/record-features
 basic/record-header-member-type
 basic/record-implicit-canonical-order
+basic/record-pattern-generic-components
 basic/record-pattern-int-components
 basic/record-pattern-type-var-bound
 basic/recursion

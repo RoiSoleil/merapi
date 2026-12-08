@@ -204,6 +204,7 @@ basic/poly-arg-eager-capture
 basic/poly-conditional-arg
 basic/preview28-strict-records
 basic/preview28-value-class-descriptors
+basic/preview28-value-class-enclosing
 basic/preview28-value-classes
 basic/primitive-target-deferred-bound
 basic/private-access-subclass
@@ -232,6 +233,7 @@ basic/record-constructor-order
 basic/record-equals-overload
 basic/record-features
 basic/record-header-member-type
+basic/record-pattern-generic-components
 basic/record-pattern-int-components
 basic/record-pattern-type-var-bound
 basic/recursion
@@ -414,7 +416,10 @@ errors/patterns-attr
 errors/preview-api-ct-sym
 errors/preview-disabled
 errors/preview-release
+errors/preview28-synchronized-int
 errors/preview28-value-class-checks
+errors/preview28-value-early-construction
+errors/preview28-value-modifier-kinds
 errors/primitive-patterns
 errors/primitive-patterns-removed
 errors/private-access
