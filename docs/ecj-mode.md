@@ -56,6 +56,7 @@ Done:
   - Private constructors follow `complainOnUnusedPrivateConstructor`.
 - **Unused locals**: `ProblemReporter.unusedLocalVariable`, as `BlockScope.computeLocalVariablePositions` raises it. Catch parameters and `_` are never reported; before Java 22, resources and case-label or record-pattern bindings count as used.
 - **Hiding** (`hiding.rs`): `ProblemReporter.localVariableHiding`, `fieldHiding` and `typeHiding(TypeParameter, ...)`, with `specialParameterHidingField` and the serialization exemptions.
+- **Dead code** (`deadcode.rs`): a syntax walk with ECJ's three reach states (reachable, `UNREACHABLE_OR_DEAD`, `DEAD_END`), `Statement.complainIfUnreachable`, `fakeReachable` and `optimizedBooleanConstant`, with the merges of `FlowInfo.mergedOptimizedBranches(IfElse)`. It covers `if`, loops and their increments, `&&`/`||`/`?:`, `assert`, labels, switches, `try` with an empty body and lambdas; `deadCodeInTrivialIfStatement` and `isKnowDeadCodePattern` are honoured. Dead code found by null analysis is still missing. Unused locals are now also silenced by flow errors in their method, since ECJ never runs `computeLocalVariablePositions` there.
 - **Javadoc references** with `doc.comment.support` mark imports used; null annotations only stay neutral for `excludeDueToAnnotation` when annotation-based null analysis is enabled.
 - **Unused imports**: `CompilationUnitDeclaration.checkUnusedImports`, only for units without errors. Same-package top-level imports and duplicates are unused. On-demand imports are reported by their package or type name.
 - **Error taint**, after `ignoreFurtherInvestigation`: an error inside a method silences that method's reports, an error at type level the whole type, a syntax error the whole unit. These reports are computed even when errors stop javac's pipeline before flow analysis, as ECJ reports them with `-proceedOnError`.
@@ -67,7 +68,6 @@ Done:
 Next:
 
 - **Unused parameters** (`MethodScope.checkUnusedParameters`, off by default).
-- **Dead code** follows `Statement.isKnowCompletion` / `FlowInfo.DEAD_END`. Merapi's `flow::alive` already knows unreachable code; ECJ reports the constant-false branch of an `if`.
 - **Unnecessary `else`**, **unused labels** and **unnecessary `@SuppressWarnings` tokens** (`unusedWarningToken`).
 
 ## 4. Null analysis (`NullReferenceTest`, `NullAnnotationTest`)

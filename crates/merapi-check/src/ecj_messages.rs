@@ -52,3 +52,4 @@ pub const UNSAFE_RAW_METHOD: MessageKey = ecj(
     "W4515",
     "Type safety: The method {0}({1}) belongs to the raw type {2}. References to generic type {3} should be parameterized",
 );
+pub const DEAD_CODE: MessageKey = ecj("W4516", "Dead code");

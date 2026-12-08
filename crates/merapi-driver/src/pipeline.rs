@@ -1206,7 +1206,15 @@ pub fn compile(
         let this_escape = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("this-escape"));
-        let use_index = ecj_unused_private.then(|| {
+        let ecj_dead_code = options
+            .ecj
+            .as_ref()
+            .filter(|c| c.enabled("org.eclipse.jdt.core.compiler.problem.deadCode"))
+            .map(|c| {
+                c.get("org.eclipse.jdt.core.compiler.problem.deadCodeInTrivialIfStatement")
+                    == "enabled"
+            });
+        let mut use_index = (ecj_unused_private || ecj_dead_code.is_some()).then(|| {
             let errors = entered
                 .diagnostics
                 .iter()
@@ -1240,24 +1248,55 @@ pub fn compile(
                 })
             })
             .collect();
+        let dead_code: Vec<Vec<Diagnostic>> = match (&use_index, ecj_dead_code) {
+            (Some((_, tainted)), Some(trivial_if)) => attributed
+                .par_iter()
+                .map(|(_, a)| {
+                    merapi_check::deadcode::dead_code(&sources_db, &a.units, tainted, trivial_if)
+                })
+                .collect(),
+            _ => vec![Vec::new(); attributed.len()],
+        };
+        if let Some((_, tainted)) = &mut use_index {
+            tainted.add_flow_errors(
+                &sources_db,
+                flows
+                    .iter()
+                    .flatten()
+                    .flat_map(|(flow, _)| flow)
+                    .filter(|d| d.severity == merapi_diag::Severity::Error)
+                    .filter_map(|d| d.primary.as_ref())
+                    .map(|l| (l.span.file, l.span.range.start())),
+            );
+        }
         let ecj_warnings: Vec<Vec<Diagnostic>> = attributed
             .par_iter()
             .map(|(_, a)| match &use_index {
-                Some((index, tainted)) => merapi_check::unused::unused_declarations(
-                    &model,
-                    &mtypes,
-                    &sources_db,
-                    index,
-                    tainted,
-                    &a.units,
-                    &null_annotations,
-                ),
-                None => Vec::new(),
+                Some((index, tainted)) if ecj_unused_private => {
+                    merapi_check::unused::unused_declarations(
+                        &model,
+                        &mtypes,
+                        &sources_db,
+                        index,
+                        tainted,
+                        &a.units,
+                        &null_annotations,
+                    )
+                }
+                _ => Vec::new(),
             })
             .collect();
         reporter.times.mark("flow");
         let mut attributed_files = std::collections::HashSet::new();
         reporter.emit(&sources_db.take_ecj_diags());
+        let ecj_warnings: Vec<Vec<Diagnostic>> = ecj_warnings
+            .into_iter()
+            .zip(dead_code)
+            .map(|(mut w, d)| {
+                w.extend(d);
+                w
+            })
+            .collect();
         for (((i, a), flow), ecj) in attributed.into_iter().zip(flows).zip(ecj_warnings) {
             if !deferred_lints.is_empty()
                 && let Some(node) = sources_db.class_node(i)
@@ -1306,7 +1345,7 @@ pub fn compile(
                 }
             }
         }
-        if let Some((index, tainted)) = &use_index {
+        if ecj_unused_private && let Some((index, tainted)) = &use_index {
             for file_index in 0..sources_db.files.len() {
                 if attributed_files.contains(&sources_db.files[file_index].file) {
                     reporter.emit(&merapi_check::unused::unused_imports(

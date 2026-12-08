@@ -90,6 +90,7 @@ impl UseIndex {
 pub struct Tainted {
     ranges: FxHashSet<(FileId, TextRange)>,
     files: FxHashSet<FileId>,
+    flow: FxHashSet<(FileId, TextRange)>,
 }
 
 fn context_node(node: &SyntaxNode) -> bool {
@@ -183,10 +184,43 @@ impl Tainted {
             }
         }
         files.extend(broken.iter().copied());
-        Tainted { ranges, files }
+        Tainted {
+            ranges,
+            files,
+            flow: FxHashSet::default(),
+        }
     }
 
-    fn covers(&self, file: FileId, node: &SyntaxNode) -> bool {
+    pub fn add_flow_errors(
+        &mut self,
+        sources: &Sources,
+        errors: impl IntoIterator<Item = (FileId, TextSize)>,
+    ) {
+        for (file, pos) in errors {
+            let Some(f) = sources.files.iter().find(|f| f.file == file) else {
+                continue;
+            };
+            let root = SyntaxNode::new_root(f.green.clone());
+            if pos > root.text_range().end() {
+                continue;
+            }
+            let Some(token) = root.token_at_offset(pos).right_biased() else {
+                continue;
+            };
+            if let Some(context) = token.parent_ancestors().find(context_node) {
+                self.flow.insert((file, context.text_range()));
+            }
+        }
+    }
+
+    fn covers_flow(&self, file: FileId, node: &SyntaxNode) -> bool {
+        !self.flow.is_empty()
+            && node
+                .ancestors()
+                .any(|n| self.flow.contains(&(file, n.text_range())))
+    }
+
+    pub(crate) fn covers(&self, file: FileId, node: &SyntaxNode) -> bool {
         !self.ranges.is_empty()
             && node
                 .ancestors()
@@ -529,7 +563,7 @@ impl Unused<'_> {
                 let Some(parent) = token.parent() else {
                     continue;
                 };
-                if self.tainted.covers(file, &parent) {
+                if self.tainted.covers(file, &parent) || self.tainted.covers_flow(file, &parent) {
                     continue;
                 }
                 if matches!(var.kind, VarKind::Binding | VarKind::PreservedBinding)

@@ -128,3 +128,40 @@ fn errors_silence_unused_reports_like_ecj() {
         .collect();
     assert_eq!(warnings, BROKEN_EXPECTED);
 }
+
+const DEAD: &str = r#"public class U {
+    static final boolean DEBUG = false;
+    boolean b;
+    int m(int n) {
+        if (DEBUG) n++;
+        int i = false && b ? 0 : 1;
+        for (int a = 0; a < n; a++) { return a; }
+        if (true) return i;
+        n++;
+        return n;
+    }
+}
+"#;
+
+const DEAD_EXPECTED: &[&str] = &[
+    "\tint i = false && b ? 0 : 1;",
+    "\t                 ^",
+    "Dead code",
+    "\tint i = false && b ? 0 : 1;",
+    "\t                     ^",
+    "Dead code",
+    "\tfor (int a = 0; a < n; a++) { return a; }",
+    "\t                       ^^^",
+    "Dead code",
+    "\tn++;",
+    "\t^^^",
+    "Dead code",
+];
+
+#[test]
+fn constant_conditions_report_dead_code_like_ecj() {
+    let Some(lines) = problems(DEAD) else {
+        return;
+    };
+    assert_eq!(lines, DEAD_EXPECTED);
+}
