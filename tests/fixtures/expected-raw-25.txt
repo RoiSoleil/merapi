@@ -488,6 +488,7 @@ errors/patterns-flow
 errors/preview-api-ct-sym
 errors/primitive-patterns
 errors/private-access
+errors/private-member-type-qualified-access
 errors/private-not-inherited
 errors/private-site-access
 errors/public-class-name

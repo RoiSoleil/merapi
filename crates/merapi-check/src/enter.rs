@@ -5074,6 +5074,48 @@ impl TypeScope<'_> {
         Some(found)
     }
 
+    fn private_member_type(&self, owner: ClassId, c: ClassId, at: Span) -> Option<Diagnostic> {
+        let here = self.class?;
+        let private = match self.sources.class_index(c) {
+            Some(i) => self
+                .sources
+                .decl(i)
+                .as_ref()
+                .and_then(decl_modifiers)
+                .is_some_and(|m| m.has(PRIVATE_KW)),
+            None => self
+                .model
+                .complete(c)
+                .is_ok_and(|i| i.flags.contains(Flags::PRIVATE)),
+        };
+        if !private {
+            return None;
+        }
+        let top = |mut x: ClassId| {
+            for _ in 0..64 {
+                match self.sources.outer_class(self.model, x) {
+                    Some(o) => x = o,
+                    None => break,
+                }
+            }
+            x
+        };
+        if top(here) == top(c) {
+            return None;
+        }
+        let types = crate::types::Types::new(self.model, &self.sources.syms);
+        let shown = |x: ClassId| match self.sources.class_index(x) {
+            Some(i) if !self.sources.syms.raw => self.sources.source_class_name(i),
+            _ => types.class_display(x),
+        };
+        Some(
+            Diagnostic::error(messages::PRIVATE_ACCESS)
+                .arg(shown(c))
+                .arg(shown(owner))
+                .at(at),
+        )
+    }
+
     fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
         if self.header {
             let outer = self
@@ -5615,7 +5657,13 @@ impl TypeScope<'_> {
                     }
                     TypeOrPackage::Type(owner) => {
                         match self.member_type_at(owner, &name, ct.syntax()) {
-                            Some(c) => TypeOrPackage::Type(c),
+                            Some(c) => {
+                                if let Some(d) = self.private_member_type(owner, c, at) {
+                                    diagnostics.push(d);
+                                    return TypeOrPackage::Missing;
+                                }
+                                TypeOrPackage::Type(c)
+                            }
                             None => {
                                 diagnostics.push(
                                     Diagnostic::error(messages::CANT_RESOLVE_TYPE)
