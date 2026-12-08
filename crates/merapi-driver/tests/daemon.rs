@@ -210,6 +210,7 @@ fn processors_do_not_leak_between_compilations() {
         assert!(a.contains("first count=1"), "{a}");
         assert!(!a.contains("second"), "{a}");
         let dirs = |dir: &Path| {
+            let dir = &std::fs::canonicalize(dir).unwrap();
             let x = dir.join("x");
             format!("dirs {} {} {}", dir.display(), x.display(), x.display())
         };

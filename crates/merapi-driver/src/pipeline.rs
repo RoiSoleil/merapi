@@ -1626,7 +1626,7 @@ mod tests {
     #[test]
     fn canonical_paths_do_not_follow_later_directory_changes() {
         let dir = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let base = strip_verbatim(std::fs::canonicalize(dir.path()).unwrap());
         std::fs::create_dir_all(base.join("src/p")).unwrap();
         std::fs::write(base.join("src/p/A.java"), "class A {}").unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
