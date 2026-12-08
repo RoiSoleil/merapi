@@ -841,3 +841,4 @@ lints/classfile-order-enter
 lints/classfile-order-lazy-constant
 lints/classfile-mref-overload-unread
 basic/constant-true-assert-dropped
+errors/enum-static-ref-in-lambda

@@ -665,7 +665,8 @@ impl Attr<'_, '_> {
         pos: TextSize,
         at: Span,
     ) {
-        if self.init_field.is_none() && !(self.in_ctor && !self.is_static) {
+        let in_ctor = self.in_ctor || self.lambda_in_ctor;
+        if self.init_field.is_none() && !(in_ctor && !self.is_static) {
             return;
         }
         let Some(info) = self.model().field(f) else {
@@ -691,7 +692,7 @@ impl Attr<'_, '_> {
             }
         }
         if enum_static
-            && self.in_ctor
+            && in_ctor
             && !self.is_static
             && (f.class == self.cx.class || self.types().is_subclass(self.cx.class, f.class))
         {

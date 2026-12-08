@@ -388,6 +388,7 @@ errors/early-indirect-outer-capture
 errors/enum-constant-body-position
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
+errors/enum-static-ref-in-lambda
 errors/erroneous-superclass
 errors/erroneous-superclass-ctor
 errors/exceptions

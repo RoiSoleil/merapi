@@ -176,6 +176,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         a.owner_desc = self.owner_desc.clone();
         a.targets = self.targets.clone();
         a.in_ctor = self.in_ctor;
+        a.lambda_in_ctor = self.lambda_in_ctor;
         a.in_prologue = self.in_prologue;
         a.suppress = self.suppress;
         a.scope = self.scope.clone();
@@ -499,6 +500,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             speculative,
             returns: Vec::new(),
         });
+        let saved_lambda_ctor = self.lambda_in_ctor;
+        self.lambda_in_ctor |= self.in_ctor;
         let saved_ctor = std::mem::replace(&mut self.in_ctor, false);
         let saved_speculative = std::mem::replace(&mut self.speculative, speculative);
         let mut expression = false;
@@ -563,6 +566,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Block::default()
         };
         self.in_ctor = saved_ctor;
+        self.lambda_in_ctor = saved_lambda_ctor;
         self.speculative = saved_speculative;
         let cx = std::mem::replace(&mut self.lambda, saved_lambda);
         self.ret = saved_ret;
