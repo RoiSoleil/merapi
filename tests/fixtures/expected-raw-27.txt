@@ -442,6 +442,7 @@ errors/flexible-ctor-errors
 errors/flow-only
 errors/flow-per-method
 errors/flow-try-switch
+errors/foreach-typevar-implicit-lambda
 errors/foreach-typevar-wildcard-reiterated
 errors/functional-thrown-nested-generic
 errors/generic-class-static-context

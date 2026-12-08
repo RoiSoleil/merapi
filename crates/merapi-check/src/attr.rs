@@ -18,6 +18,13 @@ thread_local! {
     static FOREACH_VARS: std::cell::RefCell<rustc_hash::FxHashSet<merapi_model::TypeVarId>> =
         std::cell::RefCell::new(rustc_hash::FxHashSet::default());
 }
+
+pub(crate) fn without_foreach_marks<R>(f: impl FnOnce() -> R) -> R {
+    let saved = FOREACH_VARS.with(|v| v.borrow().clone());
+    let r = f();
+    FOREACH_VARS.with(|v| *v.borrow_mut() = saved);
+    r
+}
 use crate::messages;
 use crate::types::{Symtab, Types, fits, prim_widens};
 
@@ -962,7 +969,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 let base = types.upper_bound(&captured);
                 let iterated_again = match other {
-                    Type::TypeVar(v) if types.type_var_bounds(*v).len() == 1 => {
+                    Type::TypeVar(v)
+                        if !self.cx.sources.options.ecj.active
+                            && types.type_var_bounds(*v).len() == 1 =>
+                    {
                         !FOREACH_VARS.with(|vars| vars.borrow_mut().insert(*v))
                     }
                     _ => false,

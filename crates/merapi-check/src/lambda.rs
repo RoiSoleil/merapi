@@ -1532,7 +1532,13 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
             None => {
                 let mut a = self.env.fork();
                 a.resolved = Some(Vec::new());
-                fresh = a.lambda_body(&self.node, &param_types, &ret, true);
+                fresh = if cx.mode == DeferredMode::Speculative {
+                    a.lambda_body(&self.node, &param_types, &ret, true)
+                } else {
+                    crate::attr::without_foreach_marks(|| {
+                        a.lambda_body(&self.node, &param_types, &ret, true)
+                    })
+                };
                 fresh.resolved = a.resolved.take().unwrap_or_default();
                 &fresh
             }

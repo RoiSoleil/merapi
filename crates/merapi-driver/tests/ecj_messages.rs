@@ -233,3 +233,34 @@ class Use {
         ]
     );
 }
+
+const FOREACH: &str = "import java.util.*;
+class R {
+    interface C {}
+    static class G<T extends C> implements Iterable<T> {
+        public Iterator<T> iterator() { return null; }
+    }
+    <W extends G<?>> void twice(W w, W w2) {
+        for (C c : w) {}
+        for (C c : w2) {}
+    }
+}
+";
+
+#[test]
+fn foreach_over_type_variable_reuses_wildcard_bound_in_ecj_mode() {
+    let Some(lines) = ecj_problems(&[("R.java", FOREACH)], &[]) else {
+        return;
+    };
+    let lines: Vec<String> = lines
+        .into_iter()
+        .filter(|l| !l.contains(". WARNING in "))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "The value of the local variable c is not used",
+            "The value of the local variable c is not used",
+        ]
+    );
+}
