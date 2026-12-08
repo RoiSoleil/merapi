@@ -1151,8 +1151,12 @@ impl Attr<'_, '_> {
             } else {
                 "class"
             };
-            let simple = self.types().simple_name(class);
-            let simple = simple.rsplit('.').next().unwrap_or_default().to_string();
+            let simple = if self.types().syms.raw {
+                self.types().class_symbol(class)
+            } else {
+                let simple = self.types().simple_name(class);
+                simple.rsplit('.').next().unwrap_or_default().to_string()
+            };
             let at = self.span_at(pos, node);
             if !self.constant_only {
                 self.cx.uses_preview.set(true);

@@ -785,3 +785,5 @@ errors/pattern-infer-bounds
 errors/binding-scope-dead-break
 errors/assign-non-variable
 basic/pattern-catch-ctor
+lints/preview28-platform-classfile
+lints/preview28-platform-classfile-release

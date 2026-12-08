@@ -23,6 +23,7 @@ struct Inner {
     release: Option<u32>,
     backend: Backend,
     preview: bool,
+    current_release: bool,
 }
 
 enum Backend {
@@ -112,6 +113,13 @@ impl Platform {
         Ok(platform)
     }
 
+    pub fn as_current_release(mut self) -> Platform {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.current_release = true;
+        }
+        self
+    }
+
     pub fn release(java_home: impl AsRef<Path>, release: u32) -> Result<Platform> {
         let java_home = java_home.as_ref();
         let ctsym = CtSym::open(ct_sym_path(java_home))?;
@@ -164,6 +172,7 @@ impl Platform {
                 release,
                 backend,
                 preview: false,
+                current_release: false,
             }),
         }
     }
@@ -395,6 +404,21 @@ impl Platform {
             return Ok(None);
         }
         ctsym.read(entry.central).map(Some)
+    }
+
+    pub fn class_file_name(&self, module: &str, internal_name: &str) -> String {
+        if let Backend::Image { .. } = &self.inner.backend {
+            if self.inner.current_release {
+                return format!("/@/{module}/{internal_name}.sig");
+            }
+            return format!("/modules/{module}/{internal_name}.class");
+        }
+        let found = self.index().ok().flatten().and_then(|(ctsym, index)| {
+            let entry = index.find(ctsym, internal_name).ok().flatten()?;
+            let name = ctsym.entry_name(entry.central).ok()?;
+            Some(format!("/{}", String::from_utf8_lossy(name)))
+        });
+        found.unwrap_or_else(|| format!("/{module}/{internal_name}.sig"))
     }
 
     pub fn find_class(&self, internal_name: &str) -> Result<Option<ClassData<'_>>> {

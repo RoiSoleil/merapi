@@ -921,7 +921,15 @@ pub fn compile(
         let from_release = release.is_some_and(|r| r != jdk);
         let platform = match (release, &system) {
             (Some(r), _) if r != jdk => Platform::release(&java_home, r).map(Some),
-            (_, Some(home)) => Platform::current_with_preview(home, lang.value_classes()).map(Some),
+            (_, Some(home)) => Platform::current_with_preview(home, lang.value_classes())
+                .map(|p| {
+                    if release.is_some() {
+                        p.as_current_release()
+                    } else {
+                        p
+                    }
+                })
+                .map(Some),
             (_, None) => Ok(None),
         };
         let platform = match platform {

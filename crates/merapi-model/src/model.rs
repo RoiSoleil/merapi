@@ -1608,7 +1608,15 @@ impl Model {
                 let bytes = platform
                     .class(module.as_str(), name)?
                     .ok_or_else(not_found)?;
-                reader::read_class(self, class, &bytes)
+                let info = reader::read_class(self, class, &bytes)?;
+                if bytes.get(4..6) == Some(&[0xFF, 0xFF][..]) {
+                    let major = u16::from_be_bytes([bytes[6], bytes[7]]);
+                    let file = platform.class_file_name(module.as_str(), name);
+                    self.preview_classfiles
+                        .lock()
+                        .push((PathBuf::from(file), major));
+                }
+                Ok(info)
             }
             ClassSource::ClassPath(i) => {
                 let entry = &self.class_path[*i as usize];
