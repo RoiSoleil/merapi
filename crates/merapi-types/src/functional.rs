@@ -188,6 +188,28 @@ impl Types<'_> {
     pub fn find_descriptor_type(&self, site: &Type) -> Result<MethodType, FunctionalError> {
         let class = match site {
             Type::Class(c) => c.class,
+            Type::Intersection(i) if i.all_interfaces && i.explicit_components().len() > 1 => {
+                let mut origins = Vec::new();
+                for c in i.explicit_components() {
+                    let Some(id) = c.class_id() else {
+                        return Err(FunctionalError::NotAnInterface(self.syms.object));
+                    };
+                    let flags = self.class_flags(id);
+                    if !flags.contains(Flags::INTERFACE)
+                        || flags.contains(Flags::ANNOTATION)
+                        || flags.contains(Flags::SEALED)
+                    {
+                        return Err(FunctionalError::NotAnInterface(id));
+                    }
+                    origins.push(id);
+                }
+                let d = self.descriptor_over(origins[0], &origins, site)?;
+                let mut mt = self.method_type(site, d.method);
+                if let Some(throws) = d.merged_throws {
+                    mt.throws = throws.into_boxed_slice();
+                }
+                return Ok(mt);
+            }
             Type::Intersection(i) => {
                 let mut found = None;
                 for c in i.explicit_components() {
@@ -299,11 +321,27 @@ impl Types<'_> {
         {
             return Err(FunctionalError::NotAnInterface(origin));
         }
-        let origin_type = self.declared_type(origin);
-        let members = self.closure_methods(origin);
+        self.descriptor_over(origin, &[origin], &self.declared_type(origin))
+    }
+
+    fn descriptor_over(
+        &self,
+        origin: ClassId,
+        origins: &[ClassId],
+        origin_type: &Type,
+    ) -> Result<Descriptor, FunctionalError> {
+        let mut members = Vec::new();
+        for &o in origins {
+            for m in self.closure_methods(o) {
+                if !members.contains(&m) {
+                    members.push(m);
+                }
+            }
+        }
+        let origin_type = origin_type.clone();
         let mut abstracts: Vec<MethodId> = Vec::new();
         for &m in &members {
-            if !self.descriptor_filter(origin, m, &members) {
+            if !self.descriptor_filter_in(origins, &origin_type, m, &members) {
                 continue;
             }
             let mtype = self.method_type(&origin_type, m);
@@ -340,7 +378,13 @@ impl Types<'_> {
         }
     }
 
-    fn descriptor_filter(&self, origin: ClassId, m: MethodId, members: &[MethodId]) -> bool {
+    fn descriptor_filter_in(
+        &self,
+        origins: &[ClassId],
+        origin_type: &Type,
+        m: MethodId,
+        members: &[MethodId],
+    ) -> bool {
         let Some(info) = self.model.method(m) else {
             return false;
         };
@@ -356,22 +400,21 @@ impl Types<'_> {
         if info.is_constructor() || info.is_static_init() {
             return false;
         }
-        if self.overrides_object_method(origin, m) {
+        if self.overrides_object_method(origins[0], m) {
             return false;
         }
-        let origin_type = self.declared_type(origin);
-        let mt = self.method_type(&origin_type, m);
+        let mt = self.method_type(origin_type, m);
         let mut candidates: Vec<MethodId> = Vec::new();
         for &s in members {
             let Some(si) = self.model.method(s) else {
                 continue;
             };
-            let inherited = s.class == origin
+            let inherited = origins.contains(&s.class)
                 || !(si.flags.contains(Flags::STATIC) || si.flags.contains(Flags::PRIVATE));
             if si.name == info.name
                 && !si.flags.contains(Flags::SYNTHETIC)
                 && inherited
-                && self.override_equivalent(&self.method_type(&origin_type, s), &mt)
+                && self.override_equivalent(&self.method_type(origin_type, s), &mt)
                 && !candidates.contains(&s)
             {
                 candidates.insert(0, s);
