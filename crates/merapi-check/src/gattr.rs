@@ -1062,6 +1062,29 @@ impl Attr<'_, '_> {
                                             ),
                                         )
                                     });
+                                let var = if self.syms().ecj {
+                                    let bounds: Vec<String> = self
+                                        .model()
+                                        .type_var_info(params[i])
+                                        .map(|info| {
+                                            info.class_bound
+                                                .iter()
+                                                .chain(info.interface_bounds.iter())
+                                                .map(|b| self.display(b))
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    let generic =
+                                        crate::unused::Short(self.model()).short_class(c.class);
+                                    format!(
+                                        "<{} extends {}> of the type {}",
+                                        self.display(&var_ty),
+                                        bounds.join(" & "),
+                                        generic
+                                    )
+                                } else {
+                                    var
+                                };
                                 self.error(messages::NOT_WITHIN_BOUNDS, at, &[shown, var]);
                             }
                         }

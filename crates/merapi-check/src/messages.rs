@@ -1092,7 +1092,7 @@ pub const NOT_WITHIN_BOUNDS: MessageKey = MessageKey {
     code: "M2253",
     merapi: "type argument `{0}` is not within the bounds of type variable `{1}`",
     javac: "type argument {0} is not within bounds of type-variable {1}",
-    ecj: "Bound mismatch: The type {0} is not a valid substitute for the bounded parameter <{1}>",
+    ecj: "Bound mismatch: The type {0} is not a valid substitute for the bounded parameter {1}",
     raw: "compiler.err.not.within.bounds: {0}, {1}",
 };
 

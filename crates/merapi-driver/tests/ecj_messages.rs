@@ -350,6 +350,24 @@ fn final_assignments_after_errors_read_like_ecj() {
 }
 
 #[test]
+fn bound_mismatches_name_the_bounded_parameter_like_ecj() {
+    let src = "class L {
+  static class B<T extends Number & Comparable<T>> {}
+  B<String> b;
+}
+";
+    let Some(lines) = ecj_problems(&[("L.java", src)], &["--release", "25"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Bound mismatch: The type String is not a valid substitute for the bounded parameter <T extends Number & Comparable<T>> of the type L.B<T>"
+        ]
+    );
+}
+
+#[test]
 fn inapplicable_single_candidates_read_like_ecj() {
     let src = "import java.util.function.Function;
 class D {
