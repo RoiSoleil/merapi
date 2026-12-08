@@ -123,7 +123,7 @@ final class LinePretty extends Pretty {
         List<? extends JCTree> saved = blockStats;
         long savedEnd = blockEnd;
         blockStats = tree.stats;
-        blockEnd = tree.endpos;
+        blockEnd = TreeInfo.endPos(tree);
         try {
             super.visitBlock(tree);
         } finally {

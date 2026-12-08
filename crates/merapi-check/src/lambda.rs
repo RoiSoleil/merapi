@@ -453,7 +453,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             Some(t) => {
                                 self.identity_decl_at(&ty, start(t.syntax()), saved, p.syntax())
                             }
-                            None if self.cx.sources.options.javac < 26 => {
+                            None if self.cx.sources.options.javac <= 26 => {
                                 self.identity_decl_at(&ty, start(p.syntax()), saved, p.syntax())
                             }
                             None => {}

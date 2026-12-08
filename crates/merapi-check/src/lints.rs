@@ -1290,7 +1290,9 @@ impl Attr<'_, '_> {
         at: Span,
     ) {
         self.lint_binary(bop, operand, value, at);
-        if matches!(bop, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr) {
+        if matches!(bop, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr)
+            && self.cx.sources.options.javac != 26
+        {
             return;
         }
         let (Type::Primitive(found), Type::Primitive(req)) = (value_ty, target) else {
