@@ -935,3 +935,4 @@ errors/lower-error-after-flow
 errors/lower-error-before-flow
 errors/early-assignment-release24
 errors/foreach-typevar-implicit-lambda
+lints/find-boolean-numeric

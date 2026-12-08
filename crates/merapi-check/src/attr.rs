@@ -2206,7 +2206,7 @@ pub fn attribute_with<'a>(
                         && sources.options.find != 0
                         && let Some(d) = &d
                     {
-                        let mut attr = Attr::new(&cx, false);
+                        let mut attr = Attr::new(&cx, is_static);
                         let snapshot = attr.find_begin();
                         attr.find_end(snapshot, d.syntax());
                     }

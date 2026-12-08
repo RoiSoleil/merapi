@@ -966,6 +966,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             other => {
                 let mark = self.diags.len();
+                let found = crate::find::mark();
                 let nested_mark = self.cx.nested.borrow().len();
                 let saved = self.take_bindings();
                 let saved_poly_args = self.poly_args.clone();
@@ -978,6 +979,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.poly_args = saved_poly_args;
                 self.bindings = saved;
                 self.diags.truncate(mark);
+                crate::find::truncate(found);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
                 self.boolean_or_numeric_arg(&a)
             }

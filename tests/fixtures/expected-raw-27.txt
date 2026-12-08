@@ -701,6 +701,7 @@ lints/classfile-param-annotations-parameters
 lints/dangling-doc-comments
 lints/deprecated-types
 lints/exports
+lints/find-boolean-numeric
 lints/find-diamond
 lints/find-diamond-release8
 lints/find-local

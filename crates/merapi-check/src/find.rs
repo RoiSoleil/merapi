@@ -70,6 +70,21 @@ pub(crate) fn active() -> bool {
     ACTIVE.with(|a| a.get())
 }
 
+struct Active;
+
+impl Active {
+    fn enter() -> Active {
+        ACTIVE.with(|a| a.set(true));
+        Active
+    }
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        ACTIVE.with(|a| a.set(false));
+    }
+}
+
 pub(crate) fn take() -> Vec<Diagnostic> {
     let mut found = FOUND.with(|f| std::mem::take(&mut *f.borrow_mut()));
     found.sort_by(|a, b| {
@@ -357,7 +372,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn find_begin(&self) -> Option<Attr<'a, 'c>> {
         let modes = self.cx.sources.options.find;
-        if modes == 0 || self.speculative || ACTIVE.with(|a| a.get()) {
+        if modes == 0 || self.speculative || active() {
             return None;
         }
         Some(self.find_fork())
@@ -379,14 +394,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         let saved = self.save_cx();
-        ACTIVE.with(|a| a.set(true));
+        let active = Active::enter();
         let mut found = Vec::new();
         for job in jobs {
             if let Some(d) = snapshot.run_job(node, job) {
                 found.push(d);
             }
         }
-        ACTIVE.with(|a| a.set(false));
+        drop(active);
         self.restore_cx(saved);
         let range = node.text_range();
         FOUND.with(|f| {
