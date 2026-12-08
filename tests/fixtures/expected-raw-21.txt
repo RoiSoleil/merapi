@@ -203,6 +203,7 @@ basic/patterns-records
 basic/patterns-switch-kinds
 basic/poly-arg-eager-capture
 basic/poly-conditional-arg
+basic/preview21-classpath-preview-api
 basic/preview21-nested-text-block-template-lint
 basic/preview21-preview-api
 basic/preview21-preview-api-imports
@@ -490,6 +491,10 @@ errors/yield-call
 lints/auxiliaryclass
 lints/capture-fbound-where
 lints/cast-polymorphic
+lints/classfile
+lints/classfile-annotation-type
+lints/classfile-enum-default
+lints/classfile-jar
 lints/exports
 lints/identity
 lints/identity-requires
