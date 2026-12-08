@@ -841,8 +841,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         pending = true;
                     }
                 }
+                let into_switch = is_break && found.is_some_and(|t| t.is_switch && !t.is_loop);
                 match found {
-                    _ if pending => {
+                    _ if pending && !into_switch => {
                         self.error(crossing, at, &[]);
                         StmtKind::Empty
                     }

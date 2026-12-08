@@ -773,3 +773,5 @@ errors/early-indirect-outer-capture
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
 errors/switch-rule-declarations
+basic/break-out-of-switch-expression
+errors/switch-expression-jumps
