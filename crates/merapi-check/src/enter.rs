@@ -2480,6 +2480,22 @@ impl Sources {
         }
         let file = &self.files[class.file];
         let mut diagnostics = Vec::new();
+        if let Some(tps) = self.decl_type_params(index) {
+            for tok in duplicate_type_params(&tps) {
+                diagnostics.push(
+                    Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
+                        .arg("type variable")
+                        .arg(ast::token_name(&tok).to_string())
+                        .arg(if class.is_interface {
+                            "interface"
+                        } else {
+                            "class"
+                        })
+                        .arg(self.source_class_name(index))
+                        .at(token_span(file.file, &tok)),
+                );
+            }
+        }
         let mut scope = self.type_scope(model, index);
         scope.header = true;
         let scope = scope;
@@ -3228,6 +3244,18 @@ impl Sources {
                         };
                         let descriptor =
                             merapi_model::types::method_descriptor(&params, &ret, &lcx);
+                        if let Some(tps) = m.type_parameters() {
+                            for tok in duplicate_type_params(&tps) {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
+                                        .arg("type variable")
+                                        .arg(ast::token_name(&tok).to_string())
+                                        .arg("method")
+                                        .arg(name.as_str())
+                                        .at(token_span(file.file, &tok)),
+                                );
+                            }
+                        }
                         if let Some(dup) = self.duplicate_method(&lcx, &methods, name, &params) {
                             diagnostics.push(
                                 Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
@@ -4212,6 +4240,23 @@ fn local_display(types: &Types<'_>, vars: &[TypeVarInfo], class: ClassId, t: &Ty
         Type::Array(c) => format!("{}[]", local_display(types, vars, class, c)),
         other => types.display(other),
     }
+}
+
+fn duplicate_type_params(tps: &ast::TypeParameters) -> Vec<SyntaxToken> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for p in tps.params() {
+        let Some(tok) = p.name() else {
+            continue;
+        };
+        let name = ast::token_name(&tok).to_string();
+        if seen.contains(&name) {
+            out.push(tok);
+        } else {
+            seen.push(name);
+        }
+    }
+    out
 }
 
 fn local_sig(
