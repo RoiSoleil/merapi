@@ -1356,7 +1356,10 @@ pub fn compile(
         }
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
-        let attributed: Vec<_> = attributed.into_iter().flatten().collect();
+        let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();
+        attributed.sort_by_key(|(i, _)| {
+            sources_db.classes()[*i].node.kind != merapi_syntax::SyntaxKind::PACKAGE_DECL
+        });
         for (_, a) in &attributed {
             reporter.emit(&a.annotate_diagnostics);
         }

@@ -439,6 +439,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let name = Symbol::intern(&ast::token_name(&tok));
             let pos = tok.text_range().start();
             let at = crate::enter::node_span(self.cx.file, pos, p.syntax());
+            self.deprecated_no_effect(p.modifiers().as_ref(), at);
             let is_final = p.modifiers().is_some_and(|m| m.has(FINAL_KW));
             let ty = param_types.get(i).cloned().unwrap_or(Type::Error);
             if !speculative {
@@ -460,7 +461,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
                 if self.identity_on() && crate::identity::requires_identity(self.model(), &ty) {
                     let saved = self.suppress;
-                    self.suppress |= crate::lint::suppressions(p.modifiers().as_ref());
+                    self.suppress |= crate::lint::variable_suppressions(p.modifiers().as_ref());
                     match &explicit {
                         Some(t) => self.identity_decl_node(&ty, t.syntax(), saved, p.syntax()),
                         None => match p.ty() {

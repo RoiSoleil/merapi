@@ -81,6 +81,7 @@ impl Attr<'_, '_> {
                         let name_pos = name_tok.text_range().start();
                         let at = node_span(self.cx.file, name_pos, &rnode);
                         let init_node = d.initializer();
+                        self.deprecated_no_effect(r.modifiers().as_ref(), at);
                         let is_var_decl =
                             matches!(r.ty(), Some(ast::Type::ClassType(c)) if self.is_var_type(&c));
                         let (ty, init) = if is_var_decl {
@@ -269,6 +270,7 @@ impl Attr<'_, '_> {
                     let name = Symbol::intern(&ast::token_name(&tok));
                     let npos = tok.text_range().start();
                     let at = node_span(self.cx.file, npos, param.syntax());
+                    self.deprecated_no_effect(param.modifiers().as_ref(), at);
                     self.declare_local(
                         name,
                         param_ty,

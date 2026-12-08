@@ -980,7 +980,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let mut ty = self.resolve_type_node(&t);
                 if !self.speculative {
                     let saved = self.suppress;
-                    self.suppress |= crate::lint::suppressions(
+                    self.suppress |= crate::lint::variable_suppressions(
                         decl.as_ref().and_then(|d| d.modifiers()).as_ref(),
                     );
                     self.validate_type(&t, &ty, true);
@@ -999,7 +999,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && crate::identity::requires_identity(self.model(), &declared)
         {
             let saved = self.suppress;
-            self.suppress |= crate::lint::suppressions(d.modifiers().as_ref());
+            self.suppress |= crate::lint::variable_suppressions(d.modifiers().as_ref());
             match &t {
                 ast::Type::ClassType(c) if is_var(c) => {
                     let at = self.identity_var_pos(t.syntax(), d.syntax());
@@ -1048,6 +1048,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(tok) => {
                 let name = Symbol::intern(&ast::token_name(tok));
                 let at = node_span(self.cx.file, tok.text_range().start(), node);
+                self.deprecated_no_effect(decl.as_ref().and_then(|d| d.modifiers()).as_ref(), at);
                 self.declare_local(
                     name,
                     declared,
@@ -1184,7 +1185,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub fn local_var_decl(&mut self, decl: &ast::LocalVarDecl, out: &mut Vec<Stmt>) {
         let saved = self.suppress;
-        self.suppress |= crate::lint::suppressions(decl.modifiers().as_ref());
+        self.suppress |= crate::lint::variable_suppressions(decl.modifiers().as_ref());
         self.local_var_decl_inner(decl, out, saved);
         self.suppress = saved;
     }
@@ -1214,7 +1215,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             (Some(t), false) => {
                 let ty = self.resolve_type_node(t);
                 let saved = self.suppress;
-                self.suppress |= crate::lint::suppressions(decl.modifiers().as_ref());
+                self.suppress |= crate::lint::variable_suppressions(decl.modifiers().as_ref());
                 self.validate_type(t, &ty, true);
                 self.suppress = saved;
                 Some(ty)
@@ -1229,6 +1230,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let name_pos = name_tok.text_range().start();
             let at = node_span(self.cx.file, name_pos, d.syntax());
             let init_node = d.initializer();
+            self.deprecated_no_effect(decl.modifiers().as_ref(), at);
             if let Some(base) = &base {
                 let mut ty = base.clone();
                 for _ in 0..d.dims() {

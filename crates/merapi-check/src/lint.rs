@@ -201,14 +201,19 @@ pub fn decl_suppressions(
 }
 
 pub fn suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
-    let Some(mods) = mods else {
-        return 0;
-    };
-    let mut out = if crate::enter::deprecation_flags(Some(mods)) != 0 {
+    let deprecated = if crate::enter::deprecation_flags(mods) != 0 {
         DEPRECATION
     } else {
         0
     };
+    deprecated | variable_suppressions(mods)
+}
+
+pub fn variable_suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
+    let Some(mods) = mods else {
+        return 0;
+    };
+    let mut out = 0;
     for a in mods.annotations() {
         let is_suppress = a.name().is_some_and(|n| {
             let text = n.text();
@@ -251,7 +256,15 @@ pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRan
         if node.kind() == MODIFIERS
             && let Some(decl) = node.parent()
         {
-            let set = suppressions(ast::Modifiers::cast(node).as_ref());
+            let mods = ast::Modifiers::cast(node);
+            let set = if matches!(
+                decl.kind(),
+                LOCAL_VAR_DECL | PARAMETER | RESOURCE | CATCH_PARAMETER | PACKAGE_DECL
+            ) {
+                variable_suppressions(mods.as_ref())
+            } else {
+                suppressions(mods.as_ref())
+            };
             if set != 0 {
                 out.push((decl.text_range(), set));
             }

@@ -1156,6 +1156,18 @@ pub(crate) fn qualified_name(model: &merapi_model::Model, class: ClassId) -> Str
 }
 
 impl Attr<'_, '_> {
+    pub(crate) fn deprecated_no_effect(&mut self, mods: Option<&ast::Modifiers>, at: Span) {
+        if self.speculative || crate::enter::deprecation_flags(mods) == 0 {
+            return;
+        }
+        self.warn(
+            "deprecation",
+            crate::lint_messages::DEPRECATED_ANNOTATION_HAS_NO_EFFECT,
+            at,
+            &["variable".to_string()],
+        );
+    }
+
     pub(crate) fn class_deprecation(&self, class: ClassId) -> merapi_model::Flags {
         let sources = self.cx.sources;
         if let Some(i) = sources.class_index(class)

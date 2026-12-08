@@ -1572,6 +1572,21 @@ fn collect_annotations(
                 .is_some_and(|m| m.annotations().next().is_some());
             let a = attr.annotate(pd.modifiers().as_ref(), DeclKind::Package, "");
             out.class = a.decl;
+            if crate::enter::deprecation_flags(pd.modifiers().as_ref()) != 0
+                && let Some(name) = pd.name()
+            {
+                let saved = attr.suppress;
+                attr.suppress = crate::lint::variable_suppressions(pd.modifiers().as_ref());
+                let pos = name.syntax().text_range().start();
+                let at = crate::enter::node_span(attr.cx.file, pos, name.syntax());
+                attr.warn(
+                    "deprecation",
+                    crate::lint_messages::DEPRECATED_ANNOTATION_HAS_NO_EFFECT,
+                    at,
+                    &["package".to_string()],
+                );
+                attr.suppress = saved;
+            }
         }
         return out;
     }

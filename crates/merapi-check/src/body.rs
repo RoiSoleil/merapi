@@ -259,7 +259,7 @@ pub fn method(
         for (i, p) in params.iter().flat_map(|l| l.params()).enumerate() {
             if let (Some(t), Some(ty)) = (p.ty(), minfo.params.get(i)) {
                 let saved = attr.suppress;
-                attr.suppress |= crate::lint::suppressions(p.modifiers().as_ref());
+                attr.suppress |= crate::lint::variable_suppressions(p.modifiers().as_ref());
                 attr.identity_decl_node(ty, t.syntax(), saved, p.syntax());
                 attr.suppress = saved;
             }
@@ -327,6 +327,7 @@ pub fn method(
             };
             let name = Symbol::intern(&ast::token_name(&tok));
             let at = node_span(cx.file, tok.text_range().start(), p.syntax());
+            attr.deprecated_no_effect(p.modifiers().as_ref(), at);
             let is_final = p
                 .modifiers()
                 .is_some_and(|m| m.has(merapi_syntax::SyntaxKind::FINAL_KW));
