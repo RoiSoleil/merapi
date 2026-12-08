@@ -417,6 +417,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let node = l.syntax();
         let lambda_pos = start(node);
         self.scopes.push(Vec::new());
+        let saved_lambda_start = self.lambda_start.replace(self.locals.len());
+        self.lambda_params = true;
         let mut params = Vec::new();
         for (i, p) in l.parameters().iter().enumerate() {
             let Some(tok) = p.name() else {
@@ -476,6 +478,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             params.push(id);
         }
+        self.lambda_params = false;
         let saved_targets = std::mem::take(&mut self.targets);
         let saved_poly_args = std::mem::take(&mut self.poly_args);
         let saved_classes = std::mem::take(&mut self.boolean_or_numeric_cache);
@@ -557,6 +560,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.poly_args = saved_poly_args;
         self.boolean_or_numeric_cache = saved_classes;
         self.yields = saved_yields;
+        self.lambda_start = saved_lambda_start;
         self.scopes.pop();
         LambdaBody {
             params,

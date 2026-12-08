@@ -34,6 +34,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             javac: 27,
             lints: 0,
             record_uses: false,
+            ecj: Default::default(),
         },
     );
     assert!(entered.diagnostics.is_empty());

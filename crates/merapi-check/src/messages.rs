@@ -160,6 +160,30 @@ pub const ALREADY_DEFINED_LOCAL: MessageKey = MessageKey {
     raw: "compiler.err.already.defined: kindname.variable, {0}, {1:kind}, {2}",
 };
 
+pub const ALREADY_DEFINED_PARAMETER: MessageKey = MessageKey {
+    code: "M2019",
+    merapi: "variable `{0}` is already defined in {1} `{2}`",
+    javac: "variable {0} is already defined in {1} {2}",
+    ecj: "Duplicate parameter {0}",
+    raw: "compiler.err.already.defined: kindname.variable, {0}, {1:kind}, {2}",
+};
+
+pub const LAMBDA_REDECLARES_PARAMETER: MessageKey = MessageKey {
+    code: "M2019",
+    merapi: "variable `{0}` is already defined in {1} `{2}`",
+    javac: "variable {0} is already defined in {1} {2}",
+    ecj: "Lambda expression's parameter {0} cannot redeclare another local variable defined in an enclosing scope. ",
+    raw: "compiler.err.already.defined: kindname.variable, {0}, {1:kind}, {2}",
+};
+
+pub const LAMBDA_REDECLARES_LOCAL: MessageKey = MessageKey {
+    code: "M2019",
+    merapi: "variable `{0}` is already defined in {1} `{2}`",
+    javac: "variable {0} is already defined in {1} {2}",
+    ecj: "Lambda expression's local variable {0} cannot redeclare another local variable defined in an enclosing scope. ",
+    raw: "compiler.err.already.defined: kindname.variable, {0}, {1:kind}, {2}",
+};
+
 pub const ALREADY_DEFINED_FIELD: MessageKey = MessageKey {
     code: "M2020",
     merapi: "field `{0}` is already defined in {1} `{2}`",

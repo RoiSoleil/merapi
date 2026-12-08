@@ -41,6 +41,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             javac: 27,
             lints: 0,
             record_uses: false,
+            ecj: Default::default(),
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -85,6 +86,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             javac: 27,
             lints: 0,
             record_uses: false,
+            ecj: Default::default(),
         },
     );
     let mut diagnostics = entered.diagnostics.clone();

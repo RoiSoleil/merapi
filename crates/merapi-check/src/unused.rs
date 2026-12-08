@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ecj_messages as em;
 use crate::enter::{MethodSource, NestKind, Sources};
-use crate::ir::{ClassUnit, Expr, ExprKind, Initializer, Stmt, StmtKind};
+use crate::ir::{ClassUnit, Expr, ExprKind, Initializer, Stmt, StmtKind, VarKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Used {
@@ -100,6 +100,47 @@ fn context_node(node: &SyntaxNode) -> bool {
     ) || crate::enter::is_class_level(node)
 }
 
+fn creates_scope(node: &SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    match node.kind() {
+        FOR_STMT | FOREACH_STMT | SWITCH_STMT | SWITCH_EXPR | TRY_STMT | CATCH_CLAUSE
+        | SYNCHRONIZED_STMT | LAMBDA_EXPR => true,
+        BLOCK => {
+            !node.parent().is_some_and(|p| context_node(&p))
+                && node
+                    .children()
+                    .any(|c| c.kind() == LOCAL_VAR_DECL || crate::enter::class_decl_kind(c.kind()))
+        }
+        _ => false,
+    }
+}
+
+fn lambda_tags(lambda: &SyntaxNode, context: &SyntaxNode) -> SyntaxNode {
+    use merapi_syntax::SyntaxKind::*;
+    let Some(enclosing) = lambda
+        .ancestors()
+        .skip(1)
+        .find(|n| n == context || creates_scope(n))
+    else {
+        return context.clone();
+    };
+    if enclosing == *context {
+        return context
+            .ancestors()
+            .skip(1)
+            .find(|n| crate::enter::class_decl_kind(n.kind()))
+            .unwrap_or_else(|| context.clone());
+    }
+    match enclosing
+        .ancestors()
+        .skip(1)
+        .find(|n| n == context || n.kind() == LAMBDA_EXPR)
+    {
+        Some(outer) if outer != *context => lambda_tags(&outer, context),
+        _ => context.clone(),
+    }
+}
+
 impl Tainted {
     pub fn new(
         sources: &Sources,
@@ -130,7 +171,15 @@ impl Tainted {
                 continue;
             };
             if let Some(context) = token.parent_ancestors().find(context_node) {
-                ranges.insert((file, context.text_range()));
+                let lambda = token
+                    .parent_ancestors()
+                    .take_while(|n| *n != context)
+                    .find(|n| n.kind() == merapi_syntax::SyntaxKind::LAMBDA_EXPR);
+                let tagged = match lambda {
+                    Some(lambda) => lambda_tags(&lambda, &context),
+                    None => context,
+                };
+                ranges.insert((file, tagged.text_range()));
             }
         }
         files.extend(broken.iter().copied());
@@ -239,6 +288,18 @@ pub fn unused_imports(
         );
     }
     out
+}
+
+fn structurally_required(binding: &SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    for n in binding.ancestors() {
+        match n.kind() {
+            RECORD_PATTERN | CASE_PATTERN | SWITCH_LABEL => return true,
+            INSTANCEOF_EXPR => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn javadoc_references(root: &SyntaxNode) -> FxHashSet<String> {
@@ -414,12 +475,17 @@ impl Unused<'_> {
                 }
             }
         }
+        let unnamed_vars = self.sources.options.source >= 22
+            || (self.sources.options.source == 21 && self.sources.options.preview);
         for locals in groups {
             for var in locals {
-                if var.synthetic
-                    || var.kind != crate::ir::VarKind::Local
-                    || var.name.as_str() == "_"
-                {
+                let checked = match var.kind {
+                    VarKind::Local => true,
+                    VarKind::Resource => unnamed_vars,
+                    VarKind::Binding | VarKind::PreservedBinding => true,
+                    _ => false,
+                };
+                if var.synthetic || !checked || var.name.as_str() == "_" {
                     continue;
                 }
                 let Some(token) = root.token_at_offset(var.pos).right_biased() else {
@@ -432,6 +498,12 @@ impl Unused<'_> {
                     continue;
                 };
                 if self.tainted.covers(file, &parent) {
+                    continue;
+                }
+                if matches!(var.kind, VarKind::Binding | VarKind::PreservedBinding)
+                    && !unnamed_vars
+                    && structurally_required(&parent)
+                {
                     continue;
                 }
                 if self.index.used_outside(
@@ -528,7 +600,7 @@ impl Unused<'_> {
                 let at = Span::new(file, name.text_range());
                 self.out.push(
                     Diagnostic::warning(em::UNUSED_PRIVATE_TYPE)
-                        .arg(self.short_class(id))
+                        .arg(Short(self.model).short_class(id))
                         .at(at),
                 );
             }
@@ -593,7 +665,7 @@ impl Unused<'_> {
             };
             self.out.push(
                 Diagnostic::warning(em::UNUSED_PRIVATE_FIELD)
-                    .arg(self.short_class(id))
+                    .arg(Short(self.model).short_class(id))
                     .arg(field.name.as_str())
                     .at(Span::new(file, name.text_range())),
             );
@@ -665,8 +737,8 @@ impl Unused<'_> {
                 let end = end.unwrap_or_else(|| name.text_range().end());
                 self.out.push(
                     Diagnostic::warning(em::UNUSED_PRIVATE_CONSTRUCTOR)
-                        .arg(self.short_class(id))
-                        .arg(self.params(mid))
+                        .arg(Short(self.model).short_class(id))
+                        .arg(Short(self.model).params(mid))
                         .at(Span::new(
                             file,
                             TextRange::new(name.text_range().start(), end),
@@ -691,9 +763,9 @@ impl Unused<'_> {
             let end = end.unwrap_or_else(|| name.text_range().end());
             self.out.push(
                 Diagnostic::warning(em::UNUSED_PRIVATE_METHOD)
-                    .arg(self.short_class(id))
+                    .arg(Short(self.model).short_class(id))
                     .arg(m.name.as_str())
-                    .arg(self.params(mid))
+                    .arg(Short(self.model).params(mid))
                     .at(Span::new(
                         file,
                         TextRange::new(name.text_range().start(), end),
@@ -839,9 +911,13 @@ impl Unused<'_> {
         }
         false
     }
+}
 
-    fn short_class(&self, class: ClassId) -> String {
-        let Ok(info) = self.model.complete(class) else {
+pub(crate) struct Short<'a>(pub(crate) &'a Model);
+
+impl Short<'_> {
+    pub(crate) fn short_class(&self, class: ClassId) -> String {
+        let Ok(info) = self.0.complete(class) else {
             return String::new();
         };
         let mut name = match info.nesting {
@@ -879,25 +955,25 @@ impl Unused<'_> {
         name
     }
 
-    fn type_var_name(&self, v: merapi_model::TypeVarId) -> String {
-        if let Ok(info) = self.model.complete(v.class)
+    pub(crate) fn type_var_name(&self, v: merapi_model::TypeVarId) -> String {
+        if let Ok(info) = self.0.complete(v.class)
             && let Some(var) = info.type_vars.get(v.index as usize)
         {
             return var.name.to_string();
         }
-        self.model
+        self.0
             .type_var_info(v)
             .map(|i| i.name.to_string())
             .unwrap_or_default()
     }
 
-    fn short_type(&self, t: &Type) -> String {
+    pub(crate) fn short_type(&self, t: &Type) -> String {
         match t {
             Type::Primitive(p) => p.keyword().to_string(),
             Type::Array(e) => format!("{}[]", self.short_type(e)),
             Type::TypeVar(v) => self.type_var_name(*v),
             Type::Class(c) => {
-                let base = match (&c.outer, self.model.complete(c.class).map(|i| i.nesting)) {
+                let base = match (&c.outer, self.0.complete(c.class).map(|i| i.nesting)) {
                     (Some(outer), _) => {
                         format!("{}.{}", self.short_type(outer), self.simple(c.class))
                     }
@@ -924,7 +1000,7 @@ impl Unused<'_> {
     }
 
     fn raw_short(&self, class: ClassId) -> String {
-        match self.model.complete(class).map(|i| i.nesting) {
+        match self.0.complete(class).map(|i| i.nesting) {
             Ok(Nesting::Member { outer }) => {
                 format!("{}.{}", self.raw_short(outer), self.simple(class))
             }
@@ -933,14 +1009,14 @@ impl Unused<'_> {
     }
 
     fn simple(&self, class: ClassId) -> String {
-        self.model
+        self.0
             .complete(class)
             .map(|i| i.simple_name.to_string())
             .unwrap_or_default()
     }
 
-    fn params(&self, m: MethodId) -> String {
-        let Some(info) = self.model.method(m) else {
+    pub(crate) fn params(&self, m: MethodId) -> String {
+        let Some(info) = self.0.method(m) else {
             return String::new();
         };
         let varargs = info.flags.contains(Flags::VARARGS);

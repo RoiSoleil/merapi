@@ -4,7 +4,7 @@ use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, ClassInfo, Flags, Model, PrimitiveType, Type};
 
 use crate::generics::TypeOps;
-use merapi_span::{FileId, Span, Symbol, TextSize};
+use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxNode, SyntaxToken};
@@ -135,6 +135,9 @@ pub struct Attr<'a, 'c> {
     pub owner_desc: (&'static str, String),
     pub(crate) targets: Vec<Target>,
     pub in_ctor: bool,
+    pub method_params: bool,
+    pub lambda_params: bool,
+    pub lambda_start: Option<usize>,
     pub constant_only: bool,
     pub class_header: bool,
     pub select_super: bool,
@@ -244,6 +247,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             owner_desc: ("class", cx.types.class_symbol(cx.class)),
             targets: Vec::new(),
             in_ctor: false,
+            method_params: false,
+            lambda_params: false,
+            lambda_start: None,
             constant_only: false,
             class_header: false,
             select_super: false,
@@ -340,16 +346,39 @@ impl<'a, 'c> Attr<'a, 'c> {
         info: LocalInfo,
     ) -> LocalId {
         let unnamed = name.as_str() == "_";
+        if at.is_some() && !unnamed {
+            self.check_local_hiding(name, info.kind, pos);
+        }
         if let Some(at) = at
             && !unnamed
-            && self.lookup_local(name).is_some()
+            && let Some(existing) = self.lookup_local(name)
         {
             let (kind, owner) = self.owner_desc.clone();
-            self.error(
-                messages::ALREADY_DEFINED_LOCAL,
-                at,
-                &[name.to_string(), kind.to_string(), owner],
-            );
+            let outside_lambda = self
+                .lambda_start
+                .is_some_and(|first| existing.index() < first);
+            let key = match info.kind {
+                VarKind::Param if self.lambda_params && outside_lambda => {
+                    messages::LAMBDA_REDECLARES_PARAMETER
+                }
+                VarKind::Param | VarKind::CatchParam | VarKind::MultiCatchParam => {
+                    messages::ALREADY_DEFINED_PARAMETER
+                }
+                _ if outside_lambda => messages::LAMBDA_REDECLARES_LOCAL,
+                _ => messages::ALREADY_DEFINED_LOCAL,
+            };
+            let at = if self.cx.sources.options.ecj.active {
+                Span::new(
+                    at.file,
+                    TextRange::new(
+                        at.range.start(),
+                        (pos + TextSize::of(name.as_str())).max(at.range.start()),
+                    ),
+                )
+            } else {
+                at
+            };
+            self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
         }
         let id = LocalId(self.locals.len() as u32);
         self.locals.push(LocalVar {
@@ -1711,6 +1740,7 @@ pub fn attribute_with<'a>(
     let decl_pos = sources.class_pos(index);
     let class_node = sources.class_node(index)?;
     let members = cx.members();
+    crate::hiding::check_type_parameter_hiding(&cx, &class_node, members);
     let mut unit_flags = info.flags;
     if crate::enter::decl_deprecation(
         &class_node,
@@ -1961,6 +1991,15 @@ pub fn attribute_with<'a>(
                         let mut attr = Attr::new(&cx, is_static);
                         attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
                         let at = attr.span_at(field_pos, f.syntax());
+                        if let Some(name) = d.as_ref().and_then(|d| d.name()) {
+                            attr.check_field_hiding(
+                                merapi_model::FieldId {
+                                    class: cx.class,
+                                    index: fi as u32,
+                                },
+                                Span::new(cx.file, name.text_range()),
+                            );
+                        }
                         attr.lint_dep_ann(
                             finfo.flags.contains(Flags::DEPRECATED),
                             f.modifiers().as_ref(),

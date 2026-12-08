@@ -33,6 +33,7 @@ pub mod lint;
 pub mod lint_messages;
 pub type Green = rowan::GreenNode;
 pub mod ecj_messages;
+mod hiding;
 mod lints;
 pub mod lower;
 pub mod messages;
@@ -60,7 +61,8 @@ pub use attr::{Attributed, attribute};
 pub use dangling::dangling_doc_comments;
 pub use enter::class_decl_kind as is_type_decl;
 pub use enter::{
-    CheckOptions, Entered, NestKind, ParsedFile, SourceClass, Sources, enter, needs_signature,
+    CheckOptions, EcjChecks, Entered, NestKind, ParsedFile, SourceClass, Sources, enter,
+    needs_signature,
 };
 pub use flow::flow_nest;
 pub use lower::lower_nest;

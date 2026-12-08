@@ -1011,6 +1011,22 @@ pub fn compile(
                 javac: jdk,
                 lints: reporter.lint.enabled,
                 record_uses: ecj_unused_private,
+                ecj: options
+                    .ecj
+                    .as_ref()
+                    .map(|c| {
+                        let problem =
+                            |k: &str| format!("org.eclipse.jdt.core.compiler.problem.{k}");
+                        merapi_check::EcjChecks {
+                            active: true,
+                            local_hiding: c.enabled(&problem("localVariableHiding")),
+                            field_hiding: c.enabled(&problem("fieldHiding")),
+                            special_param_hiding: c.get(&problem("specialParameterHidingField"))
+                                == "enabled",
+                            type_hiding: c.enabled(&problem("typeParameterHiding")),
+                        }
+                    })
+                    .unwrap_or_default(),
             },
         );
         let sources_db = entered.sources.clone();
@@ -1241,8 +1257,8 @@ pub fn compile(
             .collect();
         reporter.times.mark("flow");
         let mut attributed_files = std::collections::HashSet::new();
+        reporter.emit(&sources_db.take_ecj_diags());
         for (((i, a), flow), ecj) in attributed.into_iter().zip(flows).zip(ecj_warnings) {
-            reporter.emit(&ecj);
             if !deferred_lints.is_empty()
                 && let Some(node) = sources_db.class_node(i)
             {
@@ -1275,6 +1291,7 @@ pub fn compile(
                     reporter.emit(&warn);
                 }
             }
+            reporter.emit(&ecj);
             if reporter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
                 for unit in a.units {
                     if implicit_none && implicit.contains(&unit.file) {

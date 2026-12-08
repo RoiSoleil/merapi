@@ -185,6 +185,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: Span,
         is_final: bool,
     ) -> LocalId {
+        self.check_local_hiding(name, VarKind::Binding, pos);
         if self.lookup_local(name).is_some() {
             let (kind, owner) = self.owner_desc.clone();
             self.error(

@@ -306,6 +306,7 @@ pub fn method(
         attr.in_compact = true;
     }
     if let Some(list) = params_node {
+        attr.method_params = true;
         for (i, p) in list.params().enumerate() {
             let ty = minfo.params.get(i).cloned().unwrap_or(Type::Error);
             let Some(tok) = p.name() else {
@@ -329,6 +330,7 @@ pub fn method(
                 },
             ));
         }
+        attr.method_params = false;
     }
     let trust_me_allowed = cx.sources.options.lints & crate::lint::category_bit("varargs") != 0
         && (is_ctor

@@ -41,6 +41,16 @@ pub struct CheckOptions {
     pub javac: u32,
     pub lints: u64,
     pub record_uses: bool,
+    pub ecj: EcjChecks,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EcjChecks {
+    pub active: bool,
+    pub local_hiding: bool,
+    pub field_hiding: bool,
+    pub special_param_hiding: bool,
+    pub type_hiding: bool,
 }
 
 impl CheckOptions {
@@ -197,6 +207,7 @@ pub struct Sources {
     cycles: OnceLock<crate::cycles::Cycles>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
+    pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
         parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
@@ -1201,6 +1212,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         cycles: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
+        ecj_diags: parking_lot::Mutex::new(FxHashMap::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),
@@ -1273,6 +1285,19 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
 impl Sources {
     pub fn classes(&self) -> &[SourceClass] {
         self.classes.get().map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn ecj_warn(&self, d: Diagnostic) {
+        if let Some(label) = &d.primary {
+            let key = (label.span.file, label.span.range.start(), d.key.code);
+            self.ecj_diags.lock().entry(key).or_insert(d);
+        }
+    }
+
+    pub fn take_ecj_diags(&self) -> Vec<Diagnostic> {
+        let mut out: Vec<(_, Diagnostic)> = self.ecj_diags.lock().drain().collect();
+        out.sort_by_key(|(k, _)| *k);
+        out.into_iter().map(|(_, d)| d).collect()
     }
 
     pub fn record_use(&self, what: crate::unused::Used, file: FileId, pos: TextSize) {
@@ -4616,7 +4641,7 @@ impl TypeScope<'_> {
         found
     }
 
-    fn lookup_type_in_scope(&self, name: &str, node: &SyntaxNode) -> Lookup {
+    pub(crate) fn lookup_type_in_scope(&self, name: &str, node: &SyntaxNode) -> Lookup {
         let sources = self.sources;
         let sym = Symbol::intern(name);
         let mut static_only = false;
