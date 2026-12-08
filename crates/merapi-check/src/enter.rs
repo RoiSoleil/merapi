@@ -5022,11 +5022,30 @@ impl TypeScope<'_> {
         found
     }
 
+    fn enclosing_parameterized(&self, class: ClassId) -> bool {
+        let mut current = self.sources.instance_outer_class(self.model, class);
+        for _ in 0..64 {
+            let Some(o) = current else {
+                return false;
+            };
+            if self
+                .model
+                .complete(o)
+                .is_ok_and(|i| !i.type_params.is_empty())
+            {
+                return true;
+            }
+            current = self.sources.instance_outer_class(self.model, o);
+        }
+        false
+    }
+
     pub(crate) fn lookup_type_in_scope(&self, name: &str, node: &SyntaxNode) -> Lookup {
         let sources = self.sources;
         let sym = Symbol::intern(name);
         STATIC_TYPE_ERROR.with(|e| e.set(None));
         let mut static_only = false;
+        let mut annotation_static = false;
         let mut crossed = false;
         let mut prev = node.clone();
         for anc in node.ancestors().skip(1) {
@@ -5081,6 +5100,7 @@ impl TypeScope<'_> {
                         .is_some_and(|m| m.has(STATIC_KW));
                     if is_static {
                         static_only = true;
+                        annotation_static = false;
                     }
                 }
                 FIELD_DECL => {
@@ -5095,11 +5115,13 @@ impl TypeScope<'_> {
                             .is_some_and(|m| m.has(STATIC_KW));
                     if is_static {
                         static_only = true;
+                        annotation_static = false;
                     }
                 }
                 INITIALIZER => {
                     if ast::Initializer::cast(anc.clone()).is_some_and(|i| i.is_static()) {
                         static_only = true;
+                        annotation_static = false;
                     }
                 }
                 _ if is_class_level(&anc) => {
@@ -5140,8 +5162,10 @@ impl TypeScope<'_> {
                     });
                     if let Some(c) = found {
                         if static_only
+                            && !annotation_static
                             && sources.has_outer_instance(self.model, c)
                             && sources.generic_with_outers(idx)
+                            && self.enclosing_parameterized(c)
                         {
                             STATIC_TYPE_ERROR.with(|e| e.set(Some(c)));
                         }
@@ -5149,6 +5173,8 @@ impl TypeScope<'_> {
                     }
                     crossed = true;
                     if class.static_ctx {
+                        annotation_static =
+                            prev.kind() == MODIFIERS && (annotation_static || !static_only);
                         static_only = true;
                     }
                 }

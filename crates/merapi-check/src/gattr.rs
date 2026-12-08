@@ -687,6 +687,23 @@ impl Attr<'_, '_> {
                 })
     }
 
+    fn qualified_by_type_var(&self, ct: &ast::ClassType) -> bool {
+        let Some(q) = ct.qualifier() else {
+            return false;
+        };
+        if q.qualifier().is_some() {
+            return false;
+        }
+        let Some(name) = q.name() else {
+            return false;
+        };
+        matches!(
+            self.scope
+                .lookup_type_in_scope(&ast::token_name(&name), q.syntax()),
+            crate::enter::Lookup::TypeVar(..)
+        )
+    }
+
     fn validate_type_in(&mut self, node: &ast::Type, ty: &Type, check_raw: bool, is_outer: bool) {
         match (node, ty) {
             (ast::Type::ArrayType(a), Type::Array(c)) => {
@@ -714,10 +731,11 @@ impl Attr<'_, '_> {
                         return;
                     }
                     Some(args)
-                        if matches!(&c.outer, Some(Type::Class(o))
-                            if o.args.is_empty()
-                                && !self.types().type_params(o.class).is_empty())
-                            || self.raw_qualified_inner(ct, c.class) =>
+                        if !self.qualified_by_type_var(ct)
+                            && (matches!(&c.outer, Some(Type::Class(o))
+                                if o.args.is_empty()
+                                    && !self.types().type_params(o.class).is_empty())
+                                || self.raw_qualified_inner(ct, c.class)) =>
                     {
                         let at = self.span_at(start(args.syntax()), ct.syntax());
                         self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
