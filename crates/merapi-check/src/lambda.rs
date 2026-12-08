@@ -130,12 +130,9 @@ pub(crate) fn pretty(node: &ast::Expr) -> String {
                 .body_block()
                 .map(|b| {
                     let text = b.syntax().text().to_string();
-                    let inner = text
-                        .trim()
-                        .trim_start_matches('{')
-                        .trim_end_matches('}')
-                        .trim()
-                        .to_string();
+                    let text = text.trim();
+                    let text = text.strip_prefix('{').unwrap_or(text);
+                    let inner = text.strip_suffix('}').unwrap_or(text).trim().to_string();
                     if inner.is_empty() {
                         "{ }".to_string()
                     } else {
