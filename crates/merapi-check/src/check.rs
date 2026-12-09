@@ -1432,6 +1432,9 @@ impl ClassCx<'_> {
                 if self.sources.options.ecj.active && !mt.is_same_type(t1, t2) {
                     if compound.is_none()
                         && (s1.flags.contains(Flags::DEFAULT) || s2.flags.contains(Flags::DEFAULT))
+                        && self.is_interface_class(c1)
+                        && self.is_interface_class(c2)
+                        && !self.ecj_class_declares(s1.name, s1.params.len())
                     {
                         continue;
                     }
@@ -1518,9 +1521,14 @@ impl ClassCx<'_> {
         for r in roots {
             self.type_closure(mt, r, &[], &mut closure);
         }
-        let mut found: Vec<(ClassId, String)> = Vec::new();
+        let mut found: Vec<(ClassId, bool, String)> = Vec::new();
+        let mut ids: Vec<MethodId> = Vec::new();
         for (c, t) in &closure {
             for (id, m) in self.method_ids(*c) {
+                if ids.contains(&id) {
+                    continue;
+                }
+                ids.push(id);
                 if m.name != name
                     || m.is_constructor()
                     || m.flags.intersects(Flags(
@@ -1541,20 +1549,62 @@ impl ClassCx<'_> {
                     .join(", ");
                 found.push((
                     *c,
+                    m.flags.contains(Flags::DEFAULT),
                     format!("{}.{}({})", self.types.display(t), name, params),
                 ));
             }
         }
-        found
+        let kept: Vec<&(ClassId, bool, String)> = found
             .iter()
-            .filter(|(c, _)| {
+            .filter(|(c, _, _)| {
                 !found
                     .iter()
-                    .any(|(d, _)| d != c && self.types.is_subclass(*d, *c))
+                    .any(|(d, _, _)| d != c && self.types.is_subclass(*d, *c))
             })
-            .map(|(_, s)| s.as_str())
+            .collect();
+        let order = self.ecj_interface_order(mt, roots);
+        let rank = |c: ClassId| order.iter().position(|&x| x == c).unwrap_or(usize::MAX);
+        let mut array: Vec<&(ClassId, bool, String)> = kept
+            .iter()
+            .filter(|(c, _, _)| !self.is_interface_class(*c))
+            .copied()
+            .collect();
+        let mut ifaces: Vec<&(ClassId, bool, String)> = kept
+            .iter()
+            .filter(|(c, _, _)| self.is_interface_class(*c))
+            .copied()
+            .collect();
+        ifaces.sort_by_key(|(c, _, _)| std::cmp::Reverse(rank(*c)));
+        array.extend(ifaces);
+        array.sort_by_key(|(_, default, _)| !*default);
+        array
+            .iter()
+            .rev()
+            .map(|(_, _, s)| s.as_str())
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    fn ecj_interface_order(&self, mt: &merapi_types::Types<'_>, roots: &[Type]) -> Vec<ClassId> {
+        let mut order = Vec::new();
+        for pass_interfaces in [true, false] {
+            for r in roots {
+                let Some(c) = r.class_id() else {
+                    continue;
+                };
+                if self.is_interface_class(c) != pass_interfaces {
+                    continue;
+                }
+                let mut closure = Vec::new();
+                self.type_closure(mt, r, &[], &mut closure);
+                for (k, _) in closure {
+                    if self.is_interface_class(k) && !order.contains(&k) {
+                        order.push(k);
+                    }
+                }
+            }
+        }
+        order
     }
 
     fn ecj_default_clash(
@@ -1584,13 +1634,22 @@ impl ClassCx<'_> {
                 .unwrap_or_default()
         };
         if both_default {
+            let mut roots: Vec<Type> = mt.supertype(site).into_iter().collect();
+            roots.extend(mt.interfaces(site));
+            let order = self.ecj_interface_order(mt, &roots);
+            let rank = |c: ClassId| order.iter().position(|&x| x == c).unwrap_or(usize::MAX);
+            let (a, b) = if rank(s1.class) > rank(s2.class) {
+                (s1, s2)
+            } else {
+                (s2, s1)
+            };
             return Some(
                 Diagnostic::error(crate::ecj_messages::DUPLICATE_INHERITED_DEFAULT_METHODS)
                     .arg(name.to_string())
-                    .arg(shown(s2))
-                    .arg(shown(s1))
-                    .arg(owner(s2.class))
-                    .arg(owner(s1.class))
+                    .arg(shown(a))
+                    .arg(shown(b))
+                    .arg(owner(a.class))
+                    .arg(owner(b.class))
                     .at(at),
             );
         }
@@ -1625,11 +1684,10 @@ impl ClassCx<'_> {
         let mut reported: Vec<(Symbol, Vec<Type>)> = Vec::new();
         let order = self.closure_order();
         let rank = |c: ClassId| order.iter().position(|&x| x == c).unwrap_or(usize::MAX);
-        let ecj_reach = if self.sources.options.ecj.active {
-            self.ecj_inherited_closure()
-        } else {
-            Vec::new()
-        };
+        let ecj = self.sources.options.ecj.active;
+        if ecj && self.ecj_skips_inherited() {
+            return out;
+        }
         for &(name, id, info) in members {
             if !info.flags.contains(Flags::DEFAULT) || info.is_constructor() {
                 continue;
@@ -1689,10 +1747,8 @@ impl ClassCx<'_> {
                     (abstracts[0], "abstract and default")
                 };
                 let key = (name, mty.params.to_vec());
-                if self.sources.options.ecj.active {
+                if ecj {
                     if !reported.contains(&key)
-                        && ecj_reach.contains(&s1.class)
-                        && ecj_reach.contains(&s2.class)
                         && let Some(d) =
                             self.ecj_default_clash(mt, &site, name, s1, s2, defaults.len() > 1)
                     {
@@ -1726,23 +1782,34 @@ impl ClassCx<'_> {
         out
     }
 
-    fn ecj_inherited_closure(&self) -> Vec<ClassId> {
-        let mut seen = Vec::new();
-        let mut stack = vec![self.class];
-        while let Some(x) = stack.pop() {
-            if seen.contains(&x) {
-                continue;
-            }
-            seen.push(x);
-            let Ok(info) = self.model.complete(x) else {
-                continue;
-            };
-            stack.extend(info.superclass_id());
-            if x == self.class || info.is_interface() || info.flags.contains(Flags::ABSTRACT) {
-                stack.extend(info.interfaces.iter().filter_map(Type::class_id));
-            }
+    fn ecj_skips_inherited(&self) -> bool {
+        if self.info.is_interface()
+            || self.info.flags.contains(Flags::ABSTRACT)
+            || !self.info.interfaces.is_empty()
+        {
+            return false;
         }
-        seen
+        match &self.info.superclass {
+            Some(Type::Class(sup)) => {
+                sup.args.is_empty()
+                    && !self
+                        .model
+                        .complete(sup.class)
+                        .is_ok_and(|i| i.flags.contains(Flags::ABSTRACT))
+            }
+            _ => true,
+        }
+    }
+
+    fn ecj_class_declares(&self, name: Symbol, params: usize) -> bool {
+        self.superclass_chain(self.class)
+            .into_iter()
+            .skip(1)
+            .any(|c| {
+                self.method_ids(c)
+                    .into_iter()
+                    .any(|(_, m)| m.name == name && m.params.len() == params && !m.is_constructor())
+            })
     }
 
     fn closure_order(&self) -> Vec<ClassId> {

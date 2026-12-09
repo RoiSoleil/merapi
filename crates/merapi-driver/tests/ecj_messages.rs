@@ -478,6 +478,20 @@ class TV<T extends P1 & P2> {}
 interface Get<T> { T get(); }
 interface Self<S extends Get<? extends I1>> { S get(); }
 interface Bound<B extends Self<B> & Get<? extends I1>> {}
+interface W1 { default void w() {} }
+interface W2 { default void w() {} }
+class WBase implements W1 {}
+class WX extends WBase implements W2 {}
+abstract class WA { abstract String v(); }
+interface W3 { default int v() { return 0; } }
+abstract class WY extends WA implements W3 {}
+abstract class WA2 { abstract String v(); }
+interface W4 { int v(); }
+abstract class WY2 extends WA2 implements W4 {}
+enum WE implements W1, W2 { C { }, D; }
+interface WG<T> { T get(); }
+class WT<T extends WG<? extends Integer> & Get<? extends String>> {}
+class WT2<T extends WG<? extends I1> & Get<? extends I1>> {}
 "#;
 
 const INHERITED_EXPECTED: &str = r#"----------
@@ -521,7 +535,32 @@ The return types are incompatible for the inherited methods P1.p(int, String), P
 	                ^
 The return types are incompatible for the inherited methods Self<B>.get(), Get<? extends I1>.get()
 ----------
-8 problems (8 errors)
+9. ERROR in X.java (at line 30)
+	class WX extends WBase implements W2 {}
+	      ^^
+Duplicate default methods named w with the parameters () and () are inherited from the types W1 and W2
+----------
+10. ERROR in X.java (at line 33)
+	abstract class WY extends WA implements W3 {}
+	               ^^
+The return types are incompatible for the inherited methods WA.v(), W3.v()
+----------
+11. ERROR in X.java (at line 36)
+	abstract class WY2 extends WA2 implements W4 {}
+	               ^^^
+The return types are incompatible for the inherited methods W4.v(), WA2.v()
+----------
+12. ERROR in X.java (at line 37)
+	enum WE implements W1, W2 { C { }, D; }
+	     ^^
+Duplicate default methods named w with the parameters () and () are inherited from the types W2 and W1
+----------
+13. ERROR in X.java (at line 39)
+	class WT<T extends WG<? extends Integer> & Get<? extends String>> {}
+	         ^
+The return types are incompatible for the inherited methods WG<? extends Integer>.get(), Get<? extends String>.get()
+----------
+13 problems (13 errors)
 "#;
 
 #[test]

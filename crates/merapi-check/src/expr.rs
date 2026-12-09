@@ -2087,7 +2087,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         let inner_ok = ecj_mark.is_some_and(|n| {
-            self.diags.get(n..).is_none_or(|new| {
+            self.diags.get(n..).is_some_and(|new| {
                 !new.iter()
                     .any(|d| d.severity == merapi_diag::Severity::Error)
             })
