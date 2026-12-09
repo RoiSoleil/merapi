@@ -386,6 +386,7 @@ errors/case-label-definite-assignment
 errors/case-underscore-guard
 errors/class-file-version-newer
 errors/class-file-version-newer-order
+errors/class-file-version-newer-shared
 errors/class-type-required
 errors/compact-ctor-return
 errors/compound-boxed-final

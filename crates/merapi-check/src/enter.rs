@@ -2778,7 +2778,12 @@ impl Sources {
                             .arg(class.simple_name.as_str())
                             .at(node_span(file.file, pos, node)),
                     );
-                    return true;
+                }
+                if !self.options.ecj.active
+                    && let Some(bad) = bad_supertype_chain(model, id, &mut Vec::new())
+                    && let Some(found) = bad_class_file(model, bad, node_span(file.file, pos, node))
+                {
+                    d.push(found);
                 }
                 true
             };
@@ -6334,6 +6339,44 @@ pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {
     matches!(model.source(class), merapi_model::ClassSource::ClassPath(_))
         && model.complete(class).is_err_and(|e| e.detail.is_some())
         && model.class_file_path(class).is_some()
+}
+
+fn bad_supertype_chain(model: &Model, class: ClassId, seen: &mut Vec<ClassId>) -> Option<ClassId> {
+    if seen.contains(&class) || seen.len() > 256 {
+        return None;
+    }
+    seen.push(class);
+    if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
+        return None;
+    }
+    let info = match model.complete(class) {
+        Ok(info) => info,
+        Err(e) if e.detail.is_some() => {
+            let internal = model.class_name(class);
+            let name = internal.as_str();
+            let short = name.rfind('/').map_or(0, |i| i + 1);
+            let outer = name[short..]
+                .match_indices('$')
+                .filter(|&(cut, _)| cut > 0)
+                .filter_map(|(cut, _)| {
+                    model.find_class(model.class_module(class), &name[..short + cut])
+                })
+                .find(|&outer| is_bad_class_file(model, outer));
+            return Some(outer.unwrap_or(class));
+        }
+        Err(_) => return None,
+    };
+    let interfaces: Vec<ClassId> = info.interfaces.iter().filter_map(Type::class_id).collect();
+    let superclass = info.superclass_id();
+    for next in interfaces.into_iter().chain(superclass) {
+        if let Some(bad) = bad_supertype_chain(model, next, seen) {
+            return Some(bad);
+        }
+    }
+    let internal = model.class_name(class);
+    let (outer, _) = internal.as_str().rsplit_once('$')?;
+    let outer = model.find_class(model.class_module(class), outer)?;
+    bad_supertype_chain(model, outer, seen)
 }
 
 pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
