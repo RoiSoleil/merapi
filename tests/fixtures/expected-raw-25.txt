@@ -853,3 +853,4 @@ processing/processor-error
 processing/round-warnings-only
 processing/rounds
 processing/werror
+errors/bad-class-file-supertype-cycle-dollar

@@ -321,3 +321,49 @@ fn newer_class_file_order_is_stable_across_parallel_runs() {
         }
     }
 }
+
+#[test]
+fn local_class_cycle_diagnostics_ignore_thread_count() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/errors/bad-class-file-supertype-cycle/lib");
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(
+        work.path().join("M.java"),
+        r#"class M {
+    void f() {
+        class L1 extends pc.A { }
+        class L2 implements pc.A.I { }
+    }
+    void g() {
+        class L3 extends pc.A { }
+    }
+}
+class N { void h() { class L4 implements pc.A.I { } } }
+"#,
+    )
+    .unwrap();
+    let mut outputs = Vec::new();
+    for jobs in ["1", "2", "8"] {
+        let out = work.path().join(format!("out{jobs}"));
+        std::fs::create_dir_all(&out).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-XDrawDiagnostics"])
+            .arg(format!("--jobs={jobs}"))
+            .arg("-cp")
+            .arg(&lib)
+            .arg("-d")
+            .arg(&out)
+            .arg("M.java")
+            .output()
+            .unwrap();
+        outputs.push(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    assert!(outputs[0].contains("cyclic.inheritance"), "{}", outputs[0]);
+    assert_eq!(outputs[0], outputs[1]);
+    assert_eq!(outputs[0], outputs[2]);
+}

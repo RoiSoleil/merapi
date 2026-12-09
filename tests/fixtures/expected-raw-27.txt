@@ -870,3 +870,4 @@ processing/round-warnings-only
 processing/round-warnings-source8
 processing/rounds
 processing/werror
+errors/bad-class-file-supertype-cycle-dollar
