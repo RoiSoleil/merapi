@@ -239,6 +239,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
             ExprKind::MethodRef(_) => {
                 let pos = e.pos;
                 let ty = e.ty.clone();
+                let annos = std::mem::take(&mut e.annos);
                 let ExprKind::MethodRef(m) = std::mem::replace(&mut e.kind, ExprKind::Error) else {
                     return;
                 };
@@ -264,6 +265,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                     ty,
                     pos,
                 );
+                e.annos = annos;
             }
             _ => e.for_each_child_mut(&mut |c| self.expr(c, cx)),
         }

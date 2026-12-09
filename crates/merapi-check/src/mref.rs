@@ -1160,6 +1160,28 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         };
         let targs = self.mref_targs(m);
+        let mut mref_annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)> = Vec::new();
+        {
+            let ctor = m.is_constructor_ref();
+            if let Some(ast::Expr::ClassType(ct)) = m.qualifier() {
+                let code = if ctor { 0x45 } else { 0x46 };
+                mref_annos.extend(
+                    self.collect_type_annos(m.syntax(), &ast::Type::ClassType(ct), &q.ty())
+                        .into_iter()
+                        .map(|(c, p)| (c, p, code, 0)),
+                );
+            }
+            if let Some(ta) = m.type_arguments() {
+                let code = if ctor { 0x4A } else { 0x4B };
+                for (i, a) in ta.args().enumerate() {
+                    mref_annos.extend(
+                        self.expr_type_annotations(a.syntax())
+                            .into_iter()
+                            .map(|(c, p)| (c, p, code, i as u8)),
+                    );
+                }
+            }
+        }
         let info = match self.target_info(&pt, None, false) {
             Ok(i) => i,
             Err(frag) => {
@@ -1430,7 +1452,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if targs.is_some() {
             self.identity_type_args(lookup.method, m.type_arguments(), targs.as_deref());
         }
-        self.build_mref(q, lookup, inst, &info, pos)
+        self.build_mref(q, lookup, inst, &info, pos, mref_annos)
     }
 
     fn warn_unchecked_mref(&mut self, lookup: &Lookup, at: merapi_span::Span) {
@@ -1700,6 +1722,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         inst: MethodType,
         info: &crate::lambda::TargetInfo,
         pos: TextSize,
+        mref_annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)>,
     ) -> Expr {
         let func = self.functional_info(&info.target, &info.desc);
         if self.needs_conversion(&lookup, &info.desc) {
@@ -1745,7 +1768,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Kind::Unbound => RefKind::Unbound,
             _ => RefKind::TopLevel,
         };
-        Expr::new(
+        let mut out = Expr::new(
             ExprKind::MethodRef(Box::new(MethodRef {
                 func,
                 kind,
@@ -1755,7 +1778,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             })),
             info.target.clone(),
             pos,
-        )
+        );
+        out.annos = mref_annos;
+        out
     }
 
     fn erased_sam_params(&self, target: &Type) -> Vec<Type> {

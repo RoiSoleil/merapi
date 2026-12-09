@@ -641,7 +641,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn record_annos(&mut self, e: &Expr, label: Label) {
         for (anno, path, code, index) in &e.annos {
-            let info = if *code == 0x47 || *code == 0x48 || *code == 0x49 {
+            let info = if *code == 0x47
+                || *code == 0x48
+                || *code == 0x49
+                || *code == 0x4A
+                || *code == 0x4B
+            {
                 TargetInfo::TypeArgument {
                     offset: label,
                     index: *index,
@@ -2533,7 +2538,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
                 self.gen_assign(e, true)
             }
-            ExprKind::Indy(indy) => self.gen_indy(indy),
+            ExprKind::Indy(indy) => {
+                let at = self.code.here();
+                self.record_annos(e, at);
+                self.gen_indy(indy)
+            }
             ExprKind::Lambda(_) | ExprKind::MethodRef(_) => {}
         }
     }
