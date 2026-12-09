@@ -1070,7 +1070,7 @@ impl<'a> Attr<'a, '_> {
             return Expr::error(pos);
         };
         let cargs = self.call_args(n.args());
-        let Ok(targs) = self.ctor_type_args(node) else {
+        let Ok((targs, _targ_annos)) = self.ctor_type_args(node) else {
             return Expr::error(pos);
         };
         let model = self.model();

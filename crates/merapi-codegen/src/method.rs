@@ -169,6 +169,7 @@ pub struct MethodGen<'a, 'u> {
     lvtt: Vec<Lvt>,
     local_annos: Vec<(Compound, Vec<(u8, u8)>, u8, Label, Label, u16)>,
     code_annos: Vec<(Compound, Vec<(u8, u8)>, u8, u8, Label)>,
+    invoke_annos_seen: Vec<TextSize>,
     ret: Type,
     class_name: Symbol,
     assertions_owner: Symbol,
@@ -348,6 +349,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             lvtt: Vec::new(),
             local_annos: Vec::new(),
             code_annos: Vec::new(),
+            invoke_annos_seen: Vec::new(),
             ret,
             class_name: unit.name,
             assertions_owner: unit
@@ -2057,6 +2059,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub fn gen_expr(&mut self, e: &'u Expr) {
+        {
+            let mut cur = e;
+            while let ExprKind::Seq { then, .. } = &cur.kind {
+                cur = then;
+            }
+            if matches!(cur.kind, ExprKind::Invoke { .. })
+                && !cur.annos.is_empty()
+                && !self.invoke_annos_seen.contains(&cur.pos)
+            {
+                self.invoke_annos_seen.push(cur.pos);
+                let at = self.code.here();
+                self.record_annos(cur, at);
+            }
+        }
         if let ExprKind::Field {
             receiver, field, ..
         } = &e.kind
@@ -2461,8 +2477,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::PatternTest { .. } => {}
             ExprKind::CheckCast(inner) => {
+                let before = self.code_annos.len();
                 self.gen_expr(inner);
                 let at = self.here();
+                let cast_at = at;
+                for entry in &mut self.code_annos[before..] {
+                    if entry.2 == 0x49 {
+                        entry.4 = cast_at;
+                    }
+                }
                 self.record_annos(e, at);
                 let c = self.class_ref(&e.ty);
                 let vt = self.vt(&e.ty);

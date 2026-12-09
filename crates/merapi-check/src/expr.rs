@@ -756,6 +756,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let name = ast::token_name(&name_tok).to_string();
         let ctx = self.take_call_context();
+        let mut targ_annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)> = Vec::new();
         let targs = match mc.type_arguments() {
             Some(ta) => {
                 let mut diags = Vec::new();
@@ -768,8 +769,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.check_raw_type(t, n.syntax());
                     }
                 }
-                for a in ta.args() {
-                    self.expr_type_annotations(a.syntax());
+                for (i, a) in ta.args().enumerate() {
+                    targ_annos.extend(
+                        self.expr_type_annotations(a.syntax())
+                            .into_iter()
+                            .map(|(c, p)| (c, p, 0x49, i as u8)),
+                    );
                 }
                 match resolved {
                     Some(t) => Some(t),
@@ -1410,7 +1415,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         if cand.is_static() {
-            let call = Expr::new(
+            let mut call = Expr::new(
                 ExprKind::Invoke {
                     kind,
                     receiver: None,
@@ -1422,6 +1427,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ret.clone(),
                 pos,
             );
+            call.annos = targ_annos;
             return match site {
                 Site::Value(v) => Expr::new(
                     ExprKind::Seq {
@@ -1473,7 +1479,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         };
-        Expr::new(
+        let mut out = Expr::new(
             ExprKind::Invoke {
                 kind,
                 receiver: Some(Box::new(receiver)),
@@ -1484,7 +1490,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             ret,
             pos,
-        )
+        );
+        out.annos = targ_annos;
+        out
     }
 
     pub(crate) fn erroneous_superclass(&self) -> bool {
@@ -1543,7 +1551,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::CALL_TO_SUPER_NOT_ALLOWED_IN_ENUM_CTOR, at, &[]);
             return (Expr::error(pos), is_this);
         }
-        let Ok(targs) = self.ctor_type_args(node) else {
+        let Ok((targs, targ_annos)) = self.ctor_type_args(node) else {
             self.select_super = prev;
             self.in_prologue = prologue;
             return (Expr::error(pos), is_this);
@@ -1551,6 +1559,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut call = self
             .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, targs.as_deref(), pos, at)
             .0;
+        call.annos = targ_annos;
         if is_this && !call.is_error() {
             self.prepend_enum_args(&mut call, pos);
         }
@@ -1570,17 +1579,31 @@ impl<'a, 'c> Attr<'a, 'c> {
         (call, is_this)
     }
 
-    pub(crate) fn ctor_type_args(&mut self, node: &SyntaxNode) -> Result<Option<Vec<Type>>, ()> {
+    pub(crate) fn ctor_type_args(
+        &mut self,
+        node: &SyntaxNode,
+    ) -> Result<
+        (
+            Option<Vec<Type>>,
+            Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)>,
+        ),
+        (),
+    > {
         let Some(ta) = node.children().find_map(ast::TypeArguments::cast) else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let mut diags = Vec::new();
         let resolved = self.scope.type_args(&ta, &mut diags);
         self.diags.extend(diags);
-        for a in ta.args() {
-            self.expr_type_annotations(a.syntax());
+        let mut annos = Vec::new();
+        for (i, a) in ta.args().enumerate() {
+            annos.extend(
+                self.expr_type_annotations(a.syntax())
+                    .into_iter()
+                    .map(|(c, p)| (c, p, 0x48, i as u8)),
+            );
         }
-        resolved.map(Some).ok_or(())
+        resolved.map(|t| (Some(t), annos)).ok_or(())
     }
 
     pub fn add_ctor_outer(
@@ -1863,7 +1886,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(class) = created.class_id() else {
             return Expr::error(pos);
         };
-        let Ok(targs) = self.ctor_type_args(node) else {
+        let Ok((targs, targ_annos)) = self.ctor_type_args(node) else {
             return Expr::error(pos);
         };
         if !diamond {
@@ -1943,6 +1966,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         e.annos = new_annos;
+        e.annos.extend(targ_annos);
         e
     }
 
