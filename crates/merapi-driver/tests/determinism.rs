@@ -367,3 +367,69 @@ class N { void h() { class L4 implements pc.A.I { } } }
     assert_eq!(outputs[0], outputs[1]);
     assert_eq!(outputs[0], outputs[2]);
 }
+
+#[test]
+fn newer_param_class_file_order_is_stable_across_parallel_runs() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    fn copy_lib(from: &Path, to: &Path, major: u16) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let path = entry.unwrap().path();
+            let target = to.join(path.file_name().unwrap());
+            if path.is_dir() {
+                copy_lib(&path, &target, major);
+            } else {
+                let mut bytes = std::fs::read(&path).unwrap();
+                if path.file_name().is_some_and(|name| name == "H.class") {
+                    bytes[6..8].copy_from_slice(&major.to_be_bytes());
+                }
+                std::fs::write(target, bytes).unwrap();
+            }
+        }
+    }
+    let lib_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/errors/class-file-version-newer-transitive/lib");
+    let work = tempfile::tempdir().unwrap();
+    let lib = work.path().join("lib");
+    copy_lib(&lib_src, &lib, jdk.feature as u16 + 45);
+    let mut sources = Vec::new();
+    for name in ["A", "B", "C", "D", "E", "F", "G", "H"] {
+        let source = work.path().join(format!("{name}.java"));
+        std::fs::write(
+            &source,
+            format!(
+                "class {name} {{\n    void m() {{\n        pc.F.h(null);\n        int x = \"s\";\n    }}\n}}\n"
+            ),
+        )
+        .unwrap();
+        sources.push(source);
+    }
+    let run = |jobs: &str, run: usize| {
+        let out = work.path().join(format!("out{jobs}-{run}"));
+        std::fs::create_dir_all(&out).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-XDrawDiagnostics"])
+            .arg(format!("--jobs={jobs}"))
+            .arg("-cp")
+            .arg(&lib)
+            .arg("-d")
+            .arg(&out)
+            .args(&sources)
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let serial = run("1", 0);
+    assert!(serial.contains("big.major.version"), "{serial}");
+    for index in 0..20 {
+        assert_eq!(serial, run("8", index), "run {index}");
+    }
+}

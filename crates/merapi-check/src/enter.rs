@@ -6076,9 +6076,14 @@ impl TypeScope<'_> {
         if !matches!(
             self.model.source(class),
             merapi_model::ClassSource::ClassPath(_)
-        ) || self.model.completed_bad(class) == Some(false)
-        {
+        ) {
             return None;
+        }
+        if let Some(bad) = self.model.completed_bad(class) {
+            self.model.record_read_if_needed(class);
+            if !bad {
+                return None;
+            }
         }
         let file = self.file_id();
         let mut simple = None;
@@ -6366,6 +6371,7 @@ pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {
         return false;
     }
     if let Some(bad) = model.completed_bad(class) {
+        model.record_read_if_needed(class);
         return bad && model.class_file_path(class).is_some();
     }
     model.complete(class).is_err_and(|e| e.detail.is_some())

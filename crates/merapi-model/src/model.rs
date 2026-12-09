@@ -1997,6 +1997,17 @@ impl Model {
         ClassSource::Missing
     }
 
+    pub fn record_read_if_needed(&self, class: ClassId) {
+        if !self.has_newer.load(Ordering::Acquire) {
+            return;
+        }
+        let entry = self.class_entry(class);
+        if entry.newer.load(Ordering::Relaxed) & (NEWER_CLASS | READS_NEWER) == 0 {
+            return;
+        }
+        self.record_read(class, entry);
+    }
+
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
         if self.classfile_lint.load(Ordering::Relaxed) != 0
