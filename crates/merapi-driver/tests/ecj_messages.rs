@@ -854,7 +854,7 @@ fn inherited_method_problems_read_like_ecj() {
     let canonical =
         std::fs::canonicalize(work.path()).unwrap_or_else(|_| work.path().to_path_buf());
     let mut text = text.replace("\r\n", "\n");
-    for root in [work.path().to_path_buf(), canonical] {
+    for root in [canonical, work.path().to_path_buf()] {
         text = text.replace(&format!("{}/", root.display()), "");
         text = text.replace(&format!("{}\\", root.display()), "");
     }

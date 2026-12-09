@@ -577,7 +577,7 @@ fn compile(
     {
         let diagnostic = Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)
             .arg("--system")
-            .arg(home);
+            .arg(merapi_diag::display_path_str(home));
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
         return ExitCode::CommandLine;
     }
