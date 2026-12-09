@@ -596,32 +596,7 @@ impl ClassCx<'_> {
     fn ecj_name_range(&self) -> TextRange {
         self.sources
             .class_node(self.index)
-            .and_then(|n| {
-                n.children_with_tokens()
-                    .filter_map(|e| e.into_token())
-                    .find(|t| {
-                        matches!(
-                            t.kind(),
-                            merapi_syntax::SyntaxKind::IDENT
-                                | merapi_syntax::SyntaxKind::UNDERSCORE
-                        )
-                    })
-                    .map(|t| t.text_range())
-                    .or_else(|| {
-                        let new = n.parent().and_then(ast::NewExpr::cast)?;
-                        let ty = new.ty()?.syntax().text_range();
-                        let end = new
-                            .args()
-                            .map_or(ty.end(), |a| a.syntax().text_range().end());
-                        Some(TextRange::new(ty.start(), end))
-                    })
-                    .or_else(|| {
-                        n.parent()
-                            .and_then(ast::EnumConstant::cast)
-                            .and_then(|c| c.name())
-                            .map(|t| t.text_range())
-                    })
-            })
+            .and_then(|n| ecj_type_name_range(&n))
             .unwrap_or_else(|| TextRange::empty(self.class_pos()))
     }
 
@@ -1432,9 +1407,12 @@ impl ClassCx<'_> {
                 if self.sources.options.ecj.active && !mt.is_same_type(t1, t2) {
                     if compound.is_none()
                         && (s1.flags.contains(Flags::DEFAULT) || s2.flags.contains(Flags::DEFAULT))
-                        && self.is_interface_class(c1)
-                        && self.is_interface_class(c2)
-                        && !self.ecj_class_declares(s1.name, s1.params.len())
+                        && (!self.info.flags.contains(Flags::ABSTRACT)
+                            || !self.ecj_class_trumps(if s1.flags.contains(Flags::DEFAULT) {
+                                s1
+                            } else {
+                                s2
+                            }))
                     {
                         continue;
                     }
@@ -1790,25 +1768,33 @@ impl ClassCx<'_> {
             return false;
         }
         match &self.info.superclass {
-            Some(Type::Class(sup)) => {
-                sup.args.is_empty()
+            Some(sup @ Type::Class(c)) => {
+                !parameterized(sup)
                     && !self
                         .model
-                        .complete(sup.class)
+                        .complete(c.class)
                         .is_ok_and(|i| i.flags.contains(Flags::ABSTRACT))
             }
             _ => true,
         }
     }
 
-    fn ecj_class_declares(&self, name: Symbol, params: usize) -> bool {
+    fn ecj_class_trumps(&self, default: &MethodInfo) -> bool {
+        let erased = |m: &MethodInfo| -> Vec<Type> {
+            m.params.iter().map(|p| p.erasure(self.model)).collect()
+        };
+        let wanted = erased(default);
         self.superclass_chain(self.class)
             .into_iter()
             .skip(1)
             .any(|c| {
-                self.method_ids(c)
-                    .into_iter()
-                    .any(|(_, m)| m.name == name && m.params.len() == params && !m.is_constructor())
+                self.method_ids(c).into_iter().any(|(_, m)| {
+                    m.name == default.name
+                        && m.flags.contains(Flags::ABSTRACT)
+                        && !m.flags.contains(Flags::STATIC)
+                        && !m.is_constructor()
+                        && erased(m) == wanted
+                })
             })
     }
 
@@ -2606,4 +2592,37 @@ fn mentions_type_var(t: &Type, v: merapi_model::TypeVarId) -> bool {
         },
         _ => false,
     }
+}
+
+fn parameterized(t: &Type) -> bool {
+    match t {
+        Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(parameterized),
+        _ => false,
+    }
+}
+
+pub(crate) fn ecj_type_name_range(n: &merapi_syntax::SyntaxNode) -> Option<TextRange> {
+    n.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| {
+            matches!(
+                t.kind(),
+                merapi_syntax::SyntaxKind::IDENT | merapi_syntax::SyntaxKind::UNDERSCORE
+            )
+        })
+        .map(|t| t.text_range())
+        .or_else(|| {
+            let new = n.parent().and_then(ast::NewExpr::cast)?;
+            let ty = new.ty()?.syntax().text_range();
+            let end = new
+                .args()
+                .map_or(ty.end(), |a| a.syntax().text_range().end());
+            Some(TextRange::new(ty.start(), end))
+        })
+        .or_else(|| {
+            n.parent()
+                .and_then(ast::EnumConstant::cast)
+                .and_then(|c| c.name())
+                .map(|t| t.text_range())
+        })
 }

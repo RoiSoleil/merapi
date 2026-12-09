@@ -1967,11 +1967,11 @@ pub fn attribute_with<'a>(
     {
         unit_flags = Flags(unit_flags.0 | Flags::ABSTRACT.0);
     } else if let Some((method, owner)) = unimplemented {
-        let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(node_span(
-            cx.file,
-            decl_pos,
-            &class_node,
-        ));
+        let at = match crate::check::ecj_type_name_range(&class_node) {
+            Some(r) if sources.options.ecj.active => Span::new(cx.file, r),
+            _ => node_span(cx.file, decl_pos, &class_node),
+        };
+        let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(at);
         d.args = vec![
             cx.types.class_display(cx.class),
             method,

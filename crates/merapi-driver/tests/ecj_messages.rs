@@ -492,6 +492,18 @@ enum WE implements W1, W2 { C { }, D; }
 interface WG<T> { T get(); }
 class WT<T extends WG<? extends Integer> & Get<? extends String>> {}
 class WT2<T extends WG<? extends I1> & Get<? extends I1>> {}
+class TB { void t(int x) {} }
+interface T1 { default int t() { return 0; } }
+interface T2 { default String t() { return null; } }
+abstract class TC extends TB implements T1, T2 {}
+abstract class TA { abstract String c(); }
+interface TI { int c(); }
+class TV2<T extends TA & TI> {}
+abstract class TWA { abstract String v(); }
+interface TW3 { default int v() { return 0; } }
+class TWZ extends TWA implements TW3 {}
+class TOuter<T> { class Inner implements W1 {} }
+class TOX extends TOuter<String>.Inner implements W2 { TOX(TOuter<String> o) { o.super(); } }
 "#;
 
 const INHERITED_EXPECTED: &str = r#"----------
@@ -560,7 +572,27 @@ Duplicate default methods named w with the parameters () and () are inherited fr
 	         ^
 The return types are incompatible for the inherited methods WG<? extends Integer>.get(), Get<? extends String>.get()
 ----------
-13 problems (13 errors)
+14. ERROR in X.java (at line 44)
+	abstract class TC extends TB implements T1, T2 {}
+	               ^^
+Duplicate default methods named t with the parameters () and () are inherited from the types T2 and T1
+----------
+15. ERROR in X.java (at line 47)
+	class TV2<T extends TA & TI> {}
+	          ^
+The return types are incompatible for the inherited methods TI.c(), TA.c()
+----------
+16. ERROR in X.java (at line 50)
+	class TWZ extends TWA implements TW3 {}
+	      ^^^
+The type TWZ must implement the inherited abstract method TWA.v()
+----------
+17. ERROR in X.java (at line 52)
+	class TOX extends TOuter<String>.Inner implements W2 { TOX(TOuter<String> o) { o.super(); } }
+	      ^^^
+Duplicate default methods named w with the parameters () and () are inherited from the types W1 and W2
+----------
+17 problems (17 errors)
 "#;
 
 #[test]
