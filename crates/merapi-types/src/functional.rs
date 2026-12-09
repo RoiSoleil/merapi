@@ -14,6 +14,7 @@ pub enum FunctionalError {
     NoAbstracts(ClassId),
     IncompatibleAbstracts(ClassId),
     IncompatibleDescriptors(ClassId, Vec<MethodId>),
+    NoSuitableInstance(Type),
 }
 
 #[derive(Clone, Debug)]
@@ -203,6 +204,12 @@ impl Types<'_> {
                     }
                     origins.push(id);
                 }
+                if i.explicit_components().iter().any(|c| {
+                    self.first_incompatible_type_arg(&self.remove_wildcards(c))
+                        .is_some()
+                }) {
+                    return Err(FunctionalError::NoSuitableInstance(site.clone()));
+                }
                 let d = self.descriptor_over(origins[0], &origins, site)?;
                 let mut mt = self.method_type(site, d.method);
                 if let Some(throws) = d.merged_throws {
@@ -229,11 +236,23 @@ impl Types<'_> {
         };
         let d = self.descriptor(class)?;
         let site = self.remove_wildcards(site);
+        if self.first_incompatible_type_arg(&site).is_some() {
+            return Err(FunctionalError::NoSuitableInstance(site));
+        }
         let mut mt = self.method_type(&site, d.method);
         if let Some(throws) = d.merged_throws {
             mt.throws = throws.into_boxed_slice();
         }
         Ok(mt)
+    }
+
+    pub fn is_functional_as_raw(&self, site: &Type) -> bool {
+        match site {
+            Type::Class(c) if self.is_raw(site) => {
+                self.descriptor_over(c.class, &[c.class], site).is_ok()
+            }
+            _ => true,
+        }
     }
 
     pub fn remove_wildcards(&self, site: &Type) -> Type {

@@ -206,6 +206,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 symbol(*c)
             ),
             FunctionalError::NotAnInterface(_) => format!("{shown} is not a functional interface"),
+            FunctionalError::NoSuitableInstance(site) => format!(
+                "cannot infer functional interface descriptor for {}",
+                self.display(site)
+            ),
         }
     }
 
@@ -257,6 +261,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let desc = mt
             .find_descriptor_type(&target)
             .map_err(|e| self.not_functional(pt, &e))?;
+        if !self.speculative && !self.syms().ecj && !mt.is_functional_as_raw(pt) {
+            return Err(format!(
+                "cannot infer functional interface descriptor for {}",
+                self.display(pt)
+            ));
+        }
         if lambda && desc.is_generic() {
             let class = self.functional_class(&target).unwrap_or(self.syms().object);
             let name = mt
@@ -1491,6 +1501,12 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
             .find_descriptor_type(formal)
             .map_err(|e| MethodCheckDetail::functional(pos, self.env.not_functional(formal, &e)))?;
         if desc.params.len() != self.node.parameters().len() {
+            if self.env.cx.sources.options.javac >= 27 {
+                return Err(MethodCheckDetail::functional(
+                    pos,
+                    self.env.wrong_arity(formal),
+                ));
+            }
             return Err(MethodCheckDetail::functional(
                 pos,
                 "incompatible parameter types in lambda expression",

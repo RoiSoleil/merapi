@@ -825,7 +825,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let kind = if ctor { "constructor" } else { "method" };
         let shown = if ctor {
-            self.types().class_symbol(site)
+            self.types().simple_name(site)
         } else {
             name.to_string()
         };
@@ -841,8 +841,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         if let [(c, e)] = failing {
-            let (desc, params) = self.method_desc(c);
-            let _ = desc;
+            let (_, declared) = self.method_desc(c);
+            let params = if ctor { c.params.clone() } else { declared };
             let owner_ty = self.types().this_type(c.owner);
             let mut where_tys = params.clone();
             where_tys.push(owner_ty.clone());

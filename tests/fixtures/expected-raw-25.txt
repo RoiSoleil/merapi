@@ -470,6 +470,7 @@ errors/flow-try-switch
 errors/foreach-typevar-implicit-lambda
 errors/foreach-typevar-wildcard-reiterated
 errors/functional-class-weaker-access
+errors/functional-descriptor-checks
 errors/functional-thrown-nested-generic
 errors/generic-class-static-context
 errors/generic-method-same-signature
