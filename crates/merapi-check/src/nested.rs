@@ -1035,7 +1035,7 @@ impl<'a> Attr<'a, '_> {
         }
         let feature = crate::features::Feature::DiamondWithAnonymousClassCreation;
         let level = self.cx.sources.options.source;
-        if diamond && !feature.allowed_in(level) {
+        if diamond && !feature.allowed_in(level) && !self.syms().ecj {
             self.diamond_source_error(&ct, &created, feature.fragment(level));
         }
         if self.new_wildcard_args(&ct, &created) {
@@ -1594,9 +1594,15 @@ impl<'a> Attr<'a, '_> {
         };
         let site = match declared {
             Some(o) if Some(o) != q.class_id() => {
-                let upper = crate::generics::TypeOps::upper_bound(self.types(), q);
-                crate::generics::TypeOps::as_super(self.types(), &upper, o)
-                    .unwrap_or_else(|| q.clone())
+                if self.syms().ecj
+                    && matches!(q, Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_))
+                {
+                    q.clone()
+                } else {
+                    let upper = crate::generics::TypeOps::upper_bound(self.types(), q);
+                    crate::generics::TypeOps::as_super(self.types(), &upper, o)
+                        .unwrap_or_else(|| q.clone())
+                }
             }
             _ => q.clone(),
         };

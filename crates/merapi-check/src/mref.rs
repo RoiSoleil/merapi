@@ -1332,7 +1332,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             let ok = !matches!(res_ty, Type::Void)
                 && (matches!(res_ty, Type::Error)
                     || mt.is_assignable(&captured, &desc.ret, None, &mut w));
-            if ok && w.has_non_silent_unchecked() {
+            if ok
+                && w.has_non_silent_unchecked()
+                && !(self.cx.sources.options.ecj.active && lookup.kind == Kind::Ctor)
+            {
                 self.warn_unchecked_assign(at, &res_ty, &desc.ret);
             }
             if !ok && targeted_error.is_some() {

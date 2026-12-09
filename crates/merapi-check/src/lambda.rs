@@ -1502,7 +1502,7 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
             .find_descriptor_type(formal)
             .map_err(|e| MethodCheckDetail::functional(pos, self.env.not_functional(formal, &e)))?;
         if desc.params.len() != self.node.parameters().len() {
-            if self.env.cx.sources.options.javac >= 27 {
+            if self.env.cx.sources.options.javac >= 27 && !self.env.cx.sources.options.ecj.active {
                 return Err(MethodCheckDetail::functional(
                     pos,
                     self.env.wrong_arity(formal),
