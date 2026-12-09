@@ -998,7 +998,15 @@ impl Attr<'_, '_> {
             }
             (ast::Type::ClassType(ct), Type::Class(c)) => {
                 if !self.signature_types {
-                    self.lint_deprecated_type(c.class, ct.syntax());
+                    if let Some(q) = ct.qualifier()
+                        && q.type_arguments().is_some()
+                        && let Some(outer @ Type::Class(_)) = &c.outer
+                    {
+                        self.deprecated_in(&ast::Type::ClassType(q), outer);
+                        self.lint_deprecated_name(c.class, ct.syntax());
+                    } else {
+                        self.lint_deprecated_type(c.class, ct.syntax());
+                    }
                 }
                 let own_generic = !self.types().type_params(c.class).is_empty();
                 match ct.type_arguments() {
@@ -1076,10 +1084,15 @@ impl Attr<'_, '_> {
                                         .unwrap_or_default();
                                     let generic =
                                         crate::unused::Short(self.model()).short_class(c.class);
+                                    let extends = if bounds.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" extends {}", bounds.join(" & "))
+                                    };
                                     format!(
-                                        "<{} extends {}> of the type {}",
+                                        "<{}{}> of the type {}",
                                         self.display(&var_ty),
-                                        bounds.join(" & "),
+                                        extends,
                                         generic
                                     )
                                 } else {

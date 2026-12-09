@@ -723,6 +723,7 @@ lints/dangling-doc-comments
 lints/deprecated-types
 lints/deprecation-method-type-var-shadow
 lints/deprecation-parameterized-qualifier
+lints/deprecation-qualifier-type-args
 lints/exports
 lints/find-boolean-numeric
 lints/find-diamond

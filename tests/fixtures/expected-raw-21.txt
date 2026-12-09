@@ -695,6 +695,7 @@ lints/classfile-order-package-info
 lints/classfile-param-annotations-interface
 lints/deprecation-method-type-var-shadow
 lints/deprecation-parameterized-qualifier
+lints/deprecation-qualifier-type-args
 lints/exports
 lints/find-boolean-numeric
 lints/find-diamond

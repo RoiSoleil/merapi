@@ -1215,7 +1215,15 @@ impl Attr<'_, '_> {
                 }
             }
             (ast::Type::ClassType(ct), Type::Class(c)) => {
-                self.lint_deprecated_type(c.class, ct.syntax());
+                if let Some(q) = ct.qualifier()
+                    && q.type_arguments().is_some()
+                    && let Some(outer @ Type::Class(_)) = &c.outer
+                {
+                    self.deprecated_in(&ast::Type::ClassType(q), outer);
+                    self.lint_deprecated_name(c.class, ct.syntax());
+                } else {
+                    self.lint_deprecated_type(c.class, ct.syntax());
+                }
                 if let Some(args) = ct.type_arguments() {
                     for (n, a) in args.args().zip(c.args.iter()) {
                         self.deprecated_in(&n, a);
@@ -1236,17 +1244,21 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn lint_deprecated_type(&mut self, class: ClassId, node: &SyntaxNode) {
-        let tokens: Vec<_> = node
-            .children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .filter(|t| !t.kind().is_trivia())
-            .collect();
         if let Some(qualifier) = node.children().find(|n| n.kind() == SyntaxKind::CLASS_TYPE)
             && let Ok(merapi_model::Nesting::Member { outer }) =
                 self.model().complete(class).map(|info| info.nesting)
         {
             self.lint_deprecated_type(outer, &qualifier);
         }
+        self.lint_deprecated_name(class, node);
+    }
+
+    pub(crate) fn lint_deprecated_name(&mut self, class: ClassId, node: &SyntaxNode) {
+        let tokens: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| !t.kind().is_trivia())
+            .collect();
         match tokens.iter().rposition(|t| t.kind() == SyntaxKind::IDENT) {
             Some(i) => self.deprecated_at(class, &tokens, i, node),
             None => self.check_class_ref(class, start(node), node),

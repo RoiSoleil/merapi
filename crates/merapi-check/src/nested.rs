@@ -1486,7 +1486,17 @@ impl<'a> Attr<'a, '_> {
                 _ => start(args.syntax()),
             };
             let at = self.span_at(pos, ct.syntax());
-            self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
+            let shown: Vec<String> = c.args.iter().map(|a| self.display(a)).collect();
+            let member = format!(
+                "{}<{}>",
+                crate::unused::Short(self.model()).raw_short(c.class),
+                shown.join(",")
+            );
+            self.error(
+                messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM,
+                at,
+                &[member],
+            );
         }
     }
 
