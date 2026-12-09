@@ -137,6 +137,10 @@ impl Attr<'_, '_> {
                                 kind: VarKind::Resource,
                             },
                         );
+                        if let Some(tnode) = r.ty() {
+                            self.locals[var.index()].annos =
+                                self.collect_type_annos(r.syntax(), &tnode, &ty);
+                        }
                         (var, init, true, name_pos, ty, non_null)
                     }
                     None => {

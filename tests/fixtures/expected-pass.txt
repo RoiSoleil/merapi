@@ -1019,3 +1019,4 @@ basic/type-annotations-locals
 basic/type-annotations-patterns
 basic/linetable-implicit-ctor
 basic/type-annotations-expressions
+basic/type-annotations-resource-foreach

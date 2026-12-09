@@ -140,6 +140,7 @@ struct OpenVar {
     descriptor: String,
     signature: Option<String>,
     annos: Vec<(Compound, Vec<(u8, u8)>)>,
+    code: u8,
 }
 
 pub struct MethodGen<'a, 'u> {
@@ -166,7 +167,7 @@ pub struct MethodGen<'a, 'u> {
     scopes: Vec<Vec<OpenVar>>,
     lvt: Vec<Lvt>,
     lvtt: Vec<Lvt>,
-    local_annos: Vec<(Compound, Vec<(u8, u8)>, Label, Label, u16)>,
+    local_annos: Vec<(Compound, Vec<(u8, u8)>, u8, Label, Label, u16)>,
     code_annos: Vec<(Compound, Vec<(u8, u8)>, u8, u8, Label)>,
     ret: Type,
     class_name: Symbol,
@@ -409,6 +410,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     slot: 0,
                     start,
                     annos: Vec::new(),
+                    code: 0x40,
                     name: Symbol::intern("this"),
                     descriptor: format!("L{};", unit.name),
                     signature: model
@@ -620,6 +622,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     descriptor,
                     signature,
                     annos: var.annos.clone(),
+                    code: if var.kind == VarKind::Resource {
+                        0x41
+                    } else {
+                        0x40
+                    },
                 });
             }
         }
@@ -708,8 +715,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             for v in vars {
                 if self.code_bound(v.start) {
                     for (anno, path) in &v.annos {
-                        self.local_annos
-                            .push((anno.clone(), path.clone(), v.start, end, v.slot));
+                        self.local_annos.push((
+                            anno.clone(),
+                            path.clone(),
+                            v.code,
+                            v.start,
+                            end,
+                            v.slot,
+                        ));
                     }
                     let name = self.pool.utf8(v.name.as_str());
                     let descriptor = self.pool.utf8(&v.descriptor);
@@ -769,8 +782,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             for v in vars {
                 if self.code_bound(v.start) {
                     for (anno, path) in &v.annos {
-                        self.local_annos
-                            .push((anno.clone(), path.clone(), v.start, end, v.slot));
+                        self.local_annos.push((
+                            anno.clone(),
+                            path.clone(),
+                            v.code,
+                            v.start,
+                            end,
+                            v.slot,
+                        ));
                     }
                     let name = self.pool.utf8(v.name.as_str());
                     let descriptor = self.pool.utf8(&v.descriptor);
@@ -856,11 +875,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         if !self.local_annos.is_empty() || !self.code_annos.is_empty() {
             let mut entries: Vec<(Compound, Vec<(u8, u8)>, u8, TargetInfo<Label>)> = Vec::new();
-            for (anno, path, start, end, index) in std::mem::take(&mut self.local_annos) {
+            for (anno, path, code, start, end, index) in std::mem::take(&mut self.local_annos) {
                 entries.push((
                     anno,
                     path,
-                    0x40,
+                    code,
                     TargetInfo::LocalVar(vec![LocalVarTarget { start, end, index }]),
                 ));
             }

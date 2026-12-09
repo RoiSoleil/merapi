@@ -1120,9 +1120,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let name = Symbol::intern(&ast::token_name(tok));
                 let at = node_span(self.cx.file, tok.text_range().start(), node);
                 self.deprecated_no_effect(decl.as_ref().and_then(|d| d.modifiers()).as_ref(), at);
-                self.declare_local(
+                let id = self.declare_local(
                     name,
-                    declared,
+                    declared.clone(),
                     tok.text_range().start(),
                     Some(at),
                     LocalInfo {
@@ -1131,7 +1131,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         has_init: false,
                         kind: VarKind::Local,
                     },
-                )
+                );
+                if let Some(d) = &decl
+                    && let Some(t) = d.ty()
+                    && !matches!(&t, ast::Type::ClassType(c) if self.is_var_type(c))
+                {
+                    self.locals[id.index()].annos =
+                        self.collect_type_annos(d.syntax(), &t, &declared);
+                }
+                id
             }
             None => self.synthetic_local("v$", declared, pos),
         };
