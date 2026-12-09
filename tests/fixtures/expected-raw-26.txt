@@ -60,6 +60,7 @@ basic/eager-capture-lambda-return
 basic/early-construction-classes
 basic/early-construction-nested
 basic/early-construction-type-vars
+basic/early-local-ctor-receiver
 basic/enum-basic
 basic/enum-features
 basic/enum-switch
@@ -385,6 +386,7 @@ errors/capture-where-after-message
 errors/case-label-definite-assignment
 errors/case-underscore-guard
 errors/class-file-version-newer
+errors/casts
 errors/class-type-required
 errors/compact-ctor-return
 errors/compound-boxed-final
@@ -411,6 +413,7 @@ errors/deprecated-annotation-element
 errors/deprecated-annotation-no-effect
 errors/deprecation-for-removal
 errors/deref-array
+errors/diagnostic-class-name-clash
 errors/diamond-anonymous
 errors/diamond-anonymous-inaccessible-argument
 errors/diamond-enclosing-type
@@ -495,6 +498,7 @@ errors/inherited-method-clashes
 errors/initializer-complete
 errors/inner-constructor-reference-without-this
 errors/inner-static-declarations-below-16
+errors/instanceof-inconvertible-position
 errors/instanceof-reifiable-source-15
 errors/instanceof-unconditional-pattern-source-20
 errors/interface-field-type-variable
@@ -588,6 +592,7 @@ errors/receiver-qualifier-access
 errors/receiver-qualifier-resolution
 errors/record-accessor-override
 errors/record-ctor-invocation
+errors/record-cyclic-type-var-order
 errors/record-equals-erasure-clash
 errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
@@ -597,6 +602,7 @@ errors/record-non-canonical-ctor
 errors/record-pattern-modifiers
 errors/record-pattern-raw-type-var
 errors/record-pattern-type-annotations
+errors/reifiable-instanceof-old-source
 errors/release-extdirs-conflict
 errors/release-invalid
 errors/release-option-conflict
@@ -689,6 +695,7 @@ errors/wildcard-implicit-bound
 errors/xdiags-compact
 errors/xdiags-verbose
 errors/xplugin-not-found
+errors/yield-after-switch-expression-old-source
 errors/yield-call
 lints/anonymous-class-positions
 lints/auxiliaryclass
@@ -786,11 +793,13 @@ lints/try
 lints/try-initializers
 lints/try-nested-classes
 lints/unchecked-call-declared-params
+lints/unchecked-cast-captured
 lints/unchecked-inference
 lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed
 lints/unchecked-override-where
 lints/unchecked-raw-enclosing-inner
+lints/value-based-patched-sources
 lints/varargs-unsafe
 lints/werror-custom
 lints/werror-keys
@@ -799,6 +808,7 @@ lints/where-numbering
 lints/xlint-basic
 lints/xlint-shifts
 lints/yield-call-release11
+lints/yield-type-old-source
 modules/add-exports
 modules/add-exports-release
 modules/add-modules-missing
