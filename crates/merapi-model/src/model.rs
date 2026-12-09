@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -2189,7 +2189,7 @@ impl Model {
     pub fn class_file_path(&self, class: ClassId) -> Option<PathBuf> {
         let name = self.class_name(class);
         match self.source(class) {
-            ClassSource::Platform => Some(PathBuf::from(format!("{}.class", name.as_str()))),
+            ClassSource::Platform => Some(joined_class_file(Path::new(""), name.as_str())),
             ClassSource::ClassPath(i) => Some(entry_class_file(
                 &self.class_path[*i as usize],
                 name.as_str(),
@@ -2246,7 +2246,21 @@ impl TypeContext for Model {
 
 fn entry_class_file(entry: &Entry, name: &str) -> PathBuf {
     match entry {
-        Entry::Directory(_) => entry.path().join(format!("{name}.class")),
+        Entry::Directory(dir) => joined_class_file(dir.path(), name),
         Entry::Jar(_) => PathBuf::from(format!("{}(/{name}.class)", entry.path().display())),
     }
+}
+
+fn joined_class_file(base: &Path, name: &str) -> PathBuf {
+    let mut path = base.to_path_buf();
+    if cfg!(windows) {
+        path = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
+    }
+    let mut segments: Vec<&str> = name.split('/').collect();
+    let last = segments.pop().unwrap_or_default();
+    for segment in segments {
+        path.push(segment);
+    }
+    path.push(format!("{last}.class"));
+    path
 }
