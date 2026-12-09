@@ -1739,7 +1739,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
-        if diamond {
+        if diamond || (qualifier.is_some() && ct.type_arguments().is_some()) {
             self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));
         }
         if diamond

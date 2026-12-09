@@ -998,11 +998,8 @@ impl Attr<'_, '_> {
             }
             (ast::Type::ClassType(ct), Type::Class(c)) => {
                 if !self.signature_types {
-                    if let Some(q) = ct.qualifier()
-                        && q.type_arguments().is_some()
-                        && let Some(outer @ Type::Class(_)) = &c.outer
-                    {
-                        self.deprecated_in(&ast::Type::ClassType(q), outer);
+                    if let Some((q, qt)) = self.parameterized_qualifier(ct) {
+                        self.deprecated_in(&q, &qt);
                         self.lint_deprecated_name(c.class, ct.syntax());
                     } else {
                         self.lint_deprecated_type(c.class, ct.syntax());
@@ -1141,12 +1138,9 @@ impl Attr<'_, '_> {
                         self.error(messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM, at, &[]);
                     }
                 }
-                if let Some(q) = ct.qualifier()
-                    && q.type_arguments().is_some()
-                    && let Some(outer @ Type::Class(_)) = &c.outer
-                {
+                if let Some((q, qt)) = self.parameterized_qualifier(ct) {
                     let saved = std::mem::replace(&mut self.signature_types, true);
-                    self.validate_type_in(&ast::Type::ClassType(q), outer, false, false);
+                    self.validate_type_in(&q, &qt, false, false);
                     self.signature_types = saved;
                 }
             }

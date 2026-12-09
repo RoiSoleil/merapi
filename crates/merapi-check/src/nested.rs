@@ -1050,7 +1050,7 @@ impl<'a> Attr<'a, '_> {
             return Expr::error(pos);
         }
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
-        if diamond {
+        if diamond || (qualifier.is_some() && ct.type_arguments().is_some()) {
             self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));
         }
         let explicit = node
@@ -1476,7 +1476,10 @@ impl<'a> Attr<'a, '_> {
             }
             _ => false,
         };
-        if raw && let Some(args) = ct.type_arguments() {
+        if raw
+            && let Some(args) = ct.type_arguments()
+            && !(self.syms().ecj && args.args().next().is_none())
+        {
             let pos = match (qualifier, ct.syntax().parent()) {
                 (Some(_), Some(p)) => p
                     .children_with_tokens()
@@ -1485,7 +1488,10 @@ impl<'a> Attr<'a, '_> {
                     .map_or_else(|| start(args.syntax()), |t| t.text_range().start()),
                 _ => start(args.syntax()),
             };
-            let at = self.span_at(pos, ct.syntax());
+            let at = match ct.name().filter(|_| self.syms().ecj && qualifier.is_some()) {
+                Some(name) => Span::new(self.cx.file, name.text_range()),
+                None => self.span_at(pos, ct.syntax()),
+            };
             let shown: Vec<String> = c.args.iter().map(|a| self.display(a)).collect();
             let member = format!(
                 "{}<{}>",

@@ -1207,6 +1207,21 @@ impl Attr<'_, '_> {
         self.deprecated_in(node, &ty);
     }
 
+    pub(crate) fn parameterized_qualifier(&self, ct: &ast::ClassType) -> Option<(ast::Type, Type)> {
+        let q = ct.qualifier()?;
+        let mut cur = Some(q.clone());
+        while let Some(c) = cur {
+            if c.type_arguments().is_some() {
+                let node = ast::Type::ClassType(q);
+                let mut ignored = Vec::new();
+                let ty = self.scope.resolve_type(&node, &mut ignored);
+                return matches!(ty, Type::Class(_)).then_some((node, ty));
+            }
+            cur = c.qualifier();
+        }
+        None
+    }
+
     pub(crate) fn deprecated_in(&mut self, node: &ast::Type, ty: &Type) {
         match (node, ty) {
             (ast::Type::ArrayType(a), Type::Array(c)) => {
@@ -1215,11 +1230,8 @@ impl Attr<'_, '_> {
                 }
             }
             (ast::Type::ClassType(ct), Type::Class(c)) => {
-                if let Some(q) = ct.qualifier()
-                    && q.type_arguments().is_some()
-                    && let Some(outer @ Type::Class(_)) = &c.outer
-                {
-                    self.deprecated_in(&ast::Type::ClassType(q), outer);
+                if let Some((q, qt)) = self.parameterized_qualifier(ct) {
+                    self.deprecated_in(&q, &qt);
                     self.lint_deprecated_name(c.class, ct.syntax());
                 } else {
                     self.lint_deprecated_type(c.class, ct.syntax());
