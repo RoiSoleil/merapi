@@ -903,7 +903,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 options.fail_complete.push(name.replace('.', "/"));
             } else if let Some(keys) = arg.strip_prefix("-XDexpectKeys=") {
                 let mut wanted: Vec<String> = Vec::new();
-                for key in keys.split(", *").filter(|k| !k.is_empty()) {
+                for key in keys.split(',').map(str::trim).filter(|k| !k.is_empty()) {
                     if !wanted.iter().any(|k| k == key) {
                         wanted.push(key.to_string());
                     }
