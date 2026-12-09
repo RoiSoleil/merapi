@@ -88,7 +88,7 @@ fn strings(env: &mut JNIEnv, array: &JObjectArray) -> jni::errors::Result<Vec<St
     let mut out = Vec::with_capacity(len as usize);
     for i in 0..len {
         let item = JString::from(env.get_object_array_element(array, i)?);
-        out.push(String::from(env.get_string(&item)?));
+        out.push(String::from(unsafe { env.get_string_unchecked(&item)? }));
         env.delete_local_ref(item)?;
     }
     Ok(out)

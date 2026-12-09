@@ -458,6 +458,7 @@ final class MerapiNative {
         }
         try {
             loadOnce();
+            checkOptions(new String[0]);
         } catch (LinkageError | RuntimeException e) {
             failure = e;
             throw e;
