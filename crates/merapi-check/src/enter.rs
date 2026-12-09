@@ -215,7 +215,6 @@ pub struct Sources {
     cycles: OnceLock<crate::cycles::Cycles>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
-    pub reifiable_instanceof: std::sync::atomic::AtomicBool,
     pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
@@ -1296,7 +1295,6 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         cycles: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
-        reifiable_instanceof: std::sync::atomic::AtomicBool::new(false),
         ecj_diags: parking_lot::Mutex::new(FxHashMap::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),

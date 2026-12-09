@@ -433,3 +433,60 @@ fn newer_param_class_file_order_is_stable_across_parallel_runs() {
         assert_eq!(serial, run("8", index), "run {index}");
     }
 }
+
+#[test]
+fn once_per_compilation_errors_do_not_depend_on_threads() {
+    if jdk::latest().is_none() {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: determinism test skipped");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::create_dir_all(root.join("src/r")).unwrap();
+    let mut sources = Vec::new();
+    for i in 0..32 {
+        let path = root.join(format!("src/r/T{i}.java"));
+        std::fs::write(
+            &path,
+            format!(
+                "package r;\n\nimport java.util.*;\n\nclass T{i} {{\n    boolean m(Object o, List<String> l, Set<String> s) {{\n        return o instanceof ArrayList<String> || l instanceof ArrayList<String> || s instanceof ArrayList<Integer>;\n    }}\n}}\n"
+            ),
+        )
+        .unwrap();
+        sources.push(path);
+    }
+    let mut first: Option<String> = None;
+    for run in 0..4 {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        if let Some(jdk) = jdk::latest() {
+            command.env("JAVA_HOME", jdk.home);
+        }
+        if run == 0 {
+            command.arg("--jobs=1");
+        }
+        let output = command
+            .current_dir(root)
+            .args([
+                "--mode=javac",
+                "-XDrawDiagnostics",
+                "--release",
+                "15",
+                "-d",
+                "none",
+            ])
+            .args(&sources)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(
+            stderr.matches("reifiable.types.instanceof").count(),
+            1,
+            "{stderr}"
+        );
+        match &first {
+            None => first = Some(stderr),
+            Some(f) => assert_eq!(f, &stderr, "run {run} differs from the single-threaded run"),
+        }
+    }
+}

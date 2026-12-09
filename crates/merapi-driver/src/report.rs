@@ -172,6 +172,8 @@ impl Limits {
     }
 }
 
+const REIFIABLE_INSTANCEOF: &str = "reifiable types in instanceof";
+
 pub(crate) fn source_level_key(d: &Diagnostic) -> Option<String> {
     let code = d.key.code;
     if code == cm::CANT_APPLY_DIAMOND_SOURCE.code {
@@ -217,6 +219,7 @@ pub struct Reporter<'e, 'o, 'w> {
     nonlint_warnings: usize,
     reported: HashSet<(FileId, u32)>,
     bad_classes: HashSet<String>,
+    reifiable_reported: bool,
     source_level: HashSet<(FileId, &'static str, String)>,
     deprecation: Aggregator,
     removal: Aggregator,
@@ -261,6 +264,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             nonlint_warnings: 0,
             reported: HashSet::new(),
             bad_classes: HashSet::new(),
+            reifiable_reported: false,
             source_level: HashSet::new(),
             deprecation: Aggregator::default(),
             removal: Aggregator::default(),
@@ -421,6 +425,15 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                     self.error(fallback);
                 }
                 continue;
+            }
+            if source_level_key(d).is_some_and(|k| k == REIFIABLE_INSTANCEOF) {
+                if self.reifiable_reported {
+                    if let Some(fallback) = &d.fallback {
+                        self.error(fallback);
+                    }
+                    continue;
+                }
+                self.reifiable_reported = true;
             }
             if (d.key == cm::PREVIEW_FEATURE_USE || d.key == cm::PREVIEW_FEATURE_USE_PLURAL)
                 && let Some(label) = &d.primary

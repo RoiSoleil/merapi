@@ -304,6 +304,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !self.types().is_reifiable(&target)
             && self.instanceof_feature(node, crate::features::Feature::ReifiableTypesInstanceof)
         {
+            let at = self.span_of(e.syntax());
+            self.reifiable_fallback(|a| {
+                a.castable_pattern(at, &expr_ty, &target);
+            });
             target = Type::Error;
             failed = true;
         }
@@ -375,18 +379,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         if feature.allowed_in(level) {
             return false;
         }
-        if feature == crate::features::Feature::ReifiableTypesInstanceof
-            && !self.speculative
-            && !self.constant_only
-            && !self.cx.sources.options.ecj.active
-            && self
-                .cx
-                .sources
-                .reifiable_instanceof
-                .swap(true, std::sync::atomic::Ordering::Relaxed)
-        {
-            return false;
-        }
         let pos = node
             .children_with_tokens()
             .filter_map(|e| e.into_token())
@@ -395,6 +387,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
         self.diags.push(feature.diagnostic(level, at));
         true
+    }
+
+    pub(crate) fn reifiable_fallback(&mut self, check: impl FnOnce(&mut Self)) {
+        if self.cx.sources.options.ecj.active {
+            return;
+        }
+        let Some(feature) = self.diags.len().checked_sub(1) else {
+            return;
+        };
+        let mark = self.diags.len();
+        check(self);
+        let fallback = self.diags.drain(mark..).next();
+        self.diags[feature].fallback = fallback.map(Box::new);
     }
 
     pub(crate) fn primitive_patterns_removed(&self) -> bool {

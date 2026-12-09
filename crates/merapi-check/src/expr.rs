@@ -2319,6 +2319,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !self.types().is_reifiable(&target)
             && self.instanceof_feature(node, crate::features::Feature::ReifiableTypesInstanceof)
         {
+            let at = self.span_of(e.syntax());
+            let (expr_ty, test) = (v.ty.clone(), target.clone());
+            self.reifiable_fallback(|a| {
+                a.castable_pattern(at, &expr_ty, &test);
+            });
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if v.ty.is_reference()
