@@ -1,3 +1,4 @@
+use merapi_check::annotate::Compound;
 use merapi_check::ir::*;
 use merapi_check::types::box_name;
 use merapi_classfile::Opcode;
@@ -137,6 +138,7 @@ struct OpenVar {
     name: Symbol,
     descriptor: String,
     signature: Option<String>,
+    annos: Vec<(Compound, Vec<(u8, u8)>)>,
 }
 
 pub struct MethodGen<'a, 'u> {
@@ -163,6 +165,7 @@ pub struct MethodGen<'a, 'u> {
     scopes: Vec<Vec<OpenVar>>,
     lvt: Vec<Lvt>,
     lvtt: Vec<Lvt>,
+    local_annos: Vec<(Compound, Vec<(u8, u8)>, Label, Label, u16)>,
     ret: Type,
     class_name: Symbol,
     assertions_owner: Symbol,
@@ -340,6 +343,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             scopes: vec![Vec::new()],
             lvt: Vec::new(),
             lvtt: Vec::new(),
+            local_annos: Vec::new(),
             ret,
             class_name: unit.name,
             assertions_owner: unit
@@ -401,6 +405,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 g.scopes[0].push(OpenVar {
                     slot: 0,
                     start,
+                    annos: Vec::new(),
                     name: Symbol::intern("this"),
                     descriptor: format!("L{};", unit.name),
                     signature: model
@@ -593,7 +598,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if w == 2 {
             self.state.define(slot as usize + 1, false);
         }
-        if self.opts.vars && !var.synthetic {
+        if (self.opts.vars || !var.annos.is_empty()) && !var.synthetic {
             let start = if defined {
                 let l = self.code.here();
                 self.bound.insert(l);
@@ -611,6 +616,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     name,
                     descriptor,
                     signature,
+                    annos: var.annos.clone(),
                 });
             }
         }
@@ -691,6 +697,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let end = self.code.here();
             for v in vars {
                 if self.code_bound(v.start) {
+                    for (anno, path) in &v.annos {
+                        self.local_annos
+                            .push((anno.clone(), path.clone(), v.start, end, v.slot));
+                    }
                     let name = self.pool.utf8(v.name.as_str());
                     let descriptor = self.pool.utf8(&v.descriptor);
                     self.lvt.push(Lvt {
@@ -748,6 +758,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let end = self.code.here();
             for v in vars {
                 if self.code_bound(v.start) {
+                    for (anno, path) in &v.annos {
+                        self.local_annos
+                            .push((anno.clone(), path.clone(), v.start, end, v.slot));
+                    }
                     let name = self.pool.utf8(v.name.as_str());
                     let descriptor = self.pool.utf8(&v.descriptor);
                     self.lvt.push(Lvt {
@@ -828,6 +842,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.code
                 .attributes
                 .insert(at, CodeAttr::LocalVariableTypeTable(lvtt));
+            at += 1;
+        }
+        if !self.local_annos.is_empty() {
+            let entries = std::mem::take(&mut self.local_annos);
+            let mut emitter = crate::annotations::Emitter {
+                model: self.model,
+                descriptors: Vec::new(),
+            };
+            for attr in emitter.code_local_annotations(self.pool, &entries) {
+                self.code.attributes.insert(at, attr);
+                at += 1;
+            }
         }
         (self.code, self.uses_indy)
     }

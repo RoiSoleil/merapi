@@ -131,6 +131,7 @@ impl<'a, 't> Tp<'a, 't> {
             synthetic: true,
             is_final: false,
             kind,
+            annos: Vec::new(),
         });
         id
     }

@@ -1,7 +1,8 @@
 use merapi_check::annotate::{AValue, Compound, MemberAnnotations, TypeCompound, TypeTarget};
 use merapi_check::ir::Const;
 use merapi_classfile::write::{
-    Annotation, Attr, ConstantPoolBuilder, ElementValue, TargetInfo, TypeAnnotation,
+    Annotation, Attr, CodeAttr, ConstantPoolBuilder, ElementValue, Label, LocalVarTarget,
+    TargetInfo, TypeAnnotation,
 };
 use merapi_model::{ClassId, Model, Retention, Type};
 
@@ -138,6 +139,54 @@ impl Emitter<'_> {
         }
         if !invisible.is_empty() {
             out.push(Attr::RuntimeInvisibleTypeAnnotations(invisible));
+        }
+        out
+    }
+
+    pub fn code_local_annotations(
+        &mut self,
+        pool: &mut ConstantPoolBuilder,
+        entries: &[(Compound, Vec<(u8, u8)>, Label, Label, u16)],
+    ) -> Vec<CodeAttr> {
+        let grouped: Vec<(Compound, Vec<(u8, u8)>, Vec<LocalVarTarget<Label>>)> = entries
+            .iter()
+            .map(|(anno, path, start, end, index)| {
+                (
+                    anno.clone(),
+                    path.clone(),
+                    vec![LocalVarTarget {
+                        start: *start,
+                        end: *end,
+                        index: *index,
+                    }],
+                )
+            })
+            .collect();
+        let mut visible = Vec::new();
+        let mut invisible = Vec::new();
+        for (anno, path, ranges) in grouped {
+            let retention = self.retention(anno.ty);
+            if retention == Retention::Source {
+                continue;
+            }
+            let annotation = TypeAnnotation {
+                target_type: 0x40,
+                target_info: TargetInfo::LocalVar(ranges),
+                target_path: path,
+                annotation: self.compound(pool, &anno),
+            };
+            if retention == Retention::Runtime {
+                visible.push(annotation);
+            } else {
+                invisible.push(annotation);
+            }
+        }
+        let mut out = Vec::new();
+        if !visible.is_empty() {
+            out.push(CodeAttr::RuntimeVisibleTypeAnnotations(visible));
+        }
+        if !invisible.is_empty() {
+            out.push(CodeAttr::RuntimeInvisibleTypeAnnotations(invisible));
         }
         out
     }

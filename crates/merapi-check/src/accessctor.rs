@@ -211,6 +211,7 @@ fn access_body(
             synthetic: true,
             is_final: false,
             kind: VarKind::Param,
+            annos: Vec::new(),
         })
         .collect();
     let ids: Vec<LocalId> = (0..params.len()).map(|i| LocalId(i as u32)).collect();

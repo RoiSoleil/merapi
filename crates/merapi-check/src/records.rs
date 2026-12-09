@@ -239,6 +239,7 @@ pub fn generated_method(cx: &ClassCx<'_>, index: usize, pos: TextSize) -> Option
                 synthetic: false,
                 is_final: false,
                 kind: VarKind::Param,
+                annos: Vec::new(),
             });
             params.push(LocalId(0));
             object_methods_call(

@@ -248,8 +248,27 @@ pub(crate) fn put_type_annotations<P>(
     list: &[TypeAnnotation<P>],
     pos: &dyn Fn(&P) -> Result<u32, WriteError>,
 ) -> Result<(), WriteError> {
-    out.len_u2(list.len(), "type annotations")?;
+    let mut prepared: Vec<(&TypeAnnotation<P>, Option<Vec<(u32, u32, u16)>>)> = Vec::new();
     for a in list {
+        match &a.target_info {
+            TargetInfo::LocalVar(entries) => {
+                let mut ranges = Vec::new();
+                for e in entries {
+                    let start = pos(&e.start)?;
+                    let end = pos(&e.end)?;
+                    if end > start {
+                        ranges.push((start, end, e.index));
+                    }
+                }
+                if !ranges.is_empty() {
+                    prepared.push((a, Some(ranges)));
+                }
+            }
+            _ => prepared.push((a, None)),
+        }
+    }
+    out.len_u2(prepared.len(), "type annotations")?;
+    for (a, ranges) in prepared {
         out.u1(a.target_type);
         match &a.target_info {
             TargetInfo::TypeParameter { index } | TargetInfo::FormalParameter { index } => {
@@ -265,17 +284,16 @@ pub(crate) fn put_type_annotations<P>(
             }
             TargetInfo::Empty => {}
             TargetInfo::Throws { type_index } => out.u2(*type_index),
-            TargetInfo::LocalVar(entries) => {
-                out.len_u2(entries.len(), "localvar targets")?;
-                for e in entries {
-                    let start = pos(&e.start)?;
-                    let end = pos(&e.end)?;
-                    if end < start || start > 0xFFFF || end - start > 0xFFFF {
+            TargetInfo::LocalVar(_) => {
+                let ranges = ranges.expect("localvar ranges prepared");
+                out.len_u2(ranges.len(), "localvar targets")?;
+                for (start, end, index) in ranges {
+                    if start > 0xFFFF || end - start > 0xFFFF {
                         return Err(WriteError::BadRange);
                     }
                     out.u2(start as u16);
                     out.u2((end - start) as u16);
-                    out.u2(e.index);
+                    out.u2(index);
                 }
             }
             TargetInfo::Catch {

@@ -214,6 +214,7 @@ impl Builder<'_, '_> {
             synthetic: false,
             is_final: true,
             kind: VarKind::Param,
+            annos: Vec::new(),
         }
     }
 
@@ -431,6 +432,7 @@ pub(crate) fn deserialize_methods(
             synthetic: true,
             is_final: false,
             kind: VarKind::Local,
+            annos: Vec::new(),
         });
     }
     let selector = builder.getter(

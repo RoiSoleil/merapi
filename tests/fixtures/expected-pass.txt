@@ -1015,3 +1015,5 @@ errors/instanceof-reifiable-capture
 errors/instanceof-reifiable-capture-16
 errors/generics-varargs-mismatch
 errors/bad-class-file-enclosing-method
+basic/type-annotations-locals
+basic/type-annotations-patterns

@@ -1092,20 +1092,63 @@ impl Attr<'_, '_> {
         ty: Option<&ast::Type>,
         kind: DeclKind,
         name: &str,
-    ) {
+    ) -> Vec<(Compound, Vec<(u8, u8)>)> {
         if mods.is_some_and(|m| m.annotations().next().is_some()) {
             let _ = self.annotate(mods, kind, name);
             let moved = VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut()));
             self.diags.extend(moved);
         }
+        let mut out = Vec::new();
         if let Some(t) = ty
             && t.syntax().descendants().any(|n| n.kind() == ANNOTATION)
         {
             let mark = self.diags.len();
-            let mut out = Vec::new();
             self.inner_type_annotations(t, &Type::Error, Vec::new(), &mut out);
             self.defer_type_annotation_diags(mark);
         }
+        out
+    }
+
+    pub(crate) fn collect_type_annos(
+        &mut self,
+        parent: &SyntaxNode,
+        ty: &ast::Type,
+        resolved: &Type,
+    ) -> Vec<(Compound, Vec<(u8, u8)>)> {
+        let mut preceding: Vec<ast::Annotation> = Vec::new();
+        if let Some(mods) = parent.children().find(|n| {
+            n.kind() == MODIFIERS && n.text_range().start() < ty.syntax().text_range().start()
+        }) {
+            preceding.extend(mods.children().filter_map(ast::Annotation::cast));
+        }
+        let mut direct: Vec<ast::Annotation> = Vec::new();
+        let mut cur = ty.syntax().prev_sibling();
+        while let Some(sib) = cur {
+            match ast::Annotation::cast(sib.clone()) {
+                Some(a) => direct.push(a),
+                None => break,
+            }
+            cur = sib.prev_sibling();
+        }
+        direct.reverse();
+        preceding.extend(direct);
+        if preceding.is_empty() && !ty.syntax().descendants().any(|n| n.kind() == ANNOTATION) {
+            return Vec::new();
+        }
+        let mark = self.diags.len();
+        let queues = snapshot_queues();
+        let mut out = Vec::new();
+        for anno in &preceding {
+            out.extend(
+                self.type_use_list(vec![anno.clone()], false, "")
+                    .into_iter()
+                    .map(|c| (c, Vec::new())),
+            );
+        }
+        self.inner_type_annotations(ty, resolved, Vec::new(), &mut out);
+        self.diags.truncate(mark);
+        restore_queues(queues);
+        out
     }
 
     pub(crate) fn receiver_declaration_annotations(&mut self, mods: &ast::Modifiers) {

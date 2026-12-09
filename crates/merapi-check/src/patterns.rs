@@ -242,6 +242,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             synthetic: false,
             is_final,
             kind: VarKind::Binding,
+            annos: Vec::new(),
         });
         self.info.push(LocalInfo {
             is_final,
@@ -472,9 +473,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             ast::Pattern::TypePattern(tp) => {
                 let is_final = tp.modifiers().is_some_and(|m| m.has(FINAL_KW));
-                let ty = match tp.ty() {
+                let (ty, annos) = match tp.ty() {
                     Some(ast::Type::ClassType(c)) if is_var(&c) => {
-                        if top && self.cx.sources.options.ecj.active {
+                        let ty = if top && self.cx.sources.options.ecj.active {
                             let at = self.span_of(c.syntax());
                             self.error(messages::VAR_NOT_ALLOWED_HERE, at, &[]);
                             Type::Error
@@ -483,15 +484,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                         } else {
                             self.identity_type_at(target, start(c.syntax()));
                             target.clone()
-                        }
+                        };
+                        (ty, Vec::new())
                     }
                     Some(t) => {
                         let ty = self.resolve_type_node(&t);
                         self.validate_type(&t, &ty, true);
                         self.identity_type_node(&ty, t.syntax());
-                        ty
+                        let annos = self.collect_type_annos(tp.syntax(), &t, &ty);
+                        (ty, annos)
                     }
-                    None => Type::Error,
+                    None => (Type::Error, Vec::new()),
                 };
                 let name = tp.name();
                 let var = match &name {
@@ -501,6 +504,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let npos = tok.text_range().start();
                         let at = node_span(self.cx.file, npos, node);
                         let id = self.declare_binding(name, ty.clone(), npos, at, is_final);
+                        self.locals[id.index()].annos = annos.clone();
                         self.pattern_bindings.push(id);
                         Some(id)
                     }

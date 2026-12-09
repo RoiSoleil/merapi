@@ -452,6 +452,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             synthetic: false,
             is_final: info.is_final,
             kind: info.kind,
+            annos: Vec::new(),
         });
         self.info.push(info);
         if !unnamed && let Some(scope) = self.scopes.last_mut() {
@@ -469,6 +470,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             synthetic: true,
             is_final: false,
             kind: VarKind::Local,
+            annos: Vec::new(),
         });
         self.info.push(LocalInfo {
             is_final: false,
@@ -1291,6 +1293,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (None, _) => Some(Type::Error),
         };
+        let base_annos = match (&ty_node, &base) {
+            (Some(t), Some(b)) if !is_var_decl => self.collect_type_annos(decl.syntax(), t, b),
+            _ => Vec::new(),
+        };
         for d in decl.declarators() {
             let Some(name_tok) = d.name() else {
                 continue;
@@ -1318,6 +1324,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         kind: VarKind::Local,
                     },
                 );
+                self.locals[local.index()].annos = base_annos.clone();
                 let init = init_node.as_ref().map(|e| self.initializer(e, &ty));
                 if is_final && (ty.is_primitive() || self.syms().is_string(&ty)) {
                     self.info[local.index()].constant =

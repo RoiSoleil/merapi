@@ -105,6 +105,7 @@ pub fn value_of_method(cx: &ClassCx<'_>, pos: TextSize) -> MethodUnit {
         synthetic: false,
         is_final: false,
         kind: VarKind::Param,
+        annos: Vec::new(),
     }];
     let enum_class = model.find("java/lang/Enum").unwrap_or(cx.syms.object);
     let call = Expr::new(

@@ -1167,6 +1167,7 @@ pub fn lower_nest(
                     synthetic: true,
                     is_final: true,
                     kind: VarKind::Param,
+                    annos: Vec::new(),
                 });
                 m.params.insert(0, id);
                 Some(id)
@@ -1183,6 +1184,7 @@ pub fn lower_nest(
                     synthetic: true,
                     is_final: true,
                     kind: VarKind::Param,
+                    annos: Vec::new(),
                 });
                 m.params.push(id);
                 cps.push((v.frame, v.local, id));
@@ -1222,6 +1224,7 @@ pub fn lower_nest(
                     synthetic: true,
                     is_final: true,
                     kind: VarKind::Local,
+                    annos: Vec::new(),
                 });
                 unit.nest
                     .lambda_proxies
@@ -1254,6 +1257,7 @@ pub fn lower_nest(
                     synthetic: true,
                     is_final: true,
                     kind: VarKind::Local,
+                    annos: Vec::new(),
                 });
                 unit.nest.lambda_proxies.push((mi, id, a.proxy));
             }
@@ -1447,6 +1451,7 @@ pub fn lower_nest(
             synthetic: true,
             is_final: false,
             kind: VarKind::Param,
+            annos: Vec::new(),
         }];
         for (i, p) in a.params.iter().enumerate() {
             locals.push(LocalVar {
@@ -1456,6 +1461,7 @@ pub fn lower_nest(
                 synthetic: true,
                 is_final: false,
                 kind: VarKind::Param,
+                annos: Vec::new(),
             });
         }
         let params: Vec<LocalId> = (0..locals.len()).map(|i| LocalId(i as u32)).collect();

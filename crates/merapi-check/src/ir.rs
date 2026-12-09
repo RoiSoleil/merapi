@@ -34,6 +34,7 @@ pub struct LocalVar {
     pub synthetic: bool,
     pub is_final: bool,
     pub kind: VarKind,
+    pub annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
