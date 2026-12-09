@@ -247,6 +247,7 @@ basic/qualified-this-field-named-like-class
 basic/qualified-this-package-name
 basic/raw-explicit-type-arg
 basic/raw-overrider-hides-interface-method
+basic/raw-qualifier-inherited-member-type
 basic/receiver-capture-per-select
 basic/receiver-intersection-site
 basic/receiver-typevar-site

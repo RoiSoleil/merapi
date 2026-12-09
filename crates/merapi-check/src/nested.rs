@@ -1459,8 +1459,22 @@ impl<'a> Attr<'a, '_> {
             }
             _ => false,
         };
+        let member_outer =
+            self.model()
+                .complete(c.class)
+                .ok()
+                .and_then(|info| match info.nesting {
+                    merapi_model::Nesting::Member { outer } => Some(outer),
+                    _ => None,
+                });
         let raw = match (qualifier, ct.qualifier()) {
-            (Some(q), _) => raw_generic(self, q),
+            (Some(q), _) => match (member_outer, q.class_id()) {
+                (Some(outer), Some(qc)) if qc != outer => {
+                    crate::generics::TypeOps::as_super(self.types(), q, outer)
+                        .is_some_and(|t| raw_generic(self, &t))
+                }
+                _ => raw_generic(self, q),
+            },
             (None, Some(tq)) => {
                 tq.type_arguments().is_none()
                     && self
