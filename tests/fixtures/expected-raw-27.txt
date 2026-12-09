@@ -895,3 +895,5 @@ errors/bad-class-file-enclosing-owner
 errors/bad-class-file-supertype-cycle-pure
 errors/instanceof-reifiable-capture
 errors/instanceof-reifiable-capture-16
+errors/generics-varargs-mismatch
+errors/mref-unchecked-lint-arity

@@ -2438,11 +2438,22 @@ impl Types<'_> {
             } else {
                 best
             };
-            let used_phase = if phase.varargs() && merged == prev && merged.is_error() {
-                prev_phase
-            } else {
-                phase
-            };
+            let varargs_mismatch = phase.varargs()
+                && records.iter().any(|c| {
+                    c.phase == phase
+                        && matches!(
+                            c.outcome,
+                            CandidateOutcome::Inapplicable(
+                                MethodCheckError::VarargsMismatch { .. }
+                            )
+                        )
+                });
+            let used_phase =
+                if phase.varargs() && !varargs_mismatch && merged == prev && merged.is_error() {
+                    prev_phase
+                } else {
+                    phase
+                };
             prev = merged;
             prev_phase = used_phase;
             if !prev.is_error() {

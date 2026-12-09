@@ -1013,3 +1013,4 @@ errors/diagnostic-class-name-clash
 errors/where-clauses
 errors/instanceof-reifiable-capture
 errors/instanceof-reifiable-capture-16
+errors/generics-varargs-mismatch
