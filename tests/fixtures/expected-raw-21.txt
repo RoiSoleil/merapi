@@ -500,6 +500,8 @@ errors/inherited-method-clashes
 errors/initializer-complete
 errors/inner-static-declarations-below-16
 errors/instanceof-inconvertible-position
+errors/instanceof-reifiable-capture
+errors/instanceof-reifiable-capture-16
 errors/instanceof-reifiable-source-15
 errors/instanceof-unconditional-pattern-source-20
 errors/interface-field-type-variable
