@@ -303,7 +303,11 @@ impl Attr<'_, '_> {
                 if self.types().syms.raw {
                     s
                 } else {
-                    s.rsplit('.').next().unwrap_or_default().to_string()
+                    merapi_diag::names::strip(&s)
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string()
                 }
             };
             let args = self.numbered(&tys, || {

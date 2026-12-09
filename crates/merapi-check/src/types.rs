@@ -56,6 +56,7 @@ pub struct Symtab {
     pub raw: bool,
     pub javac: u32,
     pub ecj: bool,
+    pub names: bool,
 }
 
 impl Symtab {
@@ -77,6 +78,7 @@ impl Symtab {
             raw,
             javac,
             ecj: false,
+            names: false,
         }
     }
 
@@ -459,7 +461,15 @@ impl<'a> Types<'a> {
                     Some(o) => {
                         self.write_display(o, out);
                         out.push('.');
-                        out.push_str(&self.simple_name(c.class));
+                        let simple = self.simple_name(c.class);
+                        if self.syms.names {
+                            merapi_diag::names::mark_usage(
+                                out,
+                                &self.raw_class_name(c.class),
+                                &simple,
+                            );
+                        }
+                        out.push_str(&simple);
                     }
                     None if self.syms.raw => out.push_str(&self.raw_type_class_name(c.class)),
                     None => out.push_str(&self.type_class_display(c.class)),
@@ -520,10 +530,15 @@ impl<'a> Types<'a> {
                     self.write_display(c, out);
                 }
             }
-            Type::TypeVar(v) => match renamed(*v).filter(|_| !self.syms.raw) {
-                Some(name) => out.push_str(&name),
-                None => out.push_str(&ty.display(self.model)),
-            },
+            Type::TypeVar(v) => {
+                if self.syms.names {
+                    merapi_diag::names::mark_usage(out, "", &ty.display(self.model));
+                }
+                match renamed(*v).filter(|_| !self.syms.raw) {
+                    Some(name) => out.push_str(&name),
+                    None => out.push_str(&ty.display(self.model)),
+                }
+            }
             _ => out.push_str(&ty.display(self.model)),
         }
     }
@@ -651,6 +666,8 @@ impl<'a> Types<'a> {
     pub fn class_symbol(&self, class: ClassId) -> String {
         if self.syms.raw {
             self.raw_class_name(class)
+        } else if self.syms.names {
+            self.marked(class, &self.simple_name(class))
         } else {
             self.simple_name(class)
         }
@@ -694,6 +711,35 @@ impl<'a> Types<'a> {
         if self.syms.raw {
             return self.raw_class_name(class);
         }
+        if !self.syms.names {
+            return self.plain_class_display(class);
+        }
+        let Ok(info) = self.model.complete(class) else {
+            return self.plain_class_display(class);
+        };
+        match info.nesting {
+            merapi_model::Nesting::Anonymous { .. } => self.plain_class_display(class),
+            merapi_model::Nesting::Member { outer }
+                if !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
+            {
+                let mut out = self.class_display(outer);
+                out.push('.');
+                let simple = info.simple_name.to_string();
+                merapi_diag::names::mark_usage(&mut out, &self.raw_class_name(class), &simple);
+                out.push_str(&simple);
+                out
+            }
+            _ => self.marked(class, &self.plain_class_display(class)),
+        }
+    }
+
+    fn marked(&self, class: ClassId, shown: &str) -> String {
+        let mut out = String::with_capacity(shown.len() * 3);
+        merapi_diag::names::mark_class(&mut out, &self.raw_class_name(class), shown);
+        out
+    }
+
+    fn plain_class_display(&self, class: ClassId) -> String {
         let Ok(info) = self.model.complete(class) else {
             return self.simple_name(class);
         };
@@ -704,7 +750,7 @@ impl<'a> Types<'a> {
             merapi_model::Nesting::Member { outer }
                 if !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
             {
-                format!("{}.{}", self.class_display(outer), info.simple_name)
+                format!("{}.{}", self.plain_class_display(outer), info.simple_name)
             }
             _ => info.simple_name.to_string(),
         }

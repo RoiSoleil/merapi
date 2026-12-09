@@ -3,6 +3,7 @@ mod diagnostic;
 mod emitter;
 pub mod messages;
 mod misc;
+pub mod names;
 mod platform;
 mod render;
 

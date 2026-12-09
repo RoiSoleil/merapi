@@ -180,7 +180,7 @@ impl Emitter {
                     &diagnostic.args,
                 );
                 message.push_str(&diagnostic.where_clause);
-                message
+                crate::names::simplify(&message).into_owned()
             };
             let message = render::javac::resolve_positions(diagnostic, &message, sources);
             if let Some(list) = &mut self.collected {
@@ -196,6 +196,9 @@ impl Emitter {
             crate::catalog::format_message(diagnostic.key.template(self.mode), &diagnostic.args);
         if self.mode != Mode::Ecj {
             message.push_str(&diagnostic.where_clause);
+        }
+        if let std::borrow::Cow::Owned(simple) = crate::names::simplify(&message) {
+            message = simple;
         }
         if let Some(list) = &mut self.collected {
             list.push(collected(diagnostic, &message, sources));

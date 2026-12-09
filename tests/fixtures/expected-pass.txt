@@ -1009,3 +1009,4 @@ lints/unchecked-cast-captured
 lints/yield-type-old-source
 errors/record-cyclic-type-var-order
 lints/value-based-patched-sources
+errors/diagnostic-class-name-clash

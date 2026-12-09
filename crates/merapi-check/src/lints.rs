@@ -1324,7 +1324,11 @@ impl Attr<'_, '_> {
             let simple = if self.types().syms.raw {
                 simple
             } else {
-                simple.rsplit('.').next().unwrap_or_default().to_string()
+                merapi_diag::names::strip(&simple)
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
             };
             let at = self.span_at(pos, node);
             self.check_preview_api(preview, class, simple, at);
@@ -1342,7 +1346,11 @@ impl Attr<'_, '_> {
                 self.types().class_symbol(class)
             } else {
                 let simple = self.types().simple_name(class);
-                simple.rsplit('.').next().unwrap_or_default().to_string()
+                merapi_diag::names::strip(&simple)
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
             };
             let at = self.span_at(pos, node);
             if !self.constant_only {
@@ -1361,7 +1369,11 @@ impl Attr<'_, '_> {
             let simple = if self.types().syms.raw {
                 simple
             } else {
-                simple.rsplit('.').next().unwrap_or_default().to_string()
+                merapi_diag::names::strip(&simple)
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
             };
             let at = self.span_at(pos, node);
             self.diags
@@ -1454,7 +1466,11 @@ impl Attr<'_, '_> {
         let simple = if self.types().syms.raw {
             simple
         } else {
-            simple.rsplit('.').next().unwrap_or_default().to_string()
+            merapi_diag::names::strip(&simple)
+                .rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .to_string()
         };
         let at = self.span_at(pos, node);
         if flags.contains(Flags::DEPRECATED_REMOVAL) {

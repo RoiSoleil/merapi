@@ -1305,6 +1305,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         syms: {
             let mut syms = Symtab::new(model, options.raw_diags, options.javac);
             syms.ecj = options.ecj.active;
+            syms.names = !options.raw_diags && !options.ecj.active;
             syms
         },
         options,
@@ -2293,6 +2294,11 @@ impl Sources {
                 {
                     current = &classes[o];
                     name = format!("{}.{name}", current.simple_name);
+                }
+                if self.syms.names {
+                    let mut out = format!("{kind} ");
+                    merapi_diag::names::mark_class(&mut out, &self.source_class_name(i), &name);
+                    return out;
                 }
                 format!("{kind} {name}")
             }
