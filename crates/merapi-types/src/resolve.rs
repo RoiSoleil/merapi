@@ -1251,7 +1251,7 @@ impl Types<'_> {
         for (i, &tv) in sig.tvars.iter().enumerate() {
             let bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
             let throws = (sig.throws.iter().any(|t| t == &Type::TypeVar(tv))
-                && (self.class_vars_thrown
+                && (self.ecj
                     || matches!(
                         self.model.type_var_info(tv).map(|i| i.owner),
                         Some(TypeVarOwner::Method(_))

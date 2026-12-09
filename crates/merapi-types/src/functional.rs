@@ -204,10 +204,10 @@ impl Types<'_> {
                     }
                     origins.push(id);
                 }
-                if i.explicit_components().iter().any(|c| {
-                    self.first_incompatible_type_arg(&self.remove_wildcards(c))
-                        .is_some()
-                }) {
+                if i.explicit_components()
+                    .iter()
+                    .any(|c| !self.well_formed_functional(&self.remove_wildcards(c)))
+                {
                     return Err(FunctionalError::NoSuitableInstance(site.clone()));
                 }
                 let d = self.descriptor_over(origins[0], &origins, site)?;
@@ -236,7 +236,7 @@ impl Types<'_> {
         };
         let d = self.descriptor(class)?;
         let site = self.remove_wildcards(site);
-        if self.first_incompatible_type_arg(&site).is_some() {
+        if !self.well_formed_functional(&site) {
             return Err(FunctionalError::NoSuitableInstance(site));
         }
         let mut mt = self.method_type(&site, d.method);
@@ -244,6 +244,23 @@ impl Types<'_> {
             mt.throws = throws.into_boxed_slice();
         }
         Ok(mt)
+    }
+
+    fn well_formed_functional(&self, site: &Type) -> bool {
+        let Type::Class(c) = site else {
+            return true;
+        };
+        if self.ecj
+            || c.args.is_empty()
+            || self
+                .own_type_params(c.class)
+                .iter()
+                .all(|&v| self.is_object(&self.type_var_upper(v)))
+            || crate::types::mentions(site, &mut |t| matches!(t, Type::Infer(_)))
+        {
+            return true;
+        }
+        self.first_incompatible_type_arg(site).is_none()
     }
 
     pub fn is_functional_as_raw(&self, site: &Type) -> bool {

@@ -140,6 +140,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn raw_qualifier_outer(&mut self, q: &ast::Expr, class: ClassId) -> Option<Type> {
+        let ast::Expr::FieldAccess(f) = q else {
+            return None;
+        };
+        let recv = f.receiver()?;
+        let outer = self
+            .cx
+            .sources
+            .outer_class(self.model(), class)
+            .filter(|_| self.cx.sources.has_outer_instance(self.model(), class))?;
+        let marker = self.scope.raw_enclosing(class)?;
+        let n = self.diags.len();
+        let site = self.qualifier(&recv, true, true);
+        self.diags.truncate(n);
+        matches!(site, Resolved::Type(o) if o == outer).then_some(marker)
+    }
+
     pub(crate) fn mref_qualifier(&mut self, m: &ast::MethodRef) -> Option<Qual> {
         let q = m.qualifier()?;
         match &q {
@@ -222,7 +239,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let outer = self.ident_outer(c, q.syntax());
                         Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
                     }
-                    Resolved::Type(c) => Some(Qual::Type(Type::class(c))),
+                    Resolved::Type(c) => {
+                        let outer = self.raw_qualifier_outer(&q, c);
+                        Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
+                    }
                     Resolved::Value(v) if !v.is_error() => Some(Qual::Expr(v)),
                     _ => None,
                 }
@@ -1313,8 +1333,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 && (matches!(res_ty, Type::Error)
                     || mt.is_assignable(&captured, &desc.ret, None, &mut w));
             if ok && w.has_non_silent_unchecked() {
-                let args = [self.display(&res_ty), self.display(&desc.ret)];
-                self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
+                self.warn_unchecked_assign(at, &res_ty, &desc.ret);
             }
             if !ok && targeted_error.is_some() {
                 self.mref_return_error(at, &lookup, targeted_error.as_ref());

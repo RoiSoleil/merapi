@@ -720,8 +720,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if self.is_unchecked_conversion(&v.ty, ret) {
             let at = self.span_of(e.syntax());
-            let args = [self.display(&v.ty), self.display(ret)];
-            self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
+            self.warn_unchecked_assign(at, &v.ty, ret);
         }
         self.coerce(v, ret)
     }

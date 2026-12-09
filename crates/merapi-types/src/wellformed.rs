@@ -16,7 +16,7 @@ impl Types<'_> {
             .map(|&v| self.subst(&self.type_var_upper(v), &formals, &actuals))
             .collect();
         for (i, (actual, bound)) in c.args.iter().zip(bounds.iter()).enumerate() {
-            if matches!(actual, Type::Error) || matches!(bound, Type::Error) {
+            if self.is_type_arg_erroneous(actual) || is_erroneous(bound) {
                 continue;
             }
             if !self.check_extends(actual, bound) {
@@ -30,6 +30,9 @@ impl Types<'_> {
         let Type::Class(c) = t else {
             return None;
         };
+        if !c.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
+            return None;
+        }
         let Type::Class(cap) = self.capture(t) else {
             return None;
         };
@@ -39,9 +42,23 @@ impl Types<'_> {
             .zip(c.args.iter())
             .position(|((arg, bound), actual)| {
                 matches!(arg, Type::Captured(cv) if matches!(cv.upper(), Type::Error))
-                    && !matches!(bound, Type::Error)
-                    && !matches!(actual, Type::Error)
+                    && !is_erroneous(bound)
+                    && !self.is_type_arg_erroneous(actual)
             })
+    }
+
+    fn is_type_arg_erroneous(&self, t: &Type) -> bool {
+        match t {
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => false,
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.is_type_arg_erroneous(b),
+            },
+            Type::TypeVar(v) => self.is_type_arg_erroneous(&self.type_var_upper(*v)),
+            Type::Captured(c) => {
+                self.is_type_arg_erroneous(c.upper()) || self.is_type_arg_erroneous(&c.lower)
+            }
+            _ => is_erroneous(t),
+        }
     }
 
     pub fn check_extends(&self, a: &Type, bound: &Type) -> bool {
@@ -60,4 +77,8 @@ impl Types<'_> {
             }
         }
     }
+}
+
+fn is_erroneous(t: &Type) -> bool {
+    crate::types::mentions(t, &mut |x| matches!(x, Type::Error))
 }

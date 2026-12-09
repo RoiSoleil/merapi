@@ -1352,7 +1352,7 @@ pub fn compile(
             .collect();
         let count = sources_db.classes().len();
         let mut mtypes = merapi_types::Types::new(&model);
-        mtypes.class_vars_thrown = options.ecj.is_some();
+        mtypes.ecj = options.ecj.is_some();
         let implicit: std::collections::HashSet<FileId> =
             files[explicit..].iter().copied().collect();
         let implicit_none = options.implicit == Some(crate::options::Implicit::None);

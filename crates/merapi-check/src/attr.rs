@@ -345,7 +345,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn error(&mut self, key: MessageKey, at: Span, args: &[String]) {
-        let caps = self.types().take_capture_where();
+        self.error_where(key, at, args, "");
+    }
+
+    pub fn error_where(&mut self, key: MessageKey, at: Span, args: &[String], where_: &str) {
+        let mut caps = self.types().take_capture_where();
+        caps.insert_str(0, where_);
         if self.constant_only {
             return;
         }
@@ -1612,8 +1617,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.warn_unsafe_varargs_use(&e, target);
         if self.is_unchecked_conversion(&e.ty, target) {
             let at = self.span_of(node);
-            let args = [self.display(&e.ty), self.display(target)];
-            self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
+            self.warn_unchecked_assign(at, &e.ty, target);
         }
         self.coerce(e, target)
     }

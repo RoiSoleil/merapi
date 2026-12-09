@@ -12,7 +12,37 @@ use crate::resolve::Cand;
 
 impl Attr<'_, '_> {
     pub fn warn(&mut self, category: &'static str, key: MessageKey, at: Span, args: &[String]) {
-        let caps = self.types().take_capture_where();
+        self.warn_where(category, key, at, args, "");
+    }
+
+    pub fn warn_unchecked_assign(&mut self, at: Span, found: &Type, req: &Type) {
+        let mentioned = [found.clone(), req.clone()];
+        let (found, req, where_) = self.numbered(&mentioned, || {
+            (
+                self.display(found),
+                self.display(req),
+                self.where_clause(&mentioned),
+            )
+        });
+        self.warn_where(
+            "unchecked",
+            messages::UNCHECKED_ASSIGN,
+            at,
+            &[found, req],
+            &where_,
+        );
+    }
+
+    pub fn warn_where(
+        &mut self,
+        category: &'static str,
+        key: MessageKey,
+        at: Span,
+        args: &[String],
+        where_: &str,
+    ) {
+        let mut caps = self.types().take_capture_where();
+        caps.insert_str(0, where_);
         if self.constant_only || self.suppress & lint::category_bit(category) != 0 {
             return;
         }
@@ -200,27 +230,23 @@ impl Attr<'_, '_> {
                 .cloned()
                 .chain(args.iter().map(|a| a.ty.clone()))
                 .collect();
-            let (required, found) = self.numbered(&mentioned, || {
+            let (required, found, where_) = self.numbered(&mentioned, || {
                 let required = if declared.is_empty() {
                     "no arguments".to_string()
                 } else {
                     self.types().display_list(&declared)
                 };
-                let found = format!(
-                    "{}{}",
-                    if args.is_empty() {
-                        "no arguments".to_string()
-                    } else {
-                        self.arg_list(args)
-                    },
-                    self.where_clause(&mentioned)
-                );
-                (required, found)
+                let found = if args.is_empty() {
+                    "no arguments".to_string()
+                } else {
+                    self.arg_list(args)
+                };
+                (required, found, self.where_clause(&mentioned))
             });
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
             let owner = self.types().class_symbol(cand.owner);
-            self.warn(
+            self.warn_where(
                 "unchecked",
                 messages::UNCHECKED_METH_INVOCATION_APPLIED,
                 at,
@@ -233,6 +259,7 @@ impl Attr<'_, '_> {
                     found,
                     javac_name.clone(),
                 ],
+                &where_,
             );
         }
         if !unchecked.is_empty() || cand.unchecked_targs {
@@ -243,7 +270,7 @@ impl Attr<'_, '_> {
                 .and_then(|m| self.model().method(m))
                 .map(|m| m.params.to_vec())
                 .filter(|d| d.len() == cand.params.len());
-            let (required, found) = match &declared {
+            let (required, found, where_) = match &declared {
                 Some(declared) => {
                     let mentioned: Vec<Type> = declared
                         .iter()
@@ -256,16 +283,12 @@ impl Attr<'_, '_> {
                         } else {
                             self.types().display_list(declared)
                         };
-                        let found = format!(
-                            "{}{}",
-                            if args.is_empty() {
-                                "no arguments".to_string()
-                            } else {
-                                self.arg_list(args)
-                            },
-                            self.where_clause(&mentioned)
-                        );
-                        (required, found)
+                        let found = if args.is_empty() {
+                            "no arguments".to_string()
+                        } else {
+                            self.arg_list(args)
+                        };
+                        (required, found, self.where_clause(&mentioned))
                     })
                 }
                 None => (
@@ -279,12 +302,13 @@ impl Attr<'_, '_> {
                     } else {
                         self.arg_list(args)
                     },
+                    String::new(),
                 ),
             };
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
             let owner = self.types().class_symbol(cand.owner);
-            self.warn(
+            self.warn_where(
                 "unchecked",
                 messages::UNCHECKED_METH_INVOCATION_APPLIED,
                 at,
@@ -297,6 +321,7 @@ impl Attr<'_, '_> {
                     found,
                     javac_name.clone(),
                 ],
+                &where_,
             );
             for (i, s, t) in unchecked {
                 let at = match nodes.get(i) {
@@ -307,19 +332,7 @@ impl Attr<'_, '_> {
                     Some(d) if phase < 3 || i + 1 < d.len() => d[i].clone(),
                     _ => t,
                 };
-                let args = if declared.is_some() {
-                    let mentioned = [s.clone(), shown_req.clone()];
-                    let (found, required) = self.numbered(&mentioned, || {
-                        (
-                            format!("{}{}", self.display(&s), self.where_clause(&mentioned)),
-                            self.display(&shown_req),
-                        )
-                    });
-                    [found, required]
-                } else {
-                    [self.display(&s), self.display(&shown_req)]
-                };
-                self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
+                self.warn_unchecked_assign(at, &s, &shown_req);
             }
         }
         if phase == 3
@@ -1111,6 +1124,9 @@ impl Attr<'_, '_> {
                                 !self.within_bounds(&c.args[i], params[i], &all_params, &all_args)
                             })
                             .or_else(|| {
+                                if !c.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
+                                    return None;
+                                }
                                 let mt = self.types().mt?;
                                 let bounds: Vec<Type> = params
                                     .iter()
@@ -1128,14 +1144,12 @@ impl Attr<'_, '_> {
                             let (n, a) = (&nodes[i], &c.args[i]);
                             let at = self.span_at(start(n.syntax()), n.syntax());
                             let var_ty = Type::TypeVar(params[i]);
-                            let (shown, var) = self.numbered(&[a.clone(), var_ty.clone()], || {
+                            let mentioned = [a.clone(), var_ty.clone()];
+                            let (shown, var, where_) = self.numbered(&mentioned, || {
                                 (
                                     self.display(a),
-                                    format!(
-                                        "{}{}",
-                                        self.display(&var_ty),
-                                        self.where_clause(std::slice::from_ref(&var_ty))
-                                    ),
+                                    self.display(&var_ty),
+                                    self.where_clause(&mentioned),
                                 )
                             });
                             let var = if self.syms().ecj {
@@ -1166,7 +1180,12 @@ impl Attr<'_, '_> {
                             } else {
                                 var
                             };
-                            self.error(messages::NOT_WITHIN_BOUNDS, at, &[shown, var]);
+                            self.error_where(
+                                messages::NOT_WITHIN_BOUNDS,
+                                at,
+                                &[shown, var],
+                                &where_,
+                            );
                         }
                         for (n, a) in nodes.iter().zip(c.args.iter()) {
                             self.validate_type_in(n, a, args_raw, false);

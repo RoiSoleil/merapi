@@ -5937,7 +5937,9 @@ impl TypeScope<'_> {
                 }
                 match self.type_or_package(ct, diagnostics, false) {
                     TypeOrPackage::Type(c) => {
-                        explicit_outer = self.inherited_member_outer(&q, c);
+                        explicit_outer = self
+                            .inherited_member_outer(&q, c)
+                            .or_else(|| self.raw_enclosing(c));
                         c
                     }
                     _ => return (Type::Error, false),
@@ -6003,6 +6005,16 @@ impl TypeScope<'_> {
                 self.type_or_package(q, &mut Vec::new(), false),
                 TypeOrPackage::Type(c) if self.sources.has_outer_instance(self.model, c)
             )
+    }
+
+    pub(crate) fn raw_enclosing(&self, class: ClassId) -> Option<Type> {
+        if !self.sources.has_outer_instance(self.model, class) {
+            return None;
+        }
+        let outer = self.sources.outer_class(self.model, class)?;
+        let enclosing = self.raw_enclosing(outer);
+        (self.param_count(outer) != 0 || enclosing.is_some())
+            .then(|| Type::parameterized(outer, Vec::new(), enclosing))
     }
 
     fn inherited_member_outer(&self, q: &ast::ClassType, class: ClassId) -> Option<Type> {

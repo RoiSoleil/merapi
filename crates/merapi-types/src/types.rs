@@ -72,7 +72,7 @@ pub struct Types<'m> {
     pub(crate) rank_cache: RwLock<FxHashMap<ClassId, u32>>,
     pub(crate) names: RwLock<FxHashMap<ClassId, Arc<str>>>,
     pub(crate) descriptors: DescriptorCache,
-    pub class_vars_thrown: bool,
+    pub ecj: bool,
 }
 
 impl<'m> Types<'m> {
@@ -102,7 +102,7 @@ impl<'m> Types<'m> {
             rank_cache: RwLock::new(FxHashMap::default()),
             names: RwLock::new(FxHashMap::default()),
             descriptors: DescriptorCache::default(),
-            class_vars_thrown: false,
+            ecj: false,
         }
     }
 

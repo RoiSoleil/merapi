@@ -516,9 +516,13 @@ fn simple_suffix(cx: &dyn TypeContext, class: ClassId, outer: &Type) -> &'static
     name.get(prefix..).unwrap_or(name)
 }
 
+fn any_params(t: &Type) -> bool {
+    matches!(t, Type::Class(c) if !c.args.is_empty() || c.outer.as_ref().is_some_and(any_params))
+}
+
 fn write_class_body(c: &ClassType, cx: &dyn TypeContext, out: &mut String) {
     match &c.outer {
-        Some(outer_type @ Type::Class(outer)) => {
+        Some(outer_type @ Type::Class(outer)) if any_params(outer_type) => {
             write_class_body(outer, cx, out);
             out.push('.');
             out.push_str(simple_suffix(cx, c.class, outer_type));

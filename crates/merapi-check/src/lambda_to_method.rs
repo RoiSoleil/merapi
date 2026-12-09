@@ -30,7 +30,7 @@ struct Ctx<'v> {
     table: &'v mut Vec<LocalVar>,
     owner: OwnerInfo,
     pending_var: Option<Symbol>,
-    field: Option<(Symbol, String)>,
+    field: Option<(Symbol, Symbol)>,
     proxies: Vec<(LocalId, Expr)>,
     source_types: FxHashMap<LocalId, Type>,
 }
@@ -508,7 +508,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
         };
         if func.serializable {
             let mut disam = String::new();
-            disam.push_str(field.map_or(&cx.owner.signature, |(_, sig)| sig));
+            disam.push_str(field.map_or(cx.owner.signature.as_str(), |(_, sig)| sig.as_str()));
             disam.push(':');
             let model = self.model();
             let owner_flat = self
@@ -586,11 +586,6 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
         order.push((pos, true, i));
     }
     order.sort_by_key(|(p, _, _)| *p);
-    let field_signatures: Vec<(Symbol, String)> = unit
-        .fields
-        .iter()
-        .map(|f| (f.name, f.signature.unwrap_or(f.descriptor).to_string()))
-        .collect();
     for (_, is_init, i) in order {
         if is_init {
             let is_static = unit.initializers[i].is_static();
@@ -622,13 +617,15 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         pending_var: Some(field.name),
                         field: Some((
                             field.name,
-                            field_signatures
-                                .iter()
-                                .find(|(n, _)| *n == field.name)
-                                .map_or_else(
-                                    || field.descriptor.to_string(),
-                                    |(_, sig)| sig.clone(),
-                                ),
+                            if low.javac >= POST_ORDER_NAMES_BEFORE {
+                                unit.fields
+                                    .iter()
+                                    .find(|f| f.name == field.name)
+                                    .and_then(|f| f.signature)
+                                    .unwrap_or(field.descriptor)
+                            } else {
+                                field.descriptor
+                            },
                         )),
                         proxies: init_proxies.clone(),
                         source_types: FxHashMap::default(),

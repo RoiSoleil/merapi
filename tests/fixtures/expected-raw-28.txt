@@ -804,6 +804,7 @@ lints/preview28-platform-classfile
 lints/preview28-platform-classfile-release
 lints/preview28-record-component-note
 lints/preview28-value-serial
+lints/raw-enclosing-member-types
 lints/rawtypes-class-argument
 lints/rawtypes-explicit-lambda-params
 lints/rawtypes-inherited-member-types

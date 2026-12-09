@@ -772,6 +772,7 @@ lints/overloads
 lints/path
 lints/path-manifest
 lints/path-order
+lints/raw-enclosing-member-types
 lints/rawtypes-class-argument
 lints/rawtypes-explicit-lambda-params
 lints/rawtypes-inherited-member-types

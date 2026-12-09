@@ -181,7 +181,6 @@ impl Types<'_> {
         }
         match (&supc.outer, &sc.outer) {
             (Some(a), Some(b)) => self.is_subtype_in(a, b, false, ics),
-            (None, Some(b)) => !self.is_parameterized(b) || !self.is_raw(&sup),
             _ => true,
         }
     }
