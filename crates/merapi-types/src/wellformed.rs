@@ -23,7 +23,25 @@ impl Types<'_> {
                 return Some(i);
             }
         }
-        None
+        self.first_erroneous_capture(t, &bounds)
+    }
+
+    pub fn first_erroneous_capture(&self, t: &Type, bounds: &[Type]) -> Option<usize> {
+        let Type::Class(c) = t else {
+            return None;
+        };
+        let Type::Class(cap) = self.capture(t) else {
+            return None;
+        };
+        cap.args
+            .iter()
+            .zip(bounds.iter())
+            .zip(c.args.iter())
+            .position(|((arg, bound), actual)| {
+                matches!(arg, Type::Captured(cv) if matches!(cv.upper(), Type::Error))
+                    && !matches!(bound, Type::Error)
+                    && !matches!(actual, Type::Error)
+            })
     }
 
     pub fn check_extends(&self, a: &Type, bound: &Type) -> bool {

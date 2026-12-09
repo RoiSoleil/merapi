@@ -380,6 +380,7 @@ errors/cant-resolve-method-args
 errors/cant-resolve-this-site
 errors/cant-resolve-type
 errors/cant-resolve-var
+errors/capture-erroneous-bounds
 errors/capture-where-after-message
 errors/case-label-definite-assignment
 errors/case-underscore-guard

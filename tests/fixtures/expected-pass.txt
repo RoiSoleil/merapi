@@ -997,3 +997,4 @@ errors/bad-class-file-enclosing-owner
 errors/bad-class-file-supertype-cycle-pure
 errors/functional-descriptor-checks
 errors/explicit-lambda-implicit-returns
+errors/capture-erroneous-bounds

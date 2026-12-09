@@ -1037,7 +1037,6 @@ impl Attr<'_, '_> {
                     let nodes: Vec<ast::Type> = args.args().collect();
                     let params = self.types().type_params(c.class).to_vec();
                     if nodes.len() == c.args.len() && params.len() == c.args.len() {
-                        let mut reported = false;
                         let mut all_params = Vec::new();
                         let mut all_args = Vec::new();
                         let mut outer = c.outer.clone();
@@ -1051,54 +1050,67 @@ impl Attr<'_, '_> {
                         }
                         all_params.extend(params.iter().copied());
                         all_args.extend(c.args.iter().cloned());
-                        for (i, (n, a)) in nodes.iter().zip(c.args.iter()).enumerate() {
-                            if !reported
-                                && !self.within_bounds(a, params[i], &all_params, &all_args)
-                            {
-                                reported = true;
-                                let at = self.span_at(start(n.syntax()), n.syntax());
-                                let var_ty = Type::TypeVar(params[i]);
-                                let (shown, var) =
-                                    self.numbered(&[a.clone(), var_ty.clone()], || {
-                                        (
-                                            self.display(a),
-                                            format!(
-                                                "{}{}",
-                                                self.display(&var_ty),
-                                                self.where_clause(std::slice::from_ref(&var_ty))
-                                            ),
+                        let bad = (0..params.len())
+                            .find(|&i| {
+                                !self.within_bounds(&c.args[i], params[i], &all_params, &all_args)
+                            })
+                            .or_else(|| {
+                                let mt = self.types().mt?;
+                                let bounds: Vec<Type> = params
+                                    .iter()
+                                    .map(|&v| {
+                                        self.types().subst(
+                                            &mt.type_var_upper(v),
+                                            &all_params,
+                                            &all_args,
                                         )
-                                    });
-                                let var = if self.syms().ecj {
-                                    let bounds: Vec<String> = self
-                                        .model()
-                                        .type_var_info(params[i])
-                                        .map(|info| {
-                                            info.class_bound
-                                                .iter()
-                                                .chain(info.interface_bounds.iter())
-                                                .map(|b| self.display(b))
-                                                .collect()
-                                        })
-                                        .unwrap_or_default();
-                                    let generic =
-                                        crate::unused::Short(self.model()).short_class(c.class);
-                                    let extends = if bounds.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!(" extends {}", bounds.join(" & "))
-                                    };
+                                    })
+                                    .collect();
+                                mt.first_erroneous_capture(ty, &bounds)
+                            });
+                        if let Some(i) = bad {
+                            let (n, a) = (&nodes[i], &c.args[i]);
+                            let at = self.span_at(start(n.syntax()), n.syntax());
+                            let var_ty = Type::TypeVar(params[i]);
+                            let (shown, var) = self.numbered(&[a.clone(), var_ty.clone()], || {
+                                (
+                                    self.display(a),
                                     format!(
-                                        "<{}{}> of the type {}",
+                                        "{}{}",
                                         self.display(&var_ty),
-                                        extends,
-                                        generic
-                                    )
+                                        self.where_clause(std::slice::from_ref(&var_ty))
+                                    ),
+                                )
+                            });
+                            let var = if self.syms().ecj {
+                                let bounds: Vec<String> = self
+                                    .model()
+                                    .type_var_info(params[i])
+                                    .map(|info| {
+                                        info.class_bound
+                                            .iter()
+                                            .chain(info.interface_bounds.iter())
+                                            .map(|b| self.display(b))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                let generic =
+                                    crate::unused::Short(self.model()).short_class(c.class);
+                                let extends = if bounds.is_empty() {
+                                    String::new()
                                 } else {
-                                    var
+                                    format!(" extends {}", bounds.join(" & "))
                                 };
-                                self.error(messages::NOT_WITHIN_BOUNDS, at, &[shown, var]);
-                            }
+                                format!(
+                                    "<{}{}> of the type {}",
+                                    self.display(&var_ty),
+                                    extends,
+                                    generic
+                                )
+                            } else {
+                                var
+                            };
+                            self.error(messages::NOT_WITHIN_BOUNDS, at, &[shown, var]);
                         }
                         for (n, a) in nodes.iter().zip(c.args.iter()) {
                             self.validate_type_in(n, a, args_raw, false);
