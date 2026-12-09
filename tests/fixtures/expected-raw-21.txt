@@ -173,6 +173,7 @@ basic/mref-generic-return-capture
 basic/mref-generic-wildcard-param
 basic/mref-get-class-receiver
 basic/mref-intersection-receiver
+basic/mref-lambda-field-names
 basic/mref-result-uncaptured-release21
 basic/mref-review-shapes
 basic/mref-type-var-site

@@ -30,6 +30,7 @@ struct Ctx<'v> {
     table: &'v mut Vec<LocalVar>,
     owner: OwnerInfo,
     pending_var: Option<Symbol>,
+    field: Option<(Symbol, String)>,
     proxies: Vec<(LocalId, Expr)>,
     source_types: FxHashMap<LocalId, Type>,
 }
@@ -293,7 +294,8 @@ impl<'t, 'a> Lowering<'t, 'a> {
         let captured = caps.locals;
         let this = caps.this;
         let post_order = self.javac < POST_ORDER_NAMES_BEFORE;
-        let early_name = (!post_order).then(|| self.lambda_name(&l.func, cx, &captured));
+        let early_name =
+            (!post_order).then(|| self.lambda_name(&l.func, l.from_method_ref, cx, &captured));
         let (first, last) = l.locals;
         let ncap = captured.len() as u32;
         let mut table: Vec<LocalVar> = Vec::new();
@@ -363,6 +365,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 table: &mut table,
                 owner: cx.owner.clone(),
                 pending_var: if post_order { None } else { cx.pending_var },
+                field: None,
                 proxies: Vec::new(),
                 source_types,
             };
@@ -372,7 +375,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
         }
         let name = match early_name {
             Some(name) => name,
-            None => self.lambda_name(&l.func, cx, &captured),
+            None => self.lambda_name(&l.func, l.from_method_ref, cx, &captured),
         };
         if l.can_complete_normally
             && !l.expression
@@ -485,15 +488,27 @@ impl<'t, 'a> Lowering<'t, 'a> {
         });
     }
 
-    fn lambda_name(&mut self, func: &Functional, cx: &Ctx<'_>, captured: &[LocalId]) -> Symbol {
-        let component = if cx.owner.component.is_empty() {
+    fn lambda_name(
+        &mut self,
+        func: &Functional,
+        from_method_ref: bool,
+        cx: &Ctx<'_>,
+        captured: &[LocalId],
+    ) -> Symbol {
+        let field = cx
+            .field
+            .as_ref()
+            .filter(|_| from_method_ref && self.javac >= POST_ORDER_NAMES_BEFORE);
+        let component = if let Some((name, _)) = field {
+            name.to_string()
+        } else if cx.owner.component.is_empty() {
             cx.owner.name.to_string()
         } else {
             cx.owner.component.to_string()
         };
         if func.serializable {
             let mut disam = String::new();
-            disam.push_str(&cx.owner.signature);
+            disam.push_str(field.map_or(&cx.owner.signature, |(_, sig)| sig));
             disam.push(':');
             let model = self.model();
             let owner_flat = self
@@ -571,6 +586,11 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
         order.push((pos, true, i));
     }
     order.sort_by_key(|(p, _, _)| *p);
+    let field_signatures: Vec<(Symbol, String)> = unit
+        .fields
+        .iter()
+        .map(|f| (f.name, f.signature.unwrap_or(f.descriptor).to_string()))
+        .collect();
     for (_, is_init, i) in order {
         if is_init {
             let is_static = unit.initializers[i].is_static();
@@ -600,6 +620,16 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         table: locals,
                         owner,
                         pending_var: Some(field.name),
+                        field: Some((
+                            field.name,
+                            field_signatures
+                                .iter()
+                                .find(|(n, _)| *n == field.name)
+                                .map_or_else(
+                                    || field.descriptor.to_string(),
+                                    |(_, sig)| sig.clone(),
+                                ),
+                        )),
                         proxies: init_proxies.clone(),
                         source_types: FxHashMap::default(),
                     };
@@ -610,6 +640,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                         table: locals,
                         owner,
                         pending_var: None,
+                        field: None,
                         proxies: init_proxies,
                         source_types: FxHashMap::default(),
                     };
@@ -642,6 +673,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
                 table: &mut m.locals,
                 owner,
                 pending_var: None,
+                field: None,
                 proxies,
                 source_types: FxHashMap::default(),
             };
