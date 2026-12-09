@@ -2283,7 +2283,10 @@ impl Sources {
                 if self.syms.raw {
                     return format!("{kind} {}", self.source_class_name(i));
                 }
-                if self.syms.names && model.complete(c.id).is_ok() {
+                if self.syms.names
+                    && !IMPORTS.with(|s| s.borrow().contains(&self.supers_key(c.file)))
+                    && model.complete(c.id).is_ok()
+                {
                     let mut out = format!("{kind} ");
                     merapi_diag::names::mark_class(
                         &mut out,
