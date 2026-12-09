@@ -792,11 +792,12 @@ impl Model {
         }
         match self.complete(class) {
             Ok(info) => {
-                let name = self.class_name(class);
-                let outer = name
-                    .as_str()
-                    .rsplit_once('$')
-                    .and_then(|(outer, _)| self.find_class(self.class_module(class), outer));
+                let outer = match info.nesting {
+                    crate::Nesting::Member { outer }
+                    | crate::Nesting::Local { enclosing: outer }
+                    | crate::Nesting::Anonymous { enclosing: outer } => Some(outer),
+                    crate::Nesting::TopLevel => None,
+                };
                 Ok(info
                     .interfaces
                     .iter()

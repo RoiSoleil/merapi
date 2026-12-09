@@ -1305,6 +1305,19 @@ pub fn compile(
             vec![false; count]
         };
         model.end_early_reads();
+        for i in 0..count {
+            let class = &sources_db.classes()[i];
+            if class.kind != merapi_check::NestKind::Local || skipped[i] {
+                continue;
+            }
+            if let Some(only) = &discovery {
+                let file = sources_db.files[class.file].file;
+                if !only.contains(&file) {
+                    continue;
+                }
+            }
+            let _ = sources_db.supers(&model, i);
+        }
         let attribute_one = |i: usize| {
             if skipped[i] {
                 return None;
