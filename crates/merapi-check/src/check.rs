@@ -1112,14 +1112,6 @@ impl ClassCx<'_> {
             by_name.entry((m.name, m.params.len())).or_default().push(i);
         }
         let mut member_types: Vec<Option<MethodType>> = vec![None; members.len()];
-        let mut member_type = |i: usize| -> MethodType {
-            member_types[i]
-                .get_or_insert_with(|| {
-                    let (k, id, _) = members[i];
-                    mt.method_type(&chain[k], id)
-                })
-                .clone()
-        };
         let mut conflicts: Vec<(usize, usize)> = Vec::new();
         for (i, &(k1, id1, s1)) in members.iter().enumerate() {
             if k1 >= generic {
@@ -1131,16 +1123,20 @@ impl ClassCx<'_> {
             else {
                 continue;
             };
-            let st1 = member_type(i);
-            if mt.declared_method_type(id1).is_some_and(|d| d == st1) || !inherited_impl(id1, s1) {
+            let st1 = member_types[i].get_or_insert_with(|| mt.method_type(&chain[k1], id1));
+            if mt.declared_method_type(id1).is_some_and(|d| &d == st1) || !inherited_impl(id1, s1) {
                 continue;
             }
             for &j in same {
-                let (_, id2, s2) = members[j];
-                if j == i || !inherited_impl(id2, s2) {
+                if j == i {
                     continue;
                 }
-                if mt.override_equivalent(&st1, &member_type(j)) {
+                let (k2, id2, s2) = members[j];
+                member_types[j].get_or_insert_with(|| mt.method_type(&chain[k2], id2));
+                let (Some(st1), Some(st2)) = (&member_types[i], &member_types[j]) else {
+                    continue;
+                };
+                if mt.override_equivalent(st1, st2) && inherited_impl(id2, s2) {
                     conflicts.push((i, j));
                 }
             }
