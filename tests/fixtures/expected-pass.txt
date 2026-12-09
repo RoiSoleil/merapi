@@ -1023,3 +1023,4 @@ basic/type-annotations-resource-foreach
 basic/type-annotations-invocations
 basic/anonymous-extends-type-annotations
 basic/type-annotations-catch
+basic/type-annotations-lambda-params

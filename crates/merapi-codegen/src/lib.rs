@@ -362,9 +362,32 @@ pub fn generate(
                     .collect::<Vec<_>>()
             })
         };
-        let method_annos = method_annotations(unit, m)
+        let mut method_annos = method_annotations(unit, m)
             .map(|a| annos.member(&mut cb.pool, a))
             .unwrap_or_default();
+        if m.flags.contains(Flags::SYNTHETIC) && m.name.as_str().starts_with("lambda$") {
+            let compounds: Vec<merapi_check::annotate::TypeCompound> = m
+                .params
+                .iter()
+                .enumerate()
+                .flat_map(|(i, pid)| {
+                    m.locals
+                        .get(pid.index())
+                        .map(|v| {
+                            v.annos
+                                .iter()
+                                .map(|(c, path)| merapi_check::annotate::TypeCompound {
+                                    anno: c.clone(),
+                                    target: merapi_check::annotate::TypeTarget::Parameter(i as u8),
+                                    path: path.clone(),
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default()
+                })
+                .collect();
+            method_annos.extend(annos.types(&mut cb.pool, &compounds));
+        }
         let mb = cb.add_method(
             access(m.flags, method_mask),
             m.name.as_str(),

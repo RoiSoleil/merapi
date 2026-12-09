@@ -623,7 +623,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     name,
                     descriptor,
                     signature,
-                    annos: var.annos.clone(),
+                    annos: if var.kind == VarKind::Param {
+                        Vec::new()
+                    } else {
+                        var.annos.clone()
+                    },
                     code: if var.kind == VarKind::Resource {
                         0x41
                     } else {

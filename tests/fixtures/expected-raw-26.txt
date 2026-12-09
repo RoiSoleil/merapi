@@ -897,3 +897,4 @@ basic/type-annotations-expressions
 basic/type-annotations-resource-foreach
 basic/type-annotations-invocations
 basic/type-annotations-catch
+basic/type-annotations-lambda-params

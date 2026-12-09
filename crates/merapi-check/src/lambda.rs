@@ -465,6 +465,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.deprecated_no_effect(p.modifiers().as_ref(), at);
             let is_final = p.modifiers().is_some_and(|m| m.has(FINAL_KW));
             let ty = param_types.get(i).cloned().unwrap_or(Type::Error);
+            let mut param_annos = Vec::new();
             if !speculative {
                 let var = p.ty().is_none_or(|t| {
                     matches!(&t, ast::Type::ClassType(c) if c.qualifier().is_none()
@@ -482,6 +483,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     },
                     &shown,
                 );
+                if let Some(t) = &explicit {
+                    param_annos = self.collect_type_annos(p.syntax(), t, &ty);
+                }
                 if self.identity_on() && crate::identity::requires_identity(self.model(), &ty) {
                     let saved = self.suppress;
                     self.suppress |= crate::lint::variable_suppressions(p.modifiers().as_ref());
@@ -512,6 +516,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     kind: VarKind::Param,
                 },
             );
+            self.locals[id.index()].annos = param_annos;
             params.push(id);
         }
         self.lambda_params = false;
