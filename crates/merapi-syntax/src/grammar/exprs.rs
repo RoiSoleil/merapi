@@ -482,6 +482,9 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         SWITCH_KW => {
             let m = p.start();
             p.bump(SWITCH_KW);
+            if !p.ecj {
+                p.no_yield_statements = false;
+            }
             par_expr(p);
             switch_block(p, true);
             m.complete(p, SWITCH_EXPR)

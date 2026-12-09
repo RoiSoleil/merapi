@@ -375,6 +375,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         if feature.allowed_in(level) {
             return false;
         }
+        if feature == crate::features::Feature::ReifiableTypesInstanceof
+            && !self.speculative
+            && !self.constant_only
+            && !self.cx.sources.options.ecj.active
+            && self
+                .cx
+                .sources
+                .reifiable_instanceof
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return false;
+        }
         let pos = node
             .children_with_tokens()
             .filter_map(|e| e.into_token())

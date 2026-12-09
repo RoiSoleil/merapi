@@ -1002,3 +1002,8 @@ lints/unchecked-call-declared-params
 errors/diamond-enclosing-type
 lints/raw-enclosing-member-types
 basic/early-local-ctor-receiver
+errors/reifiable-instanceof-old-source
+errors/instanceof-inconvertible-position
+errors/yield-after-switch-expression-old-source
+lints/unchecked-cast-captured
+lints/yield-type-old-source

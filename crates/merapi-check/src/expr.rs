@@ -2191,7 +2191,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 == crate::generics::Conversion::Unchecked
         {
             let at = self.span_of(inner.syntax());
-            let args = [self.display(&v.ty), self.display(&target)];
+            let found = if self.cx.sources.options.ecj.active {
+                v.ty.clone()
+            } else {
+                self.arg_capture(&v)
+            };
+            let args = [self.display(&found), self.display(&target)];
             self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
         } else if self.cx.sources.options.ecj.active && components.len() <= 1 {
             self.check_raw_type(&target, ty.syntax());
@@ -2321,7 +2326,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if !v.ty.is_reference() || !self.types().is_castable(&v.ty, &target) {
-            let at = self.span_at(pos, node);
+            let at = if self.cx.sources.options.ecj.active {
+                self.span_at(pos, node)
+            } else {
+                self.span_of(e.syntax())
+            };
             let args = [self.display(&v.ty), self.display(&target)];
             self.error(messages::INCOMPATIBLE_TYPES, at, &args);
             return Expr::new(ExprKind::Error, bool_ty(), pos);

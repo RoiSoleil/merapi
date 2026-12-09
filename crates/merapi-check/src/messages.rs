@@ -2408,6 +2408,14 @@ pub const ILLEGAL_REF_TO_RESTRICTED_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.illegal.ref.to.restricted.type: {0}",
 };
 
+pub const ILLEGAL_REF_TO_RESTRICTED_TYPE_WARN: MessageKey = MessageKey {
+    code: "N2017",
+    merapi: "`{0}` is a restricted type name as of release 14",
+    javac: "illegal reference to restricted type '{0}'",
+    ecj: "'{0}' is not a valid type name",
+    raw: "compiler.warn.illegal.ref.to.restricted.type: {0}",
+};
+
 pub const CANT_ASSIGN_VAL_TO_THIS: MessageKey = MessageKey {
     code: "M2680",
     merapi: "cannot assign to `this`",

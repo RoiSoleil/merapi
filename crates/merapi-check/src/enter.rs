@@ -215,6 +215,7 @@ pub struct Sources {
     cycles: OnceLock<crate::cycles::Cycles>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
+    pub reifiable_instanceof: std::sync::atomic::AtomicBool,
     pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
@@ -1295,6 +1296,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         cycles: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
+        reifiable_instanceof: std::sync::atomic::AtomicBool::new(false),
         ecj_diags: parking_lot::Mutex::new(FxHashMap::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
@@ -2018,6 +2020,17 @@ impl Sources {
                 "var" => self.options.source >= 10,
                 _ => false,
             };
+            if !restricted
+                && class_segments >= 2
+                && texts[class_segments - 1] == "yield"
+                && !self.options.ecj.active
+            {
+                scope.diagnostics.push(
+                    Diagnostic::warning(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE_WARN)
+                        .arg("yield")
+                        .at(span(fid, dot_pos(class_segments - 2), import_end)),
+                );
+            }
             if restricted && class_segments >= 2 {
                 scope.diagnostics.push(
                     Diagnostic::error(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE)
@@ -5685,7 +5698,11 @@ impl TypeScope<'_> {
             Some("var") => self.sources.options.source >= 10,
             _ => false,
         };
-        if restricted
+        let warn = !restricted
+            && !self.sources.options.ecj.active
+            && resolved.0.class_id().is_some()
+            && ct.name().is_some_and(|t| ast::token_name(&t) == "yield");
+        if (restricted || warn)
             && resolved.0.class_id().is_some()
             && let Some(tok) = ct.name()
         {
@@ -5694,6 +5711,14 @@ impl TypeScope<'_> {
                 None => None,
             }
             .unwrap_or_else(|| tok.text_range().start());
+            if warn {
+                diagnostics.push(
+                    Diagnostic::warning(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE_WARN)
+                        .arg("yield")
+                        .at(node_span(self.file_id(), pos, ct.syntax())),
+                );
+                return resolved;
+            }
             diagnostics.push(
                 Diagnostic::error(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE)
                     .arg(ast::token_name(&tok).to_string())
