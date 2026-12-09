@@ -78,6 +78,14 @@ pub fn is_marked(text: &str) -> bool {
     text.contains(OPEN)
 }
 
+pub fn sanitize(text: &str) -> Cow<'_, str> {
+    if text.contains([OPEN, CLOSE, PART]) {
+        Cow::Owned(text.replace([OPEN, CLOSE, PART], ""))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 enum Node {
     Text(String),
     Class {
@@ -158,6 +166,9 @@ impl Parser<'_, '_> {
         let body = &self.text[self.at..];
         let end = body.find([OPEN, CLOSE, PART]).unwrap_or(body.len());
         let id = &body[..end];
+        if !body[end..].starts_with(CLOSE) {
+            return Some(Node::Text(self.text[start..self.at].to_string()));
+        }
         self.at += end;
         self.close();
         if tag == 'V' {
@@ -427,24 +438,28 @@ pub fn render(
     Some(out)
 }
 
-fn plain(nodes: &[Node], out: &mut String) {
+fn plain(nodes: &[Node], qualify: bool, out: &mut String) {
     for n in nodes {
         match n {
             Node::Text(t) => out.push_str(t),
             Node::Class {
+                qualified,
                 simple,
                 shown: true,
-                ..
-            } => out.push_str(simple),
+            } => out.push_str(if qualify && !qualified.is_empty() {
+                qualified
+            } else {
+                simple
+            }),
             Node::Class { .. } | Node::Hidden(_) => {}
-            Node::Seq(nodes) => plain(nodes, out),
+            Node::Seq(nodes) => plain(nodes, qualify, out),
             Node::Var { name, .. } => out.push_str(name),
             Node::Intersection { parts, .. } => {
                 for (i, p) in parts.iter().enumerate() {
                     if i > 0 {
                         out.push('&');
                     }
-                    plain(p, out);
+                    plain(p, qualify, out);
                 }
             }
         }
@@ -456,7 +471,16 @@ pub fn strip<'t>(text: &'t str, resolve: &dyn Resolve) -> Cow<'t, str> {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
-    plain(&parse(text, Some(resolve)), &mut out);
+    plain(&parse(text, Some(resolve)), false, &mut out);
+    Cow::Owned(out)
+}
+
+pub fn qualified<'t>(text: &'t str, resolve: Option<&dyn Resolve>) -> Cow<'t, str> {
+    if !text.contains(OPEN) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    plain(&parse(text, resolve), true, &mut out);
     Cow::Owned(out)
 }
 
@@ -586,5 +610,21 @@ mod tests {
             "cast to INT#1\n  where INT#1 is an intersection type:\n    INT#1 extends Object,String"
         );
         assert_eq!(strip(&text, &Table), "cast to Object&String");
+    }
+
+    #[test]
+    fn qualified_text_has_no_clauses() {
+        let text = format!("{} cannot be converted to {}", class(2), class(0));
+        assert_eq!(
+            qualified(&text, Some(&Table)),
+            "p.List cannot be converted to java.util.List"
+        );
+    }
+
+    #[test]
+    fn user_text_cannot_forge_markers() {
+        let forged = format!("x{OPEN}S1 y");
+        assert_eq!(strip(&forged, &Table), forged);
+        assert_eq!(sanitize(&format!("a{OPEN}S1{CLOSE}b{PART}")), "aS1b");
     }
 }

@@ -2283,7 +2283,7 @@ impl Sources {
                 if self.syms.raw {
                     return format!("{kind} {}", self.source_class_name(i));
                 }
-                if self.syms.names {
+                if self.syms.names && model.complete(c.id).is_ok() {
                     let mut out = format!("{kind} ");
                     merapi_diag::names::mark_class(
                         &mut out,
@@ -6470,12 +6470,12 @@ pub fn bad_member_class_file(
     let mut d = bad_class_file(model, class, at)?;
     if let Some(outer) = member_owner(model, class) {
         let (simple, _) = class_file_names(model, class);
-        d.fallback = Some(Box::new(
+        d.fallback = vec![
             Diagnostic::error(key)
                 .arg(simple)
                 .arg(location(outer))
                 .at(at),
-        ));
+        ];
     }
     Some(d)
 }
@@ -6489,9 +6489,7 @@ pub fn bad_scope_class_file(
 ) -> Option<Diagnostic> {
     let mut d = bad_class_file(model, class, at)?;
     let (simple, _) = class_file_names(model, class);
-    d.fallback = Some(Box::new(
-        Diagnostic::error(key).arg(simple).arg(location).at(at),
-    ));
+    d.fallback = vec![Diagnostic::error(key).arg(simple).arg(location).at(at)];
     Some(d)
 }
 

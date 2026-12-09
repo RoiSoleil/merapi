@@ -78,6 +78,41 @@ final class MerapiDiagnostic implements Diagnostic<JavaFileObject> {
             case WARNING, MANDATORY_WARNING -> "warning: ";
             default -> "Note: ";
         };
-        return source == null ? prefix + message : source.getName() + ":" + line + ": " + prefix + message;
+        String text = source == null ? prefix + message : source.getName() + ":" + line + ": " + prefix + message;
+        String shown = sourceLine();
+        if (shown == null) {
+            return text;
+        }
+        int nl = text.indexOf('\n');
+        return nl < 0 ? text + shown : text.substring(0, nl) + shown + text.substring(nl);
+    }
+
+    private String sourceLine() {
+        if (source == null || start < 0) {
+            return null;
+        }
+        CharSequence content;
+        try {
+            content = source.getCharContent(true);
+        } catch (java.io.IOException | RuntimeException e) {
+            return null;
+        }
+        if (content == null || start > content.length()) {
+            return null;
+        }
+        int pos = (int) start;
+        int begin = pos;
+        while (begin > 0 && content.charAt(begin - 1) != '\n' && content.charAt(begin - 1) != '\r') {
+            begin--;
+        }
+        int stop = pos;
+        while (stop < content.length() && content.charAt(stop) != '\n' && content.charAt(stop) != '\r') {
+            stop++;
+        }
+        StringBuilder out = new StringBuilder("\n").append(content, begin, stop).append('\n');
+        for (int i = begin; i < pos; i++) {
+            out.append(content.charAt(i) == '\t' ? '\t' : ' ');
+        }
+        return out.append('^').toString();
     }
 }

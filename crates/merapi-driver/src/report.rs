@@ -421,14 +421,14 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 && let Some(class) = d.args.get(1)
                 && !self.bad_classes.insert(class.clone())
             {
-                if let Some(fallback) = &d.fallback {
+                for fallback in &d.fallback {
                     self.error(fallback);
                 }
                 continue;
             }
             if source_level_key(d).is_some_and(|k| k == REIFIABLE_INSTANCEOF) {
                 if self.reifiable_reported {
-                    if let Some(fallback) = &d.fallback {
+                    for fallback in &d.fallback {
                         self.error(fallback);
                     }
                     continue;

@@ -117,7 +117,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let saved = std::mem::take(&mut self.diags);
                 self.report_inapplicable(cands, exprs, name, site, at, name == "<init>");
                 let inapplicable = std::mem::replace(&mut self.diags, saved);
-                d.fallback = inapplicable.into_iter().next().map(Box::new);
+                d.fallback = inapplicable.into_iter().take(1).collect();
             }
             self.diags.push(d);
         }
@@ -2317,13 +2317,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if v.ty.is_reference()
             && !self.types().is_reifiable(&target)
-            && self.instanceof_feature(node, crate::features::Feature::ReifiableTypesInstanceof)
+            && self.reifiable_instanceof(node, self.span_of(e.syntax()), &v.ty.clone(), &target)
+                == Some(false)
         {
-            let at = self.span_of(e.syntax());
-            let (expr_ty, test) = (v.ty.clone(), target.clone());
-            self.reifiable_fallback(|a| {
-                a.castable_pattern(at, &expr_ty, &test);
-            });
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if v.ty.is_reference()
@@ -2332,7 +2328,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 == crate::generics::Conversion::Unchecked
         {
             let at = self.span_of(e.syntax());
-            let args = [self.display(&v.ty), self.display(&target)];
+            let found = if self.cx.sources.options.ecj.active {
+                v.ty.clone()
+            } else {
+                self.arg_capture(&v)
+            };
+            let args = [self.display(&found), self.display(&target)];
             self.error(messages::INSTANCEOF_REIFIABLE_NOT_SAFE, at, &args);
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
@@ -2342,7 +2343,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 self.span_of(e.syntax())
             };
-            let args = [self.display(&v.ty), self.display(&target)];
+            let found = if self.cx.sources.options.ecj.active {
+                v.ty.clone()
+            } else {
+                self.arg_capture(&v)
+            };
+            let args = [self.display(&found), self.display(&target)];
             self.error(messages::INCOMPATIBLE_TYPES, at, &args);
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }

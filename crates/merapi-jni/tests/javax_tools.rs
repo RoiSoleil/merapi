@@ -70,6 +70,16 @@ fn merapi_through_javax_tools() {
     )
     .unwrap();
     std::fs::write(
+        src.join("Gen.java"),
+        "package p;\n\nclass Gen {\n    <X> void m(X t) {\n        String s = t;\n    }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("Clash.java"),
+        "package p;\n\nclass Clash {\n    static class List {}\n    java.util.List<String> l = new List();\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
         src.join("Use.java"),
         "package p;\n\nclass Use {\n    q.Dep dep;\n}\n",
     )
@@ -128,8 +138,21 @@ fn merapi_through_javax_tools() {
     );
     assert!(stdout.starts_with("tool true\n"), "{stdout}");
     let merapi = section(&stdout, "merapi");
-    let javac = section(&stdout, "javac").replace("java.lang.String", "String");
+    let javac = section(&stdout, "javac");
     assert_eq!(merapi, javac, "{stdout}");
+    assert!(
+        merapi.contains(
+            "message [incompatible types: X cannot be converted to java.lang.String]\n\
+             string [SRC/p/Gen.java:5: error: incompatible types: X cannot be converted to java.lang.String\n        String s = t;\n                   ^]\n"
+        ),
+        "{merapi}"
+    );
+    assert!(
+        merapi.contains(
+            "message [incompatible types: p.Clash.List cannot be converted to java.util.List<java.lang.String>]\n"
+        ),
+        "{merapi}"
+    );
     assert!(merapi.contains("hello true true"));
     assert!(merapi.contains("memory true true"));
     assert!(merapi.contains("bogus rejected: error: invalid flag: -bogus\n"));

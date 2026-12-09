@@ -1011,3 +1011,5 @@ errors/record-cyclic-type-var-order
 lints/value-based-patched-sources
 errors/diagnostic-class-name-clash
 errors/where-clauses
+errors/instanceof-reifiable-capture
+errors/instanceof-reifiable-capture-16

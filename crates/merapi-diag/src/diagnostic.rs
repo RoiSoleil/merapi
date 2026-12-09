@@ -28,7 +28,7 @@ pub struct Diagnostic {
     pub lint: Option<&'static str>,
     pub file: Option<merapi_span::FileId>,
     pub where_clause: String,
-    pub fallback: Option<Box<Diagnostic>>,
+    pub fallback: Vec<Diagnostic>,
     pub lower: bool,
 }
 
@@ -45,7 +45,7 @@ impl Diagnostic {
             lint: None,
             file: None,
             where_clause: String::new(),
-            fallback: None,
+            fallback: Vec::new(),
             lower: false,
         }
     }

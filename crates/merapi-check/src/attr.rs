@@ -58,6 +58,7 @@ pub struct ClassCx<'a> {
     pub(crate) clash_members:
         std::cell::OnceCell<Vec<(Symbol, merapi_model::MethodId, &'a merapi_model::MethodInfo)>>,
     pub(crate) clashed: std::cell::RefCell<Vec<usize>>,
+    pub(crate) reifiable_reported: std::cell::Cell<bool>,
 }
 
 impl ClassCx<'_> {
@@ -1790,6 +1791,7 @@ impl<'a> ClassCx<'a> {
             field_positions: std::cell::OnceCell::new(),
             clash_members: Default::default(),
             clashed: Default::default(),
+            reifiable_reported: Default::default(),
         })
     }
 

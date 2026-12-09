@@ -60,6 +60,11 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             units.extend(a.units);
         }
     }
+    for d in &mut diagnostics {
+        for a in &mut d.args {
+            *a = merapi_diag::names::strip(a, &types).into_owned();
+        }
+    }
     Some((units, diagnostics))
 }
 
@@ -260,11 +265,7 @@ fn not_applicable_and_ambiguous() {
         codes(&diags),
         [messages::REF_AMBIGUOUS.code, messages::COMPRESSED_PROB.code]
     );
-    assert!(
-        diags[1].args[0].ends_with(" cannot be converted to int"),
-        "{:?}",
-        diags[1].args
-    );
+    assert_eq!(diags[1].args[0], "String cannot be converted to int");
 }
 
 #[test]

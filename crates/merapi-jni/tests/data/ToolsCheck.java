@@ -46,6 +46,17 @@ public class ToolsCheck {
             System.out.println(d.getKind() + " " + source + " " + d.getLineNumber() + ":" + d.getColumnNumber()
                     + " @" + d.getPosition() + " " + message);
         }
+        DiagnosticCollector<JavaFileObject> texts = new DiagnosticCollector<>();
+        try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+            fm.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(out));
+            boolean typed = compiler.getTask(null, fm, texts, List.of(), null,
+                    fm.getJavaFileObjects(src.resolve("p/Gen.java"), src.resolve("p/Clash.java"))).call();
+            System.out.println("texts " + typed);
+        }
+        for (Diagnostic<? extends JavaFileObject> d : texts.getDiagnostics()) {
+            System.out.println("message [" + d.getMessage(null) + "]");
+            System.out.println("string [" + d.toString().replace(src.toString(), "SRC") + "]");
+        }
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         int code = compiler.run(null, null, err, "-d", out.toString(), src.resolve("p/Bad.java").toString());
         System.out.println("run " + code);

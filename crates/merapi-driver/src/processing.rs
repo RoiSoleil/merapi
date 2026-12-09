@@ -560,7 +560,8 @@ fn convert(d: &HostDiagnostic, files: &mut Files<'_>) -> Diagnostic {
         DiagnosticKind::Warning | DiagnosticKind::MandatoryWarning => Severity::Warning,
         DiagnosticKind::Note | DiagnosticKind::Other => Severity::Note,
     };
-    let mut diagnostic = Diagnostic::new(severity, messages::HOST_MESSAGE).arg(d.message.clone());
+    let mut diagnostic = Diagnostic::new(severity, messages::HOST_MESSAGE)
+        .arg(merapi_diag::names::sanitize(&d.message));
     if let (Some(path), Some(position)) = (&d.path, d.position)
         && let Some(file) = files.load(path)
     {

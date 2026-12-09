@@ -796,6 +796,9 @@ pub(crate) fn mentions_type(t: &Type, target: &Type) -> bool {
 
 impl merapi_diag::names::Resolve for Types<'_> {
     fn class(&self, id: usize, form: merapi_diag::names::Form) -> (String, String) {
+        if id >= self.model.class_count() {
+            return (String::new(), String::new());
+        }
         let class = ClassId::from_index(id);
         let info = self.model.complete(class).ok();
         if form == merapi_diag::names::Form::Display
@@ -825,6 +828,12 @@ impl merapi_diag::names::Resolve for Types<'_> {
     }
 
     fn type_var(&self, class: usize, index: u32, clause: bool) -> merapi_diag::names::TypeVar {
+        if class >= self.model.class_count() {
+            return merapi_diag::names::TypeVar {
+                name: String::new(),
+                clause: None,
+            };
+        }
         let v = merapi_model::TypeVarId {
             class: ClassId::from_index(class),
             index,

@@ -24,7 +24,8 @@ pub fn platform_lines(text: &str) -> Cow<'_, str> {
 }
 
 pub fn display_path(path: &Path) -> String {
-    let text = path.to_string_lossy();
+    let lossy = path.to_string_lossy();
+    let text = crate::names::sanitize(&lossy);
     if cfg!(windows) {
         windows_path_string(&text)
     } else {

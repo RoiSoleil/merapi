@@ -302,12 +302,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !failed
             && !target.is_primitive()
             && !self.types().is_reifiable(&target)
-            && self.instanceof_feature(node, crate::features::Feature::ReifiableTypesInstanceof)
+            && self.reifiable_instanceof(node, self.span_of(e.syntax()), &expr_ty, &target)
+                == Some(false)
         {
-            let at = self.span_of(e.syntax());
-            self.reifiable_fallback(|a| {
-                a.castable_pattern(at, &expr_ty, &target);
-            });
             target = Type::Error;
             failed = true;
         }
@@ -347,8 +344,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             return false;
         }
         let conv = self.types().is_castable_conv(expr_ty, patt_ty);
+        let shown = |a: &Self| {
+            if a.cx.sources.options.ecj.active || !matches!(expr_ty, Type::Class(_)) {
+                expr_ty.clone()
+            } else {
+                a.mref_capture(at.range.start(), crate::mref::CAPTURE_ARG, expr_ty)
+            }
+        };
         if conv == Conversion::No {
-            let args = [self.display(expr_ty), self.display(patt_ty)];
+            let args = [self.display(&shown(self)), self.display(patt_ty)];
             self.error(messages::INCOMPATIBLE_TYPES, at, &args);
             return false;
         }
@@ -363,7 +367,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return true;
         }
         if conv == Conversion::Unchecked {
-            let args = [self.display(expr_ty), self.display(patt_ty)];
+            let args = [self.display(&shown(self)), self.display(patt_ty)];
             self.error(messages::INSTANCEOF_REIFIABLE_NOT_SAFE, at, &args);
             return false;
         }
@@ -389,17 +393,34 @@ impl<'a, 'c> Attr<'a, 'c> {
         true
     }
 
-    pub(crate) fn reifiable_fallback(&mut self, check: impl FnOnce(&mut Self)) {
-        if self.cx.sources.options.ecj.active {
-            return;
+    pub(crate) fn reifiable_instanceof(
+        &mut self,
+        node: &SyntaxNode,
+        at: Span,
+        expr_ty: &Type,
+        test: &Type,
+    ) -> Option<bool> {
+        let feature = crate::features::Feature::ReifiableTypesInstanceof;
+        if feature.allowed_in(self.cx.sources.options.source) {
+            return None;
         }
-        let Some(feature) = self.diags.len().checked_sub(1) else {
-            return;
-        };
+        if self.cx.sources.options.ecj.active {
+            self.instanceof_feature(node, feature);
+            return Some(false);
+        }
+        if self.cx.reifiable_reported.get() {
+            return Some(self.castable_pattern(at, expr_ty, test));
+        }
+        self.instanceof_feature(node, feature);
+        if !self.speculative {
+            self.cx.reifiable_reported.set(true);
+        }
+        let index = self.diags.len() - 1;
         let mark = self.diags.len();
-        check(self);
-        let fallback = self.diags.drain(mark..).next();
-        self.diags[feature].fallback = fallback.map(Box::new);
+        self.castable_pattern(at, expr_ty, test);
+        let fallback: Vec<_> = self.diags.drain(mark..).collect();
+        self.diags[index].fallback = fallback;
+        Some(false)
     }
 
     pub(crate) fn primitive_patterns_removed(&self) -> bool {

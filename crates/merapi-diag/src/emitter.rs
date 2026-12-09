@@ -144,6 +144,9 @@ impl Emitter {
     }
 
     fn render_names(&self, message: String, diagnostic: &Diagnostic, tail: &str) -> String {
+        let Some(names) = self.names.as_deref() else {
+            return message + tail;
+        };
         if !crate::names::is_marked(&message) && !crate::names::is_marked(tail) {
             return message + tail;
         }
@@ -175,7 +178,7 @@ impl Emitter {
             .iter()
             .filter_map(|&i| diagnostic.args.get(i).map(String::as_str))
             .collect();
-        match crate::names::render(&message, &args, tail, self.names.as_deref().map(|n| n as _)) {
+        match crate::names::render(&message, &args, tail, Some(names)) {
             Some(rendered) => rendered,
             None => message + tail,
         }
@@ -240,18 +243,24 @@ impl Emitter {
         }
         let message =
             crate::catalog::format_message(diagnostic.key.template(self.mode), &diagnostic.args);
+        if let Some(list) = &mut self.collected {
+            match self.names.as_deref() {
+                Some(names) => {
+                    let plain = crate::names::qualified(&message, Some(names));
+                    list.push(collected(diagnostic, &plain, sources));
+                }
+                None => list.push(collected(diagnostic, &message, sources)),
+            }
+            if self.listener {
+                return String::new();
+            }
+        }
         let tail = if self.mode != Mode::Ecj {
             &diagnostic.where_clause[..]
         } else {
             ""
         };
         let message = self.render_names(message, diagnostic, tail);
-        if let Some(list) = &mut self.collected {
-            list.push(collected(diagnostic, &message, sources));
-            if self.listener {
-                return String::new();
-            }
-        }
         match self.format {
             Format::Human { color } => render::human::render(diagnostic, &message, sources, color),
             Format::Javac | Format::Raw => render::javac::render(diagnostic, &message, sources),
