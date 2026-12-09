@@ -1397,6 +1397,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             self.identity_type_at(&pt, qpos);
         }
+        if targs.is_some() {
+            self.identity_type_args(lookup.method, m.type_arguments(), targs.as_deref());
+        }
         self.build_mref(q, lookup, inst, &info, pos)
     }
 

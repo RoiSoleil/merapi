@@ -1767,6 +1767,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 self.warn_inexact_varargs(&cand, phase, &args, arg_list.as_ref());
                 self.identity_args(cand.method, cand.flags, &args, arg_list);
+                if let (Some(clazz), Some(_)) = (&identity_new, targs) {
+                    let list = clazz
+                        .parent()
+                        .and_then(|n| n.children().find_map(ast::TypeArguments::cast));
+                    self.identity_type_args(cand.method, list, targs);
+                }
                 self.warn_unsafe_varargs_args(&cand, phase, &args);
                 let args = self.convert_args(&cand, phase, args, pos);
                 let member = MemberRef {

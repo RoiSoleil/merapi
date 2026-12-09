@@ -3014,6 +3014,13 @@ impl Sources {
         {
             class_flags |= Flags::PUBLIC.0 | Flags::STATIC.0;
         }
+        let value_based = mods.as_ref().is_some_and(|m| {
+            m.annotations()
+                .any(|a| internal_annotation(model, &scope, &a, "ValueBased"))
+        });
+        if value_based {
+            class_flags |= Flags::VALUE_BASED.0;
+        }
         flags = Flags(class_flags);
         let outer_desc = if class.has_outer_this {
             self.instance_outer(index)
@@ -3976,6 +3983,52 @@ impl Sources {
             }
         };
         self.check_cyclic_type_vars(&mut type_vars, id, &owner_desc, &mut diagnostics);
+        let identity = |annotations: ast::AstChildren<ast::Annotation>| {
+            annotations
+                .into_iter()
+                .any(|a| internal_annotation(model, &scope, &a, "RequiresIdentity"))
+        };
+        if let Some(tps) = self.decl_type_params(index) {
+            for (p, v) in tps.params().zip(class_params.iter()) {
+                if identity(p.annotations()) {
+                    type_vars[v.index as usize].requires_identity = true;
+                    flags |= Flags::REQUIRES_IDENTITY;
+                }
+            }
+        }
+        for (mi, source) in method_sources.iter().enumerate() {
+            let Some(member) = (match source {
+                MethodSource::Declared { member } => decl_members.get(*member),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let (tps, plist) = match member {
+                ast::Member::MethodDecl(md) => (md.type_parameters(), md.parameters()),
+                ast::Member::ConstructorDecl(c) => (c.type_parameters(), c.parameters()),
+                _ => continue,
+            };
+            let Some(m) = methods.get_mut(mi) else {
+                continue;
+            };
+            if let Some(tps) = tps {
+                for (p, v) in tps.params().zip(m.type_params.iter()) {
+                    if identity(p.annotations()) {
+                        type_vars[v.index as usize].requires_identity = true;
+                        m.flags |= Flags::REQUIRES_IDENTITY;
+                    }
+                }
+            }
+            for (k, p) in plist.iter().flat_map(|l| l.params()).enumerate() {
+                if k < 64
+                    && p.modifiers()
+                        .is_some_and(|mods| identity(mods.annotations()))
+                {
+                    m.identity_params |= 1 << k;
+                    m.flags |= Flags::REQUIRES_IDENTITY;
+                }
+            }
+        }
         let local_generic = |t: &Type| {
             t.class_id()
                 .and_then(|c| self.class_index(c))
@@ -6524,4 +6577,25 @@ fn rename_vars(t: &Type, from: &[TypeVarId], to: &[TypeVarId]) -> Type {
         })),
         _ => t.clone(),
     }
+}
+
+fn internal_annotation(
+    model: &Model,
+    scope: &TypeScope<'_>,
+    a: &ast::Annotation,
+    simple: &str,
+) -> bool {
+    let Some(n) = a.name() else {
+        return false;
+    };
+    let text = n.text().to_string();
+    let binary = format!("jdk/internal/{simple}");
+    if text == binary.replace('/', ".") {
+        return true;
+    }
+    text == simple
+        && matches!(
+            scope.lookup_type_in_scope(simple, a.syntax()),
+            Lookup::Found(c) if model.class_name(c).as_str() == binary
+        )
 }
