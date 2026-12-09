@@ -189,9 +189,6 @@ impl<'a> Walker<'a> {
     }
 
     pub fn members(&mut self, root: &SyntaxNode, node: &SyntaxNode, tainted: &Tainted) {
-        if self.opts.leak {
-            self.rl_lines(root);
-        }
         for child in node.children() {
             if child != *root && crate::enter::is_class_level(&child) && self.outer.is_none() {
                 continue;

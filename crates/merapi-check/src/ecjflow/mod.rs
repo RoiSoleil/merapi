@@ -37,7 +37,31 @@ pub fn analyse(
         owning: o,
         not_owning: n,
     });
-    let facts = facts::collect(types, units, options.leak, names.as_ref());
+    let mut facts = facts::collect(types, units, options.leak, names.as_ref());
+    if options.leak {
+        for unit in units {
+            let Some(f) = facts.get_mut(&unit.file) else {
+                continue;
+            };
+            if !f.lines.is_empty() {
+                continue;
+            }
+            let Some(node) = sources
+                .class_index(unit.class)
+                .and_then(|i| sources.class_node(i))
+            else {
+                continue;
+            };
+            let top = node.ancestors().last().unwrap_or(node);
+            let text = top.text().to_string();
+            f.lines.push(0);
+            for (i, b) in text.bytes().enumerate() {
+                if b == b'\n' {
+                    f.lines.push(i as u32 + 1);
+                }
+            }
+        }
+    }
     let empty = facts::Facts::default();
     let mut out = Vec::new();
     let mut dead = Vec::new();

@@ -2067,18 +2067,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);
         }
-        let errors = |a: &Self| {
-            a.diags
-                .iter()
-                .filter(|d| d.severity == merapi_diag::Severity::Error)
-                .count()
-        };
-        let ecj_errors = self.cx.sources.options.ecj.active.then(|| errors(self));
+        let ecj_mark = self.cx.sources.options.ecj.active.then_some(self.diags.len());
         let v = self.value(&inner);
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::error(pos);
         }
-        let inner_ok = ecj_errors.is_some_and(|n| n == errors(self));
+        let inner_ok = ecj_mark.is_some_and(|n| {
+            self.diags.get(n..).is_some_and(|new| {
+                !new.iter()
+                    .any(|d| d.severity == merapi_diag::Severity::Error)
+            })
+        });
         let syms = self.syms();
         let ok = match (&v.ty, &target) {
             (Type::Primitive(a), Type::Primitive(b)) => {

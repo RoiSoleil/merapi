@@ -93,7 +93,6 @@ pub struct Leaks {
     exprs: FxHashMap<TextSize, usize>,
     local_scopes: FxHashMap<u32, usize>,
     resources: Vec<u32>,
-    lines: Vec<u32>,
 }
 
 fn key(e: &SyntaxNode) -> TextSize {
@@ -218,23 +217,9 @@ impl Walker<'_> {
         }
     }
 
-    pub(super) fn rl_lines(&mut self, root: &SyntaxNode) {
-        if self.leak.lines.is_empty() {
-            let top = root.ancestors().last().unwrap_or_else(|| root.clone());
-            let text = top.text().to_string();
-            let mut lines = vec![0u32];
-            for (i, b) in text.bytes().enumerate() {
-                if b == b'\n' {
-                    lines.push(i as u32 + 1);
-                }
-            }
-            self.leak.lines = lines;
-        }
-    }
-
     fn rl_line(&self, pos: TextSize) -> usize {
         let p = u32::from(pos);
-        match self.leak.lines.binary_search(&p) {
+        match self.facts.lines.binary_search(&p) {
             Ok(i) => i + 1,
             Err(i) => i,
         }

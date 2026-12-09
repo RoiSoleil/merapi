@@ -399,7 +399,7 @@ impl Attr<'_, '_> {
 
     pub(crate) fn ecj_expect(&mut self, e: &ast::Expr, target: &Type) {
         if let Some(n) = cast_node(e.syntax()) {
-            self.ecj_expected = Some((start(&n), target.clone()));
+            self.ecj_expected.insert(start(&n), target.clone());
         }
     }
 
@@ -433,13 +433,7 @@ impl Attr<'_, '_> {
         disabled: bool,
     ) {
         let pos = start(node);
-        let expected = match self.ecj_expected.take() {
-            Some((p, t)) if p == pos => Some(t),
-            other => {
-                self.ecj_expected = other;
-                None
-            }
-        };
+        let expected = self.ecj_expected.remove(&pos);
         let outer = outermost_paren(node);
         let at = Span::new(self.cx.file, crate::unused::trimmed_range(&outer));
         let functional = crate::lambda::is_functional_expr(inner_node);
@@ -518,12 +512,8 @@ impl Attr<'_, '_> {
 
     pub(crate) fn ecj_illegal_cast(&mut self, node: &SyntaxNode, inner: &Type, target: &Type) {
         let pos = start(node);
-        let expected = match self.ecj_expected.take() {
-            Some((p, t)) if p == pos => t,
-            other => {
-                self.ecj_expected = other;
-                return;
-            }
+        let Some(expected) = self.ecj_expected.remove(&pos) else {
+            return;
         };
         let outer = outermost_paren(node);
         if !matches!(context(&outer), Context::Assigned)

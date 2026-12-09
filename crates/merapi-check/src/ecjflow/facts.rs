@@ -61,6 +61,7 @@ pub struct Facts {
     pub owning_params: FxHashSet<TextSize>,
     pub owning_simple: String,
     pub field_tags: FxHashMap<(TextSize, String), u8>,
+    pub lines: Vec<u32>,
 }
 
 pub struct OwningNames<'a> {
