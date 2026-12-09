@@ -301,6 +301,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         exprs: &[crate::ir::Expr],
         poly: &[Option<ast::Expr>],
     ) -> Option<ClassId> {
+        let cands: Vec<&crate::resolve::Cand> = cands
+            .iter()
+            .filter(|c| c.bad_type_args.is_none())
+            .collect();
         if !cands
             .iter()
             .any(|c| c.params.iter().any(|t| self.may_be_bad_class(t)))
@@ -316,7 +320,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect();
         for phase in 0..3 {
             let mut applicable = false;
-            for c in cands {
+            for c in &cands {
                 match self.check_bad_args(&c.params, c.varargs, &args, phase) {
                     Err(class) => return Some(class),
                     Ok(ok) => applicable |= ok,
