@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use merapi_diag::{Diagnostic, messages};
+use merapi_diag::{Diagnostic, Mode, messages};
 use merapi_jimage::Platform;
 
 use crate::options::Options;
@@ -86,6 +86,12 @@ pub fn validate(
 ) -> (Vec<Diagnostic>, Outcome) {
     let mut out = Vec::new();
     let m = &options.modules;
+    let ecj = options.mode == Mode::Ecj;
+    let max_level = if ecj {
+        jdk.max(crate::ecj::cli::LATEST)
+    } else {
+        jdk
+    };
     let mut release = None;
     if let Some(value) = options.release.as_deref() {
         let mut conflicts: Vec<&str> = Vec::new();
@@ -107,9 +113,16 @@ pub fn validate(
         for option in &conflicts {
             out.push(Diagnostic::error(messages::RELEASE_OPTION_CONFLICT).arg(*option));
         }
-        let preview_platform = jdk >= 28 && options.flags.iter().any(|f| f == "--enable-preview");
+        let preview_platform =
+            !ecj && jdk >= 28 && options.flags.iter().any(|f| f == "--enable-preview");
         match canonical_release(value)
-            .filter(|&r| release_supported(r, jdk, home))
+            .filter(|&r| {
+                if ecj {
+                    jdk >= 9 && (MIN_LEVEL..=crate::ecj::cli::LATEST).contains(&r)
+                } else {
+                    release_supported(r, jdk, home)
+                }
+            })
             .filter(|&r| !preview_platform || r == jdk)
         {
             Some(r) => release = Some(r),
@@ -136,7 +149,7 @@ pub fn validate(
         None => options.target.clone(),
     };
     let source = match source_string.as_deref() {
-        Some(value) => match lookup(value, jdk, 2) {
+        Some(value) => match lookup(value, max_level, 2) {
             Some(level) => level,
             None => {
                 out.push(Diagnostic::error(messages::INVALID_SOURCE).arg(value));
@@ -146,7 +159,7 @@ pub fn validate(
         None => jdk,
     };
     let mut target = match target_string.as_deref() {
-        Some(value) => match lookup(value, jdk, 1) {
+        Some(value) => match lookup(value, max_level, 1) {
             Some(level) => level,
             None => {
                 out.push(Diagnostic::error(messages::INVALID_TARGET).arg(value));
@@ -199,7 +212,7 @@ pub fn validate(
             ));
             return (out, Outcome::Fail);
         }
-        if source != jdk {
+        if !ecj && source != jdk {
             out.push(
                 Diagnostic::error(merapi_check::messages::PREVIEW_INVALID_RELEASE)
                     .arg(source_string.clone().unwrap_or_default())
@@ -453,6 +466,22 @@ mod tests {
                 source: 27,
                 target: 27,
                 release: Some(27)
+            })
+        );
+    }
+
+    #[test]
+    fn ecj_release_may_exceed_the_host_jdk() {
+        let args: Vec<String> = ["--release", "25"].iter().map(|s| s.to_string()).collect();
+        let mut options = crate::options::parse(Mode::Javac, args.clone()).unwrap();
+        assert_eq!(validate(&options, 21, None, false).1, Outcome::Usage);
+        options.mode = Mode::Ecj;
+        assert_eq!(
+            validate(&options, 21, None, false).1,
+            Outcome::Ok(Levels {
+                source: 25,
+                target: 25,
+                release: Some(25)
             })
         );
     }

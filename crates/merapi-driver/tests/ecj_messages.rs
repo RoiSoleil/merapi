@@ -851,8 +851,14 @@ fn inherited_method_problems_read_like_ecj() {
         .unwrap();
     let text = String::from_utf8_lossy(&output.stdout).into_owned()
         + &String::from_utf8_lossy(&output.stderr);
-    let prefix = format!("{}/", work.path().display());
-    assert_eq!(text.replace(&prefix, ""), INHERITED_EXPECTED);
+    let canonical =
+        std::fs::canonicalize(work.path()).unwrap_or_else(|_| work.path().to_path_buf());
+    let mut text = text.replace("\r\n", "\n");
+    for root in [work.path().to_path_buf(), canonical] {
+        text = text.replace(&format!("{}/", root.display()), "");
+        text = text.replace(&format!("{}\\", root.display()), "");
+    }
+    assert_eq!(text, INHERITED_EXPECTED);
 }
 
 #[test]
@@ -892,7 +898,7 @@ fn deep_hierarchies_read_like_ecj() {
 
 #[test]
 fn ecj_mode_reads_class_files_newer_than_the_jdk() {
-    let Some(jdk) = jdk::discover().into_iter().next() else {
+    let Some(jdk) = jdk::discover().into_iter().find(|jdk| jdk.feature >= 9) else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return;
     };
