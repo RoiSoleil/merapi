@@ -805,6 +805,7 @@ lints/unchecked-inference
 lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed
 lints/unchecked-override-where
+lints/unchecked-raw-enclosing-inner
 lints/varargs-unsafe
 lints/werror-custom
 lints/werror-keys

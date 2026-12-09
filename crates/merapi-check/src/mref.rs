@@ -132,6 +132,14 @@ fn mref_key(pos: TextSize) -> u32 {
 }
 
 impl<'a, 'c> Attr<'a, 'c> {
+    fn ident_outer(&self, class: ClassId, node: &merapi_syntax::SyntaxNode) -> Option<Type> {
+        if self.types().type_params(class).is_empty() {
+            self.scope.implicit_outer(class, node, false)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn mref_qualifier(&mut self, m: &ast::MethodRef) -> Option<Qual> {
         let q = m.qualifier()?;
         match &q {
@@ -205,10 +213,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     }) =>
             {
-                Some(Qual::Type(Type::class(c)))
+                let outer = self.ident_outer(c, q.syntax());
+                Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
             }
             ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
                 match self.qualifier(&q, true, false) {
+                    Resolved::Type(c) if matches!(q, ast::Expr::NameExpr(_)) => {
+                        let outer = self.ident_outer(c, q.syntax());
+                        Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
+                    }
                     Resolved::Type(c) => Some(Qual::Type(Type::class(c))),
                     Resolved::Value(v) if !v.is_error() => Some(Qual::Expr(v)),
                     _ => None,
@@ -678,7 +691,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                 access: None,
             });
         };
-        let raw = mt.is_raw(site) && !mt.own_type_params(class).is_empty();
+        let enclosing_raw = match site {
+            Type::Class(c) => {
+                self.cx.sources.has_outer_instance(self.model(), class)
+                    && match &c.outer {
+                        Some(o) => mt.is_raw(o),
+                        None => self
+                            .cx
+                            .sources
+                            .outer_class(self.model(), class)
+                            .is_some_and(|o| !mt.formals(o).is_empty()),
+                    }
+            }
+            _ => false,
+        };
+        let raw = mt.is_raw(site) && !mt.own_type_params(class).is_empty() && !enclosing_raw;
         let (cands, _) = self.ctor_candidates(site, class, None);
         let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
         let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();

@@ -971,6 +971,7 @@ errors/concrete-inheritance-conflict
 lints/deprecation-qualifier-type-args
 errors/static-member-of-param-qualifier
 errors/static-member-of-inner-param-qualifier
+lints/unchecked-raw-enclosing-inner
 basic/mref-lambda-field-names
 basic/package-private-not-inherited-across-packages
 errors/package-private-not-inherited-across-packages
