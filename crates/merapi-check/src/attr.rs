@@ -1715,6 +1715,7 @@ pub fn convert_prim(e: Expr, from: PrimitiveType, to: PrimitiveType) -> Expr {
         ty: Type::Primitive(to),
         constant,
         pos,
+        annos: Vec::new(),
     }
 }
 

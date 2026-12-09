@@ -153,6 +153,7 @@ pub struct Expr {
     pub ty: Type,
     pub constant: Option<Const>,
     pub pos: TextSize,
+    pub annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)>,
 }
 
 #[derive(Clone, Debug)]
@@ -402,6 +403,7 @@ impl Expr {
             ty,
             constant: None,
             pos,
+            annos: Vec::new(),
         }
     }
 
@@ -411,6 +413,7 @@ impl Expr {
             ty,
             constant: Some(value),
             pos,
+            annos: Vec::new(),
         }
     }
 

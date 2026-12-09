@@ -6,6 +6,7 @@ use merapi_classfile::array_type;
 use merapi_classfile::method_handle_kind;
 use merapi_classfile::write::{
     CodeAttr, CodeBuilder, ConstantPoolBuilder, FrameSpec, Insn, Label, LocalKind, LocalVar as Lvt,
+    LocalVarTarget, TargetInfo,
 };
 use merapi_model::{Model, PrimitiveType, Type};
 use merapi_span::{SourceFile, Symbol, TextSize};
@@ -166,6 +167,7 @@ pub struct MethodGen<'a, 'u> {
     lvt: Vec<Lvt>,
     lvtt: Vec<Lvt>,
     local_annos: Vec<(Compound, Vec<(u8, u8)>, Label, Label, u16)>,
+    code_annos: Vec<(Compound, Vec<(u8, u8)>, u8, u8, Label)>,
     ret: Type,
     class_name: Symbol,
     assertions_owner: Symbol,
@@ -344,6 +346,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             lvt: Vec::new(),
             lvtt: Vec::new(),
             local_annos: Vec::new(),
+            code_annos: Vec::new(),
             ret,
             class_name: unit.name,
             assertions_owner: unit
@@ -623,6 +626,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         slot
     }
 
+    fn record_annos(&mut self, e: &Expr, label: Label) {
+        for (anno, path, code, index) in &e.annos {
+            self.code_annos
+                .push((anno.clone(), path.clone(), *code, *index, label));
+        }
+    }
+
     fn slot(&self, id: LocalId) -> u16 {
         self.tables
             .last()
@@ -844,13 +854,32 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 .insert(at, CodeAttr::LocalVariableTypeTable(lvtt));
             at += 1;
         }
-        if !self.local_annos.is_empty() {
-            let entries = std::mem::take(&mut self.local_annos);
+        if !self.local_annos.is_empty() || !self.code_annos.is_empty() {
+            let mut entries: Vec<(Compound, Vec<(u8, u8)>, u8, TargetInfo<Label>)> = Vec::new();
+            for (anno, path, start, end, index) in std::mem::take(&mut self.local_annos) {
+                entries.push((
+                    anno,
+                    path,
+                    0x40,
+                    TargetInfo::LocalVar(vec![LocalVarTarget { start, end, index }]),
+                ));
+            }
+            for (anno, path, code, index, label) in std::mem::take(&mut self.code_annos) {
+                let info = if code == 0x47 || code == 0x48 || code == 0x49 {
+                    TargetInfo::TypeArgument {
+                        offset: label,
+                        index,
+                    }
+                } else {
+                    TargetInfo::Offset(label)
+                };
+                entries.push((anno, path, code, info));
+            }
             let mut emitter = crate::annotations::Emitter {
                 model: self.model,
                 descriptors: Vec::new(),
             };
-            for attr in emitter.code_local_annotations(self.pool, &entries) {
+            for attr in emitter.code_annotations(self.pool, &entries) {
                 self.code.attributes.insert(at, attr);
                 at += 1;
             }
@@ -2256,6 +2285,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 class, ctor, args, ..
             } => {
                 let label = self.here();
+                self.record_annos(e, label);
                 let c = self.pool.class(self.model.class_name(*class).as_str());
                 self.op_const(Opcode::New, c, 0, Some(VT::Uninit(label)));
                 self.op(Opcode::Dup, 0, Some(VT::Uninit(label)));
@@ -2269,6 +2299,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.mark_initialized(&VT::Uninit(label), vt);
             }
             ExprKind::NewArray { dims } => {
+                let at = self.here();
+                self.record_annos(e, at);
                 for d in dims {
                     self.gen_expr(d);
                 }
@@ -2292,6 +2324,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
             ExprKind::ArrayLiteral { elements } => {
+                let at = self.here();
+                self.record_annos(e, at);
                 let component = match &e.ty {
                     Type::Array(c) => (**c).clone(),
                     _ => Type::Error,
@@ -2361,6 +2395,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::InstanceOf { expr, test } => {
                 self.gen_expr(expr);
+                let at = self.here();
+                self.record_annos(e, at);
                 let c = self.class_ref(test);
                 self.op_const(Opcode::Instanceof, c, 1, Some(VT::Int));
             }
@@ -2407,6 +2443,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             ExprKind::PatternTest { .. } => {}
             ExprKind::CheckCast(inner) => {
                 self.gen_expr(inner);
+                let at = self.here();
+                self.record_annos(e, at);
                 let c = self.class_ref(&e.ty);
                 let vt = self.vt(&e.ty);
                 self.op_const(Opcode::Checkcast, c, 1, Some(vt));

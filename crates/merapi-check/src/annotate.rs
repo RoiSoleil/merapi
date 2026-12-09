@@ -1257,9 +1257,12 @@ impl Attr<'_, '_> {
         out
     }
 
-    pub(crate) fn expr_type_annotations(&mut self, node: &SyntaxNode) {
+    pub(crate) fn expr_type_annotations(
+        &mut self,
+        node: &SyntaxNode,
+    ) -> Vec<(Compound, Vec<(u8, u8)>)> {
         if self.speculative || !node.descendants().any(|n| n.kind() == ANNOTATION) {
-            return;
+            return Vec::new();
         }
         let mark = self.diags.len();
         let mut out = Vec::new();
@@ -1275,23 +1278,32 @@ impl Attr<'_, '_> {
                             } else if n.kind() == DIM_EXPR {
                                 self.direct_annotations(&n, &[], &mut out);
                             } else if n.kind() == DIMS {
-                                self.expr_type_annotations(&n);
+                                out.extend(self.expr_type_annotations(&n));
                             }
                         }
                         rowan::NodeOrToken::Token(t) => {
                             if t.kind() == L_BRACK && !group.is_empty() {
                                 let list = std::mem::take(&mut group);
-                                let _ = self.type_use_list(list, false, "");
+                                out.extend(
+                                    self.type_use_list(list, false, "")
+                                        .into_iter()
+                                        .map(|c| (c, Vec::new())),
+                                );
                             }
                         }
                     }
                 }
                 if !group.is_empty() {
-                    let _ = self.type_use_list(group, false, "");
+                    out.extend(
+                        self.type_use_list(group, false, "")
+                            .into_iter()
+                            .map(|c| (c, Vec::new())),
+                    );
                 }
             }
         }
         self.defer_type_annotation_diags(mark);
+        out
     }
 
     fn defer_type_annotation_diags(&mut self, mark: usize) {

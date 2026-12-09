@@ -1831,6 +1831,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
         self.diags.extend(diags);
+        let new_annos: Vec<_> = self
+            .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
+            .into_iter()
+            .map(|(c, p)| (c, p, 0x44, 0))
+            .collect();
         if self.new_wildcard_args(&ct, &created) {
             let _ = self.call_args(n.args());
             return Expr::error(pos);
@@ -1937,6 +1942,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::QUALIFIED_NEW_OF_STATIC_CLASS, at, &[]);
             return Expr::error(pos);
         }
+        e.annos = new_annos;
         e
     }
 
@@ -1969,6 +1975,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.validate_type(&elem_node, &elem, check_raw);
         self.expr_type_annotations(elem_node.syntax());
         self.expr_type_annotations(node);
+        let elem_annos: Vec<_> = self
+            .collect_type_annos(node, &elem_node, &elem)
+            .into_iter()
+            .map(|(c, p)| (c, p, 0x44, 0))
+            .collect();
         if !matches!(elem, Type::Error) && !self.types().is_reifiable(&elem) {
             let at = self.span_at(pos, node);
             self.error(messages::GENERIC_ARRAY_CREATION, at, &[]);
@@ -1981,6 +1992,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let total = dims.len() + a.extra_dims();
+        let elem_annos: Vec<_> = elem_annos
+            .into_iter()
+            .map(|(c, p, code, idx)| {
+                let mut np = vec![(0u8, 0u8); total];
+                np.extend(p);
+                (c, np, code, idx)
+            })
+            .collect();
         if matches!(elem, Type::Error) {
             return Expr::error(pos);
         }
@@ -1989,13 +2008,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             ty = Type::array(ty);
         }
         if let Some(init) = a.initializer() {
-            return self.array_literal(&init, &ty);
+            let mut out = self.array_literal(&init, &ty);
+            out.annos = elem_annos;
+            return out;
         }
         if crate::check::array_dims(&ty) > 255 {
             let at = self.span_at(pos, node);
             self.error(messages::LIMIT_DIMENSIONS, at, &[]);
         }
-        Expr::new(ExprKind::NewArray { dims }, ty, pos)
+        let mut out = Expr::new(ExprKind::NewArray { dims }, ty, pos);
+        out.annos = elem_annos;
+        out
     }
 
     pub fn array_literal(&mut self, init: &ast::ArrayInitializer, ty: &Type) -> Expr {
@@ -2126,7 +2149,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (t, Vec::new())
             }
         };
-        self.expr_type_annotations(ty.syntax());
+        let cast_annos: Vec<_> = self
+            .expr_type_annotations(ty.syntax())
+            .into_iter()
+            .map(|(c, p)| (c, p, 0x47, 0))
+            .collect();
         self.identity_type_node(&target, ty.syntax());
         if crate::lambda::is_functional_expr(&inner) {
             if matches!(target, Type::Error) {
@@ -2225,7 +2252,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.ecj_cast(node, &inner, &v.ty, &target, unchecked, polymorphic);
         }
         self.lint_redundant_cast(&v, &target, &ty, node);
-        match (&v.ty, &target) {
+        let out = match (&v.ty, &target) {
             (s, t) if s.is_reference() && t.is_reference() && components.len() > 1 => {
                 let source = s.clone();
                 let mut v = v;
@@ -2259,7 +2286,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 out
             }
+        };
+        let mut out = out;
+        if matches!(out.kind, ExprKind::CheckCast(_)) {
+            out.annos = cast_annos;
         }
+        out
     }
 
     fn instanceof(&mut self, i: &ast::InstanceofExpr) -> Expr {
@@ -2288,10 +2320,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() && target.is_primitive() && self.primitive_patterns_removed() {
             self.class_or_array_required(ty.syntax(), &target);
         }
+        let mut inst_annos: Vec<_> = Vec::new();
         if let Some(mods) = node.children().find(|c| c.kind() == MODIFIERS) {
-            self.expr_type_annotations(&mods);
+            inst_annos.extend(
+                self.expr_type_annotations(&mods)
+                    .into_iter()
+                    .map(|(c, p)| (c, p, 0x43, 0)),
+            );
         }
-        self.expr_type_annotations(ty.syntax());
+        inst_annos.extend(
+            self.expr_type_annotations(ty.syntax())
+                .into_iter()
+                .map(|(c, p)| (c, p, 0x43, 0)),
+        );
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
@@ -2352,14 +2393,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::INCOMPATIBLE_TYPES, at, &args);
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
-        Expr::new(
+        let mut out = Expr::new(
             ExprKind::InstanceOf {
                 expr: Box::new(v),
                 test: target,
             },
             bool_ty(),
             pos,
-        )
+        );
+        out.annos = inst_annos;
+        out
     }
 
     pub fn numeric_of(&self, ty: &Type) -> Option<PrimitiveType> {
