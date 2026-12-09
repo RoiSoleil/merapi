@@ -569,7 +569,7 @@ impl Model {
         self.max_class_major.store(major, Ordering::Relaxed);
     }
 
-    pub fn take_newer_classfiles(&self, last: bool) -> Vec<(u64, PathBuf, u16)> {
+    pub fn take_newer_classfiles(&self) -> Vec<(u64, PathBuf, u16)> {
         if !self.has_newer.load(Ordering::Relaxed) {
             return Vec::new();
         }
@@ -581,8 +581,8 @@ impl Model {
                 .first_read
                 .load(Ordering::Relaxed);
             let key = match read {
-                SPECULATED_READ if !last => continue,
-                SPECULATED_READ | LATE_READ => u64::MAX,
+                SPECULATED_READ => continue,
+                LATE_READ => u64::MAX,
                 key => key,
             };
             if !found.reported {
@@ -592,7 +592,7 @@ impl Model {
         }
         taken.sort_by(|a, b| {
             a.0.cmp(&b.0).then_with(|| {
-                if a.0 == u64::MAX {
+                if a.0 == u64::MAX || a.0 == 0 {
                     a.2.cmp(&b.2)
                 } else {
                     a.1.cmp(&b.1)
@@ -628,9 +628,45 @@ impl Model {
         }
     }
 
+    fn link_readers(&self, class: ClassId, flags: u8) {
+        let readers: Vec<ClassId> = COMPLETING.with(|c| {
+            c.borrow()
+                .iter()
+                .filter(|&&(id, reader)| id == self.id && reader != class)
+                .map(|&(_, reader)| reader)
+                .collect()
+        });
+        if readers.is_empty() {
+            return;
+        }
+        let mut newer = self.newer_classfiles.lock();
+        let mut read: Vec<ClassId> = if flags & READS_NEWER != 0 {
+            newer.deps.get(&class).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if flags & NEWER_CLASS != 0 {
+            read.push(class);
+        }
+        for reader in readers {
+            let deps = newer.deps.entry(reader).or_default();
+            for &dep in &read {
+                if dep != reader && !deps.contains(&dep) {
+                    deps.push(dep);
+                }
+            }
+            self.class_entry(reader)
+                .newer
+                .fetch_or(READS_NEWER, Ordering::Relaxed);
+        }
+    }
+
     fn record_read(&self, class: ClassId) {
         let entry = self.class_entry(class);
         let flags = entry.newer.load(Ordering::Relaxed);
+        if flags != 0 {
+            self.link_readers(class, flags);
+        }
         let first = entry.first_read.load(Ordering::Relaxed);
         if flags == 0 && first == u64::MAX && self.classfile_lint.load(Ordering::Relaxed) == 0 {
             return;
@@ -688,6 +724,10 @@ impl Model {
                 continue;
             }
             if let Some(outer) = self.find_class(module, &name[..short + cut])
+                && matches!(
+                    self.source(outer),
+                    ClassSource::ClassPath(_) | ClassSource::Platform
+                )
                 && let Err(e) = self.complete(outer)
                 && e.kind == ErrorKind::BadClassFile
             {
@@ -1880,12 +1920,19 @@ impl Model {
         }
         COMPLETING.with(|c| c.borrow_mut().push(key));
         let guard = CompletionGuard { key };
+        let enclosing = match self.source(class) {
+            ClassSource::ClassPath(_) => self.complete_enclosing(class, entry.name.as_str()).err(),
+            _ => None,
+        };
         let lock = entry.completing.lock();
         if let Some(done) = cell.get() {
             return done.as_ref().map_err(Clone::clone);
         }
         let before = BUSY.with(|b| b.get());
-        let result = self.do_complete(class, entry);
+        let result = match enclosing {
+            Some(e) => Err(e),
+            None => self.do_complete(class, entry),
+        };
         if BUSY.with(|b| b.get()) != before {
             drop(lock);
             drop(guard);
@@ -1931,7 +1978,6 @@ impl Model {
                 Ok(info)
             }
             ClassSource::ClassPath(i) => {
-                self.complete_enclosing(class, name)?;
                 let entry = &self.class_path[*i as usize];
                 let bytes = entry.read(name)?.ok_or_else(not_found)?;
                 self.check_class_version(class, entry_class_file(entry, name), &bytes)?;

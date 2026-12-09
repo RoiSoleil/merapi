@@ -416,8 +416,8 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-fn newer_classfiles(model: &Model, options: &Options, last: bool) -> Vec<(u64, Diagnostic)> {
-    let newer = model.take_newer_classfiles(last);
+fn newer_classfiles(model: &Model, options: &Options) -> Vec<(u64, Diagnostic)> {
+    let newer = model.take_newer_classfiles();
     if options.ecj.is_some() {
         return Vec::new();
     }
@@ -434,7 +434,7 @@ fn newer_classfiles(model: &Model, options: &Options, last: bool) -> Vec<(u64, D
 }
 
 fn drain_newer(model: &Model, options: &Options) -> Vec<Diagnostic> {
-    newer_classfiles(model, options, true)
+    newer_classfiles(model, options)
         .into_iter()
         .map(|(_, d)| d)
         .collect()
@@ -445,9 +445,7 @@ fn preview_classfiles(
     options: &Options,
     reporter: &crate::report::Reporter<'_, '_, '_>,
 ) -> Vec<Diagnostic> {
-    let newer = newer_classfiles(model, options, false)
-        .into_iter()
-        .map(|(_, d)| d);
+    let newer = newer_classfiles(model, options).into_iter().map(|(_, d)| d);
     let found = model.take_preview_classfiles();
     if options.ecj.is_some() {
         return Vec::new();
@@ -1623,7 +1621,7 @@ pub fn compile(
         .into_iter()
         .partition(|(k, _)| *k != u64::MAX);
         let mut early_classfile = early_classfile;
-        let (newer, late_newer): (Vec<_>, Vec<_>) = newer_classfiles(&model, options, false)
+        let (newer, late_newer): (Vec<_>, Vec<_>) = newer_classfiles(&model, options)
             .into_iter()
             .partition(|(k, _)| *k != u64::MAX);
         if !newer.is_empty() {

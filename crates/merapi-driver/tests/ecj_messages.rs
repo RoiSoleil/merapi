@@ -514,10 +514,7 @@ fn early_outer_call_arguments_are_not_flow_analyzed_in_ecj_mode() {
     let Some(lines) = ecj_problems(&[("M3.java", EARLY_OUTER_CALL)], &["--release", "25"]) else {
         return;
     };
-    assert!(
-        lines.iter().all(|l| !l.contains("initialized")),
-        "{lines:?}"
-    );
+    assert!(lines.iter().all(|l| !l.contains("initialized")), "{lines:?}");
 }
 
 const INHERITED: &str = r#"interface I1 { default void m() {} }

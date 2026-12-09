@@ -281,6 +281,7 @@ fn newer_class_file_order_ignores_thread_count() {
         "class-file-version-newer-order",
         "class-file-version-newer",
         "class-file-version-newer-transitive",
+        "class-file-version-newer-shared",
     ] {
         for lint in ["", " -Xlint:classfile"] {
             let work = tempfile::tempdir().unwrap();
@@ -297,6 +298,26 @@ fn newer_class_file_order_ignores_thread_count() {
                 let parallel = classfile_lint_output(work.path(), threads);
                 assert_eq!(serial, parallel, "{name}{lint} {threads}");
             }
+        }
+    }
+}
+
+#[test]
+fn newer_class_file_order_is_stable_across_parallel_runs() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let errors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/errors");
+    for name in [
+        "class-file-version-newer-transitive",
+        "class-file-version-newer-shared",
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        copy_with_major(&errors.join(name), work.path(), jdk.feature as u16 + 45);
+        let serial = classfile_lint_output(work.path(), "1");
+        for run in 0..20 {
+            let parallel = classfile_lint_output(work.path(), "8");
+            assert_eq!(serial, parallel, "{name} run {run}");
         }
     }
 }

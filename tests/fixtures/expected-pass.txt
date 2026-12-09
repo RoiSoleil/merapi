@@ -974,6 +974,7 @@ basic/raw-qualifier-inherited-member-type
 modules/type-clashes-required-package
 errors/class-file-version-newer
 errors/class-file-version-newer-order
+errors/class-file-version-newer-shared
 errors/class-file-version-newer-transitive
 lints/classfile-order-enter-classes
 errors/bad-class-file-simple-name
