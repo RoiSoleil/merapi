@@ -2002,7 +2002,8 @@ impl Attr<'_, '_> {
             return false;
         };
         let text = self.conversion_text(a, p);
-        let at = Span::new(self.cx.file, merapi_span::TextRange::empty(a.pos));
+        let pos = self.upcast_pos.get(&a.pos).copied().unwrap_or(a.pos);
+        let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
         self.error(messages::COMPRESSED_PROB, at, &[text.clone(), text]);
         true
     }

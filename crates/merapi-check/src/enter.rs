@@ -2779,11 +2779,20 @@ impl Sources {
                             .at(node_span(file.file, pos, node)),
                     );
                 }
-                if !self.options.ecj.active
-                    && let Some(bad) = model.bad_supertype(id)
-                    && let Some(found) = bad_class_file(model, bad, node_span(file.file, pos, node))
-                {
-                    d.push(found);
+                if !self.options.ecj.active {
+                    let at = node_span(file.file, pos, node);
+                    for problem in model.supertype_problems(id) {
+                        match problem {
+                            merapi_model::SupertypeProblem::Cycle(c) => d.push(
+                                Diagnostic::error(messages::CYCLIC_INHERITANCE)
+                                    .arg(types.display(&Type::class(c)))
+                                    .at(at),
+                            ),
+                            merapi_model::SupertypeProblem::Bad(bad) => {
+                                d.extend(bad_class_file(model, bad, at));
+                            }
+                        }
+                    }
                 }
                 true
             };
@@ -6357,7 +6366,10 @@ pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnos
     }
     let error = model.complete(class).err()?;
     let detail = error.detail.as_ref()?;
-    let class = error.owner.unwrap_or(class);
+    let class = error
+        .owner
+        .filter(|&owner| model.class_file_path(owner).is_some())
+        .unwrap_or(class);
     let path = model.class_file_path(class)?;
     let (simple, qualified) = class_file_names(model, class);
     let mut d = Diagnostic::error(messages::CANT_ACCESS_BAD_CLASS_FILE)

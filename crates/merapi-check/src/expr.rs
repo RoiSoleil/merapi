@@ -93,22 +93,63 @@ impl<'a, 'c> Attr<'a, 'c> {
         crate::enter::is_bad_class_file(self.model(), class).then_some(class)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn bad_param_access(
+        &mut self,
+        cands: &[crate::resolve::Cand],
+        exprs: &[Expr],
+        poly: &[Option<ast::Expr>],
+        name: &str,
+        site: ClassId,
+        at: Span,
+    ) -> bool {
+        if self.cx.sources.options.ecj.active {
+            return false;
+        }
+        let Some(class) = self.invoke_bad_candidate(cands, exprs, poly) else {
+            return false;
+        };
+        if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
+            if poly.iter().all(Option::is_none)
+                && !exprs.iter().any(Expr::is_error)
+                && matches!(self.select(cands, exprs), Selection::None)
+            {
+                let saved = std::mem::take(&mut self.diags);
+                self.report_inapplicable(cands, exprs, name, site, at, name == "<init>");
+                let inapplicable = std::mem::replace(&mut self.diags, saved);
+                d.fallback = inapplicable.into_iter().next().map(Box::new);
+            }
+            self.diags.push(d);
+        }
+        true
+    }
+
     pub(crate) fn bad_class_use(&mut self, v: Expr, node: &SyntaxNode) -> Expr {
         if v.is_error() {
             return v;
         }
-        let (params, method): (&[Type], Option<&MemberRef>) = match &v.kind {
+        let (params, method, args): (&[Type], Option<&MemberRef>, &[Expr]) = match &v.kind {
             ExprKind::Invoke {
                 param_types,
                 method,
+                args,
                 ..
-            } => (param_types, Some(method)),
-            ExprKind::New { param_types, .. } => (param_types, None),
-            ExprKind::Field { .. } | ExprKind::StaticField { .. } => (&[], None),
-            _ if matches!(node.kind(), METHOD_CALL | FIELD_ACCESS | NEW_EXPR) => (&[], None),
+            } => (param_types, Some(method), args),
+            ExprKind::New {
+                param_types, args, ..
+            } => (param_types, None, args),
+            ExprKind::Field { .. } | ExprKind::StaticField { .. } => (&[], None, &[]),
+            _ if matches!(node.kind(), METHOD_CALL | FIELD_ACCESS | NEW_EXPR) => (&[], None, &[]),
             _ => return v,
         };
-        if self.bad_class_of(&v.ty).is_none()
+        let null_only = params.iter().any(|t| self.bad_class_of(t).is_some())
+            && params.iter().enumerate().all(|(i, t)| {
+                self.bad_class_of(t).is_none()
+                    || args.get(i).is_some_and(|a| matches!(a.ty, Type::Null))
+            });
+        if !self.cx.sources.options.ecj.active
+            && null_only
+            && self.bad_class_of(&v.ty).is_none()
             && let Some(class) = params.iter().find_map(|t| self.bad_class_of(t))
         {
             if let Some(mut d) =
@@ -119,7 +160,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return v;
         }
-        let Some(class) = self.bad_class_of(&v.ty) else {
+        let Some(class) = params
+            .iter()
+            .chain(std::iter::once(&v.ty))
+            .find_map(|t| self.bad_class_of(t))
+        else {
             return v;
         };
         let mut pos = pref(node);
@@ -1082,24 +1127,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::error(pos);
         }
-        if !self.cx.sources.options.ecj.active
-            && let Some(class) = self.invoke_bad_candidate(&cands, &cargs)
-        {
-            if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
-                if !cargs.has_poly() && matches!(self.select(&cands, &cargs.exprs), Selection::None)
-                {
-                    let saved = std::mem::take(&mut self.diags);
-                    self.report_inapplicable(&cands, &cargs.exprs, &name, site_class, at, false);
-                    let inapplicable = std::mem::replace(&mut self.diags, saved);
-                    d.fallback = inapplicable.into_iter().next().map(Box::new);
-                }
-                self.diags.push(d);
-            }
-            return Expr::error(pos);
-        }
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
         let (mut cand, phase, args) = if use_infer {
+            if self.bad_param_access(&cands, &cargs.exprs, &cargs.poly, &name, site_class, at) {
+                return Expr::error(pos);
+            }
             match self.resolve_inferred(
                 &site_ty,
                 &cands,
@@ -1124,6 +1157,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         } else {
             let args = cargs.exprs;
+            if self.bad_param_access(&cands, &args, &[], &name, site_class, at) {
+                return Expr::error(pos);
+            }
             let (index, phase) = match self.select(&cands, &args) {
                 Selection::Found(i, p) => (i, p),
                 Selection::Ambiguous(_, _) if args.iter().any(Expr::is_error) => {
@@ -1639,6 +1675,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer));
         let mut created = site_ty.clone();
         let selected = if use_infer {
+            if self.bad_param_access(&cands, &cargs.exprs, &cargs.poly, "<init>", site, at) {
+                return (Expr::error(pos), Type::Error);
+            }
             match self.resolve_inferred(
                 site_ty,
                 &cands,
@@ -1666,6 +1705,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             if diamond {
                 self.needs_inference_at(at, "diamond class instance creation");
+                return (Expr::error(pos), Type::Error);
+            }
+            if self.bad_param_access(&cands, &cargs.exprs, &[], "<init>", site, at) {
                 return (Expr::error(pos), Type::Error);
             }
             match self.select(&cands, &cargs.exprs) {
@@ -2189,7 +2231,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !creation && self.types().is_subtype(s, t) {
                     let mut v = v;
                     v.ty = target;
-                    v.pos = pos;
+                    self.upcast_pos.insert(v.pos, pos);
                     v
                 } else {
                     Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos)

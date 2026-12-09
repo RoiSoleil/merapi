@@ -298,7 +298,8 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn invoke_bad_candidate(
         &self,
         cands: &[crate::resolve::Cand],
-        cargs: &crate::infer::CallArgs<'_>,
+        exprs: &[crate::ir::Expr],
+        poly: &[Option<ast::Expr>],
     ) -> Option<ClassId> {
         if !cands
             .iter()
@@ -306,11 +307,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return None;
         }
-        let args: Vec<Option<Type>> = cargs
-            .exprs
+        let args: Vec<Option<Type>> = exprs
             .iter()
-            .zip(&cargs.poly)
-            .map(|(e, poly)| (poly.is_none() && !e.is_error()).then(|| e.ty.clone()))
+            .enumerate()
+            .map(|(i, e)| {
+                (poly.get(i).is_none_or(Option::is_none) && !e.is_error()).then(|| e.ty.clone())
+            })
             .collect();
         for phase in 0..3 {
             let mut applicable = false;

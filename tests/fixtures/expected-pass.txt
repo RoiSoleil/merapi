@@ -984,4 +984,8 @@ errors/class-file-version-newer-transitive
 lints/classfile-order-enter-classes
 errors/bad-class-file-simple-name
 errors/bad-class-file-star-import
+errors/bad-class-file-param-ctor
+errors/bad-class-file-param-null-dropped
+errors/bad-class-file-param-prim
+errors/bad-class-file-supertype-cycle
 lints/classfile-order-imports

@@ -67,6 +67,12 @@ pub enum PackageAccess {
     NotExportedTo(ModuleId),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupertypeProblem {
+    Cycle(ClassId),
+    Bad(ClassId),
+}
+
 #[derive(Default)]
 pub struct ModelOptions {
     pub platform: Option<Platform>,
@@ -223,6 +229,7 @@ pub struct Model {
     max_class_major: std::sync::atomic::AtomicU16,
     newer_classfiles: parking_lot::Mutex<NewerClassfiles>,
     bad_supertypes: parking_lot::Mutex<FxHashMap<ClassId, Option<ClassId>>>,
+    acyclic: parking_lot::Mutex<FxHashSet<ClassId>>,
     has_newer: std::sync::atomic::AtomicBool,
     track_reads: std::sync::atomic::AtomicBool,
     pub(crate) classfile_notes:
@@ -439,6 +446,7 @@ impl Model {
             max_class_major: std::sync::atomic::AtomicU16::new(0),
             newer_classfiles: parking_lot::Mutex::new(NewerClassfiles::default()),
             bad_supertypes: parking_lot::Mutex::new(FxHashMap::default()),
+            acyclic: parking_lot::Mutex::new(FxHashSet::default()),
             has_newer: std::sync::atomic::AtomicBool::new(false),
             track_reads: std::sync::atomic::AtomicBool::new(false),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
@@ -717,45 +725,89 @@ impl Model {
         }
     }
 
-    pub fn bad_supertype(&self, class: ClassId) -> Option<ClassId> {
-        self.bad_supertype_in(class, &mut FxHashSet::default())
+    pub fn supertype_problems(&self, root: ClassId) -> Vec<SupertypeProblem> {
+        let mut out = Vec::new();
+        let mut stack: Vec<(ClassId, Vec<ClassId>, usize)> = Vec::new();
+        let mut done: FxHashSet<ClassId> = FxHashSet::default();
+        let mut pending = Some(root);
+        let bad = loop {
+            if let Some(class) = pending.take() {
+                if self.acyclic.lock().contains(&class) || done.contains(&class) {
+                    continue;
+                }
+                if let Some(&known) = self.bad_supertypes.lock().get(&class) {
+                    if known.is_some() {
+                        break known;
+                    }
+                    continue;
+                }
+                if stack.iter().any(|(c, _, _)| *c == class) {
+                    out.push(SupertypeProblem::Cycle(class));
+                    let mut acyclic = self.acyclic.lock();
+                    acyclic.insert(class);
+                    if let Some((_, next, _)) = stack.iter().find(|(c, _, _)| *c == class) {
+                        acyclic.extend(next.iter().copied());
+                    }
+                    continue;
+                }
+                match self.supertype_step(class) {
+                    Ok(next) => stack.push((class, next, 0)),
+                    Err(found) => {
+                        if let Some(bad) = found {
+                            self.bad_supertypes.lock().insert(class, found);
+                            break Some(bad);
+                        }
+                        done.insert(class);
+                    }
+                }
+                continue;
+            }
+            let Some((class, next, i)) = stack.last_mut() else {
+                break None;
+            };
+            match next.get(*i) {
+                Some(&child) => {
+                    *i += 1;
+                    pending = Some(child);
+                }
+                None => {
+                    let class = *class;
+                    stack.pop();
+                    done.insert(class);
+                }
+            }
+        };
+        if out.is_empty() {
+            let mut cache = self.bad_supertypes.lock();
+            cache.extend(done.into_iter().map(|c| (c, None)));
+            cache.extend(stack.iter().map(|&(c, _, _)| (c, bad)));
+        }
+        out.extend(bad.map(SupertypeProblem::Bad));
+        out
     }
 
-    fn bad_supertype_in(
-        &self,
-        class: ClassId,
-        visiting: &mut FxHashSet<ClassId>,
-    ) -> Option<ClassId> {
-        if let Some(&found) = self.bad_supertypes.lock().get(&class) {
-            return found;
+    fn supertype_step(&self, class: ClassId) -> std::result::Result<Vec<ClassId>, Option<ClassId>> {
+        if !matches!(self.source(class), ClassSource::ClassPath(_)) {
+            return Err(None);
         }
-        if !matches!(self.source(class), ClassSource::ClassPath(_)) || !visiting.insert(class) {
-            return None;
-        }
-        let found = match self.complete(class) {
+        match self.complete(class) {
             Ok(info) => {
-                let interfaces: Vec<ClassId> = info
-                    .interfaces
-                    .iter()
-                    .filter_map(crate::Type::class_id)
-                    .collect();
-                let superclass = info.superclass_id();
                 let name = self.class_name(class);
                 let outer = name
                     .as_str()
                     .rsplit_once('$')
                     .and_then(|(outer, _)| self.find_class(self.class_module(class), outer));
-                interfaces
-                    .into_iter()
-                    .chain(superclass)
+                Ok(info
+                    .interfaces
+                    .iter()
+                    .filter_map(crate::Type::class_id)
+                    .chain(info.superclass_id())
                     .chain(outer)
-                    .find_map(|next| self.bad_supertype_in(next, visiting))
+                    .collect())
             }
-            Err(e) if e.detail.is_some() => Some(e.owner.unwrap_or(class)),
-            Err(_) => None,
-        };
-        self.bad_supertypes.lock().insert(class, found);
-        found
+            Err(e) if e.detail.is_some() => Err(Some(e.owner.unwrap_or(class))),
+            Err(_) => Err(None),
+        }
     }
 
     fn complete_enclosing(&self, class: ClassId, name: &str) -> Result<()> {
