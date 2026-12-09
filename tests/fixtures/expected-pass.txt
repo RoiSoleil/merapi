@@ -1017,3 +1017,4 @@ errors/generics-varargs-mismatch
 errors/bad-class-file-enclosing-method
 basic/type-annotations-locals
 basic/type-annotations-patterns
+basic/linetable-implicit-ctor

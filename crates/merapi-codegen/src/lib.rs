@@ -290,7 +290,11 @@ pub fn generate(
                 for s in stmts {
                     g.gen_stmt(s);
                 }
-                g.gen_return_if_alive(body.end);
+                if matches!(m.kind, MethodKind::Constructor { implicit: true, .. }) {
+                    g.gen_return_plain();
+                } else {
+                    g.gen_return_if_alive(body.end);
+                }
                 if let Some(what) = g.internal_error {
                     return Err(WriteError::Internal(what));
                 }

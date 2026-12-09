@@ -238,6 +238,7 @@ fn access_body(
         kind: MethodKind::Constructor {
             calls_this: true,
             generated: true,
+            implicit: false,
         },
         ret: Type::Void,
         params: ids,

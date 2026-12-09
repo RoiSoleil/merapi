@@ -146,6 +146,7 @@ pub fn implicit_canonical(
         kind: MethodKind::Constructor {
             calls_this: false,
             generated: true,
+            implicit: false,
         },
         ret: Type::Void,
         params: params.clone(),

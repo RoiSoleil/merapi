@@ -157,7 +157,8 @@ fn default_constructor_comes_first() {
         units[0].methods[0].kind,
         MethodKind::Constructor {
             calls_this: false,
-            generated: true
+            generated: true,
+            implicit: true
         }
     );
 }

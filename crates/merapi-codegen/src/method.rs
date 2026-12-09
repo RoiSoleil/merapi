@@ -1167,6 +1167,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    pub fn gen_return_plain(&mut self) {
+        if self.alive {
+            self.pending_line = None;
+            self.op(Opcode::Return, 0, None);
+            self.alive = false;
+        }
+    }
+
     pub fn gen_return_if_alive(&mut self, end: TextSize) {
         if self.alive {
             self.stat_begin(end);

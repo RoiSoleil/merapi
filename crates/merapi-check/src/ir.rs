@@ -618,7 +618,11 @@ pub struct Block {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MethodKind {
     Method,
-    Constructor { calls_this: bool, generated: bool },
+    Constructor {
+        calls_this: bool,
+        generated: bool,
+        implicit: bool,
+    },
 }
 
 #[derive(Clone, Debug)]

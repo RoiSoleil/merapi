@@ -153,6 +153,7 @@ pub fn default_constructor(
         kind: MethodKind::Constructor {
             calls_this: false,
             generated: true,
+            implicit: true,
         },
         ret: Type::Void,
         params,
@@ -466,6 +467,7 @@ pub fn method(
         kind = MethodKind::Constructor {
             calls_this,
             generated: false,
+            implicit: false,
         };
         let rest: Vec<ast::Stmt> = stmts_iter.collect();
         let saved = attr.in_prologue;
@@ -500,6 +502,7 @@ pub fn method(
         kind = MethodKind::Constructor {
             calls_this: false,
             generated: false,
+            implicit: true,
         };
     }
     let mut enum_flags = if enum_ctor {
