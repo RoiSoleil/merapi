@@ -446,5 +446,108 @@ fn early_outer_call_arguments_are_not_flow_analyzed_in_ecj_mode() {
     let Some(lines) = ecj_problems(&[("M3.java", EARLY_OUTER_CALL)], &["--release", "25"]) else {
         return;
     };
-    assert!(lines.iter().all(|l| !l.contains("initialized")), "{lines:?}");
+    assert!(
+        lines.iter().all(|l| !l.contains("initialized")),
+        "{lines:?}"
+    );
+}
+
+const INHERITED: &str = r#"interface I1 { default void m() {} }
+interface I2 { default void m() {} }
+class X implements I1, I2 {}
+interface D1<T> { default void d(T t) {} }
+interface D2 { default void d(String s) {} }
+abstract class C3 implements D1<String>, D2 {}
+interface K1 { default void k() {} }
+interface K2 { void k(); }
+interface L extends K1, K2 {}
+interface J2<T> { void k(T t); }
+interface I3 { default void k(String s) {} }
+abstract class C2 implements J2<String>, I3 {}
+interface G1<T> { default void g(java.util.List<? super T> c) {} }
+interface G2<T> { void g(java.util.List<? super T> c); }
+abstract class ZG<T> implements G1<T>, G2<T> {}
+interface P1 { int p(int a, String b); }
+interface P2 { String p(int a, String b); }
+interface P3 { long p(int a, String b); }
+abstract class PP implements P1, P2, P3 {}
+interface Q1 { default int q() { return 0; } }
+interface Q2 { String q(); }
+abstract class QQ implements Q1, Q2 {}
+class TV<T extends P1 & P2> {}
+interface Get<T> { T get(); }
+interface Self<S extends Get<? extends I1>> { S get(); }
+interface Bound<B extends Self<B> & Get<? extends I1>> {}
+"#;
+
+const INHERITED_EXPECTED: &str = r#"----------
+1. ERROR in X.java (at line 3)
+	class X implements I1, I2 {}
+	      ^
+Duplicate default methods named m with the parameters () and () are inherited from the types I2 and I1
+----------
+2. ERROR in X.java (at line 6)
+	abstract class C3 implements D1<String>, D2 {}
+	               ^^
+Duplicate default methods named d with the parameters (String) and (T) are inherited from the types D2 and D1<String>
+----------
+3. ERROR in X.java (at line 9)
+	interface L extends K1, K2 {}
+	          ^
+The default method k() inherited from K1 conflicts with another method inherited from K2
+----------
+4. ERROR in X.java (at line 12)
+	abstract class C2 implements J2<String>, I3 {}
+	               ^^
+The default method k(String) inherited from I3 conflicts with another method inherited from J2<String>
+----------
+5. ERROR in X.java (at line 19)
+	abstract class PP implements P1, P2, P3 {}
+	               ^^
+The return types are incompatible for the inherited methods P1.p(int, String), P2.p(int, String), P3.p(int, String)
+----------
+6. ERROR in X.java (at line 22)
+	abstract class QQ implements Q1, Q2 {}
+	               ^^
+The default method q() inherited from Q1 conflicts with another method inherited from Q2
+----------
+7. ERROR in X.java (at line 23)
+	class TV<T extends P1 & P2> {}
+	         ^
+The return types are incompatible for the inherited methods P1.p(int, String), P2.p(int, String)
+----------
+8. ERROR in X.java (at line 26)
+	interface Bound<B extends Self<B> & Get<? extends I1>> {}
+	                ^
+The return types are incompatible for the inherited methods Self<B>.get(), Get<? extends I1>.get()
+----------
+8 problems (8 errors)
+"#;
+
+#[test]
+fn inherited_method_problems_read_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("X.java"), INHERITED).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .args([
+            "--mode=ecj",
+            "--release",
+            "21",
+            "-proceedOnError",
+            "-d",
+            "none",
+            "X.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    let prefix = format!("{}/", work.path().display());
+    assert_eq!(text.replace(&prefix, ""), INHERITED_EXPECTED);
 }

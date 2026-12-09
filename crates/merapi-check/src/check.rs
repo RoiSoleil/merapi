@@ -607,6 +607,20 @@ impl ClassCx<'_> {
                         )
                     })
                     .map(|t| t.text_range())
+                    .or_else(|| {
+                        let new = n.parent().and_then(ast::NewExpr::cast)?;
+                        let ty = new.ty()?.syntax().text_range();
+                        let end = new
+                            .args()
+                            .map_or(ty.end(), |a| a.syntax().text_range().end());
+                        Some(TextRange::new(ty.start(), end))
+                    })
+                    .or_else(|| {
+                        n.parent()
+                            .and_then(ast::EnumConstant::cast)
+                            .and_then(|c| c.name())
+                            .map(|t| t.text_range())
+                    })
             })
             .unwrap_or_else(|| TextRange::empty(self.class_pos()))
     }
@@ -1049,6 +1063,7 @@ impl ClassCx<'_> {
                     &supertypes[l],
                     &site,
                     None,
+                    &supertypes,
                 )
             {
                 return out;
@@ -1061,6 +1076,7 @@ impl ClassCx<'_> {
                     &supertypes[m],
                     &site,
                     None,
+                    &supertypes,
                 ) {
                     return out;
                 }
@@ -1240,7 +1256,7 @@ impl ClassCx<'_> {
         }
     }
 
-    pub fn intersection_conflicts(&self, bounds: &[Type], pos: TextSize) -> Vec<Diagnostic> {
+    pub fn intersection_conflicts(&self, bounds: &[Type], name: TextRange) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let Some(mt) = self.types.mt else {
             return out;
@@ -1249,15 +1265,18 @@ impl ClassCx<'_> {
             return out;
         }
         let site = Type::Error;
+        let ecj = self.sources.options.ecj.active;
+        let bound = |t: &Type| if ecj { t.clone() } else { mt.capture(t) };
         for l in 0..bounds.len() {
             for m in 0..l {
                 if !self.compatible_abstracts(
                     mt,
                     &mut out,
-                    &mt.capture(&bounds[l]),
-                    &mt.capture(&bounds[m]),
+                    &bound(&bounds[l]),
+                    &bound(&bounds[m]),
                     &site,
-                    Some(pos),
+                    Some(name),
+                    bounds,
                 ) {
                     return out;
                 }
@@ -1266,6 +1285,7 @@ impl ClassCx<'_> {
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compatible_abstracts(
         &self,
         mt: &merapi_types::Types<'_>,
@@ -1273,7 +1293,8 @@ impl ClassCx<'_> {
         t1: &Type,
         t2: &Type,
         site: &Type,
-        compound: Option<TextSize>,
+        compound: Option<TextRange>,
+        roots: &[Type],
     ) -> bool {
         let mut closure1 = Vec::new();
         self.type_closure(mt, t1, &[], &mut closure1);
@@ -1286,7 +1307,7 @@ impl ClassCx<'_> {
         };
         for (_, t3) in &closure1 {
             for (_, t4) in &closure2 {
-                if self.direct_incompatibility(mt, out, t3, t4, site, compound) {
+                if self.direct_incompatibility(mt, out, t3, t4, site, compound, roots) {
                     return false;
                 }
             }
@@ -1313,6 +1334,7 @@ impl ClassCx<'_> {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn direct_incompatibility(
         &self,
         mt: &merapi_types::Types<'_>,
@@ -1320,9 +1342,10 @@ impl ClassCx<'_> {
         t1: &Type,
         t2: &Type,
         site: &Type,
-        compound: Option<TextSize>,
+        compound: Option<TextRange>,
+        roots: &[Type],
     ) -> bool {
-        let pos = compound.unwrap_or_else(|| self.class_pos());
+        let pos = compound.map_or_else(|| self.class_pos(), |r| r.start());
         let common = |id1, id2, st1: &MethodType, st2: &MethodType| {
             compound.is_none() && self.common_overrider(mt, id1, id2, st1, st2, site)
         };
@@ -1407,26 +1430,16 @@ impl ClassCx<'_> {
                     continue;
                 }
                 if self.sources.options.ecj.active && !mt.is_same_type(t1, t2) {
-                    if compound.is_some() {
+                    if compound.is_none()
+                        && (s1.flags.contains(Flags::DEFAULT) || s2.flags.contains(Flags::DEFAULT))
+                    {
                         continue;
                     }
-                    let params = st2
-                        .params
-                        .iter()
-                        .map(|p| self.types.display(p))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let methods = format!(
-                        "{}.{}({params}), {}.{}({params})",
-                        self.types.display(t2),
-                        s2.name,
-                        self.types.display(t1),
-                        s1.name
-                    );
+                    let range = compound.unwrap_or_else(|| self.ecj_name_range());
                     out.push(
                         Diagnostic::error(crate::ecj_messages::INHERITED_INCOMPATIBLE_RETURN_TYPE)
-                            .arg(methods)
-                            .at(Span::new(self.file, self.ecj_name_range())),
+                            .arg(self.ecj_inherited_list(mt, roots, s1.name, &st1))
+                            .at(Span::new(self.file, range)),
                     );
                     return true;
                 }
@@ -1494,6 +1507,56 @@ impl ClassCx<'_> {
         false
     }
 
+    fn ecj_inherited_list(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        roots: &[Type],
+        name: Symbol,
+        sig: &MethodType,
+    ) -> String {
+        let mut closure = Vec::new();
+        for r in roots {
+            self.type_closure(mt, r, &[], &mut closure);
+        }
+        let mut found: Vec<(ClassId, String)> = Vec::new();
+        for (c, t) in &closure {
+            for (id, m) in self.method_ids(*c) {
+                if m.name != name
+                    || m.is_constructor()
+                    || m.flags.intersects(Flags(
+                        Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::SYNTHETIC.0 | Flags::BRIDGE.0,
+                    ))
+                {
+                    continue;
+                }
+                let st = mt.method_type(t, id);
+                if !mt.override_equivalent(&st, sig) {
+                    continue;
+                }
+                let params = st
+                    .params
+                    .iter()
+                    .map(|p| self.types.display(p))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                found.push((
+                    *c,
+                    format!("{}.{}({})", self.types.display(t), name, params),
+                ));
+            }
+        }
+        found
+            .iter()
+            .filter(|(c, _)| {
+                !found
+                    .iter()
+                    .any(|(d, _)| d != c && self.types.is_subclass(*d, *c))
+            })
+            .map(|(_, s)| s.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     fn ecj_default_clash(
         &self,
         mt: &merapi_types::Types<'_>,
@@ -1509,12 +1572,16 @@ impl ClassCx<'_> {
                 .map_or_else(|| self.types.class_display(c), |t| self.types.display(&t))
         };
         let shown = |id: MethodId| {
-            mt.method_type(site, id)
-                .params
-                .iter()
-                .map(|p| self.types.display(p))
-                .collect::<Vec<_>>()
-                .join(", ")
+            self.model
+                .method(id)
+                .map(|m| {
+                    m.params
+                        .iter()
+                        .map(|p| self.types.display(p))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default()
         };
         if both_default {
             return Some(
@@ -1558,6 +1625,11 @@ impl ClassCx<'_> {
         let mut reported: Vec<(Symbol, Vec<Type>)> = Vec::new();
         let order = self.closure_order();
         let rank = |c: ClassId| order.iter().position(|&x| x == c).unwrap_or(usize::MAX);
+        let ecj_reach = if self.sources.options.ecj.active {
+            self.ecj_inherited_closure()
+        } else {
+            Vec::new()
+        };
         for &(name, id, info) in members {
             if !info.flags.contains(Flags::DEFAULT) || info.is_constructor() {
                 continue;
@@ -1619,6 +1691,8 @@ impl ClassCx<'_> {
                 let key = (name, mty.params.to_vec());
                 if self.sources.options.ecj.active {
                     if !reported.contains(&key)
+                        && ecj_reach.contains(&s1.class)
+                        && ecj_reach.contains(&s2.class)
                         && let Some(d) =
                             self.ecj_default_clash(mt, &site, name, s1, s2, defaults.len() > 1)
                     {
@@ -1650,6 +1724,25 @@ impl ClassCx<'_> {
             }
         }
         out
+    }
+
+    fn ecj_inherited_closure(&self) -> Vec<ClassId> {
+        let mut seen = Vec::new();
+        let mut stack = vec![self.class];
+        while let Some(x) = stack.pop() {
+            if seen.contains(&x) {
+                continue;
+            }
+            seen.push(x);
+            let Ok(info) = self.model.complete(x) else {
+                continue;
+            };
+            stack.extend(info.superclass_id());
+            if x == self.class || info.is_interface() || info.flags.contains(Flags::ABSTRACT) {
+                stack.extend(info.interfaces.iter().filter_map(Type::class_id));
+            }
+        }
+        seen
     }
 
     fn closure_order(&self) -> Vec<ClassId> {

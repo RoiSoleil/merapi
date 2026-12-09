@@ -944,10 +944,11 @@ impl Attr<'_, '_> {
                     .map(|b| self.scope.resolve_type(b, &mut ignored))
                     .collect();
                 if tys.iter().all(|t| matches!(t, Type::Class(_))) {
-                    let pos = p
-                        .name()
-                        .map_or_else(|| start(p.syntax()), |t| t.text_range().start());
-                    let found = self.cx.intersection_conflicts(&tys, pos);
+                    let name = p.name().map_or_else(
+                        || merapi_span::TextRange::empty(start(p.syntax())),
+                        |t| t.text_range(),
+                    );
+                    let found = self.cx.intersection_conflicts(&tys, name);
                     self.diags.extend(found);
                 }
             }
