@@ -222,6 +222,7 @@ pub struct Model {
     read_phase: std::sync::atomic::AtomicU64,
     max_class_major: std::sync::atomic::AtomicU16,
     newer_classfiles: parking_lot::Mutex<NewerClassfiles>,
+    bad_supertypes: parking_lot::Mutex<FxHashMap<ClassId, Option<ClassId>>>,
     has_newer: std::sync::atomic::AtomicBool,
     track_reads: std::sync::atomic::AtomicBool,
     pub(crate) classfile_notes:
@@ -239,6 +240,8 @@ const READS_NEWER: u8 = 2;
 struct NewerClassfiles {
     seq: u64,
     found: Vec<NewerClassfile>,
+    index: FxHashMap<ClassId, usize>,
+    linked: FxHashSet<(ClassId, ClassId)>,
     deps: FxHashMap<ClassId, Vec<ClassId>>,
 }
 
@@ -435,6 +438,7 @@ impl Model {
             read_phase: std::sync::atomic::AtomicU64::new(0),
             max_class_major: std::sync::atomic::AtomicU16::new(0),
             newer_classfiles: parking_lot::Mutex::new(NewerClassfiles::default()),
+            bad_supertypes: parking_lot::Mutex::new(FxHashMap::default()),
             has_newer: std::sync::atomic::AtomicBool::new(false),
             track_reads: std::sync::atomic::AtomicBool::new(false),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
@@ -622,7 +626,8 @@ impl Model {
         if at < current {
             first.store(at, Ordering::Relaxed);
             newer.seq += 1;
-            if let Some(found) = newer.found.iter_mut().find(|n| n.class == class) {
+            if let Some(&i) = newer.index.get(&class) {
+                let found = &mut newer.found[i];
                 found.seq = newer.seq;
             }
         }
@@ -649,10 +654,9 @@ impl Model {
             read.push(class);
         }
         for reader in readers {
-            let deps = newer.deps.entry(reader).or_default();
             for &dep in &read {
-                if dep != reader && !deps.contains(&dep) {
-                    deps.push(dep);
+                if dep != reader && newer.linked.insert((reader, dep)) {
+                    newer.deps.entry(reader).or_default().push(dep);
                 }
             }
             self.class_entry(reader)
@@ -713,6 +717,47 @@ impl Model {
         }
     }
 
+    pub fn bad_supertype(&self, class: ClassId) -> Option<ClassId> {
+        self.bad_supertype_in(class, &mut FxHashSet::default())
+    }
+
+    fn bad_supertype_in(
+        &self,
+        class: ClassId,
+        visiting: &mut FxHashSet<ClassId>,
+    ) -> Option<ClassId> {
+        if let Some(&found) = self.bad_supertypes.lock().get(&class) {
+            return found;
+        }
+        if !matches!(self.source(class), ClassSource::ClassPath(_)) || !visiting.insert(class) {
+            return None;
+        }
+        let found = match self.complete(class) {
+            Ok(info) => {
+                let interfaces: Vec<ClassId> = info
+                    .interfaces
+                    .iter()
+                    .filter_map(crate::Type::class_id)
+                    .collect();
+                let superclass = info.superclass_id();
+                let name = self.class_name(class);
+                let outer = name
+                    .as_str()
+                    .rsplit_once('$')
+                    .and_then(|(outer, _)| self.find_class(self.class_module(class), outer));
+                interfaces
+                    .into_iter()
+                    .chain(superclass)
+                    .chain(outer)
+                    .find_map(|next| self.bad_supertype_in(next, visiting))
+            }
+            Err(e) if e.detail.is_some() => Some(e.owner.unwrap_or(class)),
+            Err(_) => None,
+        };
+        self.bad_supertypes.lock().insert(class, found);
+        found
+    }
+
     fn complete_enclosing(&self, class: ClassId, name: &str) -> Result<()> {
         if self.max_class_major.load(Ordering::Relaxed) == 0 {
             return Ok(());
@@ -728,9 +773,10 @@ impl Model {
                     self.source(outer),
                     ClassSource::ClassPath(_) | ClassSource::Platform
                 )
-                && let Err(e) = self.complete(outer)
+                && let Err(mut e) = self.complete(outer)
                 && e.kind == ErrorKind::BadClassFile
             {
+                e.owner.get_or_insert(outer);
                 return Err(e);
             }
         }
@@ -758,7 +804,9 @@ impl Model {
             };
             let mut newer = self.newer_classfiles.lock();
             self.has_newer.store(true, Ordering::Relaxed);
-            if !newer.found.iter().any(|n| n.class == class) {
+            if !newer.index.contains_key(&class) {
+                let at = newer.found.len();
+                newer.index.insert(class, at);
                 newer.found.push(NewerClassfile {
                     class,
                     path,
@@ -778,9 +826,8 @@ impl Model {
                     .collect()
             });
             for reader in readers {
-                let deps = newer.deps.entry(reader).or_default();
-                if !deps.contains(&class) {
-                    deps.push(class);
+                if newer.linked.insert((reader, class)) {
+                    newer.deps.entry(reader).or_default().push(class);
                 }
                 self.class_entry(reader)
                     .newer
@@ -1921,7 +1968,9 @@ impl Model {
         COMPLETING.with(|c| c.borrow_mut().push(key));
         let guard = CompletionGuard { key };
         let enclosing = match self.source(class) {
-            ClassSource::ClassPath(_) => self.complete_enclosing(class, entry.name.as_str()).err(),
+            ClassSource::ClassPath(_) | ClassSource::Platform => {
+                self.complete_enclosing(class, entry.name.as_str()).err()
+            }
             _ => None,
         };
         let lock = entry.completing.lock();

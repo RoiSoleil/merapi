@@ -22,6 +22,7 @@ pub struct Error {
     pub kind: ErrorKind,
     pub message: String,
     pub detail: Option<Box<BadClassDetail>>,
+    pub owner: Option<crate::ClassId>,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -32,6 +33,7 @@ impl Error {
             kind,
             message: message.into(),
             detail: None,
+            owner: None,
         }
     }
 
