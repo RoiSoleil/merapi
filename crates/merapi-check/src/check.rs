@@ -1069,10 +1069,7 @@ impl ClassCx<'_> {
         }
         let generic = chain
             .iter()
-            .take_while(|t| {
-                t.class_id()
-                    .is_some_and(|c| !self.types.type_params(c).is_empty())
-            })
+            .take_while(|t| t.class_id().is_some_and(|c| !mt.formals(c).is_empty()))
             .count();
         if generic == 0 {
             return;
@@ -1114,6 +1111,15 @@ impl ClassCx<'_> {
         for (i, (_, _, m)) in members.iter().enumerate() {
             by_name.entry((m.name, m.params.len())).or_default().push(i);
         }
+        let mut member_types: Vec<Option<MethodType>> = vec![None; members.len()];
+        let mut member_type = |i: usize| -> MethodType {
+            member_types[i]
+                .get_or_insert_with(|| {
+                    let (k, id, _) = members[i];
+                    mt.method_type(&chain[k], id)
+                })
+                .clone()
+        };
         let mut conflicts: Vec<(usize, usize)> = Vec::new();
         for (i, &(k1, id1, s1)) in members.iter().enumerate() {
             if k1 >= generic {
@@ -1125,20 +1131,16 @@ impl ClassCx<'_> {
             else {
                 continue;
             };
-            let st1 = mt.method_type(&chain[k1], id1);
-            if mt.declared_method_type(id1).is_some_and(|d| d == st1) {
+            let st1 = member_type(i);
+            if mt.declared_method_type(id1).is_some_and(|d| d == st1) || !inherited_impl(id1, s1) {
                 continue;
             }
             for &j in same {
-                let (k2, id2, s2) = members[j];
-                if j == i {
+                let (_, id2, s2) = members[j];
+                if j == i || !inherited_impl(id2, s2) {
                     continue;
                 }
-                let st2 = mt.method_type(&chain[k2], id2);
-                if mt.override_equivalent(&st1, &st2)
-                    && inherited_impl(id1, s1)
-                    && inherited_impl(id2, s2)
-                {
+                if mt.override_equivalent(&st1, &member_type(j)) {
                     conflicts.push((i, j));
                 }
             }
