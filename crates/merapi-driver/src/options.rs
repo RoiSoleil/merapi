@@ -649,11 +649,30 @@ impl Options {
     }
 
     pub fn vm_options(&self) -> Vec<String> {
-        self.flags
-            .iter()
-            .filter_map(|f| f.strip_prefix("-J"))
-            .map(str::to_string)
-            .collect()
+        const WITH_VALUE: &[&str] = &[
+            "--add-modules",
+            "--add-exports",
+            "--add-opens",
+            "--add-reads",
+            "--patch-module",
+            "--limit-modules",
+            "--module-path",
+            "--upgrade-module-path",
+            "--enable-native-access",
+        ];
+        let mut out: Vec<String> = Vec::new();
+        let mut pending = false;
+        for f in self.flags.iter().filter_map(|f| f.strip_prefix("-J")) {
+            if pending && let Some(last) = out.last_mut() {
+                last.push('=');
+                last.push_str(f);
+                pending = false;
+                continue;
+            }
+            pending = WITH_VALUE.contains(&f);
+            out.push(f.to_string());
+        }
+        out
     }
 }
 
@@ -1189,5 +1208,28 @@ mod tests {
     fn ecj_flags_only_in_ecj_mode() {
         assert!(parse(Mode::Javac, args(&["-warn:+null"])).is_err());
         assert!(parse(Mode::Ecj, args(&["-warn:+null"])).is_ok());
+    }
+
+    #[test]
+    fn launcher_options_with_a_separate_value_are_joined() {
+        let options = parse(
+            Mode::Javac,
+            args(&[
+                "-J--add-modules",
+                "-Jjava.compiler,jdk.compiler",
+                "-J-Xmx1g",
+                "-J--add-exports=a/b=ALL-UNNAMED",
+                "A.java",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            options.vm_options(),
+            args(&[
+                "--add-modules=java.compiler,jdk.compiler",
+                "-Xmx1g",
+                "--add-exports=a/b=ALL-UNNAMED",
+            ])
+        );
     }
 }
