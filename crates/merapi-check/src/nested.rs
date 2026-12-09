@@ -1022,6 +1022,12 @@ impl<'a> Attr<'a, '_> {
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
         self.diags.extend(diags);
+        let inner_annos: Vec<_> = self
+            .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
+            .into_iter()
+            .filter(|(_, p)| p.is_empty())
+            .map(|(c, _)| (c, vec![(1u8, 0u8)], 0x44, 0))
+            .collect();
         let enclosing = qualifier.as_ref().and_then(|q| {
             let mt = self.types().mt?;
             Some(mt.capture(&q.ty))
@@ -1357,6 +1363,7 @@ impl<'a> Attr<'a, '_> {
                 None => return Expr::error(pos),
             }
         }
+        e.annos = inner_annos;
         e
     }
 
