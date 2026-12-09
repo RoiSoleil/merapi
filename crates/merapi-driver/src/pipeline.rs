@@ -445,7 +445,6 @@ fn preview_classfiles(
     options: &Options,
     reporter: &crate::report::Reporter<'_, '_, '_>,
 ) -> Vec<Diagnostic> {
-    let newer = newer_classfiles(model, options).into_iter().map(|(_, d)| d);
     let found = model.take_preview_classfiles();
     if options.ecj.is_some() {
         return Vec::new();
@@ -454,28 +453,81 @@ fn preview_classfiles(
     let lint = reporter
         .lint
         .is_enabled(merapi_check::lint::category_bit("preview"));
-    newer
-        .chain(
-            found
-                .into_iter()
-                .filter(|_| !enabled || lint)
-                .map(|(path, major)| {
-                    let shown = merapi_diag::display_path(&path);
-                    let release = major.saturating_sub(44).to_string();
-                    let key = if enabled {
-                        messages::PREVIEW_FEATURE_USE_CLASSFILE
-                    } else {
-                        messages::PREVIEW_DISABLED_CLASSFILE
-                    };
-                    let d = if enabled {
-                        Diagnostic::warning(key).lint("preview")
-                    } else {
-                        Diagnostic::error(key)
-                    };
-                    d.arg(shown).arg(release)
-                }),
-        )
+    found
+        .into_iter()
+        .filter(|_| !enabled || lint)
+        .map(|(path, major)| {
+            let shown = merapi_diag::display_path(&path);
+            let release = major.saturating_sub(44).to_string();
+            let key = if enabled {
+                messages::PREVIEW_FEATURE_USE_CLASSFILE
+            } else {
+                messages::PREVIEW_DISABLED_CLASSFILE
+            };
+            let d = if enabled {
+                Diagnostic::warning(key).lint("preview")
+            } else {
+                Diagnostic::error(key)
+            };
+            d.arg(shown).arg(release)
+        })
         .collect()
+}
+
+fn enter_diag_key(sources_db: &merapi_check::Sources, d: &Diagnostic) -> u64 {
+    let (file_id, pos) = match &d.primary {
+        Some(label) => (label.span.file, label.span.range.start()),
+        None => match d.file {
+            Some(file) => (file, merapi_span::TextSize::from(0)),
+            None => return u64::MAX,
+        },
+    };
+    let Some(file_index) = sources_db.files.iter().position(|f| f.file == file_id) else {
+        return u64::MAX;
+    };
+    let classes = &sources_db.files[file_index].classes;
+    let mut best: Option<(usize, merapi_span::TextSize)> = None;
+    for &i in classes {
+        if let Some(node) = sources_db.class_node(i) {
+            let range = node.text_range();
+            if pos >= range.start()
+                && pos < range.end()
+                && best.is_none_or(|(_, s)| range.start() >= s)
+            {
+                best = Some((i, range.start()));
+            }
+        }
+    }
+    match best {
+        Some((i, _)) => ((i as u64) << 4) | 4,
+        None => match classes.first() {
+            Some(&i) => ((i as u64) << 4) | 1,
+            None => u64::MAX,
+        },
+    }
+}
+
+fn merge_enter_newer(
+    sources_db: &merapi_check::Sources,
+    header_diags: &[Diagnostic],
+    newer: Vec<(u64, Diagnostic)>,
+) -> Vec<Diagnostic> {
+    let keys: Vec<u64> = header_diags
+        .iter()
+        .map(|d| enter_diag_key(sources_db, d))
+        .collect();
+    let mut out = Vec::with_capacity(header_diags.len() + newer.len());
+    let mut newer = newer.into_iter().peekable();
+    for (d, k) in header_diags.iter().zip(keys) {
+        while newer.peek().is_some_and(|(wk, _)| *wk <= k) {
+            if let Some((_, w)) = newer.next() {
+                out.push(w);
+            }
+        }
+        out.push(d.clone());
+    }
+    out.extend(newer.map(|(_, d)| d));
+    out
 }
 
 fn classfile_warnings(
@@ -1281,12 +1333,16 @@ pub fn compile(
         reporter.emit(&entered.diagnostics);
         reporter.times.mark("enter");
         let header_diags = sources_db.complete_all(&model);
+        let (enter_newer, mut held_newer): (Vec<_>, Vec<_>) = newer_classfiles(&model, options)
+            .into_iter()
+            .partition(|(k, _)| *k >> 32 == 0);
         reporter.emit(&preview_classfiles(&model, options, &reporter));
-        reporter.emit(&header_diags);
+        reporter.emit(&merge_enter_newer(&sources_db, &header_diags, enter_newer));
         reporter.times.mark("complete");
         if enter_only {
             reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
             reporter.emit(&drain_newer(&model, options));
+            reporter.emit(&held_newer.into_iter().map(|(_, d)| d).collect::<Vec<_>>());
             return reporter.finish();
         }
         let header_requests: std::collections::HashSet<PathBuf> = model
@@ -1316,6 +1372,7 @@ pub fn compile(
                     continue;
                 }
             }
+            let _read = sources_db.local_enter_unit(&model, i);
             let _ = sources_db.supers(&model, i);
         }
         let attribute_one = |i: usize| {
@@ -1634,9 +1691,9 @@ pub fn compile(
         .into_iter()
         .partition(|(k, _)| *k != u64::MAX);
         let mut early_classfile = early_classfile;
-        let (newer, late_newer): (Vec<_>, Vec<_>) = newer_classfiles(&model, options)
-            .into_iter()
-            .partition(|(k, _)| *k != u64::MAX);
+        held_newer.extend(newer_classfiles(&model, options));
+        let (newer, late_newer): (Vec<_>, Vec<_>) =
+            held_newer.into_iter().partition(|(k, _)| *k != u64::MAX);
         if !newer.is_empty() {
             early_classfile.extend(newer);
             early_classfile.sort_by_key(|(k, _)| *k);

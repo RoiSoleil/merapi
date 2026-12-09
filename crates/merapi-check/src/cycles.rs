@@ -520,7 +520,10 @@ impl Sources {
             },
         };
         for c in 0..n {
-            if self.classes()[c].kind != NestKind::Anonymous {
+            if self.classes()[c].kind == NestKind::Local {
+                let _read = self.local_enter_unit(model, c);
+                checker.ensure(c);
+            } else if self.classes()[c].kind != NestKind::Anonymous {
                 let _read = merapi_model::ReadUnit::enter_phase(model, 2, c);
                 checker.ensure(c);
             }

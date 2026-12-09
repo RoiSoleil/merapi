@@ -298,6 +298,14 @@ impl ReadUnit {
         }
         saved
     }
+
+    pub fn enter_at(model: &Model, key: u64, file: merapi_span::FileId) -> ReadUnit {
+        let saved = ReadUnit::saved();
+        if model.tracks_reads() {
+            READ.with(|r| r.set((key, Some(file))));
+        }
+        saved
+    }
 }
 
 impl Drop for ReadUnit {

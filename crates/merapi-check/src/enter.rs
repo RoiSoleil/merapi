@@ -1411,6 +1411,20 @@ impl Sources {
         class.node.find(self.root(class.file).syntax())
     }
 
+    pub fn local_enter_unit(&self, model: &Model, index: usize) -> merapi_model::ReadUnit {
+        let class = &self.classes()[index];
+        let file = self.files[class.file].file;
+        let (unit, pos) = self.class_node(index).map_or((index, 0u32), |node| {
+            let unit = node
+                .ancestors()
+                .skip(1)
+                .find_map(|anc| self.class_at(class.file, &anc).filter(|&u| u != index))
+                .unwrap_or(index);
+            (unit, u32::from(node.text_range().start()))
+        });
+        merapi_model::ReadUnit::enter_at(model, (((unit + 1) as u64) << 32) | u64::from(pos), file)
+    }
+
     pub fn root(&self, file: usize) -> ast::CompilationUnit {
         ast::CompilationUnit::cast_root(SyntaxNode::new_root(self.files[file].green.clone()))
     }
