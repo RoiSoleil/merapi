@@ -422,6 +422,7 @@ errors/deprecation-for-removal
 errors/deref-array
 errors/diamond-anonymous
 errors/diamond-anonymous-inaccessible-argument
+errors/diamond-enclosing-type
 errors/diamond-source-class-throws-var
 errors/duplicate-class
 errors/duplicate-local-classes

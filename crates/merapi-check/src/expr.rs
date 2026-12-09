@@ -1872,7 +1872,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         let site_ty = if diamond {
-            self.types().this_type(class)
+            self.diamond_at = Some(self.diamond_span(&ct));
+            self.diamond_site(class, qualifier.as_ref(), &ct)
         } else {
             created
         };

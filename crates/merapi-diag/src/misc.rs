@@ -472,7 +472,7 @@ pub(crate) const FRAGMENTS: &[(&str, &str, &str)] = &[
     (
         "compiler.misc.cant.apply.diamond.1",
         "cannot infer type arguments for {0}\nreason: {1}",
-        "_f",
+        "ff",
     ),
     (
         "compiler.misc.wrong.number.type.args",

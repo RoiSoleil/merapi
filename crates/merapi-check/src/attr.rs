@@ -178,6 +178,7 @@ pub struct Attr<'a, 'c> {
     pub signature_types: bool,
     pub(crate) identity_new: Option<SyntaxNode>,
     pub(crate) upcast_pos: rustc_hash::FxHashMap<TextSize, TextSize>,
+    pub(crate) diamond_at: Option<Span>,
     pub scope: TypeScope<'a>,
     pub frame: u32,
     pub enum_params: Option<(LocalId, LocalId)>,
@@ -240,6 +241,7 @@ pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
         CONDITIONAL_EXPR => token_of(node, |k| k == QUESTION),
         POSTFIX_EXPR => token_of(node, |k| matches!(k, PLUS2 | MINUS2)),
         ARRAY_ACCESS => token_of(node, |k| k == L_BRACK),
+        NEW_EXPR => token_of(node, |k| k == NEW_KW),
         STRING_TEMPLATE => token_of(node, |k| {
             matches!(k, STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN)
         }),
@@ -299,6 +301,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             signature_types: false,
             identity_new: None,
             upcast_pos: Default::default(),
+            diamond_at: None,
             frame: next_frame(),
             enum_params: None,
             in_compact: false,

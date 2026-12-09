@@ -530,6 +530,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: Span,
         call_at: Span,
     ) -> Outcome {
+        let diamond_at = if diamond.is_some() {
+            self.diamond_at.take()
+        } else {
+            None
+        };
         let Some(mt) = self.types().mt else {
             return Outcome::Failed;
         };
@@ -586,9 +591,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Outcome::Failed;
         }
         let site = mt.capture(site_ty);
+        let diamond_outer = match site_ty {
+            Type::Class(c) if diamond.is_some() => c.outer.clone(),
+            _ => None,
+        };
         let ids: Vec<_> = cands.iter().filter_map(|c| c.method).collect();
         let res = match diamond {
-            Some(c) => mt.resolve_diamond(c, None, &ids, &cargs.types),
+            Some(c) => mt.resolve_diamond(c, diamond_outer.as_ref(), &ids, &cargs.types),
             None => mt.resolve_method(&site, &ids, &cargs.types, targs),
         };
         let cand_of = |m| cands.iter().find(|c| c.method == Some(m)).cloned();
@@ -607,7 +616,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 };
                 let inst = match diamond {
-                    Some(c) => mt.check_diamond(c, None, m, &cargs.types, res.phase, target),
+                    Some(c) => mt.check_diamond(
+                        c,
+                        diamond_outer.as_ref(),
+                        m,
+                        &cargs.types,
+                        res.phase,
+                        target,
+                    ),
                     None => mt.check_method(&site, m, &cargs.types, targs, res.phase, target),
                 };
                 match inst {
@@ -653,15 +669,28 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.finish_failed_call(Some(&cand), true, cargs);
                             return Outcome::Failed;
                         }
+                        if let Some(c) = diamond
+                            && self.syms().ecj
+                        {
+                            let shown = format!("{}<>", self.types().simple_name(c));
+                            self.error(messages::CANT_APPLY_DIAMOND, call_at, &[shown]);
+                            self.finish_failed_call(Some(&cand), true, cargs);
+                            return Outcome::Failed;
+                        }
                         let tvars = self.method_tvars(Some(m));
                         let msg = self.numbered(&tvars, || {
-                            format!(
-                                "{}{}",
-                                self.check_error_message(&e),
-                                self.where_clause(&tvars)
-                            )
+                            let reason = self.check_error_message(&e);
+                            let reason = match diamond {
+                                Some(c) => format!(
+                                    "cannot infer type arguments for {}<>\n    reason: {reason}",
+                                    self.types().class_symbol(c)
+                                ),
+                                None => reason,
+                            };
+                            format!("{reason}{}", self.where_clause(&tvars))
                         });
-                        self.error(messages::PROB_FOUND_REQ, call_at, &[msg]);
+                        let at = diamond_at.unwrap_or(call_at);
+                        self.error(messages::PROB_FOUND_REQ, at, &[msg]);
                         self.finish_failed_call(Some(&cand), true, cargs);
                         Outcome::Failed
                     }

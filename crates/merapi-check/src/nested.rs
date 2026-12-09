@@ -1106,7 +1106,8 @@ impl<'a> Attr<'a, '_> {
                 );
                 return Expr::error(pos);
             }
-            let site_ty = crate::generics::TypeOps::this_type(self.types(), sup);
+            let site_ty = self.diamond_site(sup, qualifier.as_ref(), &ct);
+            self.diamond_at = Some(self.diamond_span(&ct));
             let prev = std::mem::replace(&mut self.select_super, true);
             self.identity_new = self.identity_on().then(|| ct.syntax().clone());
             let (call, inferred) =
@@ -1550,7 +1551,32 @@ impl<'a> Attr<'a, '_> {
         false
     }
 
-    fn diamond_span(&self, ct: &ast::ClassType) -> Span {
+    pub fn diamond_site(
+        &self,
+        class: ClassId,
+        qualifier: Option<&Expr>,
+        ct: &ast::ClassType,
+    ) -> Type {
+        let outer = match qualifier {
+            Some(q) => {
+                let qt = self.types().mt.map_or(q.ty.clone(), |mt| mt.capture(&q.ty));
+                self.member_outer(&qt, class)
+            }
+            None => self.scope.implicit_outer(class, ct.syntax(), false),
+        };
+        match crate::generics::TypeOps::this_type(self.types(), class) {
+            Type::Class(t) if outer.is_some() => {
+                Type::Class(std::sync::Arc::new(merapi_model::ClassType {
+                    class: t.class,
+                    args: t.args.clone(),
+                    outer,
+                }))
+            }
+            t => t,
+        }
+    }
+
+    pub fn diamond_span(&self, ct: &ast::ClassType) -> Span {
         match ct
             .syntax()
             .children()
@@ -1559,6 +1585,22 @@ impl<'a> Attr<'a, '_> {
             Some(a) => self.span_at(start(&a), ct.syntax()),
             None => self.span_of(ct.syntax()),
         }
+    }
+
+    pub fn member_outer(&self, q: &Type, class: ClassId) -> Option<Type> {
+        let declared = match self.model().complete(class).map(|i| i.nesting) {
+            Ok(merapi_model::Nesting::Member { outer }) => Some(outer),
+            _ => None,
+        };
+        let site = match declared {
+            Some(o) if Some(o) != q.class_id() => {
+                let upper = crate::generics::TypeOps::upper_bound(self.types(), q);
+                crate::generics::TypeOps::as_super(self.types(), &upper, o)
+                    .unwrap_or_else(|| q.clone())
+            }
+            _ => q.clone(),
+        };
+        Some(site).filter(crate::enter::needs_signature)
     }
 
     pub fn qualified_member_type(
@@ -1583,19 +1625,7 @@ impl<'a> Attr<'a, '_> {
             );
             return (Type::Error, false);
         };
-        let declared = match self.model().complete(class).map(|i| i.nesting) {
-            Ok(merapi_model::Nesting::Member { outer }) => Some(outer),
-            _ => None,
-        };
-        let site = match declared {
-            Some(o) if Some(o) != q.ty.class_id() => {
-                let upper = crate::generics::TypeOps::upper_bound(self.types(), &q.ty);
-                crate::generics::TypeOps::as_super(self.types(), &upper, o)
-                    .unwrap_or_else(|| q.ty.clone())
-            }
-            _ => q.ty.clone(),
-        };
-        let outer = Some(site).filter(crate::enter::needs_signature);
+        let outer = self.member_outer(&q.ty, class);
         match ct.type_arguments() {
             Some(a) if a.is_diamond() => (Type::class(class), true),
             Some(a) => match self.scope.type_args(&a, diags) {
