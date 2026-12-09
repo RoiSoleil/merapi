@@ -1470,8 +1470,23 @@ impl<'a> Attr<'a, '_> {
         let raw = match (qualifier, ct.qualifier()) {
             (Some(q), _) => match (member_outer, q.class_id()) {
                 (Some(outer), Some(qc)) if qc != outer => {
-                    crate::generics::TypeOps::as_super(self.types(), q, outer)
-                        .is_some_and(|t| raw_generic(self, &t))
+                    let mut site = Some(q.clone());
+                    let mut found = None;
+                    while let Some(t) = site {
+                        if let Some(s) = crate::generics::TypeOps::as_super(self.types(), &t, outer)
+                        {
+                            found = Some(s);
+                            break;
+                        }
+                        site = match &t {
+                            Type::Class(c) => c.outer.clone(),
+                            _ => None,
+                        };
+                    }
+                    match found {
+                        Some(t) => raw_generic(self, &t),
+                        None => raw_generic(self, &Type::class(outer)),
+                    }
                 }
                 _ => raw_generic(self, q),
             },

@@ -858,8 +858,10 @@ impl ClassCx<'_> {
                 candidates.push(cand);
             }
         }
+        let javac = !self.sources.options.ecj.active;
         candidates.iter().any(|cand| {
             !cand.info.flags.contains(Flags::ABSTRACT)
+                && (!javac || self.types.is_subclass(cand.owner, abs.owner))
                 && !candidates
                     .iter()
                     .any(|o| o.owner != cand.owner && self.types.is_subclass(o.owner, cand.owner))
@@ -1792,7 +1794,11 @@ impl ClassCx<'_> {
                     }
                 } else if !reported.contains(&key) {
                     reported.push(key);
-                    let kind = self.types.kind_name(self.class);
+                    let kind = if self.info.flags.contains(Flags::ANNOTATION) {
+                        self.types.kind_name(self.class)
+                    } else {
+                        self.types.symbol_kind_name(self.class)
+                    };
                     let frag = format!(
                         "{} {} inherits {} for {}({}) from types {} and {}",
                         kind,
@@ -1805,8 +1811,8 @@ impl ClassCx<'_> {
                     );
                     out.push(
                         Diagnostic::error(messages::TYPES_INCOMPATIBLE)
-                            .arg(self.types.class_display(s1.class))
-                            .arg(self.types.class_display(s2.class))
+                            .arg(self.types.display(&mt.declared_type(s1.class)))
+                            .arg(self.types.display(&mt.declared_type(s2.class)))
                             .arg(frag)
                             .at(Span::new(self.file, TextRange::empty(self.class_pos()))),
                     );
@@ -1852,12 +1858,14 @@ impl ClassCx<'_> {
                     continue;
                 }
                 let st = mt.method_type(&site, id);
+                let (from, to) = (st.tvar_types(), wanted.tvar_types());
                 if st.params.len() == wanted.params.len()
+                    && from.len() == to.len()
                     && st
                         .params
                         .iter()
                         .zip(wanted.params.iter())
-                        .all(|(a, b)| mt.is_same_type(a, b))
+                        .all(|(a, b)| mt.is_same_type(&mt.subst(a, &from, &to), b))
                 {
                     return m.flags.contains(Flags::ABSTRACT);
                 }

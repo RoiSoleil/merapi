@@ -1997,7 +1997,7 @@ pub fn attribute_with<'a>(
                 _ => cx.types.class_display(cx.class),
             };
             if ecj && model.complete(owner).is_ok_and(|o| o.is_interface()) {
-                interface_unimplemented = Some(diagnostics.len());
+                interface_unimplemented = Some((diagnostics.len(), method.replace(' ', "")));
             }
             let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(at);
             d.args = vec![shown, method, cx.types.class_symbol(owner)];
@@ -2038,20 +2038,23 @@ pub fn attribute_with<'a>(
     diagnostics.extend(cx.check_type_param_bounds(&info.type_params, &class_node));
     diagnostics.extend(crate::sealed::check(&cx));
     diagnostics.extend(cx.check_value_supertype());
-    diagnostics.extend(cx.check_implementations());
     if !info.flags.contains(Flags::ANNOTATION) {
         let incompatible = cx.check_compatible_supertypes();
         diagnostics.extend(incompatible);
         let clashes = cx.check_default_method_clashes();
-        if let Some(i) = interface_unimplemented
+        if let Some((i, method)) = &interface_unimplemented
             && clashes.iter().any(|d| {
                 d.key.code == crate::ecj_messages::INHERITED_DEFAULT_CONFLICTS_WITH_OTHER.code
+                    && d.args
+                        .first()
+                        .is_some_and(|a| a.replace(' ', "") == *method)
             })
         {
-            diagnostics.remove(i);
+            diagnostics.remove(*i);
         }
         diagnostics.extend(clashes);
     }
+    diagnostics.extend(cx.check_implementations());
     diagnostics.extend(inner_static_declarations(&cx, members));
     diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
     diagnostics.extend(generic_throwable(&cx, &class_node));
