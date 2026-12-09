@@ -1133,6 +1133,12 @@ impl ClassCx<'_> {
         let mut chain = Vec::new();
         let mut cur = Some(sup.clone());
         while let Some(t @ Type::Class(_)) = cur {
+            if chain
+                .iter()
+                .any(|c: &Type| c.class_id().is_some() && c.class_id() == t.class_id())
+            {
+                break;
+            }
             cur = mt.supertype(&t);
             chain.push(t);
         }
