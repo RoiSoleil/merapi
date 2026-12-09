@@ -238,6 +238,8 @@ pub struct Reporter<'e, 'o, 'w> {
     late_exit: Option<ExitCode>,
     pub times: crate::times::Times,
     ecj: Option<crate::ecj::report::EcjReport>,
+    expect_keys: Option<Vec<String>>,
+    seen_keys: HashSet<String>,
 }
 
 impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
@@ -283,6 +285,8 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             late_exit: None,
             times: crate::times::Times::new(options.times),
             ecj: options.ecj.clone().map(crate::ecj::report::EcjReport::new),
+            expect_keys: options.expect_keys.clone(),
+            seen_keys: HashSet::new(),
         }
     }
 
@@ -400,6 +404,15 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             return;
         }
         for d in diagnostics {
+            if self.expect_keys.is_some() {
+                let raw = d.key.raw;
+                let code = if raw.is_empty() {
+                    d.key.code
+                } else {
+                    raw.split(':').next().unwrap_or(raw).trim_start_matches('(')
+                };
+                self.seen_keys.insert(code.to_string());
+            }
             if self.ecj.is_some() {
                 let disabled = d.severity == Severity::Warning
                     && d.lint
@@ -635,6 +648,28 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 );
                 let _ = writeln!(self.out.stderr, "{text}");
             }
+        }
+        if let Some(want) = &self.expect_keys {
+            let missing: Vec<&String> = want
+                .iter()
+                .filter(|k| !self.seen_keys.contains(k.as_str()))
+                .collect();
+            if missing.is_empty() {
+                let _ = writeln!(self.out.stderr, "all expected diagnostics found");
+                self.times.report(self.out.stderr, "finish");
+                return ExitCode::Ok;
+            }
+            let list = missing
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(
+                self.out.stderr,
+                "expected diagnostic keys not found: [{list}]"
+            );
+            self.times.report(self.out.stderr, "finish");
+            return ExitCode::Error;
         }
         self.times.report(self.out.stderr, "finish");
         if self.emitter.error_count() > 0 {

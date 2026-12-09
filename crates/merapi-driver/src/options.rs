@@ -120,6 +120,7 @@ pub struct Options {
     pub modules: ModuleOptions,
     pub plugins: Vec<Vec<String>>,
     pub fail_complete: Vec<String>,
+    pub expect_keys: Option<Vec<String>>,
     pub args: Vec<String>,
     pub search_paths: Vec<(SearchPathKind, String)>,
     pub ecj: Option<std::sync::Arc<crate::ecj::Config>>,
@@ -702,6 +703,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         modules: ModuleOptions::default(),
         plugins: Vec::new(),
         fail_complete: Vec::new(),
+        expect_keys: None,
         args: args.clone(),
         search_paths: Vec::new(),
         ecj: None,
@@ -899,6 +901,14 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 stop.record(item);
             } else if let Some(name) = arg.strip_prefix("-XDfailcomplete=") {
                 options.fail_complete.push(name.replace('.', "/"));
+            } else if let Some(keys) = arg.strip_prefix("-XDexpectKeys=") {
+                let mut wanted: Vec<String> = Vec::new();
+                for key in keys.split(", *").filter(|k| !k.is_empty()) {
+                    if !wanted.iter().any(|k| k == key) {
+                        wanted.push(key.to_string());
+                    }
+                }
+                options.expect_keys = Some(wanted);
             } else if let Some(plugin) = arg.strip_prefix("-Xplugin:") {
                 let words = plugin_words(plugin);
                 if !options.plugins.contains(&words) {
@@ -1019,6 +1029,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(options.fail_complete, vec!["java/lang/StringBuilder"]);
+    }
+
+    #[test]
+    fn expect_keys_are_collected() {
+        let options = parse(
+            Mode::Javac,
+            args(&[
+                "-XDexpectKeys=compiler.err.cant.resolve.location, compiler.warn.other",
+                "A.java",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            options.expect_keys,
+            Some(vec![
+                "compiler.err.cant.resolve.location".to_string(),
+                "compiler.warn.other".to_string(),
+            ])
+        );
     }
 
     #[test]
