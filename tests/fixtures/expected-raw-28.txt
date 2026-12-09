@@ -907,3 +907,4 @@ errors/class-file-version-newer-shared
 errors/class-file-version-newer-transitive
 errors/compact-cast-argument
 lints/classfile-order-shared-imports
+errors/bad-class-file-local-owner

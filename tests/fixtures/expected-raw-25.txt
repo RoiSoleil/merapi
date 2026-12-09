@@ -854,3 +854,4 @@ processing/round-warnings-only
 processing/rounds
 processing/werror
 errors/bad-class-file-supertype-cycle-dollar
+errors/bad-class-file-local-owner

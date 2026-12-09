@@ -990,3 +990,4 @@ errors/bad-class-file-param-prim
 errors/bad-class-file-supertype-cycle
 lints/classfile-order-imports
 errors/bad-class-file-supertype-cycle-dollar
+errors/bad-class-file-local-owner
