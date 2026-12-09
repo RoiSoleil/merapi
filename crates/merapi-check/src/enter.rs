@@ -4363,11 +4363,13 @@ impl Sources {
 
     pub fn complete_all(&self, model: &Model) -> Vec<Diagnostic> {
         let parallel = rayon::current_num_threads() > 1;
-        let first_class = |file: usize| {
-            self.classes()
-                .iter()
-                .position(|c| c.file == file)
-                .unwrap_or(self.classes().len() + file)
+        let mut first_class = vec![usize::MAX; self.files.len()];
+        for (index, class) in self.classes().iter().enumerate().rev() {
+            first_class[class.file] = index;
+        }
+        let first_class = |file: usize| match first_class[file] {
+            usize::MAX => self.classes().len() + file,
+            index => index,
         };
         let imports = |file: usize| {
             let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));
@@ -4376,12 +4378,13 @@ impl Sources {
         if parallel {
             use rayon::prelude::*;
             (0..self.files.len()).into_par_iter().for_each(imports);
-        } else if model.classfile_lint_enabled() {
+        } else if model.classfile_lint_given() {
             (0..self.files.len()).for_each(imports);
         }
         let mut out = Vec::new();
         let mut import_slots = Vec::new();
         for file in 0..self.files.len() {
+            let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));
             out.extend(self.scope(model, file).diagnostics.iter().cloned());
             import_slots.push((out.len(), file));
         }
@@ -4394,7 +4397,7 @@ impl Sources {
             let _read = merapi_model::ReadUnit::enter_phase(model, 2, index);
             self.supers(model, index);
         }
-        if parallel && !model.classfile_lint_enabled() {
+        if parallel && !model.classfile_lint_given() {
             use rayon::prelude::*;
             roots.par_iter().for_each(|&index| {
                 model.complete_speculatively(self.classes()[index].id);
@@ -4411,6 +4414,7 @@ impl Sources {
             }
         }
         for (slot, file) in import_slots.into_iter().rev() {
+            let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));
             let found = self.static_import_diagnostics(model, file);
             out.splice(slot..slot, found);
         }

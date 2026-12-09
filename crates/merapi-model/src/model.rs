@@ -219,7 +219,8 @@ pub struct Model {
     classfile_lint: std::sync::atomic::AtomicU8,
     read_phase: std::sync::atomic::AtomicU64,
     max_class_major: std::sync::atomic::AtomicU16,
-    newer_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
+    newer_classfiles: parking_lot::Mutex<Vec<(ClassId, PathBuf, u16)>>,
+    track_reads: std::sync::atomic::AtomicBool,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
@@ -229,13 +230,11 @@ thread_local! {
     static COMPLETING: RefCell<Vec<(u64, ClassId)>> = const { RefCell::new(Vec::new()) };
     static BUSY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SPECULATION: std::cell::Cell<Speculation> = const { std::cell::Cell::new(Speculation::Off) };
-    static READ_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
-    static READ_FILE: std::cell::Cell<Option<merapi_span::FileId>> = const { std::cell::Cell::new(None) };
+    static READ: std::cell::Cell<(u64, Option<merapi_span::FileId>)> = const { std::cell::Cell::new((u64::MAX, None)) };
 }
 
-fn set_read_unit(unit: Option<(usize, merapi_span::FileId)>) {
-    READ_AT.with(|r| r.set(unit.map_or(u64::MAX, |(u, _)| (u as u64 + 1) << 32)));
-    READ_FILE.with(|f| f.set(unit.map(|(_, file)| file)));
+fn read_at() -> u64 {
+    READ.with(|r| r.get().0)
 }
 
 #[must_use]
@@ -246,25 +245,22 @@ pub struct ReadUnit {
 
 impl ReadUnit {
     fn saved() -> ReadUnit {
-        ReadUnit {
-            at: READ_AT.with(|r| r.get()),
-            file: READ_FILE.with(|f| f.get()),
-        }
+        let (at, file) = READ.with(|r| r.get());
+        ReadUnit { at, file }
     }
 
     pub fn enter(model: &Model, unit: usize, file: merapi_span::FileId) -> ReadUnit {
         let saved = ReadUnit::saved();
-        if model.classfile_lint.load(Ordering::Relaxed) != 0 {
-            set_read_unit(Some((unit, file)));
+        if model.tracks_reads() {
+            READ.with(|r| r.set(((unit as u64 + 1) << 32, Some(file))));
         }
         saved
     }
 
     pub fn enter_phase(model: &Model, phase: u32, index: usize) -> ReadUnit {
         let saved = ReadUnit::saved();
-        if model.classfile_lint.load(Ordering::Relaxed) != 0 {
-            READ_AT.with(|r| r.set((index as u64) << 4 | u64::from(phase)));
-            READ_FILE.with(|f| f.set(None));
+        if model.tracks_reads() {
+            READ.with(|r| r.set(((index as u64) << 4 | u64::from(phase), None)));
         }
         saved
     }
@@ -272,19 +268,15 @@ impl ReadUnit {
 
 impl Drop for ReadUnit {
     fn drop(&mut self) {
-        READ_AT.with(|r| r.set(self.at));
-        READ_FILE.with(|f| f.set(self.file));
+        READ.with(|r| r.set((self.at, self.file)));
     }
 }
 
 pub fn set_read_pos(file: merapi_span::FileId, pos: u32) {
-    if READ_FILE.with(|f| f.get()) != Some(file) {
-        return;
-    }
-    READ_AT.with(|r| {
-        let at = r.get();
-        if at != u64::MAX && u64::from(pos) > at & 0xffff_ffff {
-            r.set(at & !0xffff_ffff | u64::from(pos));
+    READ.with(|r| {
+        let (at, current) = r.get();
+        if current == Some(file) && u64::from(pos) > at & 0xffff_ffff {
+            r.set((at & !0xffff_ffff | u64::from(pos), current));
         }
     });
 }
@@ -419,6 +411,7 @@ impl Model {
             read_phase: std::sync::atomic::AtomicU64::new(0),
             max_class_major: std::sync::atomic::AtomicU16::new(0),
             newer_classfiles: parking_lot::Mutex::new(Vec::new()),
+            track_reads: std::sync::atomic::AtomicBool::new(false),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
         })
@@ -551,8 +544,26 @@ impl Model {
         self.max_class_major.store(major, Ordering::Relaxed);
     }
 
-    pub fn take_newer_classfiles(&self) -> Vec<(PathBuf, u16)> {
+    pub fn take_newer_classfiles(&self) -> Vec<(u64, PathBuf, u16)> {
         std::mem::take(&mut *self.newer_classfiles.lock())
+            .into_iter()
+            .map(|(class, path, major)| (self.first_read(class), path, major))
+            .collect()
+    }
+
+    pub fn enable_read_tracking(&self) {
+        self.track_reads.store(true, Ordering::Relaxed);
+    }
+
+    fn tracks_reads(&self) -> bool {
+        self.track_reads.load(Ordering::Relaxed) || self.classfile_lint.load(Ordering::Relaxed) != 0
+    }
+
+    fn read_key(&self) -> u64 {
+        match read_at() {
+            u64::MAX => self.read_phase.load(Ordering::Relaxed),
+            at => at,
+        }
     }
 
     fn check_class_version(&self, class: ClassId, path: PathBuf, bytes: &[u8]) -> Result<()> {
@@ -566,7 +577,15 @@ impl Model {
             return Ok(());
         }
         if major == max + 1 && minor != 0xFFFF {
-            self.newer_classfiles.lock().push((path, major));
+            let key = if SPECULATION.with(|s| s.get() == Speculation::Off) {
+                self.read_key()
+            } else {
+                u64::MAX - 1
+            };
+            self.class_entry(class)
+                .first_read
+                .fetch_min(key, Ordering::Relaxed);
+            self.newer_classfiles.lock().push((class, path, major));
             return Ok(());
         }
         let mut error = Error::bad_class(
@@ -581,8 +600,8 @@ impl Model {
         Err(error)
     }
 
-    pub fn classfile_lint_enabled(&self) -> bool {
-        self.classfile_lint.load(Ordering::Relaxed) != 0
+    pub fn classfile_lint_given(&self) -> bool {
+        self.classfile_lint.load(Ordering::Relaxed) & 2 != 0
     }
 
     pub fn end_early_reads(&self) {
@@ -1659,13 +1678,11 @@ impl Model {
 
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
-        if self
-            .classfile_lint
-            .load(std::sync::atomic::Ordering::Relaxed)
-            != 0
+        let first = entry.first_read.load(Ordering::Relaxed);
+        if (first != u64::MAX || self.classfile_lint.load(Ordering::Relaxed) != 0)
+            && SPECULATION.with(|s| s.get() == Speculation::Off)
         {
-            let first = entry.first_read.load(Ordering::Relaxed);
-            let at = match READ_AT.with(|r| r.get()) {
+            let at = match read_at() {
                 u64::MAX if first == u64::MAX => self.read_phase.load(Ordering::Relaxed),
                 at => at,
             };

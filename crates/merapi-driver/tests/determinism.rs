@@ -247,7 +247,9 @@ fn classfile_lint_order_ignores_thread_count() {
     assert!(!fixtures.is_empty());
     for fixture in fixtures {
         let serial = classfile_lint_output(&fixture, "1");
-        let parallel = classfile_lint_output(&fixture, "4");
-        assert_eq!(serial, parallel, "{}", fixture.display());
+        for threads in ["2", "8"] {
+            let parallel = classfile_lint_output(&fixture, threads);
+            assert_eq!(serial, parallel, "{} {threads}", fixture.display());
+        }
     }
 }

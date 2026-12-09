@@ -416,22 +416,35 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+fn newer_classfiles(model: &Model, options: &Options) -> Vec<(u64, Diagnostic)> {
+    let newer = model.take_newer_classfiles();
+    if options.ecj.is_some() {
+        return Vec::new();
+    }
+    let mut newer = newer;
+    newer.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    newer
+        .into_iter()
+        .map(|(key, path, major)| {
+            let d = Diagnostic::warning(messages::BIG_MAJOR_VERSION)
+                .arg(merapi_diag::display_path(&path))
+                .arg(major.to_string())
+                .arg((major - 1).to_string());
+            (key, d)
+        })
+        .collect()
+}
+
 fn preview_classfiles(
     model: &Model,
     options: &Options,
     reporter: &crate::report::Reporter<'_, '_, '_>,
 ) -> Vec<Diagnostic> {
-    let newer = model.take_newer_classfiles();
+    let newer = newer_classfiles(model, options).into_iter().map(|(_, d)| d);
     let found = model.take_preview_classfiles();
     if options.ecj.is_some() {
         return Vec::new();
     }
-    let newer = newer.into_iter().map(|(path, major)| {
-        Diagnostic::warning(messages::BIG_MAJOR_VERSION)
-            .arg(merapi_diag::display_path(&path))
-            .arg(major.to_string())
-            .arg((major - 1).to_string())
-    });
     let enabled = options.flags.iter().any(|f| f == "--enable-preview");
     let lint = reporter
         .lint
@@ -1114,8 +1127,8 @@ pub fn compile(
             model.enable_classfile_lint(classfile_lint, lint_javac < 24);
         }
         if options.mode != merapi_diag::Mode::Ecj {
-            model
-                .set_max_class_major((44 + jdk_feature(&java_home).unwrap_or(JAVA_FEATURE)) as u16);
+            model.set_max_class_major((44 + jdk) as u16);
+            model.enable_read_tracking();
         }
         let mut output_modules: std::collections::HashMap<FileId, String> =
             std::collections::HashMap::new();
@@ -1600,6 +1613,13 @@ pub fn compile(
         .into_iter()
         .partition(|(k, _)| *k != u64::MAX);
         let mut early_classfile = early_classfile;
+        let (newer, late_newer): (Vec<_>, Vec<_>) = newer_classfiles(&model, options)
+            .into_iter()
+            .partition(|(k, _)| *k != u64::MAX);
+        if !newer.is_empty() {
+            early_classfile.extend(newer);
+            early_classfile.sort_by_key(|(k, _)| *k);
+        }
         let mut results: Vec<_> = attributed
             .into_iter()
             .zip(flows)
@@ -1732,6 +1752,17 @@ pub fn compile(
             })
             .collect();
         reporter.emit(&leftovers);
+        let unmerged = if classfile_notes {
+            Vec::new()
+        } else {
+            std::mem::take(&mut early_classfile)
+        };
+        let late_newer: Vec<Diagnostic> = unmerged
+            .into_iter()
+            .chain(late_newer)
+            .map(|(_, d)| d)
+            .collect();
+        reporter.emit(&late_newer);
         reporter.emit(&preview_classfiles(&model, options, &reporter));
         if classfile_notes {
             let late: Vec<Diagnostic> = early_classfile

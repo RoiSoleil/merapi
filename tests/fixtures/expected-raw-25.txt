@@ -384,6 +384,7 @@ errors/capture-where-after-message
 errors/case-label-definite-assignment
 errors/case-underscore-guard
 errors/class-file-version-newer
+errors/class-file-version-newer-order
 errors/class-type-required
 errors/compact-ctor-return
 errors/compound-boxed-final
@@ -722,6 +723,7 @@ lints/classfile-order-enter-classes
 lints/classfile-order-imports
 lints/classfile-order-lazy-constant
 lints/classfile-order-package-info
+lints/classfile-order-shared-imports
 lints/classfile-param-annotations
 lints/classfile-param-annotations-interface
 lints/classfile-param-annotations-parameters

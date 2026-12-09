@@ -910,6 +910,7 @@ basic/bridges-anonymous-super-in-later-file
 errors/super-args-field-assign-release21
 errors/receiver-parameter-names
 lints/classfile-order-package-info
+lints/classfile-order-shared-imports
 errors/early-field-assign-prologue-release21
 errors/receiver-qualifier-resolution
 errors/early-qualified-this-assign
@@ -972,6 +973,7 @@ lints/cast-redundant-javac-only
 basic/raw-qualifier-inherited-member-type
 modules/type-clashes-required-package
 errors/class-file-version-newer
+errors/class-file-version-newer-order
 lints/classfile-order-enter-classes
 errors/bad-class-file-simple-name
 errors/bad-class-file-star-import
