@@ -216,6 +216,7 @@ basic/override-erased-sibling-bound
 basic/override-generic-methods
 basic/override-member-annotation-twr-this
 basic/override-method-var-bound
+basic/package-private-not-inherited-across-packages
 basic/packages
 basic/parameters
 basic/pattern-catch-ctor
@@ -552,6 +553,7 @@ errors/override-inner-class-owner
 errors/override-local-names
 errors/override-package-access
 errors/override-rules
+errors/package-private-not-inherited-across-packages
 errors/pattern-binding-clash
 errors/pattern-infer-bounds
 errors/pattern-modifiers
