@@ -4211,7 +4211,17 @@ impl Sources {
         owner_desc: &dyn Fn(TypeVarOwner) -> (String, Option<ast::TypeParameters>),
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        for i in 0..vars.len() {
+        let record = self
+            .class_index(class)
+            .is_some_and(|index| matches!(self.decl(index), Some(ast::TypeDecl::RecordDecl(_))));
+        let ctor = |v: &TypeVarInfo| {
+            record
+                && matches!(v.owner, TypeVarOwner::Method(_))
+                && owner_desc(v.owner).0.starts_with("constructor ")
+        };
+        let mut order: Vec<usize> = (0..vars.len()).filter(|&i| ctor(&vars[i])).collect();
+        order.extend((0..vars.len()).filter(|&i| !ctor(&vars[i])));
+        for i in order {
             let mut current = i;
             let mut steps = 0;
             let cyclic = loop {

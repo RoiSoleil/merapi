@@ -1007,3 +1007,4 @@ errors/instanceof-inconvertible-position
 errors/yield-after-switch-expression-old-source
 lints/unchecked-cast-captured
 lints/yield-type-old-source
+errors/record-cyclic-type-var-order

@@ -1886,6 +1886,7 @@ pub fn compile(
         for u in todo.iter_mut() {
             u.preview = reporter.preview_files.contains(&u.file);
         }
+        let lower_jdk = if options.ecj.is_some() { u32::MAX } else { jdk };
         let mut nests: Vec<Vec<merapi_check::ir::ClassUnit>> = Vec::new();
         let mut nest_of: std::collections::HashMap<merapi_model::ClassId, usize> =
             std::collections::HashMap::new();
@@ -1899,7 +1900,7 @@ pub fn compile(
         }
         nests
             .par_iter_mut()
-            .for_each(|units| merapi_check::lower_nest(&model, units, major_version, jdk));
+            .for_each(|units| merapi_check::lower_nest(&model, units, major_version, lower_jdk));
         nests.par_iter_mut().for_each(|units| {
             for unit in units.iter_mut() {
                 merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version, jdk);
