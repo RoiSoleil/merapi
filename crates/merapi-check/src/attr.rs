@@ -1956,53 +1956,53 @@ pub fn attribute_with<'a>(
     } else {
         None
     };
+    let own_unimplemented = own_abstract.is_some();
     let unimplemented = if info.flags.contains(Flags::ABSTRACT) {
         None
     } else {
         own_abstract.or_else(|| crate::resolve::first_unimplemented(&cx))
     };
-    let mut interface_unimplemented = None;
+    let ecj = sources.options.ecj.active;
+    let report = (ecj || unimplemented.is_some()).then(|| {
+        let at = match crate::check::ecj_type_name_range(&class_node) {
+            Some(r) if ecj => Span::new(cx.file, r),
+            _ => node_span(cx.file, decl_pos, &class_node),
+        };
+        let constant = class_node
+            .parent()
+            .and_then(ast::EnumConstant::cast)
+            .and_then(|c| c.name())
+            .filter(|_| ecj)
+            .map(|n| n.text().to_string());
+        let shown = match &info.nesting {
+            merapi_model::Nesting::Anonymous { .. } if ecj => {
+                let base = info
+                    .interfaces
+                    .first()
+                    .or(info.superclass.as_ref())
+                    .map(|t| cx.types.display(t))
+                    .unwrap_or_default();
+                format!("new {base}(){{}}")
+            }
+            _ if ecj => cx.types.mt.map_or_else(
+                || cx.types.class_display(cx.class),
+                |mt| cx.types.display(&mt.declared_type(cx.class)),
+            ),
+            _ => cx.types.class_display(cx.class),
+        };
+        (at, constant, shown)
+    });
     if unimplemented.is_some()
         && info.flags.contains(Flags::ENUM)
         && sources.specialized_enum(index)
     {
         unit_flags = Flags(unit_flags.0 | Flags::ABSTRACT.0);
-    } else if let Some((method, owner)) = unimplemented {
-        let at = match crate::check::ecj_type_name_range(&class_node) {
-            Some(r) if sources.options.ecj.active => Span::new(cx.file, r),
-            _ => node_span(cx.file, decl_pos, &class_node),
-        };
-        let ecj = sources.options.ecj.active;
-        let constant = class_node
-            .parent()
-            .and_then(ast::EnumConstant::cast)
-            .and_then(|c| c.name())
-            .filter(|_| ecj);
-        let d = if let Some(name) = constant {
-            Diagnostic::error(crate::ecj_messages::ENUM_CONSTANT_MUST_IMPLEMENT_ABSTRACT)
-                .arg(name.text().to_string())
-                .arg(method)
-                .at(at)
-        } else {
-            let shown = match &info.nesting {
-                merapi_model::Nesting::Anonymous { .. } if ecj => {
-                    let base = info
-                        .interfaces
-                        .first()
-                        .or(info.superclass.as_ref())
-                        .map(|t| cx.types.display(t))
-                        .unwrap_or_default();
-                    format!("new {base}(){{}}")
-                }
-                _ => cx.types.class_display(cx.class),
-            };
-            if ecj && model.complete(owner).is_ok_and(|o| o.is_interface()) {
-                interface_unimplemented = Some((diagnostics.len(), method.replace(' ', "")));
-            }
-            let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(at);
-            d.args = vec![shown, method, cx.types.class_symbol(owner)];
-            d
-        };
+    } else if let Some((method, owner)) = unimplemented
+        && (!ecj || own_unimplemented)
+    {
+        let (at, _, shown) = report.as_ref().expect("report for unimplemented method");
+        let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(*at);
+        d.args = vec![shown.clone(), method, cx.types.class_symbol(owner)];
         diagnostics.push(d);
     }
     let extends_enum = match &decl {
@@ -2038,23 +2038,21 @@ pub fn attribute_with<'a>(
     diagnostics.extend(cx.check_type_param_bounds(&info.type_params, &class_node));
     diagnostics.extend(crate::sealed::check(&cx));
     diagnostics.extend(cx.check_value_supertype());
-    if !info.flags.contains(Flags::ANNOTATION) {
-        let incompatible = cx.check_compatible_supertypes();
-        diagnostics.extend(incompatible);
-        let clashes = cx.check_default_method_clashes();
-        if let Some((i, method)) = &interface_unimplemented
-            && clashes.iter().any(|d| {
-                d.key.code == crate::ecj_messages::INHERITED_DEFAULT_CONFLICTS_WITH_OTHER.code
-                    && d.args
-                        .first()
-                        .is_some_and(|a| a.replace(' ', "") == *method)
-            })
-        {
-            diagnostics.remove(*i);
+    if ecj {
+        let (at, constant, shown) = report.expect("report for ecj verification");
+        diagnostics.extend(cx.check_implementations());
+        diagnostics.extend(cx.ecj_verify_methods(crate::ecj_verify::Reporting {
+            at,
+            shown,
+            constant,
+        }));
+    } else {
+        if !info.flags.contains(Flags::ANNOTATION) {
+            diagnostics.extend(cx.check_compatible_supertypes());
+            diagnostics.extend(cx.check_default_method_clashes());
         }
-        diagnostics.extend(clashes);
+        diagnostics.extend(cx.check_implementations());
     }
-    diagnostics.extend(cx.check_implementations());
     diagnostics.extend(inner_static_declarations(&cx, members));
     diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
     diagnostics.extend(generic_throwable(&cx, &class_node));

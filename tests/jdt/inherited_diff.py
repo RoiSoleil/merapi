@@ -92,7 +92,7 @@ def cases(rng, count):
     out = []
     while len(out) < count:
         target = rng.choice(TARGETS)
-        n = rng.choice([1, 2, 2, 3]) if target in ("interface", "record", "enum") else rng.choice([1, 2])
+        n = rng.choice([1, 2, 2, 3, 4]) if target in ("interface", "record", "enum") else rng.choice([1, 2, 2, 3])
         ifaces = tuple(rng.choice(iface_specs) for _ in range(n))
         sup = None
         if target in ("class", "abstract class", "anonymous") and rng.random() < 0.6:
@@ -180,7 +180,7 @@ def main():
         jv = parse_raw(run([javac] + common + files, work))
         mer = parse_raw(run(cap + [args.merapi, "--mode=javac"] + common + files, work))
         for name in files:
-            a, b = sorted(jv.get(name, [])), sorted(mer.get(name, []))
+            a, b = jv.get(name, []), mer.get(name, [])
             if a != b:
                 diffs += 1
                 report.append("=== javac %s\n%s--- javac\n%s\n--- merapi\n%s\n" % (name, sources[name], "\n".join(a), "\n".join(b)))

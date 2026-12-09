@@ -1452,8 +1452,9 @@ impl<'a> Attr<'a, '_> {
         if !self.cx.sources.has_outer_instance(self.model(), c.class) {
             return;
         }
-        let raw_generic = |this: &Self, t: &Type| match t {
-            Type::Class(o) => {
+        let raw_generic = |this: &Self, t: &Type| match (this.types().mt, t) {
+            (Some(mt), _) => mt.is_raw(t),
+            (None, Type::Class(o)) => {
                 o.args.is_empty()
                     && !crate::generics::TypeOps::type_params(this.types(), o.class).is_empty()
             }

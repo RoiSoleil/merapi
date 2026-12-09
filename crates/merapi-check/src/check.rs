@@ -274,26 +274,11 @@ impl ClassCx<'_> {
             format!("{owner}.{}({params})", x.info.name)
         };
         if m.owner == self.class {
-            let range = self
-                .sources
-                .class_node(self.index)
-                .and_then(|n| {
-                    n.descendants()
-                        .filter_map(ast::MethodDecl::cast)
-                        .find(|d| d.name().is_some_and(|t| t.text_range().start() == pos))
-                })
-                .and_then(|d| d.return_type())
-                .map_or_else(|| TextRange::empty(pos), |t| t.syntax().text_range());
+            let range = self.ecj_return_type_range(pos);
             out.push(
                 Diagnostic::error(crate::ecj_messages::INCOMPATIBLE_RETURN_TYPE)
                     .arg(shown(other))
                     .at(Span::new(self.file, range)),
-            );
-        } else if !m.info.flags.contains(Flags::ABSTRACT) {
-            out.push(
-                Diagnostic::error(crate::ecj_messages::INHERITED_INCOMPATIBLE_RETURN_TYPE)
-                    .arg(format!("{}, {}", shown(other), shown(m)))
-                    .at(Span::new(self.file, self.ecj_name_range())),
             );
         }
     }
@@ -407,6 +392,11 @@ impl ClassCx<'_> {
                         crate::attr::Attr::new(self, false).where_clause(&where_types),
                     )
                 });
+            let at = if self.sources.options.ecj.active {
+                Span::new(self.file, self.ecj_return_type_range(pos))
+            } else {
+                Span::new(self.file, TextRange::empty(pos))
+            };
             out.push(
                 Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_RET)
                     .arg(frag)
@@ -420,7 +410,7 @@ impl ClassCx<'_> {
                     .arg(self.types.display(&m.info.ret))
                     .arg(self.types.display(&other.info.ret))
                     .lint("unchecked")
-                    .at(Span::new(self.file, TextRange::empty(pos))),
+                    .at(at),
             );
         }
         if !ok && self.sources.options.ecj.active {
@@ -652,6 +642,18 @@ impl ClassCx<'_> {
             .class_node(self.index)
             .and_then(|n| ecj_type_name_range(&n))
             .unwrap_or_else(|| TextRange::empty(self.class_pos()))
+    }
+
+    fn ecj_return_type_range(&self, pos: TextSize) -> TextRange {
+        self.sources
+            .class_node(self.index)
+            .and_then(|n| {
+                n.descendants()
+                    .filter_map(ast::MethodDecl::cast)
+                    .find(|d| d.name().is_some_and(|t| t.text_range().start() == pos))
+            })
+            .and_then(|d| d.return_type().map(|t| t.syntax().text_range()))
+            .unwrap_or_else(|| self.ecj_name_range())
     }
 
     fn class_pos(&self) -> TextSize {
@@ -920,7 +922,9 @@ impl ClassCx<'_> {
                 let Some(imp) = self.implementation(&abs, origin) else {
                     continue;
                 };
-                if imp.owner == abs.owner && std::ptr::eq(imp.info, abs.info) {
+                if (imp.owner == abs.owner && std::ptr::eq(imp.info, abs.info))
+                    || (self.sources.options.ecj.active && imp.owner != origin)
+                {
                     continue;
                 }
                 if self.is_interface_class(imp.owner) != origin_interface
@@ -1206,22 +1210,7 @@ impl ClassCx<'_> {
                 }
             }
         }
-        if self.syms.ecj {
-            let mut pairs: Vec<(usize, usize)> = conflicts
-                .iter()
-                .map(|&(i, j)| (i.min(j), i.max(j)))
-                .collect();
-            pairs.sort_unstable();
-            pairs.dedup();
-            conflicts = pairs;
-        }
-        let at = self
-            .sources
-            .class_node(self.index)
-            .filter(|_| self.syms.ecj)
-            .and_then(ast::TypeDecl::cast)
-            .and_then(|d| crate::enter::decl_name(&d))
-            .map_or(TextRange::empty(self.class_pos()), |t| t.text_range());
+        let at = TextRange::empty(self.class_pos());
         let params = |m: &MethodInfo| {
             m.params
                 .iter()
@@ -1242,11 +1231,7 @@ impl ClassCx<'_> {
                 index: id2.index as usize,
                 info: s2,
             };
-            let key = if self.syms.ecj && k1 == k2 {
-                messages::CONCRETE_INHERITANCE_CONFLICT_SAME_TYPE
-            } else {
-                messages::CONCRETE_INHERITANCE_CONFLICT
-            };
+            let key = messages::CONCRETE_INHERITANCE_CONFLICT;
             out.push(
                 Diagnostic::error(key)
                     .arg(self.method_desc(&m1))
@@ -1461,20 +1446,6 @@ impl ClassCx<'_> {
                     continue;
                 }
                 if self.sources.options.ecj.active && !mt.is_same_type(t1, t2) {
-                    if compound.is_none()
-                        && (s1.flags.contains(Flags::DEFAULT) || s2.flags.contains(Flags::DEFAULT))
-                        && (!self.info.flags.contains(Flags::ABSTRACT)
-                            || !self.ecj_class_trumps(
-                                mt,
-                                if s1.flags.contains(Flags::DEFAULT) {
-                                    id1
-                                } else {
-                                    id2
-                                },
-                            ))
-                    {
-                        continue;
-                    }
                     let range = compound.unwrap_or_else(|| self.ecj_name_range());
                     out.push(
                         Diagnostic::error(crate::ecj_messages::INHERITED_INCOMPATIBLE_RETURN_TYPE)
@@ -1644,72 +1615,6 @@ impl ClassCx<'_> {
         order
     }
 
-    fn ecj_default_clash(
-        &self,
-        mt: &merapi_types::Types<'_>,
-        site: &Type,
-        name: Symbol,
-        s1: MethodId,
-        s2: MethodId,
-        both_default: bool,
-    ) -> Option<Diagnostic> {
-        let at = Span::new(self.file, self.ecj_name_range());
-        let owner = |c: ClassId| {
-            mt.as_super(site, c)
-                .map_or_else(|| self.types.class_display(c), |t| self.types.display(&t))
-        };
-        let shown = |id: MethodId| {
-            self.model
-                .method(id)
-                .map(|m| {
-                    m.params
-                        .iter()
-                        .map(|p| self.types.display(p))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default()
-        };
-        if both_default {
-            let mut roots: Vec<Type> = mt.supertype(site).into_iter().collect();
-            roots.extend(mt.interfaces(site));
-            let order = self.ecj_interface_order(mt, &roots);
-            let rank = |c: ClassId| order.iter().position(|&x| x == c).unwrap_or(usize::MAX);
-            let (a, b) = if rank(s1.class) > rank(s2.class) {
-                (s1, s2)
-            } else {
-                (s2, s1)
-            };
-            return Some(
-                Diagnostic::error(crate::ecj_messages::DUPLICATE_INHERITED_DEFAULT_METHODS)
-                    .arg(name.to_string())
-                    .arg(shown(a))
-                    .arg(shown(b))
-                    .arg(owner(a.class))
-                    .arg(owner(b.class))
-                    .at(at),
-            );
-        }
-        let generic_params = self.model.complete(s1.class).is_ok_and(|info| {
-            !info.type_params.is_empty()
-                && self.model.method(s1).is_some_and(|m| {
-                    m.params
-                        .iter()
-                        .any(|p| info.type_params.iter().any(|v| mentions_type_var(p, *v)))
-                })
-        });
-        if generic_params {
-            return None;
-        }
-        Some(
-            Diagnostic::error(crate::ecj_messages::INHERITED_DEFAULT_CONFLICTS_WITH_OTHER)
-                .arg(format!("{}({})", name, shown(s1)))
-                .arg(owner(s1.class))
-                .arg(owner(s2.class))
-                .at(at),
-        )
-    }
-
     pub fn check_default_method_clashes(&self) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let Some(mt) = self.types.mt else {
@@ -1721,10 +1626,6 @@ impl ClassCx<'_> {
         let mut reported: Vec<(Symbol, Vec<Type>)> = Vec::new();
         let order = self.closure_order();
         let rank = |c: ClassId| order.iter().position(|&x| x == c).unwrap_or(usize::MAX);
-        let ecj = self.sources.options.ecj.active;
-        if ecj && self.ecj_skips_inherited() {
-            return out;
-        }
         for &(name, id, info) in members {
             if !info.flags.contains(Flags::DEFAULT) || info.is_constructor() {
                 continue;
@@ -1784,15 +1685,7 @@ impl ClassCx<'_> {
                     (abstracts[0], "abstract and default")
                 };
                 let key = (name, mty.params.to_vec());
-                if ecj {
-                    if !reported.contains(&key)
-                        && let Some(d) =
-                            self.ecj_default_clash(mt, &site, name, s1, s2, defaults.len() > 1)
-                    {
-                        reported.push(key);
-                        out.push(d);
-                    }
-                } else if !reported.contains(&key) {
+                if !reported.contains(&key) {
                     reported.push(key);
                     let kind = if self.info.flags.contains(Flags::ANNOTATION) {
                         self.types.kind_name(self.class)
@@ -1821,57 +1714,6 @@ impl ClassCx<'_> {
             }
         }
         out
-    }
-
-    fn ecj_skips_inherited(&self) -> bool {
-        if self.info.is_interface()
-            || self.info.flags.contains(Flags::ABSTRACT)
-            || !self.info.interfaces.is_empty()
-        {
-            return false;
-        }
-        match &self.info.superclass {
-            Some(sup @ Type::Class(c)) => {
-                !parameterized(sup)
-                    && !self
-                        .model
-                        .complete(c.class)
-                        .is_ok_and(|i| i.flags.contains(Flags::ABSTRACT))
-            }
-            _ => true,
-        }
-    }
-
-    fn ecj_class_trumps(&self, mt: &merapi_types::Types<'_>, default: MethodId) -> bool {
-        let Some(info) = self.model.method(default) else {
-            return false;
-        };
-        let site = mt.declared_type(self.class);
-        let wanted = mt.method_type(&site, default);
-        for c in self.superclass_chain(self.class).into_iter().skip(1) {
-            for (id, m) in self.method_ids(c) {
-                if m.name != info.name
-                    || m.is_constructor()
-                    || m.flags.contains(Flags::STATIC)
-                    || !mt.is_inherited_in(id, self.class)
-                {
-                    continue;
-                }
-                let st = mt.method_type(&site, id);
-                let (from, to) = (st.tvar_types(), wanted.tvar_types());
-                if st.params.len() == wanted.params.len()
-                    && from.len() == to.len()
-                    && st
-                        .params
-                        .iter()
-                        .zip(wanted.params.iter())
-                        .all(|(a, b)| mt.is_same_type(&mt.subst(a, &from, &to), b))
-                {
-                    return m.flags.contains(Flags::ABSTRACT);
-                }
-            }
-        }
-        false
     }
 
     fn closure_order(&self) -> Vec<ClassId> {
@@ -2650,31 +2492,6 @@ pub(crate) fn array_dims(t: &Type) -> usize {
         t = c;
     }
     n
-}
-
-fn mentions_type_var(t: &Type, v: merapi_model::TypeVarId) -> bool {
-    match t {
-        Type::TypeVar(x) => *x == v,
-        Type::Class(c) => {
-            c.args.iter().any(|a| mentions_type_var(a, v))
-                || c.outer.as_ref().is_some_and(|o| mentions_type_var(o, v))
-        }
-        Type::Array(e) => mentions_type_var(e, v),
-        Type::Wildcard(w) => match &**w {
-            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
-                mentions_type_var(b, v)
-            }
-            merapi_model::Wildcard::Unbounded => false,
-        },
-        _ => false,
-    }
-}
-
-fn parameterized(t: &Type) -> bool {
-    match t {
-        Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(parameterized),
-        _ => false,
-    }
 }
 
 pub(crate) fn ecj_type_name_range(n: &merapi_syntax::SyntaxNode) -> Option<TextRange> {

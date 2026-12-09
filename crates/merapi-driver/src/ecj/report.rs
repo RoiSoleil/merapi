@@ -154,8 +154,9 @@ impl EcjReport {
                 0,
                 Some(label.span.file),
                 u32::from(label.span.range.start()),
+                u8::from(d.lint != Some("rawtypes")),
             ),
-            None => (1, None, 0),
+            None => (1, None, 0, 1),
         };
         all.sort_by_key(|d| rank(d));
         let mut out: Vec<Diagnostic> = Vec::with_capacity(all.len());

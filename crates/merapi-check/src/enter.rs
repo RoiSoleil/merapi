@@ -1750,7 +1750,12 @@ impl Sources {
                     .class_named(file.module, name)
                     .or_else(|| model.find(name));
                 let ecj = self.options.ecj.active;
-                let exists = found.is_some_and(|c| !ecj || model.class_module(c) != file.module);
+                let exists = found.is_some_and(|c| {
+                    !ecj || model.class_module(c) != file.module
+                        || self
+                            .class_index(c)
+                            .is_none_or(|i| self.classes()[i].file < file_index)
+                });
                 if exists {
                     let at = match pkg.name().filter(|_| ecj) {
                         Some(n) => Span::new(fid, n.syntax().text_range()),
@@ -1766,9 +1771,10 @@ impl Sources {
                             span(fid, pos, pos)
                         }
                     };
+                    let shown = if ecj { file.package.as_str() } else { name };
                     scope.diagnostics.push(
                         Diagnostic::error(messages::PKG_CLASHES_WITH_CLASS_OF_SAME_NAME)
-                            .arg(name.replace('/', "."))
+                            .arg(shown.replace('/', "."))
                             .at(at),
                     );
                 }
@@ -2185,13 +2191,26 @@ impl Sources {
                         && model.reads(file.module).contains(&f.module)
                         && model.exports(f.module, f.package, file.module)
                 };
-                let exists = self.files.iter().any(|f| {
+                let ecj = self.options.ecj.active;
+                let package_exists = if ecj {
+                    let in_sources = self.files.iter().any(|f| {
+                        f.module == file.module
+                            && (f.package.as_str() == full
+                                || f.package.as_str().starts_with(&prefix))
+                    });
+                    !in_sources && model.package_exists(model.lookup_package(file.module, &full))
+                } else {
+                    model.package_exists(model.lookup_package(file.module, &full))
+                };
+                let exists = self.files.iter().enumerate().any(|(k, f)| {
                     if f.module == file.module {
-                        f.package.as_str() == full || f.package.as_str().starts_with(&prefix)
+                        (!ecj || k < file_index)
+                            && (f.package.as_str() == full
+                                || f.package.as_str().starts_with(&prefix))
                     } else {
                         exported(f)
                     }
-                }) || model.package_exists(model.lookup_package(file.module, &full));
+                }) || package_exists;
                 if exists {
                     let ecj_name = self
                         .class_node(i)

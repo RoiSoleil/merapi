@@ -198,3 +198,53 @@ pub const EXPLICITLY_CLOSED_AUTOCLOSEABLE: MessageKey = ecj(
     "W4547",
     "Resource '{0}' should be managed by try-with-resource",
 );
+
+pub const MUST_IMPLEMENT_OVER_CONCRETE: MessageKey = ecj(
+    "W4554",
+    "The type {0} must implement the inherited abstract method {1} to override {2}",
+);
+
+pub const DUPLICATE_INHERITED_METHODS: MessageKey = ecj(
+    "W4555",
+    "Duplicate methods named {0} with the parameters ({1}) and ({2}) are inherited from the types {3} and {4}",
+);
+
+pub const DUPLICATE_PARAMETERIZED_METHODS: MessageKey = ecj(
+    "W4556",
+    "Duplicate methods named {0} with the parameters ({2}) and ({3}) are defined by the type {1}",
+);
+
+pub const STATIC_INHERITED_METHOD_CONFLICTS: MessageKey = ecj(
+    "W4557",
+    "The static method {0} conflicts with the abstract method in {1}",
+);
+
+pub const INHERITED_METHOD_REDUCES_VISIBILITY: MessageKey = ecj(
+    "W4558",
+    "The inherited method {0} cannot reduce the visibility of the public abstract method in {1}",
+);
+
+pub const INHERITED_EXCEPTION_INCOMPATIBLE: MessageKey = ecj(
+    "W4559",
+    "Exception {0} in throws clause of {1} is not compatible with {2}",
+);
+
+pub const VARARGS_CONFLICT: MessageKey = ecj(
+    "W4560",
+    "Varargs methods should only override or be overridden by other varargs methods unlike {2}.{0}({1}) and {4}.{0}({3})",
+);
+
+pub const INHERITED_NAME_CLASH: MessageKey = ecj(
+    "W4561",
+    "Name clash: The method {0}({1}) of type {2} has the same erasure as {0}({3}) of type {4} but does not override it",
+);
+
+pub const ABSTRACT_METHOD_CANNOT_BE_OVERRIDDEN: MessageKey = ecj(
+    "W4562",
+    "This class must implement the inherited abstract method {1}, but cannot override it since it is not visible from {0}. Either make the type abstract or make the inherited method visible",
+);
+
+pub const OVERRIDING_PACKAGE_DEFAULT_METHOD: MessageKey = ecj(
+    "W4563",
+    "The method {0} does not override the inherited method from {1} since it is private to a different package",
+);

@@ -130,6 +130,74 @@ class C extends B {
 ";
 
 #[test]
+fn package_private_methods_read_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[
+            ("P.java", "package a; public class P { void m() {} }\n"),
+            (
+                "A.java",
+                "package a; public abstract class A { abstract void m(); }\n",
+            ),
+            ("R.java", "package b; class R extends a.P { void m() {} }\n"),
+            ("B.java", "package b; class B extends a.A { }\n"),
+            (
+                "O.java",
+                "package p; public class O { public abstract static class SA { abstract void sm(); } public static class SB { void sm() {} } }\n",
+            ),
+            (
+                "P2.java",
+                "package p; public abstract class P2 { abstract void m2(); }\n",
+            ),
+            (
+                "Q.java",
+                "package p; public abstract class Q<T> extends P2 { public void n() {} }\n",
+            ),
+            ("C.java", "package q; class C extends p.O.SA { }\n"),
+            (
+                "D.java",
+                "package q; class D extends p.O.SB { public void sm() {} }\n",
+            ),
+            (
+                "F.java",
+                "package q; class F { Object o = new p.Q<String>() { }; }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    let messages: Vec<&str> = lines
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !line.contains("WARNING in "))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "The method R.m() does not override the inherited method from P since it is private to a different package",
+            "This class must implement the inherited abstract method A.m(), but cannot override it since it is not visible from B. Either make the type abstract or make the inherited method visible",
+            "This class must implement the inherited abstract method O.SA.sm(), but cannot override it since it is not visible from C. Either make the type abstract or make the inherited method visible",
+            "The method D.sm() does not override the inherited method from O.SB since it is private to a different package",
+            "This class must implement the inherited abstract method P2.m2(), but cannot override it since it is not visible from new Q(){}. Either make the type abstract or make the inherited method visible",
+        ]
+    );
+}
+
+#[test]
+fn package_collision_names_the_full_package_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[
+            ("q.java", "package p; class q {}\n"),
+            ("A.java", "package p.q.r; class A {}\n"),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, ["The package p.q.r collides with a type"]);
+}
+
+#[test]
 fn early_field_assignments_read_like_ecj_before_flexible_constructors() {
     let Some(lines) = ecj_problems(&[("C.java", EARLY_ASSIGN)], &["--release", "21"]) else {
         return;
@@ -522,6 +590,37 @@ enum NE implements NIW {
 }
 interface NRW { String w(); }
 record NR(int x) implements NIW, NRW { }
+interface NRI { String x(); long y(); }
+record NR2(int x, int y) implements NRI {
+    public int y() { return y; }
+}
+interface V1 { void v(String... s); }
+class V2 { public void v(String[] s) {} }
+class V3 extends V2 implements V1 {}
+interface U1 { <N extends Number> N u(); }
+class U2 { public Integer u() { return 1; } }
+class U3 extends U2 implements U1 {}
+interface H1<T> { Integer h(String s); }
+interface H2<T> { default String h(String s) { return ""; } }
+interface H3<T> { default <N extends Number> Integer h(java.util.List l) { return 1; } }
+class H4<U> { protected int h(java.util.List l) { return 0; } }
+abstract class H5 extends H4<String> implements H1<String>, H2<String>, H3<String> {}
+interface GU { java.util.List<String> gu(); }
+class GUS { public java.util.List gu() { return null; } }
+class GUT extends GUS implements GU {}
+interface GV { void gv(); }
+class GW<E> implements GV {}
+class GO<T> {
+    class GI {
+        public T gm(T t) { return null; }
+        public String gm(java.util.List l) { return null; }
+    }
+}
+class GC extends GO<java.util.List<String>>.GI {
+    GC(GO<java.util.List<String>> o) { o.super(); }
+}
+interface JR { <T> T jr(java.util.List l); }
+class JRC implements JR { public Object jr(java.util.List l) { return null; } }
 "#;
 
 const INHERITED_EXPECTED: &str = r#"----------
@@ -645,7 +744,87 @@ The return type is incompatible with NIW.w()
 	       ^^
 The default method w() inherited from NIW conflicts with another method inherited from NRW
 ----------
-24 problems (24 errors)
+25. ERROR in X.java (at line 72)
+	record NR2(int x, int y) implements NRI {
+	       ^^^
+The return type is incompatible with NRI.x()
+----------
+26. ERROR in X.java (at line 73)
+	public int y() { return y; }
+	       ^^^
+The return type is incompatible with NRI.y()
+----------
+27. WARNING in X.java (at line 77)
+	class V3 extends V2 implements V1 {}
+	      ^^
+Varargs methods should only override or be overridden by other varargs methods unlike V2.v(String[]) and V1.v(String...)
+----------
+28. WARNING in X.java (at line 80)
+	class U3 extends U2 implements U1 {}
+	      ^^
+Type safety: The return type Integer for u() from the type U2 needs unchecked conversion to conform to N from the type U1
+----------
+29. WARNING in X.java (at line 83)
+	interface H3<T> { default <N extends Number> Integer h(java.util.List l) { return 1; } }
+	                                                       ^^^^^^^^^^^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+30. WARNING in X.java (at line 84)
+	class H4<U> { protected int h(java.util.List l) { return 0; } }
+	                              ^^^^^^^^^^^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+31. ERROR in X.java (at line 85)
+	abstract class H5 extends H4<String> implements H1<String>, H2<String>, H3<String> {}
+	               ^^
+The return types are incompatible for the inherited methods H3<String>.h(List), H4<String>.h(List)
+----------
+32. ERROR in X.java (at line 85)
+	abstract class H5 extends H4<String> implements H1<String>, H2<String>, H3<String> {}
+	               ^^
+The default method h(String) inherited from H2<String> conflicts with another method inherited from H1<String>
+----------
+33. WARNING in X.java (at line 87)
+	class GUS { public java.util.List gu() { return null; } }
+	                   ^^^^^^^^^^^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+34. WARNING in X.java (at line 88)
+	class GUT extends GUS implements GU {}
+	      ^^^
+Type safety: The return type List for gu() from the type GUS needs unchecked conversion to conform to List<String> from the type GU
+----------
+35. ERROR in X.java (at line 90)
+	class GW<E> implements GV {}
+	      ^^
+The type GW<E> must implement the inherited abstract method GV.gv()
+----------
+36. WARNING in X.java (at line 94)
+	public String gm(java.util.List l) { return null; }
+	                 ^^^^^^^^^^^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+37. ERROR in X.java (at line 97)
+	class GC extends GO<java.util.List<String>>.GI {
+	      ^^
+Duplicate methods named gm with the parameters (List) and (T) are defined by the type GO<List<String>>.GI
+----------
+38. WARNING in X.java (at line 100)
+	interface JR { <T> T jr(java.util.List l); }
+	                        ^^^^^^^^^^^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+39. WARNING in X.java (at line 101)
+	class JRC implements JR { public Object jr(java.util.List l) { return null; } }
+	                                 ^^^^^^
+Type safety: The return type Object for jr(List) from the type JRC needs unchecked conversion to conform to T from the type JR
+----------
+40. WARNING in X.java (at line 101)
+	class JRC implements JR { public Object jr(java.util.List l) { return null; } }
+	                                           ^^^^^^^^^^^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+40 problems (30 errors, 10 warnings)
 "#;
 
 #[test]
@@ -674,4 +853,39 @@ fn inherited_method_problems_read_like_ecj() {
         + &String::from_utf8_lossy(&output.stderr);
     let prefix = format!("{}/", work.path().display());
     assert_eq!(text.replace(&prefix, ""), INHERITED_EXPECTED);
+}
+
+#[test]
+fn deep_hierarchies_read_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let mut source = String::from("abstract class D0 { abstract void m(); }\n");
+    for i in 1..70 {
+        source.push_str(&format!("abstract class D{i} extends D{} {{ }}\n", i - 1));
+    }
+    source.push_str("class D70 extends D69 { }\n");
+    std::fs::write(work.path().join("D70.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .args([
+            "--mode=ecj",
+            "--release",
+            "21",
+            "-proceedOnError",
+            "-d",
+            "none",
+            "D70.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(
+        text.contains("The type D70 must implement the inherited abstract method D0.m()"),
+        "{text}"
+    );
 }

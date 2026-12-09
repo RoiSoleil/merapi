@@ -1,0 +1,1658 @@
+use merapi_diag::Diagnostic;
+use merapi_model::{ClassId, Flags, MethodId, Type};
+use merapi_span::{Span, Symbol, TextRange};
+use merapi_syntax::ast::{self, AstNode};
+use merapi_types::{MethodType, Warner};
+
+use crate::attr::ClassCx;
+use crate::ecj_messages as em;
+use crate::enter::MethodSource;
+
+#[derive(Clone)]
+struct Mb {
+    id: MethodId,
+    name: Symbol,
+    decl: Type,
+    sig: MethodType,
+    flags: Flags,
+    generic: Option<bool>,
+}
+
+fn selector_order(names: &[Symbol]) -> Vec<usize> {
+    fn hash(s: &str) -> usize {
+        let mut h: i32 = 1;
+        for c in s.encode_utf16() {
+            h = h.wrapping_mul(31).wrapping_add(c as i32);
+        }
+        (h & 0x7FFF_FFFF) as usize
+    }
+    fn table(size: usize) -> (usize, Vec<Option<usize>>) {
+        let mut extra = (size as f32 * 1.75) as usize;
+        if extra == size {
+            extra += 1;
+        }
+        (size, vec![None; extra.max(1)])
+    }
+    fn put(slots: &mut [Option<usize>], key: usize, h: usize) {
+        let len = slots.len();
+        let mut index = h % len;
+        while slots[index].is_some() {
+            index = (index + 1) % len;
+        }
+        slots[index] = Some(key);
+    }
+    let hashes: Vec<usize> = names.iter().map(|n| hash(n.as_str())).collect();
+    let (mut threshold, mut slots) = table(51);
+    for (count, key) in (0..names.len()).enumerate() {
+        put(&mut slots, key, hashes[key]);
+        if count + 1 > threshold {
+            let (t, mut fresh) = table((count + 1) * 2);
+            for k in slots.iter().rev().flatten() {
+                put(&mut fresh, *k, hashes[*k]);
+            }
+            threshold = t;
+            slots = fresh;
+        }
+    }
+    slots.into_iter().rev().flatten().collect()
+}
+
+pub struct Reporting {
+    pub at: Span,
+    pub shown: String,
+    pub constant: Option<String>,
+}
+
+struct Verifier<'c, 'a> {
+    cx: &'c ClassCx<'a>,
+    mt: &'a merapi_types::Types<'a>,
+    this: Type,
+    superclass: Option<Type>,
+    interfaces: Vec<Type>,
+    is_interface: bool,
+    is_abstract: bool,
+    rep: Reporting,
+    out: Vec<Diagnostic>,
+}
+
+impl ClassCx<'_> {
+    pub fn ecj_verify_methods(&self, rep: Reporting) -> Vec<Diagnostic> {
+        let Some(mt) = self.types.mt else {
+            return Vec::new();
+        };
+        if self.info.flags.contains(Flags::ANNOTATION) {
+            return Vec::new();
+        }
+        let this = mt.declared_type(self.class);
+        let is_interface = self.info.is_interface();
+        let superclass = if is_interface {
+            Some(Type::class(self.syms.object))
+        } else {
+            mt.supertype(&this)
+        };
+        let mut v = Verifier {
+            cx: self,
+            mt,
+            interfaces: mt.interfaces(&this),
+            this,
+            superclass,
+            is_interface,
+            is_abstract: false,
+            rep,
+            out: Vec::new(),
+        };
+        v.is_abstract = v.class_is_abstract(self.class);
+        v.verify();
+        v.out
+    }
+}
+
+impl Verifier<'_, '_> {
+    fn class_is_abstract(&self, c: ClassId) -> bool {
+        let Ok(info) = self.cx.model.complete(c) else {
+            return false;
+        };
+        if info.is_interface() || info.flags.contains(Flags::ABSTRACT) {
+            return true;
+        }
+        if !info.flags.contains(Flags::ENUM) {
+            return false;
+        }
+        let own_abstract = info
+            .methods
+            .iter()
+            .any(|m| m.flags.contains(Flags::ABSTRACT));
+        if own_abstract {
+            return true;
+        }
+        let Some(index) = self.cx.sources.class_index(c) else {
+            return false;
+        };
+        let constants = self.cx.sources.enum_constants(index);
+        !constants.is_empty()
+            && !info.interfaces.is_empty()
+            && constants.iter().all(|k| k.body().is_some())
+    }
+
+    fn superclass_of(&self, c: ClassId) -> Option<ClassId> {
+        self.cx
+            .model
+            .complete(c)
+            .ok()
+            .and_then(|i| i.superclass_id())
+    }
+
+    fn is_iface(&self, c: ClassId) -> bool {
+        self.cx.types.is_interface(c)
+    }
+
+    fn make(&self, decl: &Type, id: MethodId) -> Option<Mb> {
+        let info = self.cx.model.method(id)?;
+        Some(Mb {
+            id,
+            name: info.name,
+            decl: decl.clone(),
+            sig: self.plain_sig(self.mt.method_type(decl, id)),
+            flags: info.flags,
+            generic: None,
+        })
+    }
+
+    fn plain(&self, t: &Type) -> Type {
+        match t {
+            Type::Class(c) if !c.args.is_empty() => {
+                let args: Box<[Type]> = if self.mt.is_generic(c.class) {
+                    c.args.iter().map(|a| self.plain(a)).collect()
+                } else {
+                    Box::new([])
+                };
+                Type::Class(std::sync::Arc::new(merapi_model::ClassType {
+                    class: c.class,
+                    args,
+                    outer: c.outer.clone(),
+                }))
+            }
+            Type::Array(e) => Type::Array(std::sync::Arc::new(self.plain(e))),
+            _ => t.clone(),
+        }
+    }
+
+    fn plain_sig(&self, mut sig: MethodType) -> MethodType {
+        sig.params = sig.params.iter().map(|p| self.plain(p)).collect();
+        sig.ret = self.plain(&sig.ret);
+        sig
+    }
+
+    fn original(&self, m: &Mb) -> Mb {
+        let decl = self.mt.declared_type(m.id.class);
+        Mb {
+            sig: self
+                .mt
+                .declared_method_type(m.id)
+                .map_or_else(|| m.sig.clone(), |s| self.plain_sig(s)),
+            decl,
+            generic: None,
+            ..m.clone()
+        }
+    }
+
+    fn same(&self, a: &Mb, b: &Mb) -> bool {
+        a.id == b.id
+            && a.decl == b.decl
+            && a.generic.is_some() == b.generic.is_some()
+            && a.sig.params == b.sig.params
+    }
+
+    fn is_original(&self, m: &Mb) -> bool {
+        m.generic.is_none() && m.decl == self.mt.declared_type(m.id.class)
+    }
+
+    fn is_raw(&self, t: &Type) -> bool {
+        self.mt.is_raw(t)
+    }
+
+    fn is_parameterized_actual(&self, t: &Type) -> bool {
+        matches!(t, Type::Class(c) if !c.args.is_empty())
+            && *t
+                != self
+                    .mt
+                    .declared_type(t.class_id().unwrap_or(self.cx.syms.object))
+    }
+
+    fn is_parameterized_type(&self, t: &Type) -> bool {
+        match t {
+            Type::Class(c) => {
+                !self.is_raw(t)
+                    && (!c.args.is_empty()
+                        || c.outer
+                            .as_ref()
+                            .is_some_and(|outer| self.is_parameterized_type(outer)))
+            }
+            _ => false,
+        }
+    }
+
+    fn abstract_(m: &Mb) -> bool {
+        m.flags.contains(Flags::ABSTRACT)
+    }
+
+    fn default_method(m: &Mb) -> bool {
+        m.flags.contains(Flags::DEFAULT)
+    }
+
+    fn static_(m: &Mb) -> bool {
+        m.flags.contains(Flags::STATIC)
+    }
+
+    fn package_private(m: &Mb) -> bool {
+        !m.flags.intersects(Flags(
+            Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0,
+        ))
+    }
+
+    fn same_type(&self, a: &Type, b: &Type) -> bool {
+        a == b || self.mt.is_same_type(a, b)
+    }
+
+    fn leaf(t: &Type) -> &Type {
+        match t {
+            Type::Array(e) => Self::leaf(e),
+            _ => t,
+        }
+    }
+
+    fn dims(t: &Type) -> usize {
+        match t {
+            Type::Array(e) => 1 + Self::dims(e),
+            _ => 0,
+        }
+    }
+
+    fn params_equal(&self, one: &Mb, two: &Mb) -> bool {
+        let (a, b) = (&one.sig.params, &two.sig.params);
+        if a.len() != b.len() {
+            return false;
+        }
+        let raw_equiv = |x: &Type, y: &Type| {
+            let lx = Self::leaf(x);
+            self.is_raw(lx)
+                && Self::dims(x) == Self::dims(y)
+                && lx.class_id().is_some()
+                && lx.class_id() == Self::leaf(y).class_id()
+        };
+        let mut i = 0;
+        let mut raw_mode = false;
+        while i < a.len() {
+            if !self.same_type(&a[i], &b[i]) {
+                if raw_equiv(&a[i], &b[i]) {
+                    if !one.sig.tvars.is_empty() {
+                        return false;
+                    }
+                    if a[..i]
+                        .iter()
+                        .any(|p| self.is_parameterized_actual(Self::leaf(p)))
+                    {
+                        return false;
+                    }
+                    raw_mode = true;
+                    break;
+                }
+                return false;
+            }
+            i += 1;
+        }
+        if raw_mode {
+            for j in i + 1..a.len() {
+                if !self.same_type(&a[j], &b[j]) {
+                    if raw_equiv(&a[j], &b[j]) {
+                        continue;
+                    }
+                    return false;
+                } else if self.is_parameterized_actual(Self::leaf(&a[j])) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn erasures_equal(&self, a: &Mb, b: &Mb) -> bool {
+        a.sig.params.len() == b.sig.params.len()
+            && a.sig
+                .params
+                .iter()
+                .zip(b.sig.params.iter())
+                .all(|(x, y)| self.mt.erasure(x) == self.mt.erasure(y))
+    }
+
+    fn has_substituted_params(&self, m: &Mb) -> bool {
+        if let Some(base) = m.generic {
+            return base;
+        }
+        if self.is_original(m) {
+            return false;
+        }
+        let Some(orig) = self.mt.declared_method_type(m.id) else {
+            return false;
+        };
+        orig.params
+            .iter()
+            .zip(m.sig.params.iter())
+            .any(|(a, b)| a != b)
+    }
+
+    fn has_params(t: &Type) -> bool {
+        match t {
+            Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(Self::has_params),
+            _ => false,
+        }
+    }
+
+    fn has_generic_signature(&self, m: &Mb) -> bool {
+        let Some(d) = self.mt.declared_method_type(m.id) else {
+            return false;
+        };
+        let generic = |t: &Type| -> bool {
+            match Self::leaf(t) {
+                Type::TypeVar(_) => true,
+                t @ Type::Class(_) => Self::has_params(t),
+                _ => false,
+            }
+        };
+        !d.tvars.is_empty()
+            || d.params.iter().any(generic)
+            || generic(&d.ret)
+            || d.throws.iter().any(generic)
+    }
+
+    fn has_generic_parameter(&self, m: &Mb) -> bool {
+        if !self.has_generic_signature(m) {
+            return false;
+        }
+        m.sig.params.iter().any(|p| match Self::leaf(p) {
+            Type::TypeVar(_) => true,
+            t @ Type::Class(_) => Self::has_params(t),
+            _ => false,
+        })
+    }
+
+    fn as_raw_method(&self, m: &Mb) -> Mb {
+        let from = m.sig.tvar_types();
+        let to: Vec<Type> = from.iter().map(|t| self.mt.erasure(t)).collect();
+        self.substituted(m, &from, &to)
+    }
+
+    fn substituted(&self, m: &Mb, from: &[Type], to: &[Type]) -> Mb {
+        let sig = MethodType {
+            tvars: Box::new([]),
+            bounds: None,
+            params: m
+                .sig
+                .params
+                .iter()
+                .map(|p| self.mt.subst(p, from, to))
+                .collect(),
+            ret: self.mt.subst(&m.sig.ret, from, to),
+            throws: m
+                .sig
+                .throws
+                .iter()
+                .map(|p| self.mt.subst(p, from, to))
+                .collect(),
+        };
+        Mb {
+            sig,
+            generic: Some(self.has_substituted_params(m)),
+            ..m.clone()
+        }
+    }
+
+    fn compute_substitute(&self, inherited: &Mb, current: &Mb) -> Option<Mb> {
+        if current.sig.params.len() != inherited.sig.params.len() {
+            return None;
+        }
+        let itv = &inherited.sig.tvars;
+        if itv.is_empty() {
+            return Some(inherited.clone());
+        }
+        let ctv = &current.sig.tvars;
+        if ctv.is_empty() {
+            return Some(self.as_raw_method(inherited));
+        }
+        if ctv.len() != itv.len() {
+            return Some(inherited.clone());
+        }
+        let from = inherited.sig.tvar_types();
+        let to = current.sig.tvar_types();
+        for i in 0..itv.len() {
+            let ib: Vec<Type> = self
+                .mt
+                .tvar_bounds_in(&inherited.sig, i)
+                .iter()
+                .map(|b| self.mt.subst(b, &from, &to))
+                .collect();
+            let cb = self.mt.tvar_bounds_in(&current.sig, i);
+            let object = Type::class(self.cx.syms.object);
+            let norm =
+                |v: Vec<Type>| -> Vec<Type> { v.into_iter().filter(|t| *t != object).collect() };
+            let (ib, cb) = (norm(ib), norm(cb));
+            if ib.len() != cb.len() || !ib.iter().all(|x| cb.iter().any(|y| self.same_type(x, y))) {
+                return Some(inherited.clone());
+            }
+        }
+        Some(self.substituted(inherited, &from, &to))
+    }
+
+    fn is_subst_param_subsig(&self, method: &Mb, sub: &Mb) -> bool {
+        if !self.params_equal(method, sub) {
+            if self.has_substituted_params(sub) && self.erasures_equal(method, sub) {
+                return method.sig.tvars.is_empty() && !self.has_generic_parameter(method);
+            }
+            if self.is_raw(&method.decl)
+                && self.is_raw(&sub.decl)
+                && self.has_substituted_params(method)
+                && self.has_substituted_params(sub)
+            {
+                return self.methods_compatible(method, sub);
+            }
+            return false;
+        }
+        if sub.generic.is_some() {
+            if !method.sig.tvars.is_empty() {
+                return true;
+            }
+            return !self.has_generic_parameter(method);
+        }
+        method.sig.tvars.is_empty()
+    }
+
+    fn is_param_subsig(&self, method: &Mb, inherited: &Mb) -> bool {
+        self.compute_substitute(inherited, method)
+            .is_some_and(|s| self.is_subst_param_subsig(method, &s))
+    }
+
+    fn find_original_inherited(&self, one: &Mb, inherited: &Mb) -> Option<Mb> {
+        let orig = self.original(inherited);
+        let site = self.mt.declared_type(one.id.class);
+        let sup = self.mt.as_super(&site, orig.id.class)?;
+        if sup == orig.decl {
+            return Some(orig);
+        }
+        self.make(&sup, orig.id)
+    }
+
+    fn methods_compatible(&self, one: &Mb, two: &Mb) -> bool {
+        let one = self.original(one);
+        let Some(two) = self.find_original_inherited(&one, two) else {
+            return false;
+        };
+        self.is_param_subsig(&one, &two)
+    }
+
+    fn compatible(&self, t: &Type, s: &Type) -> bool {
+        if self.same_type(t, s) {
+            return true;
+        }
+        if t.is_primitive() || s.is_primitive() {
+            return false;
+        }
+        self.mt.is_subtype_unchecked(t, s, &mut Warner::new())
+    }
+
+    fn return_types_compatible(&self, one: &Mb, two: &Mb) -> bool {
+        if self.same_type(&one.sig.ret, &two.sig.ret) {
+            return true;
+        }
+        if one.sig.ret.is_primitive() {
+            return false;
+        }
+        if one.id.class == self.cx.syms.object {
+            return self.compatible(&two.sig.ret, &one.sig.ret);
+        }
+        self.compatible(&one.sig.ret, &two.sig.ret)
+    }
+
+    fn acceptable_return_type_override(&self, current: &Mb, inherited: &Mb) -> bool {
+        if self.is_raw(&inherited.decl) {
+            return true;
+        }
+        let original = self.original(inherited);
+        let inherited_ret = Self::leaf(&original.sig.ret);
+        let current_ret = Self::leaf(&current.sig.ret);
+        if self.is_parameterized_actual(inherited_ret) {
+            return !self.is_raw(current_ret);
+        }
+        if matches!(current_ret, Type::TypeVar(_))
+            && self.same_type(current_ret, Self::leaf(&inherited.sig.ret))
+        {
+            return true;
+        }
+        if let Type::TypeVar(v) = inherited_ret
+            && original.sig.tvars.iter().any(|x| x == v)
+        {
+            return false;
+        }
+        true
+    }
+
+    fn unsafe_return_warning(&mut self, current: &Mb, inherited: &Mb) {
+        let original = self.original(current);
+        let d = Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_RET)
+            .arg(String::new())
+            .arg(self.type_str(&current.sig.ret))
+            .arg(self.type_str(&inherited.sig.ret))
+            .arg(current.name.to_string())
+            .arg(self.params_str(&original, &original.sig.params))
+            .arg(self.type_str(&current.decl))
+            .arg(self.type_str(&inherited.decl))
+            .arg(String::new())
+            .arg(self.type_str(&current.sig.ret))
+            .arg(self.type_str(&inherited.sig.ret))
+            .at(self.rep.at)
+            .lint("unchecked");
+        self.out.push(d);
+    }
+
+    fn package_of(&self, c: ClassId) -> merapi_model::PackageId {
+        self.cx.model.class_package(c)
+    }
+
+    fn could_override(&self, method: &Mb, inherited: &Mb) -> bool {
+        if method.name != inherited.name
+            || self.same(method, inherited)
+            || Self::static_(method)
+            || Self::static_(inherited)
+            || inherited.flags.contains(Flags::PRIVATE)
+        {
+            return false;
+        }
+        if Self::package_private(inherited)
+            && self.package_of(method.id.class) != self.package_of(inherited.id.class)
+        {
+            return false;
+        }
+        if !method.flags.contains(Flags::PUBLIC) {
+            if inherited.flags.contains(Flags::PUBLIC) {
+                return false;
+            }
+            if inherited.flags.contains(Flags::PROTECTED)
+                && !method.flags.contains(Flags::PROTECTED)
+            {
+                return false;
+            }
+        }
+        method.sig.params.len() == inherited.sig.params.len()
+    }
+
+    fn does_override(&self, method: &Mb, inherited: &Mb) -> bool {
+        self.could_override(method, inherited) && self.methods_compatible(method, inherited)
+    }
+
+    fn implements_interface(&self, c: ClassId, iface: ClassId, hierarchy: bool) -> bool {
+        if c == iface {
+            return true;
+        }
+        let mut visit: Vec<ClassId> = Vec::new();
+        let mut cur = Some(c);
+        while let Some(k) = cur {
+            if let Ok(info) = self.cx.model.complete(k) {
+                for i in info.interfaces.iter().filter_map(Type::class_id) {
+                    if !visit.contains(&i) {
+                        visit.push(i);
+                    }
+                }
+            }
+            if !hierarchy {
+                break;
+            }
+            cur = self.superclass_of(k);
+        }
+        let mut i = 0;
+        while i < visit.len() {
+            let k = visit[i];
+            if k == iface {
+                return true;
+            }
+            if let Ok(info) = self.cx.model.complete(k) {
+                for s in info.interfaces.iter().filter_map(Type::class_id) {
+                    if !visit.contains(&s) {
+                        visit.push(s);
+                    }
+                }
+            }
+            i += 1;
+        }
+        false
+    }
+
+    fn interface_method_implemented(&self, inherited: &Mb, existing: &Mb) -> bool {
+        if !self.is_original(inherited) && self.is_iface(existing.id.class) {
+            return false;
+        }
+        let Some(inherited) = self.compute_substitute(inherited, existing) else {
+            return false;
+        };
+        if !self.does_override(existing, &inherited) {
+            return false;
+        }
+        self.same_type(&inherited.sig.ret, &existing.sig.ret)
+            || (self.this != existing.decl
+                && !self.is_iface(existing.id.class)
+                && self.return_types_compatible(existing, &inherited))
+    }
+
+    fn can_differ_in_erasure(&self, overriding: &Mb, inherited: &Mb) -> bool {
+        !self.erasures_equal(overriding, inherited) && !self.is_raw(&overriding.decl)
+    }
+
+    fn is_method_subsignature(&self, method: &Mb, inherited: &Mb) -> bool {
+        if method.name != inherited.name {
+            return false;
+        }
+        let method = if self.is_parameterized_type(&method.decl) {
+            self.original(method)
+        } else {
+            method.clone()
+        };
+        let orig = self.find_original_inherited(&method, inherited);
+        self.is_param_subsig(&method, orig.as_ref().unwrap_or(inherited))
+    }
+
+    fn methods_of(&self, c: ClassId) -> Vec<MethodId> {
+        let Ok(info) = self.cx.model.complete(c) else {
+            return Vec::new();
+        };
+        info.methods
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                !m.is_constructor()
+                    && !m.is_static_init()
+                    && !m.flags.contains(Flags::BRIDGE)
+                    && !crate::check::is_unentered_synthetic(m)
+                    && !m.name.as_str().starts_with("lambda$")
+            })
+            .map(|(i, _)| MethodId {
+                class: c,
+                index: i as u32,
+            })
+            .collect()
+    }
+
+    fn collect_interfaces(&self, ifaces: &[Type], seen: &mut Vec<Type>) {
+        for t in ifaces {
+            if !seen.contains(t) {
+                seen.push(t.clone());
+                self.collect_interfaces(&self.mt.interfaces(t), seen);
+            }
+        }
+    }
+
+    fn sort_types(&self, types: Vec<Type>) -> Vec<Type> {
+        let mut input: Vec<Option<Type>> = types.into_iter().map(Some).collect();
+        let mut output = Vec::new();
+        for i in 0..input.len() {
+            self.sort_one(&mut input, i, &mut output);
+        }
+        output
+    }
+
+    fn sort_one(&self, input: &mut Vec<Option<Type>>, i: usize, output: &mut Vec<Type>) {
+        let Some(t) = input[i].clone() else {
+            return;
+        };
+        let mut supers: Vec<Type> = Vec::new();
+        if let Some(s) = self.mt.supertype(&t) {
+            supers.push(s);
+        }
+        supers.extend(self.mt.interfaces(&t));
+        for s in supers {
+            if s.class_id() == Some(self.cx.syms.object) {
+                continue;
+            }
+            if let Some(j) = input.iter().position(|x| x.as_ref() == Some(&s)) {
+                self.sort_one(input, j, output);
+            }
+        }
+        if input[i].is_some() {
+            output.push(t);
+            input[i] = None;
+        }
+    }
+
+    fn compute_inherited(&mut self) -> Vec<(Symbol, Vec<Mb>)> {
+        let mut table: Vec<(Symbol, Vec<Mb>)> = Vec::new();
+        let mut non_visible: Vec<(Symbol, Vec<Mb>)> = Vec::new();
+        let this_pkg = self.package_of(self.cx.class);
+        let mut st = self.superclass.clone();
+        let mut seen: Vec<ClassId> = Vec::new();
+        while let Some(t) = st {
+            let Some(c) = t.class_id() else {
+                break;
+            };
+            if seen.contains(&c) {
+                break;
+            }
+            seen.push(c);
+            'next: for id in self.methods_of(c).into_iter().rev() {
+                let Some(m) = self.make(&t, id) else {
+                    continue;
+                };
+                if m.flags.contains(Flags::PRIVATE) {
+                    continue;
+                }
+                let slot = table.iter().position(|(n, _)| *n == m.name);
+                if let Some(s) = slot {
+                    for e in &table[s].1 {
+                        if e.decl != m.decl
+                            && self.methods_compatible(e, &m)
+                            && !self.can_differ_in_erasure(e, &m)
+                        {
+                            if Self::package_private(&m) && Self::abstract_(&m) {
+                                self.check_package_private_abstract_method(&m);
+                            }
+                            if Self::package_private(&m)
+                                && !Self::abstract_(&m)
+                                && self.package_of(e.id.class) != self.package_of(m.id.class)
+                                && this_pkg == self.package_of(m.id.class)
+                                && !self.return_types_compatible(&m, e)
+                            {
+                                continue;
+                            }
+                            continue 'next;
+                        }
+                    }
+                }
+                if !Self::package_private(&m) || self.package_of(m.id.class) == this_pkg {
+                    match slot {
+                        Some(s) => table[s].1.push(m),
+                        None => table.push((m.name, vec![m])),
+                    }
+                } else {
+                    if let Some(s) = non_visible.iter().position(|(n, _)| *n == m.name) {
+                        if Self::abstract_(&m)
+                            && non_visible[s]
+                                .1
+                                .iter()
+                                .any(|e| self.methods_compatible(e, &m))
+                        {
+                            continue 'next;
+                        }
+                        non_visible[s].1.push(m.clone());
+                    } else {
+                        non_visible.push((m.name, vec![m.clone()]));
+                    }
+                    if Self::abstract_(&m) && !self.is_abstract {
+                        self.abstract_method_cannot_be_overridden(&m);
+                    }
+                    if !Self::static_(&m) {
+                        let current = self.current_methods(m.name);
+                        if let Some(local) = current
+                            .iter()
+                            .find(|c| !Self::static_(c) && self.methods_compatible(c, &m))
+                        {
+                            self.overriding_package_default_method(local, &m);
+                        }
+                    }
+                }
+            }
+            st = self.mt.supertype(&t);
+        }
+        let mut list = Vec::new();
+        self.collect_interfaces(&self.interfaces, &mut list);
+        let mut cur = self.superclass.clone();
+        let mut seen = Vec::new();
+        while let Some(t) = cur {
+            let Some(c) = t.class_id() else {
+                break;
+            };
+            if c == self.cx.syms.object || seen.contains(&c) {
+                break;
+            }
+            seen.push(c);
+            self.collect_interfaces(&self.mt.interfaces(&t), &mut list);
+            cur = self.mt.supertype(&t);
+        }
+        let sorted = if list.len() > 1 {
+            self.sort_types(list)
+        } else {
+            list
+        };
+        for t in sorted.iter().rev() {
+            let Some(c) = t.class_id() else {
+                continue;
+            };
+            'next_i: for id in self.methods_of(c).into_iter().rev() {
+                let Some(m) = self.make(t, id) else {
+                    continue;
+                };
+                if Self::static_(&m) || m.flags.contains(Flags::PRIVATE) {
+                    continue;
+                }
+                match table.iter().position(|(n, _)| *n == m.name) {
+                    None => table.push((m.name, vec![m])),
+                    Some(s) => {
+                        for e in &table[s].1 {
+                            if self.interface_method_implemented(&m, e)
+                                && !self.can_differ_in_erasure(e, &m)
+                            {
+                                continue 'next_i;
+                            }
+                        }
+                        table[s].1.push(m);
+                    }
+                }
+            }
+        }
+        table
+    }
+
+    fn check_package_private_abstract_method(&mut self, m: &Mb) {
+        let necessary = self.package_of(m.id.class);
+        if necessary == self.package_of(self.cx.class) {
+            return;
+        }
+        let mut sup = self.superclass.clone();
+        let mut seen = Vec::new();
+        loop {
+            let Some(t) = sup else {
+                return;
+            };
+            let Some(c) = t.class_id() else {
+                return;
+            };
+            if seen.contains(&c) {
+                return;
+            }
+            seen.push(c);
+            if self.cx.model.complete(c).is_err() {
+                return;
+            }
+            if !self.class_is_abstract(c) {
+                return;
+            }
+            if necessary == self.package_of(c) {
+                let found = self.methods_of(c).into_iter().any(|id| {
+                    let Some(info) = self.cx.model.method(id) else {
+                        return false;
+                    };
+                    if info.name != m.name
+                        || info.flags.contains(Flags::PRIVATE)
+                        || info.is_constructor()
+                    {
+                        return false;
+                    }
+                    let Some(candidate) = self.make(&t, id) else {
+                        return false;
+                    };
+                    self.methods_compatible(&candidate, m)
+                });
+                if found {
+                    return;
+                }
+            }
+            let next = self.mt.supertype(&t);
+            match next {
+                Some(n) if n.class_id() == Some(m.id.class) => break,
+                Some(n) => sup = Some(n),
+                None => return,
+            }
+        }
+        self.abstract_method_cannot_be_overridden(m);
+    }
+
+    fn abstract_method_cannot_be_overridden(&mut self, m: &Mb) {
+        let shown = match self.cx.info.nesting {
+            merapi_model::Nesting::Anonymous { .. } => {
+                let base = self
+                    .cx
+                    .info
+                    .interfaces
+                    .first()
+                    .or(self.cx.info.superclass.as_ref())
+                    .and_then(Type::class_id)
+                    .map(|c| self.cx.types.class_display(c))
+                    .unwrap_or_default();
+                format!("new {base}(){{}}")
+            }
+            _ => self.cx.info.simple_name.to_string(),
+        };
+        let d = Diagnostic::error(em::ABSTRACT_METHOD_CANNOT_BE_OVERRIDDEN)
+            .arg(shown)
+            .arg(self.qualified(m))
+            .at(self.rep.at);
+        self.out.push(d);
+    }
+
+    fn overriding_package_default_method(&mut self, local: &Mb, inherited: &Mb) {
+        let owner = match self.cx.info.nesting {
+            merapi_model::Nesting::Anonymous { .. } => self.rep.shown.clone(),
+            _ => self.short_type(&local.decl),
+        };
+        let d = Diagnostic::warning(em::OVERRIDING_PACKAGE_DEFAULT_METHOD)
+            .arg(format!("{owner}.{}", self.readable(local)))
+            .arg(self.short_type(&inherited.decl))
+            .at(self.ecj_method_span(local.id.index as usize));
+        self.out.push(d);
+    }
+
+    fn ecj_method_span(&self, index: usize) -> Span {
+        let range = (|| {
+            let MethodSource::Declared { member } = *self.cx.header.methods.get(index)? else {
+                return None;
+            };
+            match self.cx.members().get(member)? {
+                ast::Member::MethodDecl(d) => {
+                    let name = d.name()?;
+                    let end = d
+                        .throws_clause()
+                        .map(|t| AstNode::syntax(&t).text_range().end())
+                        .or_else(|| {
+                            d.parameters()
+                                .map(|p| AstNode::syntax(&p).text_range().end())
+                        })?;
+                    Some(TextRange::new(name.text_range().start(), end))
+                }
+                _ => None,
+            }
+        })();
+        Span::new(
+            self.cx.file,
+            range.unwrap_or_else(|| TextRange::empty(self.cx.sources.class_pos(self.cx.index))),
+        )
+    }
+
+    fn current_methods(&self, name: Symbol) -> Vec<Mb> {
+        let this = self.this.clone();
+        self.methods_of(self.cx.class)
+            .into_iter()
+            .rev()
+            .filter_map(|id| {
+                let mut m = self.make(&this, id)?;
+                m.sig = self.plain_sig(self.mt.declared_method_type(id)?);
+                Some(m)
+            })
+            .filter(|m| m.name == name)
+            .collect()
+    }
+
+    fn can_skip_inherited(&self) -> bool {
+        if let Some(s) = &self.superclass
+            && let Some(c) = s.class_id()
+            && (self.class_is_abstract(c) || self.is_parameterized_type(s))
+        {
+            return false;
+        }
+        self.interfaces.is_empty()
+    }
+
+    fn can_skip_pair(&self, one: &Mb, two: &Mb) -> bool {
+        one.decl == two.decl && !self.is_parameterized_type(&one.decl)
+    }
+
+    fn must_implement_abstract_methods(&self) -> bool {
+        !self.is_interface && !self.is_abstract
+    }
+
+    fn verify(&mut self) {
+        let must_implement = self.must_implement_abstract_methods();
+        let skip_inherited = must_implement && self.can_skip_inherited();
+        let mut table: Vec<Option<(Symbol, Vec<Mb>)>> =
+            self.compute_inherited().into_iter().map(Some).collect();
+        let names: Vec<Symbol> = table.iter().flatten().map(|(n, _)| *n).collect();
+        for i in selector_order(&names) {
+            let Some((name, inherited)) = table[i].take() else {
+                continue;
+            };
+            let current = self.current_methods(name);
+            let concrete_first = inherited.first().is_some_and(|m| !Self::abstract_(m));
+            let mut inherited: Vec<Mb> = inherited
+                .iter()
+                .filter(|m| concrete_first || !Self::abstract_(m))
+                .chain(
+                    inherited
+                        .iter()
+                        .filter(|m| !concrete_first && Self::abstract_(m)),
+                )
+                .cloned()
+                .collect();
+            if current.is_empty() && skip_inherited {
+                continue;
+            }
+            if inherited.len() == 1 && current.is_empty() {
+                if must_implement && Self::abstract_(&inherited[0]) {
+                    self.check_abstract_method(&inherited[0]);
+                }
+                continue;
+            }
+            self.check_selector(&current, &mut inherited, must_implement);
+        }
+    }
+
+    fn check_selector(&mut self, current: &[Mb], inherited: &mut [Mb], must_implement: bool) {
+        let n = inherited.len();
+        let mut matching: Vec<Mb> = Vec::new();
+        let mut found: Vec<Option<usize>> = vec![None; n];
+        let mut skip = vec![false; n];
+        let mut overridden = vec![false; n];
+        let mut is_inherited = vec![true; n];
+        for (ci, cm) in current.iter().enumerate() {
+            for j in 0..n {
+                if let Some(im) = self.compute_substitute(&inherited[j], cm)
+                    && found[j].is_none()
+                    && self.is_subst_param_subsig(cm, &im)
+                {
+                    let o = self.could_override(cm, &im);
+                    overridden[j] = o;
+                    skip[j] = o;
+                    found[j] = Some(ci);
+                }
+            }
+        }
+        for i in 0..n {
+            let mm = found[i];
+            for j in i + 1..n {
+                if mm.is_some() && mm == found[j] {
+                    continue;
+                }
+                if self.can_skip_pair(&inherited[i], &inherited[j]) {
+                    continue;
+                }
+                if inherited[i].decl != inherited[j].decl {
+                    if self.skippable_or_overridden(
+                        &inherited[i],
+                        &inherited[j],
+                        &mut skip,
+                        &mut overridden,
+                        &mut is_inherited,
+                        j,
+                    ) {
+                        continue;
+                    }
+                    if self.skippable_or_overridden(
+                        &inherited[j],
+                        &inherited[i],
+                        &mut skip,
+                        &mut overridden,
+                        &mut is_inherited,
+                        i,
+                    ) {
+                        continue;
+                    }
+                }
+            }
+        }
+        for i in 0..n {
+            let mm = found[i];
+            if skip[i] {
+                continue;
+            }
+            let im = inherited[i].clone();
+            if mm.is_none() {
+                matching.push(im.clone());
+            }
+            for j in i + 1..n {
+                if found[j].is_some() {
+                    continue;
+                }
+                let other = inherited[j].clone();
+                if self.can_skip_pair(&im, &other) {
+                    continue;
+                }
+                if let Some(r) = self.find_replaced(&im, &other) {
+                    matching.push(r);
+                    skip[j] = true;
+                } else if let Some(r) = self.find_replaced(&other, &im) {
+                    matching.push(r);
+                    skip[j] = true;
+                } else if mm.is_none() {
+                    self.check_inherited_pair(&im, &other);
+                }
+            }
+            if matching.is_empty() {
+                continue;
+            }
+            if matching.len() > 1 {
+                let (mo, mi) = if matching.len() != n {
+                    let mut mo = vec![false; matching.len()];
+                    let mut mi = vec![false; matching.len()];
+                    for (j, m) in matching.iter().enumerate() {
+                        if let Some(k) = inherited.iter().position(|x| self.same(x, m)) {
+                            mo[j] = overridden[k];
+                            mi[j] = is_inherited[k];
+                        }
+                    }
+                    (mo, mi)
+                } else {
+                    (overridden.clone(), is_inherited.clone())
+                };
+                let methods = std::mem::take(&mut matching);
+                self.check_inherited_methods(&methods, &mo, &mi);
+            } else if must_implement && Self::abstract_(&matching[0]) && mm.is_none() {
+                let m = matching[0].clone();
+                self.check_abstract_method(&m);
+            }
+            matching.clear();
+        }
+    }
+
+    fn skippable_or_overridden(
+        &self,
+        specific: &Mb,
+        general: &Mb,
+        skip: &mut [bool],
+        overridden: &mut [bool],
+        is_inherited: &mut [bool],
+        idx: usize,
+    ) -> bool {
+        let si = self.is_iface(specific.id.class);
+        let gi = self.is_iface(general.id.class);
+        if !si && gi {
+            if !Self::abstract_(specific) && self.is_param_subsig(specific, general) {
+                is_inherited[idx] = false;
+                return true;
+            } else if self.interface_method_implemented(general, specific) {
+                skip[idx] = true;
+                overridden[idx] = true;
+                return true;
+            }
+        } else if si == gi
+            && self
+                .cx
+                .types
+                .is_subclass(specific.id.class, general.id.class)
+            && self.is_method_subsignature(specific, general)
+        {
+            skip[idx] = true;
+            overridden[idx] = true;
+            return true;
+        }
+        false
+    }
+
+    fn find_replaced(&self, specific: &Mb, general: &Mb) -> Option<Mb> {
+        let sub = self.compute_substitute(general, specific)?;
+        let concrete_enough = !Self::abstract_(specific)
+            || Self::abstract_(general)
+            || (Self::default_method(general) && !self.is_iface(specific.id.class));
+        (concrete_enough && self.is_subst_param_subsig(specific, &sub)).then_some(sub)
+    }
+
+    fn check_inherited_pair(&mut self, a: &Mb, b: &Mb) {
+        if Self::static_(a) {
+            return;
+        }
+        let (a, b) = (self.original(a), self.original(b));
+        if !self.erasures_equal(&a, &b) {
+            return;
+        }
+        if a.id.class != b.id.class
+            && (self.cx.types.is_subclass(a.id.class, b.id.class)
+                || self.cx.types.is_subclass(b.id.class, a.id.class))
+        {
+            return;
+        }
+        let d = Diagnostic::error(em::INHERITED_NAME_CLASH)
+            .arg(a.name.to_string())
+            .arg(self.params_str(&a, &a.sig.params))
+            .arg(self.type_str(&a.decl))
+            .arg(self.params_str(&b, &b.sig.params))
+            .arg(self.type_str(&b.decl))
+            .at(self.rep.at);
+        self.out.push(d);
+    }
+
+    fn check_inherited_methods(&mut self, methods: &[Mb], overridden: &[bool], inherited: &[bool]) {
+        let mut cont = true;
+        let mut concrete: Option<usize> = None;
+        let abstract_super = methods
+            .iter()
+            .position(|m| !self.is_iface(m.id.class) && m.decl != self.this && Self::abstract_(m));
+        let mut trump = false;
+        for i in 0..methods.len() {
+            if !(inherited[i] && !Self::abstract_(&methods[i])) {
+                continue;
+            }
+            if Self::default_method(&methods[i])
+                && abstract_super.is_some_and(|a| self.params_equal(&methods[a], &methods[i]))
+                && concrete.is_none()
+            {
+                trump = true;
+            } else {
+                trump = false;
+                if let Some(c) = concrete {
+                    if overridden[i] && self.methods_compatible(&methods[c], &methods[i]) {
+                        continue;
+                    }
+                    if methods[c].decl == methods[i].decl
+                        && methods[c].sig.tvars.len() != methods[i].sig.tvars.len()
+                    {
+                        if methods[c].sig.tvars.is_empty()
+                            && self.same(&self.original(&methods[c]), &methods[i])
+                        {
+                            continue;
+                        }
+                        if methods[i].sig.tvars.is_empty()
+                            && self.same(&self.original(&methods[i]), &methods[c])
+                        {
+                            continue;
+                        }
+                    }
+                    self.duplicate_inherited(&methods[c], &methods[i]);
+                    cont = false;
+                }
+                concrete = Some(i);
+            }
+        }
+        if !cont {
+            return;
+        }
+        if trump {
+            if !self.is_abstract
+                && let Some(a) = abstract_super
+            {
+                self.must_implement(&methods[a]);
+                return;
+            }
+        } else if concrete.is_some_and(|c| Self::default_method(&methods[c]))
+            && !self.check_inherited_default_methods(methods, overridden)
+        {
+            return;
+        }
+        self.mv_check_inherited_methods(methods, overridden);
+    }
+
+    fn check_inherited_default_methods(&mut self, methods: &[Mb], overridden: &[bool]) -> bool {
+        if methods.len() < 2 {
+            return true;
+        }
+        let mut ok = true;
+        'outer: for i in 0..methods.len() {
+            if !Self::default_method(&methods[i]) || overridden[i] {
+                continue;
+            }
+            for j in 0..methods.len() {
+                if j == i || overridden[j] {
+                    continue;
+                }
+                if self.is_method_subsignature(&methods[i], &methods[j])
+                    && !self.does_override(&methods[i], &methods[j])
+                    && !self.does_override(&methods[j], &methods[i])
+                {
+                    let d = Diagnostic::error(em::INHERITED_DEFAULT_CONFLICTS_WITH_OTHER)
+                        .arg(self.readable(&methods[i]))
+                        .arg(self.type_str(&methods[i].decl))
+                        .arg(self.type_str(&methods[j].decl))
+                        .at(self.rep.at);
+                    self.out.push(d);
+                    ok = false;
+                    continue 'outer;
+                }
+            }
+        }
+        ok
+    }
+
+    fn mv_check_inherited_methods(&mut self, methods: &[Mb], overridden: &[bool]) {
+        let len = methods.len();
+        let concrete = !(self.is_interface || Self::abstract_(&methods[0]));
+        if !concrete {
+            let best = if len == 1 {
+                Some(0)
+            } else {
+                self.find_best(methods)
+            };
+            let b = best.unwrap_or(0);
+            if self.must_implement_abstract_method(methods[b].id.class) {
+                if b == 0 || self.is_iface(methods[0].id.class) {
+                    self.must_implement(&methods[b]);
+                } else {
+                    self.must_implement_over(&methods[b], &methods[0]);
+                }
+            } else if best.is_none() {
+                self.incompatible_return_types(methods, overridden);
+            }
+            return;
+        }
+        if len < 2 {
+            return;
+        }
+        let mut index = len;
+        loop {
+            index -= 1;
+            if index == 0 || !self.check_inherited_return_types(&methods[0], &methods[index]) {
+                break;
+            }
+        }
+        if index > 0 {
+            match self.find_best(methods) {
+                None => self.incompatible_return_types(methods, overridden),
+                Some(b) => self.must_implement_over(&methods[b], &methods[0]),
+            }
+            return;
+        }
+        let abstracts: Vec<Mb> = methods
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| Self::abstract_(m) || (*i != 0 && Self::default_method(m)))
+            .map(|(_, m)| m.clone())
+            .collect();
+        if abstracts.is_empty() {
+            return;
+        }
+        self.check_concrete_inherited(&methods[0], &abstracts);
+    }
+
+    fn check_inherited_return_types(&mut self, method: &Mb, other: &Mb) -> bool {
+        if self.return_types_compatible(method, other) {
+            return true;
+        }
+        if self.unsafe_return_override(method, other) {
+            if !self.implements_interface(method.id.class, other.id.class, false) {
+                self.unsafe_return_warning(method, other);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn unsafe_return_override(&self, current: &Mb, inherited: &Mb) -> bool {
+        if self.same_type(&current.sig.ret, &self.mt.erasure(&inherited.sig.ret))
+            && current
+                .sig
+                .params
+                .iter()
+                .zip(inherited.sig.params.iter())
+                .any(|(a, b)| !self.same_type(a, b))
+        {
+            return true;
+        }
+        let orig = self.original(inherited);
+        if current.sig.tvars.is_empty() && !orig.sig.tvars.is_empty() {
+            let (a, b) = (
+                self.mt.erasure(&current.sig.ret).class_id(),
+                self.mt.erasure(&inherited.sig.ret).class_id(),
+            );
+            if let (Some(a), Some(b)) = (a, b)
+                && self.cx.types.is_subclass(a, b)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn find_best(&mut self, methods: &[Mb]) -> Option<usize> {
+        'find: for (i, m) in methods.iter().enumerate() {
+            if !(Self::abstract_(m) || Self::default_method(m)) {
+                continue;
+            }
+            for (j, o) in methods.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                if !self.check_inherited_return_types(m, o) {
+                    if self.is_interface && o.id.class == self.cx.syms.object {
+                        return Some(i);
+                    }
+                    continue 'find;
+                }
+            }
+            return Some(i);
+        }
+        None
+    }
+
+    fn must_implement_abstract_method(&self, declaring: ClassId) -> bool {
+        if !self.must_implement_abstract_methods() {
+            return false;
+        }
+        let Some(mut sup) = self.superclass.as_ref().and_then(Type::class_id) else {
+            return true;
+        };
+        if !self.is_iface(declaring) {
+            while self.class_is_abstract(sup) && sup != declaring {
+                match self.superclass_of(sup) {
+                    Some(s) => sup = s,
+                    None => break,
+                }
+            }
+        } else {
+            if self.implements_interface(self.cx.class, declaring, false)
+                && !self.implements_interface(sup, declaring, true)
+            {
+                return true;
+            }
+            while self.class_is_abstract(sup) && !self.implements_interface(sup, declaring, false) {
+                match self.superclass_of(sup) {
+                    Some(s) => sup = s,
+                    None => break,
+                }
+            }
+        }
+        self.class_is_abstract(sup)
+    }
+
+    fn check_abstract_method(&mut self, m: &Mb) {
+        if self.must_implement_abstract_method(m.id.class) {
+            self.must_implement(m);
+        }
+    }
+
+    fn short_type(&self, t: &Type) -> String {
+        let base = self.type_str(t);
+        if let Some(c) = t.class_id()
+            && let Ok(info) = self.cx.model.complete(c)
+            && let merapi_model::Nesting::Member { outer } = info.nesting
+            && info
+                .flags
+                .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0))
+        {
+            return format!("{}.{}", self.owner_display(outer), base);
+        }
+        base
+    }
+
+    fn owner_display(&self, c: ClassId) -> String {
+        let base = self.cx.types.class_display(c);
+        if let Ok(info) = self.cx.model.complete(c)
+            && let merapi_model::Nesting::Member { outer } = info.nesting
+            && info
+                .flags
+                .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0))
+        {
+            return format!("{}.{}", self.owner_display(outer), base);
+        }
+        base
+    }
+
+    fn type_str(&self, t: &Type) -> String {
+        self.cx.types.display(t)
+    }
+
+    fn params_str(&self, m: &Mb, params: &[Type]) -> String {
+        let n = params.len();
+        params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match p {
+                Type::Array(e) if i + 1 == n && m.flags.contains(Flags::VARARGS) => {
+                    format!("{}...", self.type_str(e))
+                }
+                _ => self.type_str(p),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn readable(&self, m: &Mb) -> String {
+        format!("{}({})", m.name, self.params_str(m, &m.sig.params))
+    }
+
+    fn qualified(&self, m: &Mb) -> String {
+        format!("{}.{}", self.short_type(&m.decl), self.readable(m))
+    }
+
+    fn must_implement(&mut self, m: &Mb) {
+        let d = match &self.rep.constant {
+            Some(name) => Diagnostic::error(em::ENUM_CONSTANT_MUST_IMPLEMENT_ABSTRACT)
+                .arg(name.clone())
+                .arg(self.readable(m)),
+            None => Diagnostic::error(crate::messages::DOES_NOT_OVERRIDE_ABSTRACT)
+                .arg(self.rep.shown.clone())
+                .arg(self.readable(m))
+                .arg(self.type_str(&m.decl)),
+        };
+        self.out.push(d.at(self.rep.at));
+    }
+
+    fn must_implement_over(&mut self, m: &Mb, concrete: &Mb) {
+        let d = Diagnostic::error(em::MUST_IMPLEMENT_OVER_CONCRETE)
+            .arg(self.rep.shown.clone())
+            .arg(self.qualified(m))
+            .arg(self.qualified(concrete))
+            .at(self.rep.at);
+        self.out.push(d);
+    }
+
+    fn incompatible_return_types(&mut self, methods: &[Mb], overridden: &[bool]) {
+        let mut s = String::new();
+        for i in (0..methods.len()).rev() {
+            if overridden[i] {
+                continue;
+            }
+            s.push_str(&self.qualified(&methods[i]));
+            if i != 0 {
+                s.push_str(", ");
+            }
+        }
+        let d = Diagnostic::error(em::INHERITED_INCOMPATIBLE_RETURN_TYPE)
+            .arg(s)
+            .at(self.rep.at);
+        self.out.push(d);
+    }
+
+    fn duplicate_inherited(&mut self, a: &Mb, b: &Mb) {
+        let pa = self.params_str(a, &self.original(a).sig.params);
+        let pb = self.params_str(b, &self.original(b).sig.params);
+        let d = if a.decl != b.decl {
+            let key = if Self::default_method(a) && Self::default_method(b) {
+                em::DUPLICATE_INHERITED_DEFAULT_METHODS
+            } else {
+                em::DUPLICATE_INHERITED_METHODS
+            };
+            Diagnostic::error(key)
+                .arg(a.name.to_string())
+                .arg(pa)
+                .arg(pb)
+                .arg(self.type_str(&a.decl))
+                .arg(self.type_str(&b.decl))
+        } else {
+            Diagnostic::error(em::DUPLICATE_PARAMETERIZED_METHODS)
+                .arg(a.name.to_string())
+                .arg(self.type_str(&a.decl))
+                .arg(pa)
+                .arg(pb)
+        };
+        self.out.push(d.at(self.rep.at));
+    }
+
+    fn check_concrete_inherited(&mut self, concrete: &Mb, abstracts: &[Mb]) {
+        if Self::static_(concrete) {
+            let d = Diagnostic::error(em::STATIC_INHERITED_METHOD_CONFLICTS)
+                .arg(self.readable(concrete))
+                .arg(self.type_str(&abstracts[0].decl))
+                .at(self.rep.at);
+            self.out.push(d);
+        }
+        if !concrete.flags.contains(Flags::PUBLIC) {
+            let index = if concrete.flags.contains(Flags::PROTECTED) {
+                abstracts
+                    .iter()
+                    .position(|a| a.flags.contains(Flags::PUBLIC))
+            } else if Self::package_private(concrete) {
+                abstracts.iter().position(|a| !Self::package_private(a))
+            } else {
+                Some(0)
+            };
+            if index.is_some() {
+                let d = Diagnostic::error(em::INHERITED_METHOD_REDUCES_VISIBILITY)
+                    .arg(self.qualified(concrete))
+                    .arg(self.type_str(&abstracts[0].decl))
+                    .at(self.rep.at);
+                self.out.push(d);
+            }
+        }
+        if !concrete.sig.throws.is_empty() {
+            for a in abstracts.iter().rev() {
+                self.check_exceptions(concrete, a);
+            }
+        }
+        for a in abstracts {
+            if concrete.flags.contains(Flags::VARARGS) != a.flags.contains(Flags::VARARGS) {
+                let d = Diagnostic::warning(em::VARARGS_CONFLICT)
+                    .arg(concrete.name.to_string())
+                    .arg(self.params_str(concrete, &concrete.sig.params))
+                    .arg(self.type_str(&concrete.decl))
+                    .arg(self.params_str(a, &a.sig.params))
+                    .arg(self.type_str(&a.decl))
+                    .at(self.rep.at);
+                self.out.push(d);
+            }
+            let original = self.original(a);
+            if !self.same_type(&original.sig.ret, &concrete.sig.ret)
+                && !self.acceptable_return_type_override(concrete, a)
+            {
+                self.unsafe_return_warning(concrete, &original);
+            }
+        }
+    }
+
+    fn check_exceptions(&mut self, concrete: &Mb, inherited: &Mb) {
+        let syms = self.cx.syms;
+        for t in concrete.sig.throws.iter().rev() {
+            let Some(c) = self.mt.erasure(t).class_id() else {
+                continue;
+            };
+            let covered = inherited.sig.throws.iter().any(|o| {
+                self.mt
+                    .erasure(o)
+                    .class_id()
+                    .is_some_and(|oc| self.superclass_chain_has(c, oc))
+            });
+            if covered
+                || self.superclass_chain_has(c, syms.runtime_exception)
+                || self.superclass_chain_has(c, syms.error)
+            {
+                continue;
+            }
+            let simple = self.cx.types.class_display(c);
+            let simple = simple.rsplit('.').next().unwrap_or(&simple).to_string();
+            let owner = self.cx.types.class_display(concrete.id.class);
+            let owner = owner.rsplit('.').next().unwrap_or(&owner).to_string();
+            let d = Diagnostic::error(em::INHERITED_EXCEPTION_INCOMPATIBLE)
+                .arg(simple)
+                .arg(format!("{}.{}", owner, self.readable(concrete)))
+                .arg(self.qualified(inherited))
+                .at(self.rep.at);
+            self.out.push(d);
+        }
+    }
+
+    fn superclass_chain_has(&self, mut c: ClassId, base: ClassId) -> bool {
+        let mut seen = Vec::new();
+        loop {
+            if c == base {
+                return true;
+            }
+            if seen.contains(&c) {
+                return false;
+            }
+            seen.push(c);
+            match self.superclass_of(c) {
+                Some(s) => c = s,
+                None => return false,
+            }
+        }
+    }
+}
