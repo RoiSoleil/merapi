@@ -679,6 +679,7 @@ impl Attr<'_, '_> {
         }
         match self.outer_level_this(class) {
             Some((ty, true)) if !is_static => Some((ty, at)),
+            Some((ty, false)) if !is_static && self.outer_level_early(class) => Some((ty, at)),
             Some(_) => {
                 self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
                 None

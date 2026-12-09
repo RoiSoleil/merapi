@@ -1001,3 +1001,4 @@ errors/capture-erroneous-bounds
 lints/unchecked-call-declared-params
 errors/diamond-enclosing-type
 lints/raw-enclosing-member-types
+basic/early-local-ctor-receiver
