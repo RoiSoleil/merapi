@@ -4388,10 +4388,10 @@ impl Sources {
         }
         let mut out = Vec::new();
         let mut import_slots = Vec::new();
+        let mut file_diags: Vec<Vec<Diagnostic>> = Vec::with_capacity(self.files.len());
         for file in 0..self.files.len() {
             let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));
-            out.extend(self.scope(model, file).diagnostics.iter().cloned());
-            import_slots.push((out.len(), file));
+            file_diags.push(self.scope(model, file).diagnostics.clone());
         }
         let eager =
             |c: &SourceClass| c.supported && matches!(c.kind, NestKind::Top | NestKind::Member);
@@ -4408,15 +4408,25 @@ impl Sources {
                 model.complete_speculatively(self.classes()[index].id);
             });
         }
+        let mut emit_imports = |file: usize, out: &mut Vec<Diagnostic>| {
+            if !import_slots.iter().any(|&(_, f)| f == file) {
+                out.extend(std::mem::take(&mut file_diags[file]));
+                import_slots.push((out.len(), file));
+            }
+        };
         for index in 0..self.classes().len() {
             if !eager(&self.classes()[index]) || self.inside_local(index) {
                 continue;
             }
+            emit_imports(self.classes()[index].file, &mut out);
             let _read = merapi_model::ReadUnit::enter_phase(model, 4, index);
             out.extend(self.supers(model, index).diagnostics.iter().cloned());
             if let Some(header) = self.header(model, index) {
                 out.extend(self.header_diagnostics(model, header));
             }
+        }
+        for file in 0..self.files.len() {
+            emit_imports(file, &mut out);
         }
         for (slot, file) in import_slots.into_iter().rev() {
             let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));

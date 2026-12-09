@@ -304,6 +304,7 @@ errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/bad-class-file-enclosing
+errors/bad-class-file-import-order
 errors/bad-class-file-param-arg
 errors/bad-class-file-supertype-chain
 errors/bad-operands

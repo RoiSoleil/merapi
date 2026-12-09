@@ -351,6 +351,7 @@ errors/bad-class-file-ctor-ref-overload
 errors/bad-class-file-enclosing
 errors/bad-class-file-generic-method
 errors/bad-class-file-import
+errors/bad-class-file-import-order
 errors/bad-class-file-mref
 errors/bad-class-file-mref-arg-mismatch
 errors/bad-class-file-mref-expr-qualifier
