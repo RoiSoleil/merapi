@@ -804,6 +804,7 @@ modules/switch-map-name
 modules/system-illegal
 modules/system-none
 modules/too-many-modules
+modules/type-clashes-required-package
 modules/unnamed-not-visible
 plugins/attr-error
 plugins/both

@@ -1746,21 +1746,30 @@ impl Sources {
         {
             let mut name = file.package.as_str();
             while let Some((owner, _)) = name.rsplit_once('/') {
-                let exists =
-                    self.class_named(file.module, name).is_some() || model.find(name).is_some();
+                let found = self
+                    .class_named(file.module, name)
+                    .or_else(|| model.find(name));
+                let ecj = self.options.ecj.active;
+                let exists = found.is_some_and(|c| !ecj || model.class_module(c) != file.module);
                 if exists {
-                    let pos = pkg
-                        .syntax()
-                        .children_with_tokens()
-                        .find(|e| e.kind() == PACKAGE_KW)
-                        .map_or_else(
-                            || crate::attr::start(pkg.syntax()),
-                            |e| e.text_range().start(),
-                        );
+                    let at = match pkg.name().filter(|_| ecj) {
+                        Some(n) => Span::new(fid, n.syntax().text_range()),
+                        None => {
+                            let pos = pkg
+                                .syntax()
+                                .children_with_tokens()
+                                .find(|e| e.kind() == PACKAGE_KW)
+                                .map_or_else(
+                                    || crate::attr::start(pkg.syntax()),
+                                    |e| e.text_range().start(),
+                                );
+                            span(fid, pos, pos)
+                        }
+                    };
                     scope.diagnostics.push(
                         Diagnostic::error(messages::PKG_CLASHES_WITH_CLASS_OF_SAME_NAME)
                             .arg(name.replace('/', "."))
-                            .at(span(fid, pos, pos)),
+                            .at(at),
                     );
                 }
                 name = owner;
@@ -2171,17 +2180,35 @@ impl Sources {
                 }
                 let full = format!("{package}/{}", class.simple_name);
                 let prefix = format!("{full}/");
+                let exported = |f: &FileData| {
+                    f.package.as_str() == full
+                        && model.reads(file.module).contains(&f.module)
+                        && model.exports(f.module, f.package, file.module)
+                };
                 let exists = self.files.iter().any(|f| {
-                    f.module == file.module
-                        && (f.package.as_str() == full || f.package.as_str().starts_with(&prefix))
-                }) || model.package_exists(model.package(file.module, &full));
+                    if f.module == file.module {
+                        f.package.as_str() == full || f.package.as_str().starts_with(&prefix)
+                    } else {
+                        exported(f)
+                    }
+                }) || model.package_exists(model.lookup_package(file.module, &full));
                 if exists {
-                    let pos = self.class_pos(i);
+                    let ecj_name = self
+                        .class_node(i)
+                        .and_then(|n| crate::check::ecj_type_name_range(&n))
+                        .filter(|_| self.options.ecj.active);
+                    let (shown, at) = match ecj_name {
+                        Some(r) => (class.simple_name.to_string(), Span::new(fid, r)),
+                        None => {
+                            let pos = self.class_pos(i);
+                            (full.replace('/', "."), span(fid, pos, pos))
+                        }
+                    };
                     scope.diagnostics.push(
                         Diagnostic::error(messages::CLASH_WITH_PKG_OF_SAME_NAME)
                             .arg(self.kind_name(model, class.id))
-                            .arg(full.replace('/', "."))
-                            .at(span(fid, pos, pos)),
+                            .arg(shown)
+                            .at(at),
                     );
                 }
             }
