@@ -504,6 +504,24 @@ interface TW3 { default int v() { return 0; } }
 class TWZ extends TWA implements TW3 {}
 class TOuter<T> { class Inner implements W1 {} }
 class TOX extends TOuter<String>.Inner implements W2 { TOX(TOuter<String> o) { o.super(); } }
+abstract class NA<T> { abstract String v(T t); }
+interface NI { default int v(String s) { return 0; } }
+abstract class NX extends NA<String> implements NI {}
+abstract class NAA { public abstract String w(); }
+interface NIW { default int w() { return 0; } }
+abstract class NAB extends NAA { public String w() { return ""; } }
+abstract class NX2 extends NAB implements NIW {}
+abstract class NAX extends NAA implements NIW {}
+class NU {
+    Object o = new NAX() { };
+    Object p = new NAA() { public String w() { return ""; } };
+}
+enum NE implements NIW {
+    C { };
+    public abstract String w();
+}
+interface NRW { String w(); }
+record NR(int x) implements NIW, NRW { }
 "#;
 
 const INHERITED_EXPECTED: &str = r#"----------
@@ -592,7 +610,42 @@ The type TWZ must implement the inherited abstract method TWA.v()
 	      ^^^
 Duplicate default methods named w with the parameters () and () are inherited from the types W1 and W2
 ----------
-17 problems (17 errors)
+18. ERROR in X.java (at line 55)
+	abstract class NX extends NA<String> implements NI {}
+	               ^^
+The return types are incompatible for the inherited methods NA<String>.v(String), NI.v(String)
+----------
+19. ERROR in X.java (at line 59)
+	abstract class NX2 extends NAB implements NIW {}
+	               ^^^
+The return types are incompatible for the inherited methods NIW.w(), NAB.w()
+----------
+20. ERROR in X.java (at line 60)
+	abstract class NAX extends NAA implements NIW {}
+	               ^^^
+The return types are incompatible for the inherited methods NAA.w(), NIW.w()
+----------
+21. ERROR in X.java (at line 62)
+	Object o = new NAX() { };
+	               ^^^^^
+The type new NAX(){} must implement the inherited abstract method NAA.w()
+----------
+22. ERROR in X.java (at line 66)
+	C { };
+	^
+The enum constant C must implement the abstract method w()
+----------
+23. ERROR in X.java (at line 67)
+	public abstract String w();
+	                ^^^^^^
+The return type is incompatible with NIW.w()
+----------
+24. ERROR in X.java (at line 70)
+	record NR(int x) implements NIW, NRW { }
+	       ^^
+The default method w() inherited from NIW conflicts with another method inherited from NRW
+----------
+24 problems (24 errors)
 "#;
 
 #[test]

@@ -248,6 +248,56 @@ impl ClassCx<'_> {
         )
     }
 
+    fn ecj_incompatible_return(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        pos: TextSize,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+    ) {
+        let Some(mt) = self.types.mt else {
+            return;
+        };
+        let site = mt.declared_type(self.class);
+        let shown = |x: &Meth<'_>| {
+            let owner = mt.as_super(&site, x.owner).map_or_else(
+                || self.types.class_display(x.owner),
+                |t| self.types.display(&t),
+            );
+            let params = mt
+                .method_type(&site, x.id())
+                .params
+                .iter()
+                .map(|p| self.types.display(p))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{owner}.{}({params})", x.info.name)
+        };
+        if m.owner == self.class {
+            let range = self
+                .sources
+                .class_node(self.index)
+                .and_then(|n| {
+                    n.descendants()
+                        .filter_map(ast::MethodDecl::cast)
+                        .find(|d| d.name().is_some_and(|t| t.text_range().start() == pos))
+                })
+                .and_then(|d| d.return_type())
+                .map_or_else(|| TextRange::empty(pos), |t| t.syntax().text_range());
+            out.push(
+                Diagnostic::error(crate::ecj_messages::INCOMPATIBLE_RETURN_TYPE)
+                    .arg(shown(other))
+                    .at(Span::new(self.file, range)),
+            );
+        } else if !m.info.flags.contains(Flags::ABSTRACT) {
+            out.push(
+                Diagnostic::error(crate::ecj_messages::INHERITED_INCOMPATIBLE_RETURN_TYPE)
+                    .arg(format!("{}, {}", shown(other), shown(m)))
+                    .at(Span::new(self.file, self.ecj_name_range())),
+            );
+        }
+    }
+
     fn override_error(
         &self,
         out: &mut Vec<Diagnostic>,
@@ -372,6 +422,10 @@ impl ClassCx<'_> {
                     .lint("unchecked")
                     .at(Span::new(self.file, TextRange::empty(pos))),
             );
+        }
+        if !ok && self.sources.options.ecj.active {
+            self.ecj_incompatible_return(out, pos, m, other);
+            return;
         }
         if !ok {
             let hide = mf.contains(Flags::STATIC) && of.contains(Flags::STATIC);
@@ -1408,11 +1462,14 @@ impl ClassCx<'_> {
                     if compound.is_none()
                         && (s1.flags.contains(Flags::DEFAULT) || s2.flags.contains(Flags::DEFAULT))
                         && (!self.info.flags.contains(Flags::ABSTRACT)
-                            || !self.ecj_class_trumps(if s1.flags.contains(Flags::DEFAULT) {
-                                s1
-                            } else {
-                                s2
-                            }))
+                            || !self.ecj_class_trumps(
+                                mt,
+                                if s1.flags.contains(Flags::DEFAULT) {
+                                    id1
+                                } else {
+                                    id2
+                                },
+                            ))
                     {
                         continue;
                     }
@@ -1779,23 +1836,34 @@ impl ClassCx<'_> {
         }
     }
 
-    fn ecj_class_trumps(&self, default: &MethodInfo) -> bool {
-        let erased = |m: &MethodInfo| -> Vec<Type> {
-            m.params.iter().map(|p| p.erasure(self.model)).collect()
+    fn ecj_class_trumps(&self, mt: &merapi_types::Types<'_>, default: MethodId) -> bool {
+        let Some(info) = self.model.method(default) else {
+            return false;
         };
-        let wanted = erased(default);
-        self.superclass_chain(self.class)
-            .into_iter()
-            .skip(1)
-            .any(|c| {
-                self.method_ids(c).into_iter().any(|(_, m)| {
-                    m.name == default.name
-                        && m.flags.contains(Flags::ABSTRACT)
-                        && !m.flags.contains(Flags::STATIC)
-                        && !m.is_constructor()
-                        && erased(m) == wanted
-                })
-            })
+        let site = mt.declared_type(self.class);
+        let wanted = mt.method_type(&site, default);
+        for c in self.superclass_chain(self.class).into_iter().skip(1) {
+            for (id, m) in self.method_ids(c) {
+                if m.name != info.name
+                    || m.is_constructor()
+                    || m.flags.contains(Flags::STATIC)
+                    || !mt.is_inherited_in(id, self.class)
+                {
+                    continue;
+                }
+                let st = mt.method_type(&site, id);
+                if st.params.len() == wanted.params.len()
+                    && st
+                        .params
+                        .iter()
+                        .zip(wanted.params.iter())
+                        .all(|(a, b)| mt.is_same_type(a, b))
+                {
+                    return m.flags.contains(Flags::ABSTRACT);
+                }
+            }
+        }
+        false
     }
 
     fn closure_order(&self) -> Vec<ClassId> {

@@ -171,6 +171,14 @@ pub const SHOULD_MARK_METHOD_AS_OWNING: MessageKey = ecj(
     "Enclosing method should be tagged as '@{0}' to pass the responsibility for the returned resource to the caller",
 );
 
+pub const ENUM_CONSTANT_MUST_IMPLEMENT_ABSTRACT: MessageKey = ecj(
+    "W4552",
+    "The enum constant {0} must implement the abstract method {1}",
+);
+
+pub const INCOMPATIBLE_RETURN_TYPE: MessageKey =
+    ecj("W4553", "The return type is incompatible with {0}");
+
 pub const INHERITED_INCOMPATIBLE_RETURN_TYPE: MessageKey = ecj(
     "W4549",
     "The return types are incompatible for the inherited methods {0}",
