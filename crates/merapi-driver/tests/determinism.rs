@@ -277,7 +277,11 @@ fn newer_class_file_order_ignores_thread_count() {
         return;
     };
     let errors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/errors");
-    for name in ["class-file-version-newer-order", "class-file-version-newer"] {
+    for name in [
+        "class-file-version-newer-order",
+        "class-file-version-newer",
+        "class-file-version-newer-transitive",
+    ] {
         for lint in ["", " -Xlint:classfile"] {
             let work = tempfile::tempdir().unwrap();
             copy_with_major(&errors.join(name), work.path(), jdk.feature as u16 + 45);
