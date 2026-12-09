@@ -1452,12 +1452,14 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut vars = Vec::new();
         let mut deps = Vec::new();
+        let mut overload = self.implicit();
         match &self.explicit {
             Some(explicit) if !cx.is_inference_var(formal) => {
                 if let Ok(desc) = cx.types.find_descriptor_type(formal) {
                     for r in &self.explicit_body(explicit).returns {
                         if let Some(ArgType::Deferred(d)) = &r.arg {
                             let s = d.stuck(cx, &desc.ret);
+                            overload |= s.overload;
                             for v in s.vars {
                                 if !vars.contains(&v) {
                                     vars.push(v);
@@ -1483,7 +1485,7 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
         Stuck {
             vars,
             deps,
-            overload: self.implicit(),
+            overload,
         }
     }
 

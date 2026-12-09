@@ -442,6 +442,7 @@ errors/exceptions-ctors
 errors/exceptions-init
 errors/exhaustivity-max-base-checks-zero
 errors/expected-identifier-raw
+errors/explicit-lambda-implicit-returns
 errors/extraneous-semicolon
 errors/failed-import-recovery
 errors/field-ambiguity-scopes
