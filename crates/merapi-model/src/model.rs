@@ -799,18 +799,15 @@ impl Model {
         }
         match self.complete(class) {
             Ok(info) => {
-                let outer = match info.nesting {
-                    crate::Nesting::Member { outer } => Some(outer),
-                    crate::Nesting::Local { enclosing }
-                    | crate::Nesting::Anonymous { enclosing }
-                        if info
-                            .enclosing_method
-                            .as_ref()
-                            .is_none_or(|m| m.method.is_none()) =>
-                    {
-                        Some(enclosing)
-                    }
-                    _ => None,
+                let outer = match &info.enclosing_method {
+                    Some(em) if em.method.is_some() => None,
+                    Some(em) => Some(em.class),
+                    None => match info.nesting {
+                        crate::Nesting::Member { outer } => Some(outer),
+                        crate::Nesting::Local { enclosing }
+                        | crate::Nesting::Anonymous { enclosing } => Some(enclosing),
+                        crate::Nesting::TopLevel => None,
+                    },
                 };
                 Ok(info
                     .interfaces
