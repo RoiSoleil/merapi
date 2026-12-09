@@ -45,6 +45,7 @@ pub struct CheckOptions {
     pub ecj: EcjChecks,
     pub exhaustive_details: bool,
     pub find: u8,
+    pub warn_on_access: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

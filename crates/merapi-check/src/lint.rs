@@ -146,6 +146,14 @@ pub fn flags(d: &Diagnostic) -> DiagFlags {
             ..DiagFlags::default()
         };
     }
+    if *key == crate::lint_messages::ACCESS_TO_MEMBER_FROM_SERIALIZABLE_ELEMENT
+        || *key == crate::lint_messages::ACCESS_TO_MEMBER_FROM_SERIALIZABLE_LAMBDA
+    {
+        return DiagFlags {
+            default_enabled: true,
+            ..DiagFlags::default()
+        };
+    }
     if *key == crate::lint_messages::DANGLING_DOC_COMMENT
         || *key == crate::lint_messages::ATTEMPT_TO_USE_VALUE_BASED_WHERE_IDENTITY_EXPECTED_DECL
     {

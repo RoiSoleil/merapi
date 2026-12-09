@@ -1731,6 +1731,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         let model = self.model();
         let method = lookup.method.expect("method");
         let minfo = model.method(method).expect("method info");
+        if self
+            .types()
+            .is_subtype(&info.target, &Type::class(self.syms().serializable))
+        {
+            let erased: Vec<Type> = minfo
+                .params
+                .iter()
+                .map(|p| self.types().erasure(p))
+                .collect();
+            let mname = format!("{}({})", minfo.name, self.types().display_list(&erased));
+            let mpublic = minfo.flags.contains(Flags::PUBLIC);
+            let at = merapi_span::Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
+            self.warn_serializable_access(method.class, &mname, mpublic, at, true);
+        }
         let owner_is_interface = self.types().is_interface(method.class);
         let handle = match lookup.kind {
             Kind::Ctor => HandleKind::NewInvokeSpecial,

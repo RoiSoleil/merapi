@@ -180,6 +180,8 @@ pub struct Attr<'a, 'c> {
     pub(crate) identity_new: Option<SyntaxNode>,
     pub(crate) upcast_pos: rustc_hash::FxHashMap<TextSize, TextSize>,
     pub(crate) diamond_at: Option<Span>,
+    pub serializable_ctx: bool,
+    pub serializable_lambda: bool,
     pub scope: TypeScope<'a>,
     pub frame: u32,
     pub enum_params: Option<(LocalId, LocalId)>,
@@ -303,6 +305,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             identity_new: None,
             upcast_pos: Default::default(),
             diamond_at: None,
+            serializable_ctx: cx
+                .types
+                .is_subtype(&Type::class(cx.class), &Type::class(cx.syms.serializable)),
+            serializable_lambda: false,
             frame: next_frame(),
             enum_params: None,
             in_compact: false,
@@ -1492,6 +1498,74 @@ impl<'a, 'c> Attr<'a, 'c> {
         s.is_reference()
             && t.is_reference()
             && self.types().is_subtype_unchecked(s, t) == crate::generics::Conversion::Unchecked
+    }
+
+    pub(crate) fn warn_serializable_access(
+        &mut self,
+        owner: ClassId,
+        name: &str,
+        public: bool,
+        at: Span,
+        lambda: bool,
+    ) {
+        if self.speculative || self.cx.sources.options.ecj.active {
+            return;
+        }
+        if !self.cx.sources.options.warn_on_access {
+            return;
+        }
+        if !lambda && !self.serializable_ctx {
+            return;
+        }
+        let types = self.types();
+        if types.is_subtype(&Type::class(owner), &Type::class(self.syms().serializable)) {
+            return;
+        }
+        if !self.effectively_non_public(public, owner) {
+            return;
+        }
+        let model = self.model();
+        let package = model.package_name(model.class_package(owner));
+        let package = package.as_str();
+        let key = if lambda {
+            if !(package.starts_with("java.")
+                || package.starts_with("javax.")
+                || package.starts_with("sun.")
+                || package.contains(".internal."))
+            {
+                return;
+            }
+            crate::lint_messages::ACCESS_TO_MEMBER_FROM_SERIALIZABLE_LAMBDA
+        } else {
+            crate::lint_messages::ACCESS_TO_MEMBER_FROM_SERIALIZABLE_ELEMENT
+        };
+        if self.suppress & crate::lint::category_bit("serial") != 0 {
+            return;
+        }
+        let mut d = Diagnostic::warning(key).lint("serial").at(at);
+        d.args = vec![name.to_string()];
+        self.diags.push(d);
+    }
+
+    fn effectively_non_public(&self, public: bool, owner: ClassId) -> bool {
+        let model = self.model();
+        if !public {
+            return true;
+        }
+        let mut cur = owner;
+        for _ in 0..64 {
+            let Ok(info) = model.complete(cur) else {
+                return true;
+            };
+            if !info.flags.contains(merapi_model::Flags::PUBLIC) {
+                return true;
+            }
+            match info.nesting {
+                merapi_model::Nesting::Member { outer } => cur = outer,
+                _ => return false,
+            }
+        }
+        false
     }
 
     pub fn warn_unsafe_varargs_use(&mut self, e: &Expr, target: &Type) {

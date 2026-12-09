@@ -547,6 +547,17 @@ impl Attr<'_, '_> {
             return Expr::error(pos);
         }
         self.check_deprecated(flags, field.class, name.to_string(), at);
+        {
+            let (fname, fpublic) = match self.model().field(field) {
+                Some(info) => (
+                    info.name.to_string(),
+                    info.flags.contains(merapi_model::Flags::PUBLIC),
+                ),
+                None => (String::new(), false),
+            };
+            let lambda = self.serializable_lambda;
+            self.warn_serializable_access(field.class, &fname, fpublic, at, lambda);
+        }
         self.cx
             .sources
             .record_use(crate::unused::Used::Field(field), at.file, pos);

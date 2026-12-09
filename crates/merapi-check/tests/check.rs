@@ -44,6 +44,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             ecj: Default::default(),
             exhaustive_details: true,
             find: 0,
+            warn_on_access: false,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -96,6 +97,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             ecj: Default::default(),
             exhaustive_details: true,
             find: 0,
+            warn_on_access: false,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();

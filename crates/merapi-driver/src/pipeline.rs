@@ -1338,6 +1338,10 @@ pub fn compile(
                     .flags
                     .iter()
                     .any(|f| f == "-XDexhaustivityMaxBaseChecks=0"),
+                warn_on_access: options
+                    .flags
+                    .iter()
+                    .any(|f| f == "-XDwarnOnAccessToMembers"),
                 find: if options.ecj.is_some() {
                     0
                 } else {

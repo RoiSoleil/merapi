@@ -784,6 +784,22 @@ pub const OVERRIDE_UNCHECKED_THROWN: MessageKey = MessageKey {
     raw: "compiler.warn.override.unchecked.thrown: {0:frag}, {1}",
 };
 
+pub const ACCESS_TO_MEMBER_FROM_SERIALIZABLE_ELEMENT: MessageKey = MessageKey {
+    code: "W4093",
+    merapi: "access to member {0} from serializable element can be publicly accessible to untrusted code",
+    javac: "access to member {0} from serializable element can be publicly accessible to untrusted code",
+    ecj: "access to member {0} from serializable element can be publicly accessible to untrusted code",
+    raw: "compiler.warn.access.to.member.from.serializable.element: {0}",
+};
+
+pub const ACCESS_TO_MEMBER_FROM_SERIALIZABLE_LAMBDA: MessageKey = MessageKey {
+    code: "W4094",
+    merapi: "access to member {0} from serializable lambda can be publicly accessible to untrusted code",
+    javac: "access to member {0} from serializable lambda can be publicly accessible to untrusted code",
+    ecj: "access to member {0} from serializable lambda can be publicly accessible to untrusted code",
+    raw: "compiler.warn.access.to.member.from.serializable.lambda: {0}",
+};
+
 pub const INEXACT_NON_VARARGS_CALL: MessageKey = MessageKey {
     code: "W4091",
     merapi: "non-varargs call of a varargs method with an inexact argument type for the last parameter; cast to `{0}` for a varargs call, or to `{1}` for a non-varargs call",

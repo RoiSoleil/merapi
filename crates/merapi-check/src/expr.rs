@@ -1322,6 +1322,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         if targs.is_some() {
             self.identity_type_args(cand.method, mc.type_arguments(), targs.as_deref());
         }
+        {
+            let owner = cand.method.map(|m| m.class).unwrap_or(cand.owner);
+            let lambda = self.serializable_lambda;
+            let erased: Vec<Type> = cand
+                .params
+                .iter()
+                .map(|p| self.types().erasure(p))
+                .collect();
+            let sig = format!("{}({})", name, self.types().display_list(&erased));
+            self.warn_serializable_access(
+                owner,
+                &sig,
+                cand.flags.contains(Flags::PUBLIC),
+                at,
+                lambda,
+            );
+        }
         let polymorphic = cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC);
         let mut param_types: Box<[Type]> = cand.params.clone().into();
         let args = if polymorphic {

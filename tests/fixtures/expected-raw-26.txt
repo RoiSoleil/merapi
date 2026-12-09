@@ -899,3 +899,4 @@ basic/type-annotations-invocations
 basic/type-annotations-catch
 basic/type-annotations-lambda-params
 basic/type-annotations-references
+basic/serializable-access-warnings

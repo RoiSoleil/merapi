@@ -182,6 +182,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         a.suppress = self.suppress;
         a.scope = self.scope.clone();
         a.constant_only = self.constant_only;
+        a.serializable_lambda = self.serializable_lambda;
         a.speculative = self.speculative;
         a
     }
@@ -869,7 +870,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let ret = info.desc.ret.clone();
         let first_local = self.locals.len() as u32;
+        let saved_ser_lambda = self.serializable_lambda;
+        self.serializable_lambda = self
+            .types()
+            .is_subtype(&info.target, &Type::class(self.syms().serializable));
         let body = self.lambda_body(l, &param_types, &ret, false);
+        self.serializable_lambda = saved_ser_lambda;
         let last_local = self.locals.len() as u32;
         let func = self.functional_info(&info.target, &info.desc);
         Expr::new(
