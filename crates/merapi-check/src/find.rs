@@ -55,7 +55,8 @@ thread_local! {
 }
 
 pub fn lower_phase_error(d: &Diagnostic) -> bool {
-    d.severity == Severity::Error && d.key.code == messages::NO_ENCL_INSTANCE_IN_SCOPE.code
+    d.severity == Severity::Error
+        && (d.lower || d.key.code == messages::NO_ENCL_INSTANCE_IN_SCOPE.code)
 }
 
 pub(crate) fn mark() -> usize {

@@ -303,6 +303,9 @@ errors/annotation-values
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
+errors/bad-class-file-enclosing
+errors/bad-class-file-param-arg
+errors/bad-class-file-supertype-chain
 errors/bad-operands
 errors/candidate-scope-order
 errors/cant-resolve-method-args
@@ -311,6 +314,7 @@ errors/cant-resolve-var
 errors/capture-distinct-receivers
 errors/capture-where-after-message
 errors/casts
+errors/compact-cast-argument
 errors/compound-boxed-final
 errors/compound-boxed-narrowing
 errors/compound-concat-reference

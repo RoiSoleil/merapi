@@ -108,11 +108,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ if matches!(node.kind(), METHOD_CALL | FIELD_ACCESS | NEW_EXPR) => (&[], None),
             _ => return v,
         };
-        let Some(class) = params
-            .iter()
-            .chain(std::iter::once(&v.ty))
-            .find_map(|t| self.bad_class_of(t))
-        else {
+        if self.bad_class_of(&v.ty).is_none()
+            && let Some(class) = params.iter().find_map(|t| self.bad_class_of(t))
+        {
+            if let Some(mut d) =
+                crate::enter::bad_class_file(self.model(), class, self.span_at(pref(node), node))
+            {
+                d.lower = true;
+                self.diags.push(d);
+            }
+            return v;
+        }
+        let Some(class) = self.bad_class_of(&v.ty) else {
             return v;
         };
         let mut pos = pref(node);
@@ -1072,6 +1079,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                         &[name, args_text, location, simple],
                     );
                 }
+            }
+            return Expr::error(pos);
+        }
+        if !self.cx.sources.options.ecj.active
+            && let Some(class) = self.invoke_bad_candidate(&cands, &cargs)
+        {
+            if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
+                if !cargs.has_poly() && matches!(self.select(&cands, &cargs.exprs), Selection::None)
+                {
+                    let saved = std::mem::take(&mut self.diags);
+                    self.report_inapplicable(&cands, &cargs.exprs, &name, site_class, at, false);
+                    let inapplicable = std::mem::replace(&mut self.diags, saved);
+                    d.fallback = inapplicable.into_iter().next().map(Box::new);
+                }
+                self.diags.push(d);
             }
             return Expr::error(pos);
         }
@@ -2167,6 +2189,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !creation && self.types().is_subtype(s, t) {
                     let mut v = v;
                     v.ty = target;
+                    v.pos = pos;
                     v
                 } else {
                     Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos)

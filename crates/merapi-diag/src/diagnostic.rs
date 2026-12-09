@@ -29,6 +29,7 @@ pub struct Diagnostic {
     pub file: Option<merapi_span::FileId>,
     pub where_clause: String,
     pub fallback: Option<Box<Diagnostic>>,
+    pub lower: bool,
 }
 
 impl Diagnostic {
@@ -45,6 +46,7 @@ impl Diagnostic {
             file: None,
             where_clause: String::new(),
             fallback: None,
+            lower: false,
         }
     }
 

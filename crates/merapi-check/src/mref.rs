@@ -288,14 +288,59 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn mref_check_args(&self, id: MethodId, args: &[Type], phase: u8) -> Result<bool, ClassId> {
-        let (Some(info), Some(mt)) = (self.model().method(id), self.types().mt) else {
+        let Some(info) = self.model().method(id) else {
+            return Ok(false);
+        };
+        let args: Vec<Option<Type>> = args.iter().cloned().map(Some).collect();
+        self.check_bad_args(&info.params, info.is_varargs(), &args, phase)
+    }
+
+    pub(crate) fn invoke_bad_candidate(
+        &self,
+        cands: &[crate::resolve::Cand],
+        cargs: &crate::infer::CallArgs<'_>,
+    ) -> Option<ClassId> {
+        if !cands
+            .iter()
+            .any(|c| c.params.iter().any(|t| self.may_be_bad_class(t)))
+        {
+            return None;
+        }
+        let args: Vec<Option<Type>> = cargs
+            .exprs
+            .iter()
+            .zip(&cargs.poly)
+            .map(|(e, poly)| (poly.is_none() && !e.is_error()).then(|| e.ty.clone()))
+            .collect();
+        for phase in 0..3 {
+            let mut applicable = false;
+            for c in cands {
+                match self.check_bad_args(&c.params, c.varargs, &args, phase) {
+                    Err(class) => return Some(class),
+                    Ok(ok) => applicable |= ok,
+                }
+            }
+            if applicable {
+                break;
+            }
+        }
+        None
+    }
+
+    fn check_bad_args(
+        &self,
+        params: &[Type],
+        is_varargs: bool,
+        args: &[Option<Type>],
+        phase: u8,
+    ) -> Result<bool, ClassId> {
+        let Some(mt) = self.types().mt else {
             return Ok(false);
         };
         let varargs = phase == 2;
-        if varargs && (!info.is_varargs() || info.params.is_empty()) {
+        if varargs && (!is_varargs || params.is_empty()) {
             return Ok(false);
         }
-        let params = &info.params;
         if !varargs && args.len() != params.len() {
             return Ok(false);
         }
@@ -305,6 +350,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             params.len()
         };
         for (i, a) in args.iter().enumerate() {
+            let Some(a) = a else {
+                continue;
+            };
             let formal = if i < fixed {
                 params[i].clone()
             } else {
@@ -313,7 +361,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None => return Ok(false),
                 }
             };
-            if let Some(class) = self.bad_class_of(&formal) {
+            if !matches!(a, Type::Null)
+                && let Some(class) = self.bad_class_of(&formal)
+            {
                 return Err(class);
             }
             let (a, f) = (mt.erasure(a), mt.erasure(&formal));

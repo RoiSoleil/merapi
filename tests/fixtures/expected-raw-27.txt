@@ -348,6 +348,7 @@ errors/bad-class-file-array
 errors/bad-class-file-binary-array
 errors/bad-class-file-ctor-ref
 errors/bad-class-file-ctor-ref-overload
+errors/bad-class-file-enclosing
 errors/bad-class-file-generic-method
 errors/bad-class-file-import
 errors/bad-class-file-mref
@@ -362,9 +363,11 @@ errors/bad-class-file-mref-void
 errors/bad-class-file-nested-name
 errors/bad-class-file-nested-relookup
 errors/bad-class-file-new
+errors/bad-class-file-param-arg
 errors/bad-class-file-qualified-type
 errors/bad-class-file-simple-name
 errors/bad-class-file-star-import
+errors/bad-class-file-supertype-chain
 errors/bad-class-file-type-var
 errors/bad-class-file-use
 errors/bad-class-file-use-condition
@@ -388,6 +391,7 @@ errors/class-file-version-newer-order
 errors/class-file-version-newer-shared
 errors/class-file-version-newer-transitive
 errors/class-type-required
+errors/compact-cast-argument
 errors/compact-ctor-return
 errors/compound-boxed-final
 errors/compound-boxed-narrowing
