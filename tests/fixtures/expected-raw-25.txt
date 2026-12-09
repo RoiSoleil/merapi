@@ -3,6 +3,7 @@ basic/access-constructor-release8
 basic/accessible-receiver-sites
 basic/annotated-static-member-of-parameterized
 basic/annotations
+basic/anon-in-inner-ctor-captures
 basic/anon-init-exceptions
 basic/anonymous-extends-type-annotations
 basic/anonymous-inner-qualified-owner
@@ -270,6 +271,7 @@ basic/serializable-lambda-nested
 basic/serializable-lambda-roundtrip
 basic/sieve
 basic/signature-polymorphic
+basic/source8-target8
 basic/sourcepath-case-sensitive
 basic/sourcepath-from-classpath
 basic/sourcepath-implicit
@@ -439,6 +441,7 @@ errors/field-ambiguity-scopes
 errors/field-ambiguous-through-superinterfaces
 errors/final-assign
 errors/final-fields-attr
+errors/find-type-annotations
 errors/find-with-errors
 errors/flat-binary-name-member
 errors/flexible-ctor-errors
@@ -509,6 +512,7 @@ errors/local-interface-source-15
 errors/lossy
 errors/lower-error-after-flow
 errors/lower-error-before-flow
+errors/lower-error-call-args-flow
 errors/member-class-modifiers
 errors/merged-abstract-thrown
 errors/method-reference-qualifier-checks
@@ -575,6 +579,7 @@ errors/record-ctor-invocation
 errors/record-equals-erasure-clash
 errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
+errors/record-generic-members
 errors/record-missing-header
 errors/record-non-canonical-ctor
 errors/record-pattern-modifiers
@@ -616,6 +621,7 @@ errors/source-level-20
 errors/source-level-20-attr
 errors/source-level-8
 errors/source-level-8-attr
+errors/source-removed
 errors/source-target-conflict
 errors/static-class-from-parameterized-qualifier
 errors/static-context-ctor
@@ -672,6 +678,7 @@ errors/void-value
 errors/wildcard-implicit-bound
 errors/xdiags-compact
 errors/xdiags-verbose
+errors/xplugin-not-found
 errors/yield-call
 lints/auxiliaryclass
 lints/capture-fbound-where
@@ -717,11 +724,14 @@ lints/find-method-lambda
 lints/find-nested-contexts
 lints/find-nowarn
 lints/find-statements
+lints/find-switch-yield
+lints/find-throwaway-passes
 lints/identity
 lints/identity-release
 lints/identity-requires
 lints/lambda-mref-raw-unchecked
 lints/lint-key-identity
+lints/lower-error-call-this-escape-find
 lints/missing-explicit-ctor-module
 lints/nested-signature-deprecation
 lints/notes-plural
@@ -741,6 +751,8 @@ lints/restricted
 lints/restricted-method-refs
 lints/serial-kinds
 lints/serial-methods
+lints/source-no-bootclasspath-target
+lints/source-no-system-modules-target
 lints/source8-internal-api
 lints/strictfp-classes
 lints/suppress
@@ -784,15 +796,24 @@ modules/system-illegal
 modules/system-none
 modules/too-many-modules
 modules/unnamed-not-visible
+plugins/attr-error
+plugins/both
+plugins/error
+plugins/fallback
+plugins/front-error
+plugins/warning
+plugins/with-processor
 processing/edit-trees
 processing/edit-trees-cr
 processing/edit-trees-errors
 processing/edit-trees-fallback
+processing/edit-trees-fallback-error
 processing/edit-trees-groups
 processing/edit-trees-header-comment
 processing/edit-trees-implicit
 processing/implicit-discovery
 processing/implicit-discovery-quiet
+processing/messager
 processing/messager-nowarn
 processing/no-processors-full
 processing/no-processors-only
@@ -800,4 +821,7 @@ processing/no-processors-only-header
 processing/no-processors-only-syntax
 processing/proc-none
 processing/proc-only
+processing/processor-error
+processing/round-warnings-only
 processing/rounds
+processing/werror
