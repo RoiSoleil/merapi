@@ -440,6 +440,14 @@ pub const PATH_ELEMENT_NOT_FOUND: MessageKey = MessageKey {
     raw: "compiler.warn.path.element.not.found: {0}",
 };
 
+pub const INVALID_PATH: MessageKey = MessageKey {
+    code: "W4092",
+    merapi: "Invalid filename: {0}",
+    javac: "Invalid filename: {0}",
+    ecj: "Invalid filename: {0}",
+    raw: "compiler.warn.invalid.path: {0}",
+};
+
 pub const UNEXPECTED_ARCHIVE_FILE: MessageKey = MessageKey {
     code: "W4047",
     merapi: "Unexpected extension for archive file: {0}",

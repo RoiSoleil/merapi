@@ -328,6 +328,27 @@ struct SearchPath {
     canonical: Vec<PathBuf>,
 }
 
+fn invalid_path(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    if text.contains('\0') {
+        return true;
+    }
+    if !cfg!(windows) {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let drive_colon = |index: usize| {
+        bytes[index] == b':'
+            && ((index == 1 && bytes[0].is_ascii_alphabetic())
+                || (index == 5 && text.starts_with("\\\\?\\") && bytes[4].is_ascii_alphabetic()))
+    };
+    text.char_indices().any(|(index, c)| {
+        c < '\u{20}'
+            || matches!(c, '<' | '>' | '"' | '|' | '?' | '*')
+            || (c == ':' && !drive_colon(index))
+    })
+}
+
 impl SearchPath {
     fn add_file(&mut self, path: &Path, out: &mut Vec<Diagnostic>) {
         use crate::options::SearchPathKind;
@@ -337,6 +358,14 @@ impl SearchPath {
         }
         let shown = merapi_diag::display_path(path);
         let warning = |key| Diagnostic::warning(key).lint("path").arg(shown.clone());
+        if invalid_path(path) {
+            out.push(
+                Diagnostic::warning(lm::INVALID_PATH)
+                    .lint("path")
+                    .arg(path.to_string_lossy().into_owned()),
+            );
+            return;
+        }
         if !path.exists() {
             out.push(warning(lm::PATH_ELEMENT_NOT_FOUND));
             self.seen.push(path.to_path_buf());
