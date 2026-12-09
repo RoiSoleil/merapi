@@ -1324,7 +1324,7 @@ impl Attr<'_, '_> {
             let simple = if self.types().syms.raw {
                 simple
             } else {
-                merapi_diag::names::strip(&simple)
+                merapi_diag::names::strip(&simple, self.types())
                     .rsplit('.')
                     .next()
                     .unwrap_or_default()
@@ -1346,7 +1346,7 @@ impl Attr<'_, '_> {
                 self.types().class_symbol(class)
             } else {
                 let simple = self.types().simple_name(class);
-                merapi_diag::names::strip(&simple)
+                merapi_diag::names::strip(&simple, self.types())
                     .rsplit('.')
                     .next()
                     .unwrap_or_default()
@@ -1369,7 +1369,7 @@ impl Attr<'_, '_> {
             let simple = if self.types().syms.raw {
                 simple
             } else {
-                merapi_diag::names::strip(&simple)
+                merapi_diag::names::strip(&simple, self.types())
                     .rsplit('.')
                     .next()
                     .unwrap_or_default()
@@ -1466,7 +1466,7 @@ impl Attr<'_, '_> {
         let simple = if self.types().syms.raw {
             simple
         } else {
-            merapi_diag::names::strip(&simple)
+            merapi_diag::names::strip(&simple, self.types())
                 .rsplit('.')
                 .next()
                 .unwrap_or_default()

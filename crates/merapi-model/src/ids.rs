@@ -43,4 +43,8 @@ impl ClassId {
     pub fn index(self) -> usize {
         self.0 as usize
     }
+
+    pub fn from_index(index: usize) -> ClassId {
+        ClassId(index as u32)
+    }
 }

@@ -2283,6 +2283,15 @@ impl Sources {
                 if self.syms.raw {
                     return format!("{kind} {}", self.source_class_name(i));
                 }
+                if self.syms.names {
+                    let mut out = format!("{kind} ");
+                    merapi_diag::names::mark_class(
+                        &mut out,
+                        c.id.index(),
+                        merapi_diag::names::Form::Display,
+                    );
+                    return out;
+                }
                 let classes = self.classes();
                 let mut current = c;
                 let mut name = current.simple_name.to_string();
@@ -2292,11 +2301,6 @@ impl Sources {
                 {
                     current = &classes[o];
                     name = format!("{}.{name}", current.simple_name);
-                }
-                if self.syms.names {
-                    let mut out = format!("{kind} ");
-                    merapi_diag::names::mark_class(&mut out, &self.source_class_name(i), &name);
-                    return out;
                 }
                 format!("{kind} {name}")
             }
@@ -3986,7 +3990,17 @@ impl Sources {
                 }
             }
         };
-        self.check_cyclic_type_vars(&mut type_vars, id, &owner_desc, &mut diagnostics);
+        let is_ctor = |owner: TypeVarOwner| match owner {
+            TypeVarOwner::Method(m) => matches!(
+                method_sources.get(m.index as usize),
+                Some(MethodSource::Declared { member }) if matches!(
+                    decl_members.get(*member),
+                    Some(ast::Member::ConstructorDecl(_) | ast::Member::CompactConstructorDecl(_))
+                )
+            ),
+            TypeVarOwner::Class(_) => false,
+        };
+        self.check_cyclic_type_vars(&mut type_vars, id, &owner_desc, &is_ctor, &mut diagnostics);
         let identity = |annotations: ast::AstChildren<ast::Annotation>| {
             annotations
                 .into_iter()
@@ -4266,18 +4280,15 @@ impl Sources {
         vars: &mut [TypeVarInfo],
         class: ClassId,
         owner_desc: &dyn Fn(TypeVarOwner) -> (String, Option<ast::TypeParameters>),
+        is_ctor: &dyn Fn(TypeVarOwner) -> bool,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         let record = self
             .class_index(class)
             .is_some_and(|index| matches!(self.decl(index), Some(ast::TypeDecl::RecordDecl(_))));
-        let ctor = |v: &TypeVarInfo| {
-            record
-                && matches!(v.owner, TypeVarOwner::Method(_))
-                && owner_desc(v.owner).0.starts_with("constructor ")
-        };
-        let mut order: Vec<usize> = (0..vars.len()).filter(|&i| ctor(&vars[i])).collect();
-        order.extend((0..vars.len()).filter(|&i| !ctor(&vars[i])));
+        let ctors: Vec<bool> = vars.iter().map(|v| record && is_ctor(v.owner)).collect();
+        let mut order: Vec<usize> = (0..vars.len()).filter(|&i| ctors[i]).collect();
+        order.extend((0..vars.len()).filter(|&i| !ctors[i]));
         for i in order {
             let mut current = i;
             let mut steps = 0;
@@ -6592,14 +6603,28 @@ fn internal_annotation(
     let Some(n) = a.name() else {
         return false;
     };
-    let text = n.text().to_string();
-    let binary = format!("jdk/internal/{simple}");
-    if text == binary.replace('/', ".") {
+    let mut segments = n.segments();
+    let first = segments.next();
+    let first = first.as_ref().map(|t| t.text());
+    let (second, third) = (segments.next(), segments.next());
+    let rest = (
+        second.as_ref().map(|t| t.text()),
+        third.as_ref().map(|t| t.text()),
+    );
+    if segments.next().is_some() {
+        return false;
+    }
+    if first == Some("jdk") && rest == (Some("internal"), Some(simple)) {
         return true;
     }
-    text == simple
+    first == Some(simple)
+        && rest == (None, None)
         && matches!(
             scope.lookup_type_in_scope(simple, a.syntax()),
-            Lookup::Found(c) if model.class_name(c).as_str() == binary
+            Lookup::Found(c) if model
+                .class_name(c)
+                .as_str()
+                .strip_prefix("jdk/internal/")
+                .is_some_and(|rest| rest == simple)
         )
 }

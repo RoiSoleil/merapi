@@ -730,6 +730,7 @@ errors/var-decl-not-allowed
 errors/var-top-level-pattern
 errors/var-upward-recursive-capture
 errors/void-value
+errors/where-clauses
 errors/wildcard-implicit-bound
 errors/xdiags-compact
 errors/xdiags-verbose

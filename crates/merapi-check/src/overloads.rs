@@ -303,7 +303,7 @@ impl Attr<'_, '_> {
                 if self.types().syms.raw {
                     s
                 } else {
-                    merapi_diag::names::strip(&s)
+                    merapi_diag::names::strip(&s, self.types())
                         .rsplit('.')
                         .next()
                         .unwrap_or_default()

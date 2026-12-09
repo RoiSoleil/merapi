@@ -1175,7 +1175,7 @@ pub fn compile(
             options.source_path.clone(),
             options.flags.iter().any(|f| f == "-Xprefer:source"),
         );
-        let model = model;
+        let model = std::sync::Arc::new(model);
         let classfile_lint = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("classfile"));
@@ -1316,6 +1316,11 @@ pub fn compile(
             },
         );
         let sources_db = entered.sources.clone();
+        if sources_db.syms.names {
+            reporter.emitter.resolve_names(Some(std::sync::Arc::new(
+                merapi_check::types::NameTable::new(model.clone(), sources_db.syms.clone()),
+            )));
+        }
         reporter.set_decls(
             sources_db
                 .classes()
@@ -1886,7 +1891,6 @@ pub fn compile(
         for u in todo.iter_mut() {
             u.preview = reporter.preview_files.contains(&u.file);
         }
-        let lower_jdk = if options.ecj.is_some() { u32::MAX } else { jdk };
         let mut nests: Vec<Vec<merapi_check::ir::ClassUnit>> = Vec::new();
         let mut nest_of: std::collections::HashMap<merapi_model::ClassId, usize> =
             std::collections::HashMap::new();
@@ -1898,9 +1902,9 @@ pub fn compile(
             });
             nests[slot].push(unit);
         }
-        nests
-            .par_iter_mut()
-            .for_each(|units| merapi_check::lower_nest(&model, units, major_version, lower_jdk));
+        nests.par_iter_mut().for_each(|units| {
+            merapi_check::lower_nest(&model, units, major_version, jdk, options.ecj.is_some())
+        });
         nests.par_iter_mut().for_each(|units| {
             for unit in units.iter_mut() {
                 merapi_check::lambda_to_method::lambda_to_method(&types, unit, major_version, jdk);
@@ -2050,6 +2054,7 @@ pub fn compile(
         reporter.times.mark("generate");
         reporter.emit(&drain_newer(&model, options));
         let code = reporter.finish();
+        reporter.emitter.resolve_names(None);
         if SkipTeardown::get() {
             std::mem::forget(todo);
             std::mem::forget(mtypes);

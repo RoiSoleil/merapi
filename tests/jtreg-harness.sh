@@ -42,16 +42,22 @@ run() {
     rm -rf "$OUT/$name"
     "$JTREG" -jdk:"$JDK" "$@" -othervm -conc:"$JOBS" -timeoutFactor:4 \
         -w:"$OUT/$name/work" -r:"$OUT/$name/report" -v:summary "${TESTS[@]}" > "$OUT/$name.txt" 2>&1
+    status=$?
     grep -E '^(Passed|FAILED|Error): ' "$OUT/$name.txt" | sed -e 's/^\([A-Za-z]*\): \([^ ]*\).*/\1 \2/' | sort -k2 > "$OUT/$name.res"
+    if [ ! -s "$OUT/$name.res" ]; then
+        echo "jtreg ran no test with $name (exit $status), see $OUT/$name.txt" >&2
+        exit 1
+    fi
 }
 
 TESTS=("$@")
 run javac
 run merapi -compilejdk:"$COMPILE_JDK"
 
-join -1 2 -2 2 -o 0,1.1,2.1 "$OUT/javac.res" "$OUT/merapi.res" > "$OUT/results.txt"
+join -1 2 -2 2 -a 1 -a 2 -e MISSING -o 0,1.1,2.1 "$OUT/javac.res" "$OUT/merapi.res" > "$OUT/results.txt"
 same=$(awk '$2 == $3' "$OUT/results.txt" | wc -l)
 total=$(wc -l < "$OUT/results.txt")
 echo "same outcome as javac: $same/$total"
 awk '$2 != $3 { print $2 " with javac, " $3 " with merapi: " $1 }' "$OUT/results.txt"
 echo "results: $OUT/results.txt"
+[ "$same" -eq "$total" ]

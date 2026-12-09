@@ -459,14 +459,22 @@ impl<'a> Types<'a> {
             Type::Class(c) => {
                 match &c.outer {
                     Some(o) => {
+                        if self.syms.names && !c.args.is_empty() {
+                            merapi_diag::names::open_hidden(out);
+                            for a in c.args.iter() {
+                                merapi_diag::names::mark_part(out);
+                                self.write_display(a, out);
+                            }
+                            merapi_diag::names::close_group(out);
+                        }
                         self.write_display(o, out);
                         out.push('.');
                         let simple = self.simple_name(c.class);
                         if self.syms.names {
-                            merapi_diag::names::mark_usage(
+                            merapi_diag::names::mark_class(
                                 out,
-                                &self.raw_class_name(c.class),
-                                &simple,
+                                c.class.index(),
+                                merapi_diag::names::Form::Usage,
                             );
                         }
                         out.push_str(&simple);
@@ -522,6 +530,17 @@ impl<'a> Types<'a> {
                     out.push_str(&format!("CAP#{n}"));
                 }
             }
+            Type::Intersection(i) if self.syms.names => {
+                merapi_diag::names::open_intersection(out);
+                for c in i.components.iter() {
+                    merapi_diag::names::mark_part(out);
+                    self.write_display(c, out);
+                }
+                merapi_diag::names::close_group(out);
+            }
+            Type::TypeVar(v) if self.syms.names => {
+                merapi_diag::names::mark_type_var(out, v.class.index(), v.index)
+            }
             Type::Intersection(i) => {
                 for (n, c) in i.components.iter().enumerate() {
                     if n > 0 {
@@ -530,22 +549,33 @@ impl<'a> Types<'a> {
                     self.write_display(c, out);
                 }
             }
-            Type::TypeVar(v) => {
-                if self.syms.names {
-                    merapi_diag::names::mark_usage(out, "", &ty.display(self.model));
-                }
-                match renamed(*v).filter(|_| !self.syms.raw) {
-                    Some(name) => out.push_str(&name),
-                    None => out.push_str(&ty.display(self.model)),
-                }
-            }
+            Type::TypeVar(v) => match renamed(*v).filter(|_| !self.syms.raw) {
+                Some(name) => out.push_str(&name),
+                None => out.push_str(&ty.display(self.model)),
+            },
             _ => out.push_str(&ty.display(self.model)),
         }
+    }
+
+    pub fn hidden(&self, tys: &[Type]) -> String {
+        let mut out = String::new();
+        if self.syms.names {
+            merapi_diag::names::open_hidden(&mut out);
+            for t in tys {
+                merapi_diag::names::mark_part(&mut out);
+                self.write_display(t, &mut out);
+            }
+            merapi_diag::names::close_group(&mut out);
+        }
+        out
     }
 
     pub fn where_clause(&self, tys: &[Type]) -> String {
         if self.syms.raw || self.syms.ecj {
             return String::new();
+        }
+        if self.syms.names {
+            return self.hidden(tys);
         }
         let mut vars = Vec::new();
         for t in tys {
@@ -667,7 +697,13 @@ impl<'a> Types<'a> {
         if self.syms.raw {
             self.raw_class_name(class)
         } else if self.syms.names {
-            self.marked(class, &self.simple_name(class))
+            let mut out = String::new();
+            merapi_diag::names::mark_class(
+                &mut out,
+                class.index(),
+                merapi_diag::names::Form::Simple,
+            );
+            out
         } else {
             self.simple_name(class)
         }
@@ -714,28 +750,8 @@ impl<'a> Types<'a> {
         if !self.syms.names {
             return self.plain_class_display(class);
         }
-        let Ok(info) = self.model.complete(class) else {
-            return self.plain_class_display(class);
-        };
-        match info.nesting {
-            merapi_model::Nesting::Anonymous { .. } => self.plain_class_display(class),
-            merapi_model::Nesting::Member { outer }
-                if !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
-            {
-                let mut out = self.class_display(outer);
-                out.push('.');
-                let simple = info.simple_name.to_string();
-                merapi_diag::names::mark_usage(&mut out, &self.raw_class_name(class), &simple);
-                out.push_str(&simple);
-                out
-            }
-            _ => self.marked(class, &self.plain_class_display(class)),
-        }
-    }
-
-    fn marked(&self, class: ClassId, shown: &str) -> String {
-        let mut out = String::with_capacity(shown.len() * 3);
-        merapi_diag::names::mark_class(&mut out, &self.raw_class_name(class), shown);
+        let mut out = String::new();
+        merapi_diag::names::mark_class(&mut out, class.index(), merapi_diag::names::Form::Display);
         out
     }
 
@@ -775,5 +791,106 @@ pub(crate) fn mentions_type(t: &Type, target: &Type) -> bool {
         },
         Type::Intersection(i) => i.components.iter().any(|c| mentions_type(c, target)),
         _ => false,
+    }
+}
+
+impl merapi_diag::names::Resolve for Types<'_> {
+    fn class(&self, id: usize, form: merapi_diag::names::Form) -> (String, String) {
+        let class = ClassId::from_index(id);
+        let info = self.model.complete(class).ok();
+        if form == merapi_diag::names::Form::Display
+            && let Some(info) = &info
+            && let merapi_model::Nesting::Member { outer } = info.nesting
+            && !info.flags.intersects(Flags::STATIC | Flags::INTERFACE)
+        {
+            let mut shown = self.class_display(outer);
+            shown.push('.');
+            merapi_diag::names::mark_class(&mut shown, id, merapi_diag::names::Form::Usage);
+            shown.push_str(info.simple_name.as_str());
+            return (String::new(), shown);
+        }
+        let anonymous = info
+            .as_ref()
+            .is_some_and(|i| matches!(i.nesting, merapi_model::Nesting::Anonymous { .. }));
+        let shown = match form {
+            merapi_diag::names::Form::Display => self.plain_class_display(class),
+            _ => self.simple_name(class),
+        };
+        let qualified = if anonymous {
+            shown.clone()
+        } else {
+            self.raw_class_name(class)
+        };
+        (qualified, shown)
+    }
+
+    fn type_var(&self, class: usize, index: u32, clause: bool) -> merapi_diag::names::TypeVar {
+        let v = merapi_model::TypeVarId {
+            class: ClassId::from_index(class),
+            index,
+        };
+        let name = Type::TypeVar(v).display(self.model);
+        let clause = clause
+            .then(|| self.model.type_var_info(v))
+            .flatten()
+            .map(|info| {
+                let mut owner = String::new();
+                let mut hidden = String::new();
+                match info.owner {
+                    merapi_model::TypeVarOwner::Class(c) => {
+                        owner.push_str(self.symbol_kind_name(c));
+                        owner.push(' ');
+                        owner.push_str(&self.class_display(c));
+                    }
+                    merapi_model::TypeVarOwner::Method(m) => {
+                        if let Some(mi) = self.model.method(m) {
+                            let tvars: Vec<Type> =
+                                mi.type_params.iter().map(|v| Type::TypeVar(*v)).collect();
+                            let mut params = self.display_list(&mi.params);
+                            if mi.is_varargs() && params.ends_with("[]") {
+                                params.truncate(params.len() - 2);
+                                params.push_str("...");
+                            }
+                            let (kind, name) = if mi.is_constructor() {
+                                ("constructor", self.class_symbol(m.class))
+                            } else {
+                                ("method", mi.name.to_string())
+                            };
+                            owner =
+                                format!("{kind} <{}>{name}({params})", self.display_list(&tvars));
+                            hidden = self.display(&mi.ret);
+                        }
+                    }
+                }
+                let bounds: Vec<Type> = info.bounds().cloned().collect();
+                let bounds = if bounds.is_empty() {
+                    self.display(&self.syms.object_type())
+                } else {
+                    self.display_list(&bounds)
+                };
+                [owner, hidden, bounds]
+            });
+        merapi_diag::names::TypeVar { name, clause }
+    }
+}
+
+pub struct NameTable {
+    model: std::sync::Arc<Model>,
+    syms: Symtab,
+}
+
+impl NameTable {
+    pub fn new(model: std::sync::Arc<Model>, syms: Symtab) -> NameTable {
+        NameTable { model, syms }
+    }
+}
+
+impl merapi_diag::names::Resolve for NameTable {
+    fn class(&self, id: usize, form: merapi_diag::names::Form) -> (String, String) {
+        Types::new(&self.model, &self.syms).class(id, form)
+    }
+
+    fn type_var(&self, class: usize, index: u32, clause: bool) -> merapi_diag::names::TypeVar {
+        Types::new(&self.model, &self.syms).type_var(class, index, clause)
     }
 }

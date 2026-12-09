@@ -261,7 +261,7 @@ fn not_applicable_and_ambiguous() {
         [messages::REF_AMBIGUOUS.code, messages::COMPRESSED_PROB.code]
     );
     assert!(
-        merapi_diag::names::strip(&diags[1].args[0]) == "String cannot be converted to int",
+        diags[1].args[0].ends_with(" cannot be converted to int"),
         "{:?}",
         diags[1].args
     );

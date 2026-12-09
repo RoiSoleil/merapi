@@ -221,10 +221,11 @@ impl ClassCx<'_> {
             params.truncate(params.len() - 2);
             params.push_str("...");
         }
+        let ret = self.types.hidden(std::slice::from_ref(&m.info.ret));
         if m.info.is_constructor() {
-            format!("{tvars}{}({params})", self.types.class_symbol(m.owner))
+            format!("{tvars}{}({params}){ret}", self.types.class_symbol(m.owner))
         } else {
-            format!("{tvars}{}({params})", m.info.name)
+            format!("{tvars}{}({params}){ret}", m.info.name)
         }
     }
 

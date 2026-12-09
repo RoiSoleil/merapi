@@ -117,6 +117,7 @@ pub struct Emitter {
     infos: usize,
     notes: usize,
     ecj_unit: Option<Option<FileId>>,
+    names: Option<std::sync::Arc<dyn crate::names::Resolve + Send + Sync>>,
 }
 
 impl Emitter {
@@ -131,6 +132,52 @@ impl Emitter {
             infos: 0,
             notes: 0,
             ecj_unit: None,
+            names: None,
+        }
+    }
+
+    pub fn resolve_names(
+        &mut self,
+        names: Option<std::sync::Arc<dyn crate::names::Resolve + Send + Sync>>,
+    ) {
+        self.names = names;
+    }
+
+    fn render_names(&self, message: String, diagnostic: &Diagnostic, tail: &str) -> String {
+        if !crate::names::is_marked(&message) && !crate::names::is_marked(tail) {
+            return message + tail;
+        }
+        let placeholders = |template: &str| {
+            let mut found: Vec<usize> = Vec::new();
+            let mut rest = template;
+            while let Some(open) = rest.find('{') {
+                rest = &rest[open + 1..];
+                let end = rest.find(['}', ':']).unwrap_or(rest.len());
+                if let Ok(i) = rest[..end].parse::<usize>()
+                    && !found.contains(&i)
+                {
+                    found.push(i);
+                }
+            }
+            found
+        };
+        let shown = placeholders(diagnostic.key.template(self.mode));
+        let mut order: Vec<usize> = placeholders(diagnostic.key.raw)
+            .into_iter()
+            .filter(|i| shown.contains(i))
+            .collect();
+        for i in shown {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+        let args: Vec<&str> = order
+            .iter()
+            .filter_map(|&i| diagnostic.args.get(i).map(String::as_str))
+            .collect();
+        match crate::names::render(&message, &args, tail, self.names.as_deref().map(|n| n as _)) {
+            Some(rendered) => rendered,
+            None => message + tail,
         }
     }
 
@@ -175,12 +222,11 @@ impl Emitter {
             let message = if raw {
                 crate::catalog::format_raw(diagnostic.key.raw, &diagnostic.args)
             } else {
-                let mut message = crate::catalog::format_message(
+                let message = crate::catalog::format_message(
                     diagnostic.key.template(self.mode),
                     &diagnostic.args,
                 );
-                message.push_str(&diagnostic.where_clause);
-                crate::names::simplify(&message).into_owned()
+                self.render_names(message, diagnostic, &diagnostic.where_clause)
             };
             let message = render::javac::resolve_positions(diagnostic, &message, sources);
             if let Some(list) = &mut self.collected {
@@ -192,14 +238,14 @@ impl Emitter {
                 render::javac::render(diagnostic, &message, sources)
             };
         }
-        let mut message =
+        let message =
             crate::catalog::format_message(diagnostic.key.template(self.mode), &diagnostic.args);
-        if self.mode != Mode::Ecj {
-            message.push_str(&diagnostic.where_clause);
-        }
-        if let std::borrow::Cow::Owned(simple) = crate::names::simplify(&message) {
-            message = simple;
-        }
+        let tail = if self.mode != Mode::Ecj {
+            &diagnostic.where_clause[..]
+        } else {
+            ""
+        };
+        let message = self.render_names(message, diagnostic, tail);
         if let Some(list) = &mut self.collected {
             list.push(collected(diagnostic, &message, sources));
             if self.listener {

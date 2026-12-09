@@ -1016,7 +1016,14 @@ fn serializable(model: &Model, class: ClassId) -> bool {
         .is_some_and(|s| model.is_subclass(class, s).unwrap_or(false))
 }
 
-pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16, javac: u32) {
+pub fn lower_nest(
+    model: &Model,
+    units: &mut [ClassUnit],
+    major_version: u16,
+    javac: u32,
+    ecj: bool,
+) {
+    let legacy = javac < 22 && !ecj;
     let index: FxHashMap<ClassId, usize> = units
         .iter()
         .enumerate()
@@ -1045,7 +1052,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16, ja
     }
     let mut legacy_capture = vec![None; units.len()];
     let mut legacy_outer = vec![false; units.len()];
-    if javac < 22 {
+    if legacy {
         for c in 0..units.len() {
             match legacy_outer_this(model, units, &index, &outer, &instance_outer, c) {
                 Some(Legacy::Capture(pos, f)) => legacy_capture[c] = Some((pos, f)),
@@ -1402,7 +1409,7 @@ pub fn lower_nest(model: &Model, units: &mut [ClassUnit], major_version: u16, ja
                     });
                 }
             }
-            if javac < 22 && pre.len() > captured_stores {
+            if legacy && pre.len() > captured_stores {
                 let outer_stores = pre.len() - captured_stores;
                 pre.rotate_right(outer_stores);
             }
