@@ -432,6 +432,9 @@ impl Attr<'_, '_> {
         unchecked: bool,
         disabled: bool,
     ) {
+        if !self.cx.sources.options.ecj.active {
+            return;
+        }
         let pos = start(node);
         let expected = self.ecj_expected.remove(&pos);
         let outer = outermost_paren(node);
@@ -511,6 +514,9 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn ecj_illegal_cast(&mut self, node: &SyntaxNode, inner: &Type, target: &Type) {
+        if !self.cx.sources.options.ecj.active {
+            return;
+        }
         let pos = start(node);
         let Some(expected) = self.ecj_expected.remove(&pos) else {
             return;

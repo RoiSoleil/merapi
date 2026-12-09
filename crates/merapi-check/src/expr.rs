@@ -2013,6 +2013,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn cast(&mut self, c: &ast::CastExpr) -> Expr {
+        let e = self.cast_expr(c);
+        if !self.ecj_expected.is_empty() {
+            self.ecj_expected.remove(&start(c.syntax()));
+        }
+        e
+    }
+
+    fn cast_expr(&mut self, c: &ast::CastExpr) -> Expr {
         let node = c.syntax();
         let pos = start(node);
         let (Some(ty), Some(inner)) = (c.ty(), c.expr()) else {
@@ -2067,13 +2075,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);
         }
-        let ecj_mark = self.cx.sources.options.ecj.active.then_some(self.diags.len());
+        let ecj_mark = self
+            .cx
+            .sources
+            .options
+            .ecj
+            .active
+            .then_some(self.diags.len());
         let v = self.value(&inner);
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::error(pos);
         }
         let inner_ok = ecj_mark.is_some_and(|n| {
-            self.diags.get(n..).is_some_and(|new| {
+            self.diags.get(n..).is_none_or(|new| {
                 !new.iter()
                     .any(|d| d.severity == merapi_diag::Severity::Error)
             })

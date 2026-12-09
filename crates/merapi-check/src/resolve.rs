@@ -1442,9 +1442,11 @@ impl Attr<'_, '_> {
             {
                 continue;
             }
-            if !info.flags.intersects(Flags(
-                Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0,
-            )) && !self.package_inherited(id.class, site)
+            if !self.cx.sources.options.ecj.active
+                && !info.flags.intersects(Flags(
+                    Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0,
+                ))
+                && !self.package_inherited(id.class, site)
             {
                 continue;
             }

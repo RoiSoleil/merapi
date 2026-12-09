@@ -686,6 +686,7 @@ lints/anonymous-class-positions
 lints/auxiliaryclass
 lints/capture-fbound-where
 lints/cast-polymorphic
+lints/cast-redundant-javac-only
 lints/classfile
 lints/classfile-annotation-type
 lints/classfile-bad-param-annotations
