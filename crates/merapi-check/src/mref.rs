@@ -9,6 +9,8 @@ use merapi_types::{
     Warner,
 };
 
+use crate::generics::Conversion;
+
 use crate::attr::{Attr, LocalInfo, start};
 use crate::generics::TypeOps;
 use crate::ir::*;
@@ -254,7 +256,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn mref_bad_candidate(&self, q: &Qual, m: &ast::MethodRef, args: &[Type]) -> Option<ClassId> {
+    fn mref_bad_candidate(
+        &self,
+        q: &Qual,
+        m: &ast::MethodRef,
+        args: &[Type],
+        targs: Option<&[Type]>,
+    ) -> Option<ClassId> {
         let ctor = m.is_constructor_ref();
         let site = self.site_class(q.ty())?;
         let methods = if ctor {
@@ -264,10 +272,32 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .methods_named(site, &Self::mref_name(m)?)
                 .ok()?
         };
+        let bad_explicit = |id: MethodId| {
+            let Some(info) = self.model().method(id) else {
+                return false;
+            };
+            if info.type_params.is_empty() {
+                return false;
+            }
+            let Some(ta) = targs else {
+                return false;
+            };
+            if ta.len() != info.type_params.len() {
+                return true;
+            }
+            let types = self.types();
+            info.type_params.iter().zip(ta).any(|(v, a)| {
+                types.type_var_bounds(*v).iter().any(|b| {
+                    types.is_subtype_unchecked(a, &types.subst(b, &info.type_params, ta))
+                        == Conversion::No
+                })
+            })
+        };
         let methods: Vec<MethodId> = methods
             .iter()
             .copied()
             .filter(|id| !ctor || id.class == site)
+            .filter(|&id| !bad_explicit(id))
             .collect();
         if !methods.iter().any(|&id| {
             self.model()
@@ -1143,7 +1173,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         self.check_synthetic_class(&info.target, pos);
         let desc = info.desc.clone();
-        if let Some(class) = self.mref_bad_candidate(&q, m, &desc.params) {
+        if let Some(class) = self.mref_bad_candidate(&q, m, &desc.params, targs.as_deref()) {
             if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {
                 self.diags.push(d);
             }
