@@ -508,8 +508,8 @@ impl<'a> Converter<'a, '_> {
                 }
                 RTarget::Catch {
                     exception_table_index,
-                } => TargetInfo::Catch {
-                    exception_table_index,
+                } => TargetInfo::CatchIndex {
+                    index: exception_table_index,
                 },
                 RTarget::Offset(o) => TargetInfo::Offset(pos(o as u32)?),
                 RTarget::TypeArgument { offset, index } => TargetInfo::TypeArgument {

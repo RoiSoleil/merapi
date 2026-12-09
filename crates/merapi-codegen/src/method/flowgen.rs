@@ -1,6 +1,6 @@
 use merapi_check::ir::*;
 use merapi_classfile::Opcode;
-use merapi_classfile::write::{Insn, Label};
+use merapi_classfile::write::{Insn, Label, TargetInfo};
 use merapi_model::{ModuleId, PrimitiveType, Type};
 use merapi_span::{Symbol, TextSize};
 
@@ -235,6 +235,25 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let vt = self.handler_vt(h);
                 let handler = self.entry_with(&state_try, vt);
                 let types = self.handler_types(h);
+                if let Handler::User(c) = h {
+                    for ((ty, _), annos) in c.types.iter().zip(c.annos.iter()) {
+                        if matches!(ty, Type::Error) {
+                            continue;
+                        }
+                        let ct = self.class_ref(ty);
+                        for (anno, path) in annos {
+                            self.code_annos.push((
+                                anno.clone(),
+                                path.clone(),
+                                0x42,
+                                TargetInfo::Catch {
+                                    start: start.0,
+                                    catch_type: ct,
+                                },
+                            ));
+                        }
+                    }
+                }
                 let mut s = start;
                 let mut k = 0;
                 while k < gaps.len() {

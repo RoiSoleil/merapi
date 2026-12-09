@@ -222,24 +222,29 @@ impl Attr<'_, '_> {
             let type_nodes = param.types();
             let multi = type_nodes.len() > 1;
             let mut alts: Vec<(Type, TextSize)> = Vec::new();
+            let mut alt_annos: Vec<Vec<(crate::annotate::Compound, Vec<(u8, u8)>)>> = Vec::new();
             for tn in &type_nodes {
                 let ty = self.resolve_type_node(tn);
+                let annos = self.collect_type_annos(param.syntax(), tn, &ty);
                 let tpos = start(tn.syntax());
                 let at = node_span(self.cx.file, tpos, tn.syntax());
                 if matches!(ty, Type::Error) {
                     alts.push((ty, tpos));
+                    alt_annos.push(annos);
                     continue;
                 }
                 if matches!(ty, Type::TypeVar(_)) {
                     let d = self.scope.type_found_req(&ty, "class", tn.syntax());
                     self.diags.push(d);
                     alts.push((Type::Error, tpos));
+                    alt_annos.push(annos);
                     continue;
                 }
                 if !self.types().is_subtype(&ty, &throwable) {
                     let args = [self.display(&ty), self.display(&throwable)];
                     self.error(messages::INCOMPATIBLE_TYPES, at, &args);
                     alts.push((Type::Error, tpos));
+                    alt_annos.push(annos);
                     continue;
                 }
                 if multi {
@@ -259,6 +264,7 @@ impl Attr<'_, '_> {
                     }
                 }
                 alts.push((ty, tpos));
+                alt_annos.push(annos);
             }
             let good: Vec<Type> = alts
                 .iter()
@@ -307,6 +313,7 @@ impl Attr<'_, '_> {
             catches.push(Catch {
                 param: local,
                 types: alts,
+                annos: alt_annos,
                 body,
                 pos: cpos,
             });

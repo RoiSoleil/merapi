@@ -74,7 +74,8 @@ pub enum TargetInfo<P> {
     FormalParameter { index: u8 },
     Throws { type_index: u16 },
     LocalVar(Vec<LocalVarTarget<P>>),
-    Catch { exception_table_index: u16 },
+    Catch { start: P, catch_type: u16 },
+    CatchIndex { index: u16 },
     Offset(P),
     TypeArgument { offset: P, index: u8 },
 }
@@ -247,8 +248,14 @@ pub(crate) fn put_type_annotations<P>(
     out: &mut Vec<u8>,
     list: &[TypeAnnotation<P>],
     pos: &dyn Fn(&P) -> Result<u32, WriteError>,
+    catch_index: &dyn Fn(&P, u16) -> Result<Option<u16>, WriteError>,
 ) -> Result<(), WriteError> {
-    let mut prepared: Vec<(&TypeAnnotation<P>, Option<Vec<(u32, u32, u16)>>)> = Vec::new();
+    enum Prepared<'a, P> {
+        Ranges(&'a TypeAnnotation<P>, Vec<(u32, u32, u16)>),
+        Catch(&'a TypeAnnotation<P>, u16),
+        Plain(&'a TypeAnnotation<P>),
+    }
+    let mut prepared: Vec<Prepared<'_, P>> = Vec::new();
     for a in list {
         match &a.target_info {
             TargetInfo::LocalVar(entries) => {
@@ -261,14 +268,28 @@ pub(crate) fn put_type_annotations<P>(
                     }
                 }
                 if !ranges.is_empty() {
-                    prepared.push((a, Some(ranges)));
+                    prepared.push(Prepared::Ranges(a, ranges));
                 }
             }
-            _ => prepared.push((a, None)),
+            TargetInfo::Catch { start, catch_type } => {
+                if let Some(index) = catch_index(start, *catch_type)? {
+                    prepared.push(Prepared::Catch(a, index));
+                }
+            }
+            _ => prepared.push(Prepared::Plain(a)),
         }
     }
     out.len_u2(prepared.len(), "type annotations")?;
-    for (a, ranges) in prepared {
+    for item in prepared {
+        let (a, ranges) = match &item {
+            Prepared::Ranges(a, ranges) => (*a, Some(ranges.clone())),
+            Prepared::Catch(a, _) => (*a, None),
+            Prepared::Plain(a) => (*a, None),
+        };
+        let catch_index_value = match &item {
+            Prepared::Catch(_, index) => Some(*index),
+            _ => None,
+        };
         out.u1(a.target_type);
         match &a.target_info {
             TargetInfo::TypeParameter { index } | TargetInfo::FormalParameter { index } => {
@@ -296,9 +317,10 @@ pub(crate) fn put_type_annotations<P>(
                     out.u2(index);
                 }
             }
-            TargetInfo::Catch {
-                exception_table_index,
-            } => out.u2(*exception_table_index),
+            TargetInfo::Catch { .. } => {
+                out.u2(catch_index_value.expect("catch resolved in prepared"))
+            }
+            TargetInfo::CatchIndex { index } => out.u2(*index),
             TargetInfo::Offset(p) => out.u2(to_u16(pos(p)?)?),
             TargetInfo::TypeArgument { offset, index } => {
                 out.u2(to_u16(pos(offset)?)?);

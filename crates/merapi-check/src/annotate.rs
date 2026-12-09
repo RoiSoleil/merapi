@@ -1115,23 +1115,33 @@ impl Attr<'_, '_> {
         ty: &ast::Type,
         resolved: &Type,
     ) -> Vec<(Compound, Vec<(u8, u8)>)> {
+        let _ = parent;
         let mut preceding: Vec<ast::Annotation> = Vec::new();
-        if let Some(mods) = parent.children().find(|n| {
-            n.kind() == MODIFIERS && n.text_range().start() < ty.syntax().text_range().start()
-        }) {
-            preceding.extend(mods.children().filter_map(ast::Annotation::cast));
-        }
-        let mut direct: Vec<ast::Annotation> = Vec::new();
-        let mut cur = ty.syntax().prev_sibling();
-        while let Some(sib) = cur {
-            match ast::Annotation::cast(sib.clone()) {
-                Some(a) => direct.push(a),
-                None => break,
+        let mut node = ty.syntax().clone();
+        'climb: loop {
+            let mut cur = node.prev_sibling();
+            let mut climbed = false;
+            while let Some(sib) = cur {
+                if sib.kind() == MODIFIERS {
+                    preceding.extend(sib.children().filter_map(ast::Annotation::cast));
+                    break 'climb;
+                }
+                match ast::Annotation::cast(sib.clone()) {
+                    Some(a) => preceding.push(a),
+                    None => break 'climb,
+                }
+                cur = sib.prev_sibling();
+                climbed = true;
             }
-            cur = sib.prev_sibling();
+            let _ = climbed;
+            match node.parent() {
+                Some(p) if p.kind() != ty.syntax().kind() => {
+                    node = p;
+                }
+                _ => break,
+            }
         }
-        direct.reverse();
-        preceding.extend(direct);
+        preceding.reverse();
         if preceding.is_empty() && !ty.syntax().descendants().any(|n| n.kind() == ANNOTATION) {
             return Vec::new();
         }

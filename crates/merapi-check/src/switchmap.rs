@@ -286,6 +286,7 @@ impl Sources {
                         catches: vec![Catch {
                             param,
                             types: vec![(Type::class(nsfe), pos)],
+                            annos: vec![Vec::new()],
                             body: Block::default(),
                             pos,
                         }],

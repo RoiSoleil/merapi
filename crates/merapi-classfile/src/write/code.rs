@@ -847,7 +847,7 @@ impl CodeBuilder {
             });
         }
         out.len_u2(table.len(), "exception handlers")?;
-        for (start, end, handler, catch_type) in table {
+        for &(start, end, handler, catch_type) in &table {
             out.u2(start);
             out.u2(end);
             out.u2(handler);
@@ -913,7 +913,14 @@ impl CodeBuilder {
                 }
                 CodeAttr::RuntimeVisibleTypeAnnotations(v)
                 | CodeAttr::RuntimeInvisibleTypeAnnotations(v) => {
-                    put_type_annotations(out, v, &pos)?;
+                    let catch_index = |label: &Label, catch_type: u16| {
+                        let pc = lay.pos(*label)?;
+                        Ok(table
+                            .iter()
+                            .position(|t| u32::from(t.0) == pc && t.3 == catch_type)
+                            .map(|i| i as u16))
+                    };
+                    put_type_annotations(out, v, &pos, &catch_index)?;
                 }
                 CodeAttr::Raw { data, .. } => out.extend_from_slice(data),
             }

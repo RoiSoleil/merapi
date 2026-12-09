@@ -168,7 +168,7 @@ pub struct MethodGen<'a, 'u> {
     lvt: Vec<Lvt>,
     lvtt: Vec<Lvt>,
     local_annos: Vec<(Compound, Vec<(u8, u8)>, u8, Label, Label, u16)>,
-    code_annos: Vec<(Compound, Vec<(u8, u8)>, u8, u8, Label)>,
+    code_annos: Vec<(Compound, Vec<(u8, u8)>, u8, TargetInfo<Label>)>,
     invoke_annos_seen: Vec<TextSize>,
     ret: Type,
     class_name: Symbol,
@@ -637,8 +637,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn record_annos(&mut self, e: &Expr, label: Label) {
         for (anno, path, code, index) in &e.annos {
+            let info = if *code == 0x47 || *code == 0x48 || *code == 0x49 {
+                TargetInfo::TypeArgument {
+                    offset: label,
+                    index: *index,
+                }
+            } else {
+                TargetInfo::Offset(label)
+            };
             self.code_annos
-                .push((anno.clone(), path.clone(), *code, *index, label));
+                .push((anno.clone(), path.clone(), *code, info));
         }
     }
 
@@ -885,17 +893,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     TargetInfo::LocalVar(vec![LocalVarTarget { start, end, index }]),
                 ));
             }
-            for (anno, path, code, index, label) in std::mem::take(&mut self.code_annos) {
-                let info = if code == 0x47 || code == 0x48 || code == 0x49 {
-                    TargetInfo::TypeArgument {
-                        offset: label,
-                        index,
-                    }
-                } else {
-                    TargetInfo::Offset(label)
-                };
-                entries.push((anno, path, code, info));
-            }
+            entries.extend(std::mem::take(&mut self.code_annos));
             let mut emitter = crate::annotations::Emitter {
                 model: self.model,
                 descriptors: Vec::new(),
@@ -2482,8 +2480,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let at = self.here();
                 let cast_at = at;
                 for entry in &mut self.code_annos[before..] {
-                    if entry.2 == 0x49 {
-                        entry.4 = cast_at;
+                    if entry.2 == 0x49
+                        && let TargetInfo::TypeArgument { offset, .. } = &mut entry.3
+                    {
+                        *offset = cast_at;
                     }
                 }
                 self.record_annos(e, at);

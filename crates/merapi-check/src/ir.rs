@@ -539,6 +539,7 @@ pub struct CaptureRef {
 pub struct Catch {
     pub param: LocalId,
     pub types: Vec<(Type, TextSize)>,
+    pub annos: Vec<Vec<(crate::annotate::Compound, Vec<(u8, u8)>)>>,
     pub body: Block,
     pub pos: TextSize,
 }

@@ -259,7 +259,7 @@ fn put_attribute(
             }
         }
         Attr::RuntimeVisibleTypeAnnotations(v) | Attr::RuntimeInvisibleTypeAnnotations(v) => {
-            put_type_annotations(out, v, &raw)?
+            put_type_annotations(out, v, &raw, &|_, _| Ok(None))?
         }
         Attr::AnnotationDefault(v) => put_element_value(out, v)?,
         Attr::BootstrapMethods => {
