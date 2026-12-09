@@ -219,11 +219,29 @@ pub struct Model {
     classfile_lint: std::sync::atomic::AtomicU8,
     read_phase: std::sync::atomic::AtomicU64,
     max_class_major: std::sync::atomic::AtomicU16,
-    newer_classfiles: parking_lot::Mutex<Vec<(ClassId, PathBuf, u16)>>,
+    newer_classfiles: parking_lot::Mutex<NewerClassfiles>,
+    has_newer: std::sync::atomic::AtomicBool,
     track_reads: std::sync::atomic::AtomicBool,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
+}
+
+const SPECULATED_READ: u64 = u64::MAX - 1;
+const LATE_READ: u64 = u64::MAX - 2;
+
+#[derive(Default)]
+struct NewerClassfiles {
+    seq: u64,
+    found: Vec<NewerClassfile>,
+}
+
+struct NewerClassfile {
+    class: ClassId,
+    path: PathBuf,
+    major: u16,
+    seq: u64,
+    reported: bool,
 }
 
 thread_local! {
@@ -410,7 +428,8 @@ impl Model {
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
             read_phase: std::sync::atomic::AtomicU64::new(0),
             max_class_major: std::sync::atomic::AtomicU16::new(0),
-            newer_classfiles: parking_lot::Mutex::new(Vec::new()),
+            newer_classfiles: parking_lot::Mutex::new(NewerClassfiles::default()),
+            has_newer: std::sync::atomic::AtomicBool::new(false),
             track_reads: std::sync::atomic::AtomicBool::new(false),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
@@ -545,10 +564,71 @@ impl Model {
     }
 
     pub fn take_newer_classfiles(&self) -> Vec<(u64, PathBuf, u16)> {
-        std::mem::take(&mut *self.newer_classfiles.lock())
+        if !self.has_newer.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let mut newer = self.newer_classfiles.lock();
+        let mut taken = Vec::new();
+        for found in &mut newer.found {
+            let read = self
+                .class_entry(found.class)
+                .first_read
+                .load(Ordering::Relaxed);
+            let key = match read {
+                SPECULATED_READ => continue,
+                LATE_READ => u64::MAX,
+                key => key,
+            };
+            if !found.reported {
+                found.reported = true;
+                taken.push((key, found.seq, found.path.clone(), found.major));
+            }
+        }
+        taken.sort_by_key(|&(key, seq, _, _)| (key, seq));
+        taken
             .into_iter()
-            .map(|(class, path, major)| (self.first_read(class), path, major))
+            .map(|(key, _, path, major)| (key, path, major))
             .collect()
+    }
+
+    fn lower_newer_read(&self, class: ClassId, at: u64) -> bool {
+        if !self.has_newer.load(Ordering::Relaxed) {
+            return false;
+        }
+        let mut newer = self.newer_classfiles.lock();
+        let newer = &mut *newer;
+        let Some(found) = newer.found.iter_mut().find(|n| n.class == class) else {
+            return false;
+        };
+        let first = &self.class_entry(class).first_read;
+        if at < first.load(Ordering::Relaxed) {
+            first.store(at, Ordering::Relaxed);
+            newer.seq += 1;
+            found.seq = newer.seq;
+        }
+        true
+    }
+
+    fn record_read(&self, class: ClassId) {
+        let entry = self.class_entry(class);
+        let first = entry.first_read.load(Ordering::Relaxed);
+        if first == u64::MAX && self.classfile_lint.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        if SPECULATION.with(|s| s.get() != Speculation::Off) {
+            return;
+        }
+        let at = match read_at() {
+            u64::MAX if first >= SPECULATED_READ => match self.read_phase.load(Ordering::Relaxed) {
+                u64::MAX if first == SPECULATED_READ => LATE_READ,
+                phase => phase,
+            },
+            at => at,
+        };
+        if at >= first || self.lower_newer_read(class, at) {
+            return;
+        }
+        entry.first_read.fetch_min(at, Ordering::Relaxed);
     }
 
     pub fn enable_read_tracking(&self) {
@@ -578,14 +658,26 @@ impl Model {
         }
         if major == max + 1 && minor != 0xFFFF {
             let key = if SPECULATION.with(|s| s.get() == Speculation::Off) {
-                self.read_key()
+                match self.read_key() {
+                    u64::MAX => LATE_READ,
+                    key => key,
+                }
             } else {
-                u64::MAX - 1
+                SPECULATED_READ
             };
-            self.class_entry(class)
-                .first_read
-                .fetch_min(key, Ordering::Relaxed);
-            self.newer_classfiles.lock().push((class, path, major));
+            let mut newer = self.newer_classfiles.lock();
+            self.has_newer.store(true, Ordering::Relaxed);
+            if !newer.found.iter().any(|n| n.class == class) {
+                newer.found.push(NewerClassfile {
+                    class,
+                    path,
+                    major,
+                    seq: u64::MAX,
+                    reported: false,
+                });
+            }
+            drop(newer);
+            self.lower_newer_read(class, key);
             return Ok(());
         }
         let mut error = Error::bad_class(
@@ -1568,9 +1660,10 @@ impl Model {
     }
 
     pub(crate) fn first_read(&self, class: ClassId) -> u64 {
-        self.class_entry(class)
-            .first_read
-            .load(std::sync::atomic::Ordering::Relaxed)
+        match self.class_entry(class).first_read.load(Ordering::Relaxed) {
+            LATE_READ | SPECULATED_READ => u64::MAX,
+            key => key,
+        }
     }
 
     pub fn completion_failed(&self, class: ClassId) -> bool {
@@ -1677,19 +1770,13 @@ impl Model {
     }
 
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
+        let result = self.complete_entry(class);
+        self.record_read(class);
+        result
+    }
+
+    fn complete_entry(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
-        let first = entry.first_read.load(Ordering::Relaxed);
-        if (first != u64::MAX || self.classfile_lint.load(Ordering::Relaxed) != 0)
-            && SPECULATION.with(|s| s.get() == Speculation::Off)
-        {
-            let at = match read_at() {
-                u64::MAX if first == u64::MAX => self.read_phase.load(Ordering::Relaxed),
-                at => at,
-            };
-            if at < first {
-                entry.first_read.fetch_min(at, Ordering::Relaxed);
-            }
-        }
         let cell = entry.info_cell();
         if let Some(done) = cell.get() {
             return done.as_ref().map_err(Clone::clone);

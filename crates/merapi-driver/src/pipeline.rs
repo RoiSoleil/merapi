@@ -421,8 +421,6 @@ fn newer_classfiles(model: &Model, options: &Options) -> Vec<(u64, Diagnostic)> 
     if options.ecj.is_some() {
         return Vec::new();
     }
-    let mut newer = newer;
-    newer.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     newer
         .into_iter()
         .map(|(key, path, major)| {
@@ -432,6 +430,13 @@ fn newer_classfiles(model: &Model, options: &Options) -> Vec<(u64, Diagnostic)> 
                 .arg((major - 1).to_string());
             (key, d)
         })
+        .collect()
+}
+
+fn drain_newer(model: &Model, options: &Options) -> Vec<Diagnostic> {
+    newer_classfiles(model, options)
+        .into_iter()
+        .map(|(_, d)| d)
         .collect()
 }
 
@@ -1150,6 +1155,7 @@ pub fn compile(
         {
             reporter.emit(&[Diagnostic::error(messages::NO_JAVA_LANG)]);
             reporter.flush();
+            reporter.emit(&drain_newer(&model, options));
             return reporter.finish();
         }
         if structure
@@ -1158,6 +1164,7 @@ pub fn compile(
             && options.should_stop.should_stop(CompileState::Attr, true)
         {
             reporter.flush();
+            reporter.emit(&drain_newer(&model, options));
             return reporter.finish();
         }
         for module in setup
@@ -1279,6 +1286,7 @@ pub fn compile(
         reporter.times.mark("complete");
         if enter_only {
             reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
+            reporter.emit(&drain_newer(&model, options));
             return reporter.finish();
         }
         let header_requests: std::collections::HashSet<PathBuf> = model
@@ -1752,11 +1760,7 @@ pub fn compile(
             })
             .collect();
         reporter.emit(&leftovers);
-        let unmerged = if classfile_notes {
-            Vec::new()
-        } else {
-            std::mem::take(&mut early_classfile)
-        };
+        let unmerged = std::mem::take(&mut early_classfile);
         let late_newer: Vec<Diagnostic> = unmerged
             .into_iter()
             .chain(late_newer)
@@ -1765,9 +1769,8 @@ pub fn compile(
         reporter.emit(&late_newer);
         reporter.emit(&preview_classfiles(&model, options, &reporter));
         if classfile_notes {
-            let late: Vec<Diagnostic> = early_classfile
+            let late: Vec<Diagnostic> = late_classfile
                 .into_iter()
-                .chain(late_classfile)
                 .chain(classfile_warnings(
                     &model,
                     sources,
@@ -1781,6 +1784,7 @@ pub fn compile(
         reporter.drain_late();
         if reporter.error_count() > 0 || reporter.late_failed() {
             reporter.times.mark("report");
+            reporter.emit(&drain_newer(&model, options));
             return reporter.finish();
         }
         reporter.times.mark("report");
@@ -1797,6 +1801,7 @@ pub fn compile(
                 reporter.emit(diags);
             }
             if reporter.error_count() > 0 {
+                reporter.emit(&drain_newer(&model, options));
                 return reporter.finish();
             }
         }
@@ -1834,6 +1839,7 @@ pub fn compile(
             let conflicts = merapi_check::lower::synthetic_conflicts(&types, &todo);
             if !conflicts.is_empty() {
                 reporter.emit(&conflicts);
+                reporter.emit(&drain_newer(&model, options));
                 return reporter.finish();
             }
         }
@@ -1967,6 +1973,7 @@ pub fn compile(
             }
         }
         reporter.times.mark("generate");
+        reporter.emit(&drain_newer(&model, options));
         let code = reporter.finish();
         if SkipTeardown::get() {
             std::mem::forget(todo);

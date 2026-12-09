@@ -253,3 +253,46 @@ fn classfile_lint_order_ignores_thread_count() {
         }
     }
 }
+
+fn copy_with_major(from: &Path, to: &Path, major: u16) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_with_major(&path, &target, major);
+        } else {
+            let mut bytes = std::fs::read(&path).unwrap();
+            if path.extension().is_some_and(|e| e == "class") {
+                bytes[6..8].copy_from_slice(&major.to_be_bytes());
+            }
+            std::fs::write(target, bytes).unwrap();
+        }
+    }
+}
+
+#[test]
+fn newer_class_file_order_ignores_thread_count() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let errors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/errors");
+    for name in ["class-file-version-newer-order", "class-file-version-newer"] {
+        for lint in ["", " -Xlint:classfile"] {
+            let work = tempfile::tempdir().unwrap();
+            copy_with_major(&errors.join(name), work.path(), jdk.feature as u16 + 45);
+            let options = std::fs::read_to_string(work.path().join("options")).unwrap();
+            std::fs::write(
+                work.path().join("options"),
+                format!("{}{lint}", options.trim()),
+            )
+            .unwrap();
+            let serial = classfile_lint_output(work.path(), "1");
+            assert!(serial.contains("is newer than"), "{name}{lint}: {serial}");
+            for threads in ["2", "8"] {
+                let parallel = classfile_lint_output(work.path(), threads);
+                assert_eq!(serial, parallel, "{name}{lint} {threads}");
+            }
+        }
+    }
+}
