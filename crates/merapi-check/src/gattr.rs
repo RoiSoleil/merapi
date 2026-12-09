@@ -237,15 +237,49 @@ impl Attr<'_, '_> {
         }
         if !unchecked.is_empty() || cand.unchecked_targs {
             let (ctor, name, javac_name) = self.invocation_names(cand);
-            let required = if cand.params.is_empty() {
-                "no arguments".to_string()
-            } else {
-                self.types().display_list(&cand.params)
-            };
-            let found = if args.is_empty() {
-                "no arguments".to_string()
-            } else {
-                self.arg_list(args)
+            let declared = cand
+                .method
+                .filter(|_| !self.syms().ecj)
+                .and_then(|m| self.model().method(m))
+                .map(|m| m.params.to_vec())
+                .filter(|d| d.len() == cand.params.len());
+            let (required, found) = match &declared {
+                Some(declared) => {
+                    let mentioned: Vec<Type> = declared
+                        .iter()
+                        .cloned()
+                        .chain(args.iter().map(|a| a.ty.clone()))
+                        .collect();
+                    self.numbered(&mentioned, || {
+                        let required = if declared.is_empty() {
+                            "no arguments".to_string()
+                        } else {
+                            self.types().display_list(declared)
+                        };
+                        let found = format!(
+                            "{}{}",
+                            if args.is_empty() {
+                                "no arguments".to_string()
+                            } else {
+                                self.arg_list(args)
+                            },
+                            self.where_clause(&mentioned)
+                        );
+                        (required, found)
+                    })
+                }
+                None => (
+                    if cand.params.is_empty() {
+                        "no arguments".to_string()
+                    } else {
+                        self.types().display_list(&cand.params)
+                    },
+                    if args.is_empty() {
+                        "no arguments".to_string()
+                    } else {
+                        self.arg_list(args)
+                    },
+                ),
             };
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
@@ -269,7 +303,22 @@ impl Attr<'_, '_> {
                     Some(n) => self.span_of(n.syntax()),
                     None => at,
                 };
-                let args = [self.display(&s), self.display(&t)];
+                let shown_req = match &declared {
+                    Some(d) if phase < 3 || i + 1 < d.len() => d[i].clone(),
+                    _ => t,
+                };
+                let args = if declared.is_some() {
+                    let mentioned = [s.clone(), shown_req.clone()];
+                    let (found, required) = self.numbered(&mentioned, || {
+                        (
+                            format!("{}{}", self.display(&s), self.where_clause(&mentioned)),
+                            self.display(&shown_req),
+                        )
+                    });
+                    [found, required]
+                } else {
+                    [self.display(&s), self.display(&shown_req)]
+                };
                 self.warn("unchecked", messages::UNCHECKED_ASSIGN, at, &args);
             }
         }
@@ -332,7 +381,14 @@ impl Attr<'_, '_> {
         if safe {
             return;
         }
-        let Some(p) = list.and_then(|l| l.params().last()) else {
+        let first = !self.syms().ecj && self.cx.sources.options.javac < 27;
+        let Some(p) = list.and_then(|l| {
+            if first {
+                l.params().next()
+            } else {
+                l.params().last()
+            }
+        }) else {
             return;
         };
         let Some(tok) = p.name() else {

@@ -764,6 +764,7 @@ lints/text-block-unicode-whitespace
 lints/text-blocks
 lints/this-escape
 lints/try-initializers
+lints/unchecked-call-declared-params
 lints/unchecked-inference
 lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed

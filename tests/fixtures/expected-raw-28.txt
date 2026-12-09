@@ -827,6 +827,7 @@ lints/this-escape
 lints/try
 lints/try-initializers
 lints/try-nested-classes
+lints/unchecked-call-declared-params
 lints/unchecked-inference
 lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed

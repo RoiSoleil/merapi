@@ -998,3 +998,4 @@ errors/bad-class-file-supertype-cycle-pure
 errors/functional-descriptor-checks
 errors/explicit-lambda-implicit-returns
 errors/capture-erroneous-bounds
+lints/unchecked-call-declared-params

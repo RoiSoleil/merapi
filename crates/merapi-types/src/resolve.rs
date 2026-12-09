@@ -1250,7 +1250,12 @@ impl Types<'_> {
         let mt = self.subst_method_type(&decl, &from, &to);
         for (i, &tv) in sig.tvars.iter().enumerate() {
             let bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
-            let throws = sig.throws.iter().any(|t| t == &Type::TypeVar(tv))
+            let throws = (sig.throws.iter().any(|t| t == &Type::TypeVar(tv))
+                && (self.class_vars_thrown
+                    || matches!(
+                        self.model.type_var_info(tv).map(|i| i.owner),
+                        Some(TypeVarOwner::Method(_))
+                    )))
                 || self.binary_class_throws_var(tv);
             let kind = if throws {
                 VarKind::Throws

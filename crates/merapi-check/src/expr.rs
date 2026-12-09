@@ -1758,7 +1758,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     );
                 }
                 self.check_deprecated_cand(&cand, at);
-                self.check_call_args(&cand, phase, &args, None, at);
+                self.check_call_args(&cand, phase, &args, arg_list.clone(), at);
                 if let Some(clazz) = &identity_new {
                     self.identity_type_node(&created, clazz);
                 }
