@@ -5653,6 +5653,7 @@ impl TypeScope<'_> {
             }
             Some(q)
                 if q.type_arguments().is_some()
+                    || self.inner_of_parameterized(&q)
                     || (q.qualifier().is_none()
                         && q.name().is_some_and(|t| {
                             matches!(
@@ -5741,17 +5742,32 @@ impl TypeScope<'_> {
                                 _ => qt,
                             };
                             explicit_outer = Some(qt);
-                        } else if ct.type_arguments().is_none() || ct.annotations().next().is_none()
+                        } else if (ct.type_arguments().is_none()
+                            || ct.annotations().next().is_none())
+                            && !(self.sources.syms.ecj && q.type_arguments().is_none())
                         {
+                            let types = Types::new(self.model, &self.sources.syms);
                             diagnostics.push(
                                 Diagnostic::error(
                                     messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE,
                                 )
-                                .at(node_span(
-                                    self.file_id(),
-                                    crate::attr::start(ct.syntax()),
-                                    ct.syntax(),
-                                )),
+                                .arg(format!("{}.{}", types.display(&types.erasure(&qt)), name))
+                                .arg(types.display(&qt))
+                                .at(
+                                    match first_token(ct.syntax(), DOT)
+                                        .filter(|_| !self.sources.syms.ecj)
+                                    {
+                                        Some(d) => {
+                                            let pos = d.text_range().start();
+                                            span(self.file_id(), pos, pos)
+                                        }
+                                        None => node_span(
+                                            self.file_id(),
+                                            crate::attr::start(ct.syntax()),
+                                            ct.syntax(),
+                                        ),
+                                    },
+                                ),
                             );
                             return (Type::Error, false);
                         }
@@ -5787,13 +5803,31 @@ impl TypeScope<'_> {
                             self.type_or_package(x, &mut Vec::new(), false)
                         && !self.sources.has_outer_instance(self.model, c)
                     {
-                        let pos = first_token(x.syntax(), DOT).map_or_else(
-                            || crate::attr::start(x.syntax()),
-                            |d| d.text_range().start(),
+                        let at = if self.sources.syms.ecj {
+                            node_span(self.file_id(), crate::attr::start(x.syntax()), x.syntax())
+                        } else {
+                            let pos = first_token(x.syntax(), DOT).map_or_else(
+                                || crate::attr::start(x.syntax()),
+                                |d| d.text_range().start(),
+                            );
+                            span(self.file_id(), pos, pos)
+                        };
+                        let site = x.qualifier().map_or(Type::Error, |y| {
+                            self.resolve_generic_class(&y, &mut Vec::new()).0
+                        });
+                        let types = Types::new(self.model, &self.sources.syms);
+                        let member = format!(
+                            "{}.{}",
+                            types.display(&types.erasure(&site)),
+                            x.name()
+                                .map(|t| ast::token_name(&t).to_string())
+                                .unwrap_or_default()
                         );
                         diagnostics.push(
                             Diagnostic::error(messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE)
-                                .at(span(self.file_id(), pos, pos)),
+                                .arg(member)
+                                .arg(types.display(&site))
+                                .at(at),
                         );
                         return (Type::Error, false);
                     }
@@ -5849,6 +5883,23 @@ impl TypeScope<'_> {
             return (Type::Error, false);
         }
         (Type::parameterized(class, actuals, outer), false)
+    }
+
+    fn inner_of_parameterized(&self, q: &ast::ClassType) -> bool {
+        let mut cur = q.qualifier();
+        let mut parameterized = false;
+        while let Some(c) = cur {
+            if c.type_arguments().is_some() {
+                parameterized = true;
+                break;
+            }
+            cur = c.qualifier();
+        }
+        parameterized
+            && matches!(
+                self.type_or_package(q, &mut Vec::new(), false),
+                TypeOrPackage::Type(c) if self.sources.has_outer_instance(self.model, c)
+            )
     }
 
     fn inherited_member_outer(&self, q: &ast::ClassType, class: ClassId) -> Option<Type> {

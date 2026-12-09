@@ -963,3 +963,5 @@ lints/source-no-bootclasspath-target
 lints/source-no-system-modules-target
 errors/concrete-inheritance-conflict
 lints/deprecation-qualifier-type-args
+errors/static-member-of-param-qualifier
+errors/static-member-of-inner-param-qualifier
