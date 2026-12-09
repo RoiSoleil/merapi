@@ -1175,6 +1175,7 @@ pub fn compile(
             options.source_path.clone(),
             options.flags.iter().any(|f| f == "-Xprefer:source"),
         );
+        model.set_fail_complete(options.fail_complete.clone());
         let model = std::sync::Arc::new(model);
         let classfile_lint = reporter
             .lint

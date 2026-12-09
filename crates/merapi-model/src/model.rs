@@ -232,6 +232,7 @@ pub struct Model {
     acyclic: parking_lot::Mutex<FxHashSet<ClassId>>,
     has_newer: std::sync::atomic::AtomicBool,
     track_reads: std::sync::atomic::AtomicBool,
+    fail_complete: Vec<String>,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
@@ -457,6 +458,7 @@ impl Model {
             acyclic: parking_lot::Mutex::new(FxHashSet::default()),
             has_newer: std::sync::atomic::AtomicBool::new(false),
             track_reads: std::sync::atomic::AtomicBool::new(false),
+            fail_complete: Vec::new(),
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
         })
@@ -583,6 +585,27 @@ impl Model {
 
     pub fn take_preview_classfiles(&self) -> Vec<(PathBuf, u16)> {
         std::mem::take(&mut *self.preview_classfiles.lock())
+    }
+
+    pub fn set_fail_complete(&mut self, names: Vec<String>) {
+        self.fail_complete = names;
+    }
+
+    fn fail_complete_error(&self, class: ClassId) -> Option<Error> {
+        let name = self.class_name(class);
+        if !self.fail_complete.iter().any(|n| n == name.as_str()) {
+            return None;
+        }
+        let mut error = Error::bad_class(
+            name.as_str(),
+            "user-selected completion failure by class name",
+        );
+        error.detail = Some(Box::new(crate::error::BadClassDetail {
+            text: "user-selected completion failure by class name".to_string(),
+            raw: "(compiler.misc.user.selected.completion.failure)".to_string(),
+            where_clause: String::new(),
+        }));
+        Some(error)
     }
 
     pub fn set_max_class_major(&self, major: u16) {
@@ -2104,6 +2127,9 @@ impl Model {
     }
 
     fn do_complete(&self, class: ClassId, entry: &ClassEntry) -> Result<ClassInfo> {
+        if let Some(error) = self.fail_complete_error(class) {
+            return Err(error);
+        }
         let name = entry.name.as_str();
         let not_found = || {
             Error::new(

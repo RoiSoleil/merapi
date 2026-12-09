@@ -119,6 +119,7 @@ pub struct Options {
     pub implicit: Option<Implicit>,
     pub modules: ModuleOptions,
     pub plugins: Vec<Vec<String>>,
+    pub fail_complete: Vec<String>,
     pub args: Vec<String>,
     pub search_paths: Vec<(SearchPathKind, String)>,
     pub ecj: Option<std::sync::Arc<crate::ecj::Config>>,
@@ -700,6 +701,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         implicit: None,
         modules: ModuleOptions::default(),
         plugins: Vec::new(),
+        fail_complete: Vec::new(),
         args: args.clone(),
         search_paths: Vec::new(),
         ecj: None,
@@ -895,6 +897,8 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 });
             } else if let Some(item) = arg.strip_prefix("-XDshould-stop.") {
                 stop.record(item);
+            } else if let Some(name) = arg.strip_prefix("-XDfailcomplete=") {
+                options.fail_complete.push(name.replace('.', "/"));
             } else if let Some(plugin) = arg.strip_prefix("-Xplugin:") {
                 let words = plugin_words(plugin);
                 if !options.plugins.contains(&words) {
@@ -1005,6 +1009,16 @@ mod tests {
         ] {
             assert!(parse(Mode::Javac, args(&[flag])).is_ok(), "{flag}");
         }
+    }
+
+    #[test]
+    fn fail_complete_names_are_collected() {
+        let options = parse(
+            Mode::Javac,
+            args(&["-XDfailcomplete=java.lang.StringBuilder", "A.java"]),
+        )
+        .unwrap();
+        assert_eq!(options.fail_complete, vec!["java/lang/StringBuilder"]);
     }
 
     #[test]
