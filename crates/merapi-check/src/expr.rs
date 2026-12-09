@@ -142,16 +142,22 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ if matches!(node.kind(), METHOD_CALL | FIELD_ACCESS | NEW_EXPR) => (&[], None, &[]),
             _ => return v,
         };
-        let null_only = params.iter().any(|t| self.bad_class_of(t).is_some())
-            && params.iter().enumerate().all(|(i, t)| {
-                self.bad_class_of(t).is_none()
-                    || args.get(i).is_some_and(|a| matches!(a.ty, Type::Null))
-            });
-        if !self.cx.sources.options.ecj.active
-            && null_only
-            && self.bad_class_of(&v.ty).is_none()
-            && let Some(class) = params.iter().find_map(|t| self.bad_class_of(t))
-        {
+        let mut bad_param = None;
+        let mut null_only = true;
+        for (i, t) in params.iter().enumerate() {
+            if let Some(class) = self.bad_class_of(t) {
+                bad_param.get_or_insert(class);
+                if !args.get(i).is_some_and(|a| matches!(a.ty, Type::Null)) {
+                    null_only = false;
+                }
+            }
+        }
+        let bad_return = self.bad_class_of(&v.ty);
+        if bad_param.is_none() && bad_return.is_none() {
+            return v;
+        }
+        if !self.cx.sources.options.ecj.active && null_only && bad_return.is_none() {
+            let class = bad_param.expect("bad parameter");
             if let Some(mut d) =
                 crate::enter::bad_class_file(self.model(), class, self.span_at(pref(node), node))
             {
@@ -160,11 +166,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return v;
         }
-        let Some(class) = params
-            .iter()
-            .chain(std::iter::once(&v.ty))
-            .find_map(|t| self.bad_class_of(t))
-        else {
+        let Some(class) = bad_param.or(bad_return) else {
             return v;
         };
         let mut pos = pref(node);

@@ -1305,9 +1305,9 @@ pub fn compile(
             vec![false; count]
         };
         model.end_early_reads();
-        for i in 0..count {
+        for (i, &skip) in skipped.iter().enumerate() {
             let class = &sources_db.classes()[i];
-            if class.kind != merapi_check::NestKind::Local || skipped[i] {
+            if class.kind != merapi_check::NestKind::Local || skip {
                 continue;
             }
             if let Some(only) = &discovery {

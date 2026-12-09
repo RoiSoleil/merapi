@@ -673,8 +673,7 @@ impl Model {
         }
     }
 
-    fn record_read(&self, class: ClassId) {
-        let entry = self.class_entry(class);
+    fn record_read(&self, class: ClassId, entry: &ClassEntry) {
         let flags = entry.newer.load(Ordering::Relaxed);
         if flags != 0 {
             self.link_readers(class, flags);
@@ -843,7 +842,13 @@ impl Model {
         Ok(())
     }
 
-    fn check_class_version(&self, class: ClassId, path: PathBuf, bytes: &[u8]) -> Result<()> {
+    fn check_class_version(
+        &self,
+        class: ClassId,
+        entry: &Entry,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
         let max = self.max_class_major.load(Ordering::Relaxed);
         if max == 0 || bytes.len() < 8 || !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
             return Ok(());
@@ -863,13 +868,13 @@ impl Model {
                 SPECULATED_READ
             };
             let mut newer = self.newer_classfiles.lock();
-            self.has_newer.store(true, Ordering::Relaxed);
+            self.has_newer.store(true, Ordering::Release);
             if !newer.index.contains_key(&class) {
                 let at = newer.found.len();
                 newer.index.insert(class, at);
                 newer.found.push(NewerClassfile {
                     class,
-                    path,
+                    path: entry_class_file(entry, name),
                     major,
                     seq: u64::MAX,
                     reported: false,
@@ -1889,6 +1894,13 @@ impl Model {
             .is_some_and(|r| r.is_err())
     }
 
+    pub fn completed_bad(&self, class: ClassId) -> Option<bool> {
+        self.class_entry(class)
+            .info_cell()
+            .get()
+            .map(|r| r.as_ref().is_err_and(|e| e.detail.is_some()))
+    }
+
     pub fn class_module(&self, class: ClassId) -> ModuleId {
         self.class_entry(class).module
     }
@@ -1986,13 +1998,27 @@ impl Model {
     }
 
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
-        let result = self.complete_entry(class);
-        self.record_read(class);
+        let entry = self.class_entry(class);
+        if self.classfile_lint.load(Ordering::Relaxed) != 0
+            && SPECULATION.with(|s| s.get() == Speculation::Off)
+        {
+            let at = self.read_key();
+            if at < entry.first_read.load(Ordering::Relaxed) {
+                entry.first_read.fetch_min(at, Ordering::Relaxed);
+            }
+        }
+        let result = self.complete_entry(class, entry);
+        if self.has_newer.load(Ordering::Acquire) {
+            self.record_read(class, entry);
+        }
         result
     }
 
-    fn complete_entry(&self, class: ClassId) -> Result<&ClassInfo> {
-        let entry = self.class_entry(class);
+    fn complete_entry<'a>(
+        &'a self,
+        class: ClassId,
+        entry: &'a ClassEntry,
+    ) -> Result<&'a ClassInfo> {
         let cell = entry.info_cell();
         if let Some(done) = cell.get() {
             return done.as_ref().map_err(Clone::clone);
@@ -2089,7 +2115,7 @@ impl Model {
             ClassSource::ClassPath(i) => {
                 let entry = &self.class_path[*i as usize];
                 let bytes = entry.read(name)?.ok_or_else(not_found)?;
-                self.check_class_version(class, entry_class_file(entry, name), &bytes)?;
+                self.check_class_version(class, entry, name, &bytes)?;
                 if bytes.get(4..6) == Some(&[0xFF, 0xFF][..]) {
                     let major = u16::from_be_bytes([bytes[6], bytes[7]]);
                     self.preview_classfiles
