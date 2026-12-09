@@ -593,6 +593,24 @@ impl ClassCx<'_> {
         }
     }
 
+    fn ecj_name_range(&self) -> TextRange {
+        self.sources
+            .class_node(self.index)
+            .and_then(|n| {
+                n.children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| {
+                        matches!(
+                            t.kind(),
+                            merapi_syntax::SyntaxKind::IDENT
+                                | merapi_syntax::SyntaxKind::UNDERSCORE
+                        )
+                    })
+                    .map(|t| t.text_range())
+            })
+            .unwrap_or_else(|| TextRange::empty(self.class_pos()))
+    }
+
     fn class_pos(&self) -> TextSize {
         self.sources.class_pos(self.index)
     }
@@ -1389,7 +1407,28 @@ impl ClassCx<'_> {
                     continue;
                 }
                 if self.sources.options.ecj.active && !mt.is_same_type(t1, t2) {
-                    continue;
+                    if compound.is_some() {
+                        continue;
+                    }
+                    let params = st2
+                        .params
+                        .iter()
+                        .map(|p| self.types.display(p))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let methods = format!(
+                        "{}.{}({params}), {}.{}({params})",
+                        self.types.display(t2),
+                        s2.name,
+                        self.types.display(t1),
+                        s1.name
+                    );
+                    out.push(
+                        Diagnostic::error(crate::ecj_messages::INHERITED_INCOMPATIBLE_RETURN_TYPE)
+                            .arg(methods)
+                            .at(Span::new(self.file, self.ecj_name_range())),
+                    );
+                    return true;
                 }
                 let params = self.types.display_list(&st2.params);
                 let at = Span::new(self.file, TextRange::empty(pos));
@@ -1453,6 +1492,59 @@ impl ClassCx<'_> {
             }
         }
         false
+    }
+
+    fn ecj_default_clash(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        site: &Type,
+        name: Symbol,
+        s1: MethodId,
+        s2: MethodId,
+        both_default: bool,
+    ) -> Option<Diagnostic> {
+        let at = Span::new(self.file, self.ecj_name_range());
+        let owner = |c: ClassId| {
+            mt.as_super(site, c)
+                .map_or_else(|| self.types.class_display(c), |t| self.types.display(&t))
+        };
+        let shown = |id: MethodId| {
+            mt.method_type(site, id)
+                .params
+                .iter()
+                .map(|p| self.types.display(p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if both_default {
+            return Some(
+                Diagnostic::error(crate::ecj_messages::DUPLICATE_INHERITED_DEFAULT_METHODS)
+                    .arg(name.to_string())
+                    .arg(shown(s2))
+                    .arg(shown(s1))
+                    .arg(owner(s2.class))
+                    .arg(owner(s1.class))
+                    .at(at),
+            );
+        }
+        let generic_params = self.model.complete(s1.class).is_ok_and(|info| {
+            !info.type_params.is_empty()
+                && self.model.method(s1).is_some_and(|m| {
+                    m.params
+                        .iter()
+                        .any(|p| info.type_params.iter().any(|v| mentions_type_var(p, *v)))
+                })
+        });
+        if generic_params {
+            return None;
+        }
+        Some(
+            Diagnostic::error(crate::ecj_messages::INHERITED_DEFAULT_CONFLICTS_WITH_OTHER)
+                .arg(format!("{}({})", name, shown(s1)))
+                .arg(owner(s1.class))
+                .arg(owner(s2.class))
+                .at(at),
+        )
     }
 
     pub fn check_default_method_clashes(&self) -> Vec<Diagnostic> {
@@ -1525,7 +1617,15 @@ impl ClassCx<'_> {
                     (abstracts[0], "abstract and default")
                 };
                 let key = (name, mty.params.to_vec());
-                if !reported.contains(&key) && !self.sources.options.ecj.active {
+                if self.sources.options.ecj.active {
+                    if !reported.contains(&key)
+                        && let Some(d) =
+                            self.ecj_default_clash(mt, &site, name, s1, s2, defaults.len() > 1)
+                    {
+                        reported.push(key);
+                        out.push(d);
+                    }
+                } else if !reported.contains(&key) {
                     reported.push(key);
                     let kind = self.types.kind_name(self.class);
                     let frag = format!(
@@ -2328,4 +2428,22 @@ pub(crate) fn array_dims(t: &Type) -> usize {
         t = c;
     }
     n
+}
+
+fn mentions_type_var(t: &Type, v: merapi_model::TypeVarId) -> bool {
+    match t {
+        Type::TypeVar(x) => *x == v,
+        Type::Class(c) => {
+            c.args.iter().any(|a| mentions_type_var(a, v))
+                || c.outer.as_ref().is_some_and(|o| mentions_type_var(o, v))
+        }
+        Type::Array(e) => mentions_type_var(e, v),
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                mentions_type_var(b, v)
+            }
+            merapi_model::Wildcard::Unbounded => false,
+        },
+        _ => false,
+    }
 }

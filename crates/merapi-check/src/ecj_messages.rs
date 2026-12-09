@@ -171,6 +171,21 @@ pub const SHOULD_MARK_METHOD_AS_OWNING: MessageKey = ecj(
     "Enclosing method should be tagged as '@{0}' to pass the responsibility for the returned resource to the caller",
 );
 
+pub const INHERITED_INCOMPATIBLE_RETURN_TYPE: MessageKey = ecj(
+    "W4549",
+    "The return types are incompatible for the inherited methods {0}",
+);
+
+pub const DUPLICATE_INHERITED_DEFAULT_METHODS: MessageKey = ecj(
+    "W4550",
+    "Duplicate default methods named {0} with the parameters ({1}) and ({2}) are inherited from the types {3} and {4}",
+);
+
+pub const INHERITED_DEFAULT_CONFLICTS_WITH_OTHER: MessageKey = ecj(
+    "W4551",
+    "The default method {0} inherited from {1} conflicts with another method inherited from {2}",
+);
+
 pub const EXPLICITLY_CLOSED_AUTOCLOSEABLE: MessageKey = ecj(
     "W4547",
     "Resource '{0}' should be managed by try-with-resource",
