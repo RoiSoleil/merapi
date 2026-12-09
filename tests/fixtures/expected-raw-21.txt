@@ -850,3 +850,4 @@ errors/class-file-version-newer-header-order
 errors/bad-class-file-enclosing-owner
 errors/bad-class-file-supertype-cycle-pure
 errors/generics-varargs-mismatch
+errors/bad-class-file-enclosing-method

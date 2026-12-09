@@ -720,6 +720,33 @@ fn read_class_inner(
         Nesting::Member { outer } => Some(outer),
         Nesting::Local { enclosing } | Nesting::Anonymous { enclosing } => Some(enclosing),
     };
+    if let Some(em) = enclosing_method
+        && let Some((mname, mdesc)) = em.method
+    {
+        let valid = model.complete(em.class).is_ok_and(|info| {
+            info.methods
+                .iter()
+                .any(|m| m.name == mname && m.descriptor == mdesc)
+        });
+        if !valid {
+            let simple = name
+                .as_str()
+                .rsplit('/')
+                .next()
+                .unwrap_or(name.as_str())
+                .to_string();
+            let text = format!("bad enclosing method attribute for class {simple}");
+            *detail = Some(BadClassDetail {
+                text: text.clone(),
+                raw: format!(
+                    "(compiler.misc.bad.enclosing.method: {})",
+                    name.as_str().replace('/', ".")
+                ),
+                where_clause: String::new(),
+            });
+            return Err(text);
+        }
+    }
 
     let mut type_params = Vec::new();
     let generic_signature = signature.is_some();
