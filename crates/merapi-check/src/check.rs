@@ -1067,6 +1067,91 @@ impl ClassCx<'_> {
             cur = mt.supertype(&t);
             chain.push(t);
         }
+        let generic = chain
+            .iter()
+            .take_while(|t| {
+                t.class_id()
+                    .is_some_and(|c| !self.types.type_params(c).is_empty())
+            })
+            .count();
+        if generic == 0 {
+            return;
+        }
+        let skip = Flags(Flags::STATIC.0 | Flags::SYNTHETIC.0 | Flags::BRIDGE.0);
+        let members: Vec<(usize, MethodId, &MethodInfo)> = chain
+            .iter()
+            .enumerate()
+            .flat_map(|(k, t)| {
+                t.class_id()
+                    .map(|c| self.method_ids(c))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .rev()
+                    .filter(|(_, m)| {
+                        !m.flags.intersects(skip) && !m.is_constructor() && !m.is_static_init()
+                    })
+                    .map(move |(id, m)| (k, id, m))
+            })
+            .collect();
+        let cache: std::cell::RefCell<rustc_hash::FxHashMap<MethodId, bool>> = Default::default();
+        let inherited_impl = |id: MethodId, m: &MethodInfo| -> bool {
+            if let Some(&known) = cache.borrow().get(&id) {
+                return known;
+            }
+            let meth = Meth {
+                owner: id.class,
+                index: id.index as usize,
+                info: m,
+            };
+            let known = mt.is_inherited_in(id, self.class)
+                && self
+                    .implementation_checked(&meth, self.class, true)
+                    .is_some_and(|imp| imp.owner == id.class && std::ptr::eq(imp.info, m));
+            cache.borrow_mut().insert(id, known);
+            known
+        };
+        let mut by_name: rustc_hash::FxHashMap<(Symbol, usize), Vec<usize>> = Default::default();
+        for (i, (_, _, m)) in members.iter().enumerate() {
+            by_name.entry((m.name, m.params.len())).or_default().push(i);
+        }
+        let mut conflicts: Vec<(usize, usize)> = Vec::new();
+        for (i, &(k1, id1, s1)) in members.iter().enumerate() {
+            if k1 >= generic {
+                break;
+            }
+            let Some(same) = by_name
+                .get(&(s1.name, s1.params.len()))
+                .filter(|v| v.len() > 1)
+            else {
+                continue;
+            };
+            let st1 = mt.method_type(&chain[k1], id1);
+            if mt.declared_method_type(id1).is_some_and(|d| d == st1) {
+                continue;
+            }
+            for &j in same {
+                let (k2, id2, s2) = members[j];
+                if j == i {
+                    continue;
+                }
+                let st2 = mt.method_type(&chain[k2], id2);
+                if mt.override_equivalent(&st1, &st2)
+                    && inherited_impl(id1, s1)
+                    && inherited_impl(id2, s2)
+                {
+                    conflicts.push((i, j));
+                }
+            }
+        }
+        if self.syms.ecj {
+            let mut pairs: Vec<(usize, usize)> = conflicts
+                .iter()
+                .map(|&(i, j)| (i.min(j), i.max(j)))
+                .collect();
+            pairs.sort_unstable();
+            pairs.dedup();
+            conflicts = pairs;
+        }
         let at = self
             .sources
             .class_node(self.index)
@@ -1074,106 +1159,43 @@ impl ClassCx<'_> {
             .and_then(ast::TypeDecl::cast)
             .and_then(|d| crate::enter::decl_name(&d))
             .map_or(TextRange::empty(self.class_pos()), |t| t.text_range());
-        let skip = Flags(Flags::STATIC.0 | Flags::SYNTHETIC.0 | Flags::BRIDGE.0);
-        let concrete = |t: &Type, index: usize, m: &'_ MethodInfo| -> Option<Vec<Type>> {
-            let owner = t.class_id()?;
-            if m.flags.intersects(skip) || m.is_constructor() || m.is_static_init() {
-                return None;
-            }
-            let meth = Meth {
-                owner,
-                index,
-                info: m,
-            };
-            if !self.is_member_of(&meth, self.class) {
-                return None;
-            }
-            let imp = self.implementation_checked(&meth, self.class, true)?;
-            if imp.owner != owner || !std::ptr::eq(imp.info, m) {
-                return None;
-            }
-            Some(
-                m.params
-                    .iter()
-                    .map(|p| mt.member_type_of(t, owner, p, false))
-                    .collect(),
-            )
+        let params = |m: &MethodInfo| {
+            m.params
+                .iter()
+                .map(|t| self.types.display(t))
+                .collect::<Vec<_>>()
+                .join(", ")
         };
-        for t1 in &chain {
-            let Some(c1) = t1.class_id() else {
-                break;
+        for (i, j) in conflicts {
+            let (k1, id1, s1) = members[i];
+            let (k2, id2, s2) = members[j];
+            let m1 = Meth {
+                owner: id1.class,
+                index: id1.index as usize,
+                info: s1,
             };
-            if self.types.type_params(c1).is_empty() {
-                break;
-            }
-            let Ok(info1) = self.model.complete(c1) else {
-                break;
+            let m2 = Meth {
+                owner: id2.class,
+                index: id2.index as usize,
+                info: s2,
             };
-            for (i1, s1) in info1.methods.iter().enumerate() {
-                let Some(st1) = concrete(t1, i1, s1) else {
-                    continue;
-                };
-                if st1.as_slice() == &*s1.params {
-                    continue;
-                }
-                for t2 in &chain {
-                    let Some(c2) = t2.class_id() else {
-                        break;
-                    };
-                    let Ok(info2) = self.model.complete(c2) else {
-                        break;
-                    };
-                    for (i2, s2) in info2.methods.iter().enumerate() {
-                        if s2.name != s1.name
-                            || (c2 == c1 && i2 == i1)
-                            || s2.params.len() != s1.params.len()
-                        {
-                            continue;
-                        }
-                        let Some(st2) = concrete(t2, i2, s2) else {
-                            continue;
-                        };
-                        let e1 = mt.erasure_all(&st1);
-                        let e2 = mt.erasure_all(&st2);
-                        if st1 == st2 || st1 == e2 || e1 == st2 {
-                            let m1 = Meth {
-                                owner: c1,
-                                index: i1,
-                                info: s1,
-                            };
-                            let m2 = Meth {
-                                owner: c2,
-                                index: i2,
-                                info: s2,
-                            };
-                            out.push(
-                                Diagnostic::error(messages::CONCRETE_INHERITANCE_CONFLICT)
-                                    .arg(self.method_desc(&m1))
-                                    .arg(self.types.display(t1))
-                                    .arg(self.method_desc(&m2))
-                                    .arg(self.types.display(t2))
-                                    .arg(self.types.display(&sup))
-                                    .arg(s1.name.to_string())
-                                    .arg(
-                                        s1.params
-                                            .iter()
-                                            .map(|t| self.types.display(t))
-                                            .collect::<Vec<_>>()
-                                            .join(", "),
-                                    )
-                                    .arg(
-                                        s2.params
-                                            .iter()
-                                            .map(|t| self.types.display(t))
-                                            .collect::<Vec<_>>()
-                                            .join(", "),
-                                    )
-                                    .at(Span::new(self.file, at)),
-                            );
-                        }
-                    }
-                }
-            }
+            let key = if self.syms.ecj && k1 == k2 {
+                messages::CONCRETE_INHERITANCE_CONFLICT_SAME_TYPE
+            } else {
+                messages::CONCRETE_INHERITANCE_CONFLICT
+            };
+            out.push(
+                Diagnostic::error(key)
+                    .arg(self.method_desc(&m1))
+                    .arg(self.types.display(&chain[k1]))
+                    .arg(self.method_desc(&m2))
+                    .arg(self.types.display(&chain[k2]))
+                    .arg(self.types.display(&sup))
+                    .arg(s1.name.to_string())
+                    .arg(params(s1))
+                    .arg(params(s2))
+                    .at(Span::new(self.file, at)),
+            );
         }
     }
 
