@@ -565,20 +565,18 @@ impl Checker<'_> {
         } else {
             let name = class_type_name(ct)?;
             let mut current = self.sources.classes()[c].outer;
-            let mut via_owner = false;
+            let mut via_owner = None;
             while let Some(o) = current {
                 if matches!(
                     self.inherited(&Res::Class(o), &name, &mut Vec::new()),
                     Some(Res::Class(found)) if found == target
                 ) {
-                    via_owner = true;
+                    via_owner = Some(o);
                     break;
                 }
                 current = self.sources.classes()[o].outer;
             }
-            if !via_owner {
-                return None;
-            }
+            return via_owner.map(|o| self.owner_location(o));
         }
         let class = &self.sources.classes()[target];
         if class.kind == NestKind::Member
