@@ -30,6 +30,7 @@ pub enum Feature {
     ValueClasses,
     ReifiableTypesInstanceof,
     UnconditionalPatternsInInstanceof,
+    PrimitivePatterns,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -110,6 +111,7 @@ impl Feature {
             Feature::UnconditionalPatternsInInstanceof => 21,
             Feature::CaseNull | Feature::PatternSwitch | Feature::RecordPatterns => 21,
             Feature::UnnamedVariables => 22,
+            Feature::PrimitivePatterns => 23,
             Feature::ImplicitClasses | Feature::FlexibleConstructors | Feature::ModuleImports => 25,
             Feature::StringTemplates => u32::MAX,
             Feature::ValueClasses => 28,
@@ -121,6 +123,7 @@ impl Feature {
             Feature::UnnamedVariables | Feature::ImplicitClasses => javac == 21,
             Feature::StringTemplates => matches!(javac, 21 | 22),
             Feature::ValueClasses => javac >= 28,
+            Feature::PrimitivePatterns => matches!(javac, 23..=27),
             _ => false,
         }
     }
@@ -156,6 +159,7 @@ impl Feature {
             Feature::ValueClasses => "value classes",
             Feature::ReifiableTypesInstanceof => "reifiable types in instanceof",
             Feature::UnconditionalPatternsInInstanceof => "unconditional patterns in instanceof",
+            Feature::PrimitivePatterns => "primitive patterns",
         }
     }
 

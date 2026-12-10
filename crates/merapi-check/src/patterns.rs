@@ -288,8 +288,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         let rejected = pattern.ty.is_primitive() && removed;
         if rejected {
             self.class_or_array_required(pat.syntax(), &pattern.ty);
-        } else if pattern.ty.is_primitive() && !expr_ty.is_primitive() {
-            self.check_preview_primitive(pat.syntax());
         }
         let mut target = pattern.ty.clone();
         let is_record = matches!(pattern.kind, PatternKind::Record { .. });
@@ -363,6 +361,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             {
                 let args = [self.display(expr_ty), self.display(patt_ty)];
                 self.error(messages::PATTERN_NOT_APPLICABLE, at, &args);
+                return false;
+            }
+            if !self.types().primitive_pattern_castable(expr_ty, patt_ty) {
+                let args = [self.display(&shown(self)), self.display(patt_ty)];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
                 return false;
             }
             return true;
@@ -444,17 +447,30 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.check_preview_primitive_at(node, at);
     }
 
-    pub(crate) fn check_preview_primitive_at(&mut self, node: &SyntaxNode, at: Span) {
-        if self.cx.preview {
-            self.cx.uses_preview.set(true);
-            self.unsupported(node, "primitive patterns (preview)");
+    pub(crate) fn check_preview_primitive_at(&mut self, _node: &SyntaxNode, at: Span) {
+        let options = &self.cx.sources.options;
+        if options.ecj.active {
+            if self.cx.preview {
+                self.cx.uses_preview.set(true);
+                return;
+            }
+            self.error(
+                messages::PREVIEW_FEATURE_DISABLED_PLURAL,
+                at,
+                &["primitive patterns".to_string()],
+            );
             return;
         }
-        self.error(
-            messages::PREVIEW_FEATURE_DISABLED_PLURAL,
-            at,
-            &["primitive patterns".to_string()],
-        );
+        let lang =
+            crate::features::Lang::new(options.source, options.javac, options.preview);
+        if let Some(d) = lang.check(crate::features::Feature::PrimitivePatterns, at) {
+            if d.severity == merapi_diag::Severity::Error {
+                self.diags.push(d);
+            } else {
+                self.warn("preview", d.key, at, &d.args);
+                self.cx.uses_preview.set(true);
+            }
+        }
     }
 
     pub(crate) fn pattern(&mut self, p: &ast::Pattern, target: &Type) -> Pattern {
@@ -496,6 +512,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     None => (Type::Error, Vec::new()),
                 };
+                if ty.is_primitive()
+                    && !self.primitive_patterns_removed()
+                    && (top || (ty != *target && !matches!(target, Type::Error)))
+                {
+                    self.check_preview_primitive(node);
+                }
                 let name = tp.name();
                 let var = match &name {
                     Some(tok) if tok.kind() == UNDERSCORE || tok.text() == "_" => None,
@@ -620,8 +642,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                         } else if self.primitive_patterns_removed() {
                             let args = [self.display(&cty), self.display(&p.ty)];
                             self.error(messages::PATTERN_NOT_APPLICABLE, pat_at, &args);
-                        } else {
-                            self.check_preview_primitive(np.syntax());
                         }
                     }
                 } else {

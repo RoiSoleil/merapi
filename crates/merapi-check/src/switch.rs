@@ -664,7 +664,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             if primary.is_primitive() && self.primitive_patterns_removed() {
                                 self.class_or_array_required(p.syntax(), &primary);
                             } else if kind != SelKind::Error || !self.primitive_patterns_removed() {
-                                if primary.is_primitive() {
+                                if primary.is_primitive() && primary != seltype {
                                     self.check_preview_primitive(p.syntax());
                                 }
                                 let _ = self.castable_pattern(pat_at, &seltype, &primary);
@@ -905,7 +905,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn unconditionally_exact(&self, sel: &Type, pattern: &Type) -> bool {
         let types = self.types();
         if sel.is_primitive() || pattern.is_primitive() {
-            return sel == pattern;
+            return types.is_unconditionally_exact(sel, pattern);
         }
         let s = types.erasure(sel);
         let s = match &s {
@@ -1364,7 +1364,11 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn pattern_dominated(&self, existing: &Pattern, current: &Pattern) -> bool {
         let et = self.types().erasure(&existing.ty);
         let ct = self.types().erasure(&current.ty);
-        if !self.unconditionally_exact(&ct, &et) {
+        let primitive_exact = matches!(
+            (&existing.ty, &current.ty),
+            (Type::Primitive(_), Type::Primitive(_))
+        ) && self.types().is_unconditionally_exact(&ct, &et);
+        if !primitive_exact && !self.unconditionally_exact(&ct, &et) {
             return false;
         }
         match (&current.kind, &existing.kind) {

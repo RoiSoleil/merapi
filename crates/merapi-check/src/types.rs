@@ -426,6 +426,80 @@ impl<'a> Types<'a> {
         }
     }
 
+    pub fn unboxed_type(&self, t: &Type) -> Option<PrimitiveType> {
+        match t {
+            Type::Class(c) => self
+                .syms
+                .boxes
+                .iter()
+                .position(|&b| b == c.class)
+                .map(|i| PRIMITIVES[i]),
+            _ => None,
+        }
+    }
+
+    pub fn is_unconditionally_exact(&self, source: &Type, target: &Type) -> bool {
+        fn widening(from: PrimitiveType, to: PrimitiveType) -> bool {
+            use PrimitiveType::*;
+            from == to
+                || match (from, to) {
+                    (Byte, Short | Int | Long | Float | Double) => true,
+                    (Short | Char, Int | Long | Float | Double) => true,
+                    (Int, Long | Float | Double) => true,
+                    (Long, Float | Double) => true,
+                    (Float, Double) => true,
+                    _ => false,
+                }
+        }
+        if source == target {
+            return true;
+        }
+        if let Type::Primitive(tp) = target {
+            if let Type::Primitive(sp) = source {
+                return widening(*sp, *tp)
+                    && !matches!(
+                        (sp, tp),
+                        (PrimitiveType::Byte, PrimitiveType::Char)
+                            | (PrimitiveType::Int, PrimitiveType::Float)
+                            | (PrimitiveType::Long, PrimitiveType::Float)
+                            | (PrimitiveType::Long, PrimitiveType::Double)
+                    );
+            }
+            return false;
+        }
+        let boxed_or_erasure = match source {
+            Type::Primitive(p) => self.syms.boxed(*p),
+            _ => self.erasure(source),
+        };
+        self.is_subtype(&boxed_or_erasure, target)
+    }
+
+    pub fn primitive_pattern_castable(&self, expr: &Type, patt: &Type) -> bool {
+        fn widening(from: PrimitiveType, to: PrimitiveType) -> bool {
+            use PrimitiveType::*;
+            from == to
+                || match (from, to) {
+                    (Byte, Short | Int | Long | Float | Double) => true,
+                    (Short | Char, Int | Long | Float | Double) => true,
+                    (Int, Long | Float | Double) => true,
+                    (Long, Float | Double) => true,
+                    (Float, Double) => true,
+                    _ => false,
+                }
+        }
+        match (expr, patt) {
+            (Type::Primitive(sp), Type::Primitive(tp)) => {
+                (*sp == PrimitiveType::Boolean) == (*tp == PrimitiveType::Boolean)
+            }
+            (Type::Primitive(sp), _) => self.is_castable(&self.syms.boxed(*sp), patt),
+            (_, Type::Primitive(tp)) => match self.unboxed_type(expr) {
+                Some(u) => widening(u, *tp),
+                None => self.is_castable(expr, &self.syms.boxed(*tp)),
+            },
+            _ => true,
+        }
+    }
+
     pub fn simple_name(&self, class: ClassId) -> String {
         if let merapi_model::ClassSource::Source(c) = self.model.source(class)
             && let Some(name) = c.simple_name()

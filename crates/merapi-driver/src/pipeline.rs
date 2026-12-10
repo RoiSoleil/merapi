@@ -1914,6 +1914,9 @@ pub fn compile(
             for diags in &erasure_errors {
                 reporter.emit(diags);
             }
+            for u in todo.iter().filter(|u| u.preview) {
+                reporter.uses_preview(u.file);
+            }
             if reporter.error_count() > 0 {
                 reporter.emit(&drain_newer(&model, options));
                 return reporter.finish();

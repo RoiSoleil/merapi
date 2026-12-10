@@ -2383,13 +2383,145 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if v.ty.is_primitive() || target.is_primitive() {
-            let at = if v.ty.is_primitive() {
-                e.syntax()
-            } else {
-                ty.syntax()
+            if v.ty.is_primitive() {
+                self.check_preview_primitive(e.syntax());
+            }
+            if target.is_primitive() {
+                self.check_preview_primitive(ty.syntax());
+            }
+            if !self.cx.preview {
+                return Expr::new(ExprKind::Error, bool_ty(), pos);
+            }
+            if !self.types().primitive_pattern_castable(&v.ty, &target) {
+                let at = self.span_of(e.syntax());
+                let args = [self.display(&v.ty), self.display(&target)];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                return Expr::new(ExprKind::Error, bool_ty(), pos);
+            }
+            let folded = |v: Expr| {
+                Expr::new(
+                    ExprKind::Seq {
+                        first: Box::new(v),
+                        then: Box::new(Expr::constant(Const::Int(1), bool_ty(), pos)),
+                    },
+                    bool_ty(),
+                    pos,
+                )
             };
-            self.check_preview_primitive(at);
-            return Expr::new(ExprKind::Error, bool_ty(), pos);
+            if self.types().is_unconditionally_exact(&v.ty, &target) {
+                return folded(v);
+            }
+            if let Type::Primitive(tp) = target {
+                if v.ty.is_primitive() {
+                    let sp = match v.ty {
+                        Type::Primitive(p) => p,
+                        _ => unreachable!(),
+                    };
+                    let owner = crate::transpatterns::exact_conversions_owner(
+                        self.model(),
+                        self.syms().string,
+                    );
+                    return crate::transpatterns::exact_conversion_invoke(
+                        owner, v.clone(), sp, tp, pos,
+                    )
+                    .unwrap_or_else(|| folded(v));
+                }
+                let not_null = |value: &Expr| {
+                    Expr::new(
+                        ExprKind::RefCompare {
+                            equal: false,
+                            lhs: Box::new(value.clone()),
+                            rhs: Box::new(Expr::new(ExprKind::Null, Type::Null, pos)),
+                        },
+                        bool_ty(),
+                        pos,
+                    )
+                };
+                return match self.types().unboxed_type(&v.ty) {
+                    Some(u)
+                        if self
+                            .types()
+                            .is_unconditionally_exact(&Type::Primitive(u), &target) =>
+                    {
+                        not_null(&v)
+                    }
+                    other => {
+                        let temp = self.synthetic_local("pv$", v.ty.clone(), pos);
+                        let stored = Expr::new(ExprKind::Local(temp), v.ty.clone(), pos);
+                        let check_null = not_null(&stored);
+                        let inner = match other {
+                            Some(u) => {
+                                let unboxed = Expr::new(
+                                    ExprKind::Unbox {
+                                        expr: Box::new(stored.clone()),
+                                        prim: u,
+                                    },
+                                    Type::Primitive(u),
+                                    pos,
+                                );
+                                let owner = crate::transpatterns::exact_conversions_owner(
+                                    self.model(),
+                                    self.syms().string,
+                                );
+                                crate::transpatterns::exact_conversion_invoke(
+                                    owner, unboxed, u, tp, pos,
+                                )
+                                .unwrap_or_else(|| {
+                                    Expr::constant(Const::Int(1), bool_ty(), pos)
+                                })
+                            }
+                            None => Expr::new(
+                                ExprKind::InstanceOf {
+                                    expr: Box::new(stored.clone()),
+                                    test: self.syms().boxed(tp),
+                                },
+                                bool_ty(),
+                                pos,
+                            ),
+                        };
+                        let test = Expr::new(
+                            ExprKind::CondAnd(Box::new(check_null), Box::new(inner)),
+                            bool_ty(),
+                            pos,
+                        );
+                        Expr::new(
+                            ExprKind::Let {
+                                stmts: vec![Stmt {
+                                    kind: StmtKind::Local {
+                                        local: temp,
+                                        init: Some(v),
+                                    },
+                                    pos,
+                                }],
+                                expr: Box::new(test),
+                            },
+                            bool_ty(),
+                            pos,
+                        )
+                    }
+                };
+            }
+            let vp = match v.ty {
+                Type::Primitive(p) => p,
+                _ => unreachable!(),
+            };
+            let boxed_v = self.syms().boxed(vp);
+            let boxed_expr = Expr::new(
+                ExprKind::Box {
+                    expr: Box::new(v),
+                    prim: vp,
+                },
+                boxed_v,
+                pos,
+            );
+            return Expr::new(
+                ExprKind::InstanceOf {
+                    expr: Box::new(boxed_expr),
+                    test: target,
+                },
+                bool_ty(),
+                pos,
+            );
         }
         if v.ty.is_reference()
             && !self.types().is_reifiable(&target)

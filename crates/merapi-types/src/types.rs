@@ -75,6 +75,19 @@ pub struct Types<'m> {
     pub ecj: bool,
 }
 
+pub(crate) fn widening_primitive(from: PrimitiveType, to: PrimitiveType) -> bool {
+    use PrimitiveType::*;
+    from == to
+        || match (from, to) {
+            (Byte, Short | Int | Long | Float | Double) => true,
+            (Short | Char, Int | Long | Float | Double) => true,
+            (Int, Long | Float | Double) => true,
+            (Long, Float | Double) => true,
+            (Float, Double) => true,
+            _ => false,
+        }
+}
+
 impl<'m> Types<'m> {
     pub fn new(model: &'m Model) -> Types<'m> {
         let syms = Syms::new(model);
@@ -418,6 +431,30 @@ impl<'m> Types<'m> {
             Some(p) => Type::Primitive(p),
             None => t.clone(),
         }
+    }
+
+    pub fn is_unconditionally_exact(&self, source: &Type, target: &Type) -> bool {
+        if self.is_same_type(source, target) {
+            return true;
+        }
+        if let Type::Primitive(tp) = target {
+            if let Type::Primitive(sp) = source {
+                return widening_primitive(*sp, *tp)
+                    && !matches!(
+                        (sp, tp),
+                        (PrimitiveType::Byte, PrimitiveType::Char)
+                            | (PrimitiveType::Int, PrimitiveType::Float)
+                            | (PrimitiveType::Long, PrimitiveType::Float)
+                            | (PrimitiveType::Long, PrimitiveType::Double)
+                    );
+            }
+            return false;
+        }
+        let boxed_or_erasure = match source {
+            Type::Primitive(p) => self.boxed_type(*p),
+            _ => self.erasure(source),
+        };
+        self.is_subtype(&boxed_or_erasure, target)
     }
 
     pub fn erasure(&self, t: &Type) -> Type {

@@ -49,6 +49,82 @@ fn true_lit(pos: TextSize) -> Expr {
     Expr::constant(Const::Int(1), bool_ty(), pos)
 }
 
+pub(crate) fn exact_conversion_invoke(
+    owner: merapi_model::ClassId,
+    value: Expr,
+    src: merapi_model::PrimitiveType,
+    dst: merapi_model::PrimitiveType,
+    pos: TextSize,
+) -> Option<Expr> {
+    use merapi_model::PrimitiveType::*;
+    let (method, arg_prim, descriptor) = match (src, dst) {
+        (Byte | Short | Char | Int, Byte) => ("isIntToByteExact", Int, "(I)Z"),
+        (Byte | Short | Char | Int, Short) => ("isIntToShortExact", Int, "(I)Z"),
+        (Byte | Short | Char | Int, Char) => ("isIntToCharExact", Int, "(I)Z"),
+        (Byte | Short | Char | Int, Float) => ("isIntToFloatExact", Int, "(I)Z"),
+        (Long, Byte) => ("isLongToByteExact", Long, "(J)Z"),
+        (Long, Short) => ("isLongToShortExact", Long, "(J)Z"),
+        (Long, Char) => ("isLongToCharExact", Long, "(J)Z"),
+        (Long, Int) => ("isLongToIntExact", Long, "(J)Z"),
+        (Long, Float) => ("isLongToFloatExact", Long, "(J)Z"),
+        (Long, Double) => ("isLongToDoubleExact", Long, "(J)Z"),
+        (Float, Byte) => ("isFloatToByteExact", Float, "(F)Z"),
+        (Float, Short) => ("isFloatToShortExact", Float, "(F)Z"),
+        (Float, Char) => ("isFloatToCharExact", Float, "(F)Z"),
+        (Float, Int) => ("isFloatToIntExact", Float, "(F)Z"),
+        (Float, Long) => ("isFloatToLongExact", Float, "(F)Z"),
+        (Double, Byte) => ("isDoubleToByteExact", Double, "(D)Z"),
+        (Double, Short) => ("isDoubleToShortExact", Double, "(D)Z"),
+        (Double, Char) => ("isDoubleToCharExact", Double, "(D)Z"),
+        (Double, Int) => ("isDoubleToIntExact", Double, "(D)Z"),
+        (Double, Long) => ("isDoubleToLongExact", Double, "(D)Z"),
+        (Double, Float) => ("isDoubleToFloatExact", Double, "(D)Z"),
+        _ => return None,
+    };
+    let arg = if src == arg_prim {
+        value
+    } else {
+        Expr::new(
+            ExprKind::Convert {
+                expr: Box::new(value),
+                from: src,
+                to: arg_prim,
+            },
+            Type::Primitive(arg_prim),
+            pos,
+        )
+    };
+    Some(Expr::new(
+        ExprKind::Invoke {
+            kind: InvokeKind::Static,
+            receiver: None,
+            method: MemberRef {
+                owner,
+                name: merapi_span::Symbol::intern(method),
+                descriptor: merapi_span::Symbol::intern(descriptor),
+                owner_is_interface: false,
+            },
+            args: vec![arg],
+            thrown: Box::new([]),
+            param_types: Box::new([Type::Primitive(arg_prim)]),
+        },
+        bool_ty(),
+        pos,
+    ))
+}
+
+pub(crate) fn exact_conversions_owner(
+    model: &merapi_model::Model,
+    string: merapi_model::ClassId,
+) -> merapi_model::ClassId {
+    let module = model.class_module(string);
+    model
+        .find_class(module, "java/lang/runtime/ExactConversionsSupport")
+        .unwrap_or_else(|| {
+            model.enter_class(module, "java/lang/runtime/ExactConversionsSupport")
+        })
+}
+
 fn and(a: Expr, b: Expr) -> Expr {
     let pos = a.pos;
     Expr::new(ExprKind::CondAnd(Box::new(a), Box::new(b)), bool_ty(), pos)
@@ -436,18 +512,88 @@ impl<'a, 't> Tp<'a, 't> {
             !allow_null || !self.subtype(&current_ty, &principal)
         };
         if needs_test {
-            let tested = match &principal {
-                Type::Primitive(p) if !current_ty.is_primitive() => self.types.syms.boxed(*p),
-                t => t.clone(),
+            let test = match (&principal, &current_ty) {
+                (Type::Primitive(p), Type::Primitive(s)) => {
+                    if self.types.is_unconditionally_exact(&current_ty, &principal) {
+                        true_lit(pos)
+                    } else {
+                        exact_conversion_invoke(
+                            exact_conversions_owner(self.types.model, self.types.syms.string),
+                            local(current, current_ty.clone(), pos),
+                            *s,
+                            *p,
+                            pos,
+                        )
+                        .unwrap_or_else(|| true_lit(pos))
+                    }
+                }
+                (Type::Primitive(p), _) => {
+                    let here = local(current, current_ty.clone(), pos);
+                    let not_null = Expr::new(
+                        ExprKind::RefCompare {
+                            equal: false,
+                            lhs: Box::new(here.clone()),
+                            rhs: Box::new(Expr::new(ExprKind::Null, Type::Null, pos)),
+                        },
+                        bool_ty(),
+                        pos,
+                    );
+                    match self.types.unboxed_type(&current_ty) {
+                        Some(u)
+                            if self
+                                .types
+                                .is_unconditionally_exact(&Type::Primitive(u), &principal) =>
+                        {
+                            not_null
+                        }
+                        Some(u) => {
+                            let unboxed = Expr::new(
+                                ExprKind::Unbox {
+                                    expr: Box::new(here),
+                                    prim: u,
+                                },
+                                Type::Primitive(u),
+                                pos,
+                            );
+                            match exact_conversion_invoke(
+                                exact_conversions_owner(
+                                    self.types.model,
+                                    self.types.syms.string,
+                                ),
+                                unboxed,
+                                u,
+                                *p,
+                                pos,
+                            ) {
+                                Some(exact) => and(not_null, exact),
+                                None => not_null,
+                            }
+                        }
+                        None => {
+                            let test = Expr::new(
+                                ExprKind::InstanceOf {
+                                    expr: Box::new(here),
+                                    test: self.types.syms.boxed(*p),
+                                },
+                                bool_ty(),
+                                pos,
+                            );
+                            and(not_null, test)
+                        }
+                    }
+                }
+                _ => {
+                    let tested = principal.clone();
+                    Expr::new(
+                        ExprKind::InstanceOf {
+                            expr: Box::new(local(current, current_ty.clone(), pos)),
+                            test: tested,
+                        },
+                        bool_ty(),
+                        pos,
+                    )
+                }
             };
-            let test = Expr::new(
-                ExprKind::InstanceOf {
-                    expr: Box::new(local(current, current_ty.clone(), pos)),
-                    test: tested,
-                },
-                bool_ty(),
-                pos,
-            );
             result = and(test, result);
         }
         if let Some(x) = extra {
@@ -482,17 +628,51 @@ impl<'a, 't> Tp<'a, 't> {
         }
         let target = self.erase(&pattern.ty);
         let mut value = local(current, current_ty.clone(), pos);
-        if let (Type::Primitive(p), false) = (&target, current_ty.is_primitive()) {
-            let boxed = self.types.syms.boxed(*p);
-            let cast = Expr::new(ExprKind::CheckCast(Box::new(value)), boxed, pos);
-            value = Expr::new(
-                ExprKind::Unbox {
-                    expr: Box::new(cast),
-                    prim: *p,
-                },
-                target.clone(),
-                pos,
-            );
+        if let Type::Primitive(tp) = &target {
+            if let Type::Primitive(sp) = current_ty {
+                if *sp != *tp {
+                    value = Expr::new(
+                        ExprKind::Convert {
+                            expr: Box::new(value),
+                            from: *sp,
+                            to: *tp,
+                        },
+                        target.clone(),
+                        pos,
+                    );
+                }
+            } else if let Some(u) = self.types.unboxed_type(current_ty) {
+                value = Expr::new(
+                    ExprKind::Unbox {
+                        expr: Box::new(value),
+                        prim: u,
+                    },
+                    Type::Primitive(u),
+                    pos,
+                );
+                if u != *tp {
+                    value = Expr::new(
+                        ExprKind::Convert {
+                            expr: Box::new(value),
+                            from: u,
+                            to: *tp,
+                        },
+                        target.clone(),
+                        pos,
+                    );
+                }
+            } else {
+                let boxed = self.types.syms.boxed(*tp);
+                let cast = Expr::new(ExprKind::CheckCast(Box::new(value)), boxed, pos);
+                value = Expr::new(
+                    ExprKind::Unbox {
+                        expr: Box::new(cast),
+                        prim: *tp,
+                    },
+                    target.clone(),
+                    pos,
+                );
+            }
         } else if !self.subtype(current_ty, &target) {
             value = Expr::new(ExprKind::CheckCast(Box::new(value)), target.clone(), pos);
         }

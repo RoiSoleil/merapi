@@ -539,7 +539,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let s = self.erased(comp);
                 let t = self.erased(t);
                 if s.is_primitive() || t.is_primitive() {
-                    s == t
+                    self.types().is_unconditionally_exact(&s, &t)
                         || (t.is_primitive()
                             && self.syms().unboxed(&s).map(Type::Primitive) == Some(t.clone()))
                 } else {
