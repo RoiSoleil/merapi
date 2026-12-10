@@ -141,6 +141,7 @@ struct OpenVar {
     signature: Option<String>,
     annos: Vec<(Compound, Vec<(u8, u8)>)>,
     code: u8,
+    kind: VarKind,
 }
 
 pub struct MethodGen<'a, 'u> {
@@ -413,6 +414,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     start,
                     annos: Vec::new(),
                     code: 0x40,
+                    kind: VarKind::Param,
                     name: Symbol::intern("this"),
                     descriptor: format!("L{};", unit.name),
                     signature: model
@@ -633,6 +635,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     } else {
                         0x40
                     },
+                    kind: var.kind,
                 });
             }
         }
@@ -703,6 +706,35 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         (self.next_reg, self.lvar.len())
     }
 
+    fn close_var(&mut self, v: OpenVar, end: Label) {
+        if !self.code_bound(v.start) {
+            return;
+        }
+        for (anno, path) in &v.annos {
+            self.local_annos
+                .push((anno.clone(), path.clone(), v.code, v.start, end, v.slot));
+        }
+        let name = self.pool.utf8(v.name.as_str());
+        let descriptor = self.pool.utf8(&v.descriptor);
+        self.lvt.push(Lvt {
+            start: v.start,
+            end,
+            name,
+            descriptor,
+            index: v.slot,
+        });
+        if let Some(sig) = &v.signature {
+            let descriptor = self.pool.utf8(sig);
+            self.lvtt.push(Lvt {
+                start: v.start,
+                end,
+                name,
+                descriptor,
+                index: v.slot,
+            });
+        }
+    }
+
     fn close_scope(&mut self, saved: (u16, usize)) {
         let vars = self.scopes.pop().unwrap_or_default();
         let initialized = (saved.0 as usize..self.lvar.len())
@@ -732,37 +764,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.flush_goto();
             let end = self.code.here();
             for v in vars {
-                if self.code_bound(v.start) {
-                    for (anno, path) in &v.annos {
-                        self.local_annos.push((
-                            anno.clone(),
-                            path.clone(),
-                            v.code,
-                            v.start,
-                            end,
-                            v.slot,
-                        ));
-                    }
-                    let name = self.pool.utf8(v.name.as_str());
-                    let descriptor = self.pool.utf8(&v.descriptor);
-                    self.lvt.push(Lvt {
-                        start: v.start,
-                        end,
-                        name,
-                        descriptor,
-                        index: v.slot,
-                    });
-                    if let Some(sig) = &v.signature {
-                        let descriptor = self.pool.utf8(sig);
-                        self.lvtt.push(Lvt {
-                            start: v.start,
-                            end,
-                            name,
-                            descriptor,
-                            index: v.slot,
-                        });
-                    }
-                }
+                self.close_var(v, end);
             }
         }
         for slot in saved.0 as usize..self.lvar.len() {
@@ -799,37 +801,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if !vars.is_empty() {
             let end = self.code.here();
             for v in vars {
-                if self.code_bound(v.start) {
-                    for (anno, path) in &v.annos {
-                        self.local_annos.push((
-                            anno.clone(),
-                            path.clone(),
-                            v.code,
-                            v.start,
-                            end,
-                            v.slot,
-                        ));
-                    }
-                    let name = self.pool.utf8(v.name.as_str());
-                    let descriptor = self.pool.utf8(&v.descriptor);
-                    self.lvt.push(Lvt {
-                        start: v.start,
-                        end,
-                        name,
-                        descriptor,
-                        index: v.slot,
-                    });
-                    if let Some(sig) = &v.signature {
-                        let descriptor = self.pool.utf8(sig);
-                        self.lvtt.push(Lvt {
-                            start: v.start,
-                            end,
-                            name,
-                            descriptor,
-                            index: v.slot,
-                        });
-                    }
-                }
+                self.close_var(v, end);
             }
         }
         for h in std::mem::take(&mut self.handlers) {

@@ -654,6 +654,30 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             {
                 self.add_exit(target, l, false);
             }
+            {
+                self.flush_goto();
+                let end = self.code.here();
+                let bindings = match self.scopes.last_mut() {
+                    Some(scope) => {
+                        let taken = std::mem::take(scope);
+                        let mut kept = Vec::with_capacity(taken.len());
+                        let mut out = Vec::new();
+                        for v in taken {
+                            if v.kind == VarKind::Binding {
+                                out.push(v);
+                            } else {
+                                kept.push(v);
+                            }
+                        }
+                        *scope = kept;
+                        out
+                    }
+                    None => Vec::new(),
+                };
+                for v in bindings {
+                    self.close_var(v, end);
+                }
+            }
         }
         self.envs.pop();
         let env = self.targets.remove(&target).unwrap_or_default();
