@@ -618,7 +618,7 @@ impl Model {
             return None;
         }
         let name = self.class_name(class);
-        let dotted = name.as_str().replace('/', ".").replace('$', ".");
+        let dotted = name.as_str().replace(['/', '$'], ".");
         if !self.fail_complete.iter().any(|n| n == &dotted) {
             return None;
         }

@@ -708,10 +708,10 @@ fn read_class_inner(
             | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
                 identity_type_params(cp, &a, 0x00, &mut class_identity)?;
             }
-            Attribute::RuntimeVisibleAnnotations(a) | Attribute::RuntimeInvisibleAnnotations(a) => {
-                if collect_annotations {
-                    class_annotation_types.extend(annotation_type_list(cp, &a)?);
-                }
+            Attribute::RuntimeVisibleAnnotations(a) | Attribute::RuntimeInvisibleAnnotations(a)
+                if collect_annotations =>
+            {
+                class_annotation_types.extend(annotation_type_list(cp, &a)?);
             }
             _ => {}
         }
@@ -867,10 +867,10 @@ fn read_class_inner(
                 Attribute::Signature(index) => fsig = Some(cp.utf8(index).map_err(fmt_err)?),
                 Attribute::ConstantValue(index) => const_index = Some(index),
                 Attribute::RuntimeVisibleAnnotations(a)
-                | Attribute::RuntimeInvisibleAnnotations(a) => {
-                    if collect_annotations {
-                        field_annotation_types.extend(annotation_type_list(cp, &a)?);
-                    }
+                | Attribute::RuntimeInvisibleAnnotations(a)
+                    if collect_annotations =>
+                {
+                    field_annotation_types.extend(annotation_type_list(cp, &a)?);
                 }
                 _ => {}
             }
@@ -973,10 +973,10 @@ fn read_class_inner(
                 }
                 Attribute::AnnotationDefault(_) => mflags |= Flags::ANNOTATION_DEFAULT,
                 Attribute::RuntimeVisibleAnnotations(a)
-                | Attribute::RuntimeInvisibleAnnotations(a) => {
-                    if collect_annotations {
-                        method_annotation_types.extend(annotation_type_list(cp, &a)?);
-                    }
+                | Attribute::RuntimeInvisibleAnnotations(a)
+                    if collect_annotations =>
+                {
+                    method_annotation_types.extend(annotation_type_list(cp, &a)?);
                 }
                 Attribute::RuntimeVisibleParameterAnnotations(table)
                 | Attribute::RuntimeInvisibleParameterAnnotations(table) => {
