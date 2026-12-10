@@ -2152,11 +2152,15 @@ pub fn attribute_with<'a>(
             diagnostics.extend(cx.check_compatible_supertypes());
             diagnostics.extend(cx.check_default_method_clashes());
         }
+        diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
+        diagnostics.extend(generic_throwable(&cx, &class_node));
         diagnostics.extend(cx.check_implementations());
     }
     diagnostics.extend(inner_static_declarations(&cx, members));
-    diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
-    diagnostics.extend(generic_throwable(&cx, &class_node));
+    if ecj {
+        diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
+        diagnostics.extend(generic_throwable(&cx, &class_node));
+    }
     diagnostics.extend(cx.dimension_limits());
     if let Some(mt) = mt
         && let Some(anno) = sources.functional_interface_annotation(model, index)
