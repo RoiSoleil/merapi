@@ -839,9 +839,28 @@ impl<'a, 'c> Attr<'a, 'c> {
                         access: None,
                     };
                 }
+                let noargs = matches!(
+                    &err,
+                    Some(
+                        merapi_types::MethodCheckError::WrongNumberTypeArgs { .. }
+                            | merapi_types::MethodCheckError::ExplicitParamDoNotConform { .. }
+                    )
+                );
                 let reason = err
                     .map(|e| self.check_error_message(&e))
                     .unwrap_or_default();
+                if noargs {
+                    return LookupError {
+                        fragment: format!(
+                            "{kind} {shown_name} in {} {} cannot be applied to given types\n  reason: {}",
+                            self.types().kind_name(list[0].class),
+                            self.types().class_symbol(list[0].class),
+                            crate::lambda::indent(&reason, 2)
+                        ),
+                        target: true,
+                        access: None,
+                    };
+                }
                 LookupError {
                     fragment: format!(
                         "{kind} {shown_name} in {} {} cannot be applied to given types\n  required: {required}\n  found:    {found}\n  reason: {}",

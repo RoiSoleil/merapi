@@ -1073,6 +1073,11 @@ pub(crate) const FRAGMENTS: &[(&str, &str, &str)] = &[
         "k___k_f",
     ),
     (
+        "compiler.misc.cant.apply.symbol.noargs",
+        "{0} {1} in {2} {3} cannot be applied to given types\nreason: {4}",
+        "k_k_f",
+    ),
+    (
         "compiler.misc.feature.not.supported.in.source.plural",
         "{0} are not supported in -source {1}\n(use -source {2} or higher to enable {0})",
         "f__",

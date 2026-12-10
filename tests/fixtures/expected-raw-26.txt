@@ -905,3 +905,4 @@ errors/bad-class-file-anon-supertype-bad-version
 errors/bad-class-file-anon-supertype-intermediate
 basic/type-annotations-mref-intersection
 basic/inherited-default-head
+errors/bad-class-file-mref-explicit-bounds
