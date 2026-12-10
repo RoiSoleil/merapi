@@ -120,9 +120,7 @@ pub(crate) fn exact_conversions_owner(
     let module = model.class_module(string);
     model
         .find_class(module, "java/lang/runtime/ExactConversionsSupport")
-        .unwrap_or_else(|| {
-            model.enter_class(module, "java/lang/runtime/ExactConversionsSupport")
-        })
+        .unwrap_or_else(|| model.enter_class(module, "java/lang/runtime/ExactConversionsSupport"))
 }
 
 fn and(a: Expr, b: Expr) -> Expr {
@@ -556,10 +554,7 @@ impl<'a, 't> Tp<'a, 't> {
                                 pos,
                             );
                             match exact_conversion_invoke(
-                                exact_conversions_owner(
-                                    self.types.model,
-                                    self.types.syms.string,
-                                ),
+                                exact_conversions_owner(self.types.model, self.types.syms.string),
                                 unboxed,
                                 u,
                                 *p,
@@ -1534,16 +1529,11 @@ fn descriptor_type(types: &Types<'_>, d: &str) -> Type {
     match bytes.first() {
         Some(b'L') => {
             let name = &d[1..d.len() - 1];
-            Type::class(
+            Type::class(types.model.find_in_any_module(name).unwrap_or_else(|| {
                 types
                     .model
-                    .find_in_any_module(name)
-                    .unwrap_or_else(|| {
-                        types
-                            .model
-                            .enter_class(merapi_model::ModuleId::UNNAMED, name)
-                    }),
-            )
+                    .enter_class(merapi_model::ModuleId::UNNAMED, name)
+            }))
         }
         Some(b'[') => Type::array(descriptor_type(types, &d[1..])),
         Some(&c) => PrimitiveType::from_descriptor(c).map_or(Type::Void, Type::Primitive),

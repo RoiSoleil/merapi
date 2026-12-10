@@ -2443,7 +2443,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.syms().string,
                     );
                     return crate::transpatterns::exact_conversion_invoke(
-                        owner, v.clone(), sp, tp, pos,
+                        owner,
+                        v.clone(),
+                        sp,
+                        tp,
+                        pos,
                     )
                     .unwrap_or_else(|| folded(v));
                 }
@@ -2487,9 +2491,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 crate::transpatterns::exact_conversion_invoke(
                                     owner, unboxed, u, tp, pos,
                                 )
-                                .unwrap_or_else(|| {
-                                    Expr::constant(Const::Int(1), bool_ty(), pos)
-                                })
+                                .unwrap_or_else(|| Expr::constant(Const::Int(1), bool_ty(), pos))
                             }
                             None => Expr::new(
                                 ExprKind::InstanceOf {
@@ -3129,7 +3131,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let Some(d) = self.diags.iter_mut().rev().find(|d| {
             d.key.code == messages::CANT_ACCESS_COMPLETION_FAILURE.code
                 && d.key.raw == messages::CANT_ACCESS_COMPLETION_FAILURE.raw
-                && d.args.get(3).is_some_and(|a| a == "java.lang.StringBuilder")
+                && d.args
+                    .get(3)
+                    .is_some_and(|a| a == "java.lang.StringBuilder")
         }) {
             if let Some(label) = &mut d.primary {
                 label.span = at;

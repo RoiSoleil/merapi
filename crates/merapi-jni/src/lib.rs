@@ -299,10 +299,7 @@ pub extern "system" fn JNI_OnLoad(
                 if handle.is_null() {
                     return false;
                 }
-                let sym = dlsym(
-                    handle,
-                    c"JNI_OnLoad".as_ptr(),
-                );
+                let sym = dlsym(handle, c"JNI_OnLoad".as_ptr());
                 if sym.is_null() {
                     return false;
                 }
@@ -313,10 +310,7 @@ pub extern "system" fn JNI_OnLoad(
                     dli_saddr: std::ptr::null_mut(),
                 };
                 dladdr(sym.cast_const(), &mut sinfo) != 0
-                    && std::ptr::eq(
-                        sinfo.dli_fbase.cast_const(),
-                        info.dli_fbase.cast_const(),
-                    )
+                    && std::ptr::eq(sinfo.dli_fbase.cast_const(), info.dli_fbase.cast_const())
             };
             for (label, path) in candidates {
                 if pinned {
