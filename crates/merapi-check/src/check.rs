@@ -1597,10 +1597,12 @@ impl ClassCx<'_> {
         mt: &merapi_types::Types<'_>,
         id1: MethodId,
         id2: MethodId,
-        st1: &MethodType,
-        st2: &MethodType,
+        _st1: &MethodType,
+        _st2: &MethodType,
         site: &Type,
     ) -> bool {
+        let st1 = mt.method_type(site, id1);
+        let st2 = mt.method_type(site, id2);
         let mut closure = Vec::new();
         self.type_closure(mt, site, &[], &mut closure);
         let name = self
@@ -1621,10 +1623,10 @@ impl ClassCx<'_> {
                     continue;
                 }
                 let st3 = mt.method_type(site, id3);
-                if mt.override_equivalent(&st3, st1)
-                    && mt.override_equivalent(&st3, st2)
-                    && mt.return_type_substitutable(&st3, st1)
-                    && mt.return_type_substitutable(&st3, st2)
+                if mt.override_equivalent(&st3, &st1)
+                    && mt.override_equivalent(&st3, &st2)
+                    && mt.return_type_substitutable(&st3, &st1)
+                    && mt.return_type_substitutable(&st3, &st2)
                 {
                     return true;
                 }
