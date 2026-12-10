@@ -143,7 +143,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             Some(b'L') => {
                 let end = s[dims..].find(';').map_or(s.len(), |e| e + dims);
                 let name = &s[dims + 1..end];
-                let class = self.types.model.enter_class(ModuleId::UNNAMED, name);
+                let class = self
+                    .types
+                    .model
+                    .find_in_any_module(name)
+                    .unwrap_or_else(|| {
+                        self.types.model.enter_class(ModuleId::UNNAMED, name)
+                    });
                 (Type::class(class), end + 1)
             }
             Some(b'V') => (Type::Void, dims + 1),

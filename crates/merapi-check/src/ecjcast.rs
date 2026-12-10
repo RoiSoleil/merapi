@@ -992,7 +992,9 @@ impl Dangerous {
 
 impl Attr<'_, '_> {
     fn ecj_well_known(&self, name: &str) -> ClassId {
-        self.model().enter_class(ModuleId::UNNAMED, name)
+        self.model()
+            .find_in_any_module(name)
+            .unwrap_or_else(|| self.model().enter_class(ModuleId::UNNAMED, name))
     }
 
     fn ecj_type_arg(&self, recv: &Type, class: &str, index: usize) -> Option<Type> {

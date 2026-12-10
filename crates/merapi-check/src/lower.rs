@@ -149,7 +149,9 @@ pub fn descriptor_types(model: &Model, desc: &str) -> (Vec<Type>, Type) {
             Some(b'L') => {
                 let end = s[dims..].find(';').map_or(s.len(), |e| e + dims);
                 let name = &s[dims + 1..end];
-                let class = model.enter_class(merapi_model::ModuleId::UNNAMED, name);
+                let class = model
+                    .find_in_any_module(name)
+                    .unwrap_or_else(|| model.enter_class(merapi_model::ModuleId::UNNAMED, name));
                 (Type::class(class), end + 1)
             }
             Some(b'V') => (Type::Void, dims + 1),
