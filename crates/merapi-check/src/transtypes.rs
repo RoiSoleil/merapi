@@ -220,7 +220,16 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             return e;
         }
         let pos = e.pos;
-        self.check_cast_access(&target, pos);
+        let same_class = match (target.class_id(), e.ty.class_id()) {
+            (Some(t), Some(s)) => {
+                t == s
+                    || self.types.model.class_name(t) == self.types.model.class_name(s)
+            }
+            _ => false,
+        };
+        if !same_class {
+            self.check_cast_access(&target, pos);
+        }
         Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos)
     }
 
