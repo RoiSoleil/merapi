@@ -1160,13 +1160,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         };
         let targs = self.mref_targs(m);
-        let mut mref_annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)> = Vec::new();
+        let mut mref_annos: Vec<crate::annotate::TypeAnno> = Vec::new();
         {
             let ctor = m.is_constructor_ref();
             if let Some(ast::Expr::ClassType(ct)) = m.qualifier() {
                 let code = if ctor { 0x45 } else { 0x46 };
                 mref_annos.extend(
-                    self.collect_type_annos(m.syntax(), &ast::Type::ClassType(ct), &q.ty())
+                    self.collect_type_annos(m.syntax(), &ast::Type::ClassType(ct), q.ty())
                         .into_iter()
                         .map(|(c, p)| (c, p, code, 0)),
                 );
@@ -1722,7 +1722,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         inst: MethodType,
         info: &crate::lambda::TargetInfo,
         pos: TextSize,
-        mref_annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)>,
+        mref_annos: Vec<crate::annotate::TypeAnno>,
     ) -> Expr {
         let func = self.functional_info(&info.target, &info.desc);
         if self.needs_conversion(&lookup, &info.desc) {

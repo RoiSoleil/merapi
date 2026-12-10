@@ -756,7 +756,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let name = ast::token_name(&name_tok).to_string();
         let ctx = self.take_call_context();
-        let mut targ_annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)> = Vec::new();
+        let mut targ_annos: Vec<crate::annotate::TypeAnno> = Vec::new();
         let targs = match mc.type_arguments() {
             Some(ta) => {
                 let mut diags = Vec::new();
@@ -1599,13 +1599,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn ctor_type_args(
         &mut self,
         node: &SyntaxNode,
-    ) -> Result<
-        (
-            Option<Vec<Type>>,
-            Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)>,
-        ),
-        (),
-    > {
+    ) -> Result<(Option<Vec<Type>>, Vec<crate::annotate::TypeAnno>), ()> {
         let Some(ta) = node.children().find_map(ast::TypeArguments::cast) else {
             return Ok((None, Vec::new()));
         };

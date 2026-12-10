@@ -71,8 +71,8 @@ fn is_unconditional_default(sw: &SwitchStmt) -> bool {
 
 enum Guard {
     Test {
-        value: Expr,
-        pattern: Pattern,
+        value: Box<Expr>,
+        pattern: Box<Pattern>,
         allow_null: bool,
     },
     And(Box<Guard>, Box<Guard>),
@@ -89,7 +89,7 @@ enum WLabel {
     Const(Const),
     Enum { class: ClassId, name: Symbol },
     Null,
-    Pat(Box<Pattern>, Option<Guard>),
+    Pat(Box<Pattern>, Option<Box<Guard>>),
     Default,
 }
 
@@ -572,8 +572,8 @@ impl<'a, 't> Tp<'a, 't> {
                 value = Expr::new(ExprKind::CheckCast(Box::new(value)), comp_ty.clone(), pos);
             }
             let check = Guard::Test {
-                value,
-                pattern: nested,
+                value: Box::new(value),
+                pattern: Box::new(nested),
                 allow_null,
             };
             first = Some(match first {
@@ -610,7 +610,7 @@ impl<'a, 't> Tp<'a, 't> {
                 allow_null,
             } => {
                 let pos = value.pos;
-                self.type_test(value, pattern, allow_null, pos)
+                self.type_test(*value, *pattern, allow_null, pos)
             }
             Guard::And(a, b) => {
                 let a = self.guard(*a);
@@ -711,7 +711,7 @@ impl<'a, 't> Tp<'a, 't> {
                     CaseLabel::Pattern(p) => match p.kind {
                         PatternKind::Record { .. } => {
                             let (bp, g) = self.unroll(p);
-                            WLabel::Pat(Box::new(bp), g)
+                            WLabel::Pat(Box::new(bp), g.map(Box::new))
                         }
                         _ => WLabel::Pat(Box::new(p), None),
                     },
@@ -930,7 +930,7 @@ impl<'a, 't> Tp<'a, 't> {
                         test = and(inst, test);
                     }
                     if let Some(g) = g {
-                        let g = self.guard(g);
+                        let g = self.guard(*g);
                         test = and(test, g);
                     }
                     acc = Some(match acc {
@@ -1052,7 +1052,7 @@ impl<'a, 't> Tp<'a, 't> {
         let PatternKind::Binding(Some(b)) = p.kind else {
             return None;
         };
-        let first = match g {
+        let first = match &**g {
             Guard::And(a, _) => a.as_ref(),
             other => other,
         };
@@ -1074,7 +1074,7 @@ impl<'a, 't> Tp<'a, 't> {
         let (WLabel::Pat(_, Some(g)), _) = &c.labels[0] else {
             return None;
         };
-        let first = match g {
+        let first = match &**g {
             Guard::And(a, _) => a.as_ref(),
             other => other,
         };
@@ -1170,15 +1170,15 @@ impl<'a, 't> Tp<'a, 't> {
                 leading = Some(((*p).clone(), lpos));
                 pos = a.pos;
             }
-            let (first, rest) = match g {
-                Guard::And(x, y) => (*x, Some(*y)),
-                other => (other, None),
+            let (first, rest) = match *g {
+                Guard::And(x, y) => (x, Some(*y)),
+                other => (Box::new(other), None),
             };
             let Guard::Test {
                 mut value,
                 pattern,
                 allow_null,
-            } = first
+            } = *first
             else {
                 continue;
             };
@@ -1188,11 +1188,11 @@ impl<'a, 't> Tp<'a, 't> {
                 replace_guard(r, b, cb);
             }
             if selector.is_none() {
-                selector = Some(value);
+                selector = Some(*value);
             }
             has_unconditional = allow_null && k + 1 == n;
             has_guard = rest.is_some() || a.guard.is_some();
-            let label = WLabel::Pat(Box::new(pattern), rest);
+            let label = WLabel::Pat(pattern, rest.map(Box::new));
             let labels = if has_unconditional {
                 vec![(WLabel::Null, lpos), (label, lpos)]
             } else {

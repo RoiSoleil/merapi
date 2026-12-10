@@ -34,7 +34,7 @@ pub struct LocalVar {
     pub synthetic: bool,
     pub is_final: bool,
     pub kind: VarKind,
-    pub annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>)>,
+    pub annos: Vec<crate::annotate::PathAnno>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,7 +153,7 @@ pub struct Expr {
     pub ty: Type,
     pub constant: Option<Const>,
     pub pos: TextSize,
-    pub annos: Vec<(crate::annotate::Compound, Vec<(u8, u8)>, u8, u8)>,
+    pub annos: Vec<crate::annotate::TypeAnno>,
 }
 
 #[derive(Clone, Debug)]
@@ -539,7 +539,7 @@ pub struct CaptureRef {
 pub struct Catch {
     pub param: LocalId,
     pub types: Vec<(Type, TextSize)>,
-    pub annos: Vec<Vec<(crate::annotate::Compound, Vec<(u8, u8)>)>>,
+    pub annos: Vec<Vec<crate::annotate::PathAnno>>,
     pub body: Block,
     pub pos: TextSize,
 }

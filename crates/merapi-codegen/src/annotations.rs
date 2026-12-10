@@ -6,6 +6,9 @@ use merapi_classfile::write::{
 };
 use merapi_model::{ClassId, Model, Retention, Type};
 
+pub type CodeAnno = (Compound, Vec<(u8, u8)>, u8, TargetInfo<Label>);
+pub type LocalAnno = (Compound, Vec<(u8, u8)>, u8, Label, Label, u16);
+
 pub(crate) struct Emitter<'m> {
     pub model: &'m Model,
     pub descriptors: Vec<String>,
@@ -146,7 +149,7 @@ impl Emitter<'_> {
     pub fn code_annotations(
         &mut self,
         pool: &mut ConstantPoolBuilder,
-        entries: &[(Compound, Vec<(u8, u8)>, u8, TargetInfo<Label>)],
+        entries: &[CodeAnno],
     ) -> Vec<CodeAttr> {
         let mut visible = Vec::new();
         let mut invisible = Vec::new();

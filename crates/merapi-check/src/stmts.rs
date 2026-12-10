@@ -222,7 +222,7 @@ impl Attr<'_, '_> {
             let type_nodes = param.types();
             let multi = type_nodes.len() > 1;
             let mut alts: Vec<(Type, TextSize)> = Vec::new();
-            let mut alt_annos: Vec<Vec<(crate::annotate::Compound, Vec<(u8, u8)>)>> = Vec::new();
+            let mut alt_annos: Vec<Vec<crate::annotate::PathAnno>> = Vec::new();
             for tn in &type_nodes {
                 let ty = self.resolve_type_node(tn);
                 let annos = self.collect_type_annos(param.syntax(), tn, &ty);

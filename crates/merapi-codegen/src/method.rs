@@ -1,4 +1,3 @@
-use merapi_check::annotate::Compound;
 use merapi_check::ir::*;
 use merapi_check::types::box_name;
 use merapi_classfile::Opcode;
@@ -139,7 +138,7 @@ struct OpenVar {
     name: Symbol,
     descriptor: String,
     signature: Option<String>,
-    annos: Vec<(Compound, Vec<(u8, u8)>)>,
+    annos: Vec<merapi_check::annotate::PathAnno>,
     code: u8,
     kind: VarKind,
 }
@@ -168,8 +167,8 @@ pub struct MethodGen<'a, 'u> {
     scopes: Vec<Vec<OpenVar>>,
     lvt: Vec<Lvt>,
     lvtt: Vec<Lvt>,
-    local_annos: Vec<(Compound, Vec<(u8, u8)>, u8, Label, Label, u16)>,
-    code_annos: Vec<(Compound, Vec<(u8, u8)>, u8, TargetInfo<Label>)>,
+    local_annos: Vec<crate::annotations::LocalAnno>,
+    code_annos: Vec<crate::annotations::CodeAnno>,
     invoke_annos_seen: Vec<TextSize>,
     ret: Type,
     class_name: Symbol,
@@ -865,7 +864,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             at += 1;
         }
         if !self.local_annos.is_empty() || !self.code_annos.is_empty() {
-            let mut entries: Vec<(Compound, Vec<(u8, u8)>, u8, TargetInfo<Label>)> = Vec::new();
+            let mut entries: Vec<crate::annotations::CodeAnno> = Vec::new();
             for (anno, path, code, start, end, index) in std::mem::take(&mut self.local_annos) {
                 entries.push((
                     anno,

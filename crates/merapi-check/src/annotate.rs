@@ -25,6 +25,9 @@ pub struct Compound {
     pub values: Vec<(Symbol, AValue)>,
 }
 
+pub type TypeAnno = (Compound, Vec<(u8, u8)>, u8, u8);
+pub type PathAnno = (Compound, Vec<(u8, u8)>);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeTarget {
     ClassTypeParameter(u8),
@@ -1092,7 +1095,7 @@ impl Attr<'_, '_> {
         ty: Option<&ast::Type>,
         kind: DeclKind,
         name: &str,
-    ) -> Vec<(Compound, Vec<(u8, u8)>)> {
+    ) -> Vec<PathAnno> {
         if mods.is_some_and(|m| m.annotations().next().is_some()) {
             let _ = self.annotate(mods, kind, name);
             let moved = VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut()));
@@ -1114,7 +1117,7 @@ impl Attr<'_, '_> {
         parent: &SyntaxNode,
         ty: &ast::Type,
         resolved: &Type,
-    ) -> Vec<(Compound, Vec<(u8, u8)>)> {
+    ) -> Vec<PathAnno> {
         let _ = parent;
         let mut preceding: Vec<ast::Annotation> = Vec::new();
         let mut node = ty.syntax().clone();
@@ -1216,7 +1219,7 @@ impl Attr<'_, '_> {
         &mut self,
         node: &SyntaxNode,
         path: &[(u8, u8)],
-        out: &mut Vec<(Compound, Vec<(u8, u8)>)>,
+        out: &mut Vec<PathAnno>,
     ) {
         let list: Vec<ast::Annotation> =
             node.children().filter_map(ast::Annotation::cast).collect();
@@ -1267,10 +1270,7 @@ impl Attr<'_, '_> {
         out
     }
 
-    pub(crate) fn expr_type_annotations(
-        &mut self,
-        node: &SyntaxNode,
-    ) -> Vec<(Compound, Vec<(u8, u8)>)> {
+    pub(crate) fn expr_type_annotations(&mut self, node: &SyntaxNode) -> Vec<PathAnno> {
         if self.speculative || !node.descendants().any(|n| n.kind() == ANNOTATION) {
             return Vec::new();
         }
@@ -1328,7 +1328,7 @@ impl Attr<'_, '_> {
         syntax: &ast::Type,
         ty: &Type,
         base: Vec<(u8, u8)>,
-        out: &mut Vec<(Compound, Vec<(u8, u8)>)>,
+        out: &mut Vec<PathAnno>,
     ) {
         match syntax {
             ast::Type::ArrayType(_) => {
@@ -1434,7 +1434,7 @@ fn strip_arrays(ty: &Type, n: usize) -> Type {
     t
 }
 
-fn with_target(list: Vec<(Compound, Vec<(u8, u8)>)>, target: TypeTarget) -> Vec<TypeCompound> {
+fn with_target(list: Vec<PathAnno>, target: TypeTarget) -> Vec<TypeCompound> {
     list.into_iter()
         .map(|(anno, path)| TypeCompound { anno, target, path })
         .collect()
