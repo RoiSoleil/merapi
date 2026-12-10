@@ -1815,24 +1815,6 @@ impl ClassCx<'_> {
         out
     }
 
-    fn closure_order(&self) -> Vec<ClassId> {
-        let mut order = Vec::new();
-        let mut stack = vec![self.class];
-        while let Some(x) = stack.pop() {
-            if order.contains(&x) {
-                continue;
-            }
-            order.push(x);
-            let Ok(info) = self.model.complete(x) else {
-                continue;
-            };
-            let mut next: Vec<ClassId> = info.superclass_id().into_iter().collect();
-            next.extend(info.interfaces.iter().filter_map(Type::class_id));
-            stack.extend(next.into_iter().rev());
-        }
-        order
-    }
-
     fn sites_for_override(&self) -> Vec<ClassId> {
         let mut sites = Vec::new();
         for (i, t) in self.superclass_chain(self.class).into_iter().enumerate() {

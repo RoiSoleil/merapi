@@ -824,10 +824,6 @@ impl Collect<'_> {
         closeable_bits_for(self.types, self.owning, t)
     }
 
-    fn whitelist(&self, c: merapi_model::ClassId, depth: u32) -> u8 {
-        whitelist_for(self.types, c, depth)
-    }
-
     fn unchecked(&self, t: &Type) -> bool {
         let syms = self.types.syms;
         if let Some(c) = t.class_id()
