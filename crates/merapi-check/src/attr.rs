@@ -1142,8 +1142,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && let Some(t) = d.ty()
                     && !matches!(&t, ast::Type::ClassType(c) if self.is_var_type(c))
                 {
-                    self.locals[id.index()].annos =
-                        self.collect_type_annos(d.syntax(), &t, &declared);
+                    let dims = declarator.as_ref().map_or(0, |dd| dd.dims());
+                    let mut annos = self.collect_type_annos_with_base(
+                        d.syntax(),
+                        &t,
+                        &declared,
+                        vec![(0u8, 0u8); dims],
+                    );
+                    if let Some(dd) = &declarator {
+                        let mark = self.diags.len();
+                        annos.extend(self.dims_annotations(dd.syntax(), 0));
+                        self.defer_type_annotation_diags(mark);
+                    }
+                    self.locals[id.index()].annos = annos;
                 }
                 id
             }
@@ -1307,10 +1318,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (None, _) => Some(Type::Error),
         };
-        let base_annos = match (&ty_node, &base) {
-            (Some(t), Some(b)) if !is_var_decl => self.collect_type_annos(decl.syntax(), t, b),
-            _ => Vec::new(),
-        };
         for d in decl.declarators() {
             let Some(name_tok) = d.name() else {
                 continue;
@@ -1338,7 +1345,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                         kind: VarKind::Local,
                     },
                 );
-                self.locals[local.index()].annos = base_annos.clone();
+                let mut annos = Vec::new();
+                if let Some(t) = &ty_node {
+                    annos = self.collect_type_annos_with_base(
+                        decl.syntax(),
+                        t,
+                        &ty,
+                        vec![(0u8, 0u8); d.dims()],
+                    );
+                    let mark = self.diags.len();
+                    annos.extend(self.dims_annotations(d.syntax(), 0));
+                    self.defer_type_annotation_diags(mark);
+                }
+                self.locals[local.index()].annos = annos;
                 let init = init_node.as_ref().map(|e| self.initializer(e, &ty));
                 if is_final && (ty.is_primitive() || self.syms().is_string(&ty)) {
                     self.info[local.index()].constant =

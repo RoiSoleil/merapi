@@ -485,7 +485,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     &shown,
                 );
                 if let Some(t) = &explicit {
-                    param_annos = self.collect_type_annos(p.syntax(), t, &ty);
+                    param_annos = self.collect_type_annos_with_base(
+                        p.syntax(),
+                        t,
+                        &ty,
+                        vec![(0u8, 0u8); p.dims()],
+                    );
+                    let mark = self.diags.len();
+                    param_annos.extend(self.dims_annotations(p.syntax(), 0));
+                    self.defer_type_annotation_diags(mark);
                 }
                 if self.identity_on() && crate::identity::requires_identity(self.model(), &ty) {
                     let saved = self.suppress;

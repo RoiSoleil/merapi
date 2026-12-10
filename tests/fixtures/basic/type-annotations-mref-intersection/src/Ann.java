@@ -2,6 +2,7 @@ import java.lang.annotation.*;
 import java.util.function.*;
 @Target({ElementType.TYPE_USE}) @Retention(RetentionPolicy.RUNTIME) @interface A {}
 @Target({ElementType.TYPE_USE}) @Retention(RetentionPolicy.RUNTIME) @interface B {}
+@Target({ElementType.TYPE_USE}) @Retention(RetentionPolicy.RUNTIME) @interface C {}
 class T {
     String m() { return ""; }
     static String sm() { return ""; }
@@ -30,11 +31,16 @@ class Dims {
     String @A [] @A [] a4;
     @A String[][] a5;
     String[][] @A [] a6;
+    String a7 @A [] @B [];
+    String @A [] a8 @B [] @C [];
     void m(@A String @A [] p, String q @A [], String r @A [] @B [], @A String[] mp @B []) {
         String @A [] local1 = null;
         String @A [] @A [] local2 = null;
         @A String @A [] local3 = null;
+        String local4 @A [] @B [] = null;
+        String @A [] local5 @B [] @C [] = null;
     }
     @A String @A [] ret() { return null; }
     String @A [] @A [] ret2() { return null; }
+    String ret3() @A [] @B [] { return null; }
 }

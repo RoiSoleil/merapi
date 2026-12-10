@@ -7,6 +7,8 @@ class P {
         Object b = new @TA String[2];
         boolean c = o instanceof @TA String;
         Object d = new @TA String("x");
+        Object e = new String @TA [2] @TA [3];
+        Object f = new String[2] @TA [] @TA [];
         return a;
     }
 }

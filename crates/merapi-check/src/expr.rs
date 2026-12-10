@@ -2009,7 +2009,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let check_raw = !self.cx.sources.options.ecj.active;
         self.validate_type(&elem_node, &elem, check_raw);
         self.expr_type_annotations(elem_node.syntax());
-        self.expr_type_annotations(node);
+        let creation_annos = self.expr_type_annotations(node);
         let elem_annos: Vec<_> = self
             .collect_type_annos(node, &elem_node, &elem)
             .into_iter()
@@ -2027,7 +2027,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let total = dims.len() + a.extra_dims();
-        let elem_annos: Vec<_> = elem_annos
+        let mut elem_annos: Vec<_> = elem_annos
             .into_iter()
             .map(|(c, p, code, idx)| {
                 let mut np = vec![(0u8, 0u8); total];
@@ -2035,6 +2035,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (c, np, code, idx)
             })
             .collect();
+        elem_annos.extend(creation_annos.into_iter().map(|(c, p)| (c, p, 0x44, 0)));
         if matches!(elem, Type::Error) {
             return Expr::error(pos);
         }

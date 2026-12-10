@@ -7,4 +7,9 @@ class P {
         for (@DTA String s : xs) { n += s.length(); }
         return n;
     }
+    int test2(String[][][] xss) {
+        int n = 0;
+        for (String s @DTA [] @DTA [] : xss) { n += s.hashCode(); }
+        return n;
+    }
 }

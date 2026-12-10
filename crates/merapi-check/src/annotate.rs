@@ -1118,6 +1118,16 @@ impl Attr<'_, '_> {
         ty: &ast::Type,
         resolved: &Type,
     ) -> Vec<PathAnno> {
+        self.collect_type_annos_with_base(parent, ty, resolved, Vec::new())
+    }
+
+    pub(crate) fn collect_type_annos_with_base(
+        &mut self,
+        parent: &SyntaxNode,
+        ty: &ast::Type,
+        resolved: &Type,
+        base: Vec<(u8, u8)>,
+    ) -> Vec<PathAnno> {
         let _ = parent;
         let mut preceding: Vec<ast::Annotation> = Vec::new();
         let mut node = ty.syntax().clone();
@@ -1148,17 +1158,26 @@ impl Attr<'_, '_> {
         if preceding.is_empty() && !ty.syntax().descendants().any(|n| n.kind() == ANNOTATION) {
             return Vec::new();
         }
+        let mut type_dims = 0usize;
+        let mut current = Some(ty.clone());
+        while let Some(ast::Type::ArrayType(a)) = &current {
+            type_dims += 1;
+            current = a.element();
+        }
         let mark = self.diags.len();
         let queues = snapshot_queues();
         let mut out = Vec::new();
         for anno in &preceding {
+            let mut path = base.clone();
+            path.extend(std::iter::repeat_n((0u8, 0u8), type_dims));
             out.extend(
                 self.type_use_list(vec![anno.clone()], false, "")
                     .into_iter()
-                    .map(|c| (c, Vec::new())),
+                    .map(|c| (c, path.clone())),
             );
         }
-        self.inner_type_annotations(ty, resolved, Vec::new(), &mut out);
+        let stripped = strip_arrays(resolved, base.len());
+        self.inner_type_annotations(ty, &stripped, base, &mut out);
         self.diags.truncate(mark);
         restore_queues(queues);
         out
@@ -1228,6 +1247,40 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn dims_annotations(&mut self, parent: &SyntaxNode, offset: usize) -> Vec<PathAnno> {
+        let dims_node = if parent.kind() == DIMS {
+            Some(parent.clone())
+        } else {
+            parent.children().find(|n| n.kind() == DIMS)
+        };
+        let Some(dims_node) = dims_node else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut group: Vec<ast::Annotation> = Vec::new();
+        let mut k = 0usize;
+        for e in dims_node.children_with_tokens() {
+            match e {
+                rowan::NodeOrToken::Node(n) => {
+                    if let Some(a) = ast::Annotation::cast(n) {
+                        group.push(a);
+                    }
+                }
+                rowan::NodeOrToken::Token(t) if t.kind() == L_BRACK => {
+                    if !group.is_empty() {
+                        let path = vec![(0u8, 0u8); offset + k];
+                        for c in self.type_use_list(std::mem::take(&mut group), false, "") {
+                            out.push((c, path.clone()));
+                        }
+                    }
+                    k += 1;
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     fn type_use_list(
         &mut self,
         list: Vec<ast::Annotation>,
@@ -1280,25 +1333,37 @@ impl Attr<'_, '_> {
             Some(t) => self.inner_type_annotations(&t, &Type::Error, Vec::new(), &mut out),
             None => {
                 let mut group = Vec::new();
+                let mut idx = 0usize;
                 for e in node.children_with_tokens() {
                     match e {
                         rowan::NodeOrToken::Node(n) => {
                             if let Some(a) = ast::Annotation::cast(n.clone()) {
                                 group.push(a);
                             } else if n.kind() == DIM_EXPR {
-                                self.direct_annotations(&n, &[], &mut out);
+                                let path = vec![(0u8, 0u8); idx];
+                                self.direct_annotations(&n, &path, &mut out);
+                                idx += 1;
                             } else if n.kind() == DIMS {
-                                out.extend(self.expr_type_annotations(&n));
+                                let count = n
+                                    .children_with_tokens()
+                                    .filter(|e| e.kind() == L_BRACK)
+                                    .count();
+                                out.extend(self.dims_annotations(&n, idx));
+                                idx += count;
                             }
                         }
                         rowan::NodeOrToken::Token(t) => {
-                            if t.kind() == L_BRACK && !group.is_empty() {
-                                let list = std::mem::take(&mut group);
-                                out.extend(
-                                    self.type_use_list(list, false, "")
-                                        .into_iter()
-                                        .map(|c| (c, Vec::new())),
-                                );
+                            if t.kind() == L_BRACK {
+                                if !group.is_empty() {
+                                    let list = std::mem::take(&mut group);
+                                    let path = vec![(0u8, 0u8); idx];
+                                    out.extend(
+                                        self.type_use_list(list, false, "")
+                                            .into_iter()
+                                            .map(|c| (c, path.clone())),
+                                    );
+                                }
+                                idx += 1;
                             }
                         }
                     }
@@ -1316,7 +1381,7 @@ impl Attr<'_, '_> {
         out
     }
 
-    fn defer_type_annotation_diags(&mut self, mark: usize) {
+    pub(crate) fn defer_type_annotation_diags(&mut self, mark: usize) {
         let moved: Vec<Diagnostic> = self.diags.drain(mark..).collect();
         DEFERRED.with(|d| d.borrow_mut().extend(moved));
         let late = VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut()));
@@ -1768,7 +1833,7 @@ fn collect_annotations(
             continue;
         };
         let FieldSource { member, declarator } = *source;
-        let mut raw: Option<(ast::Type, usize)> = None;
+        let mut raw: Option<(ast::Type, usize, Option<ast::VariableDeclarator>)> = None;
         let (mods, syntax, decl_node, pos, kind) = if member == usize::MAX {
             let Some(c) = constants.get(declarator) else {
                 continue;
@@ -1797,7 +1862,7 @@ fn collect_annotations(
                 .map(|t| t.text_range().start())
                 .unwrap_or_else(|| start(f.syntax()));
             let dims = d.as_ref().map_or(0, |d| d.dims());
-            raw = f.ty().map(|t| (t, dims));
+            raw = f.ty().map(|t| (t, dims, d.clone()));
             let syntax = if dims > 0 { None } else { f.ty() };
             (
                 f.modifiers(),
@@ -1818,8 +1883,14 @@ fn collect_annotations(
             type_at,
             &decl_node,
         );
-        if let Some((t, dims)) = &raw {
+        if let Some((t, dims, d)) = &raw {
             types.extend(cx.inner(attr, Some(t), &finfo.ty, *dims, TypeTarget::Field));
+            if let Some(d) = d {
+                types.extend(with_target(
+                    attr.dims_annotations(d.syntax(), 0),
+                    TypeTarget::Field,
+                ));
+            }
         }
         if !a.decl.is_empty() || !types.is_empty() {
             out.members.push(MemberAnnotations {
@@ -1908,6 +1979,12 @@ fn collect_annotations(
         if let Some((t, dims)) = &raw_ret {
             types.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
         }
+        if matches!(m, ast::Member::MethodDecl(_)) {
+            types.extend(with_target(
+                attr.dims_annotations(&node, 0),
+                TypeTarget::Return,
+            ));
+        }
         let element = format!(
             "{}{}",
             crate::check::type_params_prefix(&cx.types, &minfo.type_params),
@@ -1959,31 +2036,7 @@ fn collect_annotations(
                 let dims = p.dims() + usize::from(p.is_varargs());
                 let mut va = Vec::new();
                 attr.direct_annotations(p.syntax(), &[], &mut va);
-                if let Some(dims_node) = p.syntax().children().find(|n| n.kind() == DIMS) {
-                    let mut group: Vec<ast::Annotation> = Vec::new();
-                    let mut k = 0usize;
-                    for e in dims_node.children_with_tokens() {
-                        match e {
-                            rowan::NodeOrToken::Node(n) => {
-                                if let Some(a) = ast::Annotation::cast(n) {
-                                    group.push(a);
-                                }
-                            }
-                            rowan::NodeOrToken::Token(t) if t.kind() == L_BRACK => {
-                                if !group.is_empty() {
-                                    let path = vec![(0u8, 0u8); k];
-                                    for c in
-                                        attr.type_use_list(std::mem::take(&mut group), false, "")
-                                    {
-                                        va.push((c, path.clone()));
-                                    }
-                                }
-                                k += 1;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+                va.extend(attr.dims_annotations(p.syntax(), 0));
                 types.extend(with_target(va, TypeTarget::Parameter(i as u8)));
                 types.extend(cx.inner(
                     attr,
