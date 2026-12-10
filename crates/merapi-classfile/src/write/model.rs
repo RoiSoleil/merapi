@@ -244,11 +244,13 @@ pub(crate) fn put_annotations(out: &mut Vec<u8>, list: &[Annotation]) -> Result<
     Ok(())
 }
 
+pub(crate) type CatchResolver<'a, P> = &'a dyn Fn(&P, u16) -> Result<Option<u16>, WriteError>;
+
 pub(crate) fn put_type_annotations<P>(
     out: &mut Vec<u8>,
     list: &[TypeAnnotation<P>],
     pos: &dyn Fn(&P) -> Result<u32, WriteError>,
-    catch_index: &dyn Fn(&P, u16) -> Result<Option<u16>, WriteError>,
+    catch_index: CatchResolver<'_, P>,
 ) -> Result<(), WriteError> {
     enum Prepared<'a, P> {
         Ranges(&'a TypeAnnotation<P>, Vec<(u32, u32, u16)>),
