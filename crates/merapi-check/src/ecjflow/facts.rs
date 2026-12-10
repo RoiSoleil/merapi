@@ -1283,7 +1283,14 @@ impl Collect<'_> {
         if matches!(e.ty, Type::Null) {
             self.facts.null_typed.insert(e.pos);
         }
-        if !self.facts.closeables.contains_key(&e.pos) {
+        let new_class = match &e.kind {
+            ExprKind::New { class, .. } => Some(*class),
+            _ => None,
+        };
+        if let Some(class) = new_class {
+            let bits = self.closeable_bits(&Type::class(class));
+            self.facts.closeables.insert(e.pos, bits);
+        } else if !self.facts.closeables.contains_key(&e.pos) {
             let bits = self.closeable_bits(&e.ty);
             self.facts.closeables.insert(e.pos, bits);
         }
