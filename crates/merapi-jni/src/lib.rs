@@ -186,24 +186,27 @@ fn boundary<T>(
 }
 
 #[cfg(target_os = "macos")]
-#[unsafe(no_mangle)]
-pub extern "system" fn JNI_OnLoad(
-    _vm: *mut jni::sys::JavaVM,
-    _reserved: *mut std::ffi::c_void,
-) -> jni::sys::jint {
-    #[repr(C)]
-    struct DlInfo {
-        dli_fname: *const std::ffi::c_char,
-        dli_fbase: *mut std::ffi::c_void,
-        dli_sname: *const std::ffi::c_char,
-        dli_saddr: *mut std::ffi::c_void,
-    }
+fn native_debug() -> bool {
+    std::env::var_os("MERAPI_NATIVE_DEBUG").is_some_and(|value| value != "0")
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct DlInfo {
+    dli_fname: *const std::ffi::c_char,
+    dli_fbase: *mut std::ffi::c_void,
+    dli_sname: *const std::ffi::c_char,
+    dli_saddr: *mut std::ffi::c_void,
+}
+
+#[cfg(target_os = "macos")]
+#[inline(never)]
+fn image_marker() {}
+
+#[cfg(target_os = "macos")]
+fn image_of(addr: *const std::ffi::c_void) -> Option<(String, *mut std::ffi::c_void)> {
     unsafe extern "C" {
         fn dladdr(addr: *const std::ffi::c_void, info: *mut DlInfo) -> std::ffi::c_int;
-        fn dlopen(
-            filename: *const std::ffi::c_char,
-            flag: std::ffi::c_int,
-        ) -> *mut std::ffi::c_void;
     }
     unsafe {
         let mut info = DlInfo {
@@ -212,13 +215,90 @@ pub extern "system" fn JNI_OnLoad(
             dli_sname: std::ptr::null(),
             dli_saddr: std::ptr::null_mut(),
         };
-        if dladdr(JNI_OnLoad as *const std::ffi::c_void, &mut info) != 0
-            && !info.dli_fname.is_null()
-        {
-            dlopen(info.dli_fname, 0x2 | 0x80);
+        if dladdr(addr, &mut info) == 0 || info.dli_fname.is_null() {
+            return None;
+        }
+        let fname = std::ffi::CStr::from_ptr(info.dli_fname)
+            .to_string_lossy()
+            .into_owned();
+        Some((fname, info.dli_fbase))
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(
+    _vm: *mut jni::sys::JavaVM,
+    _reserved: *mut std::ffi::c_void,
+) -> jni::sys::jint {
+    unsafe extern "C" {
+        fn dladdr(addr: *const std::ffi::c_void, info: *mut DlInfo) -> std::ffi::c_int;
+        fn dlopen(
+            filename: *const std::ffi::c_char,
+            flag: std::ffi::c_int,
+        ) -> *mut std::ffi::c_void;
+        fn dlerror() -> *mut std::ffi::c_char;
+    }
+    unsafe {
+        let debug = native_debug();
+        let mut info = DlInfo {
+            dli_fname: std::ptr::null(),
+            dli_fbase: std::ptr::null_mut(),
+            dli_sname: std::ptr::null(),
+            dli_saddr: std::ptr::null_mut(),
+        };
+        let found = dladdr(JNI_OnLoad as *const std::ffi::c_void, &mut info);
+        let fname = if info.dli_fname.is_null() {
+            "<null>".to_string()
+        } else {
+            std::ffi::CStr::from_ptr(info.dli_fname)
+                .to_string_lossy()
+                .into_owned()
+        };
+        if debug {
+            eprintln!(
+                "merapi-native-debug: JNI_OnLoad dladdr={found} fname={fname} fbase={:p}",
+                info.dli_fbase
+            );
+        }
+        if found != 0 && !info.dli_fname.is_null() {
+            let handle = dlopen(info.dli_fname, 0x2 | 0x80);
+            if debug {
+                let error = if handle.is_null() {
+                    let text = dlerror();
+                    if text.is_null() {
+                        "<no dlerror>".to_string()
+                    } else {
+                        std::ffi::CStr::from_ptr(text)
+                            .to_string_lossy()
+                            .into_owned()
+                    }
+                } else {
+                    String::new()
+                };
+                eprintln!(
+                    "merapi-native-debug: JNI_OnLoad dlopen fname={fname} flags=0x82 handle={handle:p} same_as_fbase={} error={error}",
+                    std::ptr::eq(handle, info.dli_fbase)
+                );
+            }
         }
     }
     jni::sys::JNI_VERSION_1_8
+}
+
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnUnload(_vm: *mut jni::sys::JavaVM, _reserved: *mut std::ffi::c_void) {
+    if native_debug() {
+        match image_of(JNI_OnUnload as *const std::ffi::c_void) {
+            Some((fname, fbase)) => {
+                eprintln!("merapi-native-debug: JNI_OnUnload fname={fname} fbase={fbase:p}");
+            }
+            None => {
+                eprintln!("merapi-native-debug: JNI_OnUnload dladdr failed");
+            }
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -231,6 +311,19 @@ pub extern "system" fn Java_org_merapi_api_MerapiNative_compile<'l>(
     attach: jni::sys::jboolean,
     task: jni::sys::jboolean,
 ) -> jobjectArray {
+    #[cfg(target_os = "macos")]
+    if native_debug() {
+        match image_of(image_marker as *const std::ffi::c_void) {
+            Some((fname, fbase)) => {
+                eprintln!(
+                    "merapi-native-debug: MerapiNative.compile executing image fname={fname} fbase={fbase:p}"
+                );
+            }
+            None => {
+                eprintln!("merapi-native-debug: MerapiNative.compile dladdr failed");
+            }
+        }
+    }
     boundary(
         &mut env,
         |env| {

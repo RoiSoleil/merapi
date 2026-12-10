@@ -84,6 +84,26 @@ final class MerapiNative {
         return value == null || value.isEmpty() ? null : value;
     }
 
+    private static boolean debugNative() {
+        String value = env("MERAPI_NATIVE_DEBUG");
+        return value != null && !"0".equals(value);
+    }
+
+    private static void debugLog(String message) {
+        if (debugNative()) {
+            System.err.println("merapi-native-debug: " + message);
+            System.err.flush();
+        }
+    }
+
+    private static String describe(Throwable e) {
+        String text = e.getClass().getName() + ": " + e.getMessage();
+        for (Throwable suppressed : e.getSuppressed()) {
+            text += " [suppressed: " + suppressed.getClass().getName() + ": " + suppressed.getMessage() + "]";
+        }
+        return text;
+    }
+
     private static Path platformCache() {
         String configured = env("MERAPI_CACHE_DIR");
         if (configured != null) {
@@ -343,9 +363,13 @@ final class MerapiNative {
     }
 
     private static void loadFile(Path file) {
+        String path = file.toAbsolutePath().toString();
+        debugLog("System.load path=" + path + " loader=" + MerapiNative.class.getClassLoader());
         try {
-            System.load(file.toAbsolutePath().toString());
+            System.load(path);
+            debugLog("System.load ok path=" + path);
         } catch (UnsatisfiedLinkError shared) {
+            debugLog("System.load failed path=" + path + " error=" + describe(shared));
             if (!sharedWithAnotherLoader(shared)) {
                 throw shared;
             }
@@ -378,31 +402,45 @@ final class MerapiNative {
         try {
             process = new ProcessBuilder(args).redirectErrorStream(true).start();
         } catch (IOException e) {
+            debugLog("tool start failed command=" + args + " error=" + describe(e));
             return false;
         }
         try {
             if (!process.waitFor(60, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
+                debugLog("tool timeout command=" + args);
                 return false;
             }
-            process.getInputStream().readAllBytes();
-            return process.exitValue() == 0;
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+            int exit = process.exitValue();
+            if (output.length() > 2000) {
+                output = output.substring(0, 2000) + "...";
+            }
+            debugLog("tool command=" + args + " exit=" + exit + " output=" + output);
+            return exit == 0;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             process.destroyForcibly();
+            debugLog("tool interrupted command=" + args);
             return false;
         } catch (IOException e) {
+            debugLog("tool read failed command=" + args + " error=" + describe(e));
             return false;
         }
     }
 
     private static boolean rewriteMachId(Path copy, String key, int index) {
+        String id = machId(key, index);
+        debugLog("rewriteMachId start copy=" + copy.toAbsolutePath() + " id=" + id);
         Path draft = null;
         try {
             draft = Files.createTempFile(copy.getParent(), "machid-", ".dylib");
             Files.copy(copy, draft, StandardCopyOption.REPLACE_EXISTING);
-            if (!runTool(draft, "/usr/bin/install_name_tool", "-id", machId(key, index))
-                    || !runTool(draft, "/usr/bin/codesign", "-f", "-s", "-")) {
+            boolean installed = runTool(draft, "/usr/bin/install_name_tool", "-id", id);
+            boolean signed = installed && runTool(draft, "/usr/bin/codesign", "-f", "-s", "-");
+            debugLog("rewriteMachId tools copy=" + copy.toAbsolutePath() + " id=" + id
+                    + " install_name_tool=" + installed + " codesign=" + signed);
+            if (!installed || !signed) {
                 return false;
             }
             try {
@@ -416,8 +454,10 @@ final class MerapiNative {
                 Files.writeString(copy.resolveSibling(NAME + STAMP), stamp(copy), StandardCharsets.UTF_8);
             } catch (IOException ignored) {
             }
+            debugLog("rewriteMachId ok copy=" + copy.toAbsolutePath() + " id=" + id);
             return true;
         } catch (IOException | RuntimeException e) {
+            debugLog("rewriteMachId failed copy=" + copy.toAbsolutePath() + " id=" + id + " error=" + describe(e));
             return false;
         } finally {
             if (draft != null) {
@@ -447,20 +487,31 @@ final class MerapiNative {
         }
         Path copies = privateDirectory(libraries.resolve(key + COPIES));
         touch(copies);
+        debugLog("loadCopy start file=" + file.toAbsolutePath() + " key=" + key + " copies=" + copies
+                + " platform=" + platform());
         for (int index = 1; index <= MAX_COPIES; index++) {
             Path copy = place(copies.resolve(Integer.toString(index)), () -> Files.readAllBytes(file));
             boolean patched = platform().startsWith("macos") && rewriteMachId(copy, key, index);
+            String copyPath = copy.toAbsolutePath().toString();
+            debugLog("loadCopy attempt index=" + index + " copy=" + copyPath + " patched=" + patched);
             try {
-                System.load(copy.toAbsolutePath().toString());
+                System.load(copyPath);
+                debugLog("loadCopy ok index=" + index + " copy=" + copyPath + " patched=" + patched);
                 return;
             } catch (UnsatisfiedLinkError e) {
+                debugLog("loadCopy failed index=" + index + " copy=" + copyPath + " patched=" + patched
+                        + " error=" + describe(e));
                 if (patched && !sharedWithAnotherLoader(e)) {
                     shared.addSuppressed(e);
+                    debugLog("loadCopy restoring plain copy index=" + index + " copy=" + copyPath);
                     restorePlainCopy(copy, file);
                     try {
-                        System.load(copy.toAbsolutePath().toString());
+                        System.load(copyPath);
+                        debugLog("loadCopy plain ok index=" + index + " copy=" + copyPath);
                         return;
                     } catch (UnsatisfiedLinkError plain) {
+                        debugLog("loadCopy plain failed index=" + index + " copy=" + copyPath
+                                + " error=" + describe(plain));
                         if (!sharedWithAnotherLoader(plain)) {
                             shared.addSuppressed(plain);
                             throw shared;
@@ -525,9 +576,12 @@ final class MerapiNative {
             }
             return;
         }
+        debugLog("System.loadLibrary merapi_jni loader=" + MerapiNative.class.getClassLoader());
         try {
             System.loadLibrary("merapi_jni");
+            debugLog("System.loadLibrary ok merapi_jni");
         } catch (UnsatisfiedLinkError e) {
+            debugLog("System.loadLibrary failed merapi_jni error=" + describe(e));
             UnsatisfiedLinkError missing = new UnsatisfiedLinkError("no Merapi native library for "
                     + platform() + ": not in this jar nor next to it, set -Dmerapi.library or MERAPI_LIBRARY");
             missing.initCause(e);

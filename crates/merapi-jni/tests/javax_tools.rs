@@ -241,6 +241,7 @@ fn processors_run_in_the_calling_jvm() {
             .arg(format!("-Dmerapi.library={}", library.display()))
             .arg(format!("-Dmerapi.attach={attach}"))
             .env("MERAPI_CACHE_DIR", dir.path().join("cache"))
+            .env("MERAPI_NATIVE_DEBUG", "1")
             .arg("AttachCheck")
             .arg(dir.path().join(format!("work-{attach}")))
             .arg(&processors)
