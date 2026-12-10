@@ -109,6 +109,14 @@ fn fmt_err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn truncated_detail(len: usize) -> BadClassDetail {
+    BadClassDetail {
+        text: format!("class file truncated at offset {len}"),
+        raw: format!("(compiler.misc.bad.class.truncated.at.offset: {len})"),
+        where_clause: String::new(),
+    }
+}
+
 struct Reader<'m> {
     model: &'m Model,
     class: ClassId,
@@ -526,7 +534,16 @@ fn read_class_inner(
     detail: &mut Option<BadClassDetail>,
 ) -> std::result::Result<(ClassInfo, Option<ClassfileNotes>), String> {
     let name = model.class_name(class);
-    let cf = ClassFile::parse(bytes).map_err(fmt_err)?;
+    let collect_annotations = model.collect_member_annotations();
+    let cf = match ClassFile::parse(bytes) {
+        Ok(cf) => cf,
+        Err(e) => {
+            if e.kind == merapi_classfile::ErrorKind::UnexpectedEof && !collect_annotations {
+                *detail = Some(truncated_detail(bytes.len()));
+            }
+            return Err(fmt_err(e));
+        }
+    };
     let cp = &cf.constant_pool;
     let mut collector =
         lint.map(|full| Collector::new(cf.major_version, cf.minor_version, cf.access_flags, full));
@@ -579,7 +596,6 @@ fn read_class_inner(
         return Err("module-info is not a class".to_string());
     }
     let module = model.class_module(class);
-    let collect_annotations = model.collect_member_annotations();
     let mut flags = Flags::from_access(cf.access_flags);
     let mut extra = AnnotationFlags::default();
     let mut signature = None;
@@ -608,7 +624,18 @@ fn read_class_inner(
     let mut class_annotation_types: Vec<Symbol> = Vec::new();
     let mut class_identity = 0u64;
     for raw in cf.attributes.iter() {
-        let attribute = raw.decode(cp).map_err(fmt_err)?;
+        let attribute = match raw.decode(cp) {
+            Ok(a) => a,
+            Err(e) => {
+                if e.kind == merapi_classfile::ErrorKind::UnexpectedEof
+                    && !collect_annotations
+                    && detail.is_none()
+                {
+                    *detail = Some(truncated_detail(bytes.len()));
+                }
+                return Err(fmt_err(e));
+            }
+        };
         if let Some(c) = collector.as_mut() {
             c.attribute(cp, &attribute, Place::Class);
         }
@@ -819,7 +846,18 @@ fn read_class_inner(
         let mut const_index = None;
         let mut field_annotation_types: Vec<Symbol> = Vec::new();
         for raw in f.attributes.iter() {
-            let attribute = raw.decode(cp).map_err(fmt_err)?;
+            let attribute = match raw.decode(cp) {
+                Ok(a) => a,
+                Err(e) => {
+                    if e.kind == merapi_classfile::ErrorKind::UnexpectedEof
+                        && !collect_annotations
+                        && detail.is_none()
+                    {
+                        *detail = Some(truncated_detail(bytes.len()));
+                    }
+                    return Err(fmt_err(e));
+                }
+            };
             if let Some(c) = collector.as_mut() {
                 c.attribute(cp, &attribute, Place::Field);
             }
@@ -908,7 +946,18 @@ fn read_class_inner(
             c.begin_method(mname, mdesc, m.access_flags);
         }
         for raw in m.attributes.iter() {
-            let attribute = raw.decode(cp).map_err(fmt_err)?;
+            let attribute = match raw.decode(cp) {
+                Ok(a) => a,
+                Err(e) => {
+                    if e.kind == merapi_classfile::ErrorKind::UnexpectedEof
+                        && !collect_annotations
+                        && detail.is_none()
+                    {
+                        *detail = Some(truncated_detail(bytes.len()));
+                    }
+                    return Err(fmt_err(e));
+                }
+            };
             if let Some(c) = collector.as_mut() {
                 c.attribute(cp, &attribute, Place::Method);
             }
