@@ -9,7 +9,13 @@ use crate::messages;
 #[derive(Default)]
 pub struct Cycles {
     pub cyclic: Vec<bool>,
+    pub bad_supertype: Vec<bool>,
     pub errors: Vec<(usize, Diagnostic)>,
+}
+
+struct Frame {
+    class: usize,
+    attrib_done: usize,
 }
 
 #[derive(Clone)]
@@ -31,11 +37,15 @@ struct Checker<'a> {
     sources: &'a Sources,
     model: &'a Model,
     acyclic: Vec<bool>,
+    erroneous: Vec<bool>,
     state: Vec<u8>,
     file_state: Vec<u8>,
+    frames: Vec<Frame>,
     seen: Vec<usize>,
     binaries: Vec<ClassId>,
+    acyclic_binaries: rustc_hash::FxHashSet<ClassId>,
     error_found: bool,
+    partial: bool,
     out: Cycles,
 }
 
@@ -352,76 +362,248 @@ impl Checker<'_> {
         }
     }
 
-    fn check_symbol(&mut self, res: &Res) {
+    fn scan_edges(&self, c: usize) -> Vec<(usize, ast::Type)> {
+        let Some(decl) = self.sources.decl(c) else {
+            return Vec::new();
+        };
+        let (extends, implements, is_interface) = match &decl {
+            ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause(), false),
+            ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None, true),
+            ast::TypeDecl::EnumDecl(d) => (None, d.implements_clause(), false),
+            ast::TypeDecl::RecordDecl(d) => (None, d.implements_clause(), false),
+            _ => (None, None, false),
+        };
+        let ext: Vec<ast::Type> = extends.iter().flat_map(|e| e.types()).collect();
+        let imp: Vec<ast::Type> = implements.iter().flat_map(|i| i.types()).collect();
+        if is_interface {
+            ext.into_iter().enumerate().rev().collect()
+        } else {
+            let base = ext.len();
+            imp.into_iter()
+                .enumerate()
+                .rev()
+                .map(|(index, ty)| (base + index, ty))
+                .chain(ext.into_iter().enumerate())
+                .collect()
+        }
+    }
+
+    fn note_cyclic(&mut self, c: usize) {
+        self.error_found = true;
+        self.out.cyclic[c] = true;
+        self.erroneous[c] = true;
+        self.acyclic[c] = true;
+        let class = &self.sources.classes()[c];
+        if let Some(decl) = self.sources.decl(c) {
+            let file = self.sources.files[class.file].file;
+            let at = node_span(file, decl_keyword_pos(&decl), decl.syntax());
+            let shown = self.display(c);
+            let d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
+                .arg(shown)
+                .at(at);
+            self.out.errors.push((c, d));
+        }
+    }
+
+    fn scan_resolved(&mut self, res: &Res) {
         match res {
-            Res::Class(i) => self.check_class(*i),
-            Res::Binary(c) => self.check_binary(*c),
+            Res::Class(i) => {
+                let i = *i;
+                if self.state[i] == 0 {
+                    self.partial = true;
+                } else {
+                    self.scan_class(i);
+                }
+            }
+            Res::Binary(c) => {
+                let c = *c;
+                self.scan_binary(c);
+            }
             _ => {}
         }
     }
 
-    fn scan_class_type(&mut self, ct: &ast::ClassType, ctx: usize) -> Res {
+    fn scan_edge(&mut self, ct: &ast::ClassType, ctx: usize) {
         let Some(name) = class_type_name(ct) else {
-            return Res::Other;
+            return;
         };
-        let res = match ct.qualifier() {
+        match ct.qualifier() {
             Some(q) => {
-                let owner = self.scan_class_type(&q, ctx);
-                self.member(&owner, &name, ctx, &mut Vec::new())
+                self.scan_edge(&q, ctx);
+                let owner = self.resolve(&q, ctx, &mut Vec::new());
+                let target = self.member(&owner, &name, ctx, &mut Vec::new());
+                self.scan_resolved(&target);
             }
-            None => self.simple(ctx, &name, &mut Vec::new()),
-        };
-        self.check_symbol(&res);
-        res
+            None => {
+                let target = self.simple(ctx, &name, &mut Vec::new());
+                self.scan_resolved(&target);
+            }
+        }
     }
 
-    fn check_binary(&mut self, c: ClassId) {
-        if self.binaries.contains(&c) || self.binaries.len() > 256 {
+    fn scan_binary(&mut self, c: ClassId) {
+        if self.acyclic_binaries.contains(&c) {
             return;
         }
+        if self.binaries.contains(&c) {
+            self.partial = true;
+            return;
+        }
+        if self.binaries.len() > 256 {
+            self.partial = true;
+            return;
+        }
+        let supers = self.supertypes(&Res::Binary(c), &mut Vec::new());
+        let partial_before = self.partial;
+        let error_before = self.error_found;
+        self.partial = false;
+        self.error_found = false;
         self.binaries.push(c);
-        for sup in self.supertypes(&Res::Binary(c), &mut Vec::new()) {
-            self.check_symbol(&sup);
+        for sup in &supers {
+            self.scan_resolved(sup);
         }
         self.binaries.pop();
+        let local_partial = self.partial;
+        let local_error = self.error_found;
+        self.partial = partial_before || local_partial;
+        self.error_found = error_before || local_error;
+        if !local_partial && !local_error {
+            self.acyclic_binaries.insert(c);
+        }
     }
 
-    fn check_class(&mut self, c: usize) {
+    fn scan_class(&mut self, c: usize) {
         if self.acyclic[c] {
             return;
         }
-        if let Some(start) = self.seen.iter().position(|&s| s == c) {
-            self.error_found = true;
-            let class = &self.sources.classes()[c];
-            if let Some(decl) = self.sources.decl(c) {
-                let file = self.sources.files[class.file].file;
-                let at = node_span(file, decl_keyword_pos(&decl), decl.syntax());
-                let d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
-                    .arg(self.display(c))
-                    .at(at);
-                self.out.errors.push((c, d));
-            }
-            for &s in &self.seen[start..] {
-                self.out.cyclic[s] = true;
-                self.acyclic[s] = true;
-            }
+        if self.seen.contains(&c) {
+            self.note_cyclic(c);
+            return;
+        }
+        if self.erroneous[c] {
+            return;
+        }
+        if self.state[c] == 0 {
+            self.partial = true;
             return;
         }
         self.seen.push(c);
-        let binaries = std::mem::take(&mut self.binaries);
-        for t in supertype_nodes(self.sources, c) {
-            if let Some(ct) = class_type(&t) {
-                self.scan_class_type(&ct, c);
+        let in_progress = self.state[c] == 1;
+        let done = if in_progress {
+            self.frames
+                .iter()
+                .rev()
+                .find(|frame| frame.class == c)
+                .map_or(0, |frame| frame.attrib_done)
+        } else {
+            usize::MAX
+        };
+        let mut excluded = false;
+        for (index, ty) in self.scan_edges(c) {
+            if in_progress && index >= done {
+                excluded = true;
+                if index == done
+                    && let Some(ct) = class_type(&ty)
+                    && let Some(q) = ct.qualifier()
+                {
+                    self.scan_edge(&q, c);
+                }
+                continue;
+            }
+            if let Some(ct) = class_type(&ty) {
+                self.scan_edge(&ct, c);
             }
         }
-        self.binaries = binaries;
-        let class = &self.sources.classes()[c];
-        if class.kind == NestKind::Member
-            && let Some(o) = class.outer
-        {
-            self.check_class(o);
+        if in_progress && excluded {
+            self.partial = true;
+        }
+        let owner = {
+            let class = &self.sources.classes()[c];
+            if class.kind == NestKind::Member {
+                class.outer
+            } else {
+                None
+            }
+        };
+        if let Some(o) = owner {
+            let res = Res::Class(o);
+            self.scan_resolved(&res);
         }
         self.seen.pop();
+    }
+
+    fn fresh_check(&mut self, root: usize) {
+        self.seen.clear();
+        self.binaries.clear();
+        self.error_found = false;
+        self.partial = false;
+        self.scan_class(root);
+        if !self.error_found && !self.partial {
+            self.acyclic[root] = true;
+        }
+    }
+
+    fn owner_location(&self, owner: usize) -> String {
+        let class = &self.sources.classes()[owner];
+        let kind = if class.node.kind == merapi_syntax::SyntaxKind::ANNOTATION_TYPE_DECL {
+            "@interface"
+        } else if class.is_interface {
+            "interface"
+        } else {
+            "class"
+        };
+        format!("{kind} {}", self.display(owner))
+    }
+
+    fn member_edge_location(&self, c: usize, ct: &ast::ClassType, target: usize) -> Option<String> {
+        if let Some(q) = ct.qualifier() {
+            match self.resolve(&q, c, &mut Vec::new()) {
+                Res::Class(owner) => return Some(self.owner_location(owner)),
+                Res::Binary(owner) => return Some(self.sources.location(self.model, owner)),
+                _ => {}
+            }
+        } else {
+            let name = class_type_name(ct)?;
+            let mut current = self.sources.classes()[c].outer;
+            let mut via_owner = false;
+            while let Some(o) = current {
+                if matches!(
+                    self.inherited(&Res::Class(o), &name, &mut Vec::new()),
+                    Some(Res::Class(found)) if found == target
+                ) {
+                    via_owner = true;
+                    break;
+                }
+                current = self.sources.classes()[o].outer;
+            }
+            if !via_owner {
+                return None;
+            }
+        }
+        let class = &self.sources.classes()[target];
+        if class.kind == NestKind::Member
+            && let Some(owner) = class.outer
+        {
+            Some(self.owner_location(owner))
+        } else {
+            None
+        }
+    }
+
+    fn direct_supertype_noted(&self, target: usize) -> bool {
+        for ty in supertype_nodes(self.sources, target) {
+            if let Some(ct) = class_type(&ty)
+                && let Res::Class(found) = self.resolve(&ct, target, &mut Vec::new())
+                && self.out.cyclic[found]
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn complete_binary(&mut self, c: ClassId) {
+        let _ = self.model.complete(c);
     }
 
     fn qualifier_classes(&self, c: usize) -> Vec<usize> {
@@ -466,7 +648,7 @@ impl Checker<'_> {
                     if owner_file != file_index && self.file_state[owner_file] == 0 {
                         for (c, class) in classes.iter().enumerate() {
                             if class.file == owner_file && class.kind != NestKind::Anonymous {
-                                self.ensure(c);
+                                self.complete_hierarchy(c);
                             }
                         }
                     }
@@ -476,28 +658,75 @@ impl Checker<'_> {
         self.file_state[file_index] = 2;
     }
 
-    fn ensure(&mut self, c: usize) {
-        if self.state[c] != 0 {
-            return;
-        }
-        self.ensure_static_import_owners(self.sources.classes()[c].file);
+    fn complete_hierarchy(&mut self, c: usize) {
         if self.state[c] != 0 {
             return;
         }
         self.state[c] = 1;
-        for q in self.qualifier_classes(c) {
-            self.ensure(q);
+        self.frames.push(Frame {
+            class: c,
+            attrib_done: 0,
+        });
+        self.ensure_static_import_owners(self.sources.classes()[c].file);
+        let owner = {
+            let class = &self.sources.classes()[c];
+            if class.kind == NestKind::Member {
+                class.outer
+            } else {
+                None
+            }
+        };
+        if let Some(o) = owner {
+            self.complete_hierarchy(o);
         }
-        if !self.acyclic[c] {
-            self.error_found = false;
-            self.seen.clear();
-            self.binaries.clear();
-            self.check_class(c);
-            if !self.error_found {
-                self.acyclic[c] = true;
+        for q in self.qualifier_classes(c) {
+            self.complete_hierarchy(q);
+        }
+        for ty in supertype_nodes(self.sources, c) {
+            if let Some(ct) = class_type(&ty) {
+                let res = self.resolve(&ct, c, &mut Vec::new());
+                let mut target_before = false;
+                match &res {
+                    Res::Class(target) => {
+                        let target = *target;
+                        target_before = self.state[target] == 2;
+                        self.complete_hierarchy(target);
+                    }
+                    Res::Binary(binary) => {
+                        let binary = *binary;
+                        self.complete_binary(binary);
+                    }
+                    _ => {}
+                }
+                if let Res::Class(target) = res
+                    && (self.out.cyclic[target]
+                        || target_before && self.direct_supertype_noted(target))
+                    && let Some(location) = self.member_edge_location(c, &ct, target)
+                {
+                    let class = &self.sources.classes()[c];
+                    let file = self.sources.files[class.file].file;
+                    let simple = class_type_name(&ct)
+                        .unwrap_or_else(|| self.sources.classes()[target].simple_name.to_string());
+                    let pos = ct.name().map_or_else(
+                        || ct.syntax().text_range().start(),
+                        |t| t.text_range().start(),
+                    );
+                    let at = node_span(file, pos, ct.syntax());
+                    let d = Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                        .arg(simple)
+                        .arg(location)
+                        .at(at);
+                    self.out.errors.push((c, d));
+                    self.out.bad_supertype[c] = true;
+                }
+            }
+            if let Some(frame) = self.frames.iter_mut().rev().find(|frame| frame.class == c) {
+                frame.attrib_done += 1;
             }
         }
         self.state[c] = 2;
+        self.frames.pop();
+        self.fresh_check(c);
     }
 }
 
@@ -509,23 +738,28 @@ impl Sources {
             sources: self,
             model,
             acyclic: vec![false; n],
+            erroneous: vec![false; n],
             state: vec![0; n],
             file_state: vec![0; self.files.len()],
+            frames: Vec::new(),
             seen: Vec::new(),
             binaries: Vec::new(),
+            acyclic_binaries: rustc_hash::FxHashSet::default(),
             error_found: false,
+            partial: false,
             out: Cycles {
                 cyclic: vec![false; n],
+                bad_supertype: vec![false; n],
                 errors: Vec::new(),
             },
         };
         for c in 0..n {
             if self.classes()[c].kind == NestKind::Local {
                 let _read = self.local_enter_unit(model, c);
-                checker.ensure(c);
+                checker.complete_hierarchy(c);
             } else if self.classes()[c].kind != NestKind::Anonymous {
                 let _read = merapi_model::ReadUnit::enter_phase(model, 2, c);
-                checker.ensure(c);
+                checker.complete_hierarchy(c);
             }
         }
         checker.out

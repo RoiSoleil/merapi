@@ -2872,7 +2872,9 @@ impl Sources {
             }
         }
         if let Some(cycles) = self.cycles.get() {
-            if cycles.cyclic.get(index).copied().unwrap_or(false) {
+            if cycles.cyclic.get(index).copied().unwrap_or(false)
+                || cycles.bad_supertype.get(index).copied().unwrap_or(false)
+            {
                 superclass = None;
                 interfaces.clear();
             }
@@ -4567,16 +4569,48 @@ impl Sources {
                 import_slots.push((out.len(), file));
             }
         };
+        let cycle_pending: Vec<Diagnostic> = self
+            .cycles
+            .get()
+            .map(|cycles| {
+                cycles
+                    .errors
+                    .iter()
+                    .filter(|(index, _)| {
+                        eager(&self.classes()[*index]) && !self.inside_local(*index)
+                    })
+                    .map(|(_, d)| d.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut cycle_remaining = cycle_pending.clone();
+        let mut cycle_next = 0;
         for index in 0..self.classes().len() {
             if !eager(&self.classes()[index]) || self.inside_local(index) {
                 continue;
             }
             emit_imports(self.classes()[index].file, &mut out);
             let _read = merapi_model::ReadUnit::enter_phase(model, 4, index);
-            out.extend(self.supers(model, index).diagnostics.iter().cloned());
+            for d in self.supers(model, index).diagnostics.iter().cloned() {
+                if !cycle_remaining.is_empty()
+                    && (d.key == messages::CYCLIC_INHERITANCE
+                        || d.key == messages::CANT_RESOLVE_TYPE)
+                    && let Some(pos) = cycle_remaining.iter().position(|x| x == &d)
+                {
+                    cycle_remaining.remove(pos);
+                    let replacement = cycle_pending.get(cycle_next).cloned().unwrap_or(d);
+                    cycle_next += 1;
+                    out.push(replacement);
+                    continue;
+                }
+                out.push(d);
+            }
             if let Some(header) = self.header(model, index) {
                 out.extend(self.header_diagnostics(model, header));
             }
+        }
+        if cycle_next < cycle_pending.len() {
+            out.extend(cycle_pending[cycle_next..].iter().cloned());
         }
         for file in 0..self.files.len() {
             emit_imports(file, &mut out);
