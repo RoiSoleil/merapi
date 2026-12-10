@@ -37,6 +37,7 @@ pub fn analyse(
         model: types.model,
         owning: o,
         not_owning: n,
+        wrapper_cache: std::cell::RefCell::new(rustc_hash::FxHashMap::default()),
     });
     let mut facts = facts::collect(types, units, options.leak, names.as_ref());
     if options.leak {

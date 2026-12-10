@@ -76,6 +76,7 @@ pub struct OwningNames<'a> {
     pub model: &'a merapi_model::Model,
     pub owning: &'a str,
     pub not_owning: &'a str,
+    pub wrapper_cache: std::cell::RefCell<FxHashMap<ClassId, bool>>,
 }
 
 impl OwningNames<'_> {
@@ -120,6 +121,188 @@ impl OwningNames<'_> {
             }
         }
         tags
+    }
+
+    fn is_wrapper_class(&self, types: &Types<'_>, class: ClassId) -> bool {
+        if let Some(v) = self.wrapper_cache.borrow().get(&class) {
+            return *v;
+        }
+        let v = self.detect_wrapper_class(types, class);
+        if self.model.complete(class).is_ok() {
+            self.wrapper_cache.borrow_mut().insert(class, v);
+        }
+        v
+    }
+
+    fn detect_wrapper_class(&self, types: &Types<'_>, class: ClassId) -> bool {
+        let Ok(info) = self.model.complete(class) else {
+            return false;
+        };
+        if info.is_interface() {
+            return false;
+        }
+        let auto = Type::class(types.syms.auto_closeable);
+        if !types.is_subtype(&Type::class(class), &auto) {
+            return false;
+        }
+        if self.class_tags(class) & super::leak::TAG_NOT_OWNING != 0 {
+            return false;
+        }
+        let mut syntax_tags: FxHashMap<String, u8> = FxHashMap::default();
+        for (_, owner, name, tags, _) in self.fields(class) {
+            if owner == class {
+                syntax_tags.insert(name, tags);
+            }
+        }
+        let mut resource_fields = 0;
+        for f in &info.fields {
+            let tags = syntax_tags
+                .get(f.name.as_str())
+                .copied()
+                .unwrap_or_else(|| self.tags_from_symbols(&f.annotation_types));
+            if tags & super::leak::TAG_OWNING == 0 {
+                continue;
+            }
+            let erased = types.erasure(&f.ty);
+            if types.is_subtype(&erased, &auto) {
+                resource_fields += 1;
+            }
+        }
+        if resource_fields != 1 {
+            return false;
+        }
+        let mut source_ctors: Vec<u8> = Vec::new();
+        for m in self.members(class) {
+            if m.kind() == merapi_syntax::SyntaxKind::CONSTRUCTOR_DECL {
+                let (_, params, _) = self.decl_tags(&m);
+                source_ctors.push(params.first().map_or(0, |p| p.1));
+            }
+        }
+        let mut any_ctor = false;
+        let mut ctor_idx = 0;
+        for m in &info.methods {
+            if !m.is_constructor() {
+                continue;
+            }
+            let src_tags = source_ctors.get(ctor_idx).copied();
+            ctor_idx += 1;
+            if m.flags.contains(Flags::PRIVATE) || m.params.is_empty() {
+                continue;
+            }
+            any_ctor = true;
+            let erased = types.erasure(&m.params[0]);
+            if !types.is_subtype(&erased, &auto) {
+                return false;
+            }
+            let owning =
+                m.parameter_annotation_types.first().is_some_and(|names| {
+                    self.tags_from_symbols(names) & super::leak::TAG_OWNING != 0
+                }) || src_tags.is_some_and(|t| t & super::leak::TAG_OWNING != 0)
+                    || whitelist_for(types, class, 0) & WRAPPER != 0;
+            if !owning {
+                return false;
+            }
+        }
+        any_ctor
+    }
+
+    fn exact_param_tags(
+        &self,
+        types: &Types<'_>,
+        declaring: ClassId,
+        name: &str,
+        descriptor: &str,
+    ) -> Option<(Vec<u8>, bool)> {
+        use merapi_syntax::SyntaxKind::*;
+        use merapi_syntax::ast::{AstNode, MethodDecl, ParameterList};
+
+        let model = self.model;
+        let mid = model
+            .methods_named(declaring, name)
+            .ok()?
+            .into_iter()
+            .find(|m| {
+                model
+                    .method(*m)
+                    .is_some_and(|i| i.descriptor.as_str() == descriptor)
+            })?;
+        let info = model.method(mid)?;
+        let arity = info.params.len();
+        let auto = Type::class(types.syms.auto_closeable);
+        let closeable0 = info
+            .params
+            .first()
+            .is_some_and(|p| types.is_subtype(&types.erasure(p), &auto));
+        if self.sources.class_index(declaring).is_none() {
+            return Some((
+                (0..arity)
+                    .map(|i| {
+                        info.parameter_annotation_types
+                            .get(i)
+                            .map_or(0, |n| self.tags_from_symbols(n))
+                    })
+                    .collect(),
+                closeable0,
+            ));
+        }
+        let expected0 = info.params.first().map(|p| simple_type_name(types, p));
+        let mut cands: Vec<(Vec<u8>, String)> = Vec::new();
+        for m in self.members(declaring) {
+            let is_ctor = m.kind() == CONSTRUCTOR_DECL;
+            let mname = if is_ctor {
+                "<init>".to_string()
+            } else {
+                MethodDecl::cast(m.clone())
+                    .and_then(|d| d.name())
+                    .map(|t| t.text().to_string())
+                    .unwrap_or_default()
+            };
+            if mname != name {
+                continue;
+            }
+            let (_, params, _) = self.decl_tags(&m);
+            if params.len() != arity {
+                continue;
+            }
+            let tags: Vec<u8> = params.iter().map(|p| p.1).collect();
+            let simple0 = m
+                .children()
+                .find_map(ParameterList::cast)
+                .and_then(|l| l.params().next())
+                .and_then(|p| p.ty())
+                .and_then(|t| {
+                    let text = t.syntax().text().to_string();
+                    let last = t
+                        .syntax()
+                        .descendants_with_tokens()
+                        .filter_map(|x| x.into_token())
+                        .filter(|x| x.kind() == IDENT)
+                        .last()
+                        .map(|x| x.text().to_string());
+                    last.map(|s| {
+                        let trimmed = text.trim_end();
+                        if trimmed.ends_with("[]") || trimmed.ends_with("...") {
+                            format!("{s}[]")
+                        } else {
+                            s
+                        }
+                    })
+                })
+                .unwrap_or_default();
+            cands.push((tags, simple0));
+        }
+        if cands.len() == 1 {
+            return Some((cands.into_iter().next().unwrap().0, closeable0));
+        }
+        let filtered: Vec<(Vec<u8>, String)> = cands
+            .into_iter()
+            .filter(|(_, s)| Some(s.as_str()) == expected0.as_deref())
+            .collect();
+        if filtered.len() == 1 {
+            Some((filtered.into_iter().next().unwrap().0, closeable0))
+        } else {
+            None
+        }
     }
 
     fn owning_field_infos(&self, types: &Types<'_>, unit: &ClassUnit) -> Vec<Diagnostic> {
@@ -523,6 +706,36 @@ fn is_base(t: &Type) -> bool {
     matches!(t, Type::Primitive(_))
 }
 
+fn simple_type_name(types: &Types<'_>, t: &Type) -> String {
+    let erased = types.erasure(t);
+    match erased {
+        Type::Primitive(p) => match p {
+            PrimitiveType::Boolean => "boolean",
+            PrimitiveType::Byte => "byte",
+            PrimitiveType::Char => "char",
+            PrimitiveType::Short => "short",
+            PrimitiveType::Int => "int",
+            PrimitiveType::Long => "long",
+            PrimitiveType::Float => "float",
+            PrimitiveType::Double => "double",
+        }
+        .to_string(),
+        Type::Array(inner) => format!("{}[]", simple_type_name(types, &inner)),
+        other => match other.class_id() {
+            Some(c) => types
+                .model
+                .class_name(c)
+                .as_str()
+                .replace('/', ".")
+                .rsplit(['.', '$'])
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            None => String::new(),
+        },
+    }
+}
+
 fn closeable_bits_for(types: &Types<'_>, owning: Option<&OwningNames<'_>>, t: &Type) -> u8 {
     if matches!(t, Type::Null | Type::Primitive(_) | Type::Array(_)) {
         return 0;
@@ -538,7 +751,15 @@ fn closeable_bits_for(types: &Types<'_>, owning: Option<&OwningNames<'_>>, t: &T
         {
             CLOSEABLE | RESOURCE_FREE
         }
-        (Type::Class(_), Some(c)) => CLOSEABLE | whitelist_for(types, c, 0),
+        (Type::Class(_), Some(c)) => {
+            let white = whitelist_for(types, c, 0);
+            let white = if white == 0 && owning.is_some_and(|o| o.is_wrapper_class(types, c)) {
+                WRAPPER
+            } else {
+                white
+            };
+            CLOSEABLE | white
+        }
         _ => CLOSEABLE,
     }
 }
@@ -808,9 +1029,12 @@ impl Collect<'_> {
             self.facts.closeables.insert(e.pos, bits);
         }
         if let Some(o) = self.owning
-            && let ExprKind::New { class, args, .. } = &e.kind
-            && let Some(tags) = o.lookup(*class, "<init>", args.len())
+            && let ExprKind::New {
+                class, args, ctor, ..
+            } = &e.kind
+            && let Some(mut tags) = o.lookup(*class, "<init>", args.len())
         {
+            self.wrapper_param0(*class, "<init>", ctor.descriptor.as_str(), &mut tags);
             self.facts.owning_calls.insert(e.pos, tags);
         }
         if let ExprKind::Invoke {
@@ -862,8 +1086,9 @@ impl Collect<'_> {
             };
             let mut owning_receiver = false;
             if let Some(o) = self.owning
-                && let Some(tags) = o.lookup(declaring, name, args.len())
+                && let Some(mut tags) = o.lookup(declaring, name, args.len())
             {
+                self.wrapper_param0(declaring, name, method.descriptor.as_str(), &mut tags);
                 owning_receiver = tags.2 & super::leak::TAG_OWNING != 0
                     && self.types.is_subtype(&Type::class(declaring), &auto);
                 self.facts.owning_calls.insert(e.pos, tags);
@@ -925,6 +1150,34 @@ impl Collect<'_> {
 
     fn closeable_bits(&self, t: &Type) -> u8 {
         closeable_bits_for(self.types, self.owning, t)
+    }
+
+    fn wrapper_param0(
+        &self,
+        declaring: ClassId,
+        name: &str,
+        descriptor: &str,
+        tags: &mut (u8, Vec<u8>, u8),
+    ) {
+        if tags.1.is_empty() {
+            return;
+        }
+        let Some(o) = self.owning else {
+            return;
+        };
+        if whitelist_for(self.types, declaring, 0) & WRAPPER == 0
+            && !o.is_wrapper_class(self.types, declaring)
+        {
+            return;
+        }
+        let Some((exact, closeable0)) = o.exact_param_tags(self.types, declaring, name, descriptor)
+        else {
+            return;
+        };
+        if !closeable0 || !exact.iter().all(|t| *t == 0) {
+            return;
+        }
+        tags.1[0] = super::leak::TAG_OWNING;
     }
 
     fn unchecked(&self, t: &Type) -> bool {

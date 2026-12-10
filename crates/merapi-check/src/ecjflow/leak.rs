@@ -1250,7 +1250,14 @@ impl Walker<'_> {
             let first = Self::rl_first_arg(node);
             let mut is_wrapper = true;
             if let Some(first) = first {
-                if let Some(mut inner) = self.rl_find_close_tracker(&first) {
+                let mut inner = self.rl_find_close_tracker(&first);
+                if inner.is_none()
+                    && strip(&first).kind() == NAME_EXPR
+                    && self.local_of(&first).is_some()
+                {
+                    inner = self.rl_tracking_variable(&first, flow);
+                }
+                if let Some(mut inner) = inner {
                     let alloc = self.leak.exprs.get(&k).copied();
                     let mut cur = Some(inner);
                     let mut guard = 0;
