@@ -66,6 +66,7 @@ pub fn analyse(
     let empty = facts::Facts::default();
     let mut out = Vec::new();
     let mut dead = Vec::new();
+    let mut field_info_files: Vec<FileId> = Vec::new();
     for unit in units {
         let Some(index) = sources.class_index(unit.class) else {
             continue;
@@ -89,6 +90,12 @@ pub fn analyse(
         );
         w.members(&node, &node, tainted);
         out.extend(w.out);
+        if !field_info_files.contains(&unit.file) {
+            field_info_files.push(unit.file);
+            if let Some(f) = facts.get(&unit.file) {
+                out.extend(f.field_infos.iter().cloned());
+            }
+        }
         dead.extend(w.dead_compounds.into_iter().map(|p| (unit.file, p)));
     }
     (out, dead)

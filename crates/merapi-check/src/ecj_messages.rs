@@ -199,6 +199,26 @@ pub const EXPLICITLY_CLOSED_AUTOCLOSEABLE: MessageKey = ecj(
     "Resource '{0}' should be managed by try-with-resource",
 );
 
+pub const NOT_OWNING_RESOURCE_FIELD: MessageKey = ecj(
+    "W4564",
+    "It is recommended to mark resource fields as '@{0}' to ensure proper closing",
+);
+
+pub const OWNING_FIELD_IN_NON_RESOURCE_CLASS: MessageKey = ecj(
+    "W4565",
+    "Class with resource fields tagged as '@{0}' should implement AutoCloseable",
+);
+
+pub const OWNING_FIELD_SHOULD_IMPLEMENT_CLOSE: MessageKey = ecj(
+    "W4566",
+    "Class with resource fields tagged as '@{0}' should implement 'close()'",
+);
+
+pub const STATIC_RESOURCE_FIELD: MessageKey = ecj(
+    "W4567",
+    "It is not recommended to hold a resource in a static field",
+);
+
 pub const MUST_IMPLEMENT_OVER_CONCRETE: MessageKey = ecj(
     "W4554",
     "The type {0} must implement the inherited abstract method {1} to override {2}",

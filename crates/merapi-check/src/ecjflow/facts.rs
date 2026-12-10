@@ -1,5 +1,6 @@
-use merapi_model::{PrimitiveType, Type};
-use merapi_span::{FileId, TextSize};
+use merapi_diag::Diagnostic;
+use merapi_model::{Flags, PrimitiveType, Type};
+use merapi_span::{FileId, Span, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::info::Var;
@@ -61,6 +62,7 @@ pub struct Facts {
     pub owning_params: FxHashSet<TextSize>,
     pub owning_simple: String,
     pub field_tags: FxHashMap<(TextSize, String), u8>,
+    pub field_infos: Vec<Diagnostic>,
     pub lines: Vec<u32>,
 }
 
@@ -113,6 +115,109 @@ impl OwningNames<'_> {
             }
         }
         tags
+    }
+
+    fn owning_field_infos(&self, types: &Types<'_>, unit: &ClassUnit) -> Vec<Diagnostic> {
+        use merapi_syntax::SyntaxKind::*;
+        use merapi_syntax::ast::{AstNode, EnumConstant, FieldDecl};
+
+        use crate::ecj_messages as em;
+        let mut out = Vec::new();
+        let Some(index) = self.sources.class_index(unit.class) else {
+            return out;
+        };
+        let Some(node) = self.sources.class_node(index) else {
+            return out;
+        };
+        let Ok(info) = self.model.complete(unit.class) else {
+            return out;
+        };
+        let simple = self.owning.rsplit('.').next().unwrap_or(self.owning);
+        let class_closeable = types.is_subtype(
+            &Type::class(unit.class),
+            &Type::class(types.syms.auto_closeable),
+        );
+        let has_close = info
+            .methods
+            .iter()
+            .any(|m| m.name.as_str() == "close" && m.params.is_empty());
+        let mut first_owning: Option<TextRange> = None;
+        for body in node
+            .children()
+            .filter(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
+        {
+            if body.kind() == ENUM_BODY {
+                let bits = closeable_bits_for(types, Some(self), &Type::class(unit.class));
+                if bits & CLOSEABLE != 0 && bits & RESOURCE_FREE == 0 {
+                    for c in body.children().filter_map(EnumConstant::cast) {
+                        if let Some(name_tok) = c.name() {
+                            out.push(
+                                Diagnostic::warning(em::STATIC_RESOURCE_FIELD)
+                                    .at(Span::new(unit.file, name_tok.text_range())),
+                            );
+                        }
+                    }
+                }
+            }
+            for f in body.children().filter_map(FieldDecl::cast) {
+                let tags = self.tags(f.modifiers());
+                for d in f.declarators() {
+                    let Some(name_tok) = d.name() else {
+                        continue;
+                    };
+                    let Some(fi) = info
+                        .fields
+                        .iter()
+                        .find(|fi| fi.name.as_str() == name_tok.text())
+                    else {
+                        continue;
+                    };
+                    let range = name_tok.text_range();
+                    let is_static = fi.flags.contains(Flags::STATIC);
+                    if !is_static
+                        && first_owning.is_none()
+                        && class_closeable
+                        && tags & super::leak::TAG_OWNING != 0
+                    {
+                        first_owning = Some(range);
+                    }
+                    let bits = closeable_bits_for(types, Some(self), &fi.ty);
+                    if bits & CLOSEABLE == 0 || bits & RESOURCE_FREE != 0 {
+                        continue;
+                    }
+                    if is_static {
+                        out.push(
+                            Diagnostic::warning(em::STATIC_RESOURCE_FIELD)
+                                .at(Span::new(unit.file, range)),
+                        );
+                        continue;
+                    }
+                    if tags == 0 {
+                        out.push(
+                            Diagnostic::warning(em::NOT_OWNING_RESOURCE_FIELD)
+                                .arg(simple.to_string())
+                                .at(Span::new(unit.file, range)),
+                        );
+                    } else if tags == super::leak::TAG_OWNING && !class_closeable {
+                        out.push(
+                            Diagnostic::warning(em::OWNING_FIELD_IN_NON_RESOURCE_CLASS)
+                                .arg(simple.to_string())
+                                .at(Span::new(unit.file, range)),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(range) = first_owning
+            && !has_close
+        {
+            out.push(
+                Diagnostic::warning(em::OWNING_FIELD_SHOULD_IMPLEMENT_CLOSE)
+                    .arg(simple.to_string())
+                    .at(Span::new(unit.file, range)),
+            );
+        }
+        out
     }
 
     fn decl_tags(&self, decl: &merapi_syntax::SyntaxNode) -> (u8, Vec<(TextSize, u8)>) {
@@ -307,6 +412,135 @@ struct Collect<'a> {
 
 fn is_base(t: &Type) -> bool {
     matches!(t, Type::Primitive(_))
+}
+
+fn closeable_bits_for(types: &Types<'_>, owning: Option<&OwningNames<'_>>, t: &Type) -> u8 {
+    if matches!(t, Type::Null | Type::Primitive(_) | Type::Array(_)) {
+        return 0;
+    }
+    let auto = Type::class(types.syms.auto_closeable);
+    let erased = types.erasure(t);
+    if !types.is_subtype(&erased, &auto) {
+        return 0;
+    }
+    match (t, erased.class_id()) {
+        (Type::Class(_), Some(c))
+            if owning.is_some_and(|o| o.class_tags(c) & super::leak::TAG_NOT_OWNING != 0) =>
+        {
+            CLOSEABLE | RESOURCE_FREE
+        }
+        (Type::Class(_), Some(c)) => CLOSEABLE | whitelist_for(types, c, 0),
+        _ => CLOSEABLE,
+    }
+}
+
+fn whitelist_for(types: &Types<'_>, c: merapi_model::ClassId, depth: u32) -> u8 {
+    let model = types.model;
+    let name = model.class_name(c).as_str().replace('/', ".");
+    let Ok(info) = model.complete(c) else {
+        return 0;
+    };
+    if info.is_interface() {
+        return match name.as_str() {
+            "java.util.stream.Stream"
+            | "java.util.stream.DoubleStream"
+            | "java.util.stream.LongStream"
+            | "java.util.stream.IntStream" => RESOURCE_FREE,
+            _ => 0,
+        };
+    }
+    let parts: Vec<&str> = name.split('.').collect();
+    match parts.as_slice() {
+        ["java", "io", simple] => {
+            if matches!(
+                *simple,
+                "BufferedInputStream"
+                    | "BufferedOutputStream"
+                    | "BufferedReader"
+                    | "BufferedWriter"
+                    | "InputStreamReader"
+                    | "PrintWriter"
+                    | "LineNumberReader"
+                    | "DataInputStream"
+                    | "DataOutputStream"
+                    | "ObjectInputStream"
+                    | "ObjectOutputStream"
+                    | "FilterInputStream"
+                    | "FilterOutputStream"
+                    | "PushbackInputStream"
+                    | "SequenceInputStream"
+                    | "PrintStream"
+                    | "PushbackReader"
+                    | "OutputStreamWriter"
+            ) {
+                return WRAPPER;
+            }
+            if matches!(
+                *simple,
+                "StringReader"
+                    | "StringWriter"
+                    | "ByteArrayInputStream"
+                    | "ByteArrayOutputStream"
+                    | "CharArrayReader"
+                    | "CharArrayWriter"
+                    | "StringBufferInputStream"
+            ) {
+                return RESOURCE_FREE;
+            }
+        }
+        ["java", "util", "zip", simple] => {
+            if matches!(
+                *simple,
+                "GZIPInputStream"
+                    | "InflaterInputStream"
+                    | "DeflaterInputStream"
+                    | "CheckedInputStream"
+                    | "ZipInputStream"
+                    | "JarInputStream"
+                    | "GZIPOutputStream"
+                    | "InflaterOutputStream"
+                    | "DeflaterOutputStream"
+                    | "CheckedOutputStream"
+                    | "ZipOutputStream"
+                    | "JarOutputStream"
+            ) {
+                return WRAPPER;
+            }
+        }
+        ["one", "util", "streamex", simple] => {
+            if matches!(
+                *simple,
+                "StreamEx" | "IntStreamEx" | "DoubleStreamEx" | "LongStreamEx" | "EntryStream"
+            ) {
+                return RESOURCE_FREE;
+            }
+        }
+        _ => {}
+    }
+    if matches!(
+        name.as_str(),
+        "java.security.DigestInputStream"
+            | "java.security.DigestOutputStream"
+            | "java.beans.XMLEncoder"
+            | "java.beans.XMLDecoder"
+            | "javax.sound.sampled.AudioInputStream"
+    ) {
+        return WRAPPER;
+    }
+    let Some(sup) = info.superclass_id() else {
+        return 0;
+    };
+    if sup == types.syms.object || depth > 32 {
+        return 0;
+    }
+    if info
+        .methods
+        .iter()
+        .any(|m| m.name.as_str() == "close" && m.params.is_empty())
+    {
+        return 0;
+    }
+    whitelist_for(types, sup, depth + 1)
 }
 
 impl Collect<'_> {
@@ -576,134 +810,11 @@ impl Collect<'_> {
     }
 
     fn closeable_bits(&self, t: &Type) -> u8 {
-        if matches!(t, Type::Null | Type::Primitive(_) | Type::Array(_)) {
-            return 0;
-        }
-        let auto = Type::class(self.types.syms.auto_closeable);
-        let erased = self.types.erasure(t);
-        if !self.types.is_subtype(&erased, &auto) {
-            return 0;
-        }
-        match (t, erased.class_id()) {
-            (Type::Class(_), Some(c))
-                if self
-                    .owning
-                    .is_some_and(|o| o.class_tags(c) & super::leak::TAG_NOT_OWNING != 0) =>
-            {
-                CLOSEABLE | RESOURCE_FREE
-            }
-            (Type::Class(_), Some(c)) => CLOSEABLE | self.whitelist(c, 0),
-            _ => CLOSEABLE,
-        }
+        closeable_bits_for(self.types, self.owning, t)
     }
 
     fn whitelist(&self, c: merapi_model::ClassId, depth: u32) -> u8 {
-        let model = self.types.model;
-        let name = model.class_name(c).as_str().replace('/', ".");
-        let Ok(info) = model.complete(c) else {
-            return 0;
-        };
-        if info.is_interface() {
-            return match name.as_str() {
-                "java.util.stream.Stream"
-                | "java.util.stream.DoubleStream"
-                | "java.util.stream.LongStream"
-                | "java.util.stream.IntStream" => RESOURCE_FREE,
-                _ => 0,
-            };
-        }
-        let parts: Vec<&str> = name.split('.').collect();
-        match parts.as_slice() {
-            ["java", "io", simple] => {
-                if matches!(
-                    *simple,
-                    "BufferedInputStream"
-                        | "BufferedOutputStream"
-                        | "BufferedReader"
-                        | "BufferedWriter"
-                        | "InputStreamReader"
-                        | "PrintWriter"
-                        | "LineNumberReader"
-                        | "DataInputStream"
-                        | "DataOutputStream"
-                        | "ObjectInputStream"
-                        | "ObjectOutputStream"
-                        | "FilterInputStream"
-                        | "FilterOutputStream"
-                        | "PushbackInputStream"
-                        | "SequenceInputStream"
-                        | "PrintStream"
-                        | "PushbackReader"
-                        | "OutputStreamWriter"
-                ) {
-                    return WRAPPER;
-                }
-                if matches!(
-                    *simple,
-                    "StringReader"
-                        | "StringWriter"
-                        | "ByteArrayInputStream"
-                        | "ByteArrayOutputStream"
-                        | "CharArrayReader"
-                        | "CharArrayWriter"
-                        | "StringBufferInputStream"
-                ) {
-                    return RESOURCE_FREE;
-                }
-            }
-            ["java", "util", "zip", simple] => {
-                if matches!(
-                    *simple,
-                    "GZIPInputStream"
-                        | "InflaterInputStream"
-                        | "DeflaterInputStream"
-                        | "CheckedInputStream"
-                        | "ZipInputStream"
-                        | "JarInputStream"
-                        | "GZIPOutputStream"
-                        | "InflaterOutputStream"
-                        | "DeflaterOutputStream"
-                        | "CheckedOutputStream"
-                        | "ZipOutputStream"
-                        | "JarOutputStream"
-                ) {
-                    return WRAPPER;
-                }
-            }
-            ["one", "util", "streamex", simple] => {
-                if matches!(
-                    *simple,
-                    "StreamEx" | "IntStreamEx" | "DoubleStreamEx" | "LongStreamEx" | "EntryStream"
-                ) {
-                    return RESOURCE_FREE;
-                }
-            }
-            _ => {}
-        }
-        if matches!(
-            name.as_str(),
-            "java.security.DigestInputStream"
-                | "java.security.DigestOutputStream"
-                | "java.beans.XMLEncoder"
-                | "java.beans.XMLDecoder"
-                | "javax.sound.sampled.AudioInputStream"
-        ) {
-            return WRAPPER;
-        }
-        let Some(sup) = info.superclass_id() else {
-            return 0;
-        };
-        if sup == self.types.syms.object || depth > 32 {
-            return 0;
-        }
-        if info
-            .methods
-            .iter()
-            .any(|m| m.name.as_str() == "close" && m.params.is_empty())
-        {
-            return 0;
-        }
-        self.whitelist(sup, depth + 1)
+        whitelist_for(self.types, c, depth)
     }
 
     fn unchecked(&self, t: &Type) -> bool {
@@ -938,6 +1049,7 @@ pub fn collect(
             for (body, name, tags) in o.fields(unit.class) {
                 facts.field_tags.insert((body, name), tags);
             }
+            facts.field_infos.extend(o.owning_field_infos(types, unit));
             for m in o.members(unit.class) {
                 let (tags, params) = o.decl_tags(&m);
                 if tags != 0 {

@@ -1660,6 +1660,7 @@ pub fn compile(
                     || o.null
                     || o.comparing_identical
                     || o.leak
+                    || o.leak_owning
                     || ecj_unused_private =>
             {
                 attributed
