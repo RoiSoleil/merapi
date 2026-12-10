@@ -52,6 +52,7 @@ impl SourceCompleter for MapCompleter {
             permitted_subclasses: Box::new([]),
             record_components: Box::new([]),
             source_file: self.source_file,
+            annotation_types: Box::new([]),
             annotation_meta: Default::default(),
         })
     }

@@ -47,6 +47,7 @@ impl SourceCompleter for TagCompleter {
             permitted_subclasses: Box::new([]),
             record_components: Box::new([]),
             source_file: Some(self.source_file),
+            annotation_types: Box::new([]),
             annotation_meta: Default::default(),
         })
     }

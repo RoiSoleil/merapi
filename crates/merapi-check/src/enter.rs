@@ -3145,6 +3145,7 @@ impl Sources {
                     generic_signature: needs_signature(ty),
                     ty: ty.clone(),
                     constant: None,
+                    annotation_types: Box::new([]),
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX - 1,
@@ -3216,6 +3217,8 @@ impl Sources {
                 generic_signature: component_types.iter().any(needs_signature),
                 signature_throws: false,
                 identity_params: 0,
+                annotation_types: Box::new([]),
+                parameter_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::RecordCanonical);
         }
@@ -3245,6 +3248,7 @@ impl Sources {
                     generic_signature: false,
                     ty: this_ty.clone(),
                     constant: None,
+                    annotation_types: Box::new([]),
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX,
@@ -3263,6 +3267,8 @@ impl Sources {
                 generic_signature: false,
                 signature_throws: false,
                 identity_params: 0,
+                annotation_types: Box::new([]),
+                parameter_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::EnumValues);
             let string = self.syms.string_type();
@@ -3284,6 +3290,8 @@ impl Sources {
                 generic_signature: false,
                 signature_throws: false,
                 identity_params: 0,
+                annotation_types: Box::new([]),
+                parameter_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::EnumValueOf);
         }
@@ -3320,6 +3328,8 @@ impl Sources {
                 generic_signature: false,
                 signature_throws: false,
                 identity_params: 0,
+                annotation_types: Box::new([]),
+                parameter_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::DefaultConstructor);
         } else if !has_ctor && !class.is_interface {
@@ -3341,6 +3351,8 @@ impl Sources {
                 generic_signature: false,
                 signature_throws: false,
                 identity_params: 0,
+                annotation_types: Box::new([]),
+                parameter_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::DefaultConstructor);
         }
@@ -3415,6 +3427,7 @@ impl Sources {
                                 generic_signature: needs_signature(&ty),
                                 ty,
                                 constant: None,
+                                annotation_types: Box::new([]),
                             });
                             field_sources.push(FieldSource {
                                 member: member_index,
@@ -3586,6 +3599,8 @@ impl Sources {
                             generic_signature,
                             signature_throws,
                             identity_params: 0,
+                            annotation_types: Box::new([]),
+                            parameter_annotation_types: Box::new([]),
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3709,6 +3724,8 @@ impl Sources {
                             generic_signature,
                             signature_throws,
                             identity_params: 0,
+                            annotation_types: Box::new([]),
+                            parameter_annotation_types: Box::new([]),
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3793,6 +3810,8 @@ impl Sources {
                             parameters: parameters.into_boxed_slice(),
                             signature_throws: false,
                             identity_params: 0,
+                            annotation_types: Box::new([]),
+                            parameter_annotation_types: Box::new([]),
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3912,6 +3931,8 @@ impl Sources {
                     generic_signature: false,
                     signature_throws: false,
                     identity_params: 0,
+                    annotation_types: Box::new([]),
+                    parameter_annotation_types: Box::new([]),
                 });
                 method_sources.push(source);
             }
@@ -3932,6 +3953,8 @@ impl Sources {
                     generic_signature: needs_signature(ty),
                     signature_throws: false,
                     identity_params: 0,
+                    annotation_types: Box::new([]),
+                    parameter_annotation_types: Box::new([]),
                 });
                 method_sources.push(MethodSource::RecordAccessor { component: i });
             }
@@ -4137,6 +4160,7 @@ impl Sources {
                 .path
                 .file_name()
                 .map(|n| Symbol::intern(&n.to_string_lossy())),
+            annotation_types: Box::new([]),
             annotation_meta: if class_flags & Flags::ANNOTATION.0 != 0 {
                 self.annotation_meta(&scope, mods.as_ref())
             } else {

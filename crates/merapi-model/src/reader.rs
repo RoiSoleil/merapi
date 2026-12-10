@@ -31,6 +31,18 @@ const SAFE_VARARGS: &[u8] = b"Ljava/lang/SafeVarargs;";
 const REQUIRES_IDENTITY: &[u8] = b"Ljdk/internal/RequiresIdentity;";
 const REQUIRES_IDENTITY_INTERNAL: &[u8] = b"Ljdk/internal/RequiresIdentity+Annotation;";
 
+fn annotation_type_list(
+    cp: &ConstantPool<'_>,
+    annotations: &Annotations<'_>,
+) -> std::result::Result<Vec<Symbol>, String> {
+    let mut out = Vec::new();
+    for a in annotations.iter() {
+        let a = a.map_err(fmt_err)?;
+        out.push(sym(cp.utf8(a.type_index).map_err(fmt_err)?)?);
+    }
+    Ok(out)
+}
+
 fn requires_identity(
     cp: &ConstantPool<'_>,
     annotations: &Annotations<'_>,
@@ -567,6 +579,7 @@ fn read_class_inner(
         return Err("module-info is not a class".to_string());
     }
     let module = model.class_module(class);
+    let collect_annotations = model.collect_member_annotations();
     let mut flags = Flags::from_access(cf.access_flags);
     let mut extra = AnnotationFlags::default();
     let mut signature = None;
@@ -592,6 +605,7 @@ fn read_class_inner(
         enclosing_class: None,
     };
     let mut annotation_meta = AnnotationMeta::default();
+    let mut class_annotation_types: Vec<Symbol> = Vec::new();
     let mut class_identity = 0u64;
     for raw in cf.attributes.iter() {
         let attribute = raw.decode(cp).map_err(fmt_err)?;
@@ -666,6 +680,11 @@ fn read_class_inner(
             Attribute::RuntimeVisibleTypeAnnotations(a)
             | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
                 identity_type_params(cp, &a, 0x00, &mut class_identity)?;
+            }
+            Attribute::RuntimeVisibleAnnotations(a) | Attribute::RuntimeInvisibleAnnotations(a) => {
+                if collect_annotations {
+                    class_annotation_types.extend(annotation_type_list(cp, &a)?);
+                }
             }
             _ => {}
         }
@@ -798,6 +817,7 @@ fn read_class_inner(
         let mut extra = AnnotationFlags::default();
         let mut fsig = None;
         let mut const_index = None;
+        let mut field_annotation_types: Vec<Symbol> = Vec::new();
         for raw in f.attributes.iter() {
             let attribute = raw.decode(cp).map_err(fmt_err)?;
             if let Some(c) = collector.as_mut() {
@@ -808,6 +828,12 @@ fn read_class_inner(
             match attribute {
                 Attribute::Signature(index) => fsig = Some(cp.utf8(index).map_err(fmt_err)?),
                 Attribute::ConstantValue(index) => const_index = Some(index),
+                Attribute::RuntimeVisibleAnnotations(a)
+                | Attribute::RuntimeInvisibleAnnotations(a) => {
+                    if collect_annotations {
+                        field_annotation_types.extend(annotation_type_list(cp, &a)?);
+                    }
+                }
                 _ => {}
             }
         }
@@ -843,6 +869,7 @@ fn read_class_inner(
             ty,
             generic_signature: fsig.is_some(),
             constant: constant_value,
+            annotation_types: field_annotation_types.into_boxed_slice(),
         });
     }
 
@@ -874,6 +901,8 @@ fn read_class_inner(
         let mut has_method_parameters = false;
         let mut identity_params = Vec::new();
         let mut identity_vars = 0u64;
+        let mut method_annotation_types: Vec<Symbol> = Vec::new();
+        let mut merged_parameter_annotation_types: Vec<Vec<Symbol>> = Vec::new();
         if let Some(c) = collector.as_mut() {
             c.begin_method(mname, mdesc, m.access_flags);
         }
@@ -893,11 +922,28 @@ fn read_class_inner(
                     }
                 }
                 Attribute::AnnotationDefault(_) => mflags |= Flags::ANNOTATION_DEFAULT,
+                Attribute::RuntimeVisibleAnnotations(a)
+                | Attribute::RuntimeInvisibleAnnotations(a) => {
+                    if collect_annotations {
+                        method_annotation_types.extend(annotation_type_list(cp, &a)?);
+                    }
+                }
                 Attribute::RuntimeVisibleParameterAnnotations(table)
                 | Attribute::RuntimeInvisibleParameterAnnotations(table) => {
                     for (i, a) in table.iter().enumerate() {
-                        if requires_identity(cp, &a.map_err(fmt_err)?)? {
+                        let a = a.map_err(fmt_err)?;
+                        if requires_identity(cp, &a)? {
                             identity_params.push((i, table.len()));
+                        }
+                        if collect_annotations {
+                            if merged_parameter_annotation_types.len() <= i {
+                                merged_parameter_annotation_types.resize_with(i + 1, Vec::new);
+                            }
+                            for ty in annotation_type_list(cp, &a)? {
+                                if !merged_parameter_annotation_types[i].contains(&ty) {
+                                    merged_parameter_annotation_types[i].push(ty);
+                                }
+                            }
                         }
                     }
                 }
@@ -1003,6 +1049,22 @@ fn read_class_inner(
             }
         };
         let param_count = params.len();
+        let parameter_annotation_types: Box<[Box<[Symbol]>]> = if !collect_annotations {
+            Box::new([])
+        } else {
+            let total = merged_parameter_annotation_types.len();
+            let mut aligned: Vec<Box<[Symbol]>> = (0..param_count)
+                .map(|_| Box::new([]) as Box<[Symbol]>)
+                .collect();
+            for (i, types) in merged_parameter_annotation_types.into_iter().enumerate() {
+                if let Some(k) = (i + param_count).checked_sub(total)
+                    && k < param_count
+                {
+                    aligned[k] = types.into_boxed_slice();
+                }
+            }
+            aligned.into_boxed_slice()
+        };
         let parameters = if has_method_parameters {
             align_parameters(parameters, param_count)
         } else {
@@ -1029,6 +1091,8 @@ fn read_class_inner(
             generic_signature: msig.is_some(),
             signature_throws,
             identity_params: identity_mask,
+            annotation_types: method_annotation_types.into_boxed_slice(),
+            parameter_annotation_types,
         });
     }
 
@@ -1085,6 +1149,7 @@ fn read_class_inner(
         record_components: record_components.into_boxed_slice(),
         source_file,
         annotation_meta,
+        annotation_types: class_annotation_types.into_boxed_slice(),
     };
     Ok((info, collector.and_then(|c| c.finish(cp))))
 }

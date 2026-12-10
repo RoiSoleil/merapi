@@ -66,6 +66,7 @@ pub struct Facts {
 
 pub struct OwningNames<'a> {
     pub sources: &'a crate::enter::Sources,
+    pub model: &'a merapi_model::Model,
     pub owning: &'a str,
     pub not_owning: &'a str,
 }
@@ -89,6 +90,26 @@ impl OwningNames<'_> {
                 } else if Self::matches(&t, self.not_owning) {
                     tags |= super::leak::TAG_NOT_OWNING;
                 }
+            }
+        }
+        tags
+    }
+
+    fn tags_from_symbols(&self, names: &[merapi_span::Symbol]) -> u8 {
+        let mut tags = 0;
+        for name in names {
+            let raw = name.as_str();
+            let dotted = raw
+                .strip_prefix('L')
+                .and_then(|s| s.strip_suffix(';'))
+                .map_or_else(|| raw.to_string(), |s| s.replace('/', "."));
+            let simple = dotted.rsplit('.').next().unwrap_or(&dotted);
+            if Self::matches(&dotted, self.owning) || Self::matches(simple, self.owning) {
+                tags |= super::leak::TAG_OWNING;
+            } else if Self::matches(&dotted, self.not_owning)
+                || Self::matches(simple, self.not_owning)
+            {
+                tags |= super::leak::TAG_NOT_OWNING;
             }
         }
         tags
@@ -131,13 +152,15 @@ impl OwningNames<'_> {
 
     fn class_tags(&self, class: merapi_model::ClassId) -> u8 {
         use merapi_syntax::ast::{AstNode, Modifiers};
-        let Some(index) = self.sources.class_index(class) else {
-            return 0;
-        };
-        let Some(node) = self.sources.class_node(index) else {
-            return 0;
-        };
-        self.tags(node.children().find_map(Modifiers::cast))
+        if let Some(index) = self.sources.class_index(class)
+            && let Some(node) = self.sources.class_node(index)
+        {
+            return self.tags(node.children().find_map(Modifiers::cast));
+        }
+        match self.model.complete(class) {
+            Ok(info) => self.tags_from_symbols(&info.annotation_types),
+            Err(_) => 0,
+        }
     }
 
     fn fields(&self, class: merapi_model::ClassId) -> Vec<(TextSize, String, u8)> {
@@ -149,19 +172,50 @@ impl OwningNames<'_> {
         let Some(node) = self.sources.class_node(index) else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        for body in node
+        let body_start = node
             .children()
             .filter(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
-        {
-            for f in body.children().filter_map(FieldDecl::cast) {
-                let tags = self.tags(f.modifiers());
-                for d in f.declarators() {
-                    if let Some(n) = d.name() {
-                        out.push((body.text_range().start(), n.text().to_string(), tags));
+            .map(|b| b.text_range().start())
+            .next()
+            .unwrap_or_else(|| node.text_range().start());
+        let mut out = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen_names = rustc_hash::FxHashSet::default();
+        let mut cur = Some(class);
+        while let Some(c) = cur {
+            if !seen.insert(c) {
+                break;
+            }
+            if let Some(idx) = self.sources.class_index(c)
+                && let Some(n) = self.sources.class_node(idx)
+            {
+                for body in n
+                    .children()
+                    .filter(|b| matches!(b.kind(), CLASS_BODY | ENUM_BODY))
+                {
+                    for f in body.children().filter_map(FieldDecl::cast) {
+                        let tags = self.tags(f.modifiers());
+                        for d in f.declarators() {
+                            if let Some(name) = d.name()
+                                && seen_names.insert(name.text().to_string())
+                            {
+                                out.push((body_start, name.text().to_string(), tags));
+                            }
+                        }
+                    }
+                }
+            } else if let Ok(info) = self.model.complete(c) {
+                for f in &info.fields {
+                    if seen_names.insert(f.name.to_string()) {
+                        out.push((
+                            body_start,
+                            f.name.to_string(),
+                            self.tags_from_symbols(&f.annotation_types),
+                        ));
                     }
                 }
             }
+            cur = self.model.superclass(c).ok().flatten();
         }
         out
     }
@@ -189,6 +243,27 @@ impl OwningNames<'_> {
             let (tags, params) = self.decl_tags(&m);
             if params.len() == count {
                 return Some((tags, params.into_iter().map(|(_, t)| t).collect()));
+            }
+        }
+        if self.sources.class_index(class).is_none()
+            && let Ok(info) = self.model.complete(class)
+        {
+            for m in &info.methods {
+                let matches_name = if name == "<init>" {
+                    m.is_constructor()
+                } else {
+                    m.name.as_str() == name
+                };
+                if matches_name && m.params.len() == count {
+                    let params = (0..count)
+                        .map(|i| {
+                            m.parameter_annotation_types
+                                .get(i)
+                                .map_or(0, |names| self.tags_from_symbols(names))
+                        })
+                        .collect();
+                    return Some((self.tags_from_symbols(&m.annotation_types), params));
+                }
             }
         }
         None

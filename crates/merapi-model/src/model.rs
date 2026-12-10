@@ -79,6 +79,7 @@ pub struct ModelOptions {
     pub class_path: Vec<PathBuf>,
     pub modules: ModuleOptions,
     pub multi_release: Option<u32>,
+    pub member_annotations: bool,
 }
 
 struct ModuleEntry {
@@ -233,6 +234,7 @@ pub struct Model {
     has_newer: std::sync::atomic::AtomicBool,
     track_reads: std::sync::atomic::AtomicBool,
     fail_complete: Vec<String>,
+    member_annotations: bool,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
@@ -459,6 +461,7 @@ impl Model {
             has_newer: std::sync::atomic::AtomicBool::new(false),
             track_reads: std::sync::atomic::AtomicBool::new(false),
             fail_complete: Vec::new(),
+            member_annotations: options.member_annotations,
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
         })
@@ -589,6 +592,10 @@ impl Model {
 
     pub fn set_fail_complete(&mut self, names: Vec<String>) {
         self.fail_complete = names;
+    }
+
+    pub(crate) fn collect_member_annotations(&self) -> bool {
+        self.member_annotations
     }
 
     pub fn completion_fails(&self, class: ClassId) -> bool {

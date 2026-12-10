@@ -34,6 +34,7 @@ pub fn analyse(
 ) -> Analysis {
     let names = owning.map(|(o, n)| facts::OwningNames {
         sources,
+        model: types.model,
         owning: o,
         not_owning: n,
     });

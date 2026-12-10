@@ -24,6 +24,7 @@ pub struct FieldInfo {
     pub ty: Type,
     pub generic_signature: bool,
     pub constant: Option<ConstValue>,
+    pub annotation_types: Box<[Symbol]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,8 @@ pub struct MethodInfo {
     pub generic_signature: bool,
     pub signature_throws: bool,
     pub identity_params: u64,
+    pub annotation_types: Box<[Symbol]>,
+    pub parameter_annotation_types: Box<[Box<[Symbol]>]>,
 }
 
 impl MethodInfo {
@@ -150,6 +153,7 @@ pub struct ClassInfo {
     pub record_components: Box<[RecordComponentInfo]>,
     pub source_file: Option<Symbol>,
     pub annotation_meta: AnnotationMeta,
+    pub annotation_types: Box<[Symbol]>,
 }
 
 impl ClassInfo {

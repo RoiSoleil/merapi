@@ -1188,6 +1188,7 @@ pub fn compile(
             class_path,
             modules: setup.options.clone(),
             multi_release: Some(levels.target),
+            member_annotations: options.ecj.is_some(),
         }) {
             Ok(m) => m,
             Err(e) => {
