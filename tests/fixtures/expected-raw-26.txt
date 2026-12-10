@@ -900,3 +900,6 @@ basic/type-annotations-catch
 basic/type-annotations-lambda-params
 basic/type-annotations-references
 basic/serializable-access-warnings
+errors/bad-class-file-anon-supertype-cycle
+errors/bad-class-file-anon-supertype-bad-version
+errors/bad-class-file-anon-supertype-intermediate

@@ -1315,6 +1315,65 @@ impl<'a> Attr<'a, '_> {
             );
             return Expr::error(pos);
         }
+        if !self.syms().ecj && !self.speculative && !self.constant_only && !crate::find::active() {
+            let at = match ct.name() {
+                Some(tok) => {
+                    let start = ct
+                        .syntax()
+                        .children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .filter(|t| {
+                            t.kind() == merapi_syntax::SyntaxKind::DOT
+                                && t.text_range().end() <= tok.text_range().start()
+                        })
+                        .last()
+                        .map_or(tok.text_range().start(), |t| t.text_range().start());
+                    merapi_span::Span::new(
+                        self.cx.file,
+                        merapi_span::TextRange::new(start, tok.text_range().end()),
+                    )
+                }
+                None => self.span_of(ct.syntax()),
+            };
+            let problems = model.supertype_problems(sup);
+            let has_cycle = problems
+                .iter()
+                .any(|p| matches!(p, merapi_model::SupertypeProblem::Cycle(_)));
+            let mut emitted_bad = false;
+            if has_cycle {
+                let deeper_bad = model
+                    .first_bad_supertype_version(sup)
+                    .filter(|bad| *bad != sup);
+                if let Some(bad) = deeper_bad {
+                    let at_new = merapi_span::Span::new(
+                        self.cx.file,
+                        merapi_span::TextRange::new(pos, pos + merapi_span::TextSize::from(1)),
+                    );
+                    if let Some(d) = crate::enter::bad_class_file_fresh(model, bad, at_new) {
+                        self.diags.push(d);
+                        emitted_bad = true;
+                    }
+                }
+            }
+            if !emitted_bad {
+                for problem in problems {
+                    match problem {
+                        merapi_model::SupertypeProblem::Cycle(c) => {
+                            self.error(
+                                messages::CYCLIC_INHERITANCE,
+                                at,
+                                &[self.display(&Type::class(c))],
+                            );
+                        }
+                        merapi_model::SupertypeProblem::Bad(bad) => {
+                            if let Some(d) = crate::enter::bad_class_file(model, bad, at) {
+                                self.diags.push(d);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if generic_ctor && let Some(body) = n.body() {
             self.find_anon_ctor(body.syntax());
         }

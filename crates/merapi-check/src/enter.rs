@@ -6509,11 +6509,12 @@ pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {
         && model.class_file_path(class).is_some()
 }
 
-pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
-    if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
-        return None;
-    }
-    let error = model.complete(class).err()?;
+fn bad_class_file_with(
+    model: &Model,
+    class: ClassId,
+    at: Span,
+    error: &merapi_model::Error,
+) -> Option<Diagnostic> {
     let detail = error.detail.as_ref()?;
     let class = error
         .owner
@@ -6530,6 +6531,25 @@ pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnos
         .at(at);
     d.where_clause = detail.where_clause.clone();
     Some(d)
+}
+
+pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
+    if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
+        return None;
+    }
+    let error = model.complete(class).err()?;
+    bad_class_file_with(model, class, at, &error)
+}
+
+pub fn bad_class_file_fresh(model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
+    if let Some(d) = bad_class_file(model, class, at) {
+        return Some(d);
+    }
+    if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
+        return None;
+    }
+    let error = model.fresh_version_error(class)?;
+    bad_class_file_with(model, class, at, &error)
 }
 
 pub fn primitive_of(kind: merapi_syntax::SyntaxKind) -> Option<PrimitiveType> {

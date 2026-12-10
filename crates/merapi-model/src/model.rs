@@ -759,6 +759,7 @@ impl Model {
         let mut out = Vec::new();
         let mut stack: Vec<(ClassId, Vec<ClassId>, usize)> = Vec::new();
         let mut done: FxHashSet<ClassId> = FxHashSet::default();
+        let mut claimed: FxHashSet<ClassId> = FxHashSet::default();
         let mut pending = Some(root);
         let bad = loop {
             if let Some(class) = pending.take() {
@@ -772,11 +773,14 @@ impl Model {
                     continue;
                 }
                 if stack.iter().any(|(c, _, _)| *c == class) {
-                    out.push(SupertypeProblem::Cycle(class));
-                    let mut acyclic = self.acyclic.lock();
-                    acyclic.insert(class);
-                    if let Some((_, next, _)) = stack.iter().find(|(c, _, _)| *c == class) {
-                        acyclic.extend(next.iter().copied());
+                    if claimed.insert(class) {
+                        let mut acyclic = self.acyclic.lock();
+                        if acyclic.insert(class) {
+                            out.push(SupertypeProblem::Cycle(class));
+                            if let Some((_, next, _)) = stack.iter().find(|(c, _, _)| *c == class) {
+                                acyclic.extend(next.iter().copied());
+                            }
+                        }
                     }
                     continue;
                 }
@@ -814,6 +818,84 @@ impl Model {
         }
         out.extend(bad.map(SupertypeProblem::Bad));
         out
+    }
+
+    fn fresh_version_parts(&self, class: ClassId) -> Option<(u16, u16, u16)> {
+        let max = self.max_class_major.load(Ordering::Relaxed);
+        if max == 0 {
+            return None;
+        }
+        let ClassSource::ClassPath(i) = self.source(class) else {
+            return None;
+        };
+        let entry = self.class_entry(class);
+        let Ok(Some(bytes)) = self.class_path[*i as usize].read(entry.name.as_str()) else {
+            return None;
+        };
+        if bytes.len() < 8 || !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
+            return None;
+        }
+        let minor = u16::from_be_bytes([bytes[4], bytes[5]]);
+        let major = u16::from_be_bytes([bytes[6], bytes[7]]);
+        if major <= max && u32::from(major) * 1000 + u32::from(minor) >= 45_003 {
+            return None;
+        }
+        if major == max + 1 && minor != 0xFFFF {
+            return None;
+        }
+        Some((minor, major, max))
+    }
+
+    fn fresh_version_bad(&self, class: ClassId) -> bool {
+        self.fresh_version_parts(class).is_some()
+    }
+
+    pub fn fresh_version_error(&self, class: ClassId) -> Option<Error> {
+        let (minor, major, max) = self.fresh_version_parts(class)?;
+        let mut error = Error::bad_class(
+            self.class_name(class).as_str(),
+            format!("class file has wrong version {major}.{minor}, should be {max}.0"),
+        );
+        error.detail = Some(Box::new(crate::error::BadClassDetail {
+            text: format!("class file has wrong version {major}.{minor}, should be {max}.0"),
+            raw: format!("(compiler.misc.wrong.version: {major}, {minor}, {max}, 0)"),
+            where_clause: String::new(),
+        }));
+        Some(error)
+    }
+
+    pub fn first_bad_supertype_version(&self, root: ClassId) -> Option<ClassId> {
+        let mut seen: FxHashSet<ClassId> = FxHashSet::default();
+        let mut stack = vec![root];
+        while let Some(class) = stack.pop() {
+            if !seen.insert(class) {
+                continue;
+            }
+            if !matches!(self.source(class), ClassSource::ClassPath(_)) {
+                continue;
+            }
+            if self.fresh_version_bad(class) {
+                return Some(class);
+            }
+            match self.complete(class) {
+                Ok(info) => {
+                    for iface in info
+                        .interfaces
+                        .iter()
+                        .rev()
+                        .filter_map(crate::Type::class_id)
+                    {
+                        stack.push(iface);
+                    }
+                    if let Some(sup) = info.superclass_id() {
+                        stack.push(sup);
+                    }
+                }
+                Err(e) if e.detail.is_some() => return Some(e.owner.unwrap_or(class)),
+                Err(_) => {}
+            }
+        }
+        None
     }
 
     fn supertype_step(&self, class: ClassId) -> std::result::Result<Vec<ClassId>, Option<ClassId>> {
