@@ -1537,7 +1537,12 @@ fn descriptor_type(types: &Types<'_>, d: &str) -> Type {
             Type::class(
                 types
                     .model
-                    .enter_class(merapi_model::ModuleId::UNNAMED, name),
+                    .find_in_any_module(name)
+                    .unwrap_or_else(|| {
+                        types
+                            .model
+                            .enter_class(merapi_model::ModuleId::UNNAMED, name)
+                    }),
             )
         }
         Some(b'[') => Type::array(descriptor_type(types, &d[1..])),
