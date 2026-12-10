@@ -1281,6 +1281,17 @@ impl Types<'_> {
     ) -> Result<Raw<'d>, MethodCheckError> {
         let mode = ri.deferred_mode();
         let mut nodes = Vec::new();
+        let standalone_args: Vec<(usize, Type)> = match &args {
+            Args::Actual(actuals) => actuals
+                .iter()
+                .enumerate()
+                .filter_map(|(i, a)| match a {
+                    ArgType::Standalone(t) => Some((i, t.clone())),
+                    _ => None,
+                })
+                .collect(),
+            Args::MostSpecific(_, _) => Vec::new(),
+        };
         let poly = self.arguments_acceptable(
             &ic,
             args,
@@ -1380,6 +1391,47 @@ impl Types<'_> {
             .iter()
             .map(|&v| ic.as_inst_type(self, &Type::Infer(v)))
             .collect();
+        {
+            let strict = !phase.boxing();
+            let use_varargs = phase.varargs() && sig.varargs;
+            let fixed = if use_varargs {
+                mt.params.len().saturating_sub(1)
+            } else {
+                mt.params.len()
+            };
+            for (i, found) in standalone_args {
+                let (formal, varargs) = if i < fixed {
+                    (mt.params[i].clone(), false)
+                } else if use_varargs {
+                    match mt.params.last().and_then(|last| self.elemtype(last)) {
+                        Some(elt) => (elt, true),
+                        None => continue,
+                    }
+                } else {
+                    continue;
+                };
+                if crate::types::mentions(&formal, &mut |x| {
+                    matches!(x, Type::Infer(_) | Type::Captured(_))
+                }) {
+                    continue;
+                }
+                let u = if found == formal {
+                    found.clone()
+                } else {
+                    self.cvar_upper_bound(&found)
+                };
+                let captured = self.capture(&u);
+                self.check_type(&captured, &formal, strict, warn, &[&ic])
+                    .map_err(|detail| {
+                        let infer_vars = self.infer_vars_for_diag(&ic);
+                        if varargs {
+                            MethodCheckError::VarargsMismatch { infer_vars, detail }
+                        } else {
+                            MethodCheckError::ArgMismatch { infer_vars, detail }
+                        }
+                    })?;
+            }
+        }
         let poly = poly
             .into_iter()
             .map(|r| r.map(|r| PolyRecord::Solved(self.finish_poly(&r, &ic))))
