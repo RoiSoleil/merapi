@@ -654,7 +654,26 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.finish_failed_call(Some(&cand), true, cargs);
                             return Outcome::Failed;
                         }
-                        if !self.cx.sources.options.compact_diags
+                        let nested_vars = if !self.syms().ecj && diamond.is_none() {
+                            match &e {
+                                MethodCheckError::ArgMismatch {
+                                    infer_vars: Some(vars),
+                                    ..
+                                }
+                                | MethodCheckError::VarargsMismatch {
+                                    infer_vars: Some(vars),
+                                    ..
+                                } => {
+                                    let tvars = self.method_tvars(Some(m));
+                                    (!vars.iter().all(|v| tvars.contains(v))).then(|| vars.clone())
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        if nested_vars.is_none()
+                            && !self.cx.sources.options.compact_diags
                             && matches!(e, MethodCheckError::ArgMismatch { .. })
                         {
                             self.report_inferred_inapplicable(
@@ -677,7 +696,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.finish_failed_call(Some(&cand), true, cargs);
                             return Outcome::Failed;
                         }
-                        let tvars = self.method_tvars(Some(m));
+                        let tvars = match nested_vars {
+                            Some(vars) => vars,
+                            None => self.method_tvars(Some(m)),
+                        };
                         let msg = self.numbered(&tvars, || {
                             let reason = self.check_error_message(&e);
                             let reason = match diamond {

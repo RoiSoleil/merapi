@@ -1431,6 +1431,27 @@ impl Types<'_> {
                         }
                     })?;
             }
+            if mode != DeferredMode::Speculative && !self.ecj {
+                for (i, rec) in poly.iter().enumerate() {
+                    let Some(rec) = rec else {
+                        continue;
+                    };
+                    let Some((formal, formal_varargs)) =
+                        self.poly_formal_at(&mt.params, use_varargs, i)
+                    else {
+                        continue;
+                    };
+                    self.check_poly_record_after_solve(
+                        rec,
+                        &formal,
+                        formal_varargs,
+                        strict,
+                        &ic,
+                        &[],
+                        warn,
+                    )?;
+                }
+            }
         }
         let poly = poly
             .into_iter()
@@ -1447,6 +1468,218 @@ impl Types<'_> {
 
     fn finish_poly(&self, rec: &PolyRecord, ic: &InferenceContext) -> Instantiated {
         self.finish_nested(&rec.detach(), ic)
+    }
+
+    fn poly_formal_at(&self, params: &[Type], use_varargs: bool, i: usize) -> Option<(Type, bool)> {
+        let fixed = if use_varargs {
+            params.len().saturating_sub(1)
+        } else {
+            params.len()
+        };
+        if i < fixed {
+            Some((params[i].clone(), false))
+        } else if use_varargs {
+            params
+                .last()
+                .and_then(|last| self.elemtype(last))
+                .map(|elt| (elt, true))
+        } else {
+            None
+        }
+    }
+
+    fn merge_diag_vars(base: &[Type], extra: &[Type]) -> Vec<Type> {
+        let mut out = base.to_vec();
+        for t in extra {
+            if !out.contains(t) {
+                out.push(t.clone());
+            }
+        }
+        out
+    }
+
+    fn instantiated_diag_vars(&self, inst: &Instantiated) -> Vec<Type> {
+        inst.method
+            .and_then(|m| self.model.method(m))
+            .map(|info| info.type_params.iter().map(|v| Type::TypeVar(*v)).collect())
+            .unwrap_or_default()
+    }
+
+    fn apply_ic_to_instantiated(&self, inst: &Instantiated, ic: &InferenceContext) -> Instantiated {
+        let mut out = inst.clone();
+        out.method_type.params = ic
+            .as_inst_types(self, &out.method_type.params)
+            .into_boxed_slice();
+        out.method_type.ret = ic.as_inst_type(self, &out.method_type.ret);
+        out.method_type.throws = ic
+            .as_inst_types(self, &out.method_type.throws)
+            .into_boxed_slice();
+        out.inferred.params = ic
+            .as_inst_types(self, &out.inferred.params)
+            .into_boxed_slice();
+        out.inferred.ret = ic.as_inst_type(self, &out.inferred.ret);
+        out.inferred.throws = ic
+            .as_inst_types(self, &out.inferred.throws)
+            .into_boxed_slice();
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_poly_found(
+        &self,
+        found: &Type,
+        formal: &Type,
+        formal_varargs: bool,
+        strict: bool,
+        finish_ic: &InferenceContext,
+        diag_vars: &[Type],
+        warn: &mut Warner,
+    ) -> Result<(), MethodCheckError> {
+        if crate::types::contains_synthetic_var(formal)
+            || crate::types::contains_synthetic_var(found)
+        {
+            return Ok(());
+        }
+        let u = self.cvar_upper_bound(found);
+        let captured = self.capture(&u);
+        self.check_type(&captured, formal, strict, warn, &[finish_ic])
+            .map_err(|detail| {
+                let infer_vars = if diag_vars.is_empty() {
+                    self.infer_vars_for_diag(finish_ic)
+                } else {
+                    Some(diag_vars.to_vec())
+                };
+                if formal_varargs {
+                    MethodCheckError::VarargsMismatch { infer_vars, detail }
+                } else {
+                    MethodCheckError::ArgMismatch { infer_vars, detail }
+                }
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_poly_record_after_solve(
+        &self,
+        rec: &PolyRecord,
+        formal: &Type,
+        formal_varargs: bool,
+        strict: bool,
+        finish_ic: &InferenceContext,
+        diag_vars: &[Type],
+        warn: &mut Warner,
+    ) -> Result<(), MethodCheckError> {
+        let finished = match rec {
+            PolyRecord::Solved(inst) => self.apply_ic_to_instantiated(inst, finish_ic),
+            PolyRecord::Propagated { .. } => self.finish_poly(rec, finish_ic),
+        };
+        let (phase, child_diag) = match rec {
+            PolyRecord::Propagated { partial, .. } => (
+                partial.phase,
+                self.infer_vars_for_diag(&partial.ic).unwrap_or_default(),
+            ),
+            PolyRecord::Solved(inst) => (inst.phase, self.instantiated_diag_vars(inst)),
+        };
+        let current_diag = Self::merge_diag_vars(diag_vars, &child_diag);
+        let found = finished.method_type.ret.clone();
+        self.check_poly_found(
+            &found,
+            formal,
+            formal_varargs,
+            strict,
+            finish_ic,
+            &current_diag,
+            warn,
+        )?;
+        match rec {
+            PolyRecord::Propagated { partial, .. } => {
+                for (i, grand) in partial.poly.iter().enumerate() {
+                    let Some(grand) = grand else {
+                        continue;
+                    };
+                    let Some((grand_formal, grand_varargs)) =
+                        self.poly_formal_at(&finished.method_type.params, finished.varargs, i)
+                    else {
+                        continue;
+                    };
+                    self.check_poly_record_after_solve(
+                        grand,
+                        &grand_formal,
+                        grand_varargs,
+                        !phase.boxing(),
+                        finish_ic,
+                        &current_diag,
+                        warn,
+                    )?;
+                }
+            }
+            PolyRecord::Solved(inst) => {
+                for (i, grand) in inst.poly_args.iter().enumerate() {
+                    let Some(grand) = grand else {
+                        continue;
+                    };
+                    let Some((grand_formal, grand_varargs)) =
+                        self.poly_formal_at(&finished.method_type.params, finished.varargs, i)
+                    else {
+                        continue;
+                    };
+                    self.check_instantiated_after_solve(
+                        &grand.instantiated,
+                        &grand_formal,
+                        grand_varargs,
+                        !phase.boxing(),
+                        finish_ic,
+                        &current_diag,
+                        warn,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_instantiated_after_solve(
+        &self,
+        inst: &Instantiated,
+        formal: &Type,
+        formal_varargs: bool,
+        strict: bool,
+        finish_ic: &InferenceContext,
+        diag_vars: &[Type],
+        warn: &mut Warner,
+    ) -> Result<(), MethodCheckError> {
+        let finished = self.apply_ic_to_instantiated(inst, finish_ic);
+        let current_diag = Self::merge_diag_vars(diag_vars, &self.instantiated_diag_vars(inst));
+        let found = finished.method_type.ret.clone();
+        self.check_poly_found(
+            &found,
+            formal,
+            formal_varargs,
+            strict,
+            finish_ic,
+            &current_diag,
+            warn,
+        )?;
+        for (i, grand) in inst.poly_args.iter().enumerate() {
+            let Some(grand) = grand else {
+                continue;
+            };
+            let Some((grand_formal, grand_varargs)) =
+                self.poly_formal_at(&finished.method_type.params, finished.varargs, i)
+            else {
+                continue;
+            };
+            self.check_instantiated_after_solve(
+                &grand.instantiated,
+                &grand_formal,
+                grand_varargs,
+                !inst.phase.boxing(),
+                finish_ic,
+                &current_diag,
+                warn,
+            )?;
+        }
+        Ok(())
     }
 
     fn finish_records(&self, ic: &InferenceContext) -> Option<Arc<[(u32, Instantiated)]>> {
