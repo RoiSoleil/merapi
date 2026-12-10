@@ -442,14 +442,14 @@ impl<'a> Types<'a> {
         fn widening(from: PrimitiveType, to: PrimitiveType) -> bool {
             use PrimitiveType::*;
             from == to
-                || match (from, to) {
-                    (Byte, Short | Int | Long | Float | Double) => true,
-                    (Short | Char, Int | Long | Float | Double) => true,
-                    (Int, Long | Float | Double) => true,
-                    (Long, Float | Double) => true,
-                    (Float, Double) => true,
-                    _ => false,
-                }
+                || matches!(
+                    (from, to),
+                    (Byte, Short | Int | Long | Float | Double)
+                        | (Short | Char, Int | Long | Float | Double)
+                        | (Int, Long | Float | Double)
+                        | (Long, Float | Double)
+                        | (Float, Double)
+                )
         }
         if source == target {
             return true;
@@ -478,14 +478,14 @@ impl<'a> Types<'a> {
         fn widening(from: PrimitiveType, to: PrimitiveType) -> bool {
             use PrimitiveType::*;
             from == to
-                || match (from, to) {
-                    (Byte, Short | Int | Long | Float | Double) => true,
-                    (Short | Char, Int | Long | Float | Double) => true,
-                    (Int, Long | Float | Double) => true,
-                    (Long, Float | Double) => true,
-                    (Float, Double) => true,
-                    _ => false,
-                }
+                || matches!(
+                    (from, to),
+                    (Byte, Short | Int | Long | Float | Double)
+                        | (Short | Char, Int | Long | Float | Double)
+                        | (Int, Long | Float | Double)
+                        | (Long, Float | Double)
+                        | (Float, Double)
+                )
         }
         match (expr, patt) {
             (Type::Primitive(sp), Type::Primitive(tp)) => {

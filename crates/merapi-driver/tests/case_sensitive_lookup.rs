@@ -126,12 +126,9 @@ fn same_package_type_shadows_on_demand_import_without_compiling_it() {
         );
     };
     run("javac-out", &mut Command::new(jdk.javac()));
-    run(
-        "merapi-out",
-        &mut Command::new(env!("CARGO_BIN_EXE_merapi"))
-            .arg("--mode=javac")
-            .env("JAVA_HOME", &jdk.home),
-    );
+    let mut merapi_cmd = Command::new(env!("CARGO_BIN_EXE_merapi"));
+    merapi_cmd.arg("--mode=javac").env("JAVA_HOME", &jdk.home);
+    run("merapi-out", &mut merapi_cmd);
     fn classes(dir: &Path) -> Vec<String> {
         let mut out = Vec::new();
         let mut stack = vec![dir.to_path_buf()];

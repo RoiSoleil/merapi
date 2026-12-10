@@ -78,14 +78,14 @@ pub struct Types<'m> {
 pub(crate) fn widening_primitive(from: PrimitiveType, to: PrimitiveType) -> bool {
     use PrimitiveType::*;
     from == to
-        || match (from, to) {
-            (Byte, Short | Int | Long | Float | Double) => true,
-            (Short | Char, Int | Long | Float | Double) => true,
-            (Int, Long | Float | Double) => true,
-            (Long, Float | Double) => true,
-            (Float, Double) => true,
-            _ => false,
-        }
+        || matches!(
+            (from, to),
+            (Byte, Short | Int | Long | Float | Double)
+                | (Short | Char, Int | Long | Float | Double)
+                | (Int, Long | Float | Double)
+                | (Long, Float | Double)
+                | (Float, Double)
+        )
 }
 
 impl<'m> Types<'m> {

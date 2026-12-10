@@ -140,11 +140,12 @@ fn merapi_through_javax_tools() {
     let merapi = section(&stdout, "merapi");
     let javac = section(&stdout, "javac");
     assert_eq!(merapi, javac, "{stdout}");
+    let sep = std::path::MAIN_SEPARATOR;
     assert!(
-        merapi.contains(
+        merapi.contains(&format!(
             "message [incompatible types: X cannot be converted to java.lang.String]\n\
-             string [SRC/p/Gen.java:5: error: incompatible types: X cannot be converted to java.lang.String\n        String s = t;\n                   ^]\n"
-        ),
+             string [SRC{sep}p{sep}Gen.java:5: error: incompatible types: X cannot be converted to java.lang.String\n        String s = t;\n                   ^]\n"
+        )),
         "{merapi}"
     );
     assert!(
