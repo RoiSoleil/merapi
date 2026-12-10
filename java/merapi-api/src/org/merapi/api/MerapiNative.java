@@ -30,6 +30,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -357,6 +358,82 @@ final class MerapiNative {
         }
     }
 
+    private static String machId(String key, int index) {
+        StringBuilder id = new StringBuilder("@rpath/mc");
+        int kept = 0;
+        for (int i = 0; i < key.length() && kept < 8; i++) {
+            char c = key.charAt(i);
+            if (Character.isLetterOrDigit(c)) {
+                id.append(c);
+                kept++;
+            }
+        }
+        return id.append('-').append(index).append(".dylib").toString();
+    }
+
+    private static boolean runTool(Path target, String... command) {
+        List<String> args = new ArrayList<>(List.of(command));
+        args.add(target.toString());
+        Process process;
+        try {
+            process = new ProcessBuilder(args).redirectErrorStream(true).start();
+        } catch (IOException e) {
+            return false;
+        }
+        try {
+            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                return false;
+            }
+            process.getInputStream().readAllBytes();
+            return process.exitValue() == 0;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            process.destroyForcibly();
+            return false;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean rewriteMachId(Path copy, String key, int index) {
+        Path draft = null;
+        try {
+            draft = Files.createTempFile(copy.getParent(), "machid-", ".dylib");
+            Files.copy(copy, draft, StandardCopyOption.REPLACE_EXISTING);
+            if (!runTool(draft, "/usr/bin/install_name_tool", "-id", machId(key, index))
+                    || !runTool(draft, "/usr/bin/codesign", "-f", "-s", "-")) {
+                return false;
+            }
+            try {
+                Files.move(draft, copy, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                Files.move(draft, copy, StandardCopyOption.REPLACE_EXISTING);
+            }
+            draft = null;
+            try {
+                Files.writeString(copy.resolveSibling(NAME + STAMP), stamp(copy), StandardCharsets.UTF_8);
+            } catch (IOException ignored) {
+            }
+            return true;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        } finally {
+            if (draft != null) {
+                try {
+                    Files.deleteIfExists(draft);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    private static void restorePlainCopy(Path copy, Path file) throws IOException {
+        Files.deleteIfExists(copy.resolveSibling(NAME + STAMP));
+        place(copy.getParent(), () -> Files.readAllBytes(file));
+    }
+
     private static void loadCopy(Path file, UnsatisfiedLinkError shared) throws IOException {
         Path parent = file.toAbsolutePath().getParent();
         String key = file.equals(extractedLibrary) && parent != null
@@ -372,10 +449,25 @@ final class MerapiNative {
         touch(copies);
         for (int index = 1; index <= MAX_COPIES; index++) {
             Path copy = place(copies.resolve(Integer.toString(index)), () -> Files.readAllBytes(file));
+            boolean patched = platform().startsWith("macos") && rewriteMachId(copy, key, index);
             try {
                 System.load(copy.toAbsolutePath().toString());
                 return;
             } catch (UnsatisfiedLinkError e) {
+                if (patched && !sharedWithAnotherLoader(e)) {
+                    shared.addSuppressed(e);
+                    restorePlainCopy(copy, file);
+                    try {
+                        System.load(copy.toAbsolutePath().toString());
+                        return;
+                    } catch (UnsatisfiedLinkError plain) {
+                        if (!sharedWithAnotherLoader(plain)) {
+                            shared.addSuppressed(plain);
+                            throw shared;
+                        }
+                        continue;
+                    }
+                }
                 if (!sharedWithAnotherLoader(e)) {
                     shared.addSuppressed(e);
                     throw shared;
