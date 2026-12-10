@@ -326,7 +326,9 @@ fn generated_sources_join_the_patched_module() {
             "--patch-module".into(),
             format!(
                 "m={}",
-                std::env::join_paths(["main-out", "src"]).unwrap().to_string_lossy()
+                std::env::join_paths(["main-out", "src"])
+                    .unwrap()
+                    .to_string_lossy()
             ),
             "--add-reads".into(),
             "m=ALL-UNNAMED".into(),

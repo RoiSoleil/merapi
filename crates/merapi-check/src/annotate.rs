@@ -1972,11 +1972,9 @@ fn collect_annotations(
                             rowan::NodeOrToken::Token(t) if t.kind() == L_BRACK => {
                                 if !group.is_empty() {
                                     let path = vec![(0u8, 0u8); k];
-                                    for c in attr.type_use_list(
-                                        std::mem::take(&mut group),
-                                        false,
-                                        "",
-                                    ) {
+                                    for c in
+                                        attr.type_use_list(std::mem::take(&mut group), false, "")
+                                    {
                                         va.push((c, path.clone()));
                                     }
                                 }

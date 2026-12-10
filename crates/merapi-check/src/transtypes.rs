@@ -147,9 +147,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                     .types
                     .model
                     .find_in_any_module(name)
-                    .unwrap_or_else(|| {
-                        self.types.model.enter_class(ModuleId::UNNAMED, name)
-                    });
+                    .unwrap_or_else(|| self.types.model.enter_class(ModuleId::UNNAMED, name));
                 (Type::class(class), end + 1)
             }
             Some(b'V') => (Type::Void, dims + 1),
@@ -228,8 +226,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         let pos = e.pos;
         let same_class = match (target.class_id(), e.ty.class_id()) {
             (Some(t), Some(s)) => {
-                t == s
-                    || self.types.model.class_name(t) == self.types.model.class_name(s)
+                t == s || self.types.model.class_name(t) == self.types.model.class_name(s)
             }
             _ => false,
         };
