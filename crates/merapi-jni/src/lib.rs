@@ -185,6 +185,42 @@ fn boundary<T>(
     none
 }
 
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(
+    _vm: *mut jni::sys::JavaVM,
+    _reserved: *mut std::ffi::c_void,
+) -> jni::sys::jint {
+    #[repr(C)]
+    struct DlInfo {
+        dli_fname: *const std::ffi::c_char,
+        dli_fbase: *mut std::ffi::c_void,
+        dli_sname: *const std::ffi::c_char,
+        dli_saddr: *mut std::ffi::c_void,
+    }
+    unsafe extern "C" {
+        fn dladdr(addr: *const std::ffi::c_void, info: *mut DlInfo) -> std::ffi::c_int;
+        fn dlopen(
+            filename: *const std::ffi::c_char,
+            flag: std::ffi::c_int,
+        ) -> *mut std::ffi::c_void;
+    }
+    unsafe {
+        let mut info = DlInfo {
+            dli_fname: std::ptr::null(),
+            dli_fbase: std::ptr::null_mut(),
+            dli_sname: std::ptr::null(),
+            dli_saddr: std::ptr::null_mut(),
+        };
+        if dladdr(JNI_OnLoad as *const std::ffi::c_void, &mut info) != 0
+            && !info.dli_fname.is_null()
+        {
+            dlopen(info.dli_fname, 0x2 | 0x80);
+        }
+    }
+    jni::sys::JNI_VERSION_1_8
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_merapi_api_MerapiNative_compile<'l>(
     mut env: JNIEnv<'l>,
