@@ -320,6 +320,11 @@ impl Walker<'_> {
         let method = Some(self.rl_method_of(scope));
         let param_owning =
             original.is_some_and(|l| l.param && self.facts.owning_params.contains(&l.pos));
+        let status = if param_owning && status == UNKNOWN {
+            NULL
+        } else {
+            status
+        };
         let id = self.leak.ftvs.len();
         self.leak.ftvs.push(Ftv {
             name,
