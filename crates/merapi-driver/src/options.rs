@@ -120,6 +120,7 @@ pub struct Options {
     pub modules: ModuleOptions,
     pub plugins: Vec<Vec<String>>,
     pub fail_complete: Vec<String>,
+    pub string_concat_inline: bool,
     pub expect_keys: Option<Vec<String>>,
     pub args: Vec<String>,
     pub search_paths: Vec<(SearchPathKind, String)>,
@@ -703,6 +704,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         modules: ModuleOptions::default(),
         plugins: Vec::new(),
         fail_complete: Vec::new(),
+        string_concat_inline: false,
         expect_keys: None,
         args: args.clone(),
         search_paths: Vec::new(),
@@ -900,7 +902,9 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
             } else if let Some(item) = arg.strip_prefix("-XDshould-stop.") {
                 stop.record(item);
             } else if let Some(name) = arg.strip_prefix("-XDfailcomplete=") {
-                options.fail_complete.push(name.replace('.', "/"));
+                options.fail_complete.push(name.to_string());
+            } else if let Some(mode) = arg.strip_prefix("-XDstringConcat=") {
+                options.string_concat_inline = mode == "inline";
             } else if let Some(keys) = arg.strip_prefix("-XDexpectKeys=") {
                 let mut wanted: Vec<String> = Vec::new();
                 for key in keys.split(',').map(str::trim).filter(|k| !k.is_empty()) {
@@ -1028,7 +1032,7 @@ mod tests {
             args(&["-XDfailcomplete=java.lang.StringBuilder", "A.java"]),
         )
         .unwrap();
-        assert_eq!(options.fail_complete, vec!["java/lang/StringBuilder"]);
+        assert_eq!(options.fail_complete, vec!["java.lang.StringBuilder"]);
     }
 
     #[test]

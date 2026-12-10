@@ -46,6 +46,7 @@ pub struct CheckOptions {
     pub exhaustive_details: bool,
     pub find: u8,
     pub warn_on_access: bool,
+    pub string_concat_inline: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -6206,10 +6207,15 @@ impl TypeScope<'_> {
     }
 
     pub fn bad_class_access(&self, ct: &ast::ClassType, class: ClassId) -> Option<Diagnostic> {
+        let platform_fail = matches!(
+            self.model.source(class),
+            merapi_model::ClassSource::Platform | merapi_model::ClassSource::Bytes(_)
+        ) && self.model.completion_fails(class);
         if !matches!(
             self.model.source(class),
             merapi_model::ClassSource::ClassPath(_)
-        ) {
+        ) && !platform_fail
+        {
             return None;
         }
         if let Some(bad) = self.model.completed_bad(class) {
@@ -6233,6 +6239,30 @@ impl TypeScope<'_> {
                 token_span(file, &name)
             }
         };
+        if platform_fail {
+            let (name, _) = class_file_names(self.model, class);
+            if ct.qualifier().is_none() {
+                return Some(
+                    Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                        .arg(name)
+                        .arg(self.location())
+                        .at(at),
+                );
+            }
+            let internal = self.model.class_name(class);
+            if !internal.as_str().contains('$') {
+                let pkg = internal
+                    .as_str()
+                    .rsplit_once('/')
+                    .map_or_else(String::new, |(p, _)| p.replace('/', "."));
+                return Some(
+                    Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                        .arg(name)
+                        .arg(format!("package {pkg}"))
+                        .at(at),
+                );
+            }
+        }
         if ct.qualifier().is_some() {
             return bad_member_class_file(
                 self.model,
@@ -6471,7 +6501,7 @@ pub fn bad_member_class_file(
     key: merapi_diag::MessageKey,
     location: impl Fn(ClassId) -> String,
 ) -> Option<Diagnostic> {
-    let mut d = bad_class_file(model, class, at)?;
+    let mut d = bad_class_file_fresh(model, class, at)?;
     if let Some(outer) = member_owner(model, class) {
         let (simple, _) = class_file_names(model, class);
         d.fallback = vec![
@@ -6520,9 +6550,19 @@ fn bad_class_file_with(
         .owner
         .filter(|&owner| model.class_file_path(owner).is_some())
         .unwrap_or(class);
-    let path = model.class_file_path(class)?;
+    let selected = detail.raw == "(compiler.misc.user.selected.completion.failure)";
+    let path = match model.class_file_path(class) {
+        Some(p) => p,
+        None if selected => std::path::PathBuf::new(),
+        None => return None,
+    };
     let (simple, qualified) = class_file_names(model, class);
-    let mut d = Diagnostic::error(messages::CANT_ACCESS_BAD_CLASS_FILE)
+    let key = if selected {
+        messages::CANT_ACCESS_COMPLETION_FAILURE
+    } else {
+        messages::CANT_ACCESS_BAD_CLASS_FILE
+    };
+    let mut d = Diagnostic::error(key)
         .arg(simple)
         .arg(path.to_string_lossy().into_owned())
         .arg(detail.text.clone())
@@ -6545,10 +6585,9 @@ pub fn bad_class_file_fresh(model: &Model, class: ClassId, at: Span) -> Option<D
     if let Some(d) = bad_class_file(model, class, at) {
         return Some(d);
     }
-    if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
-        return None;
-    }
-    let error = model.fresh_version_error(class)?;
+    let error = model
+        .fresh_version_error(class)
+        .or_else(|| model.completion_error(class))?;
     bad_class_file_with(model, class, at, &error)
 }
 

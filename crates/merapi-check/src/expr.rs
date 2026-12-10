@@ -2815,7 +2815,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => self.span_at(rhs.pos, node),
         };
         if bop == BinaryOp::Add && (syms.is_string(&lhs.ty) || syms.is_string(&rhs.ty)) {
-            return self.concat(lhs, rhs, pos);
+            let at = crate::enter::first_token(node, merapi_syntax::SyntaxKind::PLUS).map_or_else(
+                || self.span_at(pos, node),
+                |tok| merapi_span::Span::new(self.cx.file, tok.text_range()),
+            );
+            return self.concat(lhs, rhs, pos, at);
         }
         let ln = self.numeric_of(&lhs.ty);
         let rn = self.numeric_of(&rhs.ty);
@@ -2949,13 +2953,49 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn concat(&mut self, lhs: Expr, rhs: Expr, pos: TextSize) -> Expr {
+    fn complete_string_builder(&mut self, at: merapi_span::Span) {
+        let opts = &self.cx.sources.options;
+        if opts.ecj.active || !(opts.string_concat_inline || opts.major_version < 53) {
+            return;
+        }
+        let model = self.model();
+        let sb = model
+            .find_class(
+                model.class_module(self.syms().string),
+                "java/lang/StringBuilder",
+            )
+            .unwrap_or_else(|| {
+                model.enter_class(
+                    model.class_module(self.syms().string),
+                    "java/lang/StringBuilder",
+                )
+            });
+        if model.complete(sb).is_ok() {
+            return;
+        }
+        if let Some(d) = self.diags.iter_mut().rev().find(|d| {
+            d.key.code == messages::CANT_ACCESS_COMPLETION_FAILURE.code
+                && d.key.raw == messages::CANT_ACCESS_COMPLETION_FAILURE.raw
+                && d.args.get(3).is_some_and(|a| a == "java.lang.StringBuilder")
+        }) {
+            if let Some(label) = &mut d.primary {
+                label.span = at;
+            }
+            return;
+        }
+        if let Some(d) = crate::enter::bad_class_file_fresh(model, sb, at) {
+            self.diags.push(d);
+        }
+    }
+
+    fn concat(&mut self, lhs: Expr, rhs: Expr, pos: TextSize, at: merapi_span::Span) -> Expr {
         let string = self.syms().string_type();
         if let (Some(a), Some(b)) = (&lhs.constant, &rhs.constant) {
             let mut units = constfold::to_java_string(a, Self::prim_of(&lhs.ty));
             units.extend(constfold::to_java_string(b, Self::prim_of(&rhs.ty)));
             return Expr::constant(Const::String(Arc::from(units)), string, pos);
         }
+        self.complete_string_builder(at);
         let mut parts = Vec::new();
         for side in [lhs, rhs] {
             match side.kind {
@@ -3454,6 +3494,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 },
             }
         };
+        if matches!(operand, Operand::String) {
+            let at = crate::enter::first_token(node, merapi_syntax::SyntaxKind::PLUSEQ)
+                .map_or_else(
+                    || self.span_at(pos, node),
+                    |tok| merapi_span::Span::new(self.cx.file, tok.text_range()),
+                );
+            self.complete_string_builder(at);
+        }
         let target = self.lvalue(target, l.syntax());
         if let Operand::Prim(p) = operand
             && ty.is_reference()

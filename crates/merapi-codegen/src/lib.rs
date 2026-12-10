@@ -20,6 +20,7 @@ pub struct CodegenOptions {
     pub vars: bool,
     pub source: bool,
     pub value_classes: bool,
+    pub string_concat_inline: bool,
 }
 
 fn generate_module(

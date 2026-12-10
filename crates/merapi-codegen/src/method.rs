@@ -2768,7 +2768,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 target,
                 value,
             } => {
-                if *operand == Operand::String && self.opts.major_version < 53 {
+                if *operand == Operand::String
+                    && (self.opts.major_version < 53 || self.opts.string_concat_inline)
+                {
                     self.string_builder_start();
                     let lv = self.lv_prepare(target);
                     let ty = self.view_type(e, &lv);
@@ -2961,7 +2963,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn concat(&mut self, parts: &'u [Expr], first_on_stack: Option<Type>) {
-        if self.opts.major_version < 53 {
+        if self.opts.major_version < 53 || self.opts.string_concat_inline {
             self.string_builder_start();
             for p in parts {
                 self.gen_expr(p);

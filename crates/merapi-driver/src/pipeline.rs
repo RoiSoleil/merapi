@@ -1338,6 +1338,7 @@ pub fn compile(
                     .flags
                     .iter()
                     .any(|f| f == "-XDexhaustivityMaxBaseChecks=0"),
+                string_concat_inline: options.string_concat_inline,
                 warn_on_access: options
                     .flags
                     .iter()
@@ -2013,6 +2014,7 @@ pub fn compile(
             vars: debug.vars,
             source: debug.source,
             value_classes: lang.value_classes(),
+            string_concat_inline: options.string_concat_inline,
         };
         let output_dir = options.output_dir.clone();
         let no_output = options.ecj.as_ref().is_some_and(|ecj| ecj.no_output());

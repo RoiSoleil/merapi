@@ -45,6 +45,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             exhaustive_details: true,
             find: 0,
             warn_on_access: false,
+            string_concat_inline: false,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -98,6 +99,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             exhaustive_details: true,
             find: 0,
             warn_on_access: false,
+            string_concat_inline: false,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();

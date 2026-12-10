@@ -38,6 +38,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             exhaustive_details: true,
             find: 0,
             warn_on_access: false,
+            string_concat_inline: false,
         },
     );
     assert!(entered.diagnostics.is_empty());
@@ -50,6 +51,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
         vars: true,
         source: true,
         value_classes: false,
+        string_concat_inline: false,
     };
     let source_file = sources.get(file);
     let mut out = Vec::new();

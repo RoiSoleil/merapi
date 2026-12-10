@@ -591,9 +591,21 @@ impl Model {
         self.fail_complete = names;
     }
 
+    pub fn completion_fails(&self, class: ClassId) -> bool {
+        self.fail_complete_error(class).is_some()
+    }
+
+    pub fn completion_error(&self, class: ClassId) -> Option<Error> {
+        self.fail_complete_error(class)
+    }
+
     fn fail_complete_error(&self, class: ClassId) -> Option<Error> {
+        if self.fail_complete.is_empty() {
+            return None;
+        }
         let name = self.class_name(class);
-        if !self.fail_complete.iter().any(|n| n == name.as_str()) {
+        let dotted = name.as_str().replace('/', ".").replace('$', ".");
+        if !self.fail_complete.iter().any(|n| n == &dotted) {
             return None;
         }
         let mut error = Error::bad_class(
