@@ -211,6 +211,7 @@ impl<'a> Walker<'a> {
                             }
                             self.declare_parameter(&p, &mut flow);
                         }
+                        self.rl_pre_create_fields(&child, &mut flow);
                         let out = self.statements(stmts.into_iter(), flow);
                         if self.rl_on() && (!initializer || has_declarations(body.syntax())) {
                             self.rl_end_of_block(&out);
@@ -760,6 +761,7 @@ impl<'a> Walker<'a> {
             else_flow = self.stmt(e.syntax(), else_flow);
         }
         if self.rl_on() {
+            self.rl_correlate_null_checked_field(&cond, &then_flow, &mut else_flow);
             self.rl_correlate_if_else(&mut then_flow, &mut else_flow);
         }
         let merged = self.merged_if_else(

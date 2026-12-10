@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{Flags, PrimitiveType, Type};
+use merapi_model::{ClassId, Flags, PrimitiveType, Type};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -33,6 +33,7 @@ pub struct Call {
     pub close_helper: usize,
     pub fluent: bool,
     pub files: bool,
+    pub declaring: Option<ClassId>,
 }
 
 #[derive(Default)]
@@ -63,7 +64,10 @@ pub struct Facts {
     pub owning_params: FxHashSet<TextSize>,
     pub owning_simple: String,
     pub field_tags: FxHashMap<(TextSize, String), u8>,
+    pub field_refs: FxHashMap<TextSize, (ClassId, String, u8)>,
+    pub supers: FxHashMap<ClassId, Vec<ClassId>>,
     pub field_infos: Vec<Diagnostic>,
+    pub closing_fields: FxHashMap<TextSize, Vec<(ClassId, String, TextRange)>>,
     pub lines: Vec<u32>,
 }
 
@@ -143,10 +147,7 @@ impl OwningNames<'_> {
             .iter()
             .any(|m| m.name.as_str() == "close" && m.params.is_empty());
         let mut first_owning: Option<TextRange> = None;
-        for body in node
-            .children()
-            .filter(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
-        {
+        for body in self.bodies(&node) {
             if body.kind() == ENUM_BODY {
                 let bits = closeable_bits_for(types, Some(self), &Type::class(unit.class));
                 if bits & CLOSEABLE != 0 && bits & RESOURCE_FREE == 0 {
@@ -221,6 +222,69 @@ impl OwningNames<'_> {
         out
     }
 
+    fn closing_method_fields(
+        &self,
+        types: &Types<'_>,
+        unit: &ClassUnit,
+    ) -> Vec<(TextSize, merapi_model::ClassId, String, TextRange)> {
+        use merapi_syntax::SyntaxKind::*;
+        use merapi_syntax::ast::AstNode;
+
+        let mut out = Vec::new();
+        let auto = Type::class(types.syms.auto_closeable);
+        if !types.is_subtype(&Type::class(unit.class), &auto) {
+            return out;
+        }
+        let mut fields: Vec<(merapi_model::ClassId, String)> = Vec::new();
+        for (_, owner, name, tags, is_static) in self.fields(unit.class) {
+            if is_static || tags & super::leak::TAG_OWNING == 0 {
+                continue;
+            }
+            let ty = self.model.complete(owner).ok().and_then(|i| {
+                i.fields
+                    .iter()
+                    .find(|f| f.name.as_str() == name.as_str())
+                    .map(|f| f.ty.clone())
+            });
+            if let Some(ty) = ty {
+                let bits = closeable_bits_for(types, Some(self), &ty);
+                if bits & CLOSEABLE != 0 && bits & RESOURCE_FREE == 0 {
+                    fields.push((owner, name));
+                }
+            }
+        }
+        if fields.is_empty() {
+            return out;
+        }
+        for m in self.members(unit.class) {
+            if m.kind() != METHOD_DECL {
+                continue;
+            }
+            let Some(md) = merapi_syntax::ast::MethodDecl::cast(m.clone()) else {
+                continue;
+            };
+            let Some(name_tok) = md.name() else {
+                continue;
+            };
+            let (_, params, receiver) = self.decl_tags(&m);
+            let is_close = name_tok.text() == "close" && params.is_empty();
+            if !is_close && receiver & super::leak::TAG_OWNING == 0 {
+                continue;
+            }
+            let range = name_tok.text_range();
+            let range = m
+                .children()
+                .find(|c| c.kind() == merapi_syntax::SyntaxKind::PARAMETER_LIST)
+                .map_or(range, |list| {
+                    TextRange::new(range.start(), range.start().max(list.text_range().end()))
+                });
+            for (owner, name) in &fields {
+                out.push((range.start(), *owner, name.clone(), range));
+            }
+        }
+        out
+    }
+
     fn decl_tags(&self, decl: &merapi_syntax::SyntaxNode) -> (u8, Vec<(TextSize, u8)>, u8) {
         use merapi_syntax::ast::{AstNode, Modifiers, Parameter, ParameterList};
         let mods = decl.children().find_map(Modifiers::cast);
@@ -243,6 +307,16 @@ impl OwningNames<'_> {
         (self.tags(mods), params, receiver)
     }
 
+    fn bodies(&self, node: &merapi_syntax::SyntaxNode) -> Vec<merapi_syntax::SyntaxNode> {
+        use merapi_syntax::SyntaxKind::*;
+        if matches!(node.kind(), CLASS_BODY | ENUM_BODY) {
+            return vec![node.clone()];
+        }
+        node.children()
+            .filter(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
+            .collect()
+    }
+
     fn members(&self, class: merapi_model::ClassId) -> Vec<merapi_syntax::SyntaxNode> {
         use merapi_syntax::SyntaxKind::*;
         let Some(index) = self.sources.class_index(class) else {
@@ -251,8 +325,8 @@ impl OwningNames<'_> {
         let Some(node) = self.sources.class_node(index) else {
             return Vec::new();
         };
-        node.children()
-            .filter(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
+        self.bodies(&node)
+            .into_iter()
             .flat_map(|b| b.children().collect::<Vec<_>>())
             .filter(|m| matches!(m.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
             .collect()
@@ -271,7 +345,10 @@ impl OwningNames<'_> {
         }
     }
 
-    fn fields(&self, class: merapi_model::ClassId) -> Vec<(TextSize, String, u8)> {
+    fn fields(
+        &self,
+        class: merapi_model::ClassId,
+    ) -> Vec<(TextSize, merapi_model::ClassId, String, u8, bool)> {
         use merapi_syntax::SyntaxKind::*;
         use merapi_syntax::ast::{AstNode, FieldDecl};
         let Some(index) = self.sources.class_index(class) else {
@@ -280,15 +357,13 @@ impl OwningNames<'_> {
         let Some(node) = self.sources.class_node(index) else {
             return Vec::new();
         };
-        let body_start = node
-            .children()
-            .filter(|c| matches!(c.kind(), CLASS_BODY | ENUM_BODY))
+        let body_start = self
+            .bodies(&node)
+            .first()
             .map(|b| b.text_range().start())
-            .next()
             .unwrap_or_else(|| node.text_range().start());
         let mut out = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
-        let mut seen_names = rustc_hash::FxHashSet::default();
         let mut cur = Some(class);
         while let Some(c) = cur {
             if !seen.insert(c) {
@@ -297,35 +372,62 @@ impl OwningNames<'_> {
             if let Some(idx) = self.sources.class_index(c)
                 && let Some(n) = self.sources.class_node(idx)
             {
-                for body in n
-                    .children()
-                    .filter(|b| matches!(b.kind(), CLASS_BODY | ENUM_BODY))
-                {
+                for body in self.bodies(&n) {
                     for f in body.children().filter_map(FieldDecl::cast) {
                         let tags = self.tags(f.modifiers());
+                        let is_static = f.modifiers().is_some_and(|m| {
+                            m.syntax()
+                                .descendants_with_tokens()
+                                .filter_map(|t| t.into_token())
+                                .any(|t| t.kind() == STATIC_KW)
+                        });
                         for d in f.declarators() {
-                            if let Some(name) = d.name()
-                                && seen_names.insert(name.text().to_string())
-                            {
-                                out.push((body_start, name.text().to_string(), tags));
+                            if let Some(name) = d.name() {
+                                out.push((body_start, c, name.text().to_string(), tags, is_static));
                             }
                         }
                     }
                 }
             } else if let Ok(info) = self.model.complete(c) {
                 for f in &info.fields {
-                    if seen_names.insert(f.name.to_string()) {
-                        out.push((
-                            body_start,
-                            f.name.to_string(),
-                            self.tags_from_symbols(&f.annotation_types),
-                        ));
-                    }
+                    out.push((
+                        body_start,
+                        c,
+                        f.name.to_string(),
+                        self.tags_from_symbols(&f.annotation_types),
+                        f.flags.contains(Flags::STATIC),
+                    ));
                 }
             }
             cur = self.model.superclass(c).ok().flatten();
         }
         out
+    }
+
+    fn field_tags(&self, class: merapi_model::ClassId, name: &str) -> Option<u8> {
+        use merapi_syntax::ast::{AstNode, FieldDecl};
+        if let Some(idx) = self.sources.class_index(class)
+            && let Some(node) = self.sources.class_node(idx)
+        {
+            for body in self.bodies(&node) {
+                for f in body.children().filter_map(FieldDecl::cast) {
+                    if f.declarators()
+                        .filter_map(|d| d.name())
+                        .any(|n| n.text() == name)
+                    {
+                        return Some(self.tags(f.modifiers()));
+                    }
+                }
+            }
+            return None;
+        }
+        self.model
+            .complete(class)
+            .ok()?
+            .fields
+            .iter()
+            .find(|f| f.name.as_str() == name)
+            .map(|f| self.tags_from_symbols(&f.annotation_types))
     }
 
     fn lookup(
@@ -776,6 +878,7 @@ impl Collect<'_> {
                     close_helper,
                     fluent,
                     files: owner == "java.nio.file.Files",
+                    declaring: Some(declaring),
                 },
             );
         }
@@ -936,6 +1039,33 @@ impl Collect<'_> {
             ExprKind::StaticField { .. } => {
                 self.facts.static_fields.insert(e.pos);
             }
+            ExprKind::Field { field, .. } => {
+                if let Some(o) = self.owning {
+                    let model = self.types.model;
+                    let mut declaring = field.owner;
+                    let mut seen = FxHashSet::default();
+                    let mut cur = Some(field.owner);
+                    while let Some(c) = cur {
+                        if !seen.insert(c) {
+                            break;
+                        }
+                        if let Ok(info) = model.complete(c)
+                            && info.fields.iter().any(|f| {
+                                f.name.as_str() == field.name.as_str()
+                                    && f.descriptor.as_str() == field.descriptor.as_str()
+                            })
+                        {
+                            declaring = c;
+                            break;
+                        }
+                        cur = model.superclass(c).ok().flatten();
+                    }
+                    let name = field.name.to_string();
+                    if let Some(tags) = o.field_tags(declaring, &name) {
+                        self.facts.field_refs.insert(e.pos, (declaring, name, tags));
+                    }
+                }
+            }
             ExprKind::Captured { frame, local, .. } => {
                 if let Some(locals) = self.frames.get(frame)
                     && locals.get(local.0 as usize).is_some_and(|l| !l.synthetic)
@@ -1053,10 +1183,35 @@ pub fn collect(
         let facts = by_file.entry(unit.file).or_default();
         if let Some(o) = owning {
             facts.owning_simple = o.owning.rsplit('.').next().unwrap_or(o.owning).to_string();
-            for (body, name, tags) in o.fields(unit.class) {
-                facts.field_tags.insert((body, name), tags);
+            for (body, _, name, tags, _) in o.fields(unit.class) {
+                facts.field_tags.entry((body, name)).or_insert(tags);
+            }
+            {
+                let mut chain = Vec::new();
+                let mut seen = FxHashSet::default();
+                let mut cur = Some(unit.class);
+                while let Some(c) = cur {
+                    if !seen.insert(c) {
+                        break;
+                    }
+                    chain.push(c);
+                    cur = o.model.superclass(c).ok().flatten();
+                }
+                for i in 0..chain.len() {
+                    facts
+                        .supers
+                        .entry(chain[i])
+                        .or_insert_with(|| chain[i..].to_vec());
+                }
             }
             facts.field_infos.extend(o.owning_field_infos(types, unit));
+            for (key, owner, name, range) in o.closing_method_fields(types, unit) {
+                facts
+                    .closing_fields
+                    .entry(key)
+                    .or_default()
+                    .push((owner, name, range));
+            }
             for m in o.members(unit.class) {
                 let (tags, params, _) = o.decl_tags(&m);
                 if tags != 0 {
