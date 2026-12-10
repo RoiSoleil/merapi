@@ -317,6 +317,7 @@ impl<'a> Walker<'a> {
                 flow.mark_null_status(l.var, UNKNOWN);
             }
             flow.mark_as_definitely_assigned(l.var);
+            self.rl_declare_owning_param(&l, flow);
         }
     }
 

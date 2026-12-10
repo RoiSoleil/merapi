@@ -806,13 +806,13 @@ impl Unused<'_> {
                     d.syntax().clone(),
                     d.modifiers(),
                     d.name(),
-                    header_end(d.throws_clause(), d.parameters()),
+                    header_end(d.syntax()),
                 ),
                 Some(ast::Member::ConstructorDecl(d)) => (
                     d.syntax().clone(),
                     d.modifiers(),
                     d.name(),
-                    header_end(d.throws_clause(), d.parameters()),
+                    header_end(d.syntax()),
                 ),
                 _ => continue,
             };
@@ -1250,13 +1250,18 @@ fn calls_this(decl: &SyntaxNode) -> bool {
             .any(|n| n.kind() == merapi_syntax::SyntaxKind::METHOD_CALL)
 }
 
-fn header_end(
-    throws: Option<ast::ThrowsClause>,
-    params: Option<ast::ParameterList>,
-) -> Option<TextSize> {
-    throws
-        .map(|t| t.syntax().text_range().end())
-        .or_else(|| params.map(|p| p.syntax().text_range().end()))
+fn header_end(decl: &SyntaxNode) -> Option<TextSize> {
+    decl.children()
+        .filter(|c| {
+            matches!(
+                c.kind(),
+                merapi_syntax::SyntaxKind::PARAMETER_LIST
+                    | merapi_syntax::SyntaxKind::THROWS_CLAUSE
+                    | merapi_syntax::SyntaxKind::DIMS
+            )
+        })
+        .map(|c| c.text_range().end())
+        .max()
 }
 
 fn decl_modifiers(node: &SyntaxNode) -> Option<ast::Modifiers> {

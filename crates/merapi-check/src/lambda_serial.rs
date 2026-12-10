@@ -316,6 +316,7 @@ impl Builder<'_, '_> {
                 end: self.pos,
             }),
             pos: self.pos,
+            header_end: self.pos,
             throws: Vec::new(),
             signature: None,
             frame: 0,

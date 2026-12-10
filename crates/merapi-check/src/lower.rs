@@ -1576,6 +1576,7 @@ pub fn lower_nest(
                 end: pos,
             }),
             pos,
+            header_end: pos,
             throws: Vec::new(),
             signature: None,
             frame: 0,

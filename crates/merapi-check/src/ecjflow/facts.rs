@@ -455,12 +455,18 @@ impl OwningNames<'_> {
                 continue;
             }
             let range = name_tok.text_range();
-            let range = m
-                .children()
-                .find(|c| c.kind() == merapi_syntax::SyntaxKind::PARAMETER_LIST)
-                .map_or(range, |list| {
-                    TextRange::new(range.start(), range.start().max(list.text_range().end()))
-                });
+            let mut end = range.end();
+            for c in m.children().filter(|c| {
+                matches!(
+                    c.kind(),
+                    merapi_syntax::SyntaxKind::PARAMETER_LIST
+                        | merapi_syntax::SyntaxKind::THROWS_CLAUSE
+                        | merapi_syntax::SyntaxKind::DIMS
+                )
+            }) {
+                end = end.max(c.text_range().end());
+            }
+            let range = TextRange::new(range.start(), end);
             for (owner, name) in &fields {
                 out.push((range.start(), *owner, name.clone(), range));
             }
@@ -1540,6 +1546,20 @@ pub fn collect(
                     c.block(body);
                 }
             }
+        }
+    }
+    if owning.is_some() {
+        let mut tys: FxHashMap<TextSize, &Type> = FxHashMap::default();
+        for locals in frames.values() {
+            for l in *locals {
+                tys.entry(l.pos).or_insert(&l.ty);
+            }
+        }
+        for facts in by_file.values_mut() {
+            facts.owning_params.retain(|pos| {
+                tys.get(pos)
+                    .is_some_and(|ty| closeable_bits_for(types, owning, ty) & CLOSEABLE != 0)
+            });
         }
     }
     by_file

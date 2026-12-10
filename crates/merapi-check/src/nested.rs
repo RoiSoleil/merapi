@@ -298,6 +298,7 @@ pub fn anon_constructor(
         locals: attr.locals,
         body: Some(Block { stmts, end: pos }),
         pos,
+        header_end: pos,
         throws: ctor_throws.to_vec(),
         signature: None,
         frame: attr.frame,

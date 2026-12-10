@@ -406,6 +406,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
             locals: table,
             body: Some(body),
             pos,
+            header_end: pos,
             throws: thrown,
             signature: None,
             frame: 0,

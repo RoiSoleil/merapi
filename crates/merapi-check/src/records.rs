@@ -153,6 +153,7 @@ pub fn implicit_canonical(
         locals: attr.locals,
         body: Some(Block { stmts, end: pos }),
         pos,
+        header_end: pos,
         throws: Vec::new(),
         signature: minfo
             .generic_signature
@@ -284,6 +285,7 @@ pub fn generated_method(cx: &ClassCx<'_>, index: usize, pos: TextSize) -> Option
             end: pos,
         }),
         pos,
+        header_end: pos,
         throws: Vec::new(),
         signature: minfo
             .generic_signature

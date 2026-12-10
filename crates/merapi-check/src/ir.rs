@@ -640,6 +640,7 @@ pub struct MethodUnit {
     pub locals: Vec<LocalVar>,
     pub body: Option<Block>,
     pub pos: TextSize,
+    pub header_end: TextSize,
     pub throws: Vec<Type>,
     pub signature: Option<Symbol>,
     pub frame: u32,

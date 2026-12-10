@@ -620,6 +620,7 @@ pub fn bridges(
                     end: pos,
                 }),
                 pos,
+                header_end: pos,
                 throws: m.throws.clone(),
                 signature: None,
                 frame: 0,

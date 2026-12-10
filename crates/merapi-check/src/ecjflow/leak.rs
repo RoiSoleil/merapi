@@ -406,6 +406,20 @@ impl Walker<'_> {
         )
     }
 
+    pub(super) fn rl_declare_owning_param(&mut self, l: &Local, flow: &mut Flow) {
+        if !self.rl_on()
+            || !self.opts.leak_owning
+            || !self.facts.owning_params.contains(&l.pos)
+            || self.leak.locals.contains_key(&l.var.slot)
+        {
+            return;
+        }
+        let range = self.rl_local_range(l);
+        let t = self.rl_for_local(l, range, flow, true, UNKNOWN, None);
+        self.leak.ftvs[t].state |= OWNED_BY_OUTSIDE;
+        self.leak.locals.insert(l.var.slot, t);
+    }
+
     fn rl_unassigned(&mut self, range: TextRange, flow: &mut Flow, status: u32) -> usize {
         let scope = self.leak.cur.unwrap_or(0);
         self.rl_ftv(None, range, scope, None, flow, false, status, None)

@@ -1148,6 +1148,7 @@ fn finish(
         locals,
         body: Some(Block { stmts, end: pos }),
         pos,
+        header_end: pos,
         throws: Vec::new(),
         signature: None,
         frame: 0,

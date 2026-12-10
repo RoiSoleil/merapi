@@ -632,10 +632,15 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
         let returns_value =
             !matches!(m.ret, Type::Void | Type::Error) && matches!(m.kind, MethodKind::Method);
         if flow.alive == Liveness::Alive && returns_value {
+            let span = if types.syms.ecj && m.header_end > m.pos {
+                TextRange::new(m.pos, m.header_end)
+            } else {
+                TextRange::empty(body.end)
+            };
             flow.diagnostics.push(
                 Diagnostic::error(messages::MISSING_RETURN)
                     .arg(types.display(&m.ret))
-                    .at(Span::new(unit.file, TextRange::empty(body.end))),
+                    .at(Span::new(unit.file, span)),
             );
         }
         flow.pending.clear();

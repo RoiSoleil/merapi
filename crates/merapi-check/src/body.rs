@@ -160,6 +160,7 @@ pub fn default_constructor(
         locals: attr.locals,
         body: Some(Block { stmts, end: pos }),
         pos,
+        header_end: pos,
         throws: minfo.throws.to_vec(),
         signature,
         frame: attr.frame,
@@ -515,6 +516,20 @@ pub fn method(
         enum_flags = crate::records::param_flags_for(kind, &attr.locals, &params);
         canonical_names = params.iter().map(|p| attr.locals[p.index()].name).collect();
     }
+    let header_end = member
+        .syntax()
+        .children()
+        .filter(|c| {
+            matches!(
+                c.kind(),
+                merapi_syntax::SyntaxKind::PARAMETER_LIST
+                    | merapi_syntax::SyntaxKind::THROWS_CLAUSE
+                    | merapi_syntax::SyntaxKind::DIMS
+            )
+        })
+        .map(|c| c.text_range().end())
+        .max()
+        .unwrap_or(pos);
     let unit = MethodUnit {
         name: minfo.name,
         descriptor: minfo.descriptor,
@@ -525,6 +540,7 @@ pub fn method(
         locals: attr.locals,
         body,
         pos,
+        header_end,
         throws: minfo.throws.to_vec(),
         signature: if enum_ctor && !minfo.generic_signature {
             Some(crate::enums::declared_signature(minfo.descriptor))
