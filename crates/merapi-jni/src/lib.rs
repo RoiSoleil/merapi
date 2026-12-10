@@ -238,6 +238,13 @@ pub extern "system" fn JNI_OnLoad(
             flag: std::ffi::c_int,
         ) -> *mut std::ffi::c_void;
         fn dlerror() -> *mut std::ffi::c_char;
+        fn dlsym(
+            handle: *mut std::ffi::c_void,
+            symbol: *const std::ffi::c_char,
+        ) -> *mut std::ffi::c_void;
+        fn _dyld_image_count() -> std::ffi::c_uint;
+        fn _dyld_get_image_header(image_index: std::ffi::c_uint) -> *const std::ffi::c_void;
+        fn _dyld_get_image_name(image_index: std::ffi::c_uint) -> *const std::ffi::c_char;
     }
     unsafe {
         let debug = native_debug();
@@ -255,31 +262,99 @@ pub extern "system" fn JNI_OnLoad(
                 .to_string_lossy()
                 .into_owned()
         };
+        let mut dyld_name: *const std::ffi::c_char = std::ptr::null();
+        let mut dyld_index: u32 = u32::MAX;
+        if found != 0 && !info.dli_fbase.is_null() {
+            for index in 0.._dyld_image_count() {
+                if std::ptr::eq(_dyld_get_image_header(index), info.dli_fbase) {
+                    dyld_name = _dyld_get_image_name(index);
+                    dyld_index = index;
+                    break;
+                }
+            }
+        }
+        let dyld_text = if dyld_name.is_null() {
+            "<null>".to_string()
+        } else {
+            std::ffi::CStr::from_ptr(dyld_name)
+                .to_string_lossy()
+                .into_owned()
+        };
         if debug {
             eprintln!(
-                "merapi-native-debug: JNI_OnLoad dladdr={found} fname={fname} fbase={:p}",
+                "merapi-native-debug: JNI_OnLoad dladdr={found} fname={fname} fbase={:p} dyld_index={dyld_index} dyld_name={dyld_text}",
                 info.dli_fbase
             );
         }
         if found != 0 && !info.dli_fname.is_null() {
-            let handle = dlopen(info.dli_fname, 0x2 | 0x80);
-            if debug {
-                let error = if handle.is_null() {
-                    let text = dlerror();
-                    if text.is_null() {
-                        "<no dlerror>".to_string()
-                    } else {
-                        std::ffi::CStr::from_ptr(text)
-                            .to_string_lossy()
-                            .into_owned()
-                    }
-                } else {
-                    String::new()
-                };
-                eprintln!(
-                    "merapi-native-debug: JNI_OnLoad dlopen fname={fname} flags=0x82 handle={handle:p} same_as_fbase={} error={error}",
-                    std::ptr::eq(handle, info.dli_fbase)
+            let mut candidates: Vec<(&str, *const std::ffi::c_char)> = Vec::new();
+            if !dyld_name.is_null() {
+                candidates.push(("dyld", dyld_name));
+            }
+            if dyld_text != fname {
+                candidates.push(("dladdr", info.dli_fname));
+            }
+            let mut pinned = false;
+            let attached = |handle: *mut std::ffi::c_void| {
+                if handle.is_null() {
+                    return false;
+                }
+                let sym = dlsym(
+                    handle,
+                    c"JNI_OnLoad".as_ptr(),
                 );
+                if sym.is_null() {
+                    return false;
+                }
+                let mut sinfo = DlInfo {
+                    dli_fname: std::ptr::null(),
+                    dli_fbase: std::ptr::null_mut(),
+                    dli_sname: std::ptr::null(),
+                    dli_saddr: std::ptr::null_mut(),
+                };
+                dladdr(sym.cast_const(), &mut sinfo) != 0
+                    && std::ptr::eq(
+                        sinfo.dli_fbase.cast_const(),
+                        info.dli_fbase.cast_const(),
+                    )
+            };
+            for (label, path) in candidates {
+                if pinned {
+                    break;
+                }
+                let probe = dlopen(path, 0x2 | 0x80 | 0x10);
+                let probe_attached = attached(probe);
+                if debug {
+                    eprintln!(
+                        "merapi-native-debug: JNI_OnLoad dlopen via={label} path={} flags=0x92 attached={probe_attached} handle={probe:p}",
+                        std::ffi::CStr::from_ptr(path).to_string_lossy()
+                    );
+                }
+                if probe_attached {
+                    let handle = dlopen(path, 0x2 | 0x80);
+                    pinned = !handle.is_null() && attached(handle);
+                    if debug {
+                        let error = if handle.is_null() {
+                            let text = dlerror();
+                            if text.is_null() {
+                                "<no dlerror>".to_string()
+                            } else {
+                                std::ffi::CStr::from_ptr(text)
+                                    .to_string_lossy()
+                                    .into_owned()
+                            }
+                        } else {
+                            String::new()
+                        };
+                        eprintln!(
+                            "merapi-native-debug: JNI_OnLoad dlopen via={label} path={} flags=0x82 handle={handle:p} attached={pinned} error={error}",
+                            std::ffi::CStr::from_ptr(path).to_string_lossy()
+                        );
+                    }
+                }
+            }
+            if debug {
+                eprintln!("merapi-native-debug: JNI_OnLoad pinned={pinned}");
             }
         }
     }

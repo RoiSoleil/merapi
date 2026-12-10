@@ -469,11 +469,6 @@ final class MerapiNative {
         }
     }
 
-    private static void restorePlainCopy(Path copy, Path file) throws IOException {
-        Files.deleteIfExists(copy.resolveSibling(NAME + STAMP));
-        place(copy.getParent(), () -> Files.readAllBytes(file));
-    }
-
     private static void loadCopy(Path file, UnsatisfiedLinkError shared) throws IOException {
         Path parent = file.toAbsolutePath().getParent();
         String key = file.equals(extractedLibrary) && parent != null
@@ -489,11 +484,19 @@ final class MerapiNative {
         touch(copies);
         debugLog("loadCopy start file=" + file.toAbsolutePath() + " key=" + key + " copies=" + copies
                 + " platform=" + platform());
+        boolean macos = platform().startsWith("macos");
         for (int index = 1; index <= MAX_COPIES; index++) {
             Path copy = place(copies.resolve(Integer.toString(index)), () -> Files.readAllBytes(file));
-            boolean patched = platform().startsWith("macos") && rewriteMachId(copy, key, index);
+            boolean patched = macos && rewriteMachId(copy, key, index);
             String copyPath = copy.toAbsolutePath().toString();
             debugLog("loadCopy attempt index=" + index + " copy=" + copyPath + " patched=" + patched);
+            if (macos && !patched) {
+                IOException failed = new IOException("Mach-O install name rewrite to " + machId(key, index)
+                        + " failed for " + copyPath);
+                debugLog("loadCopy refusing plain copy on macOS index=" + index + " copy=" + copyPath);
+                shared.addSuppressed(failed);
+                throw shared;
+            }
             try {
                 System.load(copyPath);
                 debugLog("loadCopy ok index=" + index + " copy=" + copyPath + " patched=" + patched);
@@ -501,24 +504,6 @@ final class MerapiNative {
             } catch (UnsatisfiedLinkError e) {
                 debugLog("loadCopy failed index=" + index + " copy=" + copyPath + " patched=" + patched
                         + " error=" + describe(e));
-                if (patched && !sharedWithAnotherLoader(e)) {
-                    shared.addSuppressed(e);
-                    debugLog("loadCopy restoring plain copy index=" + index + " copy=" + copyPath);
-                    restorePlainCopy(copy, file);
-                    try {
-                        System.load(copyPath);
-                        debugLog("loadCopy plain ok index=" + index + " copy=" + copyPath);
-                        return;
-                    } catch (UnsatisfiedLinkError plain) {
-                        debugLog("loadCopy plain failed index=" + index + " copy=" + copyPath
-                                + " error=" + describe(plain));
-                        if (!sharedWithAnotherLoader(plain)) {
-                            shared.addSuppressed(plain);
-                            throw shared;
-                        }
-                        continue;
-                    }
-                }
                 if (!sharedWithAnotherLoader(e)) {
                     shared.addSuppressed(e);
                     throw shared;
