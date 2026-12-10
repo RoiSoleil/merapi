@@ -53,6 +53,7 @@ public final class MerapiBridge {
 		command.addAll(arguments);
 		ProcessBuilder builder = new ProcessBuilder(command);
 		builder.environment().put("JAVA_HOME", JAVA_HOME);
+		builder.environment().put("CLASSPATH", System.getProperty("java.class.path", ""));
 		if (workingDirectory != null) {
 			builder.directory(workingDirectory);
 		}

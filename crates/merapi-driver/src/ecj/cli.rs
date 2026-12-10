@@ -351,7 +351,60 @@ pub fn path_entries(path: &str) -> Vec<String> {
         .collect()
 }
 
+fn java_class_path() -> Option<String> {
+    crate::env::var_os("CLASSPATH").map(|value| value.to_string_lossy().into_owned())
+}
+
+fn classpath_entry_accepted(entry: &str) -> bool {
+    if Path::new(entry).is_dir() {
+        return true;
+    }
+    let Some(dot) = entry.rfind('.') else {
+        return false;
+    };
+    let separator = if cfg!(windows) { '\\' } else { '/' };
+    if entry.rfind(separator).is_some_and(|sep| sep > dot) {
+        return false;
+    }
+    let extension = entry[dot + 1..].to_ascii_lowercase();
+    !matches!(
+        extension.as_str(),
+        "so" | "dll" | "dylib" | "java" | "class"
+    )
+}
+
+fn default_classpaths(property: Option<&str>, pending: &mut Vec<String>) -> Vec<String> {
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    match property {
+        Some(property) if !property.is_empty() => {
+            let mut out = Vec::new();
+            for token in property.split(separator).filter(|token| !token.is_empty()) {
+                if classpath_entry_accepted(token) {
+                    out.push(token.to_string());
+                } else {
+                    pending.push(bind("configure.incorrectClasspath", &[token]));
+                }
+            }
+            out
+        }
+        _ => {
+            pending.push(bind("configure.noClasspath", &[]));
+            match std::env::current_dir() {
+                Ok(dir) => vec![dir.to_string_lossy().into_owned()],
+                Err(_) => vec![".".to_string()],
+            }
+        }
+    }
+}
+
 pub fn configure(args: Vec<String>) -> Result<Config, String> {
+    configure_with(args, java_class_path())
+}
+
+fn configure_with(
+    args: Vec<String>,
+    class_path_property: Option<String>,
+) -> Result<Config, String> {
     let args = expand(args)?;
     let mut config = Config::new();
     let mut did_specify_compliance = false;
@@ -844,7 +897,10 @@ pub fn configure(args: Vec<String>) -> Result<Config, String> {
         config.put(&format!("{C}processAnnotations"), ENABLED);
     }
     if classpaths.is_empty() {
-        config.classpaths = vec![".".to_string()];
+        let property = class_path_property.as_deref();
+        let mut pending = std::mem::take(&mut config.pending_errors);
+        config.classpaths = default_classpaths(property, &mut pending);
+        config.pending_errors = pending;
     } else {
         for path in &classpaths {
             for entry in path_entries(path) {
@@ -1671,6 +1727,10 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    fn configure(args: Vec<String>) -> Result<Config, String> {
+        super::configure_with(args, Some(".".to_string()))
+    }
+
     #[test]
     fn warn_tokens_follow_main() {
         let config = configure(args(&["-warn:+unusedLocal,-deprecation", "X.java"])).unwrap();
@@ -1715,6 +1775,52 @@ mod tests {
         assert_eq!(
             configure(args(&["-11", "-bootclasspath", ".", "X.java"])).unwrap_err(),
             "option -bootclasspath not supported at compliance level 9 and above"
+        );
+    }
+
+    #[test]
+    fn default_classpath_taken_from_the_property() {
+        let separator = if cfg!(windows) { ';' } else { ':' };
+        let property = format!(".{separator}{separator}missing-merapi-entry{separator}missing.jar");
+        let mut pending = Vec::new();
+        let classpaths = default_classpaths(Some(&property), &mut pending);
+        assert_eq!(classpaths, vec![".".to_string(), "missing.jar".to_string()]);
+        assert_eq!(
+            pending,
+            vec![bind(
+                "configure.incorrectClasspath",
+                &["missing-merapi-entry"]
+            )]
+        );
+        for property in [None, Some("")] {
+            let mut pending = Vec::new();
+            let classpaths = default_classpaths(property, &mut pending);
+            assert_eq!(pending, vec![bind("configure.noClasspath", &[])]);
+            assert_eq!(
+                classpaths,
+                vec![
+                    std::env::current_dir()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                ]
+            );
+        }
+        let config = configure_with(args(&["X.java"]), Some(".".to_string())).unwrap();
+        assert_eq!(config.classpaths, vec![".".to_string()]);
+        assert!(config.pending_errors.is_empty());
+        let config = configure_with(
+            args(&["-cp", "missing-merapi-entry", "X.java"]),
+            Some(".".to_string()),
+        )
+        .unwrap();
+        assert!(config.classpaths.is_empty());
+        assert_eq!(
+            config.pending_errors,
+            vec![bind(
+                "configure.incorrectClasspath",
+                &["missing-merapi-entry"]
+            )]
         );
     }
 

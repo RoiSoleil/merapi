@@ -89,6 +89,7 @@ fn problems_with(source: &str, levels: &[&str]) -> Option<Vec<String>> {
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
         .arg("--mode=ecj")
         .args(levels)
         .args(["-proceedOnError", "-d", "none", "U.java"])

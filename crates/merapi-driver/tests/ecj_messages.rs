@@ -49,6 +49,7 @@ fn unchecked_override_messages_read_like_ecj() {
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
         .args(["--mode=ecj", "-Xlint:unchecked", "-d", "none", "E.java"])
         .output()
         .unwrap();
@@ -74,6 +75,7 @@ fn ecj_problems(files: &[(&str, &str)], args: &[&str]) -> Option<Vec<String>> {
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
         .arg("--mode=ecj")
         .args(args)
         .args(["-d", "none"])
@@ -838,6 +840,7 @@ fn inherited_method_problems_read_like_ecj() {
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
         .args([
             "--mode=ecj",
             "--release",
@@ -877,6 +880,7 @@ fn deep_hierarchies_read_like_ecj() {
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
         .args([
             "--mode=ecj",
             "--release",
@@ -928,4 +932,69 @@ fn ecj_mode_reads_class_files_newer_than_the_jdk() {
         !stdout.contains("version") && !stderr.contains("version"),
         "{stdout}{stderr}"
     );
+}
+
+#[test]
+fn ecj_default_classpath_comes_from_the_environment() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("libsrc/dep")).unwrap();
+    std::fs::write(
+        work.path().join("libsrc/dep/Dep.java"),
+        "package dep;\npublic class Dep {\n    public static int value() { return 1; }\n}\n",
+    )
+    .unwrap();
+    let javac = jdk
+        .home
+        .join("bin")
+        .join(if cfg!(windows) { "javac.exe" } else { "javac" });
+    let compiled = Command::new(&javac)
+        .current_dir(work.path())
+        .args(["-d", "lib", "libsrc/dep/Dep.java"])
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    std::fs::write(
+        work.path().join("T.java"),
+        "class T {\n    int a = dep.Dep.value();\n}\n",
+    )
+    .unwrap();
+    let run = |classpath: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        command
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=ecj", "-d", "none", "T.java"]);
+        match classpath {
+            Some(classpath) => {
+                command.env("CLASSPATH", classpath);
+            }
+            None => {
+                command.env_remove("CLASSPATH");
+            }
+        }
+        command.output().unwrap()
+    };
+    let output = run(Some("lib"));
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(!text.contains("cannot be resolved"), "{text}");
+    assert!(!text.contains("no classpath defined"), "{text}");
+    let output = run(None);
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("no classpath defined, using default directory instead"),
+        "{text}"
+    );
+    assert!(text.contains("cannot be resolved"), "{text}");
 }

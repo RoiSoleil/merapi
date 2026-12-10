@@ -25,6 +25,7 @@
 
 - `ecj::cli::configure` ports `Main.configure`, `handleErrorOrWarningToken`, `setSeverity`, `enableAll`/`disableAll`, `initializeWarnings`, `processPaths` and `validateOptions`. The result is a `Config`: ECJ's options map plus the paths and flags.
 - `ecj::javac_args` translates the `Config` into the options of the shared pipeline: output, paths, source/target, encoding, debug attributes, and the javac lint categories that have an ECJ counterpart.
+- Without `-cp`, the default class path follows `Main.handleClasspath`: entries come from the `java.class.path` property, here the process `CLASSPATH` environment variable (the native analogue of the JVM launch classpath), split on the path separator; entries rejected by `FileSystem.getClasspath` (neither an existing directory nor an archive-shaped name) are `configure.incorrectClasspath` pending errors, and an unset or empty variable adds the `configure.noClasspath` pending error and falls back to `user.dir`.
 - `ecj::report::EcjReport` decides what is printed:
   - It finds each diagnostic's ECJ problem through its ECJ template, ignoring Javadoc problems; a template shared with a mandatory problem stays mandatory.
   - It gives the diagnostic the severity of the problem's option, or drops it when that option is `ignore`.
@@ -35,7 +36,6 @@
 Deliberate divergences:
 
 - the placeholder `compiler.version` of an unbuilt bundle is replaced by Merapi's version;
-- the default class path is `.` rather than the JVM's `java.class.path`;
 - classpath access rules (`[+p/*;-q/*]`) are parsed but not enforced;
 - `-log`, `-repeat`, `-time` and `-progress` are accepted and ignored;
 - javac's `rawtypes` lint follows `rawTypeReference`: in ECJ mode raw array creations are not reported, casts and explicit method type arguments are, and the message uses ECJ's short names and spans (`ProblemReporter.rawTypeReference`, `unsafeRawInvocation`).
