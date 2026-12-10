@@ -418,15 +418,19 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                     && d.lint
                         .map(lint::category_bit)
                         .is_some_and(|bit| bit != 0 && !self.lint.is_enabled(bit));
-                if !disabled
-                    && !self.suppressed_at(d)
-                    && let Some(ecj) = &mut self.ecj
-                {
+                if !disabled {
+                    let suppressed = self.suppressed_at(d);
                     let tree = d
                         .primary
                         .as_ref()
                         .and_then(|l| self.trees.get(&l.span.file));
-                    ecj.collect(d, tree);
+                    if suppressed {
+                        if let Some(ecj) = &mut self.ecj {
+                            ecj.mark_suppressed(d, tree);
+                        }
+                    } else if let Some(ecj) = &mut self.ecj {
+                        ecj.collect(d, tree);
+                    }
                 }
                 continue;
             }
@@ -699,6 +703,9 @@ impl Reporter<'_, '_, '_> {
         let Some(mut ecj) = self.ecj.take() else {
             return ExitCode::Ok;
         };
+        for (file, tree) in &self.trees {
+            ecj.load_suppressions(*file, tree);
+        }
         for d in ecj.drain() {
             let text = self.emitter.emit(&d, self.sources);
             let _ = write!(self.out.stderr, "{text}");

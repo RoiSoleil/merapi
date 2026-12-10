@@ -2,19 +2,23 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use merapi_diag::{Diagnostic, Severity};
-use merapi_span::{FileId, TextRange};
+use merapi_span::{FileId, Span, TextRange};
 use merapi_syntax::SyntaxKind::{ANNOTATION, MODIFIERS, STRING_LITERAL};
 
 use super::{Config, DISABLED, ENABLED, ERROR, IGNORE, INFO, WARNING, problem_for_template};
+
+type SuppressionTokens = Vec<(String, TextRange)>;
+type Suppressions = HashMap<FileId, Vec<(TextRange, SuppressionTokens)>>;
 
 pub struct EcjReport {
     config: Arc<Config>,
     buffered: Vec<Diagnostic>,
     errors: usize,
-    suppressions: HashMap<FileId, Vec<(TextRange, Vec<String>)>>,
+    suppressions: Suppressions,
+    used_suppressions: std::collections::HashSet<(FileId, TextRange)>,
 }
 
-fn suppression_ranges(green: &merapi_check::Green) -> Vec<(TextRange, Vec<String>)> {
+fn suppression_ranges(green: &merapi_check::Green) -> Vec<(TextRange, SuppressionTokens)> {
     let root = merapi_syntax::SyntaxNode::new_root(green.clone());
     let mut out = Vec::new();
     for node in root.descendants().filter(|n| n.kind() == MODIFIERS) {
@@ -35,7 +39,7 @@ fn suppression_ranges(green: &merapi_check::Green) -> Vec<(TextRange, Vec<String
                 a.descendants_with_tokens()
                     .filter_map(|e| e.into_token())
                     .filter(|t| t.kind() == STRING_LITERAL)
-                    .map(|t| t.text().trim_matches('"').to_string()),
+                    .map(|t| (t.text().trim_matches('"').to_string(), t.text_range())),
             );
         }
         if !tokens.is_empty() {
@@ -63,6 +67,7 @@ impl EcjReport {
             buffered: Vec::new(),
             errors: 0,
             suppressions: HashMap::new(),
+            used_suppressions: std::collections::HashSet::new(),
         }
     }
 
@@ -111,18 +116,44 @@ impl EcjReport {
         let (Some(label), Some(tree)) = (&d.primary, tree) else {
             return false;
         };
-        let Some(token) = problem_for_template(d.key.ecj).and_then(|p| p.option.and(p.token))
-        else {
+        let problem = problem_for_template(d.key.ecj);
+        if problem.is_some_and(|p| p.option.is_none()) {
             return false;
-        };
+        }
+        let token = problem.and_then(|p| p.token).or(d.lint);
         let at = label.span.range.start();
+        let file = label.span.file;
+        let ranges = self
+            .suppressions
+            .entry(file)
+            .or_insert_with(|| suppression_ranges(tree));
+        let mut matched = false;
+        for (range, tokens) in ranges.iter() {
+            if !range.contains(at) {
+                continue;
+            }
+            for (t, tok_range) in tokens {
+                let hit = match token {
+                    Some(token) => t == token || t == "all",
+                    None => t == "all",
+                };
+                if hit {
+                    self.used_suppressions.insert((file, *tok_range));
+                    matched = true;
+                }
+            }
+        }
+        matched
+    }
+
+    pub fn mark_suppressed(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) {
+        self.suppressed(d, tree);
+    }
+
+    pub fn load_suppressions(&mut self, file: FileId, tree: &merapi_check::Green) {
         self.suppressions
-            .entry(label.span.file)
-            .or_insert_with(|| suppression_ranges(tree))
-            .iter()
-            .any(|(range, tokens)| {
-                range.contains(at) && tokens.iter().any(|t| t == token || t == "all")
-            })
+            .entry(file)
+            .or_insert_with(|| suppression_ranges(tree));
     }
 
     fn suppressible(&self, d: &Diagnostic, severity: Severity) -> bool {
@@ -163,7 +194,94 @@ impl EcjReport {
         self.errors
     }
 
+    fn report_unused_suppressions(&mut self) {
+        const KEY: &str = "org.eclipse.jdt.core.compiler.problem.unusedWarningToken";
+        if self
+            .config
+            .get("org.eclipse.jdt.core.compiler.problem.suppressWarnings")
+            == DISABLED
+        {
+            return;
+        }
+        let severity = match self.config.get(KEY) {
+            ERROR => Severity::Error,
+            INFO => Severity::Info,
+            IGNORE => return,
+            _ => Severity::Warning,
+        };
+        let suppressions = std::mem::take(&mut self.suppressions);
+        for (file, ranges) in &suppressions {
+            let has_mandatory_error = self.buffered.iter().any(|d| {
+                d.primary.as_ref().is_some_and(|l| l.span.file == *file)
+                    && self.severity(d) == Some(Severity::Error)
+                    && problem_for_template(d.key.ecj)
+                        .and_then(|p| p.option)
+                        .is_none()
+            });
+            if has_mandatory_error {
+                continue;
+            }
+            for (i, (_, tokens)) in ranges.iter().enumerate() {
+                if severity != Severity::Error && tokens.iter().any(|(t, _)| t == "all") {
+                    continue;
+                }
+                let covered_all = |tok: &TextRange| {
+                    severity != Severity::Error
+                        && ranges[..i].iter().any(|(r2, t2)| {
+                            t2.iter().any(|(t, _)| t == "all")
+                                && r2.start() <= tok.start()
+                                && tok.end() <= r2.end()
+                        })
+                };
+                for (token, tok_range) in tokens {
+                    if token == "all"
+                        || self.used_suppressions.contains(&(*file, *tok_range))
+                        || covered_all(tok_range)
+                    {
+                        continue;
+                    }
+                    let ignored = super::tables::PROBLEMS
+                        .iter()
+                        .filter(|p| p.token == Some(token.as_str()))
+                        .filter_map(|p| p.option)
+                        .find(|o| self.config.get(o) == IGNORE);
+                    if ignored.is_some() {
+                        let sev = match self
+                            .config
+                            .get("org.eclipse.jdt.core.compiler.problem.suppressWarningsNotFullyAnalysed")
+                        {
+                            ERROR => Severity::Error,
+                            WARNING => Severity::Warning,
+                            IGNORE => continue,
+                            _ => Severity::Info,
+                        };
+                        let mut d =
+                            Diagnostic::warning(merapi_check::ecj_messages::PROBLEM_NOT_ANALYSED)
+                                .at(Span::new(*file, *tok_range));
+                        d.severity = sev;
+                        d.args = vec![token.clone()];
+                        self.buffered.push(d);
+                        continue;
+                    }
+                    if !super::tables::PROBLEMS
+                        .iter()
+                        .any(|p| p.token == Some(token.as_str()))
+                    {
+                        continue;
+                    }
+                    let mut d =
+                        Diagnostic::warning(merapi_check::ecj_messages::UNUSED_WARNING_TOKEN)
+                            .at(Span::new(*file, *tok_range));
+                    d.severity = severity;
+                    d.args = vec![token.clone()];
+                    self.buffered.push(d);
+                }
+            }
+        }
+    }
+
     pub fn drain(&mut self) -> Vec<Diagnostic> {
+        self.report_unused_suppressions();
         let mut all = std::mem::take(&mut self.buffered);
         let rank = |d: &Diagnostic| match d.primary.as_ref() {
             Some(label) => (

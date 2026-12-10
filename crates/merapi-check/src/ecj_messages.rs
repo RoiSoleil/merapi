@@ -219,6 +219,18 @@ pub const STATIC_RESOURCE_FIELD: MessageKey = ecj(
     "It is not recommended to hold a resource in a static field",
 );
 
+pub const UNNECESSARY_ELSE: MessageKey = ecj(
+    "W4568",
+    "Statement unnecessarily nested within else clause. The corresponding then clause does not complete normally",
+);
+
+pub const UNUSED_WARNING_TOKEN: MessageKey = ecj("W4569", "Unnecessary @SuppressWarnings(\"{0}\")");
+
+pub const PROBLEM_NOT_ANALYSED: MessageKey = ecj(
+    "W4570",
+    "At least one of the problems in category '{0}' is not analysed due to a compiler option being ignored",
+);
+
 pub const MUST_IMPLEMENT_OVER_CONCRETE: MessageKey = ecj(
     "W4554",
     "The type {0} must implement the inherited abstract method {1} to override {2}",

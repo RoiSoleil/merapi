@@ -1596,6 +1596,8 @@ pub fn compile(
             .as_ref()
             .map(|c| merapi_check::ecjflow::Options {
                 dead_code: c.enabled("org.eclipse.jdt.core.compiler.problem.deadCode"),
+                unnecessary_else: c
+                    .enabled("org.eclipse.jdt.core.compiler.problem.unnecessaryElse"),
                 trivial_if: c
                     .get("org.eclipse.jdt.core.compiler.problem.deadCodeInTrivialIfStatement")
                     == "enabled",
@@ -1657,6 +1659,7 @@ pub fn compile(
         let dead_code: Vec<merapi_check::ecjflow::Analysis> = match (&use_index, ecj_flow) {
             (Some((_, tainted)), Some(o))
                 if o.dead_code
+                    || o.unnecessary_else
                     || o.null
                     || o.comparing_identical
                     || o.leak

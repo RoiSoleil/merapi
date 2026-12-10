@@ -30,6 +30,7 @@ pub struct Walker<'a> {
     pub(super) offsets: std::cell::RefCell<(FxHashMap<u32, u32>, u32)>,
     pub(super) leak: super::leak::Leaks,
     concats: std::cell::RefCell<FxHashMap<TextSize, bool>>,
+    in_else_if: bool,
     pub out: Vec<Diagnostic>,
     pub dead_compounds: Vec<TextSize>,
 }
@@ -140,6 +141,7 @@ impl<'a> Walker<'a> {
             offsets: Default::default(),
             leak: Default::default(),
             concats: Default::default(),
+            in_else_if: false,
             out: Vec::new(),
             dead_compounds: Vec::new(),
         }
@@ -712,6 +714,8 @@ impl<'a> Walker<'a> {
     }
 
     fn if_stmt(&mut self, i: &ast::IfStmt, flow: Flow) -> Flow {
+        let is_else_if = self.in_else_if;
+        self.in_else_if = false;
         let Some(cond) = i.condition() else {
             return flow;
         };
@@ -751,6 +755,14 @@ impl<'a> Walker<'a> {
             then_flow = self.stmt(t.syntax(), then_flow);
         }
         if let Some(e) = &otherwise {
+            if self.opts.unnecessary_else
+                && then_flow.is_dead_end()
+                && !is_else_if
+                && e.syntax().kind() != IF_STMT
+            {
+                let range = e.syntax().text_range();
+                self.report(crate::ecj_messages::UNNECESSARY_ELSE, &[], range);
+            }
             if opt_true || else_unreachable {
                 if report {
                     self.complain(e.syntax(), &else_flow, initial);
@@ -759,6 +771,9 @@ impl<'a> Walker<'a> {
                 }
             }
             self.update_on_bool(&cond, &mut else_flow, false);
+            if e.syntax().kind() == IF_STMT {
+                self.in_else_if = true;
+            }
             else_flow = self.stmt(e.syntax(), else_flow);
         }
         if self.rl_on() {

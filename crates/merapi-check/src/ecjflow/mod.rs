@@ -14,6 +14,7 @@ use crate::unused::Tainted;
 #[derive(Clone, Copy)]
 pub struct Options {
     pub dead_code: bool,
+    pub unnecessary_else: bool,
     pub trivial_if: bool,
     pub null: bool,
     pub asserts: bool,

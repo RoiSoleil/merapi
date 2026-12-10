@@ -43,7 +43,10 @@ impl Attr<'_, '_> {
     ) {
         let mut caps = self.types().take_capture_where();
         caps.insert_str(0, where_);
-        if self.constant_only || self.suppress & lint::category_bit(category) != 0 {
+        if self.constant_only
+            || (self.suppress & lint::category_bit(category) != 0
+                && !self.cx.sources.options.ecj.active)
+        {
             return;
         }
         let mut d = Diagnostic::warning(key).lint(category).at(at);
