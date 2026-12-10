@@ -634,10 +634,30 @@ impl Walker<'_> {
     }
 
     fn rl_enclosing_method_tags(&self, node: &SyntaxNode) -> u8 {
-        node.ancestors()
+        let Some(a) = node
+            .ancestors()
             .find(|a| matches!(a.kind(), METHOD_DECL | CONSTRUCTOR_DECL | LAMBDA_EXPR))
-            .filter(|a| a.kind() != LAMBDA_EXPR)
-            .and_then(|a| self.facts.method_tags.get(&a.text_range().start()).copied())
+        else {
+            return 0;
+        };
+        if a.kind() == LAMBDA_EXPR {
+            if ast::LambdaExpr::cast(a.clone())
+                .and_then(|l| l.body_block())
+                .is_some()
+            {
+                return 0;
+            }
+            return self
+                .facts
+                .lambda_tags
+                .get(&crate::attr::pref(&a))
+                .copied()
+                .unwrap_or(0);
+        }
+        self.facts
+            .method_tags
+            .get(&a.text_range().start())
+            .copied()
             .unwrap_or(0)
     }
 

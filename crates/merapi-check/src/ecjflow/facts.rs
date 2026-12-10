@@ -61,6 +61,7 @@ pub struct Facts {
     pub calls: FxHashMap<TextSize, Call>,
     pub owning_calls: FxHashMap<TextSize, (u8, Vec<u8>, u8)>,
     pub method_tags: FxHashMap<TextSize, u8>,
+    pub lambda_tags: FxHashMap<TextSize, u8>,
     pub owning_params: FxHashSet<TextSize>,
     pub owning_simple: String,
     pub field_tags: FxHashMap<(TextSize, String), u8>,
@@ -1395,6 +1396,31 @@ impl Collect<'_> {
         }
         match &e.kind {
             ExprKind::Lambda(l) => {
+                if let Some(o) = self.owning
+                    && !l.from_method_ref
+                {
+                    let model = self.types.model;
+                    let declaring = model
+                        .methods_named(l.func.iface, l.func.sam_name.as_str())
+                        .ok()
+                        .and_then(|ms| {
+                            ms.into_iter()
+                                .find(|m| {
+                                    model
+                                        .method(*m)
+                                        .is_some_and(|i| i.descriptor == l.func.sam_desc)
+                                })
+                                .map(|m| m.class)
+                        })
+                        .unwrap_or(l.func.iface);
+                    if let Some(tags) = o.lookup(
+                        declaring,
+                        l.func.sam_name.as_str(),
+                        l.func.desc_params.len(),
+                    ) {
+                        self.facts.lambda_tags.insert(e.pos, tags.0);
+                    }
+                }
                 let saved = std::mem::take(&mut self.tries);
                 self.block(&l.body);
                 self.tries = saved;
