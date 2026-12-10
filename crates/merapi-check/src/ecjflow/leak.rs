@@ -1617,12 +1617,9 @@ impl Walker<'_> {
     }
 
     fn rl_clean_up_unassigned_at(&mut self, node: &SyntaxNode, flow: &Flow, missing_owning: bool) {
-        let Some(s) = self.leak.cur else {
+        let Some(_s) = self.leak.cur else {
             return;
         };
-        if self.leak.scopes[s].trackers.is_empty() {
-            return;
-        }
         let mut nodes: Vec<SyntaxNode> = std::iter::once(node.clone())
             .chain(node.descendants().skip(1))
             .filter(|n| matches!(n.kind(), METHOD_CALL | NEW_EXPR))
