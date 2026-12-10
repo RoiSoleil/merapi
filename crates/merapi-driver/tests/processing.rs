@@ -324,7 +324,10 @@ fn generated_sources_join_the_patched_module() {
             "-processorpath".into(),
             processors.display().to_string(),
             "--patch-module".into(),
-            "m=main-out:src".into(),
+            format!(
+                "m={}",
+                std::env::join_paths(["main-out", "src"]).unwrap().to_string_lossy()
+            ),
             "--add-reads".into(),
             "m=ALL-UNNAMED".into(),
             "src/p/A.java".into(),
@@ -403,6 +406,12 @@ fn generated_packages_join_the_patched_module() {
             .unwrap();
         assert!(status.success());
     }
+    let patch_spec = format!(
+        "m={}",
+        std::env::join_paths(["main-out", "test"])
+            .unwrap()
+            .to_string_lossy()
+    );
     let args = |out: &str, generated: &str| -> Vec<String> {
         [
             "-d",
@@ -416,7 +425,7 @@ fn generated_packages_join_the_patched_module() {
             "-processor",
             "gen.NewPackage",
             "--patch-module",
-            "m=main-out:test",
+            patch_spec.as_str(),
             "--add-reads",
             "m=ALL-UNNAMED",
             "test/p/UseTest.java",
