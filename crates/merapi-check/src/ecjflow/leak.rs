@@ -80,6 +80,7 @@ struct Ftv {
 #[derive(Clone, Debug, Default)]
 struct Scope {
     parent: Option<usize>,
+    children: Vec<usize>,
     trackers: Vec<usize>,
     finally_info: Option<Ufi>,
     method: bool,
@@ -259,7 +260,11 @@ impl Walker<'_> {
             body,
             ..Default::default()
         });
-        self.leak.cur.replace(self.leak.scopes.len() - 1)
+        let id = self.leak.scopes.len() - 1;
+        if let Some(p) = parent {
+            self.leak.scopes[p].children.push(id);
+        }
+        self.leak.cur.replace(id)
     }
 
     pub(super) fn rl_pop_scope(&mut self, prev: Option<usize>) {
@@ -1986,6 +1991,7 @@ impl Walker<'_> {
         {
             let block = match t.finally().and_then(|f| f.body()) {
                 Some(f) if f.statements().next().is_some() => Some(f),
+                _ if t.catches().next().is_some() => None,
                 _ => t.body(),
             };
             if let Some(b) = block {
@@ -2250,7 +2256,20 @@ impl Walker<'_> {
         let exit_at_end =
             loc.is_some() && location_scope == Some(scope) && self.rl_is_last_in_method(scope, loc);
         let sc = &self.leak.scopes[scope];
-        if sc.trackers.is_empty() || (!sc.method && exit_at_end) {
+        let is_method_scope = sc.method;
+        let has_desc_trackers = loc.is_none() && sc.method && {
+            let mut stack: Vec<usize> = sc.children.clone();
+            let mut found = false;
+            while let Some(child) = stack.pop() {
+                if !self.leak.scopes[child].trackers.is_empty() {
+                    found = true;
+                    break;
+                }
+                stack.extend(self.leak.scopes[child].children.iter().copied());
+            }
+            found
+        };
+        if (sc.trackers.is_empty() && !has_desc_trackers) || (!sc.method && exit_at_end) {
             if loc.is_some()
                 && let Some(p) = sc.parent
                 && !sc.lambda
@@ -2269,6 +2288,17 @@ impl Walker<'_> {
         };
         let flow = &flow_m;
         let mut set = self.leak.scopes[scope].trackers.clone();
+        if loc.is_none() && is_method_scope {
+            let mut stack: Vec<usize> = self.leak.scopes[scope].children.clone();
+            while let Some(child) = stack.pop() {
+                for t in &self.leak.scopes[child].trackers {
+                    if !set.contains(t) {
+                        set.push(*t);
+                    }
+                }
+                stack.extend(self.leak.scopes[child].children.iter().copied());
+            }
+        }
         let mut stage = 0u8;
         while let Some(t) = self.rl_next_for_reporting(&mut set, &mut stage, scope, loc.is_some()) {
             if let Some(rv) = return_var
