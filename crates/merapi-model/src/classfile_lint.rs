@@ -1194,9 +1194,7 @@ impl Model {
     }
 
     fn touch(&self, walk: &mut Walk, out: &mut Vec<(u64, ClassfileFinding)>, name: &str) {
-        let id = self
-            .find_in_any_module(name)
-            .unwrap_or_else(|| self.enter_class(ModuleId::UNNAMED, name));
+        let id = self.enter_class(ModuleId::UNNAMED, name);
         if self.is_completed(id) || !walk.read.insert(name.to_string()) {
             return;
         }
@@ -1217,9 +1215,7 @@ impl Model {
             }
             return;
         }
-        let id = self
-            .find_in_any_module(&a.ty)
-            .unwrap_or_else(|| self.enter_class(ModuleId::UNNAMED, &a.ty));
+        let id = self.enter_class(ModuleId::UNNAMED, &a.ty);
         let info = self.complete(id).ok();
         let mut reason = info.is_none() && !check.walk.failed.contains(&a.ty);
         if reason {
@@ -1269,9 +1265,7 @@ impl Model {
                 ValueProxy::Annotation(a) => self.check_annotation(check, a),
                 ValueProxy::Enum(ty, name) => {
                     self.touch(check.walk, check.out, ty);
-                    let id = self
-                        .find_in_any_module(ty)
-                        .unwrap_or_else(|| self.enter_class(ModuleId::UNNAMED, ty));
+                    let id = self.enter_class(ModuleId::UNNAMED, ty);
                     let info = self.complete(id).ok();
                     let exists =
                         info.is_some_and(|i| i.fields.iter().any(|f| f.name.as_str() == name));
