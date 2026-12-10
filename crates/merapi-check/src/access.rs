@@ -1006,7 +1006,7 @@ impl Rewrite<'_> {
 
 fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
     let key = a.key;
-    let (params, ret) = descriptor_types(model, a.descriptor.as_str());
+    let (params, ret) = descriptor_types(model, Some(a.owner), a.descriptor.as_str());
     let locals: Vec<LocalVar> = params
         .iter()
         .enumerate()
@@ -1023,7 +1023,11 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
     let local = |i: usize| Expr::new(ExprKind::Local(LocalId(i as u32)), params[i].clone(), pos);
     let ids: Vec<LocalId> = (0..params.len()).map(|i| LocalId(i as u32)).collect();
     let value = if key.method {
-        let (mparams, mret) = descriptor_types(model, key.member.descriptor.as_str());
+        let (mparams, mret) = descriptor_types(
+            model,
+            Some(key.member.owner),
+            key.member.descriptor.as_str(),
+        );
         let skip = usize::from(!key.is_static);
         let args: Vec<Expr> = (skip..params.len()).map(local).collect();
         Expr::new(

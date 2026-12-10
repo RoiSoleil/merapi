@@ -927,3 +927,4 @@ errors/bad-class-file-param-null-instance-alone
 errors/bad-class-file-param-null-array-vs-object
 errors/bad-class-file-param-null-varargs-vs-object
 errors/bad-class-file-param-null-array-vs-array
+modules/package-clash-from-requires

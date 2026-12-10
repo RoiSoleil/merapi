@@ -671,6 +671,18 @@ pub fn graph_diagnostics(
     if !model.is_modular() {
         return out;
     }
+    if options.mode != merapi_diag::Mode::Ecj && model.unnamed_is_root() {
+        for (package, first, second) in
+            model.visible_package_clashes(merapi_model::ModuleId::UNNAMED)
+        {
+            out.push(
+                Diagnostic::error(merapi_check::messages::PACKAGE_CLASH_FROM_REQUIRES_IN_UNNAMED)
+                    .arg(package.as_str().replace('/', "."))
+                    .arg(model.module_name(first).to_string())
+                    .arg(model.module_name(second).to_string()),
+            );
+        }
+    }
     for jar in model.unnamed_module_jars() {
         out.push(
             Diagnostic::error(messages::CANT_GET_MODULE_NAME_FOR_JAR)
@@ -766,7 +778,11 @@ pub fn graph_diagnostics(
     out
 }
 
-pub fn structure_diagnostics(model: &merapi_model::Model, units: &[ParsedFile]) -> Vec<Diagnostic> {
+pub fn structure_diagnostics(
+    model: &merapi_model::Model,
+    units: &[ParsedFile],
+    ecj: bool,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for unit in units.iter().filter(|u| is_module_info(u)) {
         if unit.module == merapi_model::ModuleId::UNNAMED {
@@ -777,6 +793,7 @@ pub fn structure_diagnostics(model: &merapi_model::Model, units: &[ParsedFile]) 
             unit.module,
             unit.file,
             &root(unit),
+            ecj,
         ));
     }
     out

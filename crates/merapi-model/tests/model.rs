@@ -7,8 +7,10 @@ use merapi_classfile::{Attribute, ClassFile};
 use merapi_jimage::Platform;
 use merapi_model::{
     ClassId, ClassSource, ConstValue, FieldLookup, Flags, Model, ModelOptions, ModuleId,
-    ModuleKind, Nesting, Type, TypeContext, TypeVarOwner,
+    ModuleInfo, ModuleKind, ModuleOptions, Nesting, RequiresInfo, SourceModule, Type, TypeContext,
+    TypeVarOwner,
 };
+use merapi_span::Symbol;
 use merapi_testkit::jdk::{self, Jdk};
 
 fn jdk_or_skip() -> Option<Jdk> {
@@ -1034,6 +1036,151 @@ fn source_defined_after_failed_lookup() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn descriptor_owner_precedes_source_definition_in_unexported_module() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("src");
+    std::fs::create_dir_all(src.join("p")).unwrap();
+    std::fs::write(src.join("p/Foo.java"), "package p; public class Foo {}\n").unwrap();
+    let info = ModuleInfo {
+        name: Symbol::intern("m"),
+        flags: Flags::default(),
+        version: None,
+        requires: Box::new([]),
+        exports: Box::new([]),
+        opens: Box::new([]),
+        uses: Box::new([]),
+        provides: Box::new([]),
+        packages: Box::new([Symbol::intern("p")]),
+        main_class: None,
+        resolution: 0,
+    };
+    let model = Model::new(ModelOptions {
+        platform: Some(Platform::current(&jdk.home).unwrap()),
+        modules: ModuleOptions {
+            source_modules: vec![SourceModule {
+                name: "m".to_string(),
+                info,
+                source_dirs: vec![src],
+                packages: vec!["p".to_string()],
+                root: true,
+                output: None,
+                info_from_class: false,
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let m = model.module("m").unwrap();
+    let owner = model
+        .define_class(
+            m,
+            "p/Owner",
+            ClassSource::Source(std::sync::Arc::new(Fixed)),
+        )
+        .unwrap();
+    let entered = model.enter_class_in(Some(owner), "p/Foo");
+    assert_eq!(model.class_module(entered), m);
+    let defined = model
+        .define_class(m, "p/Foo", ClassSource::Source(std::sync::Arc::new(Fixed)))
+        .unwrap();
+    assert_eq!(defined, entered);
+    assert_eq!(model.enter_class(m, "p/Foo"), defined);
+    assert_ne!(model.enter_class(ModuleId::UNNAMED, "p/Foo"), defined);
+}
+
+#[test]
+fn package_clash_resolution_uses_second_readable_module() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    compile(
+        &jdk,
+        &temp.path().join("src-a"),
+        &[
+            ("module-info.java", "module a { exports p; }\n"),
+            ("p/A.java", "package p; public class A {}\n"),
+        ],
+        &temp.path().join("mp/a"),
+        &[],
+    );
+    compile(
+        &jdk,
+        &temp.path().join("src-b"),
+        &[
+            ("module-info.java", "module b { exports p; }\n"),
+            ("p/B.java", "package p; public class B {}\n"),
+        ],
+        &temp.path().join("mp/b"),
+        &[],
+    );
+    let src_c = temp.path().join("src-c");
+    std::fs::create_dir_all(src_c.join("q")).unwrap();
+    std::fs::write(src_c.join("q/C.java"), "package q; public class C {}\n").unwrap();
+    let info = ModuleInfo {
+        name: Symbol::intern("c"),
+        flags: Flags::default(),
+        version: None,
+        requires: Box::new([
+            RequiresInfo {
+                module: Symbol::intern("a"),
+                flags: Flags::default(),
+                version: None,
+            },
+            RequiresInfo {
+                module: Symbol::intern("b"),
+                flags: Flags::default(),
+                version: None,
+            },
+        ]),
+        exports: Box::new([]),
+        opens: Box::new([]),
+        uses: Box::new([]),
+        provides: Box::new([]),
+        packages: Box::new([Symbol::intern("q")]),
+        main_class: None,
+        resolution: 0,
+    };
+    let model = Model::new(ModelOptions {
+        platform: Some(Platform::current(&jdk.home).unwrap()),
+        modules: ModuleOptions {
+            module_path: vec![temp.path().join("mp")],
+            source_modules: vec![SourceModule {
+                name: "c".to_string(),
+                info,
+                source_dirs: vec![src_c],
+                packages: vec!["q".to_string()],
+                root: true,
+                output: None,
+                info_from_class: false,
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let a = model.module("a").unwrap();
+    let b = model.module("b").unwrap();
+    let c = model.module("c").unwrap();
+    let clash = vec![(Symbol::intern("p"), a, b)];
+    assert_eq!(model.visible_package_clashes(c), clash);
+    assert_eq!(model.visible_package_clashes(ModuleId::UNNAMED), clash);
+    let a_class = model.enter_class(c, "p/A");
+    assert_eq!(model.class_module(a_class), a);
+    assert!(model.exists(a_class));
+    let b_class = model.enter_class(c, "p/B");
+    assert_eq!(model.class_module(b_class), b);
+    assert!(model.exists(b_class));
+    let unnamed_b = model.enter_class(ModuleId::UNNAMED, "p/B");
+    assert_eq!(model.class_module(unnamed_b), b);
+    assert!(model.exists(unnamed_b));
 }
 
 #[test]

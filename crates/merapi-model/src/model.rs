@@ -1696,6 +1696,184 @@ impl Model {
         })
     }
 
+    pub fn unnamed_is_root(&self) -> bool {
+        if !self.modular {
+            return false;
+        }
+        let named_root = self.module_options.source_modules.iter().any(|m| m.root)
+            || !self.module_options.patch_roots.is_empty();
+        !named_root || self.module_options.unnamed_root
+    }
+
+    fn declared_requires(&self, module: ModuleId) -> Vec<ModuleId> {
+        let Ok(Some(info)) = self.module_info(module) else {
+            return Vec::new();
+        };
+        let mut out: Vec<ModuleId> = info
+            .requires
+            .iter()
+            .filter_map(|r| self.module(r.module.as_str()))
+            .collect();
+        if info.name.as_str() != "java.base"
+            && let Some(base) = self.module("java.base")
+            && !out.contains(&base)
+        {
+            out.insert(0, base);
+        }
+        out
+    }
+
+    fn transitive_requires(&self, module: ModuleId) -> Vec<ModuleId> {
+        let mut out: Vec<ModuleId> = Vec::new();
+        let mut seen: FxHashSet<ModuleId> = FxHashSet::default();
+        seen.insert(module);
+        let mut queue = vec![module];
+        let mut at = 0;
+        while at < queue.len() {
+            let current = queue[at];
+            at += 1;
+            let deps: Vec<ModuleId> = if current == ModuleId::UNNAMED {
+                self.modules().filter(|&m| m != current).collect()
+            } else if self.module_kind(current) == ModuleKind::Automatic {
+                self.modules()
+                    .filter(|&m| m != current && self.module_kind(m) == ModuleKind::Automatic)
+                    .collect()
+            } else {
+                let Ok(Some(info)) = self.module_info(current) else {
+                    continue;
+                };
+                info.requires
+                    .iter()
+                    .filter(|r| r.flags.contains(crate::Flags(0x0020)))
+                    .filter_map(|r| self.module(r.module.as_str()))
+                    .collect()
+            };
+            for dep in deps {
+                if seen.insert(dep) {
+                    out.push(dep);
+                    queue.push(dep);
+                }
+            }
+        }
+        out
+    }
+
+    fn readable_in_order(&self, module: ModuleId) -> Vec<ModuleId> {
+        if !self.modular {
+            return Vec::new();
+        }
+        fn add(
+            out: &mut Vec<ModuleId>,
+            seen: &mut FxHashSet<ModuleId>,
+            module: ModuleId,
+            next: ModuleId,
+        ) {
+            if next != module && next != ModuleId::UNNAMED && seen.insert(next) {
+                out.push(next);
+            }
+        }
+        let mut out: Vec<ModuleId> = Vec::new();
+        let mut seen: FxHashSet<ModuleId> = FxHashSet::default();
+        match self.module_kind(module) {
+            ModuleKind::Unnamed | ModuleKind::Automatic => {
+                for m in self.modules() {
+                    if self.in_graph(m) {
+                        add(&mut out, &mut seen, module, m);
+                    }
+                }
+            }
+            _ => {
+                let mut direct = self.declared_requires(module);
+                for added in &self.module_options.add_reads {
+                    if added.module.as_str() != self.module_name(module).as_str() {
+                        continue;
+                    }
+                    for target in &added.targets {
+                        if target.as_str() != modules::ALL_UNNAMED
+                            && let Some(id) = self.module(target.as_str())
+                        {
+                            direct.push(id);
+                        }
+                    }
+                }
+                for d in direct {
+                    if !self.in_graph(d) {
+                        continue;
+                    }
+                    add(&mut out, &mut seen, module, d);
+                    for t in self.transitive_requires(d) {
+                        if self.in_graph(t) {
+                            add(&mut out, &mut seen, module, t);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn visible_package_clashes(&self, module: ModuleId) -> Vec<(Symbol, ModuleId, ModuleId)> {
+        fn visit(
+            seen: &mut FxHashMap<Symbol, ModuleId>,
+            out: &mut Vec<(Symbol, ModuleId, ModuleId)>,
+            from: ModuleId,
+            package: Symbol,
+        ) {
+            match seen.get(&package) {
+                Some(&previous) => {
+                    if previous != from {
+                        out.push((package, previous, from));
+                    }
+                }
+                None => {
+                    seen.insert(package, from);
+                }
+            }
+        }
+        if !self.modular {
+            return Vec::new();
+        }
+        let readable = self.readable_in_order(module);
+        let to_name = if module == ModuleId::UNNAMED {
+            None
+        } else {
+            Some(self.module_name(module))
+        };
+        let mut seen: FxHashMap<Symbol, ModuleId> = FxHashMap::default();
+        let mut out: Vec<(Symbol, ModuleId, ModuleId)> = Vec::new();
+        for &rm in &readable {
+            if let Ok(Some(info)) = self.module_info(rm) {
+                for e in &info.exports {
+                    if e.to.is_empty() || to_name.is_some_and(|n| e.to.contains(&n)) {
+                        visit(&mut seen, &mut out, rm, e.package);
+                    }
+                }
+            } else if self.module_kind(rm) == ModuleKind::Automatic
+                && let Some(entry) = self.module_entry(rm).entry
+            {
+                for p in self.class_path[entry as usize].packages() {
+                    visit(&mut seen, &mut out, rm, Symbol::intern(&p));
+                }
+            }
+        }
+        for e in &self.module_options.add_exports {
+            let Some(from) = self.module(e.module.as_str()) else {
+                continue;
+            };
+            if !readable.contains(&from) {
+                continue;
+            }
+            let matches = e.targets.iter().any(|t| match to_name {
+                None => t.as_str() == modules::ALL_UNNAMED,
+                Some(n) => t.as_str() == n.as_str(),
+            });
+            if matches {
+                visit(&mut seen, &mut out, from, Symbol::intern(&e.package));
+            }
+        }
+        out
+    }
+
     fn candidates(&self, package: Symbol) -> Arc<[ModuleId]> {
         if let Some(found) = self.package_modules.read().get(&package) {
             return found.clone();
@@ -1718,6 +1896,9 @@ impl Model {
             }
         }
         let modules: Arc<[ModuleId]> = list.into();
+        if modules.is_empty() {
+            return modules;
+        }
         self.package_modules
             .write()
             .entry(package)
@@ -1768,10 +1949,14 @@ impl Model {
         if let Some(&id) = self.visible.read().get(&(from, name)) {
             return id;
         }
-        let owner = self.visible_owner(from, name).unwrap_or(from);
-        let id = self.package_sym(owner, name);
-        self.visible.write().insert((from, name), id);
-        id
+        match self.visible_owner(from, name) {
+            Some(owner) => {
+                let id = self.package_sym(owner, name);
+                self.visible.write().insert((from, name), id);
+                id
+            }
+            None => self.package_sym(from, name),
+        }
     }
 
     fn visible_owner(&self, from: ModuleId, package: Symbol) -> Option<ModuleId> {
@@ -1807,6 +1992,9 @@ impl Model {
             .modules()
             .filter(|&m| self.output_package(m, package))
             .collect();
+        if owners.is_empty() {
+            return owners;
+        }
         self.output_owners
             .write()
             .entry(package)
@@ -1907,12 +2095,89 @@ impl Model {
         self.enter_class_sym(from, Symbol::intern(internal_name))
     }
 
+    pub fn enter_class_in(&self, owner: Option<ClassId>, internal_name: &str) -> ClassId {
+        self.enter_class_sym_in(
+            owner.map(|c| self.class_module(c)),
+            Symbol::intern(internal_name),
+        )
+    }
+
+    fn enter_class_sym_in(&self, owner_module: Option<ModuleId>, name: Symbol) -> ClassId {
+        let from = owner_module.unwrap_or(ModuleId::UNNAMED);
+        let package_name = Symbol::intern(split_package(name.as_str()));
+        let mut modules: Vec<ModuleId> = Vec::new();
+        if let Some(m) = owner_module
+            && !modules.contains(&m)
+        {
+            modules.push(m);
+        }
+        if self.modular && !package_name.as_str().is_empty() {
+            if let Some(m) = self.visible_owner(from, package_name)
+                && !modules.contains(&m)
+            {
+                modules.push(m);
+            }
+            for &m in self.candidates(package_name).iter() {
+                if !modules.contains(&m) {
+                    modules.push(m);
+                }
+            }
+            for &m in self.output_owners(package_name).iter() {
+                if !modules.contains(&m) {
+                    modules.push(m);
+                }
+            }
+        }
+        if !modules.contains(&ModuleId::UNNAMED) {
+            modules.push(ModuleId::UNNAMED);
+        }
+        for m in modules {
+            if self.class_present_in(m, name) {
+                let package = self.package_sym(m, package_name);
+                let id = self.canonical_class(m, name, package);
+                self.class_refs.write().insert((from, name), id);
+                return id;
+            }
+        }
+        let package = self.lookup_package_sym(from, package_name);
+        let module = self.package_module(package);
+        let id = self.canonical_class(module, name, package);
+        self.class_refs.write().insert((from, name), id);
+        id
+    }
+
     pub(crate) fn enter_class_sym(&self, from: ModuleId, name: Symbol) -> ClassId {
         if let Some(&id) = self.class_refs.read().get(&(from, name)) {
             return id;
         }
-        let package = self.lookup_package_sym(from, Symbol::intern(split_package(name.as_str())));
+        let package_name = Symbol::intern(split_package(name.as_str()));
+        let package = self.lookup_package_sym(from, package_name);
         let module = self.package_module(package);
+        if self.modular && !package_name.as_str().is_empty() && !self.class_present_in(module, name)
+        {
+            let reads = self.reads(from);
+            let mut tried = vec![module];
+            for &m in self
+                .candidates(package_name)
+                .iter()
+                .chain(self.output_owners(package_name).iter())
+            {
+                if tried.contains(&m)
+                    || !reads.contains(&m)
+                    || !self.in_graph(m)
+                    || !self.exports(m, package_name, from)
+                {
+                    continue;
+                }
+                tried.push(m);
+                if self.class_present_in(m, name) {
+                    let other = self.package_sym(m, package_name);
+                    let id = self.canonical_class(m, name, other);
+                    self.class_refs.write().insert((from, name), id);
+                    return id;
+                }
+            }
+        }
         let id = self.canonical_class(module, name, package);
         *self.class_refs.write().entry((from, name)).or_insert(id)
     }
@@ -2062,34 +2327,41 @@ impl Model {
     }
 
     fn locate(&self, entry: &ClassEntry) -> ClassSource {
-        let name = entry.name.as_str();
-        let module = self.module_entry(entry.module);
+        let (source, pending) = self.locate_name(entry.module, entry.name);
+        if let Some(path) = pending {
+            self.request_source(entry.name, path);
+        }
+        source
+    }
+
+    fn locate_name(&self, module_id: ModuleId, name: Symbol) -> (ClassSource, Option<PathBuf>) {
+        let name = name.as_str();
+        let module = self.module_entry(module_id);
         if let Some(i) = module
             .patch
             .iter()
             .copied()
             .find(|&e| self.class_path[e as usize].contains(name))
         {
-            return ClassSource::ClassPath(i);
+            return (ClassSource::ClassPath(i), None);
         }
         if module.kind == ModuleKind::Source
             && let Some(e) = module.entry
             && self.class_path[e as usize].contains(name)
         {
-            return ClassSource::ClassPath(e);
+            return (ClassSource::ClassPath(e), None);
         }
         if !module.source_dirs.is_empty()
             && let Some(source) =
                 crate::classpath::find_file(&module.source_dirs, &format!("{name}.java"))
         {
-            self.request_source(entry.name, source);
-            return ClassSource::Missing;
+            return (ClassSource::Missing, Some(source));
         }
         if let Some(e) = module.entry {
             if self.class_path[e as usize].contains(name) {
-                return ClassSource::ClassPath(e);
+                return (ClassSource::ClassPath(e), None);
             }
-            return ClassSource::Missing;
+            return (ClassSource::Missing, None);
         }
         if let Some(platform) = &self.platform {
             match module.kind {
@@ -2099,18 +2371,21 @@ impl Model {
                             image.find_resource(module.name.as_str(), &format!("{name}.class")),
                             Ok(Some(_))
                         ) {
-                            return ClassSource::Platform;
+                            return (ClassSource::Platform, None);
                         }
-                        return ClassSource::Missing;
+                        return (ClassSource::Missing, None);
                     }
-                    return match platform.class(module.name.as_str(), name) {
-                        Ok(Some(bytes)) => ClassSource::Bytes(Arc::from(&*bytes)),
-                        _ => ClassSource::Missing,
-                    };
+                    return (
+                        match platform.class(module.name.as_str(), name) {
+                            Ok(Some(bytes)) => ClassSource::Bytes(Arc::from(&*bytes)),
+                            _ => ClassSource::Missing,
+                        },
+                        None,
+                    );
                 }
                 ModuleKind::Unnamed if !self.modular => {
                     if let Ok(Some(data)) = platform.find_class(name) {
-                        return ClassSource::Bytes(Arc::from(&*data.bytes));
+                        return (ClassSource::Bytes(Arc::from(&*data.bytes)), None);
                     }
                 }
                 _ => {}
@@ -2123,14 +2398,26 @@ impl Model {
             if let Some(source) = self.find_source(name)
                 && self.source_wins(&source, found.map(|i| &self.class_path[i]), name)
             {
-                self.request_source(entry.name, source);
-                return ClassSource::Missing;
+                return (ClassSource::Missing, Some(source));
             }
             if let Some(i) = found {
-                return ClassSource::ClassPath(i as u32);
+                return (ClassSource::ClassPath(i as u32), None);
             }
         }
-        ClassSource::Missing
+        (ClassSource::Missing, None)
+    }
+
+    fn class_present_in(&self, module: ModuleId, name: Symbol) -> bool {
+        if let Some(&id) = self.class_ids.read().get(&(module, name)) {
+            if self.class_entry(id).defined.get().is_some() {
+                return true;
+            }
+            if !matches!(self.source(id), ClassSource::Missing) {
+                return true;
+            }
+        }
+        let (source, pending) = self.locate_name(module, name);
+        pending.is_some() || !matches!(source, ClassSource::Missing)
     }
 
     pub fn record_read_if_needed(&self, class: ClassId) {

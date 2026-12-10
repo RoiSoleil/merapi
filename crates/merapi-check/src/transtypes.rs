@@ -10,8 +10,8 @@ pub struct TransTypes<'a, 'b> {
     types: &'a Types<'a>,
     locals: &'b [LocalVar],
     ret: Type,
-    fields: FxHashMap<Symbol, Type>,
-    methods: FxHashMap<Symbol, (Vec<Type>, Type)>,
+    fields: FxHashMap<(Option<ClassId>, Symbol), Type>,
+    methods: FxHashMap<(Option<ClassId>, Symbol), (Vec<Type>, Type)>,
     yields: Vec<(TargetId, Type)>,
     class: Option<(ClassId, FileId)>,
     diags: Vec<Diagnostic>,
@@ -133,7 +133,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         );
     }
 
-    fn parse_one(&self, s: &str) -> (Type, usize) {
+    fn parse_one(&self, owner: Option<ClassId>, s: &str) -> (Type, usize) {
         let bytes = s.as_bytes();
         let mut dims = 0;
         while bytes.get(dims) == Some(&b'[') {
@@ -143,11 +143,14 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             Some(b'L') => {
                 let end = s[dims..].find(';').map_or(s.len(), |e| e + dims);
                 let name = &s[dims + 1..end];
-                let class = self
-                    .types
-                    .model
-                    .find_in_any_module(name)
-                    .unwrap_or_else(|| self.types.model.enter_class(ModuleId::UNNAMED, name));
+                let class = match owner {
+                    Some(owner) => self.types.model.enter_class_in(Some(owner), name),
+                    None => self
+                        .types
+                        .model
+                        .find_in_any_module(name)
+                        .unwrap_or_else(|| self.types.model.enter_class(ModuleId::UNNAMED, name)),
+                };
                 (Type::class(class), end + 1)
             }
             Some(b'V') => (Type::Void, dims + 1),
@@ -163,33 +166,33 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         (ty, len)
     }
 
-    fn field_type(&mut self, desc: Symbol) -> Type {
-        if let Some(t) = self.fields.get(&desc) {
+    fn field_type(&mut self, owner: ClassId, desc: Symbol) -> Type {
+        if let Some(t) = self.fields.get(&(Some(owner), desc)) {
             return t.clone();
         }
-        let t = self.parse_one(desc.as_str()).0;
-        self.fields.insert(desc, t.clone());
+        let t = self.parse_one(Some(owner), desc.as_str()).0;
+        self.fields.insert((Some(owner), desc), t.clone());
         t
     }
 
-    fn method_type(&mut self, desc: Symbol) -> (Vec<Type>, Type) {
-        if let Some(t) = self.methods.get(&desc) {
+    fn method_type(&mut self, owner: ClassId, desc: Symbol) -> (Vec<Type>, Type) {
+        if let Some(t) = self.methods.get(&(Some(owner), desc)) {
             return t.clone();
         }
         let s = desc.as_str();
         let mut params = Vec::new();
         let mut i = 1;
         while i < s.len() && s.as_bytes()[i] != b')' {
-            let (t, len) = self.parse_one(&s[i..]);
+            let (t, len) = self.parse_one(Some(owner), &s[i..]);
             if len == 0 {
                 break;
             }
             params.push(t);
             i += len;
         }
-        let ret = self.parse_one(s.get(i + 1..).unwrap_or("V")).0;
+        let ret = self.parse_one(Some(owner), s.get(i + 1..).unwrap_or("V")).0;
         let out = (params, ret);
-        self.methods.insert(desc, out.clone());
+        self.methods.insert((Some(owner), desc), out.clone());
         out
     }
 
@@ -255,10 +258,10 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 receiver, field, ..
             } => {
                 self.sub_erased(receiver);
-                e.ty = self.field_type(field.descriptor);
+                e.ty = self.field_type(field.owner, field.descriptor);
             }
             ExprKind::StaticField { field, .. } => {
-                e.ty = self.field_type(field.descriptor);
+                e.ty = self.field_type(field.owner, field.descriptor);
             }
             ExprKind::ArrayElement { array, index } => {
                 self.sub_erased(array);
@@ -324,7 +327,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 if let Some(r) = receiver {
                     self.sub_erased(r);
                 }
-                let (declared, ret) = self.method_type(method.descriptor);
+                let (declared, ret) = self.method_type(method.owner, method.descriptor);
                 let pts: Vec<Type> = if param_types.len() == args.len() {
                     param_types.iter().map(|t| self.erase(t)).collect()
                 } else {
@@ -345,7 +348,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let pts: Vec<Type> = if param_types.len() == args.len() {
                     param_types.iter().map(|t| self.erase(t)).collect()
                 } else {
-                    self.method_type(ctor.descriptor).0
+                    self.method_type(ctor.owner, ctor.descriptor).0
                 };
                 for (a, p) in args.iter_mut().zip(pts.iter()) {
                     let v = take(a);
@@ -670,7 +673,7 @@ impl TransTypes<'_, '_> {
                 at += 1;
                 continue;
             }
-            let (ty, len) = self.parse_one(&desc[at..]);
+            let (ty, len) = self.parse_one(Some(m.owner), &desc[at..]);
             if len == 0 || self.hides(from, &ty) {
                 return len != 0;
             }
@@ -750,7 +753,7 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) -> Vec<Diagnosti
             } => {
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
                 tt.class = class;
-                let pt = tt.field_type(field.descriptor);
+                let pt = tt.field_type(field.owner, field.descriptor);
                 let v = take(value);
                 *value = tt.expr(v, Some(&pt));
                 diags.append(&mut tt.diags);

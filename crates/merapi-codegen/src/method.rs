@@ -537,8 +537,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         args: &'u [Expr],
     ) {
         let saved = self.open_scope();
-        let params =
-            merapi_check::lower::descriptor_types(self.model, method.descriptor.as_str()).0;
+        let params = merapi_check::lower::descriptor_types(
+            self.model,
+            Some(method.owner),
+            method.descriptor.as_str(),
+        )
+        .0;
         let mut temps = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let ty = params

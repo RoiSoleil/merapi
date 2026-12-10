@@ -1232,7 +1232,11 @@ pub fn compile(
         }
         let mut structure = setup.diagnostics.clone();
         structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
-        structure.extend(crate::modules::structure_diagnostics(&model, &units));
+        structure.extend(crate::modules::structure_diagnostics(
+            &model,
+            &units,
+            options.mode == merapi_diag::Mode::Ecj,
+        ));
         reporter.emit(&structure);
         if system_option == Some("none") && source_level >= 9 && model.module("java.base").is_none()
         {

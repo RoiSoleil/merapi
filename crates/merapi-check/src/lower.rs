@@ -138,8 +138,8 @@ enum AccessKind {
     IncDec(bool, bool, PrimitiveType),
 }
 
-pub fn descriptor_types(model: &Model, desc: &str) -> (Vec<Type>, Type) {
-    fn one(model: &Model, s: &str) -> (Type, usize) {
+pub fn descriptor_types(model: &Model, owner: Option<ClassId>, desc: &str) -> (Vec<Type>, Type) {
+    fn one(model: &Model, owner: Option<ClassId>, s: &str) -> (Type, usize) {
         let bytes = s.as_bytes();
         let mut dims = 0;
         while bytes.get(dims) == Some(&b'[') {
@@ -149,9 +149,12 @@ pub fn descriptor_types(model: &Model, desc: &str) -> (Vec<Type>, Type) {
             Some(b'L') => {
                 let end = s[dims..].find(';').map_or(s.len(), |e| e + dims);
                 let name = &s[dims + 1..end];
-                let class = model
-                    .find_in_any_module(name)
-                    .unwrap_or_else(|| model.enter_class(merapi_model::ModuleId::UNNAMED, name));
+                let class = match owner {
+                    Some(owner) => model.enter_class_in(Some(owner), name),
+                    None => model.find_in_any_module(name).unwrap_or_else(|| {
+                        model.enter_class(merapi_model::ModuleId::UNNAMED, name)
+                    }),
+                };
                 (Type::class(class), end + 1)
             }
             Some(b'V') => (Type::Void, dims + 1),
@@ -170,14 +173,14 @@ pub fn descriptor_types(model: &Model, desc: &str) -> (Vec<Type>, Type) {
     let mut params = Vec::new();
     let mut i = 1;
     while i < desc.len() && desc.as_bytes()[i] != b')' {
-        let (t, len) = one(model, &desc[i..]);
+        let (t, len) = one(model, owner, &desc[i..]);
         if len == 0 {
             break;
         }
         params.push(t);
         i += len;
     }
-    let ret = one(model, desc.get(i + 1..).unwrap_or("V")).0;
+    let ret = one(model, owner, desc.get(i + 1..).unwrap_or("V")).0;
     (params, ret)
 }
 
@@ -436,7 +439,12 @@ impl Rewriter<'_> {
             param_types: param_types.into_boxed_slice(),
         };
         if !matches!(kind, AccessKind::Method) && !e.ty.is_primitive() {
-            let stored = descriptor_types(self.model, &format!("(){}", target.descriptor)).1;
+            let stored = descriptor_types(
+                self.model,
+                Some(target.owner),
+                &format!("(){}", target.descriptor),
+            )
+            .1;
             if stored != e.ty.erasure(self.model) {
                 let view = std::mem::replace(&mut e.ty, stored);
                 let pos = e.pos;
@@ -523,7 +531,8 @@ impl Rewriter<'_> {
                 let n = self.access_count[owner];
                 self.access_count[owner] += 1;
                 let name = Symbol::intern(&format!("access${n}01"));
-                let (params, ret) = descriptor_types(self.model, target.descriptor.as_str());
+                let (params, ret) =
+                    descriptor_types(self.model, Some(target.owner), target.descriptor.as_str());
                 let d = target.descriptor.as_str();
                 let descriptor =
                     Symbol::intern(&format!("(L{};{}", self.model.class_name(class), &d[1..]));
@@ -1492,7 +1501,12 @@ pub fn lower_nest(
         let stored = |receiver: Box<Expr>| {
             let mut f = field(receiver);
             if !a.ret.is_primitive() {
-                f.ty = descriptor_types(model, &format!("(){}", a.target.descriptor)).1;
+                f.ty = descriptor_types(
+                    model,
+                    Some(a.target.owner),
+                    &format!("(){}", a.target.descriptor),
+                )
+                .1;
             }
             Box::new(f)
         };

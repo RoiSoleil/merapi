@@ -774,7 +774,7 @@ impl<'a, 't> Tp<'a, 't> {
     fn accessor_return(&self, m: &MemberRef) -> Type {
         let d = m.descriptor.as_str();
         let ret = d.split(')').nth(1).unwrap_or("V");
-        descriptor_type(self.types, ret)
+        descriptor_type(self.types, Some(m.owner), ret)
     }
 
     fn guard(&mut self, g: Guard) -> Expr {
@@ -1524,18 +1524,21 @@ impl<'a, 't> Tp<'a, 't> {
     }
 }
 
-fn descriptor_type(types: &Types<'_>, d: &str) -> Type {
+fn descriptor_type(types: &Types<'_>, owner: Option<ClassId>, d: &str) -> Type {
     let bytes = d.as_bytes();
     match bytes.first() {
         Some(b'L') => {
             let name = &d[1..d.len() - 1];
-            Type::class(types.model.find_in_any_module(name).unwrap_or_else(|| {
-                types
-                    .model
-                    .enter_class(merapi_model::ModuleId::UNNAMED, name)
-            }))
+            Type::class(match owner {
+                Some(owner) => types.model.enter_class_in(Some(owner), name),
+                None => types.model.find_in_any_module(name).unwrap_or_else(|| {
+                    types
+                        .model
+                        .enter_class(merapi_model::ModuleId::UNNAMED, name)
+                }),
+            })
         }
-        Some(b'[') => Type::array(descriptor_type(types, &d[1..])),
+        Some(b'[') => Type::array(descriptor_type(types, owner, &d[1..])),
         Some(&c) => PrimitiveType::from_descriptor(c).map_or(Type::Void, Type::Primitive),
         None => Type::Void,
     }

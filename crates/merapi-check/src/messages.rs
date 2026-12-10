@@ -2632,6 +2632,22 @@ pub const DUPLICATE_PROVIDES: MessageKey = MessageKey {
     raw: "compiler.err.duplicate.provides: {0}, {1}",
 };
 
+pub const PACKAGE_CLASH_FROM_REQUIRES: MessageKey = MessageKey {
+    code: "M3043",
+    merapi: "module `{0}` reads package `{1}` from both `{2}` and `{3}`",
+    javac: "module {0} reads package {1} from both {2} and {3}",
+    ecj: "module `{0}` reads package `{1}` from both `{2}` and `{3}`",
+    raw: "compiler.err.package.clash.from.requires: {0}, {1}, {2}, {3}",
+};
+
+pub const PACKAGE_CLASH_FROM_REQUIRES_IN_UNNAMED: MessageKey = MessageKey {
+    code: "M3044",
+    merapi: "the unnamed module reads package `{0}` from both `{1}` and `{2}`",
+    javac: "the unnamed module reads package {0} from both {1} and {2}",
+    ecj: "the unnamed module reads package `{0}` from both `{1}` and `{2}`",
+    raw: "compiler.err.package.clash.from.requires.in.unnamed: {0}, {1}, {2}",
+};
+
 pub const SERVICE_IMPLEMENTATION_IS_ABSTRACT: MessageKey = MessageKey {
     code: "M3017",
     merapi: "the service implementation `{0}` is abstract",

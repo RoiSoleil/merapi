@@ -540,6 +540,7 @@ pub fn structure_diagnostics(
     module: ModuleId,
     file: FileId,
     root: &ast::CompilationUnit,
+    ecj: bool,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let Some(md) = root.module() else {
@@ -597,6 +598,19 @@ pub fn structure_diagnostics(
                 package_structure(model, file, &names, true, &mut opens, &mut out);
             }
             _ => {}
+        }
+    }
+    if !ecj {
+        let start = md.syntax().text_range().start();
+        for (package, first, second) in model.visible_package_clashes(module) {
+            out.push(
+                Diagnostic::error(messages::PACKAGE_CLASH_FROM_REQUIRES)
+                    .arg(model.module_name(module).to_string())
+                    .arg(package.as_str().replace('/', "."))
+                    .arg(model.module_name(first).to_string())
+                    .arg(model.module_name(second).to_string())
+                    .at(Span::new(file, TextRange::empty(start))),
+            );
         }
     }
     out

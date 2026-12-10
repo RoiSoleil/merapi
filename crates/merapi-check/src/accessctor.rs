@@ -201,7 +201,7 @@ fn access_body(
     access: &MemberRef,
     pos: TextSize,
 ) -> MethodUnit {
-    let (params, _) = descriptor_types(model, access.descriptor.as_str());
+    let (params, _) = descriptor_types(model, Some(owner), access.descriptor.as_str());
     let locals: Vec<LocalVar> = params
         .iter()
         .enumerate()
@@ -216,7 +216,7 @@ fn access_body(
         })
         .collect();
     let ids: Vec<LocalId> = (0..params.len()).map(|i| LocalId(i as u32)).collect();
-    let (ctor_params, _) = descriptor_types(model, ctor.descriptor.as_str());
+    let (ctor_params, _) = descriptor_types(model, Some(ctor.owner), ctor.descriptor.as_str());
     let args: Vec<Expr> = (0..ctor_params.len())
         .map(|i| Expr::new(ExprKind::Local(LocalId(i as u32)), params[i].clone(), pos))
         .collect();
