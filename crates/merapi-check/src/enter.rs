@@ -3219,6 +3219,7 @@ impl Sources {
                 identity_params: 0,
                 annotation_types: Box::new([]),
                 parameter_annotation_types: Box::new([]),
+                receiver_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::RecordCanonical);
         }
@@ -3269,6 +3270,7 @@ impl Sources {
                 identity_params: 0,
                 annotation_types: Box::new([]),
                 parameter_annotation_types: Box::new([]),
+                receiver_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::EnumValues);
             let string = self.syms.string_type();
@@ -3292,6 +3294,7 @@ impl Sources {
                 identity_params: 0,
                 annotation_types: Box::new([]),
                 parameter_annotation_types: Box::new([]),
+                receiver_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::EnumValueOf);
         }
@@ -3330,6 +3333,7 @@ impl Sources {
                 identity_params: 0,
                 annotation_types: Box::new([]),
                 parameter_annotation_types: Box::new([]),
+                receiver_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::DefaultConstructor);
         } else if !has_ctor && !class.is_interface {
@@ -3353,6 +3357,7 @@ impl Sources {
                 identity_params: 0,
                 annotation_types: Box::new([]),
                 parameter_annotation_types: Box::new([]),
+                receiver_annotation_types: Box::new([]),
             });
             method_sources.push(MethodSource::DefaultConstructor);
         }
@@ -3601,6 +3606,7 @@ impl Sources {
                             identity_params: 0,
                             annotation_types: Box::new([]),
                             parameter_annotation_types: Box::new([]),
+                            receiver_annotation_types: Box::new([]),
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3726,6 +3732,7 @@ impl Sources {
                             identity_params: 0,
                             annotation_types: Box::new([]),
                             parameter_annotation_types: Box::new([]),
+                            receiver_annotation_types: Box::new([]),
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3812,6 +3819,7 @@ impl Sources {
                             identity_params: 0,
                             annotation_types: Box::new([]),
                             parameter_annotation_types: Box::new([]),
+                            receiver_annotation_types: Box::new([]),
                         });
                         method_sources.push(MethodSource::Declared {
                             member: member_index,
@@ -3933,6 +3941,7 @@ impl Sources {
                     identity_params: 0,
                     annotation_types: Box::new([]),
                     parameter_annotation_types: Box::new([]),
+                    receiver_annotation_types: Box::new([]),
                 });
                 method_sources.push(source);
             }
@@ -3955,6 +3964,7 @@ impl Sources {
                     identity_params: 0,
                     annotation_types: Box::new([]),
                     parameter_annotation_types: Box::new([]),
+                    receiver_annotation_types: Box::new([]),
                 });
                 method_sources.push(MethodSource::RecordAccessor { component: i });
             }

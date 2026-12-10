@@ -29,6 +29,7 @@ pub const WRAPPER: u8 = 4;
 pub struct Call {
     pub is_static: bool,
     pub closing: bool,
+    pub owning_receiver: bool,
     pub close_helper: usize,
     pub fluent: bool,
     pub files: bool,
@@ -57,7 +58,7 @@ pub struct Facts {
     pub closeables: FxHashMap<TextSize, u8>,
     pub null_typed: FxHashSet<TextSize>,
     pub calls: FxHashMap<TextSize, Call>,
-    pub owning_calls: FxHashMap<TextSize, (u8, Vec<u8>)>,
+    pub owning_calls: FxHashMap<TextSize, (u8, Vec<u8>, u8)>,
     pub method_tags: FxHashMap<TextSize, u8>,
     pub owning_params: FxHashSet<TextSize>,
     pub owning_simple: String,
@@ -220,12 +221,14 @@ impl OwningNames<'_> {
         out
     }
 
-    fn decl_tags(&self, decl: &merapi_syntax::SyntaxNode) -> (u8, Vec<(TextSize, u8)>) {
+    fn decl_tags(&self, decl: &merapi_syntax::SyntaxNode) -> (u8, Vec<(TextSize, u8)>, u8) {
         use merapi_syntax::ast::{AstNode, Modifiers, Parameter, ParameterList};
         let mods = decl.children().find_map(Modifiers::cast);
-        let params = decl
-            .children()
-            .find_map(ParameterList::cast)
+        let list = decl.children().find_map(ParameterList::cast);
+        let receiver = list.as_ref().and_then(|l| l.receiver()).map_or(0, |r| {
+            self.tags(r.syntax().children().find_map(Modifiers::cast))
+        });
+        let params = list
             .map(|l| {
                 l.params()
                     .map(|p: Parameter| {
@@ -237,7 +240,7 @@ impl OwningNames<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        (self.tags(mods), params)
+        (self.tags(mods), params, receiver)
     }
 
     fn members(&self, class: merapi_model::ClassId) -> Vec<merapi_syntax::SyntaxNode> {
@@ -330,7 +333,7 @@ impl OwningNames<'_> {
         class: merapi_model::ClassId,
         name: &str,
         count: usize,
-    ) -> Option<(u8, Vec<u8>)> {
+    ) -> Option<(u8, Vec<u8>, u8)> {
         use merapi_syntax::SyntaxKind::*;
         use merapi_syntax::ast::{AstNode, MethodDecl};
         for m in self.members(class) {
@@ -345,9 +348,9 @@ impl OwningNames<'_> {
             if !matches_name {
                 continue;
             }
-            let (tags, params) = self.decl_tags(&m);
+            let (tags, params, receiver) = self.decl_tags(&m);
             if params.len() == count {
-                return Some((tags, params.into_iter().map(|(_, t)| t).collect()));
+                return Some((tags, params.into_iter().map(|(_, t)| t).collect(), receiver));
             }
         }
         if self.sources.class_index(class).is_none()
@@ -367,7 +370,11 @@ impl OwningNames<'_> {
                                 .map_or(0, |names| self.tags_from_symbols(names))
                         })
                         .collect();
-                    return Some((self.tags_from_symbols(&m.annotation_types), params));
+                    return Some((
+                        self.tags_from_symbols(&m.annotation_types),
+                        params,
+                        self.tags_from_symbols(&m.receiver_annotation_types),
+                    ));
                 }
             }
         }
@@ -751,9 +758,12 @@ impl Collect<'_> {
             } else {
                 0
             };
+            let mut owning_receiver = false;
             if let Some(o) = self.owning
                 && let Some(tags) = o.lookup(declaring, name, args.len())
             {
+                owning_receiver = tags.2 & super::leak::TAG_OWNING != 0
+                    && self.types.is_subtype(&Type::class(declaring), &auto);
                 self.facts.owning_calls.insert(e.pos, tags);
             }
             let fluent = !is_static && self.fluent(declaring, &e.ty);
@@ -762,6 +772,7 @@ impl Collect<'_> {
                 Call {
                     is_static,
                     closing,
+                    owning_receiver,
                     close_helper,
                     fluent,
                     files: owner == "java.nio.file.Files",
@@ -1051,7 +1062,7 @@ pub fn collect(
             }
             facts.field_infos.extend(o.owning_field_infos(types, unit));
             for m in o.members(unit.class) {
-                let (tags, params) = o.decl_tags(&m);
+                let (tags, params, _) = o.decl_tags(&m);
                 if tags != 0 {
                     facts.method_tags.insert(m.text_range().start(), tags);
                 }

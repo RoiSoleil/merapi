@@ -48,6 +48,7 @@ pub struct MethodInfo {
     pub identity_params: u64,
     pub annotation_types: Box<[Symbol]>,
     pub parameter_annotation_types: Box<[Box<[Symbol]>]>,
+    pub receiver_annotation_types: Box<[Symbol]>,
 }
 
 impl MethodInfo {

@@ -196,7 +196,7 @@ impl Walker<'_> {
             return;
         };
         if !call.is_static {
-            if call.closing
+            if (call.closing || call.owning_receiver)
                 && let Some(r) = recv
             {
                 self.rl_record_calling_close(r, flow);
@@ -479,14 +479,14 @@ impl Walker<'_> {
         self.facts
             .owning_calls
             .get(&key(call))
-            .map_or(0, |(m, _)| *m)
+            .map_or(0, |(m, _, _)| *m)
     }
 
     fn rl_param_tags(&self, call: &SyntaxNode, rank: usize) -> u8 {
         self.facts
             .owning_calls
             .get(&key(call))
-            .and_then(|(_, p)| p.get(rank.min(p.len().saturating_sub(1))).copied())
+            .and_then(|(_, p, _)| p.get(rank.min(p.len().saturating_sub(1))).copied())
             .unwrap_or(0)
     }
 

@@ -903,6 +903,7 @@ fn read_class_inner(
         let mut identity_vars = 0u64;
         let mut method_annotation_types: Vec<Symbol> = Vec::new();
         let mut merged_parameter_annotation_types: Vec<Vec<Symbol>> = Vec::new();
+        let mut receiver_annotation_types: Vec<Symbol> = Vec::new();
         if let Some(c) = collector.as_mut() {
             c.begin_method(mname, mdesc, m.access_flags);
         }
@@ -950,6 +951,16 @@ fn read_class_inner(
                 Attribute::RuntimeVisibleTypeAnnotations(a)
                 | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
                     identity_type_params(cp, &a, 0x01, &mut identity_vars)?;
+                    if collect_annotations {
+                        for ta in a.iter() {
+                            let ta = ta.map_err(fmt_err)?;
+                            if ta.target_type == 0x15 {
+                                receiver_annotation_types.push(sym(cp
+                                    .utf8(ta.annotation.type_index)
+                                    .map_err(fmt_err)?)?);
+                            }
+                        }
+                    }
                 }
                 Attribute::MethodParameters(table) => {
                     has_method_parameters = true;
@@ -1053,6 +1064,15 @@ fn read_class_inner(
             Box::new([])
         } else {
             let total = merged_parameter_annotation_types.len();
+            if receiver_annotation_types.is_empty()
+                && total == param_count + 1
+                && !(has_outer_instance && mname.as_str() == "<init>")
+            {
+                receiver_annotation_types = merged_parameter_annotation_types
+                    .first()
+                    .cloned()
+                    .unwrap_or_default();
+            }
             let mut aligned: Vec<Box<[Symbol]>> = (0..param_count)
                 .map(|_| Box::new([]) as Box<[Symbol]>)
                 .collect();
@@ -1093,6 +1113,7 @@ fn read_class_inner(
             identity_params: identity_mask,
             annotation_types: method_annotation_types.into_boxed_slice(),
             parameter_annotation_types,
+            receiver_annotation_types: receiver_annotation_types.into_boxed_slice(),
         });
     }
 
