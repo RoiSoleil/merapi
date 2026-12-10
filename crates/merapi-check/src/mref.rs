@@ -133,6 +133,8 @@ fn mref_key(pos: TextSize) -> u32 {
     u32::from(pos) | 0x8000_0000
 }
 
+type BadNullArg = (ClassId, usize, bool);
+
 impl<'a, 'c> Attr<'a, 'c> {
     fn ident_outer(&self, class: ClassId, node: &merapi_syntax::SyntaxNode) -> Option<Type> {
         if self.types().type_params(class).is_empty() {
@@ -381,7 +383,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let ctor = cands.first().is_some_and(|c| c.name.as_str() == "<init>");
         for phase in 0..3 {
             let mut applicable = false;
-            let mut bad_nulls: Vec<(ClassId, usize, bool)> = Vec::new();
+            let mut bad_nulls: Vec<BadNullArg> = Vec::new();
             let mut clean_formals: Vec<Vec<bool>> = Vec::new();
             for c in cands {
                 if c.bad_type_args.is_some() {
@@ -453,7 +455,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         is_varargs: bool,
         args: &[Option<Type>],
         phase: u8,
-    ) -> Result<(bool, Option<(ClassId, usize, bool)>), ClassId> {
+    ) -> Result<(bool, Option<BadNullArg>), ClassId> {
         let Some(mt) = self.types().mt else {
             return Ok((false, None));
         };
