@@ -155,7 +155,9 @@ fn call(
         )))
     };
     let held = attach.clone();
+    native_debug_log("MerapiNative.compile call strings/context_loader done");
     let result = compile(args, home, listener, attach, task);
+    native_debug_log("MerapiNative.compile call compile done");
     drop(held);
     let out = env.new_object_array(4, "java/lang/Object", JObject::null())?;
     let exit = env.new_string(result.exit.to_string())?;
@@ -166,7 +168,34 @@ fn call(
     env.set_object_array_element(&out, 2, &stderr)?;
     let diagnostics = string_array(env, &fields(&result.diagnostics))?;
     env.set_object_array_element(&out, 3, &diagnostics)?;
+    native_debug_log("MerapiNative.compile call result array done");
     Ok(out.into_raw())
+}
+
+fn native_debug() -> bool {
+    std::env::var_os("MERAPI_NATIVE_DEBUG").is_some_and(|value| value != "0")
+}
+
+fn native_debug_log(message: &str) {
+    if native_debug() {
+        eprintln!("merapi-native-debug: {message}");
+    }
+}
+
+fn pending_exception_text(env: &mut JNIEnv) -> String {
+    let fallback = jni::errors::Error::JavaException.to_string();
+    let Ok(throwable) = env.exception_occurred() else {
+        let _ = env.exception_clear();
+        return fallback;
+    };
+    let _ = env.exception_clear();
+    let text = env
+        .call_method(&throwable, "toString", "()Ljava/lang/String;", &[])
+        .and_then(|v| v.l())
+        .ok()
+        .and_then(|o| env.get_string(&JString::from(o)).ok().map(String::from));
+    let _ = env.exception_clear();
+    text.unwrap_or(fallback)
 }
 
 fn boundary<T>(
@@ -177,17 +206,16 @@ fn boundary<T>(
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(env)));
     let message = match outcome {
         Ok(Ok(value)) => return value,
-        Ok(Err(jni::errors::Error::JavaException)) => return none,
+        Ok(Err(jni::errors::Error::JavaException)) => {
+            let text = pending_exception_text(env);
+            native_debug_log(&format!("boundary pending JNI exception: {text}"));
+            text
+        }
         Ok(Err(error)) => error.to_string(),
         Err(payload) => format!("Merapi stopped unexpectedly: {}", panic_text(&*payload)),
     };
     let _ = env.throw_new("java/lang/IllegalStateException", message);
     none
-}
-
-#[cfg(target_os = "macos")]
-fn native_debug() -> bool {
-    std::env::var_os("MERAPI_NATIVE_DEBUG").is_some_and(|value| value != "0")
 }
 
 #[cfg(target_os = "macos")]

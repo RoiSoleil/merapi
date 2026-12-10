@@ -216,6 +216,16 @@ fn java_error(env: &mut JNIEnv, error: jni::errors::Error) -> JvmError {
     JvmError::Java(text.unwrap_or_else(|| error.to_string()))
 }
 
+fn native_debug() -> bool {
+    std::env::var_os("MERAPI_NATIVE_DEBUG").is_some_and(|value| value != "0")
+}
+
+fn native_debug_log(message: &str) {
+    if native_debug() {
+        eprintln!("merapi-native-debug: {message}");
+    }
+}
+
 fn string_array<'l>(
     env: &mut JNIEnv<'l>,
     items: &[String],
@@ -266,7 +276,9 @@ fn system_loader<'l>(env: &mut JNIEnv<'l>) -> jni::errors::Result<JObject<'l>> {
 
 fn define_bridge(env: &mut JNIEnv) -> jni::errors::Result<GlobalRef> {
     let system = system_loader(env)?;
-    bridge_loader(env, &system, &system)
+    let loader = bridge_loader(env, &system, &system)?;
+    native_debug_log("define_bridge done");
+    Ok(loader)
 }
 
 fn bridge_loader(
@@ -321,6 +333,7 @@ fn attached_bridge(
         &[JValue::Object(&system)],
     )?;
     let loader = bridge_loader(env, &defining, &system)?;
+    native_debug_log("attached_bridge define_bridge done");
     let bridge = env
         .call_method(
             loader.as_obj(),
@@ -330,6 +343,7 @@ fn attached_bridge(
         )?
         .l()?;
     let tool = env.find_class("com/sun/tools/javac/api/JavacTool")?;
+    native_debug_log("attached_bridge find_class JavacTool done");
     let compiler = env
         .call_method(&tool, "getModule", "()Ljava/lang/Module;", &[])?
         .l()?;
@@ -494,6 +508,7 @@ fn run_process(
         return Err(jni::errors::Error::JavaException);
     }
     let host = load_class(env, loader, "org.merapi.bridge.Host")?;
+    native_debug_log("run_process load_class Host done");
     let options = string_array(env, &request.options)?;
     let files = string_array(env, &request.files)?;
     let names = string_array(env, &request.class_names)?;
@@ -511,6 +526,7 @@ fn run_process(
             ],
         )?
         .l()?;
+    native_debug_log("run_process Host.process done");
     decode(env, JObjectArray::from(result))
 }
 
@@ -672,6 +688,7 @@ extern "system" fn err_callback<'l>(env: JNIEnv<'l>, _class: JClass<'l>, bytes: 
 
 fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Result<()> {
     let host = load_class(env, loader, "org.merapi.bridge.Host")?;
+    native_debug_log("register_callbacks load_class Host done");
     env.register_native_methods(
         host,
         &[
@@ -686,7 +703,9 @@ fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Resu
                 fn_ptr: err_callback as *mut c_void,
             },
         ],
-    )
+    )?;
+    native_debug_log("register_callbacks done");
+    Ok(())
 }
 
 pub struct Pending {
