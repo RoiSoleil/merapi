@@ -356,6 +356,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let args: Vec<Option<Type>> = args.iter().cloned().map(Some).collect();
         self.check_bad_args(&info.params, info.is_varargs(), &args, phase)
+            .map(|(ok, _)| ok)
     }
 
     pub(crate) fn invoke_bad_candidate(
@@ -377,16 +378,40 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (poly.get(i).is_none_or(Option::is_none) && !e.is_error()).then(|| e.ty.clone())
             })
             .collect();
+        let ctor = cands.first().is_some_and(|c| c.name.as_str() == "<init>");
         for phase in 0..3 {
             let mut applicable = false;
+            let mut bad_nulls: Vec<(ClassId, usize, bool)> = Vec::new();
+            let mut clean_formals: Vec<Vec<bool>> = Vec::new();
             for c in cands {
                 if c.bad_type_args.is_some() {
                     continue;
                 }
                 match self.check_bad_args(&c.params, c.varargs, &args, phase) {
                     Err(class) => return Some(class),
-                    Ok(ok) => applicable |= ok,
+                    Ok((ok, cand_bad_null)) => {
+                        applicable |= ok;
+                        if ok {
+                            match cand_bad_null {
+                                Some(bad) => bad_nulls.push(bad),
+                                None => clean_formals.push(self.formal_array_flags(
+                                    &c.params,
+                                    c.varargs,
+                                    args.len(),
+                                    phase,
+                                )),
+                            }
+                        }
+                    }
                 }
+            }
+            let bad = bad_nulls.iter().find(|(_, idx, is_array)| {
+                clean_formals
+                    .iter()
+                    .any(|flags| !is_array || flags.get(*idx).copied().unwrap_or(false))
+            });
+            if !ctor && let Some((class, _, _)) = bad {
+                return Some(*class);
             }
             if applicable {
                 break;
@@ -395,28 +420,56 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
+    fn formal_array_flags(
+        &self,
+        params: &[Type],
+        _is_varargs: bool,
+        nargs: usize,
+        phase: u8,
+    ) -> Vec<bool> {
+        let varargs = phase == 2;
+        let fixed = if varargs {
+            params.len().saturating_sub(1)
+        } else {
+            params.len()
+        };
+        (0..nargs)
+            .map(|i| {
+                let formal = if i < fixed {
+                    params.get(i).cloned()
+                } else {
+                    params
+                        .last()
+                        .and_then(|t| self.types().mt.and_then(|mt| mt.elemtype(t)))
+                };
+                matches!(formal, Some(Type::Array(_)))
+            })
+            .collect()
+    }
+
     fn check_bad_args(
         &self,
         params: &[Type],
         is_varargs: bool,
         args: &[Option<Type>],
         phase: u8,
-    ) -> Result<bool, ClassId> {
+    ) -> Result<(bool, Option<(ClassId, usize, bool)>), ClassId> {
         let Some(mt) = self.types().mt else {
-            return Ok(false);
+            return Ok((false, None));
         };
         let varargs = phase == 2;
         if varargs && (!is_varargs || params.is_empty()) {
-            return Ok(false);
+            return Ok((false, None));
         }
         if !varargs && args.len() != params.len() {
-            return Ok(false);
+            return Ok((false, None));
         }
         let fixed = if varargs {
             params.len() - 1
         } else {
             params.len()
         };
+        let mut bad_null = None;
         for (i, a) in args.iter().enumerate() {
             let Some(a) = a else {
                 continue;
@@ -426,12 +479,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 match params.last().and_then(|t| mt.elemtype(t)) {
                     Some(t) => t,
-                    None => return Ok(false),
+                    None => return Ok((false, None)),
                 }
             };
-            if !matches!(a, Type::Null)
-                && let Some(class) = self.bad_class_of(&formal)
-            {
+            if matches!(a, Type::Null) {
+                if let Some(class) = self.bad_class_of(&formal) {
+                    bad_null.get_or_insert((class, i, matches!(formal, Type::Array(_))));
+                }
+            } else if let Some(class) = self.bad_class_of(&formal) {
                 return Err(class);
             }
             let (a, f) = (mt.erasure(a), mt.erasure(&formal));
@@ -442,10 +497,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 mt.is_convertible(&a, &f, &mut warn)
             };
             if !ok {
-                return Ok(false);
+                return Ok((false, None));
             }
         }
-        Ok(args.len() >= fixed)
+        let applicable = args.len() >= fixed;
+        Ok((applicable, applicable.then_some(bad_null).flatten()))
     }
 
     fn mref_name(m: &ast::MethodRef) -> Option<String> {

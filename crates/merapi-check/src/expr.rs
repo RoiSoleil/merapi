@@ -128,7 +128,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() {
             return v;
         }
-        let (params, method, args): (&[Type], Option<&MemberRef>, &[Expr]) = match &v.kind {
+        let mut eff = &v;
+        while let ExprKind::Seq { then, .. } = &eff.kind {
+            eff = then;
+        }
+        let (params, method, args): (&[Type], Option<&MemberRef>, &[Expr]) = match &eff.kind {
             ExprKind::Invoke {
                 param_types,
                 method,

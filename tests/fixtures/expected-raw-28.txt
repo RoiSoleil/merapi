@@ -951,3 +951,13 @@ basic/type-annotations-mref-intersection
 basic/inherited-default-head
 errors/bad-class-file-truncated-supertype
 basic/inference-boxing-phases
+errors/bad-class-file-param-null-contention
+errors/bad-class-file-param-null-incomparable
+errors/bad-class-file-param-null-alone
+errors/bad-class-file-param-null-contention-implicit
+errors/bad-class-file-param-null-alone-implicit
+errors/bad-class-file-param-null-instance-contention
+errors/bad-class-file-param-null-instance-alone
+errors/bad-class-file-param-null-array-vs-object
+errors/bad-class-file-param-null-varargs-vs-object
+errors/bad-class-file-param-null-array-vs-array
