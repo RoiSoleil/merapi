@@ -75,6 +75,17 @@ pub fn windows_path_string(input: &str) -> String {
         },
         None => Cow::Borrowed(input),
     };
+    if let Some((jar, entry)) = input.rsplit_once('(')
+        && entry.starts_with(['/', '\\'])
+        && entry.ends_with(')')
+        && !entry[..entry.len() - 1].contains(')')
+    {
+        return format!(
+            "{}({})",
+            windows_path_string(jar),
+            entry[..entry.len() - 1].replace('\\', "/")
+        );
+    }
     let Some((mut out, off)) = windows_root(&input) else {
         return input.replace('/', "\\");
     };
@@ -135,6 +146,20 @@ mod tests {
         );
         assert_eq!(windows_path_string("H.java"), "H.java");
         assert_eq!(windows_path_string(""), "");
+        assert_eq!(
+            windows_path_string("lib.jar(/q/Old.class)"),
+            "lib.jar(/q/Old.class)"
+        );
+        assert_eq!(
+            windows_path_string("C:/work/lib.jar(/p/C.class)"),
+            "C:\\work\\lib.jar(/p/C.class)"
+        );
+        assert_eq!(
+            windows_path_string("C:\\work\\lib.jar(\\p\\C.class)"),
+            "C:\\work\\lib.jar(/p/C.class)"
+        );
+        assert_eq!(windows_path_string("dir(1)/H.java"), "dir(1)\\H.java");
+        assert_eq!(windows_path_string("a(/b)/H.java"), "a(\\b)\\H.java");
     }
 
     #[cfg(not(windows))]
