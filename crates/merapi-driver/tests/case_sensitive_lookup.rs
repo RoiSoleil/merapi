@@ -77,3 +77,84 @@ fn package_named_like_a_class_matches_javac() {
         &["-cp", "lib", "-sourcepath", "src", "app/a/type/Usage.java"],
     );
 }
+
+#[test]
+fn same_package_type_shadows_on_demand_import_without_compiling_it() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    write(
+        root,
+        "src/p1/CenterLayout.java",
+        "package p1;\nclass CenterLayout { int fromP1; }\n",
+    );
+    write(
+        root,
+        "src/p1/Other.java",
+        "package p1;\nclass Other { int x; }\n",
+    );
+    write(
+        root,
+        "src/p2/CenterLayout.java",
+        "package p2;\nclass CenterLayout { int fromP2; }\n",
+    );
+    write(
+        root,
+        "src/p2/Use.java",
+        "package p2;\nimport p1.*;\nclass Use { CenterLayout y; }\n",
+    );
+    let run = |out: &str, command: &mut Command| {
+        let output = command
+            .current_dir(root)
+            .args([
+                "-sourcepath",
+                "src",
+                "-d",
+                out,
+                "src/p2/Use.java",
+                "src/p1/Other.java",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run("javac-out", &mut Command::new(jdk.javac()));
+    run(
+        "merapi-out",
+        &mut Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .arg("--mode=javac")
+            .env("JAVA_HOME", &jdk.home),
+    );
+    fn classes(dir: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(&d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    out.push(
+                        path.strip_prefix(dir)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+    assert_eq!(
+        classes(&root.join("javac-out")),
+        classes(&root.join("merapi-out"))
+    );
+}

@@ -5540,6 +5540,9 @@ impl TypeScope<'_> {
             return Lookup::Found(c);
         }
         let module = self.sources.files[self.file_index].module;
+        if self.model.source_requested(&internal) {
+            return Lookup::Found(self.model.enter_class(module, &internal));
+        }
         let importable = |c: &ClassId| {
             self.sources
                 .import_accessible(self.model, *c, package, module)

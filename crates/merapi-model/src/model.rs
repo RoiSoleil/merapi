@@ -575,6 +575,13 @@ impl Model {
         }
     }
 
+    pub fn source_requested(&self, internal_name: &str) -> bool {
+        self.requested_sources
+            .lock()
+            .iter()
+            .any(|(n, _)| n.as_str() == internal_name)
+    }
+
     pub fn request_source(&self, name: Symbol, path: PathBuf) {
         let mut requested = self.requested_sources.lock();
         if !requested.iter().any(|(n, p)| *n == name && *p == path) {
