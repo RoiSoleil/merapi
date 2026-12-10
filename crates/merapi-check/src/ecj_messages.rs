@@ -231,6 +231,16 @@ pub const PROBLEM_NOT_ANALYSED: MessageKey = ecj(
     "At least one of the problems in category '{0}' is not analysed due to a compiler option being ignored",
 );
 
+pub const OVERRIDE_REDUCING_PARAM_OWNING: MessageKey = ecj(
+    "W4571",
+    "Unsafe redefinition, super method tagged this parameter as '@{0}'",
+);
+
+pub const OVERRIDE_ADDING_RETURN_OWNING: MessageKey = ecj(
+    "W4572",
+    "Unsafe redefinition, super method is not tagged as '@{0}'",
+);
+
 pub const MUST_IMPLEMENT_OVER_CONCRETE: MessageKey = ecj(
     "W4554",
     "The type {0} must implement the inherited abstract method {1} to override {2}",

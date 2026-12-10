@@ -207,15 +207,40 @@ impl OwningNames<'_> {
         any_ctor
     }
 
+    fn return_owning_ann(
+        &self,
+        m: &merapi_syntax::SyntaxNode,
+        name_start: TextSize,
+    ) -> Option<merapi_syntax::SyntaxNode> {
+        use merapi_syntax::SyntaxKind::*;
+        for child in m.children() {
+            if child.text_range().start() >= name_start {
+                break;
+            }
+            if child.kind() == TYPE_PARAMETERS {
+                continue;
+            }
+            if let Some(a) = child.children().find(|n| {
+                n.kind() == ANNOTATION
+                    && n.children()
+                        .next()
+                        .is_some_and(|c| Self::matches(&c.text().to_string(), self.owning))
+            }) {
+                return Some(a);
+            }
+        }
+        None
+    }
+
     fn exact_param_tags(
         &self,
         types: &Types<'_>,
         declaring: ClassId,
         name: &str,
         descriptor: &str,
-    ) -> Option<(Vec<u8>, bool)> {
+    ) -> Option<(Vec<u8>, bool, bool)> {
         use merapi_syntax::SyntaxKind::*;
-        use merapi_syntax::ast::{AstNode, MethodDecl, ParameterList};
+        use merapi_syntax::ast::{AstNode, MethodDecl};
 
         let model = self.model;
         let mid = model
@@ -244,10 +269,15 @@ impl OwningNames<'_> {
                     })
                     .collect(),
                 closeable0,
+                self.tags_from_symbols(&info.annotation_types) & super::leak::TAG_OWNING != 0,
             ));
         }
-        let expected0 = info.params.first().map(|p| simple_type_name(types, p));
-        let mut cands: Vec<(Vec<u8>, String)> = Vec::new();
+        let expected_all: Vec<String> = info
+            .params
+            .iter()
+            .map(|p| simple_type_name(types, p))
+            .collect();
+        let mut cands: Vec<(Vec<u8>, Vec<String>, bool)> = Vec::new();
         for m in self.members(declaring) {
             let is_ctor = m.kind() == CONSTRUCTOR_DECL;
             let mname = if is_ctor {
@@ -266,41 +296,27 @@ impl OwningNames<'_> {
                 continue;
             }
             let tags: Vec<u8> = params.iter().map(|p| p.1).collect();
-            let simple0 = m
-                .children()
-                .find_map(ParameterList::cast)
-                .and_then(|l| l.params().next())
-                .and_then(|p| p.ty())
-                .and_then(|t| {
-                    let text = t.syntax().text().to_string();
-                    let last = t
-                        .syntax()
-                        .descendants_with_tokens()
-                        .filter_map(|x| x.into_token())
-                        .filter(|x| x.kind() == IDENT)
-                        .last()
-                        .map(|x| x.text().to_string());
-                    last.map(|s| {
-                        let trimmed = text.trim_end();
-                        if trimmed.ends_with("[]") || trimmed.ends_with("...") {
-                            format!("{s}[]")
-                        } else {
-                            s
-                        }
-                    })
-                })
-                .unwrap_or_default();
-            cands.push((tags, simple0));
+            let ret_owning = if is_ctor {
+                false
+            } else {
+                MethodDecl::cast(m.clone())
+                    .and_then(|d| d.name())
+                    .is_some_and(|t| self.return_owning_ann(&m, t.text_range().start()).is_some())
+            };
+            let simple_all = syntax_param_simple_names(&m);
+            cands.push((tags, simple_all, ret_owning));
         }
         if cands.len() == 1 {
-            return Some((cands.into_iter().next().unwrap().0, closeable0));
+            let (tags, _, ret) = cands.into_iter().next().unwrap();
+            return Some((tags, closeable0, ret));
         }
-        let filtered: Vec<(Vec<u8>, String)> = cands
+        let filtered: Vec<(Vec<u8>, Vec<String>, bool)> = cands
             .into_iter()
-            .filter(|(_, s)| Some(s.as_str()) == expected0.as_deref())
+            .filter(|(_, s, _)| *s == expected_all)
             .collect();
         if filtered.len() == 1 {
-            Some((filtered.into_iter().next().unwrap().0, closeable0))
+            let (tags, _, ret) = filtered.into_iter().next().unwrap();
+            Some((tags, closeable0, ret))
         } else {
             None
         }
@@ -402,6 +418,205 @@ impl OwningNames<'_> {
                     .arg(simple.to_string())
                     .at(Span::new(unit.file, range)),
             );
+        }
+        out
+    }
+
+    fn owning_override_infos(&self, types: &Types<'_>, unit: &ClassUnit) -> Vec<Diagnostic> {
+        use merapi_syntax::SyntaxKind::*;
+        use merapi_syntax::ast::{AstNode, MethodDecl, ParameterList};
+
+        use crate::ecj_messages as em;
+
+        let mut out = Vec::new();
+        let Ok(myinfo) = self.model.complete(unit.class) else {
+            return out;
+        };
+        let simple = self.owning.rsplit('.').next().unwrap_or(self.owning);
+        let mut branches: Vec<Vec<ClassId>> = Vec::new();
+        {
+            let mut chain: Vec<ClassId> = Vec::new();
+            let mut seen = FxHashSet::default();
+            let mut cur = myinfo.superclass_id();
+            while let Some(c) = cur {
+                if !seen.insert(c) || chain.len() > 64 {
+                    break;
+                }
+                chain.push(c);
+                cur = self.model.complete(c).ok().and_then(|i| i.superclass_id());
+            }
+            branches.push(chain);
+        }
+        for iface in myinfo.interfaces.iter().filter_map(|t| t.class_id()) {
+            let mut branch: Vec<ClassId> = vec![iface];
+            let mut seen = FxHashSet::default();
+            seen.insert(iface);
+            let mut queue: Vec<ClassId> = vec![iface];
+            let mut qi = 0;
+            while qi < queue.len() {
+                let c = queue[qi];
+                qi += 1;
+                if let Ok(info) = self.model.complete(c) {
+                    for t in info.interfaces.iter().filter_map(|t| t.class_id()) {
+                        if seen.insert(t) {
+                            branch.push(t);
+                            queue.push(t);
+                        }
+                    }
+                }
+            }
+            branches.push(branch);
+        }
+        let owns = |tags: &[u8], closeable0: bool, declaring: ClassId, i: usize| {
+            tags.get(i)
+                .is_some_and(|t| t & super::leak::TAG_OWNING != 0)
+                || (i == 0
+                    && closeable0
+                    && tags.iter().all(|t| *t == 0)
+                    && (whitelist_for(types, declaring, 0) & WRAPPER != 0
+                        || self.is_wrapper_class(types, declaring)))
+        };
+        fn params_desc(d: &str) -> &str {
+            match d.find(')') {
+                Some(p) => &d[..=p],
+                None => d,
+            }
+        }
+        for m in self.members(unit.class) {
+            if m.kind() != METHOD_DECL {
+                continue;
+            }
+            let Some(md) = MethodDecl::cast(m.clone()) else {
+                continue;
+            };
+            let Some(name_tok) = md.name() else {
+                continue;
+            };
+            let name = name_tok.text().to_string();
+            let (mtags_all, params, _) = self.decl_tags(&m);
+            let arity = params.len();
+            let mut mine: Option<(Vec<u8>, bool, bool, String)> = None;
+            let syntax_simple = syntax_param_simple_names(&m);
+            if let Ok(ids) = self.model.methods_named(unit.class, &name) {
+                for mid in ids {
+                    let Some(mi) = self.model.method(mid) else {
+                        continue;
+                    };
+                    if mi.params.len() != arity {
+                        continue;
+                    }
+                    let expected: Vec<String> = mi
+                        .params
+                        .iter()
+                        .map(|p| simple_type_name(types, p))
+                        .collect();
+                    if expected != syntax_simple {
+                        continue;
+                    }
+                    if let Some(found) =
+                        self.exact_param_tags(types, unit.class, &name, mi.descriptor.as_str())
+                    {
+                        mine = Some((
+                            found.0,
+                            found.1,
+                            found.2 || mtags_all & super::leak::TAG_OWNING != 0,
+                            mi.descriptor.to_string(),
+                        ));
+                        break;
+                    }
+                }
+            }
+            let Some((mtags, mclose0, mret, mdesc)) = mine else {
+                continue;
+            };
+            let param_ranges: Vec<TextRange> = m
+                .children()
+                .find_map(ParameterList::cast)
+                .map(|l| {
+                    l.params()
+                        .filter_map(|p| p.name())
+                        .map(|t| t.text_range())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let ret_ann = self.return_owning_ann(&m, name_tok.text_range().start());
+            let header_span = {
+                let mut end = name_tok.text_range().end();
+                for c in m
+                    .children()
+                    .filter(|c| matches!(c.kind(), PARAMETER_LIST | THROWS_CLAUSE | DIMS))
+                {
+                    end = end.max(c.text_range().end());
+                }
+                TextRange::new(name_tok.text_range().start(), end)
+            };
+            let ret_span = ret_ann
+                .as_ref()
+                .map(|a| a.text_range())
+                .unwrap_or(header_span);
+            let my_static = md.modifiers().is_some_and(|mods| {
+                mods.syntax()
+                    .descendants_with_tokens()
+                    .filter_map(|t| t.into_token())
+                    .any(|t| t.kind() == STATIC_KW)
+            });
+            let mut checked_declaring: FxHashSet<ClassId> = FxHashSet::default();
+            for branch in &branches {
+                'branch: for anc in branch {
+                    let Ok(ainfo) = self.model.complete(*anc) else {
+                        continue;
+                    };
+                    let Some(im) = ainfo.methods.iter().find(|im| {
+                        im.name.as_str() == name
+                            && params_desc(im.descriptor.as_str()) == params_desc(&mdesc)
+                            && !im.flags.contains(Flags::PRIVATE)
+                            && (im.flags.contains(Flags::PUBLIC)
+                                || im.flags.contains(Flags::PROTECTED)
+                                || ainfo.package == myinfo.package)
+                            && im.flags.contains(Flags::STATIC) == my_static
+                    }) else {
+                        continue;
+                    };
+                    if !checked_declaring.insert(*anc) {
+                        break 'branch;
+                    }
+                    if !(im.flags.contains(Flags::ABSTRACT)
+                        || im.flags.contains(Flags::PUBLIC)
+                        || !myinfo.is_interface())
+                    {
+                        break 'branch;
+                    }
+                    let Some((itags, iclose0, iret)) =
+                        self.exact_param_tags(types, *anc, &name, im.descriptor.as_str())
+                    else {
+                        break 'branch;
+                    };
+                    let inherited_ret = iret
+                        || self
+                            .lookup(*anc, &name, arity)
+                            .is_some_and(|t| t.0 & super::leak::TAG_OWNING != 0);
+                    for i in 0..mtags.len().min(itags.len()) {
+                        if owns(&itags, iclose0, *anc, i)
+                            && !owns(&mtags, mclose0, unit.class, i)
+                            && let Some(range) = param_ranges.get(i)
+                        {
+                            out.push(
+                                Diagnostic::warning(em::OVERRIDE_REDUCING_PARAM_OWNING)
+                                    .arg(simple.to_string())
+                                    .at(Span::new(unit.file, *range)),
+                            );
+                        }
+                    }
+                    if mret && !inherited_ret {
+                        out.push(
+                            Diagnostic::warning(em::OVERRIDE_ADDING_RETURN_OWNING)
+                                .arg(simple.to_string())
+                                .at(Span::new(unit.file, ret_span)),
+                        );
+                    }
+                    break;
+                }
+            }
         }
         out
     }
@@ -711,6 +926,43 @@ struct Collect<'a> {
 
 fn is_base(t: &Type) -> bool {
     matches!(t, Type::Primitive(_))
+}
+
+fn syntax_param_simple_names(m: &merapi_syntax::SyntaxNode) -> Vec<String> {
+    use merapi_syntax::ast::{AstNode, ParameterList};
+    m.children()
+        .find_map(ParameterList::cast)
+        .map(|l| {
+            l.params()
+                .map(|p| {
+                    let Some(name_tok) = p.name() else {
+                        return String::new();
+                    };
+                    let node = p.syntax();
+                    let cut = u32::from(name_tok.text_range().start() - node.text_range().start())
+                        as usize;
+                    let full = node.text().to_string();
+                    let ty_text = full.get(..cut).unwrap_or_default();
+                    let mut last = "";
+                    for t in ty_text.split_whitespace() {
+                        if !t.starts_with('@') {
+                            last = t;
+                        }
+                    }
+                    let last = last.trim_end_matches('>');
+                    let simple = last.rsplit('.').next().unwrap_or_default();
+                    if last.ends_with("[]") || last.ends_with("...") {
+                        format!(
+                            "{}[]",
+                            simple.trim_end_matches("[]").trim_end_matches("...")
+                        )
+                    } else {
+                        simple.to_string()
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn simple_type_name(types: &Types<'_>, t: &Type) -> String {
@@ -1177,7 +1429,8 @@ impl Collect<'_> {
         {
             return;
         }
-        let Some((exact, closeable0)) = o.exact_param_tags(self.types, declaring, name, descriptor)
+        let Some((exact, closeable0, _)) =
+            o.exact_param_tags(self.types, declaring, name, descriptor)
         else {
             return;
         };
@@ -1490,6 +1743,9 @@ pub fn collect(
                 }
             }
             facts.field_infos.extend(o.owning_field_infos(types, unit));
+            facts
+                .field_infos
+                .extend(o.owning_override_infos(types, unit));
             for (key, owner, name, range) in o.closing_method_fields(types, unit) {
                 facts
                     .closing_fields

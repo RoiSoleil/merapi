@@ -108,6 +108,7 @@ fn template_key(template: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+        .replace("''", "'")
 }
 
 fn by_template() -> &'static HashMap<String, Vec<&'static Problem>> {
