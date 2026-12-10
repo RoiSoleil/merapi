@@ -1959,6 +1959,33 @@ fn collect_annotations(
                 let dims = p.dims() + usize::from(p.is_varargs());
                 let mut va = Vec::new();
                 attr.direct_annotations(p.syntax(), &[], &mut va);
+                if let Some(dims_node) = p.syntax().children().find(|n| n.kind() == DIMS) {
+                    let mut group: Vec<ast::Annotation> = Vec::new();
+                    let mut k = 0usize;
+                    for e in dims_node.children_with_tokens() {
+                        match e {
+                            rowan::NodeOrToken::Node(n) => {
+                                if let Some(a) = ast::Annotation::cast(n) {
+                                    group.push(a);
+                                }
+                            }
+                            rowan::NodeOrToken::Token(t) if t.kind() == L_BRACK => {
+                                if !group.is_empty() {
+                                    let path = vec![(0u8, 0u8); k];
+                                    for c in attr.type_use_list(
+                                        std::mem::take(&mut group),
+                                        false,
+                                        "",
+                                    ) {
+                                        va.push((c, path.clone()));
+                                    }
+                                }
+                                k += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 types.extend(with_target(va, TypeTarget::Parameter(i as u8)));
                 types.extend(cx.inner(
                     attr,
