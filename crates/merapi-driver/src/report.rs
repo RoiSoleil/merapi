@@ -467,6 +467,20 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
     }
 
+    pub(crate) fn ecj_severity(&self, d: &Diagnostic) -> Severity {
+        match &self.ecj {
+            Some(ecj) => ecj.severity(d).unwrap_or(d.severity),
+            None => d.severity,
+        }
+    }
+
+    pub(crate) fn ecj_error_files(&self) -> std::collections::HashSet<FileId> {
+        match &self.ecj {
+            Some(ecj) => ecj.error_files(),
+            None => std::collections::HashSet::new(),
+        }
+    }
+
     pub fn emit_mandatory(&mut self, d: &Diagnostic) {
         if let Some(ecj) = &mut self.ecj {
             ecj.collect(d, None);

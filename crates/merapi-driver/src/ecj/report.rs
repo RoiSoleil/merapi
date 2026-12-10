@@ -91,6 +91,22 @@ impl EcjReport {
         }
     }
 
+    pub fn error_files(&self) -> std::collections::HashSet<FileId> {
+        let mut out = std::collections::HashSet::new();
+        for d in &self.buffered {
+            if self.severity(d) == Some(Severity::Error)
+                && let Some(file) = d
+                    .primary
+                    .as_ref()
+                    .map(|l| l.span.file)
+                    .or_else(|| d.secondary.first().map(|l| l.span.file))
+            {
+                out.insert(file);
+            }
+        }
+        out
+    }
+
     fn suppressed(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) -> bool {
         let (Some(label), Some(tree)) = (&d.primary, tree) else {
             return false;

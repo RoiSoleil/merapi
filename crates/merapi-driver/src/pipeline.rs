@@ -1741,6 +1741,29 @@ pub fn compile(
             early_classfile.extend(newer);
             early_classfile.sort_by_key(|(k, _)| *k);
         }
+        let mut ecj_error_files = reporter.ecj_error_files();
+        if options.ecj.is_some() {
+            for (((class_index, a), flow), ecj_diags) in
+                attributed.iter().zip(&flows).zip(&ecj_warnings)
+            {
+                let has_error = a
+                    .annotate_diagnostics
+                    .iter()
+                    .chain(&a.validate_diagnostics)
+                    .chain(&a.diagnostics)
+                    .chain(ecj_diags.iter())
+                    .any(|d| reporter.ecj_severity(d) == merapi_diag::Severity::Error)
+                    || flow.as_ref().is_some_and(|(f, w)| {
+                        f.iter()
+                            .chain(w.iter())
+                            .any(|d| reporter.ecj_severity(d) == merapi_diag::Severity::Error)
+                    });
+                if has_error {
+                    ecj_error_files
+                        .insert(sources_db.files[sources_db.classes()[*class_index].file].file);
+                }
+            }
+        }
         let mut results: Vec<_> = attributed
             .into_iter()
             .zip(flows)
@@ -1834,7 +1857,12 @@ pub fn compile(
                 reporter.emit(&lower);
             }
             reporter.emit(&ecj);
-            if reporter.error_count() == 0 && !stop(CompileState::TransTypes, 0) {
+            let push_todo = if options.ecj.is_some() {
+                !ecj_error_files.contains(&sources_db.files[sources_db.classes()[i].file].file)
+            } else {
+                reporter.error_count() == 0
+            };
+            if push_todo && !stop(CompileState::TransTypes, 0) {
                 for unit in a.units {
                     if implicit_none && implicit.contains(&unit.file) {
                         continue;
@@ -1898,7 +1926,7 @@ pub fn compile(
             reporter.emit(&late);
         }
         reporter.drain_late();
-        if reporter.error_count() > 0 || reporter.late_failed() {
+        if (reporter.error_count() > 0 && options.ecj.is_none()) || reporter.late_failed() {
             reporter.times.mark("report");
             reporter.emit(&drain_newer(&model, options));
             return reporter.finish();
