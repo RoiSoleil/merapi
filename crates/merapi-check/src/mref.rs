@@ -1726,7 +1726,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> Expr {
         let func = self.functional_info(&info.target, &info.desc);
         if self.needs_conversion(&lookup, &info.desc) {
-            return self.mref_to_lambda(q, lookup, inst, info, func, pos);
+            return self.mref_to_lambda(q, lookup, inst, info, func, pos, mref_annos);
         }
         let model = self.model();
         let method = lookup.method.expect("method");
@@ -1885,6 +1885,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         info: &crate::lambda::TargetInfo,
         func: Functional,
         pos: TextSize,
+        mref_annos: Vec<crate::annotate::TypeAnno>,
     ) -> Expr {
         let desc = &info.desc;
         let legacy = self.cx.sources.options.javac < LEGACY_MREF_LAMBDA_BEFORE;
@@ -2030,7 +2031,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             StmtKind::Return(Some(self.coerce(call, &desc.ret)))
         };
-        let lambda = Expr::new(
+        let mut lambda = Expr::new(
             ExprKind::Lambda(Box::new(Lambda {
                 func,
                 params,
@@ -2050,6 +2051,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             info.target.clone(),
             pos,
         );
+        lambda.annos = mref_annos;
         match prefix {
             Some((rec, checked, ty)) => {
                 let assign = Expr::new(

@@ -231,10 +231,12 @@ impl<'t, 'a> Lowering<'t, 'a> {
         match &mut e.kind {
             ExprKind::Lambda(_) => {
                 let pos = e.pos;
+                let annos = std::mem::take(&mut e.annos);
                 let ExprKind::Lambda(l) = std::mem::replace(&mut e.kind, ExprKind::Error) else {
                     return;
                 };
                 *e = self.lambda(*l, pos, cx);
+                e.annos = annos;
             }
             ExprKind::MethodRef(_) => {
                 let pos = e.pos;

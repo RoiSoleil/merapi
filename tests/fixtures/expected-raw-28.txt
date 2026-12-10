@@ -947,3 +947,4 @@ basic/serializable-access-warnings
 errors/bad-class-file-anon-supertype-cycle
 errors/bad-class-file-anon-supertype-bad-version
 errors/bad-class-file-anon-supertype-intermediate
+basic/type-annotations-mref-intersection

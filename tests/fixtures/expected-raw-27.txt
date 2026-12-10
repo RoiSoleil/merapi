@@ -912,3 +912,4 @@ errors/bad-class-file-anon-supertype-cycle
 errors/bad-class-file-anon-supertype-bad-version
 errors/bad-class-file-anon-supertype-intermediate
 basic/preview27-primitive-patterns
+basic/type-annotations-mref-intersection

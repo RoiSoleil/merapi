@@ -2184,11 +2184,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (t, Vec::new())
             }
         };
-        let cast_annos: Vec<_> = self
-            .expr_type_annotations(ty.syntax())
-            .into_iter()
-            .map(|(c, p)| (c, p, 0x47, 0))
-            .collect();
+        let cast_annos: Vec<_> = match &ty {
+            ast::Type::IntersectionType(it) => it
+                .types()
+                .enumerate()
+                .flat_map(|(i, t)| {
+                    self.expr_type_annotations(t.syntax())
+                        .into_iter()
+                        .map(move |(c, p)| (c, p, 0x47, i as u8))
+                })
+                .collect(),
+            _ => self
+                .expr_type_annotations(ty.syntax())
+                .into_iter()
+                .map(|(c, p)| (c, p, 0x47, 0))
+                .collect(),
+        };
         self.identity_type_node(&target, ty.syntax());
         if crate::lambda::is_functional_expr(&inner) {
             if matches!(target, Type::Error) {
@@ -2204,11 +2215,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let erased = self.types().erasure(c);
                 v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
             }
+            fn attach_cast_annos(e: &mut Expr, annos: Vec<crate::annotate::TypeAnno>) {
+                match &mut e.kind {
+                    ExprKind::Seq { then, .. } => attach_cast_annos(then, annos),
+                    _ => e.annos.extend(annos),
+                }
+            }
             if components.is_empty() {
                 v.ty = self.mref_capture(pos, crate::mref::CAPTURE_RESULT, &target);
+                attach_cast_annos(&mut v, cast_annos);
                 return v;
             }
-            return Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);
+            let mut out = Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos);
+            out.annos.extend(cast_annos);
+            return out;
         }
         let ecj_mark = self
             .cx
@@ -2308,6 +2328,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let mut v = v;
                     v.ty = target;
                     self.upcast_pos.insert(v.pos, pos);
+                    v.annos.extend(cast_annos.iter().cloned());
                     v
                 } else {
                     Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos)

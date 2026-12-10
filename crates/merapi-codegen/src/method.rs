@@ -2193,6 +2193,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let slot = self.slot(*id);
                 let ty = self.local_ty(*id);
                 self.load_local(slot, &ty);
+                let at = self.here();
+                self.record_annos(e, at);
             }
             ExprKind::This => {
                 let vt = self
@@ -2202,6 +2204,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     .flatten()
                     .unwrap_or(VT::Ref(self.class_name));
                 self.emit(Insn::Op(Opcode::Aload0), 0, Some(vt));
+                let at = self.here();
+                self.record_annos(e, at);
             }
             ExprKind::StaticField { field: f, .. } => {
                 let i = self.member_ref(f, true);
