@@ -2014,9 +2014,72 @@ impl Attr<'_, '_> {
                 .all(|(p, q)| types.is_same_type(&types.erasure(p), &types.erasure(q)))
     }
 
+    fn erroneous_scalar_formal(&self, c: &Cand) -> bool {
+        if self.cx.sources.options.ecj.active {
+            return false;
+        }
+        if !c.params.iter().any(|p| matches!(p, Type::Error)) {
+            return false;
+        }
+        let Some(method) = c.method else {
+            return false;
+        };
+        let Some(owner) = self.cx.sources.class_index(c.owner) else {
+            return false;
+        };
+        let Some(header) = self.cx.sources.header(self.model(), owner) else {
+            return false;
+        };
+        let Some(crate::enter::MethodSource::Declared { member }) =
+            header.methods.get(method.index as usize)
+        else {
+            return false;
+        };
+        let members = self.cx.sources.members(owner);
+        let Some(decl) = members.get(*member) else {
+            return false;
+        };
+        let list = match decl {
+            ast::Member::MethodDecl(d) => d.parameters(),
+            ast::Member::ConstructorDecl(d) => d.parameters(),
+            _ => None,
+        };
+        let Some(list) = list else {
+            return false;
+        };
+        let mut any = false;
+        for (i, p) in list.params().enumerate() {
+            if !matches!(c.params.get(i), Some(Type::Error)) {
+                continue;
+            }
+            if p.is_varargs() {
+                return false;
+            }
+            let simple = match p.ty() {
+                Some(ast::Type::ClassType(ct)) => {
+                    ct.type_arguments().is_none()
+                        && ct
+                            .qualifier()
+                            .is_none_or(|q| q.type_arguments().is_none())
+                }
+                _ => false,
+            };
+            if !simple {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+
     fn pick_pair(&self, cands: &[Cand], m1: usize, m2: usize, phase: u8, k: usize) -> Pick {
         if m1 == m2 {
             return Pick::Found(m1);
+        }
+        let e1 = self.erroneous_scalar_formal(&cands[m1]);
+        let e2 = self.erroneous_scalar_formal(&cands[m2]);
+        if e1 != e2 {
+            return Pick::Found(if e1 { m2 } else { m1 });
         }
         let m1_more = self.more_specific(&cands[m1], &cands[m2], phase, k);
         let m2_more = self.more_specific(&cands[m2], &cands[m1], phase, k);

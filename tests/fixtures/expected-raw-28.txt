@@ -1057,3 +1057,4 @@ errors/bad-class-file-param-null-generic-ctor-priv
 errors/bad-class-file-param-null-generic-ctor-priv-scalar-x
 errors/bad-class-file-param-null-generic-ctor-pkg
 errors/bad-class-file-param-null-generic-ctor-prot
+errors/bad-class-file-param-null-ctor-this-source-contention
