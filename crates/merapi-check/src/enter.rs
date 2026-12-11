@@ -1472,6 +1472,8 @@ impl Sources {
             ast::TypeDecl::ClassDecl(d) => d.type_parameters(),
             ast::TypeDecl::InterfaceDecl(d) => d.type_parameters(),
             ast::TypeDecl::RecordDecl(d) => d.type_parameters(),
+            ast::TypeDecl::AnnotationTypeDecl(d) => d.type_parameters(),
+            ast::TypeDecl::EnumDecl(d) if self.options.ecj.active => d.type_parameters(),
             _ => None,
         }
     }
@@ -2731,10 +2733,11 @@ impl Sources {
                     Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
                         .arg("type variable")
                         .arg(ast::token_name(&tok).to_string())
-                        .arg(if class.is_interface {
-                            "interface"
-                        } else {
-                            "class"
+                        .arg(match self.decl(index) {
+                            Some(ast::TypeDecl::InterfaceDecl(_)) => "interface",
+                            Some(ast::TypeDecl::RecordDecl(_)) => "record",
+                            Some(ast::TypeDecl::EnumDecl(_)) => "enum",
+                            _ => "class",
                         })
                         .arg(self.source_class_name(index))
                         .at(token_span(file.file, &tok)),

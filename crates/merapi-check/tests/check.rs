@@ -425,6 +425,112 @@ fn cyclic_supertype_annotation_applicability_skips_erroneous_targets() {
 }
 
 #[test]
+fn cyclic_type_variables_on_annotation_and_enum() {
+    fn count(diags: &[Diagnostic], key: &str) -> usize {
+        diags.iter().filter(|d| d.key.code == key).count()
+    }
+    fn check_full(source: &str) -> Option<Vec<Diagnostic>> {
+        let model = model()?;
+        let sources = SourceMap::new();
+        let file = sources.add("A.java", source);
+        let parse = merapi_syntax::parse(source);
+        let syntax_diags = parse.diagnostics(file);
+        let (green, _, _) = parse.into_parts();
+        let entered = merapi_check::enter(
+            &model,
+            vec![ParsedFile {
+                file,
+                path: "A.java".into(),
+                green,
+                module: merapi_model::ModuleId::UNNAMED,
+            }],
+            CheckOptions {
+                major_version: 69,
+                preview: false,
+                source: 27,
+                compact_diags: true,
+                raw_diags: false,
+                javac: 27,
+                lints: 0,
+                record_uses: false,
+                ecj: Default::default(),
+                exhaustive_details: true,
+                find: 0,
+                warn_on_access: false,
+                string_concat_inline: false,
+            },
+        );
+        let mut diagnostics = syntax_diags;
+        diagnostics.extend(entered.diagnostics.clone());
+        let db = entered.sources.clone();
+        diagnostics.extend(db.complete_all(&model));
+        for i in 0..db.classes().len() {
+            if let Some(a) = merapi_check::attribute(&model, None, &db, i) {
+                diagnostics.extend(a.validate_diagnostics.clone());
+                diagnostics.extend(a.diagnostics);
+            }
+        }
+        Some(diagnostics)
+    }
+    let cyclic = messages::CYCLIC_INHERITANCE.code;
+    let generic_anno = messages::INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS.code;
+    let generic_enum = merapi_syntax::messages::ENUM_CANT_BE_GENERIC.code;
+    let Some(diags) = check_full("@interface A<T extends T> {}\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, cyclic), 1, "{diags:?}");
+    assert_eq!(count(&diags, generic_anno), 0, "{diags:?}");
+    let diag = diags.iter().find(|d| d.key.code == cyclic).unwrap();
+    assert_eq!(diag.args, ["T"], "{diags:?}");
+    assert!(
+        diag.where_clause
+            .contains("\n  where T is a type-variable:\n    T extends T declared in class "),
+        "{:?}",
+        diag.where_clause
+    );
+    let Some(diags) = check_full("@interface X<A extends B, B extends A> {}\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, cyclic), 1, "{diags:?}");
+    assert_eq!(count(&diags, generic_anno), 0, "{diags:?}");
+    let Some(diags) = check_full("@interface A<T extends Comparable<T>> {}\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, cyclic), 0, "{diags:?}");
+    assert_eq!(count(&diags, generic_anno), 1, "{diags:?}");
+    let Some(diags) = check_full("@interface A<T extends Comparable<T>> { T value(); }\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, cyclic), 0, "{diags:?}");
+    assert_eq!(count(&diags, generic_anno), 1, "{diags:?}");
+    assert_eq!(
+        count(&diags, messages::INVALID_ANNOTATION_MEMBER_TYPE.code),
+        1,
+        "{diags:?}"
+    );
+    for source in [
+        "enum E<T extends T> { X }\n",
+        "enum E<A extends B, B extends A> { X }\n",
+        "enum E<T extends Comparable<T>> { X }\n",
+        "enum E<T extends Comparable<T>> { X; T v; }\n",
+    ] {
+        let Some(diags) = check_full(source) else {
+            return;
+        };
+        assert_eq!(count(&diags, cyclic), 0, "{source} {diags:?}");
+        assert_eq!(count(&diags, generic_enum), 1, "{source} {diags:?}");
+    }
+    let Some(diags) = check_full("record R<T extends T>(T x) {}\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, cyclic), 1, "{diags:?}");
+    let Some(diags) = check_full("class C<T extends T> {}\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, cyclic), 1, "{diags:?}");
+}
+
+#[test]
 fn case_null_is_accepted() {
     let Some((_, diags)) =
         check("class A { void m(String s) { switch (s) { case null: break; default: } } }")

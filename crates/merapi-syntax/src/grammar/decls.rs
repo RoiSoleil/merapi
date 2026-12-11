@@ -475,7 +475,26 @@ fn enum_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         let range = if p.nth_at(1, GT) {
             p.current_range()
         } else {
-            p.nth_range(1)
+            let start = p.nth_range(1).start();
+            let mut end = p.nth_range(1).end();
+            let mut depth = 0usize;
+            let mut i = 0usize;
+            loop {
+                match p.nth(i) {
+                    LT => depth += 1,
+                    GT => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = p.nth_range(i).start();
+                            break;
+                        }
+                    }
+                    EOF => break,
+                    _ => {}
+                }
+                i += 1;
+            }
+            merapi_span::TextRange::new(start, end.max(start))
         };
         if p.nth_at(1, GT) {
             let t = p.start();

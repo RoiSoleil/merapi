@@ -2409,13 +2409,26 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
     if let Some(tps) = d.type_parameters()
         && let Some(p) = tps.params().next()
     {
-        let at = node_span(file, start(p.syntax()), p.syntax());
-        let shown = cx.types.class_symbol(cx.class);
-        attr.error(
-            messages::INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS,
-            at,
-            &[shown],
-        );
+        let last = tps
+            .params()
+            .last()
+            .unwrap_or_else(|| tps.params().next().unwrap());
+        let at = node_span(file, start(p.syntax()), last.syntax());
+        let cyclic = !cx.sources.options.ecj.active
+            && cx.header.diagnostics.iter().any(|diag| {
+                diag.key == messages::CYCLIC_INHERITANCE
+                    && diag.primary.as_ref().is_some_and(|label| {
+                        label.span.file == at.file && label.span.range.start() == at.range.start()
+                    })
+            });
+        if !cyclic {
+            let shown = cx.types.class_symbol(cx.class);
+            attr.error(
+                messages::INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS,
+                at,
+                &[shown],
+            );
+        }
     }
     let members = cx.members();
     for m in members {
@@ -2467,7 +2480,24 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
             && !valid_element_type(cx, &ret, true)
         {
             let at = node_span(file, type_tree_pos(rt.syntax()), rt.syntax());
-            attr.error(messages::INVALID_ANNOTATION_MEMBER_TYPE, at, &[]);
+            let shown_type = cx.types.display(&ret);
+            let mut shown_decl = cx.types.class_symbol(cx.class);
+            if !cx.info.type_params.is_empty() {
+                let params: Vec<&str> = cx
+                    .info
+                    .type_params
+                    .iter()
+                    .map(|v| cx.info.type_vars[v.index as usize].name.as_str())
+                    .collect();
+                shown_decl.push('<');
+                shown_decl.push_str(&params.join(", "));
+                shown_decl.push('>');
+            }
+            attr.error(
+                messages::INVALID_ANNOTATION_MEMBER_TYPE,
+                at,
+                &[shown_type, name.clone(), shown_decl],
+            );
         }
         let has_params = md.parameters().is_some_and(|l| l.params().next().is_some());
         if !has_params {

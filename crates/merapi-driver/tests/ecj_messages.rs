@@ -2863,6 +2863,165 @@ fn cyclic_type_variables_read_like_ecj() {
 }
 
 #[test]
+fn cyclic_type_variables_on_annotation_and_enum_read_like_ecj() {
+    let expected = |lines: &[&str]| -> String {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
+    };
+    let Some(text) = ecj_full_text("AN1.java", "@interface A<T extends T> {}\n") else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in AN1.java (at line 1)",
+            "\t@interface A<T extends T> {}",
+            "\t             ^^^^^^^^^^^",
+            "Syntax error, annotation declaration cannot have type parameters",
+            "----------",
+            "2. ERROR in AN1.java (at line 1)",
+            "\t@interface A<T extends T> {}",
+            "\t                       ^",
+            "Cycle detected: the type T cannot extend/implement itself or one of its own member types",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text("AN2.java", "@interface X<A extends B, B extends A> {}\n")
+    else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in AN2.java (at line 1)",
+            "\t@interface X<A extends B, B extends A> {}",
+            "\t             ^^^^^^^^^^^^^^^^^^^^^^^^",
+            "Syntax error, annotation declaration cannot have type parameters",
+            "----------",
+            "2. ERROR in AN2.java (at line 1)",
+            "\t@interface X<A extends B, B extends A> {}",
+            "\t                                    ^",
+            "Cycle detected: a cycle exists in the type hierarchy between B and A",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text("AN3.java", "@interface A<T extends Comparable<T>> {}\n") else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in AN3.java (at line 1)",
+            "\t@interface A<T extends Comparable<T>> {}",
+            "\t             ^^^^^^^^^^^^^^^^^^^^^^^",
+            "Syntax error, annotation declaration cannot have type parameters",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "AN4.java",
+        "@interface A<T extends Comparable<T>> { T value(); }\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in AN4.java (at line 1)",
+            "\t@interface A<T extends Comparable<T>> { T value(); }",
+            "\t             ^^^^^^^^^^^^^^^^^^^^^^^",
+            "Syntax error, annotation declaration cannot have type parameters",
+            "----------",
+            "2. ERROR in AN4.java (at line 1)",
+            "\t@interface A<T extends Comparable<T>> { T value(); }",
+            "\t                                        ^",
+            "Invalid type T for the annotation attribute A<T>.value; only primitive type, String, Class, annotation, enumeration are permitted or 1-dimensional arrays thereof",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text("EN1.java", "enum E<T extends T> { X }\n") else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in EN1.java (at line 1)",
+            "\tenum E<T extends T> { X }",
+            "\t       ^^^^^^^^^^^",
+            "Syntax error, enum declaration cannot have type parameters",
+            "----------",
+            "2. ERROR in EN1.java (at line 1)",
+            "\tenum E<T extends T> { X }",
+            "\t                 ^",
+            "Cycle detected: the type T cannot extend/implement itself or one of its own member types",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text("EN2.java", "enum E<A extends B, B extends A> { X }\n") else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in EN2.java (at line 1)",
+            "\tenum E<A extends B, B extends A> { X }",
+            "\t       ^^^^^^^^^^^^^^^^^^^^^^^^",
+            "Syntax error, enum declaration cannot have type parameters",
+            "----------",
+            "2. ERROR in EN2.java (at line 1)",
+            "\tenum E<A extends B, B extends A> { X }",
+            "\t                              ^",
+            "Cycle detected: a cycle exists in the type hierarchy between B and A",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text("EN3.java", "enum E<T extends Comparable<T>> { X }\n") else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in EN3.java (at line 1)",
+            "\tenum E<T extends Comparable<T>> { X }",
+            "\t       ^^^^^^^^^^^^^^^^^^^^^^^",
+            "Syntax error, enum declaration cannot have type parameters",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let Some(text) = ecj_full_text("EN4.java", "enum E<T extends Comparable<T>> { X; T v; }\n")
+    else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in EN4.java (at line 1)",
+            "\tenum E<T extends Comparable<T>> { X; T v; }",
+            "\t       ^^^^^^^^^^^^^^^^^^^^^^^",
+            "Syntax error, enum declaration cannot have type parameters",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+}
+
+#[test]
 fn final_supertype_cycles_read_like_ecj() {
     let expected = |lines: &[&str]| -> String {
         let mut text = lines.join("\n");

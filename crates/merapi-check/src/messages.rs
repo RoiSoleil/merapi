@@ -1884,7 +1884,7 @@ pub const INTF_ANNOTATION_CANT_HAVE_TYPE_PARAMS: MessageKey = MessageKey {
     code: "M2631",
     merapi: "annotation interface `{0}` cannot be generic",
     javac: "annotation interface {0} cannot be generic",
-    ecj: "Annotation type declaration cannot have type parameters",
+    ecj: "Syntax error, annotation declaration cannot have type parameters",
     raw: "compiler.err.intf.annotation.cant.have.type.params: {0}",
 };
 
@@ -1924,7 +1924,7 @@ pub const INVALID_ANNOTATION_MEMBER_TYPE: MessageKey = MessageKey {
     code: "M2636",
     merapi: "invalid type for annotation interface element",
     javac: "invalid type for annotation interface element",
-    ecj: "Invalid type for annotation attribute; only primitive type, String, Class, annotation, enumeration are permitted or 1-dimensional arrays thereof",
+    ecj: "Invalid type {0} for the annotation attribute {2}.{1}; only primitive type, String, Class, annotation, enumeration are permitted or 1-dimensional arrays thereof",
     raw: "compiler.err.invalid.annotation.member.type",
 };
 
