@@ -691,16 +691,27 @@ impl Verifier<'_, '_> {
     fn sort_types(&self, types: Vec<Type>) -> Vec<Type> {
         let mut input: Vec<Option<Type>> = types.into_iter().map(Some).collect();
         let mut output = Vec::new();
+        let mut active = Vec::new();
         for i in 0..input.len() {
-            self.sort_one(&mut input, i, &mut output);
+            self.sort_one(&mut input, i, &mut output, &mut active);
         }
         output
     }
 
-    fn sort_one(&self, input: &mut Vec<Option<Type>>, i: usize, output: &mut Vec<Type>) {
+    fn sort_one(
+        &self,
+        input: &mut Vec<Option<Type>>,
+        i: usize,
+        output: &mut Vec<Type>,
+        active: &mut Vec<usize>,
+    ) {
+        if active.contains(&i) {
+            return;
+        }
         let Some(t) = input[i].clone() else {
             return;
         };
+        active.push(i);
         let mut supers: Vec<Type> = Vec::new();
         if let Some(s) = self.mt.supertype(&t) {
             supers.push(s);
@@ -711,9 +722,10 @@ impl Verifier<'_, '_> {
                 continue;
             }
             if let Some(j) = input.iter().position(|x| x.as_ref() == Some(&s)) {
-                self.sort_one(input, j, output);
+                self.sort_one(input, j, output, active);
             }
         }
+        active.pop();
         if input[i].is_some() {
             output.push(t);
             input[i] = None;
