@@ -664,7 +664,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.add_exit(target, l, false);
             }
             {
-                self.flush_goto();
+                let tail_exit = i + 1 == cases.len()
+                    && !self.restart_used.contains(&target)
+                    && self.pending_goto.is_some_and(|l| {
+                        self.targets
+                            .get(&target)
+                            .is_some_and(|env| env.breaks.contains(&l))
+                    });
+                if !tail_exit {
+                    self.flush_goto();
+                }
                 let end = self.code.here();
                 let bindings = match self.scopes.last_mut() {
                     Some(scope) => {
