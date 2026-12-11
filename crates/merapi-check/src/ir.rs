@@ -341,6 +341,7 @@ pub struct Functional {
 pub struct Lambda {
     pub func: Functional,
     pub params: Vec<LocalId>,
+    pub param_annos: Vec<(u8, crate::annotate::PathAnno)>,
     pub body: Block,
     pub expression: bool,
     pub can_complete_normally: bool,
@@ -646,6 +647,7 @@ pub struct MethodUnit {
     pub frame: u32,
     pub param_flags: Vec<u16>,
     pub param_names: Vec<Symbol>,
+    pub param_annos: Vec<(u8, crate::annotate::PathAnno)>,
 }
 
 #[derive(Clone, Debug)]

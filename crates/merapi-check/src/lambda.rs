@@ -32,6 +32,7 @@ pub(crate) struct SpecReturn<'c> {
 
 pub(crate) struct LambdaBody<'c> {
     pub params: Vec<LocalId>,
+    pub param_annos: Vec<(u8, crate::annotate::PathAnno)>,
     pub body: Block,
     pub expression: bool,
     pub can_complete: bool,
@@ -456,6 +457,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let saved_lambda_start = self.lambda_start.replace(self.locals.len());
         self.lambda_params = true;
         let mut params = Vec::new();
+        let mut preceding_lens: Vec<usize> = Vec::new();
         for (i, p) in l.parameters().iter().enumerate() {
             let Some(tok) = p.name() else {
                 continue;
@@ -467,6 +469,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let is_final = p.modifiers().is_some_and(|m| m.has(FINAL_KW));
             let ty = param_types.get(i).cloned().unwrap_or(Type::Error);
             let mut param_annos = Vec::new();
+            let mut param_preceding_len = 0usize;
             if !speculative {
                 let var = p.ty().is_none_or(|t| {
                     matches!(&t, ast::Type::ClassType(c) if c.qualifier().is_none()
@@ -529,6 +532,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                         param_annos.extend(primary[..preceding_len].iter().cloned());
                     }
+                    param_preceding_len = preceding_len;
                 }
                 if self.identity_on() && crate::identity::requires_identity(self.model(), &ty) {
                     let saved = self.suppress;
@@ -562,6 +566,29 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             self.locals[id.index()].annos = param_annos;
             params.push(id);
+            preceding_lens.push(param_preceding_len);
+        }
+        let mut param_annos: Vec<(u8, crate::annotate::PathAnno)> = Vec::new();
+        if self.cx.sources.options.javac < 27 {
+            for (i, (id, preceding_len)) in params.iter().zip(preceding_lens.iter()).enumerate() {
+                let annos = &self.locals[id.index()].annos;
+                for anno in &annos[..*preceding_len] {
+                    param_annos.push((i as u8, anno.clone()));
+                }
+            }
+            for (i, (id, preceding_len)) in params.iter().zip(preceding_lens.iter()).enumerate() {
+                let annos = &self.locals[id.index()].annos;
+                for anno in &annos[*preceding_len..] {
+                    param_annos.push((i as u8, anno.clone()));
+                }
+            }
+        } else {
+            for (i, id) in params.iter().enumerate() {
+                let annos = &self.locals[id.index()].annos;
+                for anno in annos {
+                    param_annos.push((i as u8, anno.clone()));
+                }
+            }
         }
         self.lambda_params = false;
         let saved_targets = std::mem::take(&mut self.targets);
@@ -653,6 +680,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.scopes.pop();
         LambdaBody {
             params,
+            param_annos,
             body,
             expression,
             can_complete,
@@ -925,6 +953,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ExprKind::Lambda(Box::new(Lambda {
                 func,
                 params: body.params,
+                param_annos: body.param_annos,
                 body: body.body,
                 expression: body.expression,
                 can_complete_normally: body.can_complete,

@@ -2488,6 +2488,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ExprKind::Lambda(Box::new(Lambda {
                 func,
                 params,
+                param_annos: Vec::new(),
                 body: Block {
                     stmts: vec![Stmt {
                         kind: body_stmt,

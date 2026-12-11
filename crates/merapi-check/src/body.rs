@@ -166,6 +166,7 @@ pub fn default_constructor(
         frame: attr.frame,
         param_flags,
         param_names: Vec::new(),
+        param_annos: Vec::new(),
     };
     (unit, attr.diags)
 }
@@ -552,6 +553,7 @@ pub fn method(
         frame: attr.frame,
         param_flags: enum_flags,
         param_names: canonical_names,
+        param_annos: Vec::new(),
     };
     (unit, attr.diags)
 }

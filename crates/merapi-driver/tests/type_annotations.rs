@@ -9,6 +9,8 @@ const ANNOTATIONS: &str = r#"import java.lang.annotation.*;
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TB {}
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TC {}
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TD {}
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TE {}
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TF {}
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @Repeatable(Conts.class) @interface Rep {}
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface Conts { Rep[] value(); }
 "#;
@@ -16,6 +18,7 @@ const ANNOTATIONS: &str = r#"import java.lang.annotation.*;
 const BASE: &str = r#"import java.util.List;
 import java.util.Map;
 import java.util.function.*;
+interface Tri<P, Q, R> { Object apply(P a, Q b, R c); }
 class P {
     void mref(Object o) {
         IntFunction<String[]> a1 = @TA String[] :: new;
@@ -58,6 +61,19 @@ class P {
     Function<String[], String> fieldLambdaSamePath = (@TA String @TB @TC [] s) -> s[0];
     Function<String[][], String> fieldLambdaDeclDim = (@TA String[] @TB [] s) -> s[0][0];
     static Function<List<String>, String> staticLambdaSur = (@TA List<@TB String> s) -> s.get(0);
+    BiFunction<String[], String[], String> fieldBiBoth = (@TA String @TB [] a, @TC String @TD [] b) -> a[0] + b[0];
+    BiFunction<String[], String[], String> fieldBiPrecOnly = (@TA String[] a, @TC String[] b) -> a[0] + b[0];
+    BiFunction<String[], String[], String> fieldBiDimsOnly = (String @TA [] a, String @TB [] b) -> a[0] + b[0];
+    BiFunction<String[], String[], String> fieldBiSecondPrecOnly = (String[] a, @TC String[] b) -> a[0] + b[0];
+    BiFunction<String[], String[], String> fieldBiSecondBoth = (String[] a, @TC String @TD [] b) -> a[0] + b[0];
+    BiFunction<String[], String[], String> fieldBiFirstBothSecondPrecOnly = (@TA String @TB [] a, @TC String[] b) -> a[0] + b[0];
+    BiFunction<String[][], String[], String> fieldBiMultiBoth = (@TA String @TB [] @TC [] a, @TD String @TA [] b) -> a[0][0] + b[0];
+    BiFunction<List<String>, String[], String> fieldBiTargBoth = (@TA List<@TB String> a, @TC String @TD [] b) -> a.get(0) + b[0];
+    Tri<String[], String[], String[]> fieldTriBoth = (@TA String @TB [] a, @TC String @TD [] b, @TE String @TF [] c) -> a[0] + b[0] + c[0];
+    BiFunction<String[], String[], String> localBiBoth() {
+        BiFunction<String[], String[], String> f = (@TA String @TB [] a, @TC String @TD [] b) -> a[0] + b[0];
+        return f;
+    }
     Function<String[], String> localLambda() {
         Function<String[], String> l = (@TA String @TB [] s) -> s[0];
         return l;

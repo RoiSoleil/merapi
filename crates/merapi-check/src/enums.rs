@@ -45,6 +45,7 @@ fn method_unit(
         frame: 0,
         param_flags: Vec::new(),
         param_names: Vec::new(),
+        param_annos: Vec::new(),
     }
 }
 

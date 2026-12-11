@@ -367,26 +367,38 @@ pub fn generate(
             .map(|a| annos.member(&mut cb.pool, a))
             .unwrap_or_default();
         if m.flags.contains(Flags::SYNTHETIC) && m.name.as_str().starts_with("lambda$") {
-            let compounds: Vec<merapi_check::annotate::TypeCompound> = m
-                .params
-                .iter()
-                .enumerate()
-                .flat_map(|(i, pid)| {
-                    m.locals
-                        .get(pid.index())
-                        .map(|v| {
-                            v.annos
-                                .iter()
-                                .map(|(c, path, _)| merapi_check::annotate::TypeCompound {
-                                    anno: c.clone(),
-                                    target: merapi_check::annotate::TypeTarget::Parameter(i as u8),
-                                    path: path.clone(),
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default()
-                })
-                .collect();
+            let compounds: Vec<merapi_check::annotate::TypeCompound> = if m.param_annos.is_empty() {
+                m.params
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, pid)| {
+                        m.locals
+                            .get(pid.index())
+                            .map(|v| {
+                                v.annos
+                                    .iter()
+                                    .map(|(c, path, _)| merapi_check::annotate::TypeCompound {
+                                        anno: c.clone(),
+                                        target: merapi_check::annotate::TypeTarget::Parameter(
+                                            i as u8,
+                                        ),
+                                        path: path.clone(),
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            } else {
+                m.param_annos
+                    .iter()
+                    .map(|(i, (c, path, _))| merapi_check::annotate::TypeCompound {
+                        anno: c.clone(),
+                        target: merapi_check::annotate::TypeTarget::Parameter(*i),
+                        path: path.clone(),
+                    })
+                    .collect()
+            };
             method_annos.extend(annos.types(&mut cb.pool, &compounds));
         }
         let mb = cb.add_method(

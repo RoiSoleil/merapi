@@ -161,6 +161,7 @@ pub fn implicit_canonical(
         frame: attr.frame,
         param_flags: vec![0; params.len()],
         param_names: names,
+        param_annos: Vec::new(),
     };
     (unit, attr.diags)
 }
@@ -293,6 +294,7 @@ pub fn generated_method(cx: &ClassCx<'_>, index: usize, pos: TextSize) -> Option
         frame: 0,
         param_flags: Vec::new(),
         param_names: Vec::new(),
+        param_annos: Vec::new(),
     })
 }
 

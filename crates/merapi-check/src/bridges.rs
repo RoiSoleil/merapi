@@ -626,6 +626,7 @@ pub fn bridges(
                 frame: 0,
                 param_flags: vec![merapi_model::Flags::SYNTHETIC.0 as u16; param_count],
                 param_names: Vec::new(),
+                param_annos: Vec::new(),
             };
             (unit, target)
         })

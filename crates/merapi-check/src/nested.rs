@@ -304,6 +304,7 @@ pub fn anon_constructor(
         frame: attr.frame,
         param_flags,
         param_names: Vec::new(),
+        param_annos: Vec::new(),
     };
     (unit, attr.diags)
 }

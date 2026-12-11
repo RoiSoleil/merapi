@@ -301,6 +301,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
         let early_name =
             (!post_order).then(|| self.lambda_name(&l.func, l.from_method_ref, cx, &captured));
         let (first, last) = l.locals;
+        let lambda_annos = std::mem::take(&mut l.param_annos);
         let ncap = captured.len() as u32;
         let mut table: Vec<LocalVar> = Vec::new();
         let source_types: FxHashMap<LocalId, Type> = captured
@@ -396,6 +397,15 @@ impl<'t, 'a> Lowering<'t, 'a> {
         }
         let ret = self.types.erasure(&l.func.desc_ret);
         let thrown = l.func.desc_thrown.clone();
+        let mut param_annos: Vec<(u8, crate::annotate::PathAnno)> = Vec::new();
+        for (i, v) in table.iter().take(ncap as usize).enumerate() {
+            for anno in &v.annos {
+                param_annos.push((i as u8, anno.clone()));
+            }
+        }
+        for (i, anno) in lambda_annos {
+            param_annos.push((ncap as u8 + i, anno));
+        }
         let method = MethodUnit {
             name,
             descriptor,
@@ -412,6 +422,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
             frame: 0,
             param_flags: Vec::new(),
             param_names: Vec::new(),
+            param_annos,
         };
         self.added.push(method);
         let handle = if this {
