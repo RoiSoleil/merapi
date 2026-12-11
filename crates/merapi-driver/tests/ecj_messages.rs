@@ -1108,3 +1108,68 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
     let class = std::fs::read(root.join("out-lowered/Plain.class")).unwrap();
     assert_eq!(u16::from_be_bytes([class[6], class[7]]), 55);
 }
+
+#[test]
+fn ecj_release_with_system_drains_one_problem_and_prints_usage() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "21",
+            "--system",
+            "none",
+            "-d",
+            "none",
+            "Plain.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("option --system is not supported when --release is used"),
+        "{text}"
+    );
+    assert_eq!(text.matches("1 problem (1 error)").count(), 1, "{text}");
+    assert!(
+        text.contains("Usage: ecj <options> <source files>"),
+        "{text}"
+    );
+}
+
+#[test]
+fn ecj_module_source_path_without_destination_drains_one_problem() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir(work.path().join("mods")).unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args(["--mode=ecj", "--module-source-path", "mods", "Plain.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("no class output directory specified"),
+        "{text}"
+    );
+    assert_eq!(text.matches("1 problem (1 error)").count(), 1, "{text}");
+    assert!(!text.contains("Usage: ecj"), "{text}");
+}
