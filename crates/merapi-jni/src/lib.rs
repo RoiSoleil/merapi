@@ -1,5 +1,9 @@
 use jni::JNIEnv;
-use jni::objects::{JClass, JObject, JObjectArray, JString};
+use jni::objects::{
+    GlobalRef, JClass, JMethodID, JObject, JObjectArray, JStaticMethodID, JString, JThrowable,
+    JValue,
+};
+use jni::signature::ReturnType;
 use jni::sys::jobjectArray;
 use merapi_diag::{Collected, Severity};
 
@@ -107,25 +111,90 @@ fn string_array<'l>(
     Ok(array)
 }
 
-fn context_loader(env: &mut JNIEnv) -> jni::errors::Result<Option<jni::objects::GlobalRef>> {
-    native_debug_log("MerapiNative.compile context_loader thread start");
-    let thread = env
-        .call_static_method(
-            "java/lang/Thread",
-            "currentThread",
-            "()Ljava/lang/Thread;",
-            &[],
-        )?
-        .l()?;
-    native_debug_log("MerapiNative.compile context_loader thread done");
-    let loader = env
-        .call_method(
+struct CachedThread {
+    thread: GlobalRef,
+    current_thread: JStaticMethodID,
+    context_loader: JMethodID,
+    illegal_state: GlobalRef,
+}
+
+static CACHED_THREAD: std::sync::OnceLock<Option<CachedThread>> = std::sync::OnceLock::new();
+
+fn cached_thread() -> Option<&'static CachedThread> {
+    CACHED_THREAD.get().and_then(|value| value.as_ref())
+}
+
+fn warm_cache(env: &mut JNIEnv) {
+    if CACHED_THREAD.get().is_some() {
+        return;
+    }
+    let value: jni::errors::Result<CachedThread> = (|| {
+        let thread = env.find_class("java/lang/Thread")?;
+        let current_thread =
+            env.get_static_method_id(&thread, "currentThread", "()Ljava/lang/Thread;")?;
+        let context_loader = env.get_method_id(
             &thread,
             "getContextClassLoader",
             "()Ljava/lang/ClassLoader;",
-            &[],
-        )?
-        .l()?;
+        )?;
+        let thread = env.new_global_ref(thread)?;
+        let illegal_state = env.find_class("java/lang/IllegalStateException")?;
+        let illegal_state = env.new_global_ref(illegal_state)?;
+        Ok(CachedThread {
+            thread,
+            current_thread,
+            context_loader,
+            illegal_state,
+        })
+    })();
+    match value {
+        Ok(value) => {
+            let _ = CACHED_THREAD.set(Some(value));
+        }
+        Err(error) => {
+            let _ = env.exception_clear();
+            native_debug_log(&format!("MerapiNative warmup failed: {error}"));
+            let _ = CACHED_THREAD.set(None);
+        }
+    }
+}
+
+fn context_loader(env: &mut JNIEnv) -> jni::errors::Result<Option<jni::objects::GlobalRef>> {
+    native_debug_log("MerapiNative.compile context_loader thread start");
+    let thread = match cached_thread() {
+        Some(cached) => unsafe {
+            env.call_static_method_unchecked(
+                &cached.thread,
+                cached.current_thread,
+                ReturnType::Object,
+                &[],
+            )
+        }?
+        .l()?,
+        None => env
+            .call_static_method(
+                "java/lang/Thread",
+                "currentThread",
+                "()Ljava/lang/Thread;",
+                &[],
+            )?
+            .l()?,
+    };
+    native_debug_log("MerapiNative.compile context_loader thread done");
+    let loader = match cached_thread() {
+        Some(cached) => unsafe {
+            env.call_method_unchecked(&thread, cached.context_loader, ReturnType::Object, &[])
+        }?
+        .l()?,
+        None => env
+            .call_method(
+                &thread,
+                "getContextClassLoader",
+                "()Ljava/lang/ClassLoader;",
+                &[],
+            )?
+            .l()?,
+    };
     native_debug_log("MerapiNative.compile context_loader loader done");
     if loader.is_null() {
         return Ok(None);
@@ -144,6 +213,7 @@ fn call(
     native_debug_log("MerapiNative.compile call strings start");
     let args = strings(env, args)?;
     native_debug_log("MerapiNative.compile call strings done");
+    warm_cache(env);
     let attach = if attach {
         native_debug_log("MerapiNative.compile call attach start");
         let attach = Some(merapi_jvm::Attach::new(
@@ -230,8 +300,37 @@ fn boundary<T>(
         Ok(Err(error)) => error.to_string(),
         Err(payload) => format!("Merapi stopped unexpectedly: {}", panic_text(&*payload)),
     };
+    if let Some(cached) = cached_thread()
+        && throw_cached(env, cached, &message)
+    {
+        return none;
+    }
+    let _ = env.exception_clear();
     let _ = env.throw_new("java/lang/IllegalStateException", message);
     none
+}
+
+fn throw_cached(env: &mut JNIEnv, cached: &CachedThread, message: &str) -> bool {
+    let text = match env.new_string(message) {
+        Ok(text) => text,
+        Err(_) => return false,
+    };
+    let object = match env.new_object(
+        &cached.illegal_state,
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&text)],
+    ) {
+        Ok(object) => object,
+        Err(_) => {
+            let _ = env.delete_local_ref(text);
+            return false;
+        }
+    };
+    let _ = env.delete_local_ref(text);
+    let throwable = JThrowable::from(object);
+    let thrown = env.throw(&throwable).is_ok();
+    let _ = env.delete_local_ref(JObject::from(throwable));
+    thrown
 }
 
 #[cfg(target_os = "macos")]
@@ -463,6 +562,7 @@ pub extern "system" fn Java_org_merapi_api_MerapiNative_checkOptions<'l>(
         &mut env,
         |env| {
             let args = strings(env, &args)?;
+            warm_cache(env);
             match merapi_driver::check_options(args) {
                 Some(error) => Ok(env.new_string(error)?.into_raw()),
                 None => Ok(std::ptr::null_mut()),
