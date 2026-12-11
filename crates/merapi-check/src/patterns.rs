@@ -267,9 +267,20 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                 }
             }
         }
+        fn unwrap_paren(&self, node: &SyntaxNode) -> SyntaxNode {
+            let mut cur = node.clone();
+            while cur.kind() == PAREN_EXPR {
+                match ast::ParenExpr::cast(cur.clone()).and_then(|p| p.expr()) {
+                    Some(e) => cur = e.syntax().clone(),
+                    None => break,
+                }
+            }
+            cur
+        }
         fn chain_use(&mut self, receiver: &SyntaxNode) {
             let mut cur = receiver.clone();
             loop {
+                cur = self.unwrap_paren(&cur);
                 match cur.kind() {
                     FIELD_ACCESS => {
                         if let Some(seg) =
@@ -546,11 +557,12 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                     if let Some(receiver) =
                         ast::MethodCall::cast(node.clone()).and_then(|m| m.receiver())
                     {
-                        let rs = receiver.syntax();
+                        let rs = self.unwrap_paren(receiver.syntax());
                         let mut segments: Vec<String> = Vec::new();
                         {
                             let mut cur = rs.clone();
                             loop {
+                                cur = self.unwrap_paren(&cur);
                                 match cur.kind() {
                                     FIELD_ACCESS => {
                                         if let Some(seg) = ast::FieldAccess::cast(cur.clone())

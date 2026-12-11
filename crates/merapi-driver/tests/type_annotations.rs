@@ -321,6 +321,12 @@ class FlipM {
         return false;
     }
 }
+class FlipP {
+    boolean parenLength(Object o) {
+        if (o instanceof @TA String @TB [] p) return ((String[])o).length > 0 && (p).length > 0;
+        return false;
+    }
+}
 "#;
 
 fn normalize_pool(line: &str) -> String {
