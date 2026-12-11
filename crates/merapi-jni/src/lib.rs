@@ -108,6 +108,7 @@ fn string_array<'l>(
 }
 
 fn context_loader(env: &mut JNIEnv) -> jni::errors::Result<Option<jni::objects::GlobalRef>> {
+    native_debug_log("MerapiNative.compile context_loader thread start");
     let thread = env
         .call_static_method(
             "java/lang/Thread",
@@ -116,6 +117,7 @@ fn context_loader(env: &mut JNIEnv) -> jni::errors::Result<Option<jni::objects::
             &[],
         )?
         .l()?;
+    native_debug_log("MerapiNative.compile context_loader thread done");
     let loader = env
         .call_method(
             &thread,
@@ -124,6 +126,7 @@ fn context_loader(env: &mut JNIEnv) -> jni::errors::Result<Option<jni::objects::
             &[],
         )?
         .l()?;
+    native_debug_log("MerapiNative.compile context_loader loader done");
     if loader.is_null() {
         return Ok(None);
     }
@@ -138,12 +141,17 @@ fn call(
     attach: bool,
     task: bool,
 ) -> jni::errors::Result<jobjectArray> {
+    native_debug_log("MerapiNative.compile call strings start");
     let args = strings(env, args)?;
+    native_debug_log("MerapiNative.compile call strings done");
     let attach = if attach {
-        Some(merapi_jvm::Attach::new(
+        native_debug_log("MerapiNative.compile call attach start");
+        let attach = Some(merapi_jvm::Attach::new(
             env.get_java_vm()?,
             context_loader(env)?,
-        ))
+        ));
+        native_debug_log("MerapiNative.compile call attach done");
+        attach
     } else {
         None
     };
@@ -189,13 +197,21 @@ fn pending_exception_text(env: &mut JNIEnv) -> String {
         return fallback;
     };
     let _ = env.exception_clear();
+    let class_name = env.get_object_class(&throwable).ok().and_then(|c| {
+        env.call_method(&c, "getName", "()Ljava/lang/String;", &[])
+            .and_then(|v| v.l())
+            .ok()
+            .and_then(|o| env.get_string(&JString::from(o)).ok().map(String::from))
+    });
+    let _ = env.exception_clear();
     let text = env
         .call_method(&throwable, "toString", "()Ljava/lang/String;", &[])
         .and_then(|v| v.l())
         .ok()
         .and_then(|o| env.get_string(&JString::from(o)).ok().map(String::from));
     let _ = env.exception_clear();
-    text.unwrap_or(fallback)
+    text.or_else(|| class_name.map(|n| format!("pending JNI exception of class {n}")))
+        .unwrap_or(fallback)
 }
 
 fn boundary<T>(
