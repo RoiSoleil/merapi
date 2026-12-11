@@ -380,7 +380,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (poly.get(i).is_none_or(Option::is_none) && !e.is_error()).then(|| e.ty.clone())
             })
             .collect();
-        let ctor = cands.first().is_some_and(|c| c.name.as_str() == "<init>");
         for phase in 0..3 {
             let mut applicable = false;
             let mut bad_nulls: Vec<BadNullArg> = Vec::new();
@@ -412,7 +411,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .iter()
                     .any(|flags| !is_array || flags.get(*idx).copied().unwrap_or(false))
             });
-            if !ctor && let Some((class, _, _)) = bad {
+            if let Some((class, _, _)) = bad {
                 return Some(*class);
             }
             if applicable {

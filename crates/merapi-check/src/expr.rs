@@ -102,6 +102,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         name: &str,
         site: ClassId,
         at: Span,
+        inapplicable_at: Span,
     ) -> bool {
         if self.cx.sources.options.ecj.active {
             return false;
@@ -115,7 +116,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 && matches!(self.select(cands, exprs), Selection::None)
             {
                 let saved = std::mem::take(&mut self.diags);
-                self.report_inapplicable(cands, exprs, name, site, at, name == "<init>");
+                self.report_inapplicable(
+                    cands,
+                    exprs,
+                    name,
+                    site,
+                    inapplicable_at,
+                    name == "<init>",
+                );
                 let inapplicable = std::mem::replace(&mut self.diags, saved);
                 d.fallback = inapplicable.into_iter().take(1).collect();
             }
@@ -1141,7 +1149,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
         let (mut cand, phase, args) = if use_infer {
-            if self.bad_param_access(&cands, &cargs.exprs, &cargs.poly, &name, site_class, at) {
+            if self.bad_param_access(&cands, &cargs.exprs, &cargs.poly, &name, site_class, at, at) {
                 return Expr::error(pos);
             }
             match self.resolve_inferred(
@@ -1168,7 +1176,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         } else {
             let args = cargs.exprs;
-            if self.bad_param_access(&cands, &args, &[], &name, site_class, at) {
+            if self.bad_param_access(&cands, &args, &[], &name, site_class, at, at) {
                 return Expr::error(pos);
             }
             let (index, phase) = match self.select(&cands, &args) {
@@ -1714,8 +1722,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         let use_infer = self.types().mt.is_some()
             && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer));
         let mut created = site_ty.clone();
+        let bad_at = crate::enter::span(at.file, pos, at.range.end());
         let selected = if use_infer {
-            if self.bad_param_access(&cands, &cargs.exprs, &cargs.poly, "<init>", site, at) {
+            if self.bad_param_access(
+                &cands,
+                &cargs.exprs,
+                &cargs.poly,
+                "<init>",
+                site,
+                bad_at,
+                at,
+            ) {
                 return (Expr::error(pos), Type::Error);
             }
             match self.resolve_inferred(
@@ -1747,7 +1764,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.needs_inference_at(at, "diamond class instance creation");
                 return (Expr::error(pos), Type::Error);
             }
-            if self.bad_param_access(&cands, &cargs.exprs, &[], "<init>", site, at) {
+            if self.bad_param_access(&cands, &cargs.exprs, &[], "<init>", site, bad_at, at) {
                 return (Expr::error(pos), Type::Error);
             }
             match self.select(&cands, &cargs.exprs) {
