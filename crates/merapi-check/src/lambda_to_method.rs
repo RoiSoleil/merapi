@@ -313,6 +313,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
             let mut v = cx.table[c.index()].clone();
             v.ty = v.ty.erasure(self.model());
             v.synthetic = false;
+            v.annos = Vec::new();
             v.is_final = true;
             v.kind = VarKind::Param;
             table.push(v);
@@ -398,13 +399,8 @@ impl<'t, 'a> Lowering<'t, 'a> {
         let ret = self.types.erasure(&l.func.desc_ret);
         let thrown = l.func.desc_thrown.clone();
         let mut param_annos: Vec<(u8, crate::annotate::PathAnno)> = Vec::new();
-        for (i, v) in table.iter().take(ncap as usize).enumerate() {
-            for anno in &v.annos {
-                param_annos.push((i as u8, anno.clone()));
-            }
-        }
         for (i, anno) in lambda_annos {
-            param_annos.push((ncap as u8 + i, anno));
+            param_annos.push((i, anno));
         }
         let method = MethodUnit {
             name,

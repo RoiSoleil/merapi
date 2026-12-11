@@ -111,6 +111,29 @@ class Outer {
         }
     }
 }
+class PCap {
+    String capParams() {
+        @TA String s = "x";
+        @TA List<String> l = List.of(s);
+        Supplier<String> f = () -> s + l.get(0);
+        Function<String, String> g = (@TB String t) -> t + s;
+        BiFunction<String, String, String> h = (@TB String a, @TC String b) -> a + b + s;
+        return f.get() + g.apply("y") + h.apply("a", "b");
+    }
+    String capNested() {
+        @TA String s = "x";
+        Function<String, String> outer = (@TB String t) -> {
+            Function<String, String> inner = (@TC String u) -> u + t + s;
+            return inner.apply("z");
+        };
+        return outer.apply("y");
+    }
+    String capThis() {
+        @TA String s = "x";
+        Function<String, String> f = (@TB String t) -> t + s + toString();
+        return f.apply("y");
+    }
+}
 "#;
 
 const BOTH: &str = r#"import java.util.function.*;
