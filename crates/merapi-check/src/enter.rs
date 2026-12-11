@@ -4333,10 +4333,14 @@ impl Sources {
         order.extend((0..vars.len()).filter(|&i| !ctors[i]));
         for i in order {
             let mut current = i;
+            let mut closing = i;
+            let mut before_closing = i;
             let mut steps = 0;
             let cyclic = loop {
                 match &vars[current].class_bound {
                     Some(Type::TypeVar(v)) if v.class == class => {
+                        before_closing = closing;
+                        closing = current;
                         current = v.index as usize;
                         steps += 1;
                         if current == i {
@@ -4351,18 +4355,77 @@ impl Sources {
             };
             if cyclic {
                 let name = vars[i].name;
-                let (owner, params) = owner_desc(vars[i].owner);
-                let mut d = Diagnostic::error(messages::CYCLIC_INHERITANCE).arg(name.as_str());
-                if let Some(at) = self.type_param_span(class, params, name) {
-                    d = d.at(at);
+                if self.options.ecj.active {
+                    if !self.type_var_bound_annotated(&vars[before_closing], owner_desc) {
+                        let at = self.type_var_bound_span(class, &vars[closing], owner_desc);
+                        let mut d = if closing == i {
+                            Diagnostic::error(messages::HIERARCHY_CIRCULARITY_SELF_REFERENCE)
+                                .arg(name.as_str())
+                        } else {
+                            Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
+                                .arg(vars[closing].name.as_str())
+                                .arg(name.as_str())
+                        };
+                        if let Some(at) = at {
+                            d = d.at(at);
+                        }
+                        diagnostics.push(d);
+                    }
+                } else {
+                    let (owner, params) = owner_desc(vars[i].owner);
+                    let mut d = Diagnostic::error(messages::CYCLIC_INHERITANCE).arg(name.as_str());
+                    if let Some(at) = self.type_param_span(class, params, name) {
+                        d = d.at(at);
+                    }
+                    d.where_clause = format!(
+                        "\n  where {name} is a type-variable:\n    {name} extends {name} declared in {owner}"
+                    );
+                    diagnostics.push(d);
                 }
-                d.where_clause = format!(
-                    "\n  where {name} is a type-variable:\n    {name} extends {name} declared in {owner}"
-                );
-                diagnostics.push(d);
                 vars[i].class_bound = Some(self.syms.object_type());
             }
         }
+    }
+
+    fn type_var_first_bound(
+        &self,
+        var: &TypeVarInfo,
+        owner_desc: &dyn Fn(TypeVarOwner) -> (String, Option<ast::TypeParameters>),
+    ) -> Option<ast::Type> {
+        owner_desc(var.owner).1.and_then(|params| {
+            params
+                .params()
+                .find(|p| {
+                    p.name()
+                        .is_some_and(|t| ast::token_name(&t) == var.name.as_str())
+                })
+                .and_then(|p| p.bounds().into_iter().next())
+        })
+    }
+
+    fn type_var_bound_annotated(
+        &self,
+        var: &TypeVarInfo,
+        owner_desc: &dyn Fn(TypeVarOwner) -> (String, Option<ast::TypeParameters>),
+    ) -> bool {
+        self.type_var_first_bound(var, owner_desc).is_some_and(|b| {
+            b.syntax()
+                .descendants_with_tokens()
+                .any(|e| e.kind() == ANNOTATION)
+        })
+    }
+
+    fn type_var_bound_span(
+        &self,
+        class: ClassId,
+        var: &TypeVarInfo,
+        owner_desc: &dyn Fn(TypeVarOwner) -> (String, Option<ast::TypeParameters>),
+    ) -> Option<Span> {
+        let index = self.class_index(class)?;
+        let file = self.files[self.classes()[index].file].file;
+        self.type_var_first_bound(var, owner_desc)
+            .map(|b| node_span(file, crate::attr::start(b.syntax()), b.syntax()))
+            .or_else(|| self.type_param_span(class, owner_desc(var.owner).1, var.name))
     }
 
     fn type_param_span(
