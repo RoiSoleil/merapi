@@ -55,6 +55,7 @@ struct Checker<'a> {
     seen: Vec<usize>,
     binaries: Vec<ClassId>,
     acyclic_binaries: rustc_hash::FxHashSet<ClassId>,
+    erroneous_binaries: rustc_hash::FxHashSet<ClassId>,
     error_found: bool,
     partial: bool,
     ecj_state: Vec<u8>,
@@ -558,7 +559,10 @@ impl Checker<'_> {
         if self.acyclic_binaries.contains(&c) {
             return;
         }
-        if self.binaries.contains(&c) {
+        if let Some(start) = self.binaries.iter().position(|b| *b == c) {
+            for b in &self.binaries[start..] {
+                self.erroneous_binaries.insert(*b);
+            }
             self.partial = true;
             return;
         }
@@ -878,8 +882,11 @@ impl Checker<'_> {
                     _ => {}
                 }
                 if !self.sources.options.ecj.active
-                    && let Res::Class(t) = &res
-                    && self.erroneous[*t]
+                    && (match &res {
+                        Res::Class(t) => self.erroneous[*t],
+                        Res::Binary(b) => self.erroneous_binaries.contains(b),
+                        _ => false,
+                    })
                 {
                     self.out
                         .javac_erroneous_refs
@@ -1380,6 +1387,7 @@ impl Sources {
             seen: Vec::new(),
             binaries: Vec::new(),
             acyclic_binaries: rustc_hash::FxHashSet::default(),
+            erroneous_binaries: rustc_hash::FxHashSet::default(),
             error_found: false,
             partial: false,
             ecj_state: vec![0; n],
