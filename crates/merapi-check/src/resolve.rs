@@ -83,6 +83,7 @@ pub struct Cand {
     pub owner: ClassId,
     pub name: Symbol,
     pub params: Vec<Type>,
+    pub unerased_params: Option<Vec<Type>>,
     pub varargs: bool,
     pub flags: Flags,
     pub ret: Type,
@@ -1258,6 +1259,7 @@ impl Attr<'_, '_> {
         let mut infer = false;
         let mut bad_type_args = None;
         let mut unchecked_targs = false;
+        let mut unerased_params = None;
         if !type_params.is_empty() {
             match targs {
                 Some(ta) if ta.len() == type_params.len() => {
@@ -1298,7 +1300,9 @@ impl Attr<'_, '_> {
                 }
                 None => {
                     infer = true;
-                    params = params.iter().map(|p| p.erasure(model)).collect();
+                    let unerased = std::mem::take(&mut params);
+                    params = unerased.iter().map(|p| p.erasure(model)).collect();
+                    unerased_params = Some(unerased);
                     ret = ret.erasure(model);
                     thrown = thrown.iter().map(|t| t.erasure(model)).collect();
                 }
@@ -1308,6 +1312,7 @@ impl Attr<'_, '_> {
             owner,
             name: info.name,
             params,
+            unerased_params,
             varargs: info.is_varargs(),
             flags: info.flags,
             ret,

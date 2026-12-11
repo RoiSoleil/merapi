@@ -913,3 +913,13 @@ errors/bad-class-file-param-null-ctor-new-contention
 errors/bad-class-file-param-null-ctor-super-contention
 modules/descriptor-owner-visible-unnamed
 modules/package-clash-add-reads-all-unnamed
+errors/bad-class-file-param-null-generic-t-alone
+errors/bad-class-file-param-null-generic-list-alone
+errors/bad-class-file-param-null-generic-map-alone
+errors/bad-class-file-param-null-generic-arr-alone
+errors/bad-class-file-param-null-generic-wildlist-alone
+errors/bad-class-file-param-null-generic-t-contention
+errors/bad-class-file-param-null-generic-list-contention
+errors/bad-class-file-param-null-generic-list-instance-alone
+errors/bad-class-file-param-null-generic-clean-bound
+errors/bad-class-file-param-null-generic-scalar-alone

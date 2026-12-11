@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
-use merapi_model::{ClassId, Flags, MethodId, PrimitiveType, Type};
+use merapi_model::{ClassId, Flags, MethodId, PrimitiveType, Type, TypeVarId, Wildcard};
 use merapi_span::{Symbol, TextSize};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
@@ -133,7 +134,7 @@ fn mref_key(pos: TextSize) -> u32 {
     u32::from(pos) | 0x8000_0000
 }
 
-type BadNullArg = (ClassId, usize, bool);
+type BadNullArg = (ClassId, usize, bool, bool);
 
 impl<'a, 'c> Attr<'a, 'c> {
     fn ident_outer(&self, class: ClassId, node: &merapi_syntax::SyntaxNode) -> Option<Type> {
@@ -333,20 +334,64 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn may_be_bad_class(&self, t: &Type) -> bool {
-        let mut t = t;
-        while let Type::Array(e) = t {
-            t = e;
-        }
-        let class = match t {
-            Type::Class(c) => c.class,
-            Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => {
+        self.may_be_bad_class_inner(t, &mut HashSet::new(), &mut HashSet::new())
+    }
+
+    fn may_be_bad_class_inner(
+        &self,
+        t: &Type,
+        seen_vars: &mut HashSet<TypeVarId>,
+        seen_caps: &mut HashSet<u64>,
+    ) -> bool {
+        match t {
+            Type::Array(e) => self.may_be_bad_class_inner(e, seen_vars, seen_caps),
+            Type::Class(c) => {
+                self.may_be_bad_class_head(c.class)
+                    || c.args
+                        .iter()
+                        .any(|a| self.may_be_bad_class_inner(a, seen_vars, seen_caps))
+                    || c.outer
+                        .as_ref()
+                        .is_some_and(|o| self.may_be_bad_class_inner(o, seen_vars, seen_caps))
+            }
+            Type::TypeVar(v) => {
+                if !seen_vars.insert(*v) {
+                    return false;
+                }
                 match self.types().erasure(t).class_id() {
-                    Some(c) => c,
-                    None => return false,
+                    Some(c) if self.may_be_bad_class_head(c) => true,
+                    _ => self
+                        .types()
+                        .type_var_bounds(*v)
+                        .iter()
+                        .any(|b| self.may_be_bad_class_inner(b, seen_vars, seen_caps)),
                 }
             }
-            _ => return false,
-        };
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => {
+                    self.may_be_bad_class_inner(b, seen_vars, seen_caps)
+                }
+                Wildcard::Unbounded => false,
+            },
+            Type::Captured(cap) => {
+                if !seen_caps.insert(cap.id()) {
+                    return false;
+                }
+                self.may_be_bad_class_inner(cap.upper(), seen_vars, seen_caps)
+                    || self.may_be_bad_class_inner(&cap.lower, seen_vars, seen_caps)
+                    || cap.formal.is_some_and(|v| {
+                        self.may_be_bad_class_inner(&Type::TypeVar(v), seen_vars, seen_caps)
+                    })
+            }
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .any(|c| self.may_be_bad_class_inner(c, seen_vars, seen_caps)),
+            _ => false,
+        }
+    }
+
+    fn may_be_bad_class_head(&self, class: ClassId) -> bool {
         let model = self.model();
         matches!(model.source(class), merapi_model::ClassSource::ClassPath(_))
             && (!model.is_completed(class) || model.completion_failed(class))
@@ -367,10 +412,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         exprs: &[crate::ir::Expr],
         poly: &[Option<ast::Expr>],
     ) -> Option<ClassId> {
-        if !cands
-            .iter()
-            .any(|c| c.bad_type_args.is_none() && c.params.iter().any(|t| self.may_be_bad_class(t)))
-        {
+        if !cands.iter().any(|c| {
+            c.bad_type_args.is_none()
+                && (c.params.iter().any(|t| self.may_be_bad_class(t))
+                    || c.unerased_params
+                        .as_ref()
+                        .is_some_and(|ps| ps.iter().any(|t| self.may_be_bad_class(t))))
+        }) {
             return None;
         }
         let args: Vec<Option<Type>> = exprs
@@ -383,39 +431,101 @@ impl<'a, 'c> Attr<'a, 'c> {
         for phase in 0..3 {
             let mut applicable = false;
             let mut bad_nulls: Vec<BadNullArg> = Vec::new();
+            let mut bad_inapplicable: Vec<BadNullArg> = Vec::new();
             let mut clean_formals: Vec<Vec<bool>> = Vec::new();
             for c in cands {
                 if c.bad_type_args.is_some() {
                     continue;
                 }
-                match self.check_bad_args(&c.params, c.varargs, &args, phase) {
+                let params = c.unerased_params.as_deref().unwrap_or(&c.params);
+                match self.check_bad_args(params, c.varargs, &args, phase) {
                     Err(class) => return Some(class),
                     Ok((ok, cand_bad_null)) => {
                         applicable |= ok;
+                        if ok
+                            && let Some(class) =
+                                self.bad_poly_arg(params, c.varargs, phase, &args, poly, exprs)
+                        {
+                            return Some(class);
+                        }
                         if ok {
                             match cand_bad_null {
                                 Some(bad) => bad_nulls.push(bad),
                                 None => clean_formals.push(self.formal_array_flags(
-                                    &c.params,
+                                    params,
                                     c.varargs,
                                     args.len(),
                                     phase,
                                 )),
                             }
+                        } else if let Some(bad) = cand_bad_null {
+                            bad_inapplicable.push(bad);
                         }
                     }
                 }
             }
-            let bad = bad_nulls.iter().find(|(_, idx, is_array)| {
-                clean_formals
-                    .iter()
-                    .any(|flags| !is_array || flags.get(*idx).copied().unwrap_or(false))
-            });
-            if let Some((class, _, _)) = bad {
+            let bad = bad_nulls
+                .iter()
+                .find(|(_, _, _, immediate)| *immediate)
+                .or_else(|| {
+                    bad_nulls.iter().find(|(_, idx, is_array, _)| {
+                        clean_formals
+                            .iter()
+                            .any(|flags| !is_array || flags.get(*idx).copied().unwrap_or(false))
+                    })
+                })
+                .or_else(|| {
+                    bad_inapplicable.iter().find(|(_, idx, is_array, _)| {
+                        clean_formals
+                            .iter()
+                            .any(|flags| !is_array || flags.get(*idx).copied().unwrap_or(false))
+                    })
+                });
+            if let Some((class, _, _, _)) = bad {
                 return Some(*class);
             }
             if applicable {
                 break;
+            }
+        }
+        None
+    }
+
+    fn bad_poly_arg(
+        &self,
+        params: &[Type],
+        is_varargs: bool,
+        phase: u8,
+        args: &[Option<Type>],
+        poly: &[Option<ast::Expr>],
+        exprs: &[crate::ir::Expr],
+    ) -> Option<ClassId> {
+        let mt = self.types().mt?;
+        let varargs = phase == 2;
+        if varargs && (!is_varargs || params.is_empty()) {
+            return None;
+        }
+        let fixed = if varargs {
+            params.len() - 1
+        } else {
+            params.len()
+        };
+        for (i, a) in args.iter().enumerate() {
+            if a.is_some()
+                || poly.get(i).is_none_or(Option::is_none)
+                || exprs.get(i).is_some_and(|e| e.is_error())
+            {
+                continue;
+            }
+            let formal = if i < fixed {
+                params.get(i).cloned()
+            } else {
+                params.last().and_then(|t| mt.elemtype(t))
+            };
+            if let Some(formal) = formal
+                && let Some(class) = self.bad_class_anywhere_of(&formal)
+            {
+                return Some(class);
             }
         }
         None
@@ -484,11 +594,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             };
             if matches!(a, Type::Null) {
-                if let Some(class) = self.bad_class_of(&formal) {
-                    bad_null.get_or_insert((class, i, matches!(formal, Type::Array(_))));
+                if let Some(class) = self.bad_class_anywhere_of(&formal) {
+                    bad_null.get_or_insert((
+                        class,
+                        i,
+                        matches!(formal, Type::Array(_)),
+                        self.bad_tv_bound_of(&formal).is_some(),
+                    ));
                 }
             } else if let Some(class) = self.bad_class_of(&formal) {
                 return Err(class);
+            } else if let Some(class) = self.bad_class_anywhere_of(&formal) {
+                bad_null.get_or_insert((class, i, matches!(formal, Type::Array(_)), false));
             }
             let (a, f) = (mt.erasure(a), mt.erasure(&formal));
             let mut warn = Warner::new();
@@ -498,7 +615,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 mt.is_convertible(&a, &f, &mut warn)
             };
             if !ok {
-                return Ok((false, None));
+                return Ok((false, bad_null));
             }
         }
         let applicable = args.len() >= fixed;
@@ -2197,6 +2314,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             owner: method.class,
             name: minfo.name,
             params: inst.params.to_vec(),
+            unerased_params: None,
             varargs: minfo.flags.contains(Flags::VARARGS),
             flags: minfo.flags,
             ret: inst.ret.clone(),

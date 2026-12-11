@@ -1,6 +1,9 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use merapi_model::{ClassId, FieldLookup, Flags, MethodId, PrimitiveType, Type};
+use merapi_model::{
+    ClassId, FieldLookup, Flags, MethodId, PrimitiveType, Type, TypeVarId, Wildcard,
+};
 use merapi_span::{Span, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
 use merapi_syntax::SyntaxNode;
@@ -79,6 +82,11 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn bad_class_of(&self, t: &Type) -> Option<ClassId> {
+        self.bad_class_direct(t)
+            .or_else(|| self.bad_tv_bound(t, &mut HashSet::new(), &mut HashSet::new()))
+    }
+
+    fn bad_class_direct(&self, t: &Type) -> Option<ClassId> {
         let mut t = t;
         while let Type::Array(e) = t {
             t = e;
@@ -91,6 +99,121 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => return None,
         };
         crate::enter::is_bad_class_file(self.model(), class).then_some(class)
+    }
+
+    pub(crate) fn bad_tv_bound_of(&self, t: &Type) -> Option<ClassId> {
+        self.bad_tv_bound(t, &mut HashSet::new(), &mut HashSet::new())
+    }
+
+    pub(crate) fn bad_class_anywhere_of(&self, t: &Type) -> Option<ClassId> {
+        self.bad_class_anywhere(t, &mut HashSet::new(), &mut HashSet::new())
+    }
+
+    fn bad_tv_bound(
+        &self,
+        t: &Type,
+        seen_vars: &mut HashSet<TypeVarId>,
+        seen_caps: &mut HashSet<u64>,
+    ) -> Option<ClassId> {
+        match t {
+            Type::Array(e) => self.bad_tv_bound(e, seen_vars, seen_caps),
+            Type::Class(c) => c
+                .args
+                .iter()
+                .find_map(|a| self.bad_tv_bound(a, seen_vars, seen_caps))
+                .or_else(|| {
+                    c.outer
+                        .as_ref()
+                        .and_then(|o| self.bad_tv_bound(o, seen_vars, seen_caps))
+                }),
+            Type::TypeVar(v) => {
+                if !seen_vars.insert(*v) {
+                    return None;
+                }
+                self.types()
+                    .type_var_bounds(*v)
+                    .iter()
+                    .find_map(|b| self.bad_class_anywhere(b, seen_vars, seen_caps))
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => {
+                    self.bad_tv_bound(b, seen_vars, seen_caps)
+                }
+                Wildcard::Unbounded => None,
+            },
+            Type::Captured(cap) => {
+                if !seen_caps.insert(cap.id()) {
+                    return None;
+                }
+                self.bad_tv_bound(cap.upper(), seen_vars, seen_caps)
+                    .or_else(|| self.bad_tv_bound(&cap.lower, seen_vars, seen_caps))
+                    .or_else(|| {
+                        cap.formal.and_then(|v| {
+                            self.bad_tv_bound(&Type::TypeVar(v), seen_vars, seen_caps)
+                        })
+                    })
+            }
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .find_map(|c| self.bad_tv_bound(c, seen_vars, seen_caps)),
+            _ => None,
+        }
+    }
+
+    fn bad_class_anywhere(
+        &self,
+        t: &Type,
+        seen_vars: &mut HashSet<TypeVarId>,
+        seen_caps: &mut HashSet<u64>,
+    ) -> Option<ClassId> {
+        match t {
+            Type::Array(e) => self.bad_class_anywhere(e, seen_vars, seen_caps),
+            Type::Class(c) => crate::enter::is_bad_class_file(self.model(), c.class)
+                .then_some(c.class)
+                .or_else(|| {
+                    c.args
+                        .iter()
+                        .find_map(|a| self.bad_class_anywhere(a, seen_vars, seen_caps))
+                })
+                .or_else(|| {
+                    c.outer
+                        .as_ref()
+                        .and_then(|o| self.bad_class_anywhere(o, seen_vars, seen_caps))
+                }),
+            Type::TypeVar(v) => {
+                if !seen_vars.insert(*v) {
+                    return None;
+                }
+                self.types()
+                    .type_var_bounds(*v)
+                    .iter()
+                    .find_map(|b| self.bad_class_anywhere(b, seen_vars, seen_caps))
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => {
+                    self.bad_class_anywhere(b, seen_vars, seen_caps)
+                }
+                Wildcard::Unbounded => None,
+            },
+            Type::Captured(cap) => {
+                if !seen_caps.insert(cap.id()) {
+                    return None;
+                }
+                self.bad_class_anywhere(cap.upper(), seen_vars, seen_caps)
+                    .or_else(|| self.bad_class_anywhere(&cap.lower, seen_vars, seen_caps))
+                    .or_else(|| {
+                        cap.formal.and_then(|v| {
+                            self.bad_class_anywhere(&Type::TypeVar(v), seen_vars, seen_caps)
+                        })
+                    })
+            }
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .find_map(|c| self.bad_class_anywhere(c, seen_vars, seen_caps)),
+            _ => None,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
