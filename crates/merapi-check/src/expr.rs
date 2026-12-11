@@ -270,21 +270,30 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let accessible: &[crate::resolve::Cand] =
                 if has_inaccessible { &filtered } else { cands };
-            if poly.iter().all(Option::is_none)
-                && !exprs.iter().any(Expr::is_error)
-                && matches!(self.select(accessible, exprs), Selection::None)
-            {
-                let saved = std::mem::take(&mut self.diags);
-                self.report_inapplicable(
-                    accessible,
-                    exprs,
-                    name,
-                    site,
-                    inapplicable_at,
-                    name == "<init>",
-                );
-                let inapplicable = std::mem::replace(&mut self.diags, saved);
-                d.fallback = inapplicable.into_iter().take(1).collect();
+            if poly.iter().all(Option::is_none) && !exprs.iter().any(Expr::is_error) {
+                match self.select(accessible, exprs) {
+                    Selection::None => {
+                        let saved = std::mem::take(&mut self.diags);
+                        self.report_inapplicable(
+                            accessible,
+                            exprs,
+                            name,
+                            site,
+                            inapplicable_at,
+                            name == "<init>",
+                        );
+                        let inapplicable = std::mem::replace(&mut self.diags, saved);
+                        d.fallback = inapplicable.into_iter().take(1).collect();
+                    }
+                    Selection::Ambiguous(a, b) => {
+                        let (a, b) = (accessible[a].clone(), accessible[b].clone());
+                        let saved = std::mem::take(&mut self.diags);
+                        self.report_ambiguous(&a, &b, name, inapplicable_at);
+                        let ambiguous = std::mem::replace(&mut self.diags, saved);
+                        d.fallback = ambiguous.into_iter().take(1).collect();
+                    }
+                    Selection::Found(..) => {}
+                }
             }
             if d.fallback.is_empty()
                 && exprs
