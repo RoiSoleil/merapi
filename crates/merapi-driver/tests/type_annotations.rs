@@ -166,6 +166,18 @@ class P {
         }
         return n > 0;
     }
+    boolean tryFinPatBefore(Object o) {
+        if (o instanceof @TA String @TB [] p) {
+            try { return p.length > 0; } finally { }
+        }
+        return false;
+    }
+    boolean tryFinPatInside(Object o) {
+        try {
+            if (o instanceof @TA String @TB [] p) return p.length > 0;
+        } finally { }
+        return false;
+    }
     void assertPatAnd(Object o) {
         assert o instanceof @TA String @TB [] p && p.length > 0;
     }

@@ -432,6 +432,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub(super) fn gen_try_stmt(&mut self, t: &'u TryStmt, try_pos: TextSize) {
+        if t.resources.is_empty()
+            && t.catches.is_empty()
+            && t.finalizer.as_ref().is_some_and(|f| f.stmts.is_empty())
+        {
+            self.gen_block(&t.body);
+            return;
+        }
         if !t.resources.is_empty() && t.catches.is_empty() && t.finalizer.is_none() {
             self.gen_twr_block(&t.resources, &t.body, try_pos);
             return;
