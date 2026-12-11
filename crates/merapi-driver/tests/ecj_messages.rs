@@ -1085,7 +1085,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
     assert!(named.status.success(), "{text}");
     assert!(root.join("out/module-info.class").is_file(), "{text}");
     assert!(root.join("out/p/Main.class").is_file(), "{text}");
-    let failed = Command::new(env!("CARGO_BIN_EXE_merapi"))
+    let lowered = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(root)
         .env("JAVA_HOME", &jdk.home)
         .env_remove("CLASSPATH")
@@ -1096,14 +1096,15 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
             "-target",
             "11",
             "-d",
-            "out",
+            "out-lowered",
             "Plain.java",
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&failed.stderr).into_owned()
-        + &String::from_utf8_lossy(&failed.stdout);
-    assert!(!failed.status.success(), "{text}");
-    assert!(text.contains("incompatible"), "{text}");
-    assert!(text.contains("1 problem"), "{text}");
+    let text = String::from_utf8_lossy(&lowered.stderr).into_owned()
+        + &String::from_utf8_lossy(&lowered.stdout);
+    assert!(lowered.status.success(), "{text}");
+    assert!(!text.contains("incompatible"), "{text}");
+    let class = std::fs::read(root.join("out-lowered/Plain.class")).unwrap();
+    assert_eq!(u16::from_be_bytes([class[6], class[7]]), 55);
 }

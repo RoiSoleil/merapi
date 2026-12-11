@@ -171,6 +171,7 @@ pub fn validate(
     if target < required_target(source) {
         match (&source_string, &target_string) {
             (_, None) => target = required_target(source),
+            (Some(_), Some(_)) if ecj => {}
             (None, Some(t)) if jdk < LEGACY_CONFLICT_BEFORE => {
                 out.push(
                     Diagnostic::warning(messages::TARGET_DEFAULT_SOURCE_CONFLICT_LEGACY)
@@ -503,6 +504,25 @@ mod tests {
                 release: None
             })
         ));
+    }
+
+    #[test]
+    fn ecj_allows_target_below_source() {
+        let list = ["-source", "17", "-target", "11"];
+        let args: Vec<String> = list.iter().map(|s| s.to_string()).collect();
+        let mut options = crate::options::parse(Mode::Ecj, args.clone()).unwrap();
+        options.mode = Mode::Ecj;
+        assert_eq!(
+            validate(&options, 21, None, false).1,
+            Outcome::Ok(Levels {
+                source: 17,
+                target: 11,
+                release: None
+            })
+        );
+        let options = crate::options::parse(Mode::Javac, args).unwrap();
+        assert_eq!(validate(&options, 21, None, false).1, Outcome::Fail);
+        assert_eq!(validate(&options, 27, None, false).1, Outcome::Fail);
     }
 
     #[test]
