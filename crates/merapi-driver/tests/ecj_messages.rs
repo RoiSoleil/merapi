@@ -1715,6 +1715,64 @@ fn hierarchy_cycles_read_like_ecj() {
 }
 
 #[test]
+fn cyclic_type_variables_read_like_ecj() {
+    let expected = |lines: &[&str]| -> String {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
+    };
+    let Some(text) = ecj_full_text(
+        "TV.java",
+        "class C<T extends T> {}\nclass D<A extends B, B extends A> {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in TV.java (at line 1)",
+            "\tclass C<T extends T> {}",
+            "\t                  ^",
+            "Cycle detected: the type T cannot extend/implement itself or one of its own member types",
+            "----------",
+            "2. ERROR in TV.java (at line 2)",
+            "\tclass D<A extends B, B extends A> {}",
+            "\t                               ^",
+            "Cycle detected: a cycle exists in the type hierarchy between B and A",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "TVA.java",
+        "import java.lang.annotation.*;\n@Target({ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @Retention(RetentionPolicy.RUNTIME) @interface AU {}\nclass C<A extends @AU B, B extends A> {}\n",
+    ) else {
+        return;
+    };
+    assert!(!text.contains("Cycle detected"), "{text}");
+    assert!(!text.contains("ERROR"), "{text}");
+    let Some(text) = ecj_full_text(
+        "TVB.java",
+        "import java.lang.annotation.*;\n@Target({ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @Retention(RetentionPolicy.RUNTIME) @interface AU {}\nclass C<A extends B, B extends @AU A> {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in TVB.java (at line 3)",
+            "\tclass C<A extends B, B extends @AU A> {}",
+            "\t                               ^^^^^",
+            "Cycle detected: a cycle exists in the type hierarchy between B and A",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+}
+
+#[test]
 fn binary_hierarchy_cycles_read_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
@@ -1754,7 +1812,7 @@ fn binary_hierarchy_cycles_read_like_ecj() {
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::copy(root.join("a-classes/A.class"), root.join("lib/A.class")).unwrap();
     std::fs::copy(root.join("b-classes/B.class"), root.join("lib/B.class")).unwrap();
-    let run = |file_name: &str, source: &str| -> String {
+    let run = |file_name: &str, source: &str, classpath: &str| -> String {
         write(file_name, source);
         let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
             .current_dir(root)
@@ -1764,7 +1822,7 @@ fn binary_hierarchy_cycles_read_like_ecj() {
                 "--release",
                 "21",
                 "-cp",
-                "lib",
+                classpath,
                 "-d",
                 "none",
                 file_name,
@@ -1781,11 +1839,128 @@ fn binary_hierarchy_cycles_read_like_ecj() {
         text.replace("\r\n", "\n")
     };
     assert_eq!(
-        run("V1.java", "class A extends B {}\n"),
+        run("V1.java", "class A extends B {}\n", "lib"),
         "----------\n1. ERROR in V1.java (at line 1)\n\tclass A extends B {}\n\t                ^\nCycle detected: a cycle exists in the type hierarchy between A and B\n----------\n1 problem (1 error)\n"
     );
     assert_eq!(
-        run("V3.java", "class C extends A {}\n"),
+        run("V3.java", "class C extends A {}\n", "lib"),
         "----------\n1. ERROR in V3.java (at line 1)\n\tclass C extends A {}\n\t      ^\nThe hierarchy of the type C is inconsistent\n----------\n1 problem (1 error)\n"
+    );
+    fn forged_class(this: &str, sup: &str, ifaces: &[&str], is_interface: bool) -> Vec<u8> {
+        fn u2(v: u16) -> [u8; 2] {
+            v.to_be_bytes()
+        }
+        fn utf8(s: &str) -> Vec<u8> {
+            let mut entry = vec![1u8];
+            entry.extend(u2(s.len() as u16));
+            entry.extend(s.as_bytes());
+            entry
+        }
+        let mut entries: Vec<Vec<u8>> = vec![
+            utf8(this),
+            {
+                let mut e = vec![7u8];
+                e.extend(u2(1));
+                e
+            },
+            utf8(sup),
+            {
+                let mut e = vec![7u8];
+                e.extend(u2(3));
+                e
+            },
+            utf8("<init>"),
+            utf8("()V"),
+            {
+                let mut e = vec![12u8];
+                e.extend(u2(5));
+                e.extend(u2(6));
+                e
+            },
+            {
+                let mut e = vec![10u8];
+                e.extend(u2(4));
+                e.extend(u2(7));
+                e
+            },
+            utf8("Code"),
+        ];
+        let mut iface_idx = Vec::new();
+        for it in ifaces {
+            entries.push(utf8(it));
+            let mut e = vec![7u8];
+            e.extend(u2(entries.len() as u16));
+            entries.push(e);
+            iface_idx.push(entries.len() as u16);
+        }
+        let mut out: Vec<u8> = vec![0xca, 0xfe, 0xba, 0xbe];
+        out.extend(u2(0));
+        out.extend(u2(65));
+        out.extend(u2(entries.len() as u16 + 1));
+        for entry in &entries {
+            out.extend(entry);
+        }
+        out.extend(u2(if is_interface { 0x0601 } else { 0x0021 }));
+        out.extend(u2(2));
+        out.extend(u2(4));
+        out.extend(u2(iface_idx.len() as u16));
+        for idx in &iface_idx {
+            out.extend(u2(*idx));
+        }
+        if is_interface {
+            out.extend(u2(0));
+            out.extend(u2(0));
+            out.extend(u2(0));
+        } else {
+            let code: [u8; 5] = [0x2a, 0xb7, 0, 8, 0xb1];
+            let mut code_attr: Vec<u8> = Vec::new();
+            code_attr.extend(u2(9));
+            code_attr.extend(((2 + 2 + 4 + code.len() + 2 + 2) as u32).to_be_bytes());
+            code_attr.extend(u2(1));
+            code_attr.extend(u2(1));
+            code_attr.extend((code.len() as u32).to_be_bytes());
+            code_attr.extend(code);
+            code_attr.extend(u2(0));
+            code_attr.extend(u2(0));
+            let mut meth: Vec<u8> = Vec::new();
+            meth.extend(u2(1));
+            meth.extend(u2(5));
+            meth.extend(u2(6));
+            meth.extend(u2(1));
+            meth.extend(code_attr);
+            out.extend(u2(0));
+            out.extend(u2(1));
+            out.extend(meth);
+            out.extend(u2(0));
+        }
+        out
+    }
+    std::fs::create_dir_all(root.join("libdeep")).unwrap();
+    let write_class = |name: &str, bytes: Vec<u8>| {
+        std::fs::write(root.join(format!("libdeep/{name}.class")), bytes).unwrap();
+    };
+    for i in 0..253 {
+        let next = if i + 1 < 253 {
+            format!("D{}", i + 1)
+        } else {
+            "M".to_string()
+        };
+        write_class(
+            &format!("D{i}"),
+            forged_class(&format!("D{i}"), &next, &[], false),
+        );
+    }
+    write_class("M", forged_class("M", "P", &[], false));
+    write_class("P", forged_class("P", "Q", &[], false));
+    write_class("Q", forged_class("Q", "T", &[], false));
+    write_class("T", forged_class("T", "S", &[], false));
+    write_class("R", forged_class("R", "D0", &["M"], false));
+    assert_eq!(
+        run("VDeep.java", "class S extends R {}\n", "libdeep"),
+        "----------\n1. ERROR in VDeep.java (at line 1)\n\tclass S extends R {}\n\t                ^\nCycle detected: a cycle exists in the type hierarchy between S and T\n----------\n1 problem (1 error)\n"
+    );
+    assert_eq!(
+        run("VShallow.java", "class S extends M {}\n", "libdeep"),
+        "----------\n1. ERROR in VShallow.java (at line 1)\n\tclass S extends M {}\n\t                ^\nCycle detected: a cycle exists in the type hierarchy between S and T\n----------\n1 problem (1 error)\n"
     );
 }
