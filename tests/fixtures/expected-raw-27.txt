@@ -1032,3 +1032,5 @@ errors/bad-class-file-param-null-ctor-super-genericarg
 errors/bad-class-file-param-null-nested-contention
 errors/bad-class-file-param-null-list-scalar-order
 errors/bad-class-file-param-null-list-callarg
+errors/bad-class-file-param-null-wildcard-sole-incompat
+errors/bad-class-file-param-null-wildcard-sole-compat

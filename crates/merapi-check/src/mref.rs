@@ -668,7 +668,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if call_like.get(i).copied().unwrap_or(false)
                         && let Some(class) = self.bad_nested_of(formal)
                     {
-                        return Some(class);
+                        let mut warn = Warner::new();
+                        let erasure_ok =
+                            mt.is_subtype_unchecked(&mt.erasure(a), &mt.erasure(formal), &mut warn);
+                        if erasure_ok || self.bad_wildcard_of(formal) != Some(class) {
+                            return Some(class);
+                        }
                     }
                     let mut warn = Warner::new();
                     let ok = if self.bad_nested_of(formal).is_some() && !matches!(a, Type::Null) {
@@ -947,11 +952,32 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else if call_like.get(i).copied().unwrap_or(false)
                 && let Some(class) = nested
             {
-                return Err(class);
+                if self.bad_wildcard_of(&formal) != Some(class) {
+                    return Err(class);
+                }
+                let (ae, fe) = (mt.erasure(a), mt.erasure(&formal));
+                let mut warn = Warner::new();
+                let erasure_ok = if phase == 0 {
+                    mt.is_subtype_unchecked(&ae, &fe, &mut warn)
+                } else {
+                    mt.is_convertible(&ae, &fe, &mut warn)
+                };
+                if erasure_ok {
+                    return Err(class);
+                }
             } else if !self.cx.sources.options.ecj.active
                 && let Some(class) = self.bad_wildcard_of(&formal)
             {
-                return Err(class);
+                let (ae, fe) = (mt.erasure(a), mt.erasure(&formal));
+                let mut warn = Warner::new();
+                let erasure_ok = if phase == 0 {
+                    mt.is_subtype_unchecked(&ae, &fe, &mut warn)
+                } else {
+                    mt.is_convertible(&ae, &fe, &mut warn)
+                };
+                if erasure_ok {
+                    return Err(class);
+                }
             }
             let (ae, fe) = (mt.erasure(a), mt.erasure(&formal));
             let mut warn = Warner::new();
