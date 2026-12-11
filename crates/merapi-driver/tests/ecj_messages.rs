@@ -1791,6 +1791,103 @@ fn hierarchy_cycles_read_like_ecj() {
             "2 problems (2 errors)",
         ])
     );
+    let Some(text) = ecj_full_text(
+        "QA.java",
+        "class X extends Outer.B {}\nclass Outer extends Outer.A {\n  static class A extends Outer.B {}\n  static class B {}\n}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in QA.java (at line 1)",
+            "\tclass X extends Outer.B {}",
+            "\t      ^",
+            "The hierarchy of the type X is inconsistent",
+            "----------",
+            "2. ERROR in QA.java (at line 2)",
+            "\tclass Outer extends Outer.A {",
+            "\t                    ^^^^^^^",
+            "Cycle detected: the type Outer cannot extend/implement itself or one of its own member types",
+            "----------",
+            "3. ERROR in QA.java (at line 3)",
+            "\tstatic class A extends Outer.B {}",
+            "\t             ^",
+            "The hierarchy of the type A is inconsistent",
+            "----------",
+            "3 problems (3 errors)",
+        ])
+    );
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    };
+    let javac = jdk
+        .home
+        .join("bin")
+        .join(if cfg!(windows) { "javac.exe" } else { "javac" });
+    write("stub/Src.java", "class Src {}\n");
+    write(
+        "stub/BinOuter.java",
+        "class BinOuter extends Src {\n  static class Inner {}\n}\n",
+    );
+    let output = Command::new(&javac)
+        .current_dir(root)
+        .args(["-d", "lib", "stub/Src.java", "stub/BinOuter.java"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let run = |file_name: &str, source: &str| -> String {
+        write(file_name, source);
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .args([
+                "--mode=ecj",
+                "--release",
+                "21",
+                "-cp",
+                "lib",
+                "-d",
+                "none",
+                file_name,
+            ])
+            .output()
+            .unwrap();
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        for prefix in [canonical, root.to_path_buf()] {
+            text = text.replace(&format!("{}/", prefix.display()), "");
+            text = text.replace(&format!("{}\\", prefix.display()), "");
+        }
+        text.replace("\r\n", "\n")
+    };
+    assert_eq!(
+        run(
+            "QB.java",
+            "class Src extends BinOuter {}\nclass X extends BinOuter.Inner {}\n"
+        ),
+        "----------\n1. ERROR in QB.java (at line 1)\n\tclass Src extends BinOuter {}\n\t                  ^^^^^^^^\nCycle detected: a cycle exists in the type hierarchy between Src and BinOuter\n----------\n2. ERROR in QB.java (at line 2)\n\tclass X extends BinOuter.Inner {}\n\t      ^\nThe hierarchy of the type X is inconsistent\n----------\n2 problems (2 errors)\n"
+    );
+    assert_eq!(
+        run(
+            "QB2.java",
+            "class X extends BinOuter.Inner {}\nclass Src extends BinOuter {}\n"
+        ),
+        "----------\n1. ERROR in QB2.java (at line 1)\n\tclass X extends BinOuter.Inner {}\n\t      ^\nThe hierarchy of the type X is inconsistent\n----------\n2. ERROR in QB2.java (at line 2)\n\tclass Src extends BinOuter {}\n\t                  ^^^^^^^^\nCycle detected: a cycle exists in the type hierarchy between Src and BinOuter\n----------\n2 problems (2 errors)\n"
+    );
 }
 
 #[test]

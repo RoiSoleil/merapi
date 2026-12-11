@@ -1143,10 +1143,41 @@ impl Checker<'_> {
             let res = self.resolve(&ct, c, &mut Vec::new());
             let mut qualifier = ct.qualifier();
             while let Some(q) = qualifier {
-                if let Res::Class(owner) = self.resolve(&q, c, &mut Vec::new())
-                    && self.ecj_tag[owner]
-                {
-                    self.ecj_tag[c] = true;
+                match self.resolve(&q, c, &mut Vec::new()) {
+                    Res::Class(owner) => {
+                        if self.ecj_state[owner] == 0 {
+                            self.ecj_visit_enclosing(owner);
+                            self.ecj_visit(owner);
+                        }
+                        if self.ecj_tag[owner] {
+                            self.ecj_tag[c] = true;
+                        }
+                    }
+                    Res::Binary(bid) => {
+                        if self.ecj_tag_binaries.contains(&bid) {
+                            self.ecj_tag[c] = true;
+                        } else {
+                            let at = self.ecj_ref_span(c, &ct);
+                            let mut stack = rustc_hash::FxHashSet::default();
+                            let mut memo = rustc_hash::FxHashMap::default();
+                            match self.ecj_detect_binary(
+                                c,
+                                Res::Binary(bid),
+                                at,
+                                &mut stack,
+                                &mut memo,
+                            ) {
+                                EcjWalk::Cycle => {
+                                    no_problems = false;
+                                }
+                                EcjWalk::Tagged => {
+                                    self.ecj_tag[c] = true;
+                                }
+                                EcjWalk::Clean | EcjWalk::Partial => {}
+                            }
+                        }
+                    }
+                    _ => {}
                 }
                 qualifier = q.qualifier();
             }
