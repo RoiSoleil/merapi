@@ -745,7 +745,7 @@ impl<'a> Types<'a> {
 
     fn write_display_source(&self, ty: &Type, out: &mut String) {
         match ty {
-            Type::Class(c) if crate::enter::is_bad_class_file(self.model, c.class) => {
+            Type::Class(c) if crate::enter::is_erroneous_class(self.model, c.class) => {
                 out.push_str(&self.simple_name(c.class));
                 if !c.args.is_empty() {
                     out.push('<');

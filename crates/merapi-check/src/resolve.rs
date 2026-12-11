@@ -2029,7 +2029,7 @@ impl Attr<'_, '_> {
         }
         let erroneous_param = |p: &Type| {
             matches!(p, Type::Error)
-                || matches!(p, Type::Class(c) if c.args.is_empty() && crate::enter::is_bad_class_file(self.model(), c.class))
+                || matches!(p, Type::Class(c) if c.args.is_empty() && crate::enter::is_erroneous_class(self.model(), c.class))
         };
         if !c.params.iter().any(erroneous_param) {
             return false;
@@ -2072,7 +2072,7 @@ impl Attr<'_, '_> {
                 c.params.get(i),
                 Some(Type::Class(c))
                     if c.args.is_empty()
-                        && crate::enter::is_bad_class_file(self.model(), c.class)
+                        && crate::enter::is_erroneous_class(self.model(), c.class)
             );
             let simple = if bad_class {
                 matches!(p.ty(), Some(ast::Type::ClassType(_)))

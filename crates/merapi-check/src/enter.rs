@@ -6752,6 +6752,14 @@ pub fn bad_scope_class_file(
     Some(d)
 }
 
+pub fn is_erroneous_class(model: &Model, class: ClassId) -> bool {
+    is_bad_class_file(model, class)
+        || (matches!(
+            model.source(class),
+            merapi_model::ClassSource::Platform | merapi_model::ClassSource::Bytes(_)
+        ) && model.completion_fails(class))
+}
+
 pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {
     if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
         return false;
