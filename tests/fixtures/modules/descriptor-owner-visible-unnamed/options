@@ -1,0 +1,3 @@
+--module-path mods
+--add-modules modn
+-cp cp

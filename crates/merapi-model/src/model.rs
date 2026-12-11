@@ -1789,9 +1789,12 @@ impl Model {
                         continue;
                     }
                     for target in &added.targets {
-                        if target.as_str() != modules::ALL_UNNAMED
-                            && let Some(id) = self.module(target.as_str())
-                        {
+                        if target.as_str() == modules::ALL_UNNAMED {
+                            direct.extend(
+                                self.modules()
+                                    .filter(|&m| m != module && m != ModuleId::UNNAMED),
+                            );
+                        } else if let Some(id) = self.module(target.as_str()) {
                             direct.push(id);
                         }
                     }
@@ -2106,6 +2109,14 @@ impl Model {
         let from = owner_module.unwrap_or(ModuleId::UNNAMED);
         let package_name = Symbol::intern(split_package(name.as_str()));
         let mut modules: Vec<ModuleId> = Vec::new();
+        if owner_module == Some(ModuleId::UNNAMED)
+            && self.modular
+            && !package_name.as_str().is_empty()
+            && let Some(m) = self.visible_owner(from, package_name)
+            && !modules.contains(&m)
+        {
+            modules.push(m);
+        }
         if let Some(m) = owner_module
             && !modules.contains(&m)
         {

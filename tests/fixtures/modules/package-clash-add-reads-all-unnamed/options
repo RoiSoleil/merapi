@@ -1,0 +1,3 @@
+--module-source-path src
+--add-reads c=ALL-UNNAMED
+--add-exports b/p=c

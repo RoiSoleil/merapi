@@ -1048,3 +1048,5 @@ errors/bad-class-file-param-null-array-vs-array
 modules/package-clash-from-requires
 errors/bad-class-file-param-null-ctor-new-contention
 errors/bad-class-file-param-null-ctor-super-contention
+modules/descriptor-owner-visible-unnamed
+modules/package-clash-add-reads-all-unnamed

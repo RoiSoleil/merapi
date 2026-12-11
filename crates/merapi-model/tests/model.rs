@@ -1096,6 +1096,53 @@ fn descriptor_owner_precedes_source_definition_in_unexported_module() {
 }
 
 #[test]
+fn descriptor_owner_in_unnamed_prefers_visible_package() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    compile(
+        &jdk,
+        &temp.path().join("src-named"),
+        &[
+            ("module-info.java", "module modn { exports p; }\n"),
+            ("p/A.java", "package p; public class A {}\n"),
+        ],
+        &temp.path().join("mp/modn"),
+        &[],
+    );
+    compile(
+        &jdk,
+        &temp.path().join("src-cp"),
+        &[("p/A.java", "package p; public class A {}\n")],
+        &temp.path().join("cp"),
+        &[],
+    );
+    let model = Model::new(ModelOptions {
+        platform: Some(Platform::current(&jdk.home).unwrap()),
+        class_path: vec![temp.path().join("cp")],
+        modules: ModuleOptions {
+            module_path: vec![temp.path().join("mp")],
+            add_modules: vec!["modn".to_string()],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let modn = model.module("modn").unwrap();
+    let owner = model
+        .define_class(
+            ModuleId::UNNAMED,
+            "o/Owner",
+            ClassSource::Source(std::sync::Arc::new(Fixed)),
+        )
+        .unwrap();
+    let entered = model.enter_class_in(Some(owner), "p/A");
+    assert_eq!(model.class_module(entered), modn);
+    assert!(model.exists(entered));
+}
+
+#[test]
 fn package_clash_resolution_uses_second_readable_module() {
     let Some(jdk) = jdk_or_skip() else {
         return;
