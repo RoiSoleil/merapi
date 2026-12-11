@@ -1145,7 +1145,28 @@ impl ConditionalArg<'_> {
     }
 }
 
+fn branch_erasure_compatible(arg: &ArgType<'_>, cx: &ArgCheck<'_, '_>, formal: &Type) -> bool {
+    let ty = match arg {
+        ArgType::Standalone(t) => t.clone(),
+        ArgType::Call(p) => p.return_type(cx.types),
+        ArgType::Deferred(d) => return d.has_compatible_branch(cx, formal),
+    };
+    if matches!(ty, Type::Null | Type::Error) {
+        return false;
+    }
+    let types = cx.types;
+    let (ae, fe) = (types.erasure(&ty), types.erasure(formal));
+    let mut warn = merapi_types::Warner::new();
+    types.is_subtype_unchecked(&ae, &fe, &mut warn)
+}
+
 impl DeferredArg for ConditionalArg<'_> {
+    fn has_compatible_branch(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> bool {
+        self.branches
+            .iter()
+            .any(|b| branch_erasure_compatible(b, cx, formal))
+    }
+
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut out = Stuck::default();
         for b in &self.branches {

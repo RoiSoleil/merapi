@@ -590,6 +590,28 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn prime_deferred_wildcard(&self, arg: &ArgType<'_>, formal: &Type) -> bool {
+        let Some(mt) = self.types().mt else {
+            return false;
+        };
+        let mut warn = Warner::new();
+        let cx = ArgCheck::recovery(mt, &mut warn);
+        match arg {
+            ArgType::Deferred(d) => d.has_compatible_branch(&cx, formal),
+            ArgType::Call(p) => {
+                let ty = p.return_type(mt);
+                if matches!(ty, Type::Null | Type::Error) {
+                    return false;
+                }
+                let (ae, fe) = (mt.erasure(&ty), mt.erasure(formal));
+                let mut warn = Warner::new();
+                mt.is_subtype_unchecked(&ae, &fe, &mut warn)
+            }
+            ArgType::Standalone(_) => false,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn bad_bound_or_scalar_prime(
         &self,
         cands: &[crate::resolve::Cand],
@@ -598,6 +620,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         poly_args: &[Option<Type>],
         types: &[ArgType<'_>],
         call_like: &[bool],
+        conditional: &[bool],
     ) -> Option<ClassId> {
         let mt = self.types().mt;
         let mut owners: Vec<ClassId> = Vec::new();
@@ -628,6 +651,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                             && let Some(class) = self.bad_class_direct(formal)
                         {
                             return Some(class);
+                        }
+                        if deferred.get(i).copied().unwrap_or(false)
+                            && let Some(class) = self.bad_nested_of(formal)
+                        {
+                            if self.bad_wildcard_of(formal) != Some(class) {
+                                return Some(class);
+                            }
+                            if types
+                                .get(i)
+                                .is_some_and(|t| self.prime_deferred_wildcard(t, formal))
+                            {
+                                return Some(class);
+                            }
                         }
                         if let Some(p) = poly_args.get(i).and_then(Option::as_ref) {
                             let mut warn = Warner::new();
@@ -665,6 +701,23 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                         break;
                     };
+                    if conditional.get(i).copied().unwrap_or(false)
+                        && let Some(class) = self.bad_nested_of(formal)
+                    {
+                        if self.bad_wildcard_of(formal) != Some(class) {
+                            return Some(class);
+                        }
+                        if !matches!(a, Type::Null | Type::Error) {
+                            let mut warn = Warner::new();
+                            if mt.is_subtype_unchecked(
+                                &mt.erasure(a),
+                                &mt.erasure(formal),
+                                &mut warn,
+                            ) {
+                                return Some(class);
+                            }
+                        }
+                    }
                     if call_like.get(i).copied().unwrap_or(false)
                         && let Some(class) = self.bad_nested_of(formal)
                     {
@@ -727,6 +780,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             .enumerate()
             .map(|(i, _)| poly.get(i).is_some_and(Option::is_some))
             .collect();
+        let conditional: Vec<bool> = exprs
+            .iter()
+            .map(|e| {
+                let mut eff = e;
+                while let ExprKind::Seq { then, .. } = &eff.kind {
+                    eff = then;
+                }
+                matches!(eff.kind, ExprKind::Conditional { .. })
+            })
+            .collect();
         let poly_args: Vec<Option<Type>> = exprs
             .iter()
             .enumerate()
@@ -734,9 +797,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (poly.get(i).is_some_and(Option::is_some) && !e.is_error()).then(|| e.ty.clone())
             })
             .collect();
-        if let Some(class) =
-            self.bad_bound_or_scalar_prime(cands, &args, &deferred, &poly_args, types, &call_like)
-        {
+        if let Some(class) = self.bad_bound_or_scalar_prime(
+            cands,
+            &args,
+            &deferred,
+            &poly_args,
+            types,
+            &call_like,
+            &conditional,
+        ) {
             return Some(class);
         }
         if !cands.iter().any(|c| {

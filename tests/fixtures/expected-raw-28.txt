@@ -1068,3 +1068,9 @@ errors/bad-class-file-param-null-wildcard-sole-incompat
 errors/bad-class-file-param-null-wildcard-sole-compat
 errors/bad-class-file-param-null-declared-scal-twice
 errors/bad-class-file-param-null-scal-twice
+errors/bad-class-file-param-null-cond-nested-list
+errors/bad-class-file-param-null-cond-nested-str
+errors/bad-class-file-param-null-cond-nested-int
+errors/bad-class-file-param-null-cond-nested-null
+errors/bad-class-file-param-null-cond-wild-list
+errors/bad-class-file-param-null-switch-nested-list
