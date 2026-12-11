@@ -1141,6 +1141,15 @@ impl Checker<'_> {
             };
             let want_interface = !is_class_decl || index >= extends_len;
             let res = self.resolve(&ct, c, &mut Vec::new());
+            let mut qualifier = ct.qualifier();
+            while let Some(q) = qualifier {
+                if let Res::Class(owner) = self.resolve(&q, c, &mut Vec::new())
+                    && self.ecj_tag[owner]
+                {
+                    self.ecj_tag[c] = true;
+                }
+                qualifier = q.qualifier();
+            }
             match res {
                 Res::Class(t) => {
                     if want_interface != self.sources.classes()[t].is_interface {
@@ -1318,7 +1327,37 @@ impl Sources {
             }
         }
         if self.options.ecj.active {
-            for c in 0..n {
+            let classes = self.classes();
+            let mut placed = vec![false; n];
+            let mut order: Vec<usize> = Vec::with_capacity(n);
+            let mut stack: Vec<usize> = Vec::new();
+            for c in (0..n).rev() {
+                if classes[c].kind == NestKind::Top {
+                    stack.push(c);
+                }
+            }
+            while let Some(c) = stack.pop() {
+                if placed[c] {
+                    continue;
+                }
+                placed[c] = true;
+                order.push(c);
+                let mut members = classes[c].members.clone();
+                members.sort_by(|&a, &b| {
+                    let na = classes[a].simple_name.to_string();
+                    let nb = classes[b].simple_name.to_string();
+                    na.encode_utf16().cmp(nb.encode_utf16())
+                });
+                for m in members.into_iter().rev() {
+                    stack.push(m);
+                }
+            }
+            for (c, is_placed) in placed.iter().enumerate() {
+                if !is_placed {
+                    order.push(c);
+                }
+            }
+            for c in order {
                 if self.classes()[c].kind == NestKind::Local {
                     let _read = self.local_enter_unit(model, c);
                     checker.ecj_visit(c);

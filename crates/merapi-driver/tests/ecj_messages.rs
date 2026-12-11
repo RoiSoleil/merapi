@@ -1712,6 +1712,85 @@ fn hierarchy_cycles_read_like_ecj() {
             "3 problems (3 errors)",
         ])
     );
+    let Some(text) = ecj_full_text(
+        "D7v3.java",
+        "class Outer {\n  static class B extends Outer.A {}\n  static class A extends Outer.B {}\n  static class C extends Outer.B {}\n}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in D7v3.java (at line 2)",
+            "\tstatic class B extends Outer.A {}",
+            "\t                       ^^^^^^^",
+            "Cycle detected: a cycle exists in the type hierarchy between Outer.B and Outer.A",
+            "----------",
+            "2. ERROR in D7v3.java (at line 3)",
+            "\tstatic class A extends Outer.B {}",
+            "\t             ^",
+            "The hierarchy of the type A is inconsistent",
+            "----------",
+            "3. ERROR in D7v3.java (at line 4)",
+            "\tstatic class C extends Outer.B {}",
+            "\t             ^",
+            "The hierarchy of the type C is inconsistent",
+            "----------",
+            "3 problems (3 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "D7v6.java",
+        "class Outer {\n  static class C extends Outer.B {}\n  static class A extends Outer.B {}\n  static class B extends Outer.A {}\n}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in D7v6.java (at line 2)",
+            "\tstatic class C extends Outer.B {}",
+            "\t             ^",
+            "The hierarchy of the type C is inconsistent",
+            "----------",
+            "2. ERROR in D7v6.java (at line 3)",
+            "\tstatic class A extends Outer.B {}",
+            "\t             ^",
+            "The hierarchy of the type A is inconsistent",
+            "----------",
+            "3. ERROR in D7v6.java (at line 4)",
+            "\tstatic class B extends Outer.A {}",
+            "\t                       ^^^^^^^",
+            "Cycle detected: a cycle exists in the type hierarchy between Outer.B and Outer.A",
+            "----------",
+            "3 problems (3 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "Q1.java",
+        "class Outer extends Outer.A {\n  static class A extends Outer.B {}\n  static class B {}\n}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Q1.java (at line 1)",
+            "\tclass Outer extends Outer.A {",
+            "\t                    ^^^^^^^",
+            "Cycle detected: the type Outer cannot extend/implement itself or one of its own member types",
+            "----------",
+            "2. ERROR in Q1.java (at line 2)",
+            "\tstatic class A extends Outer.B {}",
+            "\t             ^",
+            "The hierarchy of the type A is inconsistent",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
 }
 
 #[test]
