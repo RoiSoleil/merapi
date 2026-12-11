@@ -564,12 +564,31 @@ impl<'a, 'c> Attr<'a, 'c> {
             .map(|(ok, _)| ok)
     }
 
+    fn prime_deferred_continues(&self, arg: &ArgType<'_>, formal: &Type) -> bool {
+        let Some(mt) = self.types().mt else {
+            return false;
+        };
+        let mut warn = Warner::new();
+        let mut cx = ArgCheck::recovery(mt, &mut warn);
+        match arg {
+            ArgType::Deferred(d) => {
+                if d.stuck(&cx, formal).overload {
+                    return true;
+                }
+                d.check(&mut cx, formal).is_ok()
+            }
+            ArgType::Call(_) => cx.check_nested(arg, formal).is_ok(),
+            ArgType::Standalone(_) => false,
+        }
+    }
+
     fn bad_bound_or_scalar_prime(
         &self,
         cands: &[crate::resolve::Cand],
         args: &[Option<Type>],
         deferred: &[bool],
         poly_args: &[Option<Type>],
+        types: &[ArgType<'_>],
     ) -> Option<ClassId> {
         let mt = self.types().mt;
         let mut owners: Vec<ClassId> = Vec::new();
@@ -611,6 +630,30 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 continue;
                             }
                         }
+                        if deferred.get(i).copied().unwrap_or(false)
+                            && types.get(i).is_some()
+                            && ((i + 1)..params.len()).any(|j| {
+                                if self.bad_class_direct(&params[j]).is_none() {
+                                    return false;
+                                }
+                                match &args[j] {
+                                    Some(aj) => {
+                                        let mut warn = Warner::new();
+                                        !mt.is_subtype_unchecked(
+                                            &mt.erasure(aj),
+                                            &mt.erasure(&params[j]),
+                                            &mut warn,
+                                        )
+                                    }
+                                    None => deferred.get(j).copied().unwrap_or(false),
+                                }
+                            })
+                            && types
+                                .get(i)
+                                .is_some_and(|t| self.prime_deferred_continues(t, formal))
+                        {
+                            continue;
+                        }
                         break;
                     };
                     let ae = mt.erasure(a);
@@ -634,6 +677,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         cands: &[crate::resolve::Cand],
         exprs: &[crate::ir::Expr],
         poly: &[Option<ast::Expr>],
+        types: &[ArgType<'_>],
     ) -> Option<ClassId> {
         let args: Vec<Option<Type>> = exprs
             .iter()
@@ -654,7 +698,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (poly.get(i).is_some_and(Option::is_some) && !e.is_error()).then(|| e.ty.clone())
             })
             .collect();
-        if let Some(class) = self.bad_bound_or_scalar_prime(cands, &args, &deferred, &poly_args) {
+        if let Some(class) =
+            self.bad_bound_or_scalar_prime(cands, &args, &deferred, &poly_args, types)
+        {
             return Some(class);
         }
         if !cands.iter().any(|c| {

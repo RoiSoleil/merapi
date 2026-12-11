@@ -222,6 +222,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         cands: &[crate::resolve::Cand],
         exprs: &[Expr],
         poly: &[Option<ast::Expr>],
+        types: &[merapi_types::ArgType<'_>],
         name: &str,
         site: ClassId,
         at: Span,
@@ -230,7 +231,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active {
             return false;
         }
-        let Some(class) = self.invoke_bad_candidate(cands, exprs, poly) else {
+        let Some(class) = self.invoke_bad_candidate(cands, exprs, poly, types) else {
             return false;
         };
         if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
@@ -1272,7 +1273,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
         let (mut cand, phase, args) = if use_infer {
-            if self.bad_param_access(&cands, &cargs.exprs, &cargs.poly, &name, site_class, at, at) {
+            if self.bad_param_access(
+                &cands,
+                &cargs.exprs,
+                &cargs.poly,
+                &cargs.types,
+                &name,
+                site_class,
+                at,
+                at,
+            ) {
                 return Expr::error(pos);
             }
             match self.resolve_inferred(
@@ -1299,7 +1309,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         } else {
             let args = cargs.exprs;
-            if self.bad_param_access(&cands, &args, &[], &name, site_class, at, at) {
+            if self.bad_param_access(&cands, &args, &[], &cargs.types, &name, site_class, at, at) {
                 return Expr::error(pos);
             }
             let (index, phase) = match self.select(&cands, &args) {
@@ -1851,6 +1861,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &cands,
                 &cargs.exprs,
                 &cargs.poly,
+                &cargs.types,
                 "<init>",
                 site,
                 bad_at,
@@ -1887,7 +1898,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.needs_inference_at(at, "diamond class instance creation");
                 return (Expr::error(pos), Type::Error);
             }
-            if self.bad_param_access(&cands, &cargs.exprs, &[], "<init>", site, bad_at, at) {
+            if self.bad_param_access(
+                &cands,
+                &cargs.exprs,
+                &[],
+                &cargs.types,
+                "<init>",
+                site,
+                bad_at,
+                at,
+            ) {
                 return (Expr::error(pos), Type::Error);
             }
             match self.select(&cands, &cargs.exprs) {
