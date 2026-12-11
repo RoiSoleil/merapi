@@ -290,3 +290,13 @@ pub const OVERRIDING_PACKAGE_DEFAULT_METHOD: MessageKey = ecj(
     "W4563",
     "The method {0} does not override the inherited method from {1} since it is private to a different package",
 );
+
+pub const CONFLICTING_PACKAGE_FROM_MODULES: MessageKey = ecj(
+    "W4573",
+    "The package {0} is accessible from more than one module: {1}",
+);
+
+pub const CONFLICTING_PACKAGE_FROM_OTHER_MODULES: MessageKey = ecj(
+    "W4574",
+    "The package {0} conflicts with a package accessible from another module: {1}",
+);

@@ -1291,6 +1291,7 @@ pub fn compile(
         if structure
             .iter()
             .any(|d| d.severity == merapi_diag::Severity::Error)
+            && options.ecj.is_none()
             && options.should_stop.should_stop(CompileState::Attr, true)
         {
             reporter.flush();

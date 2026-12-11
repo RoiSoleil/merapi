@@ -784,17 +784,34 @@ pub fn structure_diagnostics(
     ecj: bool,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    for unit in units.iter().filter(|u| is_module_info(u)) {
-        if unit.module == merapi_model::ModuleId::UNNAMED {
-            continue;
+    for unit in units {
+        if is_module_info(unit) && unit.module != merapi_model::ModuleId::UNNAMED {
+            out.extend(merapi_check::modules::structure_diagnostics(
+                model,
+                unit.module,
+                unit.file,
+                &root(unit),
+                ecj,
+            ));
         }
-        out.extend(merapi_check::modules::structure_diagnostics(
-            model,
-            unit.module,
-            unit.file,
-            &root(unit),
-            ecj,
-        ));
+    }
+    if ecj {
+        for unit in units {
+            out.extend(merapi_check::modules::ecj_package_conflicts(
+                model,
+                unit.module,
+                unit.file,
+                &root(unit),
+            ));
+        }
+        for unit in units {
+            out.extend(merapi_check::modules::ecj_clash_uses(
+                model,
+                unit.module,
+                unit.file,
+                &root(unit),
+            ));
+        }
     }
     out
 }

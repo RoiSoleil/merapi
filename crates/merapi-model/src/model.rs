@@ -1877,6 +1877,124 @@ impl Model {
         out
     }
 
+    pub fn transitive_required_modules(&self, module: ModuleId) -> Vec<ModuleId> {
+        self.transitive_requires(module)
+    }
+
+    fn accessible_exported_packages(&self, focus: ModuleId, owner: ModuleId) -> Vec<Symbol> {
+        let to_name = if focus == ModuleId::UNNAMED {
+            None
+        } else {
+            Some(self.module_name(focus))
+        };
+        if let Ok(Some(info)) = self.module_info(owner) {
+            return info
+                .exports
+                .iter()
+                .filter(|e| e.to.is_empty() || to_name.is_some_and(|n| e.to.contains(&n)))
+                .map(|e| e.package)
+                .collect();
+        }
+        if self.module_kind(owner) == ModuleKind::Automatic
+            && let Some(entry) = self.module_entry(owner).entry
+        {
+            return self.class_path[entry as usize]
+                .packages()
+                .iter()
+                .map(|p| Symbol::intern(p))
+                .collect();
+        }
+        Vec::new()
+    }
+
+    pub fn visible_package_clash_sets(&self, module: ModuleId) -> Vec<(Symbol, Vec<ModuleId>)> {
+        if !self.modular {
+            return Vec::new();
+        }
+        let readable = self.readable_in_order(module);
+        let mut out: Vec<(Symbol, Vec<ModuleId>)> = Vec::new();
+        let mut visit =
+            |package: Symbol, from: ModuleId| match out.iter_mut().find(|(p, _)| *p == package) {
+                Some((_, mods)) => {
+                    if !mods.contains(&from) {
+                        mods.push(from);
+                    }
+                }
+                None => out.push((package, vec![from])),
+            };
+        for &rm in &readable {
+            for package in self.accessible_exported_packages(module, rm) {
+                visit(package, rm);
+            }
+        }
+        let to_name = if module == ModuleId::UNNAMED {
+            None
+        } else {
+            Some(self.module_name(module))
+        };
+        for e in &self.module_options.add_exports {
+            let Some(from) = self.module(e.module.as_str()) else {
+                continue;
+            };
+            if !readable.contains(&from) {
+                continue;
+            }
+            let matches = e.targets.iter().any(|t| match to_name {
+                None => t.as_str() == modules::ALL_UNNAMED,
+                Some(n) => t.as_str() == n.as_str(),
+            });
+            if matches {
+                visit(Symbol::intern(&e.package), from);
+            }
+        }
+        let mut out: Vec<(Symbol, Vec<ModuleId>)> =
+            out.into_iter().filter(|(_, mods)| mods.len() > 1).collect();
+        for (_, mods) in &mut out {
+            mods.sort_by_key(|m| self.module_name(*m).to_string());
+        }
+        out
+    }
+
+    pub fn accessible_exporters(&self, module: ModuleId, package: Symbol) -> Vec<ModuleId> {
+        if !self.modular {
+            return Vec::new();
+        }
+        let readable = self.readable_in_order(module);
+        let mut out: Vec<ModuleId> = readable
+            .iter()
+            .copied()
+            .filter(|&rm| {
+                self.accessible_exported_packages(module, rm)
+                    .contains(&package)
+            })
+            .collect();
+        let to_name = if module == ModuleId::UNNAMED {
+            None
+        } else {
+            Some(self.module_name(module))
+        };
+        for e in &self.module_options.add_exports {
+            if Symbol::intern(&e.package) != package {
+                continue;
+            }
+            let Some(from) = self.module(e.module.as_str()) else {
+                continue;
+            };
+            if !readable.contains(&from) || out.contains(&from) {
+                continue;
+            }
+            let matches = e.targets.iter().any(|t| match to_name {
+                None => t.as_str() == modules::ALL_UNNAMED,
+                Some(n) => t.as_str() == n.as_str(),
+            });
+            if matches {
+                out.push(from);
+            }
+        }
+        out.sort_by_key(|m| self.module_name(*m).to_string());
+        out
+    }
+
     fn candidates(&self, package: Symbol) -> Arc<[ModuleId]> {
         if let Some(found) = self.package_modules.read().get(&package) {
             return found.clone();

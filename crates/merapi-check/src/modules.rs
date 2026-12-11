@@ -600,7 +600,49 @@ pub fn structure_diagnostics(
             _ => {}
         }
     }
-    if !ecj {
+    if ecj {
+        let clashes = model.visible_package_clash_sets(module);
+        if !clashes.is_empty() {
+            for directive in md.directives() {
+                let ast::ModuleDirective::RequiresDirective(r) = directive else {
+                    continue;
+                };
+                let Some(n) = r.name() else { continue };
+                let Some(target) = model.module(&name_text(&n)) else {
+                    continue;
+                };
+                let mut candidates = vec![target];
+                if r.is_transitive() {
+                    candidates.extend(model.transitive_required_modules(target));
+                }
+                for candidate in candidates {
+                    for (package, mods) in &clashes {
+                        if mods.contains(&candidate) {
+                            out.push(
+                                Diagnostic::error(
+                                    crate::ecj_messages::CONFLICTING_PACKAGE_FROM_MODULES,
+                                )
+                                .arg(package.as_str().replace('/', "."))
+                                .arg(
+                                    mods.iter()
+                                        .map(|m| model.module_name(*m).to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                )
+                                .at(Span::new(
+                                    file,
+                                    TextRange::new(
+                                        r.syntax().text_range().start(),
+                                        n.syntax().text_range().end(),
+                                    ),
+                                )),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    } else {
         let start = md.syntax().text_range().start();
         for (package, first, second) in model.visible_package_clashes(module) {
             out.push(
@@ -613,6 +655,171 @@ pub fn structure_diagnostics(
             );
         }
     }
+    out
+}
+
+fn class_type_segments(ct: &ast::ClassType, out: &mut Vec<merapi_syntax::SyntaxToken>) {
+    if let Some(q) = ct.qualifier() {
+        class_type_segments(&q, out);
+        if let Some(t) = ct.name() {
+            out.push(t);
+        }
+    } else if let Some(n) = ct.syntax().children().find_map(ast::NameExpr::cast) {
+        if let Some(t) = n.name() {
+            out.push(t);
+        }
+    } else if let Some(t) = ct.name() {
+        out.push(t);
+    }
+}
+
+pub fn ecj_package_conflicts(
+    model: &Model,
+    module: ModuleId,
+    file: FileId,
+    root: &ast::CompilationUnit,
+) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = Vec::new();
+    let package_name = |segments: &[merapi_syntax::SyntaxToken]| -> String {
+        segments
+            .iter()
+            .map(|t| ast::token_name(t).to_string())
+            .collect::<Vec<_>>()
+            .join(".")
+    };
+    if let Some(package_decl) = root.package()
+        && let Some(name) = package_decl.name()
+    {
+        let segments: Vec<merapi_syntax::SyntaxToken> = name.segments().collect();
+        if !segments.is_empty() {
+            let dotted = package_name(&segments);
+            let internal = Symbol::intern(&dotted.replace('.', "/"));
+            let others = model.accessible_exporters(module, internal);
+            if !others.is_empty() {
+                let range = TextRange::new(
+                    segments[0].text_range().start(),
+                    segments[segments.len() - 1].text_range().end(),
+                );
+                out.push(
+                    Diagnostic::error(crate::ecj_messages::CONFLICTING_PACKAGE_FROM_OTHER_MODULES)
+                        .arg(dotted)
+                        .arg(
+                            others
+                                .iter()
+                                .map(|m| model.module_name(*m).to_string())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        )
+                        .at(Span::new(file, range)),
+                );
+            }
+        }
+    }
+    out
+}
+
+pub fn ecj_clash_uses(
+    model: &Model,
+    module: ModuleId,
+    file: FileId,
+    root: &ast::CompilationUnit,
+) -> Vec<Diagnostic> {
+    let clashes = model.visible_package_clash_sets(module);
+    let mut out: Vec<Diagnostic> = Vec::new();
+    if !clashes.is_empty() {
+        let by_package: std::collections::HashMap<String, String> = clashes
+            .iter()
+            .map(|(package, mods)| {
+                (
+                    package.as_str().to_string(),
+                    mods.iter()
+                        .map(|m| model.module_name(*m).to_string())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+            })
+            .collect();
+        let clash_at = |segments: &[merapi_syntax::SyntaxToken],
+                        limit: usize|
+         -> Option<(String, String, TextRange)> {
+            for k in (1..=limit.min(segments.len())).rev() {
+                let internal = segments[..k]
+                    .iter()
+                    .map(|t| ast::token_name(t).to_string())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if let Some(mods) = by_package.get(&internal) {
+                    let range = TextRange::new(
+                        segments[0].text_range().start(),
+                        segments[k - 1].text_range().end(),
+                    );
+                    return Some((internal.replace('/', "."), mods.clone(), range));
+                }
+            }
+            None
+        };
+        for import in root.imports() {
+            if import.is_module() {
+                continue;
+            }
+            let Some(name) = import.name() else {
+                continue;
+            };
+            let segments: Vec<merapi_syntax::SyntaxToken> = name.segments().collect();
+            if segments.is_empty() {
+                continue;
+            }
+            let limit = if import.is_on_demand() {
+                segments.len()
+            } else {
+                segments.len() - 1
+            };
+            if let Some((dotted, mods, range)) = clash_at(&segments, limit) {
+                out.push(
+                    Diagnostic::error(crate::ecj_messages::CONFLICTING_PACKAGE_FROM_MODULES)
+                        .arg(dotted)
+                        .arg(mods)
+                        .at(Span::new(file, range)),
+                );
+            }
+        }
+        for node in root.syntax().descendants() {
+            if node.kind() != merapi_syntax::SyntaxKind::CLASS_TYPE {
+                continue;
+            }
+            let Some(ct) = ast::ClassType::cast(node.clone()) else {
+                continue;
+            };
+            if ct.qualifier().is_none() {
+                continue;
+            }
+            if node
+                .parent()
+                .is_some_and(|p| p.kind() == merapi_syntax::SyntaxKind::CLASS_TYPE)
+            {
+                continue;
+            }
+            let mut segments = Vec::new();
+            class_type_segments(&ct, &mut segments);
+            if segments.len() < 2 {
+                continue;
+            }
+            if let Some((dotted, mods, range)) = clash_at(&segments, segments.len() - 1) {
+                out.push(
+                    Diagnostic::error(crate::ecj_messages::CONFLICTING_PACKAGE_FROM_MODULES)
+                        .arg(dotted)
+                        .arg(mods)
+                        .at(Span::new(file, range)),
+                );
+            }
+        }
+    }
+    out.sort_by_key(|d| {
+        d.primary
+            .as_ref()
+            .map(|l| l.span.range.start())
+            .unwrap_or_default()
+    });
     out
 }
 

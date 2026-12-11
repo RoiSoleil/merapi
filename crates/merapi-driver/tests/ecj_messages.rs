@@ -1183,6 +1183,116 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
 }
 
 #[test]
+fn ecj_package_clash_from_requires_reads_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("src/a/module-info.java", "module a {\n    exports p;\n}\n");
+    write("src/a/p/A.java", "package p;\n\npublic class A {\n}\n");
+    write("src/b/module-info.java", "module b {\n    exports p;\n}\n");
+    write("src/b/p/B.java", "package p;\n\npublic class B {\n}\n");
+    write(
+        "src/c/module-info.java",
+        "module c {\n    requires a;\n    requires b;\n}\n",
+    );
+    write(
+        "src/c/q/C.java",
+        "package q;\n\npublic class C {\n    p.A a;\n    p.B b;\n}\n",
+    );
+    let files = [
+        "src/a/module-info.java",
+        "src/a/p/A.java",
+        "src/b/module-info.java",
+        "src/b/p/B.java",
+        "src/c/module-info.java",
+        "src/c/q/C.java",
+    ];
+    let run = |mode: &str| {
+        std::fs::remove_dir_all(root.join("out")).ok();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .arg(format!("--mode={mode}"))
+            .args([
+                "--release",
+                "25",
+                "--module-source-path",
+                "src",
+                "-d",
+                "out",
+            ])
+            .args(files)
+            .output()
+            .unwrap();
+        let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        for base in [canonical, root.to_path_buf()] {
+            text = text.replace(&format!("{}/", base.display()), "");
+        }
+        (output, text.replace("\r\n", "\n"))
+    };
+    let (output, text) = run("ecj");
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        [
+            "----------",
+            "1. ERROR in src/c/module-info.java (at line 2)",
+            "\trequires a;",
+            "\t^^^^^^^^^^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "2. ERROR in src/c/module-info.java (at line 3)",
+            "\trequires b;",
+            "\t^^^^^^^^^^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "----------",
+            "3. ERROR in src/c/q/C.java (at line 4)",
+            "\tp.A a;",
+            "\t^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "4. ERROR in src/c/q/C.java (at line 5)",
+            "\tp.B b;",
+            "\t^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "4 problems (4 errors)",
+            "",
+        ]
+        .join("\n")
+    );
+    for class in [
+        "out/a/module-info.class",
+        "out/a/p/A.class",
+        "out/b/module-info.class",
+        "out/b/p/B.class",
+    ] {
+        assert!(root.join(class).is_file(), "{text}");
+    }
+    assert!(!root.join("out/c/module-info.class").exists(), "{text}");
+    assert!(!root.join("out/c/q/C.class").exists(), "{text}");
+    let (output, text) = run("javac");
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("module c reads package p from both a and b"),
+        "{text}"
+    );
+    assert!(!root.join("out/c/q/C.class").exists(), "{text}");
+}
+
+#[test]
 fn ecj_release_with_system_drains_one_problem_and_prints_usage() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
