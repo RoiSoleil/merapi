@@ -197,6 +197,8 @@ pub struct MethodGen<'a, 'u> {
     ctor_pos: TextSize,
     segment_group: u32,
     has_bindings: bool,
+    stored: Vec<bool>,
+    suppress_seal: usize,
 }
 
 type CatchRange = ((Label, usize), (Label, usize));
@@ -382,6 +384,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             ctor_pos: TextSize::from(0),
             segment_group: 0,
             has_bindings: false,
+            stored: Vec::new(),
+            suppress_seal: 0,
             strict_fields: Vec::new(),
         };
         if ctor && opts.value_classes {
@@ -819,6 +823,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn close_scope(&mut self, saved: (u16, usize)) {
         let vars = self.scopes.pop().unwrap_or_default();
+        let stored = (saved.0 as usize..self.next_reg as usize)
+            .any(|slot| self.stored.get(slot).copied().unwrap_or(false));
         let initialized = (saved.0 as usize..self.lvar.len())
             .any(|slot| self.lvar[slot].is_some() && self.state.is_defined(slot));
         let fresh_label = self
@@ -842,6 +848,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.mark_line();
             }
         }
+        if stored && !initialized && self.suppress_seal == 0 && !self.fresh.is_empty() {
+            if let Some(g) = self.pending_goto {
+                self.resolve_one(g);
+            }
+            self.fresh.clear();
+            if self.alive {
+                self.mark_line();
+            }
+        }
         if !vars.is_empty() {
             self.flush_goto();
             let end = self.code.here();
@@ -852,6 +867,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         for slot in saved.0 as usize..self.lvar.len() {
             self.lvar[slot] = None;
             self.state.define(slot, false);
+            if slot < self.stored.len() {
+                self.stored[slot] = false;
+            }
         }
         self.next_reg = saved.0;
         if let Some((label, at)) = self.frames.last().map(|f| (f.0, f.1))
@@ -1799,7 +1817,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         }
                     }
                 }
+                self.suppress_seal += 1;
                 self.close_scope(limit);
+                self.suppress_seal -= 1;
                 c
             }
             ExprKind::RefCompare { equal, lhs, rhs } => {
@@ -1960,6 +1980,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let alive = self.alive;
         self.emit(insn, 1, None);
         if alive {
+            if self.stored.len() <= slot as usize {
+                self.stored.resize(slot as usize + 1, false);
+            }
+            self.stored[slot as usize] = true;
             self.state.define(slot as usize, true);
             if is_wide(ty) {
                 self.state.define(slot as usize + 1, false);
@@ -2609,7 +2633,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.gen_stmt(st);
                 }
                 self.gen_expr(expr);
+                self.suppress_seal += 1;
                 self.close_scope(limit);
+                self.suppress_seal -= 1;
             }
             ExprKind::PatternTest { .. } => {}
             ExprKind::CheckCast(inner) => {

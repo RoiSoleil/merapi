@@ -159,6 +159,13 @@ class P {
         if (o instanceof Integer || (o instanceof @TA String @TB [] p && p.length > 0)) return true;
         return false;
     }
+    boolean flowWhileTryFin(Object o) {
+        int n = 0;
+        while (o instanceof @TA String @TB [] p && p.length > 0) {
+            try { n += p.length; } finally { n++; }
+        }
+        return n > 0;
+    }
     void assertPatAnd(Object o) {
         assert o instanceof @TA String @TB [] p && p.length > 0;
     }
