@@ -32,15 +32,203 @@ impl Bindings {
 }
 
 pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize> {
+    fn decl_name(node: &SyntaxNode) -> Option<String> {
+        let tok = match node.kind() {
+            CLASS_DECL => ast::ClassDecl::cast(node.clone()).and_then(|d| d.name()),
+            INTERFACE_DECL => ast::InterfaceDecl::cast(node.clone()).and_then(|d| d.name()),
+            ENUM_DECL => ast::EnumDecl::cast(node.clone()).and_then(|d| d.name()),
+            RECORD_DECL => ast::RecordDecl::cast(node.clone()).and_then(|d| d.name()),
+            ANNOTATION_TYPE_DECL => {
+                ast::AnnotationTypeDecl::cast(node.clone()).and_then(|d| d.name())
+            }
+            ENUM_CONSTANT => ast::EnumConstant::cast(node.clone()).and_then(|d| d.name()),
+            METHOD_DECL => ast::MethodDecl::cast(node.clone()).and_then(|d| d.name()),
+            CONSTRUCTOR_DECL => ast::ConstructorDecl::cast(node.clone()).and_then(|d| d.name()),
+            COMPACT_CONSTRUCTOR_DECL => {
+                ast::CompactConstructorDecl::cast(node.clone()).and_then(|d| d.name())
+            }
+            _ => None,
+        };
+        tok.map(|t| t.text().to_string())
+    }
+    fn last_ident(node: &SyntaxNode) -> Option<String> {
+        node.descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() == IDENT)
+            .last()
+            .map(|t| t.text().to_string())
+    }
+    fn named_class(node: &SyntaxNode) -> Option<String> {
+        ast::ClassType::cast(node.clone())
+            .and_then(|c| c.name())
+            .map(|t| t.text().to_string())
+    }
+    fn elem_named(ty: &ast::Type) -> Option<String> {
+        match ty {
+            ast::Type::ClassType(c) => c.name().map(|t| t.text().to_string()),
+            ast::Type::ArrayType(a) => a.element().and_then(|e| elem_named(&e)),
+            _ => None,
+        }
+    }
+    fn var_ty(ty: &ast::Type) -> Option<String> {
+        match ty {
+            ast::Type::ClassType(c) => c.name().map(|t| t.text().to_string()),
+            _ => None,
+        }
+    }
+    fn collect(
+        node: &SyntaxNode,
+        sig: usize,
+        completed: &mut rustc_hash::FxHashSet<String>,
+        supers: &mut rustc_hash::FxHashSet<String>,
+        mentioned: &mut rustc_hash::FxHashSet<String>,
+    ) {
+        match node.kind() {
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL => {
+                if let Some(name) = decl_name(node) {
+                    completed.insert(name.clone());
+                    supers.insert(name.clone());
+                    mentioned.insert(name);
+                }
+                for child in node.children() {
+                    if matches!(child.kind(), CLASS_BODY | ENUM_BODY) {
+                        collect(&child, 0, completed, supers, mentioned);
+                    } else {
+                        if matches!(
+                            child.kind(),
+                            EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE | PERMITS_CLAUSE
+                        ) {
+                            let mut names = Vec::new();
+                            fn type_names(n: &SyntaxNode, out: &mut Vec<String>) {
+                                if n.kind() == CLASS_TYPE
+                                    && let Some(name) = named_class(n)
+                                {
+                                    out.push(name);
+                                }
+                                for c in n.children() {
+                                    type_names(&c, out);
+                                }
+                            }
+                            type_names(&child, &mut names);
+                            for name in names {
+                                completed.insert(name.clone());
+                                supers.insert(name.clone());
+                                mentioned.insert(name);
+                            }
+                        }
+                        collect(&child, sig + 1, completed, supers, mentioned);
+                    }
+                }
+            }
+            CLASS_BODY
+                if matches!(
+                    node.parent().map(|p| p.kind()),
+                    Some(NEW_EXPR | ENUM_CONSTANT)
+                ) =>
+            {
+                for child in node.children() {
+                    collect(&child, 0, completed, supers, mentioned);
+                }
+            }
+            ENUM_CONSTANT => {
+                if let Some(name) = decl_name(node) {
+                    completed.insert(name.clone());
+                    mentioned.insert(name);
+                }
+                for child in node.children() {
+                    collect(&child, sig, completed, supers, mentioned);
+                }
+            }
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                if let Some(name) = decl_name(node) {
+                    completed.insert(name.clone());
+                    mentioned.insert(name);
+                }
+                for child in node.children() {
+                    if child.kind() == BLOCK {
+                        collect(&child, 0, completed, supers, mentioned);
+                    } else {
+                        collect(&child, sig + 1, completed, supers, mentioned);
+                    }
+                }
+            }
+            FIELD_DECL => {
+                for child in node.children() {
+                    if ast::Type::cast(child.clone()).is_some() {
+                        collect(&child, sig + 1, completed, supers, mentioned);
+                    } else {
+                        collect(&child, sig, completed, supers, mentioned);
+                    }
+                }
+            }
+            RECORD_COMPONENT => {
+                for child in node.children() {
+                    collect(&child, sig + 1, completed, supers, mentioned);
+                }
+            }
+            TYPE_PARAMETER => {
+                if let Some(name) = ast::TypeParameter::cast(node.clone()).and_then(|t| t.name()) {
+                    completed.insert(name.text().to_string());
+                    mentioned.insert(name.text().to_string());
+                }
+                for child in node.children() {
+                    collect(&child, sig, completed, supers, mentioned);
+                }
+            }
+            CLASS_TYPE => {
+                if sig > 0
+                    && let Some(name) = named_class(node)
+                {
+                    mentioned.insert(name);
+                }
+                for child in node.children() {
+                    collect(&child, sig, completed, supers, mentioned);
+                }
+            }
+            ANNOTATION => {
+                if sig > 0
+                    && let Some(name) = last_ident(node)
+                {
+                    completed.insert(name.clone());
+                    mentioned.insert(name);
+                }
+                for child in node.children() {
+                    collect(&child, sig, completed, supers, mentioned);
+                }
+            }
+            _ => {
+                for child in node.children() {
+                    collect(&child, sig, completed, supers, mentioned);
+                }
+            }
+        }
+    }
     struct Scan {
         frames: Vec<Vec<TextSize>>,
         flipped: rustc_hash::FxHashSet<TextSize>,
         suppressed: usize,
+        completed: rustc_hash::FxHashSet<String>,
+        supers: rustc_hash::FxHashSet<String>,
+        mentioned: rustc_hash::FxHashSet<String>,
+        var_types: rustc_hash::FxHashMap<String, Option<String>>,
+        sig: usize,
     }
     impl Scan {
         fn flush(&mut self) {
             for frame in &mut self.frames {
                 frame.clear();
+            }
+        }
+        fn use_completed(&mut self, key: &str) {
+            if self.completed.insert(key.to_string()) && self.sig == 0 {
+                self.flush();
+            }
+        }
+        fn use_supers(&mut self, key: &str) {
+            let fresh = self.supers.insert(key.to_string());
+            self.completed.insert(key.to_string());
+            if fresh && self.sig == 0 {
+                self.flush();
             }
         }
         fn close_frame(&mut self) {
@@ -52,12 +240,82 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                 self.walk(&child);
             }
         }
+        fn walk_signature_children(
+            &mut self,
+            node: &SyntaxNode,
+            body_kind: merapi_syntax::SyntaxKind,
+        ) {
+            for child in node.children() {
+                if child.kind() == body_kind {
+                    let saved = self.sig;
+                    self.sig = 0;
+                    self.walk(&child);
+                    self.sig = saved;
+                } else {
+                    self.sig += 1;
+                    self.walk(&child);
+                    self.sig -= 1;
+                }
+            }
+        }
+        fn chain_use(&mut self, receiver: &SyntaxNode) {
+            let mut cur = receiver.clone();
+            loop {
+                match cur.kind() {
+                    FIELD_ACCESS => {
+                        if let Some(seg) =
+                            ast::FieldAccess::cast(cur.clone()).and_then(|f| f.name())
+                        {
+                            let seg = seg.text();
+                            if seg.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                                let seg = seg.to_string();
+                                self.use_supers(&seg);
+                            }
+                        }
+                        match ast::FieldAccess::cast(cur.clone()).and_then(|f| f.receiver()) {
+                            Some(r) => cur = r.syntax().clone(),
+                            None => break,
+                        }
+                    }
+                    NAME_EXPR => {
+                        if let Some(name) = ast::NameExpr::cast(cur.clone()).and_then(|n| n.name())
+                        {
+                            let text = name.text().to_string();
+                            if text.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                                self.use_supers(&text);
+                            } else if let Some(Some(ty)) = self.var_types.get(&text) {
+                                let ty = ty.clone();
+                                self.use_supers(&ty);
+                            }
+                        }
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
         fn walk(&mut self, node: &SyntaxNode) {
             match node.kind() {
                 CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL => {
+                    if let Some(name) = decl_name(node) {
+                        self.completed.insert(name.clone());
+                        self.supers.insert(name.clone());
+                        self.mentioned.insert(name);
+                    }
                     self.flush();
                     self.frames.push(Vec::new());
-                    self.walk_children(node);
+                    for child in node.children() {
+                        if matches!(child.kind(), CLASS_BODY | ENUM_BODY) {
+                            let saved = self.sig;
+                            self.sig = 0;
+                            self.walk(&child);
+                            self.sig = saved;
+                        } else {
+                            self.sig += 1;
+                            self.walk(&child);
+                            self.sig -= 1;
+                        }
+                    }
                     self.close_frame();
                 }
                 CLASS_BODY
@@ -68,11 +326,20 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                 {
                     self.flush();
                     self.frames.push(Vec::new());
+                    let saved = self.sig;
+                    self.sig = 0;
                     self.walk_children(node);
+                    self.sig = saved;
                     self.close_frame();
                 }
                 INITIALIZER | ENUM_CONSTANT => {
                     self.flush();
+                    if node.kind() == ENUM_CONSTANT
+                        && let Some(name) = decl_name(node)
+                    {
+                        self.completed.insert(name.clone());
+                        self.mentioned.insert(name);
+                    }
                     self.suppressed += 1;
                     self.walk_children(node);
                     self.suppressed -= 1;
@@ -81,10 +348,111 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                     if node.children().any(|c| c.kind() == BLOCK) {
                         self.flush();
                     }
+                    self.walk_signature_children(node, BLOCK);
+                }
+                FIELD_DECL => {
+                    let decl = ast::FieldDecl::cast(node.clone());
+                    let ty = decl.as_ref().and_then(|d| d.ty());
+                    if let Some(t) = &ty
+                        && let Some(name) = var_ty(t)
+                    {
+                        self.mentioned.insert(name);
+                    }
+                    if let Some(d) = &decl
+                        && let Some(t) = &ty
+                    {
+                        let vt = var_ty(t);
+                        for declarator in d.declarators() {
+                            if let Some(name) = declarator.name() {
+                                self.var_types.insert(name.text().to_string(), vt.clone());
+                            }
+                        }
+                    }
+                    for child in node.children() {
+                        if ast::Type::cast(child.clone()).is_some() {
+                            self.sig += 1;
+                            self.walk(&child);
+                            self.sig -= 1;
+                        } else {
+                            self.walk(&child);
+                        }
+                    }
+                }
+                RECORD_COMPONENT => {
+                    if let Some(rc) = ast::RecordComponent::cast(node.clone())
+                        && let Some(name) = rc.name()
+                    {
+                        let vt = rc.ty().and_then(|t| var_ty(&t));
+                        if let Some(t) = rc.ty()
+                            && let Some(n) = var_ty(&t)
+                        {
+                            self.mentioned.insert(n);
+                        }
+                        self.var_types.insert(name.text().to_string(), vt);
+                    }
+                    self.sig += 1;
+                    self.walk_children(node);
+                    self.sig -= 1;
+                }
+                PARAMETER => {
+                    if let Some(p) = ast::Parameter::cast(node.clone())
+                        && let Some(name) = p.name()
+                    {
+                        let vt = p.ty().and_then(|t| var_ty(&t));
+                        if let Some(t) = p.ty()
+                            && let Some(n) = var_ty(&t)
+                        {
+                            self.mentioned.insert(n);
+                        }
+                        self.var_types.insert(name.text().to_string(), vt);
+                    }
                     self.walk_children(node);
                 }
-                LOCAL_VAR_DECL | CATCH_PARAMETER | RESOURCE => {
+                LOCAL_VAR_DECL => {
                     self.flush();
+                    if let Some(d) = ast::LocalVarDecl::cast(node.clone())
+                        && let Some(t) = d.ty()
+                    {
+                        if let Some(n) = var_ty(&t) {
+                            self.mentioned.insert(n);
+                        }
+                        let vt = var_ty(&t);
+                        for declarator in d.declarators() {
+                            if let Some(name) = declarator.name() {
+                                self.var_types.insert(name.text().to_string(), vt.clone());
+                            }
+                        }
+                    }
+                    self.walk_children(node);
+                }
+                CATCH_PARAMETER => {
+                    self.flush();
+                    if let Some(p) = ast::CatchParameter::cast(node.clone())
+                        && let Some(name) = p.name()
+                    {
+                        let vt = p.types().first().and_then(var_ty);
+                        if let Some(t) = p.types().first()
+                            && let Some(n) = var_ty(t)
+                        {
+                            self.mentioned.insert(n);
+                        }
+                        self.var_types.insert(name.text().to_string(), vt);
+                    }
+                    self.walk_children(node);
+                }
+                RESOURCE => {
+                    self.flush();
+                    if let Some(r) = ast::Resource::cast(node.clone())
+                        && let Some(name) = r.declarator().and_then(|d| d.name())
+                    {
+                        let vt = r.ty().and_then(|t| var_ty(&t));
+                        if let Some(t) = r.ty()
+                            && let Some(n) = var_ty(&t)
+                        {
+                            self.mentioned.insert(n);
+                        }
+                        self.var_types.insert(name.text().to_string(), vt);
+                    }
                     self.walk_children(node);
                 }
                 VARIABLE_DECLARATOR => {
@@ -96,15 +464,111 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                     }
                     self.walk_children(node);
                 }
+                CAST_EXPR => {
+                    if let Some(t) = ast::CastExpr::cast(node.clone()).and_then(|c| c.ty())
+                        && t.syntax().kind() == CLASS_TYPE
+                        && let Some(name) = named_class(t.syntax())
+                    {
+                        self.mentioned.insert(name.clone());
+                        let parameterized = ast::ClassType::cast(t.syntax().clone())
+                            .is_some_and(|c| c.type_arguments().is_some());
+                        if parameterized {
+                            self.use_supers(&name);
+                        } else {
+                            self.use_completed(&name);
+                        }
+                    }
+                    self.walk_children(node);
+                }
+                CLASS_LITERAL => {
+                    self.use_completed("Class");
+                    self.walk_children(node);
+                }
+                NEW_EXPR => {
+                    if let Some(t) = ast::NewExpr::cast(node.clone()).and_then(|n| n.ty())
+                        && let Some(name) = t.name().map(|x| x.text().to_string())
+                    {
+                        self.mentioned.insert(name.clone());
+                        if t.type_arguments().is_some() {
+                            self.use_supers(&name);
+                        } else {
+                            self.use_completed(&name);
+                        }
+                    }
+                    self.walk_children(node);
+                }
+                INSTANCEOF_EXPR => {
+                    for child in node.children() {
+                        if child.kind() == CLASS_TYPE
+                            && let Some(name) = named_class(&child)
+                            && !self.mentioned.contains(&name)
+                        {
+                            self.mentioned.insert(name.clone());
+                            self.use_completed(&name);
+                        }
+                        self.walk(&child);
+                    }
+                }
+                FIELD_ACCESS => {
+                    if let Some(receiver) =
+                        ast::FieldAccess::cast(node.clone()).and_then(|f| f.receiver())
+                    {
+                        self.chain_use(receiver.syntax());
+                    }
+                    self.walk_children(node);
+                }
+                METHOD_CALL => {
+                    if let Some(receiver) =
+                        ast::MethodCall::cast(node.clone()).and_then(|m| m.receiver())
+                    {
+                        self.chain_use(receiver.syntax());
+                    }
+                    self.walk_children(node);
+                }
+                ANNOTATION => {
+                    if let Some(name) = last_ident(node) {
+                        if self.sig == 0 {
+                            self.use_completed(&name);
+                        } else {
+                            self.completed.insert(name.clone());
+                            self.mentioned.insert(name);
+                        }
+                    }
+                    self.walk_children(node);
+                }
                 TYPE_PATTERN => {
                     self.flush();
-                    if self.suppressed == 0
-                        && let Some(name) =
-                            ast::TypePattern::cast(node.clone()).and_then(|t| t.name())
-                        && name.text() != "_"
-                        && let Some(frame) = self.frames.last_mut()
+                    fn collect_from(
+                        node: &SyntaxNode,
+                        completed: &mut rustc_hash::FxHashSet<String>,
+                    ) {
+                        if node.kind() == ANNOTATION
+                            && let Some(name) = last_ident(node)
+                        {
+                            completed.insert(name);
+                        }
+                        for child in node.children() {
+                            collect_from(&child, completed);
+                        }
+                    }
+                    collect_from(node, &mut self.completed);
+                    let pat = ast::TypePattern::cast(node.clone());
+                    if let Some(p) = &pat
+                        && let Some(t) = p.ty()
+                        && let Some(name) = elem_named(&t)
                     {
-                        frame.push(name.text_range().start());
+                        self.mentioned.insert(name);
+                    }
+                    if self.suppressed == 0
+                        && let Some(name) = pat.as_ref().and_then(|t| t.name())
+                        && name.text() != "_"
+                    {
+                        let vt = pat.as_ref().and_then(|p| p.ty()).and_then(|t| var_ty(&t));
+                        self.var_types.insert(name.text().to_string(), vt);
+                        self.mentioned.insert(name.text().to_string());
+                        if let Some(frame) = self.frames.last_mut() {
+                            frame.push(name.text_range().start());
+                        }
                     }
                 }
                 FOREACH_STMT => {
@@ -124,10 +588,22 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
             }
         }
     }
+    let mut completed = rustc_hash::FxHashSet::default();
+    let mut supers = rustc_hash::FxHashSet::default();
+    let mut mentioned = rustc_hash::FxHashSet::default();
+    completed.insert("Object".to_string());
+    supers.insert("Object".to_string());
+    mentioned.insert("Object".to_string());
+    collect(root, 0, &mut completed, &mut supers, &mut mentioned);
     let mut scan = Scan {
         frames: Vec::new(),
         flipped: rustc_hash::FxHashSet::default(),
         suppressed: 0,
+        completed,
+        supers,
+        mentioned,
+        var_types: rustc_hash::FxHashMap::default(),
+        sig: 0,
     };
     scan.walk(root);
     scan.flipped

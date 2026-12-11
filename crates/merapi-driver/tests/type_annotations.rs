@@ -309,6 +309,11 @@ class FlipK {
         return o instanceof @TA String @TB [] p && p.length > 0;
     }
 }
+class FlipL {
+    FlipL(Object o) {
+        if (o instanceof @TA String @TB [] p) System.out.println(p.length);
+    }
+}
 "#;
 
 fn normalize_pool(line: &str) -> String {
