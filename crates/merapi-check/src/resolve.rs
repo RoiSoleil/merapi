@@ -360,7 +360,7 @@ impl Attr<'_, '_> {
             })
     }
 
-    fn package_inherited(&self, owner: ClassId, site: ClassId) -> bool {
+    pub(crate) fn package_inherited(&self, owner: ClassId, site: ClassId) -> bool {
         if site == owner || !self.types().is_subclass(site, owner) {
             return true;
         }

@@ -86,7 +86,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .or_else(|| self.bad_tv_bound(t, &mut HashSet::new(), &mut HashSet::new()))
     }
 
-    fn bad_class_direct(&self, t: &Type) -> Option<ClassId> {
+    pub(crate) fn bad_class_direct(&self, t: &Type) -> Option<ClassId> {
         let mut t = t;
         while let Type::Array(e) = t {
             t = e;

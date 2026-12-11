@@ -961,3 +961,14 @@ errors/bad-class-file-param-null-generic-explicit-ctor
 errors/bad-class-file-param-null-generic-explicit-wrong-count
 errors/bad-class-file-param-null-generic-explicit-clean-bound
 errors/bad-class-file-param-null-generic-explicit-mref
+errors/bad-class-file-param-null-generic-mref-site-bound
+errors/bad-class-file-param-null-generic-mref-override-clean-wins
+errors/bad-class-file-param-null-generic-mref-overload-order
+errors/bad-class-file-param-null-generic-scalar-bound-ord-x
+errors/bad-class-file-param-null-generic-scalar-bound-ord-null
+errors/bad-class-file-param-null-generic-scalar-bound-ord-rev-x
+errors/bad-class-file-param-null-generic-scalar-bound-ord-second-x
+errors/bad-class-file-param-null-generic-scalar-bound-ord-second-null
+errors/bad-class-file-param-null-generic-scalar-bound-ord-subk
+errors/bad-class-file-param-null-generic-boxing-clean-wins
+errors/bad-class-file-param-null-generic-mref-ctor-overload-order

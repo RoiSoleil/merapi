@@ -297,12 +297,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             })
         };
         if !self.cx.sources.options.ecj.active {
-            for &id in methods.iter() {
-                if ctor && id.class != site {
-                    continue;
+            if ctor {
+                for &id in methods.iter().rev() {
+                    if id.class != site {
+                        continue;
+                    }
+                    if let Some(class) = self.mref_bad_bound(id, targs, q.ty()) {
+                        return Some(class);
+                    }
                 }
-                if let Some(class) = self.mref_bad_bound(id, targs) {
-                    return Some(class);
+            } else {
+                for id in self.mref_bound_candidates(&methods, site, q.ty()) {
+                    if let Some(class) = self.mref_bad_bound(id, targs, q.ty()) {
+                        return Some(class);
+                    }
                 }
             }
         }
@@ -407,7 +415,101 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (!model.is_completed(class) || model.completion_failed(class))
     }
 
-    fn mref_bad_bound(&self, id: MethodId, targs: Option<&[Type]>) -> Option<ClassId> {
+    fn mref_bound_candidates(
+        &self,
+        methods: &[MethodId],
+        site: ClassId,
+        site_ty: &Type,
+    ) -> Vec<MethodId> {
+        let types = self.types();
+        let eligible: Vec<MethodId> = methods
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let Some(info) = self.model().method(id) else {
+                    return false;
+                };
+                if info
+                    .flags
+                    .intersects(Flags(Flags::BRIDGE.0 | Flags::SYNTHETIC.0))
+                {
+                    return false;
+                }
+                if id.class != site
+                    && (info.flags.contains(Flags::PRIVATE)
+                        || info.flags.contains(Flags::STATIC) && types.is_interface(id.class))
+                {
+                    return false;
+                }
+                if !info.flags.intersects(Flags(
+                    Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0,
+                )) && !self.package_inherited(id.class, site)
+                {
+                    return false;
+                }
+                true
+            })
+            .collect();
+        let suppressed = |id: MethodId| {
+            let Some(mt) = types.mt else {
+                return false;
+            };
+            let Some(info) = self.model().method(id) else {
+                return false;
+            };
+            let key: Vec<Type> = info
+                .params
+                .iter()
+                .map(|p| types.member_erasure(site, id.class, p))
+                .collect();
+            eligible.iter().any(|&other| {
+                if other == id || other.class == id.class {
+                    return false;
+                }
+                let Some(oinfo) = self.model().method(other) else {
+                    return false;
+                };
+                if oinfo.flags.contains(Flags::PRIVATE) {
+                    return false;
+                }
+                let okey: Vec<Type> = oinfo
+                    .params
+                    .iter()
+                    .map(|p| types.member_erasure(site, other.class, p))
+                    .collect();
+                okey == key
+                    && (!types.is_interface(other.class) || types.is_interface(id.class))
+                    && types.is_subclass(other.class, id.class)
+                    && mt.override_equivalent(
+                        &mt.method_type(site_ty, other),
+                        &mt.method_type(site_ty, id),
+                    )
+                    && mt.overrides(other, id, other.class, false)
+            })
+        };
+        let mut owners: Vec<ClassId> = Vec::new();
+        for &id in &eligible {
+            if !owners.contains(&id.class) {
+                owners.push(id.class);
+            }
+        }
+        let mut out = Vec::new();
+        for owner in owners {
+            for &id in eligible.iter().rev() {
+                if id.class == owner && !suppressed(id) {
+                    out.push(id);
+                }
+            }
+        }
+        out
+    }
+
+    fn mref_bad_bound(
+        &self,
+        id: MethodId,
+        targs: Option<&[Type]>,
+        site_ty: &Type,
+    ) -> Option<ClassId> {
         let info = self.model().method(id)?;
         if info.type_params.is_empty() {
             return None;
@@ -418,8 +520,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return None;
         }
+        let site_members = if info.flags.contains(Flags::STATIC) || !types.is_generic(id.class) {
+            false
+        } else {
+            match types.as_super(&types.upper_bound(site_ty), id.class) {
+                Some(base) if types.is_raw(&base) => return None,
+                _ => true,
+            }
+        };
         for v in &info.type_params {
             for b in types.type_var_bounds(*v) {
+                let b = if site_members {
+                    types.member_type(site_ty, id.class, &b)
+                } else {
+                    b
+                };
                 if !self.may_be_bad_class(&b) {
                     continue;
                 }
@@ -449,13 +564,79 @@ impl<'a, 'c> Attr<'a, 'c> {
             .map(|(ok, _)| ok)
     }
 
+    fn bad_bound_or_scalar_prime(
+        &self,
+        cands: &[crate::resolve::Cand],
+        args: &[Option<Type>],
+        deferred: &[bool],
+    ) -> Option<ClassId> {
+        let mt = self.types().mt;
+        let mut owners: Vec<ClassId> = Vec::new();
+        for c in cands {
+            if !owners.contains(&c.owner) {
+                owners.push(c.owner);
+            }
+        }
+        for owner in owners {
+            for c in cands.iter().rev().filter(|c| c.owner == owner) {
+                if let Some(class) = c.bad_bound {
+                    return Some(class);
+                }
+                let Some(mt) = mt else {
+                    continue;
+                };
+                if c.bad_type_args.is_some() || c.varargs {
+                    continue;
+                }
+                let params = c.unerased_params.as_deref().unwrap_or(&c.params);
+                if params.len() != args.len() {
+                    continue;
+                }
+                for (i, a) in args.iter().enumerate() {
+                    let formal = &params[i];
+                    let Some(a) = a else {
+                        if deferred.get(i).copied().unwrap_or(false)
+                            && let Some(class) = self.bad_class_direct(formal)
+                        {
+                            return Some(class);
+                        }
+                        break;
+                    };
+                    let ae = mt.erasure(a);
+                    let fe = mt.erasure(formal);
+                    let mut warn = Warner::new();
+                    if mt.is_subtype_unchecked(&ae, &fe, &mut warn) {
+                        continue;
+                    }
+                    if let Some(class) = self.bad_class_direct(formal) {
+                        return Some(class);
+                    }
+                    break;
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn invoke_bad_candidate(
         &self,
         cands: &[crate::resolve::Cand],
         exprs: &[crate::ir::Expr],
         poly: &[Option<ast::Expr>],
     ) -> Option<ClassId> {
-        if let Some(class) = cands.iter().find_map(|c| c.bad_bound) {
+        let args: Vec<Option<Type>> = exprs
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                (poly.get(i).is_none_or(Option::is_none) && !e.is_error()).then(|| e.ty.clone())
+            })
+            .collect();
+        let deferred: Vec<bool> = exprs
+            .iter()
+            .enumerate()
+            .map(|(i, e)| poly.get(i).is_some_and(Option::is_some) && !e.is_error())
+            .collect();
+        if let Some(class) = self.bad_bound_or_scalar_prime(cands, &args, &deferred) {
             return Some(class);
         }
         if !cands.iter().any(|c| {
@@ -467,13 +648,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         }) {
             return None;
         }
-        let args: Vec<Option<Type>> = exprs
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                (poly.get(i).is_none_or(Option::is_none) && !e.is_error()).then(|| e.ty.clone())
-            })
-            .collect();
         for phase in 0..3 {
             let mut applicable = false;
             let mut bad_nulls: Vec<BadNullArg> = Vec::new();
