@@ -807,13 +807,26 @@ pub fn compile(
             levels
         }
         crate::release::Outcome::Usage => {
-            let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
-            if path_lint && option_error {
-                reporter.emit(&path_warnings(options));
+            if options.ecj.is_some() {
+                if path_lint && option_error {
+                    reporter.emit(&path_warnings(options));
+                }
+                let _ = reporter.finish();
+                let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
+            } else {
+                let _ = write!(reporter.out.stderr, "{}", crate::usage_text(options.mode));
+                if path_lint && option_error {
+                    reporter.emit(&path_warnings(options));
+                }
             }
             return ExitCode::CommandLine;
         }
-        crate::release::Outcome::Fail => return ExitCode::CommandLine,
+        crate::release::Outcome::Fail => {
+            if options.ecj.is_some() {
+                let _ = reporter.finish();
+            }
+            return ExitCode::CommandLine;
+        }
     };
     reporter.times.mark("setup");
     let mut files: Vec<FileId> = files.to_vec();

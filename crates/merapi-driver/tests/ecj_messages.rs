@@ -998,3 +998,112 @@ fn ecj_default_classpath_comes_from_the_environment() {
     );
     assert!(text.contains("cannot be resolved"), "{text}");
 }
+
+#[test]
+fn ecj_mode_accepts_module_path_at_the_default_level() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::create_dir_all(root.join("libsrc/lib")).unwrap();
+    std::fs::create_dir_all(root.join("src/m/p")).unwrap();
+    std::fs::write(
+        root.join("libsrc/module-info.java"),
+        "module lib { exports lib; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("libsrc/lib/Api.java"),
+        "package lib;\npublic class Api {}\n",
+    )
+    .unwrap();
+    let compiled = Command::new(jdk.javac())
+        .current_dir(root)
+        .args([
+            "-d",
+            "mods/lib",
+            "libsrc/module-info.java",
+            "libsrc/lib/Api.java",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    std::fs::write(root.join("Plain.java"), "public class Plain {}\n").unwrap();
+    let plain = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args([
+            "--mode=ecj",
+            "--module-path",
+            "mods",
+            "-d",
+            "out",
+            "Plain.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&plain.stderr).into_owned()
+        + &String::from_utf8_lossy(&plain.stdout);
+    assert!(plain.status.success(), "{text}");
+    assert!(root.join("out/Plain.class").is_file(), "{text}");
+    std::fs::write(
+        root.join("src/m/module-info.java"),
+        "module m { requires lib; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/m/p/Main.java"),
+        "package p;\npublic class Main { lib.Api a; }\n",
+    )
+    .unwrap();
+    let named = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "21",
+            "--module-path",
+            "mods",
+            "-d",
+            "out",
+            "src/m/module-info.java",
+            "src/m/p/Main.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&named.stderr).into_owned()
+        + &String::from_utf8_lossy(&named.stdout);
+    assert!(named.status.success(), "{text}");
+    assert!(root.join("out/module-info.class").is_file(), "{text}");
+    assert!(root.join("out/p/Main.class").is_file(), "{text}");
+    let failed = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args([
+            "--mode=ecj",
+            "-source",
+            "17",
+            "-target",
+            "11",
+            "-d",
+            "out",
+            "Plain.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&failed.stderr).into_owned()
+        + &String::from_utf8_lossy(&failed.stdout);
+    assert!(!failed.status.success(), "{text}");
+    assert!(text.contains("incompatible"), "{text}");
+    assert!(text.contains("1 problem"), "{text}");
+}

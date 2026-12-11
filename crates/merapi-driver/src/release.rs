@@ -309,7 +309,7 @@ pub fn validate(
         if !task {
             not_allowed.extend(m.boot_class_path.iter().copied());
         }
-    } else {
+    } else if !ecj {
         let checks: [(&str, bool); 10] = [
             (
                 "--module-source-path",
@@ -484,6 +484,25 @@ mod tests {
                 release: Some(25)
             })
         );
+    }
+
+    #[test]
+    fn ecj_allows_module_options_at_target_8() {
+        let list = ["-source", "8", "-target", "8", "--module-path", "m"];
+        let (codes, outcome) = run(&list);
+        assert_eq!(outcome, Outcome::Fail);
+        assert!(codes.contains(&messages::OPTION_NOT_ALLOWED_WITH_TARGET.code));
+        let args: Vec<String> = list.iter().map(|s| s.to_string()).collect();
+        let mut options = crate::options::parse(Mode::Ecj, args).unwrap();
+        options.mode = Mode::Ecj;
+        assert!(matches!(
+            validate(&options, 27, None, false).1,
+            Outcome::Ok(Levels {
+                source: 8,
+                target: 8,
+                release: None
+            })
+        ));
     }
 
     #[test]
