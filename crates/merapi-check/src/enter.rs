@@ -2793,22 +2793,32 @@ impl Sources {
                         .last()
                         .map_or_else(|| node.text_range().start(), |t| t.text_range().start())
                 };
+                let cycle_ref = self.options.ecj.active
+                    && self.cycles.get().is_some_and(|cycles| {
+                        cycles
+                            .ecj_cycle_refs
+                            .contains(&(index, node.text_range().start()))
+                    });
                 if want_interface && !is_iface {
-                    d.push(
-                        Diagnostic::error(messages::INTERFACE_EXPECTED)
-                            .arg(types.display(ty))
-                            .arg(class.simple_name.as_str())
-                            .at(node_span(file.file, pos, node)),
-                    );
+                    if !cycle_ref {
+                        d.push(
+                            Diagnostic::error(messages::INTERFACE_EXPECTED)
+                                .arg(types.display(ty))
+                                .arg(class.simple_name.as_str())
+                                .at(node_span(file.file, pos, node)),
+                        );
+                    }
                     return false;
                 }
                 if !want_interface && is_iface {
-                    d.push(
-                        Diagnostic::error(messages::NO_INTERFACE_EXPECTED)
-                            .arg(types.display(ty))
-                            .arg(class.simple_name.as_str())
-                            .at(node_span(file.file, pos, node)),
-                    );
+                    if !cycle_ref {
+                        d.push(
+                            Diagnostic::error(messages::NO_INTERFACE_EXPECTED)
+                                .arg(types.display(ty))
+                                .arg(class.simple_name.as_str())
+                                .at(node_span(file.file, pos, node)),
+                        );
+                    }
                     return false;
                 }
                 if !want_interface && is_final {
@@ -5760,6 +5770,31 @@ impl TypeScope<'_> {
         )
     }
 
+    fn ecj_cycle_ref(&self, ct: &ast::ClassType) -> bool {
+        if !self.sources.options.ecj.active {
+            return false;
+        }
+        let Some(index) = self.class.and_then(|c| self.sources.class_index(c)) else {
+            return false;
+        };
+        self.sources.cycles.get().is_some_and(|cycles| {
+            cycles
+                .ecj_cycle_refs
+                .contains(&(index, ct.syntax().text_range().start()))
+        })
+    }
+
+    fn qualified_type_name(ct: &ast::ClassType) -> String {
+        let mut segments = Vec::new();
+        let mut current = Some(ct.clone());
+        while let Some(part) = current {
+            segments.push(crate::cycles::class_type_name(&part).unwrap_or_default());
+            current = part.qualifier();
+        }
+        segments.reverse();
+        segments.join(".")
+    }
+
     fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
         if self.header {
             let outer = self
@@ -6123,20 +6158,35 @@ impl TypeScope<'_> {
                         c
                     }
                     None => {
-                        let at = match first_token(ct.syntax(), DOT) {
-                            Some(d) => span(
-                                self.file_id(),
-                                d.text_range().start(),
-                                ct.syntax().text_range().end(),
-                            ),
-                            None => token_span(self.file_id(), &tok),
-                        };
-                        diagnostics.push(
-                            Diagnostic::error(messages::CANT_RESOLVE_TYPE)
-                                .arg(name)
-                                .arg(self.sources.location(self.model, owner))
-                                .at(at),
-                        );
+                        if self.sources.options.ecj.active {
+                            if !self.ecj_cycle_ref(ct) {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                        .arg(Self::qualified_type_name(ct))
+                                        .arg(self.sources.location(self.model, owner))
+                                        .at(node_span(
+                                            self.file_id(),
+                                            ct.syntax().text_range().start(),
+                                            ct.syntax(),
+                                        )),
+                                );
+                            }
+                        } else {
+                            let at = match first_token(ct.syntax(), DOT) {
+                                Some(d) => span(
+                                    self.file_id(),
+                                    d.text_range().start(),
+                                    ct.syntax().text_range().end(),
+                                ),
+                                None => token_span(self.file_id(), &tok),
+                            };
+                            diagnostics.push(
+                                Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                    .arg(name)
+                                    .arg(self.sources.location(self.model, owner))
+                                    .at(at),
+                            );
+                        }
                         return (Type::Error, false);
                     }
                 }
@@ -6498,12 +6548,27 @@ impl TypeScope<'_> {
                                 TypeOrPackage::Type(c)
                             }
                             None => {
-                                diagnostics.push(
-                                    Diagnostic::error(messages::CANT_RESOLVE_TYPE)
-                                        .arg(name)
-                                        .arg(self.sources.location(self.model, owner))
-                                        .at(at),
-                                );
+                                if self.sources.options.ecj.active {
+                                    if !self.ecj_cycle_ref(ct) {
+                                        diagnostics.push(
+                                            Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                                .arg(Self::qualified_type_name(ct))
+                                                .arg(self.sources.location(self.model, owner))
+                                                .at(node_span(
+                                                    file,
+                                                    ct.syntax().text_range().start(),
+                                                    ct.syntax(),
+                                                )),
+                                        );
+                                    }
+                                } else {
+                                    diagnostics.push(
+                                        Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                            .arg(name)
+                                            .arg(self.sources.location(self.model, owner))
+                                            .at(at),
+                                    );
+                                }
                                 TypeOrPackage::Missing
                             }
                         }

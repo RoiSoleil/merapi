@@ -12,6 +12,7 @@ pub struct Cycles {
     pub bad_supertype: Vec<bool>,
     pub erroneous: Vec<bool>,
     pub errors: Vec<(usize, Diagnostic)>,
+    pub ecj_cycle_refs: rustc_hash::FxHashSet<(usize, merapi_span::TextSize)>,
 }
 
 struct Frame {
@@ -1126,13 +1127,25 @@ impl Checker<'_> {
         }
         self.ecj_state[c] = 1;
         let mut no_problems = true;
-        for ty in supertype_nodes(self.sources, c) {
+        let nodes = supertype_nodes(self.sources, c);
+        let (is_class_decl, extends_len) = match self.sources.decl(c) {
+            Some(ast::TypeDecl::ClassDecl(d)) => (
+                true,
+                d.extends_clause().map(|e| e.types().count()).unwrap_or(0),
+            ),
+            _ => (false, 0),
+        };
+        for (index, ty) in nodes.into_iter().enumerate() {
             let Some(ct) = class_type(&ty) else {
                 continue;
             };
+            let want_interface = !is_class_decl || index >= extends_len;
             let res = self.resolve(&ct, c, &mut Vec::new());
             match res {
                 Res::Class(t) => {
+                    if want_interface != self.sources.classes()[t].is_interface {
+                        no_problems = false;
+                    }
                     if t == c {
                         self.ecj_tag[c] = true;
                         no_problems = false;
@@ -1182,6 +1195,11 @@ impl Checker<'_> {
                     }
                 }
                 Res::Binary(b) => {
+                    if let Ok(info) = self.model.complete(b)
+                        && want_interface != info.is_interface()
+                    {
+                        no_problems = false;
+                    }
                     let at = self.ecj_ref_span(c, &ct);
                     let mut stack = rustc_hash::FxHashSet::default();
                     let mut memo = rustc_hash::FxHashMap::default();
@@ -1198,6 +1216,13 @@ impl Checker<'_> {
                 Res::Package(_) | Res::Other => {
                     self.ecj_tag[c] = true;
                     no_problems = false;
+                    if let Some(q) = ct.qualifier()
+                        && let Res::Class(owner) = self.resolve(&q, c, &mut Vec::new())
+                        && self.ecj_state[owner] == 0
+                    {
+                        self.ecj_visit_enclosing(owner);
+                        self.ecj_visit(owner);
+                    }
                     if let Some(q) = ct.qualifier()
                         && let Res::Class(owner) = self.resolve(&q, c, &mut Vec::new())
                         && self.ecj_state[owner] == 1
@@ -1267,6 +1292,7 @@ impl Sources {
                 bad_supertype: vec![false; n],
                 erroneous: vec![false; n],
                 errors: Vec::new(),
+                ecj_cycle_refs: rustc_hash::FxHashSet::default(),
             },
         };
         for c in 0..n {
@@ -1288,6 +1314,21 @@ impl Sources {
                     checker.ecj_visit(c);
                 }
             }
+            let refs: Vec<(usize, merapi_span::TextSize)> = checker
+                .out
+                .errors
+                .iter()
+                .filter(|(_, d)| {
+                    d.key == messages::HIERARCHY_CIRCULARITY
+                        || d.key == messages::HIERARCHY_CIRCULARITY_SELF_REFERENCE
+                })
+                .filter_map(|(index, d)| {
+                    d.primary
+                        .as_ref()
+                        .map(|label| (*index, label.span.range.start()))
+                })
+                .collect();
+            checker.out.ecj_cycle_refs.extend(refs);
         }
         checker.out
     }
