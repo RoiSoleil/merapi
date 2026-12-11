@@ -1483,7 +1483,7 @@ impl Attr<'_, '_> {
                             self.inner_type_annotations(&a, &at, p, out);
                         }
                     }
-                    current = match (&t, class) {
+                    let next = match (&t, class) {
                         (Type::Class(c), Some(id))
                             if self.cx.sources.has_outer_instance(self.cx.model, id) =>
                         {
@@ -1496,6 +1496,7 @@ impl Attr<'_, '_> {
                         }
                         _ => None,
                     };
+                    current = Some(next.unwrap_or_else(|| t.clone()));
                 }
             }
             _ => {}

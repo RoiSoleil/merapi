@@ -66,4 +66,31 @@ class P {
         return (@TA List<@TB String> s) -> s.get(0);
     }
     Object castNull() { return (@TA String @TB []) null; }
+    void qualMref() {
+        IntFunction<Outer.Inner[]> q1 = @TA Outer.Inner[] :: new;
+        IntFunction<Outer.Inner[][]> q2 = @TA Outer.Inner[][] :: new;
+        IntFunction<Outer.Inner[]> qDims = Outer.Inner @TB [] :: new;
+        IntFunction<Outer.Mid.Deep[]> qDeep = @TA Outer.Mid.Deep[] :: new;
+        IntFunction<Outer.NonStatic[]> qNS = @TA Outer.NonStatic[] :: new;
+    }
+    Object qualLocal() {
+        @TA Outer.NonStatic[] v = null;
+        return v;
+    }
+    Object qualCast(Object o) { return (@TA Outer.NonStatic[]) o; }
+    Object qualCreated(int n) { return new @TA Outer.NonStatic[n]; }
+    boolean qualInst(Object o) {
+        if (o instanceof @TA Outer.NonStatic[] p) return p.length > 0;
+        return false;
+    }
+}
+class Outer {
+    static class Inner {
+    }
+    class NonStatic {
+    }
+    static class Mid {
+        static class Deep {
+        }
+    }
 }

@@ -29,7 +29,22 @@ class P {
         IntFunction<String[][][]> a7 = @TA String[][][] :: new;
         IntFunction<String[][]> a8 = @TA String[] @TB [] :: new;
         IntFunction<int[]> a9 = @TA int[] :: new;
+        IntFunction<Outer.Inner[]> q1 = @TA Outer.Inner[] :: new;
+        IntFunction<Outer.Inner[][]> q2 = @TA Outer.Inner[][] :: new;
+        IntFunction<Outer.Inner[]> qDims = Outer.Inner @TB [] :: new;
+        IntFunction<Outer.Mid.Deep[]> qDeep = @TA Outer.Mid.Deep[] :: new;
+        IntFunction<Outer.NonStatic[]> qNS = @TA Outer.NonStatic[] :: new;
         Supplier<Object> r1 = ((@TA String @TB []) o) :: clone;
+    }
+    Object qualLocal() {
+        @TA Outer.NonStatic[] v = null;
+        return v;
+    }
+    Object qualCast(Object o) { return (@TA Outer.NonStatic[]) o; }
+    Object qualCreated(int n) { return new @TA Outer.NonStatic[n]; }
+    boolean qualInst(Object o) {
+        if (o instanceof @TA Outer.NonStatic[] p) return p.length > 0;
+        return false;
     }
     boolean inst(Object o) {
         if (o instanceof @TA String @TB [] p) return p.length > 0;
@@ -86,12 +101,23 @@ class P {
     }
     Object castNull() { return (@TA String @TB []) null; }
 }
+class Outer {
+    static class Inner {
+    }
+    class NonStatic {
+    }
+    static class Mid {
+        static class Deep {
+        }
+    }
+}
 "#;
 
 const BOTH: &str = r#"import java.util.function.*;
 class PExtra {
     void mref() {
         IntFunction<String[]> a3 = @TA String @TB [] :: new;
+        IntFunction<Outer.Inner[]> q3 = @TA Outer.Inner @TB [] :: new;
     }
 }
 "#;
