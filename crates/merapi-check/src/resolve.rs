@@ -28,7 +28,7 @@ pub enum Resolved {
 
 pub(crate) type CandidateCache = rustc_hash::FxHashMap<
     (Type, ClassId, Symbol, Option<Vec<Type>>, bool),
-    (Vec<Cand>, Option<Flags>),
+    (Vec<Cand>, Option<HiddenCands>),
 >;
 
 pub(crate) const CAPTURE_RECEIVER: u32 = 1 << 30;
@@ -98,6 +98,13 @@ pub struct Cand {
     pub unchecked_infer: bool,
     pub method: Option<MethodId>,
     pub via: Option<ClassId>,
+    pub inaccessible: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct HiddenCands {
+    pub flags: Flags,
+    pub cands: Vec<Cand>,
 }
 
 impl Cand {
@@ -1353,6 +1360,7 @@ impl Attr<'_, '_> {
             unchecked_infer: false,
             method: None,
             via: None,
+            inaccessible: false,
         }
     }
 
@@ -1362,7 +1370,7 @@ impl Attr<'_, '_> {
         site: ClassId,
         name: &str,
         targs: Option<&[Type]>,
-    ) -> (Vec<Cand>, Option<Flags>) {
+    ) -> (Vec<Cand>, Option<HiddenCands>) {
         let base = self.member_site_base(site_ty);
         let site_ty = base.as_ref().unwrap_or(site_ty);
         if mentions_inference_state(site_ty) {
@@ -1403,7 +1411,7 @@ impl Attr<'_, '_> {
         site: ClassId,
         name: &str,
         targs: Option<&[Type]>,
-    ) -> (Vec<Cand>, Option<Flags>, Type) {
+    ) -> (Vec<Cand>, Option<HiddenCands>, Type) {
         let Some(base) = self.member_site_base(site_ty) else {
             let (cands, hidden) = self.method_candidates(site_ty, site, name, targs);
             return (cands, hidden, site_ty.clone());
@@ -1413,7 +1421,7 @@ impl Attr<'_, '_> {
             let (cands, hidden) = self.method_candidates_uncached(&captured, site, name, targs);
             return (cands, hidden, captured);
         }
-        let (mut cands, hidden) = self.method_candidates(site_ty, site, name, targs);
+        let (mut cands, mut hidden) = self.method_candidates(site_ty, site, name, targs);
         let Some(types) = self.types().mt else {
             return (cands, hidden, captured);
         };
@@ -1438,6 +1446,21 @@ impl Attr<'_, '_> {
                     .iter()
                     .map(|t| types.subst(t, &from, &to))
                     .collect();
+            }
+            if let Some(hidden) = &mut hidden {
+                for c in &mut hidden.cands {
+                    c.params = c
+                        .params
+                        .iter()
+                        .map(|p| types.subst(p, &from, &to))
+                        .collect();
+                    c.ret = types.subst(&c.ret, &from, &to);
+                    c.thrown = c
+                        .thrown
+                        .iter()
+                        .map(|t| types.subst(t, &from, &to))
+                        .collect();
+                }
             }
         }
         (cands, hidden, captured)
@@ -1470,10 +1493,13 @@ impl Attr<'_, '_> {
         site: ClassId,
         name: &str,
         targs: Option<&[Type]>,
-    ) -> (Vec<Cand>, Option<Flags>) {
+    ) -> (Vec<Cand>, Option<HiddenCands>) {
         let model = self.model();
         let mut out: Vec<Cand> = Vec::new();
-        let mut hidden = None;
+        let mut hidden_flags: Option<Flags> = None;
+        let mut diag: Vec<Cand> = Vec::new();
+        let mut out_diag: Vec<usize> = Vec::new();
+        let mut diag_active = false;
         let mut ids = model.methods_named(site, name).unwrap_or_default();
         if self.types().is_interface(site) {
             ids.extend(
@@ -1560,6 +1586,9 @@ impl Attr<'_, '_> {
                     {
                         let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                         candidate.method = Some(id);
+                        if diag_active {
+                            diag[out_diag[i]] = candidate.clone();
+                        }
                         out[i] = candidate;
                         continue;
                     }
@@ -1576,6 +1605,9 @@ impl Attr<'_, '_> {
                         candidate.method = Some(id);
                         let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
                         candidate.thrown = merged.into_boxed_slice();
+                        if diag_active {
+                            diag[out_diag[i]] = candidate.clone();
+                        }
                         out[i] = candidate;
                         continue;
                     }
@@ -1596,6 +1628,9 @@ impl Attr<'_, '_> {
                         self.more_specific_return(&candidate.ret, &out[i].ret)
                     };
                     if better && self.accessible(id.class, info.flags, site) {
+                        if diag_active {
+                            diag[out_diag[i]] = candidate.clone();
+                        }
                         out[i] = candidate;
                     }
                     out[i].thrown = merged.into_boxed_slice();
@@ -1617,8 +1652,17 @@ impl Attr<'_, '_> {
                                         &types.erasure(&candidate.ret),
                                     )));
                     if !self.same_declared_erasure(&out[i], &candidate) {
+                        if diag_active {
+                            diag.push(candidate.clone());
+                            out_diag.push(diag.len() - 1);
+                        } else {
+                            out_diag.push(usize::MAX);
+                        }
                         out.push(candidate);
                     } else if !implemented {
+                        if diag_active {
+                            diag[out_diag[i]] = candidate.clone();
+                        }
                         out[i] = candidate;
                     }
                 }
@@ -1627,15 +1671,33 @@ impl Attr<'_, '_> {
             if !self.accessible(id.class, info.flags, site)
                 || (info.flags.contains(Flags::PRIVATE) && private_hidden_by_site(site_ty))
             {
-                hidden = hidden.or(Some(info.flags));
+                if !diag_active && !self.cx.sources.options.ecj.active {
+                    diag = out.to_vec();
+                    out_diag = (0..out.len()).collect();
+                    diag_active = true;
+                }
+                hidden_flags = hidden_flags.or(Some(info.flags));
+                if diag_active {
+                    let mut cand = self.member_cand(site_ty, id.class, info, targs);
+                    cand.method = Some(id);
+                    cand.inaccessible = true;
+                    diag.push(cand);
+                }
                 continue;
             }
             keys.entry(key).or_default().push(out.len());
             let mut cand = self.member_cand(site_ty, id.class, info, targs);
             cand.method = Some(id);
+            if diag_active {
+                diag.push(cand.clone());
+                out_diag.push(diag.len() - 1);
+            } else {
+                out_diag.push(usize::MAX);
+            }
             out.push(cand);
         }
         self.merge_intersection_thrown(site_ty, site, name, &mut out);
+        let hidden = hidden_flags.map(|flags| HiddenCands { flags, cands: diag });
         (out, hidden)
     }
 
@@ -1781,10 +1843,12 @@ impl Attr<'_, '_> {
         site_ty: &Type,
         class: ClassId,
         targs: Option<&[Type]>,
-    ) -> (Vec<Cand>, Option<Flags>) {
+    ) -> (Vec<Cand>, Option<HiddenCands>) {
         let model = self.model();
         let mut out = Vec::new();
-        let mut hidden = None;
+        let mut hidden_flags: Option<Flags> = None;
+        let mut diag: Vec<Cand> = Vec::new();
+        let mut diag_active = false;
         for id in model.declared_methods(class, "<init>").unwrap_or_default() {
             let Some(info) = model.method(id) else {
                 continue;
@@ -1792,14 +1856,29 @@ impl Attr<'_, '_> {
             if info.flags.contains(Flags::SYNTHETIC) {
                 continue;
             }
-            if !self.accessible(class, info.flags, class) {
-                hidden = hidden.or(Some(info.flags));
+            let accessible = self.accessible(class, info.flags, class);
+            if !accessible {
+                if !diag_active && !self.cx.sources.options.ecj.active {
+                    diag = out.to_vec();
+                    diag_active = true;
+                }
+                hidden_flags = hidden_flags.or(Some(info.flags));
+                if diag_active {
+                    let mut cand = self.member_cand(site_ty, class, info, targs);
+                    cand.method = Some(id);
+                    cand.inaccessible = true;
+                    diag.push(cand);
+                }
                 continue;
             }
             let mut cand = self.member_cand(site_ty, class, info, targs);
             cand.method = Some(id);
+            if diag_active {
+                diag.push(cand.clone());
+            }
             out.push(cand);
         }
+        let hidden = hidden_flags.map(|flags| HiddenCands { flags, cands: diag });
         (out, hidden)
     }
 

@@ -704,7 +704,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Some(class);
         }
         if !cands.iter().any(|c| {
-            c.bad_type_args.is_none()
+            !c.inaccessible
+                && c.bad_type_args.is_none()
                 && (c.params.iter().any(|t| self.may_be_bad_class(t))
                     || c.unerased_params
                         .as_ref()
@@ -718,7 +719,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut bad_inapplicable: Vec<BadNullArg> = Vec::new();
             let mut clean_formals: Vec<Vec<bool>> = Vec::new();
             for c in cands {
-                if c.bad_type_args.is_some() {
+                if c.inaccessible || c.bad_type_args.is_some() {
                     continue;
                 }
                 let params = c.unerased_params.as_deref().unwrap_or(&c.params);
@@ -957,7 +958,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let prev = std::mem::replace(&mut self.select_super, superref);
         let (mut cands, hidden, cap) =
             self.method_candidates_at(pos, CAPTURE_SITE, site, class, name, targs);
-        if cands.is_empty() && hidden.is_some_and(|f| f.contains(Flags::PRIVATE)) {
+        if cands.is_empty() && hidden.is_some_and(|h| h.flags.contains(Flags::PRIVATE)) {
             out.private = self.private_member_named(class, name);
         } else if cands.is_empty() {
             let bounds = match site {
@@ -2635,6 +2636,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             unchecked_infer: false,
             method: Some(method),
             via: None,
+            inaccessible: false,
         };
         let phase = match lookup.phase {
             Phase::Basic => 1,

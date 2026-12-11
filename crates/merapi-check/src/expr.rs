@@ -235,13 +235,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             return false;
         };
         if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
+            let has_inaccessible = cands.iter().any(|c| c.inaccessible);
+            let filtered: Vec<crate::resolve::Cand> = if has_inaccessible {
+                cands.iter().filter(|c| !c.inaccessible).cloned().collect()
+            } else {
+                Vec::new()
+            };
+            let accessible: &[crate::resolve::Cand] =
+                if has_inaccessible { &filtered } else { cands };
             if poly.iter().all(Option::is_none)
                 && !exprs.iter().any(Expr::is_error)
-                && matches!(self.select(cands, exprs), Selection::None)
+                && matches!(self.select(accessible, exprs), Selection::None)
             {
                 let saved = std::mem::take(&mut self.diags);
                 self.report_inapplicable(
-                    cands,
+                    accessible,
                     exprs,
                     name,
                     site,
@@ -1195,8 +1203,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     let (found, h) =
                         self.method_candidates(&Type::class(c), c, &name, targs.as_deref());
-                    if !on_demand {
-                        hidden = hidden.or(h);
+                    if !on_demand && hidden.is_none() {
+                        if let Some(h) = h {
+                            hidden = Some(crate::resolve::HiddenCands {
+                                flags: h.flags,
+                                cands: Vec::new(),
+                            });
+                        }
                     }
                     for mut f in found {
                         let importable = f.flags.contains(Flags::PUBLIC)
@@ -1230,7 +1243,22 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         if cands.is_empty() {
-            if let Some(flags) = hidden {
+            if let Some(hidden) = &hidden
+                && self.bad_param_access(
+                    &hidden.cands,
+                    &cargs.exprs,
+                    &cargs.poly,
+                    &cargs.types,
+                    &name,
+                    site_class,
+                    at,
+                    at,
+                )
+            {
+                return Expr::error(pos);
+            }
+            if let Some(hidden) = hidden {
+                let flags = hidden.flags;
                 let owner = self.types().class_symbol(site_class);
                 let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
                 let key = match &site {
@@ -1270,11 +1298,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::error(pos);
         }
+        let combined_storage: Vec<crate::resolve::Cand> = match &hidden {
+            Some(hidden) if !self.cx.sources.options.ecj.active => {
+                let mut combined = hidden.cands.clone();
+                combined.extend(cands.iter().filter(|c| c.via.is_some()).cloned());
+                combined
+            }
+            _ => Vec::new(),
+        };
+        let diag_cands: &[crate::resolve::Cand] =
+            if hidden.is_some() && !self.cx.sources.options.ecj.active {
+                &combined_storage
+            } else {
+                &cands
+            };
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
         let (mut cand, phase, args) = if use_infer {
             if self.bad_param_access(
-                &cands,
+                diag_cands,
                 &cargs.exprs,
                 &cargs.poly,
                 &cargs.types,
@@ -1309,7 +1351,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         } else {
             let args = cargs.exprs;
-            if self.bad_param_access(&cands, &args, &[], &cargs.types, &name, site_class, at, at) {
+            if self.bad_param_access(
+                diag_cands,
+                &args,
+                &[],
+                &cargs.types,
+                &name,
+                site_class,
+                at,
+                at,
+            ) {
                 return Expr::error(pos);
             }
             let (index, phase) = match self.select(&cands, &args) {
@@ -1845,8 +1896,31 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.ctor_candidates(site_ty, site, targs)
         };
         let name = self.types().class_symbol(site);
+        let bad_at = crate::enter::span(at.file, pos, at.range.end());
+        let diag_cands: &[crate::resolve::Cand] = if self.cx.sources.options.ecj.active {
+            &cands
+        } else {
+            hidden
+                .as_ref()
+                .map(|h| h.cands.as_slice())
+                .unwrap_or(&cands)
+        };
         if cands.is_empty() {
-            if let Some(flags) = hidden {
+            if let Some(hidden) = &hidden
+                && self.bad_param_access(
+                    &hidden.cands,
+                    &cargs.exprs,
+                    &cargs.poly,
+                    &cargs.types,
+                    "<init>",
+                    site,
+                    bad_at,
+                    at,
+                )
+            {
+                return (Expr::error(pos), Type::Error);
+            }
+            if let Some(flags) = hidden.as_ref().map(|h| h.flags) {
                 let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
                 self.error(Self::access_error_key(flags), at, &[desc, name]);
             }
@@ -1855,10 +1929,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let use_infer = self.types().mt.is_some()
             && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer));
         let mut created = site_ty.clone();
-        let bad_at = crate::enter::span(at.file, pos, at.range.end());
         let selected = if use_infer {
             if self.bad_param_access(
-                &cands,
+                diag_cands,
                 &cargs.exprs,
                 &cargs.poly,
                 &cargs.types,
@@ -1899,7 +1972,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return (Expr::error(pos), Type::Error);
             }
             if self.bad_param_access(
-                &cands,
+                diag_cands,
                 &cargs.exprs,
                 &[],
                 &cargs.types,

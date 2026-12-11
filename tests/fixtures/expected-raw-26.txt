@@ -1004,3 +1004,15 @@ errors/cant-apply-poly-upper-order
 errors/fbounded-uninferred-vars
 errors/nested-call-eager-capture-once
 modules/package-clash-binary-requires
+errors/bad-class-file-param-null-generic-priv-direct
+errors/bad-class-file-param-null-generic-priv-scalar-x
+errors/bad-class-file-param-null-generic-pkg-direct
+errors/bad-class-file-param-null-generic-pkg-scalar-x
+errors/bad-class-file-param-null-generic-prot-direct
+errors/bad-class-file-param-null-generic-prot-scalar-x
+errors/bad-class-file-param-null-generic-pkg-inherited
+errors/bad-class-file-param-null-generic-prot-inherited
+errors/bad-class-file-param-null-generic-ctor-priv
+errors/bad-class-file-param-null-generic-ctor-priv-scalar-x
+errors/bad-class-file-param-null-generic-ctor-pkg
+errors/bad-class-file-param-null-generic-ctor-prot
