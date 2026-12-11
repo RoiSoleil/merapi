@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{DISABLED, ENABLED, ERROR, IGNORE, INFO, Settings, WARNING, bind, default_settings};
 
@@ -946,6 +946,22 @@ fn configure_with(
             }
         }
     }
+    if let Some(module_source_path) = config.module_source_path.clone() {
+        let entries = path_entries(&module_source_path);
+        if !entries.is_empty() {
+            if config.destination.is_none() {
+                config
+                    .pending_errors
+                    .push(bind("configure.missingDestinationPath", &[]));
+            }
+            let modules = module_dirs_on_source_path(&entries, config.compliance_level() >= 9);
+            for file in &config.files {
+                if !belongs_to_module(file, &modules) {
+                    return Err(invalid("configure.notOnModuleSourcePath", &[file]));
+                }
+            }
+        }
+    }
     if specified_encodings.len() > 1 {
         let all = specified_encodings.join(", ");
         let current = config.get(ENCODING).to_string();
@@ -954,6 +970,65 @@ fn configure_with(
             .push(bind("configure.multipleencodings", &[&current, &all]));
     }
     Ok(config)
+}
+
+fn module_dirs_on_source_path(entries: &[String], java_modules: bool) -> Vec<PathBuf> {
+    let mut modules = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<PathBuf> = entries.iter().map(PathBuf::from).collect();
+    while let Some(dir) = stack.pop() {
+        let key = canonical_path(&dir);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut is_module = false;
+        let mut subdirs = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.eq_ignore_ascii_case("module-info.class")
+                || (java_modules && name.eq_ignore_ascii_case("module-info.java"))
+            {
+                is_module = true;
+            }
+            if entry.path().is_dir() {
+                subdirs.push(entry.path());
+            }
+        }
+        if is_module {
+            modules.push(canonical_path(&dir));
+        } else {
+            stack.extend(subdirs);
+        }
+    }
+    modules
+}
+
+fn belongs_to_module(file: &str, modules: &[PathBuf]) -> bool {
+    let path = canonical_path(Path::new(file));
+    modules.iter().any(|module| path.starts_with(module))
+}
+
+fn canonical_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut out = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn find_java_files(dir: &Path, out: &mut Vec<String>) {

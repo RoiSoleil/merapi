@@ -1520,7 +1520,7 @@ fn ecj_release_with_system_drains_one_problem_and_prints_usage() {
 }
 
 #[test]
-fn ecj_module_source_path_without_destination_drains_one_problem() {
+fn ecj_module_source_path_without_destination_aborts_outside_module() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return;
@@ -1537,13 +1537,133 @@ fn ecj_module_source_path_without_destination_drains_one_problem() {
         .unwrap();
     let text = String::from_utf8_lossy(&output.stderr).into_owned()
         + &String::from_utf8_lossy(&output.stdout);
-    assert!(!output.status.success(), "{text}");
-    assert!(
-        text.contains("destination path must be provided with module source path"),
-        "{text}"
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        "'Plain.java' does not belong to a module on the module source path\n"
     );
-    assert_eq!(text.matches("1 problem (1 error)").count(), 1, "{text}");
-    assert!(!text.contains("Usage: ecj"), "{text}");
+}
+
+#[test]
+fn ecj_module_source_path_without_destination_is_a_pending_error_inside_module() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("mods/mod1/module-info.java", "module mod1 {\n}\n");
+    write(
+        "mods/mod1/demo/Main.java",
+        "package demo;\n\npublic class Main {\n}\n",
+    );
+    write(
+        "mods/mod1/demo/Bad.java",
+        "package demo;\npublic class Bad { Missing x; }\n",
+    );
+    let run = |file: &str, extra: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args([
+                "--mode=ecj",
+                "--release",
+                "25",
+                "--module-source-path",
+                "mods",
+            ])
+            .args(extra)
+            .arg(file)
+            .output()
+            .unwrap();
+        let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        for base in [canonical, root.to_path_buf()] {
+            text = text.replace(&format!("{}/", base.display()), "");
+        }
+        (output, text.replace("\r\n", "\n"))
+    };
+    let (output, text) = run("mods/mod1/demo/Main.java", &[]);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(
+        text,
+        "destination path must be provided with module source path\n"
+    );
+    assert!(!root.join("mods/mod1/demo/Main.class").exists(), "{text}");
+    assert!(!root.join("Main.class").exists(), "{text}");
+    let (output, text) = run("mods/mod1/demo/Bad.java", &[]);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        [
+            "destination path must be provided with module source path",
+            "----------",
+            "1. ERROR in mods/mod1/demo/Bad.java (at line 2)",
+            "\tpublic class Bad { Missing x; }",
+            "\t                   ^^^^^^^",
+            "Missing cannot be resolved to a type",
+            "----------",
+            "1 problem (1 error)",
+            "",
+        ]
+        .join("\n")
+    );
+    let (output, text) = run("mods/mod1/demo/Main.java", &["-d", "none"]);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(text, "");
+    assert!(root.join("none/mod1/demo/Main.class").is_file(), "{text}");
+    assert!(root.join("none/mod1/module-info.class").is_file(), "{text}");
+    let (output, text) = run("mods/mod1/demo/Main.java", &["-d", "out"]);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(text, "");
+    assert!(root.join("out/mod1/demo/Main.class").is_file(), "{text}");
+}
+
+#[test]
+fn ecj_module_source_path_outside_module_aborts_with_destination() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("mods/mod1/module-info.java", "module mod1 {\n}\n");
+    write("outside/Plain.java", "public class Plain {\n}\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "mods",
+            "-d",
+            "out",
+            "outside/Plain.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        "'outside/Plain.java' does not belong to a module on the module source path\n"
+    );
 }
 
 #[test]

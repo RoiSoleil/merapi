@@ -206,7 +206,7 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
     let mut out = vec!["--mode=ecj".to_string()];
     out.extend(merapi_flags.iter().cloned());
     if let Some(dest) = &config.destination
-        && !config.no_output()
+        && (!config.no_output() || config.module_source_path.is_some())
     {
         out.extend(["-d".to_string(), dest.clone()]);
     }

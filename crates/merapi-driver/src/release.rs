@@ -339,7 +339,8 @@ pub fn validate(
         );
         failed = true;
     }
-    if !m.module_source_path.is_empty()
+    if !ecj
+        && !m.module_source_path.is_empty()
         && options.output_dir.is_none()
         && !options.flags.iter().any(|f| f == "-proc:only")
     {
