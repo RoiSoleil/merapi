@@ -988,3 +988,7 @@ errors/bad-class-file-param-null-generic-scalar-bound-varargs-vaboth-2x
 errors/bad-class-file-param-null-generic-scalar-bound-poly-p2-x
 errors/bad-class-file-param-null-generic-scalar-bound-poly-p2-null
 errors/bad-class-file-param-null-generic-scalar-bound-lambda-p2
+errors/bad-class-file-param-null-generic-scalar-bound-poly-ql-cond-incompat-x
+errors/bad-class-file-param-null-generic-scalar-bound-poly-p2-cond-incompat-x
+errors/bad-class-file-param-null-generic-scalar-bound-poly-qs-aslist-x
+errors/bad-class-file-param-null-generic-scalar-bound-poly-ql-aslist-x
