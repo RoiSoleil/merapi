@@ -1771,6 +1771,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.gen_switch_cond(sw)
             }
             ExprKind::Let { stmts, expr } => {
+                let binds = stmts.iter().any(|s| {
+                    matches!(&s.kind, StmtKind::Local { local, init: None }
+                    if matches!(
+                        self.tables
+                            .last()
+                            .and_then(|t| t.vars.get(local.index()))
+                            .map(|v| v.kind),
+                        Some(VarKind::Binding | VarKind::PreservedBinding)
+                    ))
+                });
+                if binds {
+                    self.gen_expr(e);
+                    return Cond::new(CondOp::Op(Opcode::Ifne));
+                }
                 self.flush_goto();
                 let limit = self.open_scope();
                 for st in stmts {

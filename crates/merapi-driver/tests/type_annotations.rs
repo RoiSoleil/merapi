@@ -159,6 +159,18 @@ class P {
         if (o instanceof Integer || (o instanceof @TA String @TB [] p && p.length > 0)) return true;
         return false;
     }
+    void assertPatAnd(Object o) {
+        assert o instanceof @TA String @TB [] p && p.length > 0;
+    }
+    void assertPatOrRight(Object o, boolean b) {
+        assert b || o instanceof @TA String @TB [] p && p.length > 0;
+    }
+    void assertPatNot(Object o) {
+        assert !(o instanceof @TA String @TB [] p && p.length > 0);
+    }
+    void assertPatOrRightStandalone(Object o) {
+        assert o instanceof Integer || o instanceof @TA String @TB [] p;
+    }
     void dupResource() {
         try (@TA @TB RL r = new RL()) {
         } catch (Exception e) {
