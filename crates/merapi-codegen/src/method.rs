@@ -868,7 +868,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             at += 1;
         }
         if !self.local_annos.is_empty() || !self.code_annos.is_empty() {
-            let mut entries: Vec<crate::annotations::CodeAnno> = Vec::new();
+            let mut entries: Vec<crate::annotations::CodeAnno> =
+                std::mem::take(&mut self.code_annos);
             for (anno, path, code, start, end, index) in std::mem::take(&mut self.local_annos) {
                 entries.push((
                     anno,
@@ -877,7 +878,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     TargetInfo::LocalVar(vec![LocalVarTarget { start, end, index }]),
                 ));
             }
-            entries.extend(std::mem::take(&mut self.code_annos));
             let mut emitter = crate::annotations::Emitter {
                 model: self.model,
                 descriptors: Vec::new(),
@@ -2080,6 +2080,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         if let Some(c) = &e.constant {
             self.push_const(c, &e.ty);
+            if !e.annos.is_empty() {
+                let at = self.here();
+                self.record_annos(e, at);
+            }
             return;
         }
         match &e.kind {

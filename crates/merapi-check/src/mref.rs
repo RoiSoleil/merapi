@@ -1594,13 +1594,35 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut mref_annos: Vec<crate::annotate::TypeAnno> = Vec::new();
         {
             let ctor = m.is_constructor_ref();
-            if let Some(ast::Expr::ClassType(ct)) = m.qualifier() {
+            if let Some(qualifier) = m.qualifier()
+                && matches!(
+                    qualifier,
+                    ast::Expr::ClassType(_) | ast::Expr::ArrayType(_) | ast::Expr::PrimitiveType(_)
+                )
+                && let Some(qual_ty) = ast::Type::cast(qualifier.syntax().clone())
+            {
                 let code = if ctor { 0x45 } else { 0x46 };
+                let start = mref_annos.len();
                 mref_annos.extend(
-                    self.collect_type_annos(m.syntax(), &ast::Type::ClassType(ct), q.ty())
+                    self.collect_type_annos(m.syntax(), &qual_ty, q.ty())
                         .into_iter()
                         .map(|(c, p)| (c, p, code, 0)),
                 );
+                if matches!(qual_ty, ast::Type::ArrayType(_)) {
+                    let type_dims = crate::annotate::type_array_depth(Some(&qual_ty));
+                    let legacy = self.cx.sources.options.javac < 27;
+                    let segment = &mut mref_annos[start..];
+                    if legacy {
+                        for entry in segment.iter_mut() {
+                            if entry.1.len() == type_dims
+                                && entry.1.iter().all(|step| *step == (0u8, 0u8))
+                            {
+                                entry.1.clear();
+                            }
+                        }
+                    }
+                    segment.sort_by_key(|entry| entry.1.len());
+                }
             }
             if let Some(ta) = m.type_arguments() {
                 let code = if ctor { 0x4A } else { 0x4B };

@@ -493,19 +493,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                             stripped = (*e).clone();
                         }
                     }
-                    param_annos = self.collect_type_annos_with_base(
+                    let (collected, preceding_len) = self.collect_type_annos_parts(
                         p.syntax(),
                         t,
                         &stripped,
                         vec![(0u8, 0u8); p.dims()],
                     );
+                    param_annos = collected;
                     crate::annotate::insert_varargs_level(
                         &mut param_annos,
                         p.dims() + depth,
                         varargs,
                     );
                     let mark = self.diags.len();
-                    param_annos.extend(self.dims_annotations(p.syntax(), 0));
+                    let dims_annos = self.dims_annotations(p.syntax(), 0);
+                    param_annos.splice(preceding_len..preceding_len, dims_annos);
                     if p.is_varargs() {
                         let path = vec![(0u8, 0u8); p.dims() + depth];
                         self.direct_annotations(p.syntax(), &path, &mut param_annos);

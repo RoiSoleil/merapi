@@ -438,8 +438,14 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 {
                     v = boxed_take(x);
                 }
-                if target.is_reference() && self.assignable(&v.ty, &target) && !v.ty.is_primitive()
+                if target.is_reference()
+                    && self.assignable(&v.ty, &target)
+                    && !v.ty.is_primitive()
+                    && !matches!(v.kind, ExprKind::Null)
                 {
+                    let annos = std::mem::take(&mut e.annos);
+                    let mut v = v;
+                    v.annos.extend(annos);
                     return v;
                 }
                 **inner = v;

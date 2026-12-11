@@ -138,10 +138,12 @@ impl Attr<'_, '_> {
                             },
                         );
                         if let Some(tnode) = r.ty() {
-                            let mut annos = if is_var_decl {
-                                self.collect_type_annos(r.syntax(), &tnode, &ty)
+                            let (mut annos, preceding_len) = if is_var_decl {
+                                let collected = self.collect_type_annos(r.syntax(), &tnode, &ty);
+                                let len = collected.len();
+                                (collected, len)
                             } else {
-                                self.collect_type_annos_with_base(
+                                self.collect_type_annos_parts(
                                     r.syntax(),
                                     &tnode,
                                     &ty,
@@ -149,7 +151,8 @@ impl Attr<'_, '_> {
                                 )
                             };
                             let mark = self.diags.len();
-                            annos.extend(self.dims_annotations(d.syntax(), 0));
+                            let dims_annos = self.dims_annotations(d.syntax(), 0);
+                            annos.splice(preceding_len..preceding_len, dims_annos);
                             self.defer_type_annotation_diags(mark);
                             self.locals[var.index()].annos = annos;
                         }

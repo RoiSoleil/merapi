@@ -1128,15 +1128,26 @@ impl Attr<'_, '_> {
         resolved: &Type,
         base: Vec<(u8, u8)>,
     ) -> Vec<PathAnno> {
+        self.collect_type_annos_parts(parent, ty, resolved, base).0
+    }
+
+    pub(crate) fn collect_type_annos_parts(
+        &mut self,
+        parent: &SyntaxNode,
+        ty: &ast::Type,
+        resolved: &Type,
+        base: Vec<(u8, u8)>,
+    ) -> (Vec<PathAnno>, usize) {
         let _ = parent;
         let mut preceding: Vec<ast::Annotation> = Vec::new();
+        let mut mods_annos: Vec<ast::Annotation> = Vec::new();
         let mut node = ty.syntax().clone();
         'climb: loop {
             let mut cur = node.prev_sibling();
             let mut climbed = false;
             while let Some(sib) = cur {
                 if sib.kind() == MODIFIERS {
-                    preceding.extend(sib.children().filter_map(ast::Annotation::cast));
+                    mods_annos.extend(sib.children().filter_map(ast::Annotation::cast));
                     break 'climb;
                 }
                 match ast::Annotation::cast(sib.clone()) {
@@ -1155,8 +1166,10 @@ impl Attr<'_, '_> {
             }
         }
         preceding.reverse();
+        mods_annos.extend(preceding);
+        let preceding = mods_annos;
         if preceding.is_empty() && !ty.syntax().descendants().any(|n| n.kind() == ANNOTATION) {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
         let mut type_dims = 0usize;
         let mut current = Some(ty.clone());
@@ -1167,20 +1180,21 @@ impl Attr<'_, '_> {
         let mark = self.diags.len();
         let queues = snapshot_queues();
         let mut out = Vec::new();
-        for anno in &preceding {
+        if !preceding.is_empty() {
             let mut path = base.clone();
             path.extend(std::iter::repeat_n((0u8, 0u8), type_dims));
             out.extend(
-                self.type_use_list(vec![anno.clone()], false, "")
+                self.type_use_list(preceding, false, "")
                     .into_iter()
                     .map(|c| (c, path.clone())),
             );
         }
+        let preceding_len = out.len();
         let stripped = strip_arrays(resolved, base.len());
         self.inner_type_annotations(ty, &stripped, base, &mut out);
         self.diags.truncate(mark);
         restore_queues(queues);
-        out
+        (out, preceding_len)
     }
 
     pub(crate) fn receiver_declaration_annotations(&mut self, mods: &ast::Modifiers) {
@@ -1404,7 +1418,7 @@ impl Attr<'_, '_> {
                     current = a.element();
                 }
                 let n = chain.len();
-                for (k, node) in chain.iter().enumerate() {
+                for (k, node) in chain.iter().enumerate().rev() {
                     let mut path = base.clone();
                     path.extend(std::iter::repeat_n((0u8, 0u8), n - 1 - k));
                     self.direct_annotations(node, &path, out);
@@ -1914,7 +1928,7 @@ fn collect_annotations(
         };
         let a = attr.annotate(mods.as_ref(), kind, finfo.name.as_str());
         let type_at = syntax.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
-        let mut types = cx.type_compounds(
+        let element_types = cx.type_compounds(
             attr,
             a.types,
             TypeTarget::Field,
@@ -1923,15 +1937,19 @@ fn collect_annotations(
             type_at,
             &decl_node,
         );
-        if let Some((t, dims, d)) = &raw {
-            types.extend(cx.inner(attr, Some(t), &finfo.ty, *dims, TypeTarget::Field));
-            if let Some(d) = d {
-                types.extend(with_target(
-                    attr.dims_annotations(d.syntax(), 0),
-                    TypeTarget::Field,
-                ));
-            }
+        let mut types = Vec::new();
+        if let Some((_, _, d)) = &raw
+            && let Some(d) = d
+        {
+            types.extend(with_target(
+                attr.dims_annotations(d.syntax(), 0),
+                TypeTarget::Field,
+            ));
         }
+        if let Some((t, dims, _)) = &raw {
+            types.extend(cx.inner(attr, Some(t), &finfo.ty, *dims, TypeTarget::Field));
+        }
+        types.extend(element_types);
         if !a.decl.is_empty() || !types.is_empty() {
             out.members.push(MemberAnnotations {
                 field: true,
@@ -1998,7 +2016,7 @@ fn collect_annotations(
             .as_ref()
             .map(|t| start(t.syntax()))
             .unwrap_or(pos);
-        let mut types = cx.type_compounds(
+        let element_types = cx.type_compounds(
             attr,
             a.types,
             TypeTarget::Return,
@@ -2016,15 +2034,17 @@ fn collect_annotations(
             ast::Member::ConstructorDecl(d) => (None, d.type_parameters(), d.throws_clause()),
             _ => (None, None, None),
         };
-        if let Some((t, dims)) = &raw_ret {
-            types.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
-        }
+        let mut types = Vec::new();
         if matches!(m, ast::Member::MethodDecl(_)) {
             types.extend(with_target(
                 attr.dims_annotations(&node, 0),
                 TypeTarget::Return,
             ));
         }
+        if let Some((t, dims)) = &raw_ret {
+            types.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
+        }
+        types.extend(element_types);
         let element = format!(
             "{}{}",
             crate::check::type_params_prefix(&cx.types, &minfo.type_params),
@@ -2051,6 +2071,8 @@ fn collect_annotations(
                     &node,
                 ));
             }
+            let mut element_segments: Vec<Vec<TypeCompound>> = Vec::new();
+            let mut rest_segments: Vec<Vec<TypeCompound>> = Vec::new();
             for (i, p) in list.params().enumerate() {
                 let name = p
                     .name()
@@ -2064,7 +2086,7 @@ fn collect_annotations(
                     p.ty()
                 };
                 let at = p.ty().map(|t| start(t.syntax())).unwrap_or(pos);
-                types.extend(cx.type_compounds(
+                element_segments.push(cx.type_compounds(
                     attr,
                     pa.types,
                     TypeTarget::Parameter(i as u8),
@@ -2079,11 +2101,11 @@ fn collect_annotations(
                 } else {
                     Vec::new()
                 };
-                let mut va = Vec::new();
-                attr.direct_annotations(p.syntax(), &va_path, &mut va);
-                va.extend(attr.dims_annotations(p.syntax(), 0));
-                types.extend(with_target(va, TypeTarget::Parameter(i as u8)));
-                types.extend(cx.inner_varargs(
+                let mut rest = with_target(
+                    attr.dims_annotations(p.syntax(), 0),
+                    TypeTarget::Parameter(i as u8),
+                );
+                rest.extend(cx.inner_varargs(
                     attr,
                     p.ty().as_ref(),
                     &pty,
@@ -2091,8 +2113,14 @@ fn collect_annotations(
                     varargs,
                     TypeTarget::Parameter(i as u8),
                 ));
+                let mut va = Vec::new();
+                attr.direct_annotations(p.syntax(), &va_path, &mut va);
+                rest.extend(with_target(va, TypeTarget::Parameter(i as u8)));
+                rest_segments.push(rest);
                 param_annos.push(pa.decl);
             }
+            types.extend(element_segments.into_iter().flatten());
+            types.extend(rest_segments.into_iter().flatten());
         }
         for (i, t) in throws.iter().flat_map(|t| t.types()).enumerate() {
             let tt = minfo.throws.get(i).cloned().unwrap_or(Type::Error);
@@ -2150,6 +2178,8 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
     let header = cx.header;
     let mut canonical_params: Vec<Vec<Compound>> = Vec::new();
     let mut canonical_types: Vec<TypeCompound> = Vec::new();
+    let mut canonical_elements: Vec<Vec<TypeCompound>> = Vec::new();
+    let mut canonical_rest: Vec<Vec<TypeCompound>> = Vec::new();
     let canonical = header
         .methods
         .iter()
@@ -2212,7 +2242,7 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                 &mut ellipsis,
             );
         }
-        let mut field_types = cx.type_compounds(
+        let element_types = cx.type_compounds(
             attr,
             type_annos(true),
             TypeTarget::Field,
@@ -2221,15 +2251,16 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             at,
             c.syntax(),
         );
-        field_types.extend(cx.inner_varargs(
+        let mut field_types = cx.inner_varargs(
             attr,
             c.ty().as_ref(),
             ty,
             0,
             varargs,
             TypeTarget::Field,
-        ));
+        );
         field_types.extend(with_target(ellipsis.clone(), TypeTarget::Field));
+        field_types.extend(element_types);
         if let Some(f) = info.fields.get(i) {
             if !field.is_empty() || !field_types.is_empty() {
                 out.members.push(MemberAnnotations {
@@ -2258,7 +2289,7 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             .position(|m| *m == MethodSource::RecordAccessor { component: i })
             && let Some(m) = info.methods.get(mi)
         {
-            let mut types = cx.type_compounds(
+            let element_types = cx.type_compounds(
                 attr,
                 type_annos(false),
                 TypeTarget::Return,
@@ -2267,15 +2298,16 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                 at,
                 c.syntax(),
             );
-            types.extend(cx.inner_varargs(
+            let mut types = cx.inner_varargs(
                 attr,
                 c.ty().as_ref(),
                 ty,
                 0,
                 varargs,
                 TypeTarget::Return,
-            ));
+            );
             types.extend(with_target(ellipsis.clone(), TypeTarget::Return));
+            types.extend(element_types);
             if !method.is_empty() || !types.is_empty() {
                 out.members.push(MemberAnnotations {
                     field: false,
@@ -2288,7 +2320,20 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                 });
             }
         }
-        canonical_types.extend(cx.type_compounds(
+        let mut rest = cx.inner_varargs(
+            attr,
+            c.ty().as_ref(),
+            ty,
+            0,
+            varargs,
+            TypeTarget::Parameter(i as u8),
+        );
+        rest.extend(with_target(
+            ellipsis.clone(),
+            TypeTarget::Parameter(i as u8),
+        ));
+        canonical_rest.push(rest);
+        canonical_elements.push(cx.type_compounds(
             attr,
             type_annos(false),
             TypeTarget::Parameter(i as u8),
@@ -2297,20 +2342,10 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             at,
             c.syntax(),
         ));
-        canonical_types.extend(cx.inner_varargs(
-            attr,
-            c.ty().as_ref(),
-            ty,
-            0,
-            varargs,
-            TypeTarget::Parameter(i as u8),
-        ));
-        canonical_types.extend(with_target(
-            ellipsis.clone(),
-            TypeTarget::Parameter(i as u8),
-        ));
         canonical_params.push(param);
     }
+    canonical_types.extend(canonical_elements.into_iter().flatten());
+    canonical_types.extend(canonical_rest.into_iter().flatten());
     let Some(mi) = canonical else {
         return;
     };

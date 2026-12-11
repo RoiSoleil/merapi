@@ -1143,7 +1143,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && !matches!(&t, ast::Type::ClassType(c) if self.is_var_type(c))
                 {
                     let dims = declarator.as_ref().map_or(0, |dd| dd.dims());
-                    let mut annos = self.collect_type_annos_with_base(
+                    let (mut annos, preceding_len) = self.collect_type_annos_parts(
                         d.syntax(),
                         &t,
                         &declared,
@@ -1151,7 +1151,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     );
                     if let Some(dd) = &declarator {
                         let mark = self.diags.len();
-                        annos.extend(self.dims_annotations(dd.syntax(), 0));
+                        let dims_annos = self.dims_annotations(dd.syntax(), 0);
+                        annos.splice(preceding_len..preceding_len, dims_annos);
                         self.defer_type_annotation_diags(mark);
                     }
                     self.locals[id.index()].annos = annos;
@@ -1347,14 +1348,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
                 let mut annos = Vec::new();
                 if let Some(t) = &ty_node {
-                    annos = self.collect_type_annos_with_base(
+                    let (collected, preceding_len) = self.collect_type_annos_parts(
                         decl.syntax(),
                         t,
                         &ty,
                         vec![(0u8, 0u8); d.dims()],
                     );
+                    annos = collected;
                     let mark = self.diags.len();
-                    annos.extend(self.dims_annotations(d.syntax(), 0));
+                    let dims_annos = self.dims_annotations(d.syntax(), 0);
+                    annos.splice(preceding_len..preceding_len, dims_annos);
                     self.defer_type_annotation_diags(mark);
                 }
                 self.locals[local.index()].annos = annos;

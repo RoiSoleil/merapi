@@ -2171,15 +2171,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let total = dims.len() + a.extra_dims();
-        let mut elem_annos: Vec<_> = elem_annos
-            .into_iter()
-            .map(|(c, p, code, idx)| {
-                let mut np = vec![(0u8, 0u8); total];
-                np.extend(p);
-                (c, np, code, idx)
-            })
-            .collect();
-        elem_annos.extend(creation_annos.into_iter().map(|(c, p)| (c, p, 0x44, 0)));
+        let mut all_annos: Vec<_> =
+            creation_annos.into_iter().map(|(c, p)| (c, p, 0x44, 0)).collect();
+        all_annos.extend(elem_annos.into_iter().map(|(c, p, code, idx)| {
+            let mut np = vec![(0u8, 0u8); total];
+            np.extend(p);
+            (c, np, code, idx)
+        }));
+        let elem_annos = all_annos;
         if matches!(elem, Type::Error) {
             return Expr::error(pos);
         }
@@ -2469,7 +2468,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     v.kind,
                     ExprKind::NewArray { .. } | ExprKind::ArrayLiteral { .. }
                 );
-                if !creation && self.types().is_subtype(s, t) {
+                if !creation && !matches!(v.kind, ExprKind::Null) && self.types().is_subtype(s, t) {
                     let mut v = v;
                     v.ty = target;
                     self.upcast_pos.insert(v.pos, pos);
@@ -2521,19 +2520,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() && target.is_primitive() && self.primitive_patterns_removed() {
             self.class_or_array_required(ty.syntax(), &target);
         }
-        let mut inst_annos: Vec<_> = Vec::new();
+        let mut inst_annos: Vec<_> = self
+            .expr_type_annotations(ty.syntax())
+            .into_iter()
+            .map(|(c, p)| (c, p, 0x43, 0))
+            .collect();
         if let Some(mods) = node.children().find(|c| c.kind() == MODIFIERS) {
+            let depth = crate::annotate::type_array_depth(Some(&ty));
             inst_annos.extend(
                 self.expr_type_annotations(&mods)
                     .into_iter()
-                    .map(|(c, p)| (c, p, 0x43, 0)),
+                    .map(|(c, p)| {
+                        let mut np = vec![(0u8, 0u8); depth];
+                        np.extend(p);
+                        (c, np, 0x43, 0)
+                    }),
             );
         }
-        inst_annos.extend(
-            self.expr_type_annotations(ty.syntax())
-                .into_iter()
-                .map(|(c, p)| (c, p, 0x43, 0)),
-        );
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
