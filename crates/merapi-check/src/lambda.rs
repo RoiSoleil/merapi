@@ -1145,26 +1145,29 @@ impl ConditionalArg<'_> {
     }
 }
 
-fn branch_erasure_compatible(arg: &ArgType<'_>, cx: &ArgCheck<'_, '_>, formal: &Type) -> bool {
+fn first_branch_verdict(arg: &ArgType<'_>, cx: &ArgCheck<'_, '_>, formal: &Type) -> Option<bool> {
     let ty = match arg {
         ArgType::Standalone(t) => t.clone(),
         ArgType::Call(p) => p.return_type(cx.types),
-        ArgType::Deferred(d) => return d.has_compatible_branch(cx, formal),
+        ArgType::Deferred(d) => return d.first_branch_compatible(cx, formal),
     };
     if matches!(ty, Type::Null | Type::Error) {
-        return false;
+        return None;
     }
     let types = cx.types;
     let (ae, fe) = (types.erasure(&ty), types.erasure(formal));
     let mut warn = merapi_types::Warner::new();
-    types.is_subtype_unchecked(&ae, &fe, &mut warn)
+    Some(types.is_subtype_unchecked(&ae, &fe, &mut warn))
 }
 
 impl DeferredArg for ConditionalArg<'_> {
-    fn has_compatible_branch(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> bool {
-        self.branches
-            .iter()
-            .any(|b| branch_erasure_compatible(b, cx, formal))
+    fn first_branch_compatible(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Option<bool> {
+        for b in &self.branches {
+            if let Some(verdict) = first_branch_verdict(b, cx, formal) {
+                return Some(verdict);
+            }
+        }
+        None
     }
 
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {

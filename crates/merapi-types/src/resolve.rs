@@ -102,8 +102,8 @@ pub trait DeferredArg {
         None
     }
 
-    fn has_compatible_branch(&self, _cx: &ArgCheck<'_, '_>, _formal: &Type) -> bool {
-        false
+    fn first_branch_compatible(&self, _cx: &ArgCheck<'_, '_>, _formal: &Type) -> Option<bool> {
+        Some(false)
     }
 
     fn display(&self) -> String;

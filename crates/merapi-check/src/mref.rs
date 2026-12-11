@@ -597,7 +597,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut warn = Warner::new();
         let cx = ArgCheck::recovery(mt, &mut warn);
         match arg {
-            ArgType::Deferred(d) => d.has_compatible_branch(&cx, formal),
+            ArgType::Deferred(d) => d.first_branch_compatible(&cx, formal) == Some(true),
             ArgType::Call(p) => {
                 let ty = p.return_type(mt);
                 if matches!(ty, Type::Null | Type::Error) {
