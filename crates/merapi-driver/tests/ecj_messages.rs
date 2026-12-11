@@ -1053,6 +1053,23 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         + &String::from_utf8_lossy(&plain.stdout);
     assert!(plain.status.success(), "{text}");
     assert!(root.join("out/Plain.class").is_file(), "{text}");
+    std::fs::write(root.join("Main.java"), "public class Main { lib.Api a; }\n").unwrap();
+    for args in [&["--mode=ecj"][..], &["--mode=ecj", "--release", "8"][..]] {
+        std::fs::remove_dir_all(root.join("out")).ok();
+        let unnamed = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env_remove("CLASSPATH")
+            .args(args)
+            .args(["--module-path", "mods", "-d", "out", "Main.java"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&unnamed.stderr).into_owned()
+            + &String::from_utf8_lossy(&unnamed.stdout);
+        assert!(unnamed.status.success(), "{text}");
+        assert!(!text.contains("cannot be resolved"), "{text}");
+        assert!(root.join("out/Main.class").is_file(), "{text}");
+    }
     std::fs::write(
         root.join("src/m/module-info.java"),
         "module m { requires lib; }\n",

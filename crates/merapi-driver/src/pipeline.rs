@@ -231,6 +231,27 @@ fn parse_file(
     )
 }
 
+fn module_path_classpath_entries(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for path in paths {
+        if path.is_dir() && merapi_model::exact_file(path, "module-info.class").is_none() {
+            let Ok(children) = std::fs::read_dir(path) else {
+                continue;
+            };
+            let mut children: Vec<PathBuf> = children.flatten().map(|e| e.path()).collect();
+            children.sort();
+            out.extend(children.into_iter().filter(|child| {
+                let is_jar = child.extension().is_some_and(|e| e == "jar");
+                (is_jar && child.is_file())
+                    || merapi_model::exact_file(child, "module-info.class").is_some()
+            }));
+            continue;
+        }
+        out.push(path.clone());
+    }
+    out
+}
+
 static IDLE_POOLS: std::sync::Mutex<Vec<rayon::ThreadPool>> = std::sync::Mutex::new(Vec::new());
 
 pub fn in_own_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
@@ -1200,10 +1221,15 @@ pub fn compile(
             reporter.flush();
             return reporter.finish();
         }
+        let mut module_options = setup.options.clone();
+        if options.ecj.is_some() && source_level < 9 {
+            class_path.extend(module_path_classpath_entries(&module_options.module_path));
+            module_options.module_path.clear();
+        }
         let mut model = match Model::new(ModelOptions {
             platform,
             class_path,
-            modules: setup.options.clone(),
+            modules: module_options,
             multi_release: Some(levels.target),
             member_annotations: options.ecj.is_some(),
         }) {
