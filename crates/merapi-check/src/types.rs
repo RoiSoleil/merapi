@@ -726,6 +726,85 @@ impl<'a> Types<'a> {
             .join(",")
     }
 
+    pub fn display_list_source(&self, types: &[Type]) -> String {
+        types
+            .iter()
+            .map(|t| self.display_source(t))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    pub fn display_source(&self, ty: &Type) -> String {
+        if !self.syms.raw {
+            return self.display(ty);
+        }
+        let mut out = String::new();
+        self.write_display_source(ty, &mut out);
+        out
+    }
+
+    fn write_display_source(&self, ty: &Type, out: &mut String) {
+        match ty {
+            Type::Class(c) if crate::enter::is_bad_class_file(self.model, c.class) => {
+                out.push_str(&self.simple_name(c.class));
+                if !c.args.is_empty() {
+                    out.push('<');
+                    for (i, a) in c.args.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        self.write_display_source(a, out);
+                    }
+                    out.push('>');
+                }
+            }
+            Type::Class(c) => {
+                match &c.outer {
+                    Some(o) => {
+                        self.write_display_source(o, out);
+                        out.push('.');
+                        out.push_str(&self.simple_name(c.class));
+                    }
+                    None => out.push_str(&self.raw_type_class_name(c.class)),
+                }
+                if !c.args.is_empty() {
+                    out.push('<');
+                    for (i, a) in c.args.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        self.write_display_source(a, out);
+                    }
+                    out.push('>');
+                }
+            }
+            Type::Array(e) => {
+                self.write_display_source(e, out);
+                out.push_str("[]");
+            }
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Unbounded => out.push('?'),
+                merapi_model::Wildcard::Extends(b) => {
+                    out.push_str("? extends ");
+                    self.write_display_source(b, out);
+                }
+                merapi_model::Wildcard::Super(b) => {
+                    out.push_str("? super ");
+                    self.write_display_source(b, out);
+                }
+            },
+            Type::Intersection(i) => {
+                for (n, c) in i.components.iter().enumerate() {
+                    if n > 0 {
+                        out.push('&');
+                    }
+                    self.write_display_source(c, out);
+                }
+            }
+            _ => self.write_display(ty, out),
+        }
+    }
+
     pub fn kind_name(&self, class: ClassId) -> &'static str {
         if self
             .model

@@ -996,3 +996,5 @@ errors/bad-class-file-param-null-cond-wild-list
 errors/bad-class-file-param-null-switch-nested-list
 errors/bad-class-file-param-null-cond-wild-first-incompat
 errors/bad-class-file-param-null-cond-wild-first-compat
+errors/bad-class-file-param-null-ctor-this-source-nested-list
+errors/bad-class-file-param-null-method-source-nested-list

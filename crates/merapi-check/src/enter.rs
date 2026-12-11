@@ -6256,10 +6256,12 @@ impl TypeScope<'_> {
                 }
             }
         };
-        if let Some(d) = self.bad_class_access(ct, class) {
+        let bad = if let Some(d) = self.bad_class_access(ct, class) {
             diagnostics.push(d);
-            return (Type::Error, false);
-        }
+            true
+        } else {
+            false
+        };
         let outer = explicit_outer.or_else(|| {
             if ct.qualifier().is_none() {
                 self.implicit_outer(class, ct.syntax(), ct.type_arguments().is_some())
@@ -6268,6 +6270,9 @@ impl TypeScope<'_> {
             }
         });
         let Some(args) = ct.type_arguments() else {
+            if bad {
+                return (Type::class(class), false);
+            }
             return match outer {
                 Some(o) if self.param_count(class) == 0 => {
                     (Type::parameterized(class, Vec::new(), Some(o)), false)
@@ -6281,6 +6286,9 @@ impl TypeScope<'_> {
         let Some(actuals) = self.type_args(&args, diagnostics) else {
             return (Type::Error, false);
         };
+        if bad {
+            return (Type::class(class), false);
+        }
         let formals = self.param_count(class);
         if actuals.len() != formals {
             let at = node_span(

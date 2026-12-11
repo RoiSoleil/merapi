@@ -2014,11 +2014,24 @@ impl Attr<'_, '_> {
                 .all(|(p, q)| types.is_same_type(&types.erasure(p), &types.erasure(q)))
     }
 
+    fn source_declared(&self, c: &Cand) -> bool {
+        !self.cx.sources.options.ecj.active
+            && c.method.is_some()
+            && matches!(
+                self.model().source(c.owner),
+                merapi_model::ClassSource::Source(_)
+            )
+    }
+
     fn erroneous_scalar_formal(&self, c: &Cand) -> bool {
         if self.cx.sources.options.ecj.active {
             return false;
         }
-        if !c.params.iter().any(|p| matches!(p, Type::Error)) {
+        let erroneous_param = |p: &Type| {
+            matches!(p, Type::Error)
+                || matches!(p, Type::Class(c) if c.args.is_empty() && crate::enter::is_bad_class_file(self.model(), c.class))
+        };
+        if !c.params.iter().any(erroneous_param) {
             return false;
         }
         let Some(method) = c.method else {
@@ -2049,18 +2062,28 @@ impl Attr<'_, '_> {
         };
         let mut any = false;
         for (i, p) in list.params().enumerate() {
-            if !matches!(c.params.get(i), Some(Type::Error)) {
+            if !c.params.get(i).is_some_and(erroneous_param) {
                 continue;
             }
             if p.is_varargs() {
                 return false;
             }
-            let simple = match p.ty() {
-                Some(ast::Type::ClassType(ct)) => {
-                    ct.type_arguments().is_none()
-                        && ct.qualifier().is_none_or(|q| q.type_arguments().is_none())
+            let bad_class = matches!(
+                c.params.get(i),
+                Some(Type::Class(c))
+                    if c.args.is_empty()
+                        && crate::enter::is_bad_class_file(self.model(), c.class)
+            );
+            let simple = if bad_class {
+                matches!(p.ty(), Some(ast::Type::ClassType(_)))
+            } else {
+                match p.ty() {
+                    Some(ast::Type::ClassType(ct)) => {
+                        ct.type_arguments().is_none()
+                            && ct.qualifier().is_none_or(|q| q.type_arguments().is_none())
+                    }
+                    _ => false,
                 }
-                _ => false,
             };
             if !simple {
                 return false;
@@ -2119,7 +2142,12 @@ impl Attr<'_, '_> {
         Pick::Ambiguous(vec![m2, m1])
     }
 
-    pub fn conversion_text(&self, arg: &Expr, param: &Type) -> String {
+    pub fn conversion_text(&self, arg: &Expr, param: &Type, source_declared: bool) -> String {
+        let shown_param = if source_declared {
+            self.types().display_source(param)
+        } else {
+            self.display(param)
+        };
         let lossy = matches!(
             (&arg.ty, param),
             (Type::Primitive(a), Type::Primitive(b))
@@ -2129,13 +2157,13 @@ impl Attr<'_, '_> {
             format!(
                 "possible lossy conversion from {} to {}",
                 self.display(&arg.ty),
-                self.display(param)
+                shown_param
             )
         } else {
             format!(
                 "{} cannot be converted to {}",
                 self.display(&arg.ty),
-                self.display(param)
+                shown_param
             )
         }
     }
@@ -2149,7 +2177,10 @@ impl Attr<'_, '_> {
             for (i, a) in args.iter().enumerate() {
                 let p = c.vararg_param(i);
                 if !self.compatible(a, &p, true) {
-                    return format!("varargs mismatch; {}", self.conversion_text(a, &p));
+                    return format!(
+                        "varargs mismatch; {}",
+                        self.conversion_text(a, &p, self.source_declared(c))
+                    );
                 }
             }
         }
@@ -2158,7 +2189,10 @@ impl Attr<'_, '_> {
         }
         for (a, p) in args.iter().zip(&c.params) {
             if !self.compatible(a, p, true) {
-                return format!("argument mismatch; {}", self.conversion_text(a, p));
+                return format!(
+                    "argument mismatch; {}",
+                    self.conversion_text(a, p, self.source_declared(c))
+                );
             }
         }
         "argument mismatch".to_string()
@@ -2184,7 +2218,7 @@ impl Attr<'_, '_> {
         else {
             return false;
         };
-        let text = self.conversion_text(a, p);
+        let text = self.conversion_text(a, p, self.source_declared(c));
         let pos = self.upcast_pos.get(&a.pos).copied().unwrap_or(a.pos);
         let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
         self.error(messages::COMPRESSED_PROB, at, &[text.clone(), text]);
@@ -2278,6 +2312,8 @@ impl Attr<'_, '_> {
                     shown.join(", ")
                 } else if c.params.is_empty() {
                     "no arguments".to_string()
+                } else if self.source_declared(c) {
+                    self.types().display_list_source(&c.params)
                 } else {
                     self.types().display_list(&c.params)
                 };
@@ -2321,7 +2357,11 @@ impl Attr<'_, '_> {
         let mut details = Vec::new();
         for c in cands {
             let owner = self.types().class_symbol(c.owner);
-            let params = self.types().display_list(&c.params);
+            let params = if self.source_declared(c) {
+                self.types().display_list_source(&c.params)
+            } else {
+                self.types().display_list(&c.params)
+            };
             let member = if ctor {
                 format!("{owner}({params})")
             } else {
@@ -2390,7 +2430,11 @@ impl Attr<'_, '_> {
             };
             shown_types.extend(m.params.iter().cloned());
             shown_types.extend(m.type_params.iter().map(|&v| Type::TypeVar(v)));
-            let mut params = types.display_list(&m.params);
+            let mut params = if self.source_declared(c) {
+                types.display_list_source(&m.params)
+            } else {
+                types.display_list(&m.params)
+            };
             if m.is_varargs() && params.ends_with("[]") {
                 params.truncate(params.len() - 2);
                 params.push_str("...");
