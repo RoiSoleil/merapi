@@ -49,6 +49,18 @@ fn true_lit(pos: TextSize) -> Expr {
     Expr::constant(Const::Int(1), bool_ty(), pos)
 }
 
+fn exact_true(pos: TextSize) -> Expr {
+    Expr::new(
+        ExprKind::Convert {
+            expr: Box::new(true_lit(pos)),
+            from: PrimitiveType::Boolean,
+            to: PrimitiveType::Boolean,
+        },
+        bool_ty(),
+        pos,
+    )
+}
+
 pub(crate) fn exact_conversion_invoke(
     owner: merapi_model::ClassId,
     value: Expr,
@@ -504,7 +516,7 @@ impl<'a, 't> Tp<'a, 't> {
         let current_ty = self.erase(&self.locals[current.index()].ty.clone());
         let principal = self.erase(&pattern.ty);
         let mut result = self.binding(&pattern, current, &current_ty);
-        let needs_test = if self.javac >= 28 {
+        let needs_test = if self.javac >= 28 || self.javac < 23 {
             !allow_null && !principal.is_primitive()
         } else {
             !allow_null || !self.subtype(&current_ty, &principal)
@@ -512,18 +524,39 @@ impl<'a, 't> Tp<'a, 't> {
         if needs_test {
             let test = match (&principal, &current_ty) {
                 (Type::Primitive(p), Type::Primitive(s)) => {
-                    if self.types.is_unconditionally_exact(&current_ty, &principal) {
-                        true_lit(pos)
+                    let dollar = (23..=25).contains(&self.javac).then(|| {
+                        let n = self.index;
+                        self.index += 1;
+                        self.synthetic(format!("tmp{n}$"), current_ty.clone(), pos, VarKind::Local)
+                    });
+                    let check = dollar.unwrap_or(current);
+                    let mut test = if self.types.is_unconditionally_exact(&current_ty, &principal) {
+                        exact_true(pos)
                     } else {
                         exact_conversion_invoke(
                             exact_conversions_owner(self.types.model, self.types.syms.string),
-                            local(current, current_ty.clone(), pos),
+                            local(check, current_ty.clone(), pos),
                             *s,
                             *p,
                             pos,
                         )
-                        .unwrap_or_else(|| true_lit(pos))
+                        .unwrap_or_else(|| exact_true(pos))
+                    };
+                    if let Some(dollar) = dollar {
+                        test = Expr::new(
+                            ExprKind::Let {
+                                stmts: vec![decl(
+                                    dollar,
+                                    Some(local(current, current_ty.clone(), pos)),
+                                    pos,
+                                )],
+                                expr: Box::new(test),
+                            },
+                            bool_ty(),
+                            pos,
+                        );
                     }
+                    test
                 }
                 (Type::Primitive(p), _) => {
                     let here = local(current, current_ty.clone(), pos);
