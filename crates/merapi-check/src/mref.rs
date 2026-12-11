@@ -136,6 +136,14 @@ fn mref_key(pos: TextSize) -> u32 {
 
 type BadNullArg = (ClassId, usize, bool, bool);
 
+fn call_arg(e: &crate::ir::Expr) -> bool {
+    match &e.kind {
+        crate::ir::ExprKind::Seq { then, .. } => call_arg(then),
+        crate::ir::ExprKind::Invoke { .. } => true,
+        _ => false,
+    }
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     fn ident_outer(&self, class: ClassId, node: &merapi_syntax::SyntaxNode) -> Option<Type> {
         if self.types().type_params(class).is_empty() {
@@ -560,7 +568,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Ok(false);
         };
         let args: Vec<Option<Type>> = args.iter().cloned().map(Some).collect();
-        self.check_bad_args(&info.params, info.is_varargs(), &args, phase)
+        self.check_bad_args(&info.params, info.is_varargs(), &args, phase, &[])
             .map(|(ok, _)| ok)
     }
 
@@ -589,6 +597,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         deferred: &[bool],
         poly_args: &[Option<Type>],
         types: &[ArgType<'_>],
+        call_like: &[bool],
     ) -> Option<ClassId> {
         let mt = self.types().mt;
         let mut owners: Vec<ClassId> = Vec::new();
@@ -656,6 +665,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                         break;
                     };
+                    if call_like.get(i).copied().unwrap_or(false)
+                        && let Some(class) = self.bad_nested_of(formal)
+                    {
+                        return Some(class);
+                    }
                     let ae = mt.erasure(a);
                     let fe = mt.erasure(formal);
                     let mut warn = Warner::new();
@@ -683,8 +697,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             .iter()
             .enumerate()
             .map(|(i, e)| {
-                (poly.get(i).is_none_or(Option::is_none) && !e.is_error()).then(|| e.ty.clone())
+                if poly.get(i).is_some_and(Option::is_some) {
+                    None
+                } else if !e.is_error() {
+                    Some(e.ty.clone())
+                } else {
+                    self.bad_arg_types.get(&e.pos).cloned()
+                }
             })
+            .collect();
+        let call_like: Vec<bool> = exprs
+            .iter()
+            .map(|e| self.bad_arg_types.contains_key(&e.pos) || call_arg(e))
             .collect();
         let deferred: Vec<bool> = exprs
             .iter()
@@ -699,7 +723,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             })
             .collect();
         if let Some(class) =
-            self.bad_bound_or_scalar_prime(cands, &args, &deferred, &poly_args, types)
+            self.bad_bound_or_scalar_prime(cands, &args, &deferred, &poly_args, types, &call_like)
         {
             return Some(class);
         }
@@ -723,7 +747,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     continue;
                 }
                 let params = c.unerased_params.as_deref().unwrap_or(&c.params);
-                match self.check_bad_args(params, c.varargs, &args, phase) {
+                match self.check_bad_args(params, c.varargs, &args, phase, &call_like) {
                     Err(class) => return Some(class),
                     Ok((ok, cand_bad_null)) => {
                         applicable |= ok;
@@ -849,6 +873,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         is_varargs: bool,
         args: &[Option<Type>],
         phase: u8,
+        call_like: &[bool],
     ) -> Result<(bool, Option<BadNullArg>), ClassId> {
         let Some(mt) = self.types().mt else {
             return Ok((false, None));
@@ -888,6 +913,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     ));
                 }
             } else if let Some(class) = self.bad_class_of(&formal) {
+                return Err(class);
+            } else if call_like.get(i).copied().unwrap_or(false)
+                && let Some(class) = self.bad_nested_of(&formal)
+            {
                 return Err(class);
             } else if let Some(class) = self.bad_class_anywhere_of(&formal) {
                 bad_null.get_or_insert((class, i, matches!(formal, Type::Array(_)), false));

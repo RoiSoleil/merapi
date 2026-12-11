@@ -109,6 +109,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.bad_class_anywhere(t, &mut HashSet::new(), &mut HashSet::new())
     }
 
+    pub(crate) fn bad_nested_of(&self, t: &Type) -> Option<ClassId> {
+        match self.bad_class_of(t) {
+            Some(_) => None,
+            None => self.bad_class_anywhere_of(t),
+        }
+    }
+
     fn bad_tv_bound(
         &self,
         t: &Type,
@@ -227,12 +234,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         site: ClassId,
         at: Span,
         inapplicable_at: Span,
-    ) -> bool {
+    ) -> Option<ClassId> {
         if self.cx.sources.options.ecj.active {
-            return false;
+            return None;
         }
         let Some(class) = self.invoke_bad_candidate(cands, exprs, poly, types) else {
-            return false;
+            return None;
         };
         if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
             let has_inaccessible = cands.iter().any(|c| c.inaccessible);
@@ -259,9 +266,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let inapplicable = std::mem::replace(&mut self.diags, saved);
                 d.fallback = inapplicable.into_iter().take(1).collect();
             }
+            if d.fallback.is_empty()
+                && d.args.get(1).is_some_and(|path| {
+                    self.diags.iter().any(|o| {
+                        o.key.code == d.key.code && o.args.get(1).is_some_and(|p| p == path)
+                    })
+                })
+            {
+                let kept = d.clone();
+                d.fallback = vec![kept];
+            }
             self.diags.push(d);
         }
-        true
+        Some(class)
     }
 
     pub(crate) fn bad_class_use(&mut self, v: Expr, node: &SyntaxNode) -> Expr {
@@ -363,6 +380,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             crate::enter::bad_class_file(self.model(), class, self.span_at(pos, &at_node))
         {
             self.diags.push(d);
+        }
+        if !self.cx.sources.options.ecj.active {
+            self.bad_arg_types.insert(v.pos, v.ty.clone());
         }
         Expr::error(v.pos)
     }
@@ -1244,7 +1264,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if cands.is_empty() {
             if let Some(hidden) = &hidden
-                && self.bad_param_access(
+                && let Some(class) = self.bad_param_access(
                     &hidden.cands,
                     &cargs.exprs,
                     &cargs.poly,
@@ -1255,6 +1275,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     at,
                 )
             {
+                self.bad_arg_types.insert(pos, Type::class(class));
                 return Expr::error(pos);
             }
             if let Some(hidden) = hidden {
@@ -1315,7 +1336,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
         let (mut cand, phase, args) = if use_infer {
-            if self.bad_param_access(
+            if let Some(class) = self.bad_param_access(
                 diag_cands,
                 &cargs.exprs,
                 &cargs.poly,
@@ -1325,6 +1346,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at,
                 at,
             ) {
+                self.bad_arg_types.insert(pos, Type::class(class));
                 return Expr::error(pos);
             }
             match self.resolve_inferred(
@@ -1351,7 +1373,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         } else {
             let args = cargs.exprs;
-            if self.bad_param_access(
+            if let Some(class) = self.bad_param_access(
                 diag_cands,
                 &args,
                 &[],
@@ -1361,6 +1383,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at,
                 at,
             ) {
+                self.bad_arg_types.insert(pos, Type::class(class));
                 return Expr::error(pos);
             }
             let (index, phase) = match self.select(&cands, &args) {
@@ -1907,7 +1930,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if cands.is_empty() {
             if let Some(hidden) = &hidden
-                && self.bad_param_access(
+                && let Some(class) = self.bad_param_access(
                     &hidden.cands,
                     &cargs.exprs,
                     &cargs.poly,
@@ -1918,6 +1941,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     at,
                 )
             {
+                self.bad_arg_types.insert(pos, Type::class(class));
                 return (Expr::error(pos), Type::Error);
             }
             if let Some(flags) = hidden.as_ref().map(|h| h.flags) {
@@ -1930,7 +1954,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer));
         let mut created = site_ty.clone();
         let selected = if use_infer {
-            if self.bad_param_access(
+            if let Some(class) = self.bad_param_access(
                 diag_cands,
                 &cargs.exprs,
                 &cargs.poly,
@@ -1940,6 +1964,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 bad_at,
                 at,
             ) {
+                self.bad_arg_types.insert(pos, Type::class(class));
                 return (Expr::error(pos), Type::Error);
             }
             match self.resolve_inferred(
@@ -1971,7 +1996,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.needs_inference_at(at, "diamond class instance creation");
                 return (Expr::error(pos), Type::Error);
             }
-            if self.bad_param_access(
+            if let Some(class) = self.bad_param_access(
                 diag_cands,
                 &cargs.exprs,
                 &[],
@@ -1981,6 +2006,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 bad_at,
                 at,
             ) {
+                self.bad_arg_types.insert(pos, Type::class(class));
                 return (Expr::error(pos), Type::Error);
             }
             match self.select(&cands, &cargs.exprs) {
