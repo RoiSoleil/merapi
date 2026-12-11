@@ -42,7 +42,8 @@ public class Main<@TA("class-tp") T extends @TA("bound") Number & @TA("ibound") 
         return 0;
     }
 
-    public record Rec(@TA("comp") String name, List<@TA("comp-arg") Integer> values) { }
+    public record Rec(@TA("comp") String name, List<@TA("comp-arg") Integer> values,
+            @TA("comp-va-elem") String @TA("comp-va-dim")[] @TA("comp-va-ellipsis")... rest) { }
 
     static String show(AnnotatedType t) {
         StringBuilder b = new StringBuilder();

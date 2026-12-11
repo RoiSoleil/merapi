@@ -43,4 +43,7 @@ class Dims {
     @A String @A [] ret() { return null; }
     String @A [] @A [] ret2() { return null; }
     String ret3() @A [] @B [] { return null; }
+    void va1(String @A[] @B... p) {}
+    void va2(@A String @B[] @C... p) {}
+    void va3(String @A[] @B[] @C... p) {}
 }

@@ -485,14 +485,31 @@ impl<'a, 'c> Attr<'a, 'c> {
                     &shown,
                 );
                 if let Some(t) = &explicit {
+                    let varargs = usize::from(p.is_varargs());
+                    let depth = crate::annotate::type_array_depth(Some(t));
+                    let mut stripped = ty.clone();
+                    for _ in 0..varargs {
+                        if let Type::Array(e) = stripped {
+                            stripped = (*e).clone();
+                        }
+                    }
                     param_annos = self.collect_type_annos_with_base(
                         p.syntax(),
                         t,
-                        &ty,
+                        &stripped,
                         vec![(0u8, 0u8); p.dims()],
+                    );
+                    crate::annotate::insert_varargs_level(
+                        &mut param_annos,
+                        p.dims() + depth,
+                        varargs,
                     );
                     let mark = self.diags.len();
                     param_annos.extend(self.dims_annotations(p.syntax(), 0));
+                    if p.is_varargs() {
+                        let path = vec![(0u8, 0u8); p.dims() + depth];
+                        self.direct_annotations(p.syntax(), &path, &mut param_annos);
+                    }
                     self.defer_type_annotation_diags(mark);
                 }
                 if self.identity_on() && crate::identity::requires_identity(self.model(), &ty) {

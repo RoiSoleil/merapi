@@ -1234,7 +1234,7 @@ impl Attr<'_, '_> {
         Some(c)
     }
 
-    fn direct_annotations(
+    pub(crate) fn direct_annotations(
         &mut self,
         node: &SyntaxNode,
         path: &[(u8, u8)],
@@ -1499,6 +1499,26 @@ fn strip_arrays(ty: &Type, n: usize) -> Type {
     t
 }
 
+pub(crate) fn type_array_depth(syntax: Option<&ast::Type>) -> usize {
+    let mut depth = 0usize;
+    let mut current = syntax.cloned();
+    while let Some(ast::Type::ArrayType(a)) = &current {
+        depth += 1;
+        current = a.element();
+    }
+    depth
+}
+
+pub(crate) fn insert_varargs_level(list: &mut [PathAnno], at: usize, levels: usize) {
+    for (_, path) in list.iter_mut() {
+        if path.len() >= at && path[..at].iter().all(|step| *step == (0u8, 0u8)) {
+            for _ in 0..levels {
+                path.insert(at, (0u8, 0u8));
+            }
+        }
+    }
+}
+
 fn with_target(list: Vec<PathAnno>, target: TypeTarget) -> Vec<TypeCompound> {
     list.into_iter()
         .map(|(anno, path)| TypeCompound { anno, target, path })
@@ -1520,6 +1540,26 @@ impl ClassCx<'_> {
         let mut out = Vec::new();
         let base = vec![(0u8, 0u8); dims];
         attr.inner_type_annotations(syntax, &strip_arrays(ty, dims), base, &mut out);
+        with_target(out, target)
+    }
+
+    fn inner_varargs(
+        &self,
+        attr: &mut Attr<'_, '_>,
+        syntax: Option<&ast::Type>,
+        ty: &Type,
+        dims: usize,
+        varargs: usize,
+        target: TypeTarget,
+    ) -> Vec<TypeCompound> {
+        let Some(syntax) = syntax else {
+            return Vec::new();
+        };
+        let depth = type_array_depth(Some(syntax));
+        let mut out = Vec::new();
+        let base = vec![(0u8, 0u8); dims];
+        attr.inner_type_annotations(syntax, &strip_arrays(ty, dims + varargs), base, &mut out);
+        insert_varargs_level(&mut out, dims + depth, varargs);
         with_target(out, target)
     }
 
@@ -2033,16 +2073,22 @@ fn collect_annotations(
                     at,
                     p.syntax(),
                 ));
-                let dims = p.dims() + usize::from(p.is_varargs());
+                let varargs = usize::from(p.is_varargs());
+                let va_path = if p.is_varargs() {
+                    vec![(0u8, 0u8); p.dims() + type_array_depth(p.ty().as_ref())]
+                } else {
+                    Vec::new()
+                };
                 let mut va = Vec::new();
-                attr.direct_annotations(p.syntax(), &[], &mut va);
+                attr.direct_annotations(p.syntax(), &va_path, &mut va);
                 va.extend(attr.dims_annotations(p.syntax(), 0));
                 types.extend(with_target(va, TypeTarget::Parameter(i as u8)));
-                types.extend(cx.inner(
+                types.extend(cx.inner_varargs(
                     attr,
                     p.ty().as_ref(),
                     &pty,
-                    dims,
+                    p.dims(),
+                    varargs,
                     TypeTarget::Parameter(i as u8),
                 ));
                 param_annos.push(pa.decl);
@@ -2158,6 +2204,14 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
         };
         let at = c.ty().map(|t| start(t.syntax())).unwrap_or(*pos);
         let varargs = usize::from(c.is_varargs());
+        let mut ellipsis = Vec::new();
+        if c.is_varargs() {
+            attr.direct_annotations(
+                c.syntax(),
+                &vec![(0u8, 0u8); type_array_depth(c.ty().as_ref())],
+                &mut ellipsis,
+            );
+        }
         let mut field_types = cx.type_compounds(
             attr,
             type_annos(true),
@@ -2167,7 +2221,15 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             at,
             c.syntax(),
         );
-        field_types.extend(cx.inner(attr, c.ty().as_ref(), ty, varargs, TypeTarget::Field));
+        field_types.extend(cx.inner_varargs(
+            attr,
+            c.ty().as_ref(),
+            ty,
+            0,
+            varargs,
+            TypeTarget::Field,
+        ));
+        field_types.extend(with_target(ellipsis.clone(), TypeTarget::Field));
         if let Some(f) = info.fields.get(i) {
             if !field.is_empty() || !field_types.is_empty() {
                 out.members.push(MemberAnnotations {
@@ -2205,7 +2267,15 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                 at,
                 c.syntax(),
             );
-            types.extend(cx.inner(attr, c.ty().as_ref(), ty, varargs, TypeTarget::Return));
+            types.extend(cx.inner_varargs(
+                attr,
+                c.ty().as_ref(),
+                ty,
+                0,
+                varargs,
+                TypeTarget::Return,
+            ));
+            types.extend(with_target(ellipsis.clone(), TypeTarget::Return));
             if !method.is_empty() || !types.is_empty() {
                 out.members.push(MemberAnnotations {
                     field: false,
@@ -2227,11 +2297,16 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             at,
             c.syntax(),
         ));
-        canonical_types.extend(cx.inner(
+        canonical_types.extend(cx.inner_varargs(
             attr,
             c.ty().as_ref(),
             ty,
+            0,
             varargs,
+            TypeTarget::Parameter(i as u8),
+        ));
+        canonical_types.extend(with_target(
+            ellipsis.clone(),
             TypeTarget::Parameter(i as u8),
         ));
         canonical_params.push(param);
