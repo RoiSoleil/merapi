@@ -1026,8 +1026,8 @@ impl<'a> Attr<'a, '_> {
         let inner_annos: Vec<_> = self
             .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
             .into_iter()
-            .filter(|(_, p)| p.is_empty())
-            .map(|(c, _)| (c, vec![(1u8, 0u8)], 0x44, 0))
+            .filter(|(_, p, _)| p.is_empty())
+            .map(|(c, _, _)| (c, vec![(1u8, 0u8)], 0x44, 0))
             .collect();
         let enclosing = qualifier.as_ref().and_then(|q| {
             let mt = self.types().mt?;

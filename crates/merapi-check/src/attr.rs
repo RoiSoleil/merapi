@@ -195,6 +195,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) yields: Vec<crate::switch::YieldCx<'c>>,
     pub(crate) early_lhs: bool,
     pub init_field: Option<Option<u32>>,
+    pub(crate) anno_group: u32,
     pub(crate) find_local: Option<TextSize>,
     pub(crate) find_probe: Option<Type>,
 }
@@ -321,6 +322,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             yields: Vec::new(),
             early_lhs: false,
             init_field: None,
+            anno_group: 0,
             find_local: None,
             find_probe: None,
             scope: {
@@ -1319,6 +1321,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (None, _) => Some(Type::Error),
         };
+        let merge_group = if decl.declarators().count() > 1 {
+            self.anno_group += 1;
+            self.anno_group
+        } else {
+            0
+        };
         for d in decl.declarators() {
             let Some(name_tok) = d.name() else {
                 continue;
@@ -1355,6 +1363,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         vec![(0u8, 0u8); d.dims()],
                     );
                     annos = collected;
+                    if merge_group > 0 {
+                        for anno in annos.iter_mut().skip(preceding_len) {
+                            anno.2 = merge_group;
+                        }
+                    }
                     let mark = self.diags.len();
                     let dims_annos = self.dims_annotations(d.syntax(), 0);
                     annos.splice(preceding_len..preceding_len, dims_annos);

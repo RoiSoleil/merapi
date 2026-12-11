@@ -241,7 +241,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                             continue;
                         }
                         let ct = self.class_ref(ty);
-                        for (anno, path) in annos {
+                        for (anno, path, _) in annos {
                             self.code_annos.push((
                                 anno.clone(),
                                 path.clone(),

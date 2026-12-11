@@ -1606,7 +1606,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 mref_annos.extend(
                     self.collect_type_annos(m.syntax(), &qual_ty, q.ty())
                         .into_iter()
-                        .map(|(c, p)| (c, p, code, 0)),
+                        .map(|(c, p, _)| (c, p, code, 0)),
                 );
                 if matches!(qual_ty, ast::Type::ArrayType(_)) {
                     let type_dims = crate::annotate::type_array_depth(Some(&qual_ty));
@@ -1630,7 +1630,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     mref_annos.extend(
                         self.expr_type_annotations(a.syntax())
                             .into_iter()
-                            .map(|(c, p)| (c, p, code, i as u8)),
+                            .map(|(c, p, _)| (c, p, code, i as u8)),
                     );
                 }
             }

@@ -26,7 +26,7 @@ pub struct Compound {
 }
 
 pub type TypeAnno = (Compound, Vec<(u8, u8)>, u8, u8);
-pub type PathAnno = (Compound, Vec<(u8, u8)>);
+pub type PathAnno = (Compound, Vec<(u8, u8)>, u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeTarget {
@@ -1186,7 +1186,7 @@ impl Attr<'_, '_> {
             out.extend(
                 self.type_use_list(preceding, false, "")
                     .into_iter()
-                    .map(|c| (c, path.clone())),
+                    .map(|c| (c, path.clone(), 0)),
             );
         }
         let preceding_len = out.len();
@@ -1257,7 +1257,7 @@ impl Attr<'_, '_> {
         let list: Vec<ast::Annotation> =
             node.children().filter_map(ast::Annotation::cast).collect();
         for c in self.type_use_list(list, false, "") {
-            out.push((c, path.to_vec()));
+            out.push((c, path.to_vec(), 0));
         }
     }
 
@@ -1284,7 +1284,7 @@ impl Attr<'_, '_> {
                     if !group.is_empty() {
                         let path = vec![(0u8, 0u8); offset + k];
                         for c in self.type_use_list(std::mem::take(&mut group), false, "") {
-                            out.push((c, path.clone()));
+                            out.push((c, path.clone(), 0));
                         }
                     }
                     k += 1;
@@ -1374,7 +1374,7 @@ impl Attr<'_, '_> {
                                     out.extend(
                                         self.type_use_list(list, false, "")
                                             .into_iter()
-                                            .map(|c| (c, path.clone())),
+                                            .map(|c| (c, path.clone(), 0)),
                                     );
                                 }
                                 idx += 1;
@@ -1386,7 +1386,7 @@ impl Attr<'_, '_> {
                     out.extend(
                         self.type_use_list(group, false, "")
                             .into_iter()
-                            .map(|c| (c, Vec::new())),
+                            .map(|c| (c, Vec::new(), 0)),
                     );
                 }
             }
@@ -1524,7 +1524,7 @@ pub(crate) fn type_array_depth(syntax: Option<&ast::Type>) -> usize {
 }
 
 pub(crate) fn insert_varargs_level(list: &mut [PathAnno], at: usize, levels: usize) {
-    for (_, path) in list.iter_mut() {
+    for (_, path, _) in list.iter_mut() {
         if path.len() >= at && path[..at].iter().all(|step| *step == (0u8, 0u8)) {
             for _ in 0..levels {
                 path.insert(at, (0u8, 0u8));
@@ -1535,7 +1535,7 @@ pub(crate) fn insert_varargs_level(list: &mut [PathAnno], at: usize, levels: usi
 
 fn with_target(list: Vec<PathAnno>, target: TypeTarget) -> Vec<TypeCompound> {
     list.into_iter()
-        .map(|(anno, path)| TypeCompound { anno, target, path })
+        .map(|(anno, path, _)| TypeCompound { anno, target, path })
         .collect()
 }
 
@@ -2251,14 +2251,8 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             at,
             c.syntax(),
         );
-        let mut field_types = cx.inner_varargs(
-            attr,
-            c.ty().as_ref(),
-            ty,
-            0,
-            varargs,
-            TypeTarget::Field,
-        );
+        let mut field_types =
+            cx.inner_varargs(attr, c.ty().as_ref(), ty, 0, varargs, TypeTarget::Field);
         field_types.extend(with_target(ellipsis.clone(), TypeTarget::Field));
         field_types.extend(element_types);
         if let Some(f) = info.fields.get(i) {
@@ -2298,14 +2292,8 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                 at,
                 c.syntax(),
             );
-            let mut types = cx.inner_varargs(
-                attr,
-                c.ty().as_ref(),
-                ty,
-                0,
-                varargs,
-                TypeTarget::Return,
-            );
+            let mut types =
+                cx.inner_varargs(attr, c.ty().as_ref(), ty, 0, varargs, TypeTarget::Return);
             types.extend(with_target(ellipsis.clone(), TypeTarget::Return));
             types.extend(element_types);
             if !method.is_empty() || !types.is_empty() {

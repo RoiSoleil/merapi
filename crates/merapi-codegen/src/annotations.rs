@@ -7,7 +7,7 @@ use merapi_classfile::write::{
 use merapi_model::{ClassId, Model, Retention, Type};
 
 pub type CodeAnno = (Compound, Vec<(u8, u8)>, u8, TargetInfo<Label>);
-pub type LocalAnno = (Compound, Vec<(u8, u8)>, u8, Label, Label, u16);
+pub type LocalAnno = (Compound, Vec<(u8, u8)>, u8, Label, Label, u16, u32);
 
 pub(crate) struct Emitter<'m> {
     pub model: &'m Model,

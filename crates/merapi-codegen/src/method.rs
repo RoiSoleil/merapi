@@ -713,9 +713,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if !self.code_bound(v.start) {
             return;
         }
-        for (anno, path) in &v.annos {
-            self.local_annos
-                .push((anno.clone(), path.clone(), v.code, v.start, end, v.slot));
+        for (anno, path, group) in &v.annos {
+            self.local_annos.push((
+                anno.clone(),
+                path.clone(),
+                v.code,
+                v.start,
+                end,
+                v.slot,
+                *group,
+            ));
         }
         let name = self.pool.utf8(v.name.as_str());
         let descriptor = self.pool.utf8(&v.descriptor);
@@ -870,13 +877,35 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if !self.local_annos.is_empty() || !self.code_annos.is_empty() {
             let mut entries: Vec<crate::annotations::CodeAnno> =
                 std::mem::take(&mut self.code_annos);
-            for (anno, path, code, start, end, index) in std::mem::take(&mut self.local_annos) {
-                entries.push((
-                    anno,
-                    path,
-                    code,
-                    TargetInfo::LocalVar(vec![LocalVarTarget { start, end, index }]),
-                ));
+            let mut merged: Vec<(usize, u32)> = Vec::new();
+            for (anno, path, code, start, end, index, group) in
+                std::mem::take(&mut self.local_annos)
+            {
+                let target = LocalVarTarget { start, end, index };
+                let existing = if group > 0 {
+                    merged
+                        .iter()
+                        .find(|(entry, g)| {
+                            *g == group
+                                && entries[*entry].0 == anno
+                                && entries[*entry].1 == path
+                                && entries[*entry].2 == code
+                        })
+                        .map(|(entry, _)| *entry)
+                } else {
+                    None
+                };
+                match existing {
+                    Some(entry) => {
+                        if let TargetInfo::LocalVar(targets) = &mut entries[entry].3 {
+                            targets.push(target);
+                        }
+                    }
+                    None => {
+                        merged.push((entries.len(), group));
+                        entries.push((anno, path, code, TargetInfo::LocalVar(vec![target])));
+                    }
+                }
             }
             let mut emitter = crate::annotations::Emitter {
                 model: self.model,

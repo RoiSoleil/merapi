@@ -908,7 +908,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     targ_annos.extend(
                         self.expr_type_annotations(a.syntax())
                             .into_iter()
-                            .map(|(c, p)| (c, p, 0x49, i as u8)),
+                            .map(|(c, p, _)| (c, p, 0x49, i as u8)),
                     );
                 }
                 match resolved {
@@ -1746,7 +1746,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             annos.extend(
                 self.expr_type_annotations(a.syntax())
                     .into_iter()
-                    .map(|(c, p)| (c, p, 0x48, i as u8)),
+                    .map(|(c, p, _)| (c, p, 0x48, i as u8)),
             );
         }
         resolved.map(|t| (Some(t), annos)).ok_or(())
@@ -2012,7 +2012,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let new_annos: Vec<_> = self
             .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
             .into_iter()
-            .map(|(c, p)| (c, p, 0x44, 0))
+            .map(|(c, p, _)| (c, p, 0x44, 0))
             .collect();
         if self.new_wildcard_args(&ct, &created) {
             let _ = self.call_args(n.args());
@@ -2157,7 +2157,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let elem_annos: Vec<_> = self
             .collect_type_annos(node, &elem_node, &elem)
             .into_iter()
-            .map(|(c, p)| (c, p, 0x44, 0))
+            .map(|(c, p, _)| (c, p, 0x44, 0))
             .collect();
         if !matches!(elem, Type::Error) && !self.types().is_reifiable(&elem) {
             let at = self.span_at(pos, node);
@@ -2171,8 +2171,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let total = dims.len() + a.extra_dims();
-        let mut all_annos: Vec<_> =
-            creation_annos.into_iter().map(|(c, p)| (c, p, 0x44, 0)).collect();
+        let mut all_annos: Vec<_> = creation_annos
+            .into_iter()
+            .map(|(c, p, _)| (c, p, 0x44, 0))
+            .collect();
         all_annos.extend(elem_annos.into_iter().map(|(c, p, code, idx)| {
             let mut np = vec![(0u8, 0u8); total];
             np.extend(p);
@@ -2335,13 +2337,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .flat_map(|(i, t)| {
                     self.expr_type_annotations(t.syntax())
                         .into_iter()
-                        .map(move |(c, p)| (c, p, 0x47, i as u8))
+                        .map(move |(c, p, _)| (c, p, 0x47, i as u8))
                 })
                 .collect(),
             _ => self
                 .expr_type_annotations(ty.syntax())
                 .into_iter()
-                .map(|(c, p)| (c, p, 0x47, 0))
+                .map(|(c, p, _)| (c, p, 0x47, 0))
                 .collect(),
         };
         self.identity_type_node(&target, ty.syntax());
@@ -2523,14 +2525,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut inst_annos: Vec<_> = self
             .expr_type_annotations(ty.syntax())
             .into_iter()
-            .map(|(c, p)| (c, p, 0x43, 0))
+            .map(|(c, p, _)| (c, p, 0x43, 0))
             .collect();
         if let Some(mods) = node.children().find(|c| c.kind() == MODIFIERS) {
             let depth = crate::annotate::type_array_depth(Some(&ty));
             inst_annos.extend(
                 self.expr_type_annotations(&mods)
                     .into_iter()
-                    .map(|(c, p)| {
+                    .map(|(c, p, _)| {
                         let mut np = vec![(0u8, 0u8); depth];
                         np.extend(p);
                         (c, np, 0x43, 0)

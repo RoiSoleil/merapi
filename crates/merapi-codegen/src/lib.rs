@@ -377,7 +377,7 @@ pub fn generate(
                         .map(|v| {
                             v.annos
                                 .iter()
-                                .map(|(c, path)| merapi_check::annotate::TypeCompound {
+                                .map(|(c, path, _)| merapi_check::annotate::TypeCompound {
                                     anno: c.clone(),
                                     target: merapi_check::annotate::TypeTarget::Parameter(i as u8),
                                     path: path.clone(),
