@@ -13,6 +13,7 @@ pub struct Cycles {
     pub erroneous: Vec<bool>,
     pub errors: Vec<(usize, Diagnostic)>,
     pub ecj_cycle_refs: rustc_hash::FxHashSet<(usize, merapi_span::TextSize)>,
+    pub javac_erroneous_refs: rustc_hash::FxHashSet<(usize, merapi_span::TextSize)>,
 }
 
 struct Frame {
@@ -876,6 +877,14 @@ impl Checker<'_> {
                     }
                     _ => {}
                 }
+                if !self.sources.options.ecj.active
+                    && let Res::Class(t) = &res
+                    && self.erroneous[*t]
+                {
+                    self.out
+                        .javac_erroneous_refs
+                        .insert((c, ct.syntax().text_range().start()));
+                }
                 let class_returned = match &res {
                     Res::Class(t) => {
                         !self.erroneous[*t]
@@ -1382,6 +1391,7 @@ impl Sources {
                 erroneous: vec![false; n],
                 errors: Vec::new(),
                 ecj_cycle_refs: rustc_hash::FxHashSet::default(),
+                javac_erroneous_refs: rustc_hash::FxHashSet::default(),
             },
         };
         for c in 0..n {

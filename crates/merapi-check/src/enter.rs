@@ -2799,8 +2799,14 @@ impl Sources {
                             .ecj_cycle_refs
                             .contains(&(index, node.text_range().start()))
                     });
+                let erroneous_ref = !self.options.ecj.active
+                    && self.cycles.get().is_some_and(|cycles| {
+                        cycles
+                            .javac_erroneous_refs
+                            .contains(&(index, node.text_range().start()))
+                    });
                 if want_interface && !is_iface {
-                    if !cycle_ref {
+                    if !cycle_ref && !erroneous_ref {
                         d.push(
                             Diagnostic::error(messages::INTERFACE_EXPECTED)
                                 .arg(types.display(ty))
@@ -2811,7 +2817,7 @@ impl Sources {
                     return false;
                 }
                 if !want_interface && is_iface {
-                    if !cycle_ref {
+                    if !cycle_ref && !erroneous_ref {
                         d.push(
                             Diagnostic::error(messages::NO_INTERFACE_EXPECTED)
                                 .arg(types.display(ty))
@@ -2821,7 +2827,7 @@ impl Sources {
                     }
                     return false;
                 }
-                if !want_interface && is_final && !cycle_ref {
+                if !want_interface && is_final && !cycle_ref && !erroneous_ref {
                     d.push(
                         Diagnostic::error(messages::CANT_INHERIT_FINAL)
                             .arg(types.display(ty))

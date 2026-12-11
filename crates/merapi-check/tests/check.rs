@@ -274,6 +274,74 @@ fn not_applicable_and_ambiguous() {
 }
 
 #[test]
+fn cyclic_supertype_kind_and_final_diagnostics_skip_erroneous_targets() {
+    fn count(diags: &[Diagnostic], key: &str) -> usize {
+        diags.iter().filter(|d| d.key.code == key).count()
+    }
+    let Some((_, diags)) =
+        check("class C extends C implements A {}\nclass A extends C implements A {}\n")
+    else {
+        return;
+    };
+    assert_eq!(
+        codes(&diags),
+        [
+            messages::CYCLIC_INHERITANCE.code,
+            messages::INTERFACE_EXPECTED.code,
+            messages::CYCLIC_INHERITANCE.code,
+        ]
+    );
+    let Some((_, diags)) = check("class A implements A {}\n") else {
+        return;
+    };
+    assert_eq!(
+        count(&diags, messages::INTERFACE_EXPECTED.code),
+        1,
+        "{diags:?}"
+    );
+    let Some((_, diags)) = check("class T extends T {} class D implements T {}\n") else {
+        return;
+    };
+    assert_eq!(
+        count(&diags, messages::INTERFACE_EXPECTED.code),
+        0,
+        "{diags:?}"
+    );
+    let Some((_, diags)) = check("class D implements T {} class T extends T {}\n") else {
+        return;
+    };
+    assert_eq!(
+        count(&diags, messages::INTERFACE_EXPECTED.code),
+        0,
+        "{diags:?}"
+    );
+    let Some((_, diags)) = check("class T extends Missing {} class D implements T {}\n") else {
+        return;
+    };
+    assert_eq!(
+        count(&diags, messages::INTERFACE_EXPECTED.code),
+        1,
+        "{diags:?}"
+    );
+    let Some((_, diags)) = check("interface I {} class A extends I {}\n") else {
+        return;
+    };
+    assert_eq!(
+        count(&diags, messages::NO_INTERFACE_EXPECTED.code),
+        1,
+        "{diags:?}"
+    );
+    let Some((_, diags)) = check("final class T extends T {} class D extends T {}\n") else {
+        return;
+    };
+    assert_eq!(
+        count(&diags, messages::CANT_INHERIT_FINAL.code),
+        1,
+        "{diags:?}"
+    );
+}
+
+#[test]
 fn case_null_is_accepted() {
     let Some((_, diags)) =
         check("class A { void m(String s) { switch (s) { case null: break; default: } } }")
