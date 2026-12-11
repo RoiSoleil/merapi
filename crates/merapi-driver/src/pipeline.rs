@@ -67,6 +67,7 @@ enum JavaRoot {
     Drive(char),
     DriveRoot(char),
     Unc(String, String),
+    UncPrefix,
 }
 
 struct JavaParsed {
@@ -114,8 +115,8 @@ fn parse_java_path(text: &str, windows: bool) -> JavaParsed {
                 segments: Vec::new(),
             },
             _ => JavaParsed {
-                root: JavaRoot::Rooted,
-                segments: java_segments(&stripped, true),
+                root: JavaRoot::UncPrefix,
+                segments: Vec::new(),
             },
         };
     }
@@ -152,11 +153,12 @@ fn render_java_path(root: &JavaRoot, segments: &[String], windows: bool) -> Stri
         JavaRoot::DriveRoot(drive) => format!("{drive}:{separator}"),
         JavaRoot::Unc(host, share) => {
             if share.is_empty() {
-                format!("{separator}{separator}{host}{separator}")
+                format!("{separator}{separator}{host}")
             } else {
-                format!("{separator}{separator}{host}{separator}{share}{separator}")
+                format!("{separator}{separator}{host}{separator}{share}")
             }
         }
+        JavaRoot::UncPrefix => format!("{separator}{separator}"),
     };
     if !segments.is_empty() {
         if !out.is_empty() && !out.ends_with(separator) && !matches!(root, JavaRoot::Drive(_)) {
@@ -179,7 +181,7 @@ pub(crate) fn java_file_path(path: &Path) -> String {
 fn java_absolute_string(text: &str, windows: bool, cwd: Option<&str>) -> String {
     let parsed = parse_java_path(text, windows);
     match &parsed.root {
-        JavaRoot::Root | JavaRoot::DriveRoot(_) | JavaRoot::Unc(_, _) => {
+        JavaRoot::Root | JavaRoot::DriveRoot(_) | JavaRoot::Unc(_, _) | JavaRoot::UncPrefix => {
             render_java_path(&parsed.root, &parsed.segments, windows)
         }
         JavaRoot::Rooted => {
@@ -2693,6 +2695,25 @@ mod tests {
             r"\\server\share\fakehome"
         );
         assert_eq!(java_file_string(r"C:fake//home", true), r"C:fake\home");
+        assert_eq!(java_file_string(r"\\server\share", true), r"\\server\share");
+        assert_eq!(
+            java_file_string(r"\\server\share\", true),
+            r"\\server\share"
+        );
+        assert_eq!(
+            java_file_string(r"\\server\share\sub", true),
+            r"\\server\share\sub"
+        );
+        assert_eq!(java_file_string(r"\\server", true), r"\\server");
+        assert_eq!(java_file_string(r"\\server\", true), r"\\server");
+        assert_eq!(java_file_string(r"\\", true), r"\\");
+        assert_eq!(java_file_string("//", true), r"\\");
+        assert_eq!(java_file_string("///", true), r"\\");
+        assert_eq!(java_file_string(r"\", true), r"\");
+        assert_eq!(java_file_string("/", true), r"\");
+        assert_eq!(java_file_string(r"C:\", true), r"C:\");
+        assert_eq!(java_file_string("C:", true), "C:");
+        assert_eq!(java_file_string(".", true), ".");
     }
 
     #[test]
@@ -2752,6 +2773,22 @@ mod tests {
             java_absolute_string(r"C:fakehome\lib\jrt-fs.jar", true, Some(r"c:\w")),
             r"c:\w\fakehome\lib\jrt-fs.jar"
         );
+        assert_eq!(
+            java_absolute_string(r"\\server\share", true, Some(r"C:\w")),
+            r"\\server\share"
+        );
+        assert_eq!(
+            java_absolute_string(r"\\server\share\", true, Some(r"C:\w")),
+            r"\\server\share"
+        );
+        assert_eq!(
+            java_absolute_string(r"\\server\share\sub", true, Some(r"C:\w")),
+            r"\\server\share\sub"
+        );
+        assert_eq!(java_absolute_string(r"\\", true, Some(r"C:\w")), r"\\");
+        assert_eq!(java_absolute_string(r"\", true, Some(r"C:\w")), r"C:\");
+        assert_eq!(java_absolute_string(r"C:\", true, Some(r"D:\w")), r"C:\");
+        assert_eq!(java_absolute_string("C:", true, Some(r"C:\w")), r"C:\w");
     }
 
     #[cfg(windows)]
