@@ -74,7 +74,17 @@ pub fn compile(
                 }
                 merapi_jvm::set_attach(attach);
                 let _detach = Detach;
-                merapi_driver::run_api("javac", args, java_home, listener, task)
+                let result = merapi_driver::run_api("javac", args, java_home, listener, task);
+                if native_debug() {
+                    native_debug_log(&format!(
+                        "MerapiNative.compile run_api returned exit={} stdout_len={} stderr_len={} diagnostics={}",
+                        result.exit,
+                        result.stdout.len(),
+                        result.stderr.len(),
+                        result.diagnostics.len()
+                    ));
+                }
+                result
             })
         })
         .map_err(|e| e.to_string())
@@ -348,8 +358,21 @@ fn call(
             out.as_raw()
         ));
     }
-    let exit = env.new_string(result.exit.to_string())?;
+    let exit_text = result.exit.to_string();
+    if native_debug() {
+        native_debug_log(&format!(
+            "MerapiNative.compile call exit source value={exit_text:?}"
+        ));
+    }
+    let exit = env.new_string(&exit_text)?;
+    if native_debug() {
+        native_debug_log(&format!(
+            "MerapiNative.compile call exit created local={}",
+            debug_string(env, &exit, true)
+        ));
+    }
     env.set_object_array_element(&out, 0, &exit)?;
+    native_debug_log("MerapiNative.compile call exit stored");
     if native_debug() {
         native_debug_log(&format!(
             "MerapiNative.compile call exit set local={} elem0={}",
