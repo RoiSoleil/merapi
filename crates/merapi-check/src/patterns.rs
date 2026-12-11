@@ -210,7 +210,9 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
         completed: rustc_hash::FxHashSet<String>,
         supers: rustc_hash::FxHashSet<String>,
         mentioned: rustc_hash::FxHashSet<String>,
+        pattern_types: rustc_hash::FxHashSet<String>,
         var_types: rustc_hash::FxHashMap<String, Option<String>>,
+        array_vars: rustc_hash::FxHashSet<String>,
         sig: usize,
     }
     impl Scan {
@@ -229,6 +231,13 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
             self.completed.insert(key.to_string());
             if fresh && self.sig == 0 {
                 self.flush();
+            }
+        }
+        fn note_var(&mut self, name: &str, ty: &Option<ast::Type>) {
+            if matches!(ty, Some(ast::Type::ArrayType(_))) {
+                self.array_vars.insert(name.to_string());
+            } else {
+                self.array_vars.remove(name);
             }
         }
         fn close_frame(&mut self) {
@@ -365,6 +374,7 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                         for declarator in d.declarators() {
                             if let Some(name) = declarator.name() {
                                 self.var_types.insert(name.text().to_string(), vt.clone());
+                                self.note_var(name.text(), &Some(t.clone()));
                             }
                         }
                     }
@@ -389,6 +399,7 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                             self.mentioned.insert(n);
                         }
                         self.var_types.insert(name.text().to_string(), vt);
+                        self.note_var(name.text(), &rc.ty());
                     }
                     self.sig += 1;
                     self.walk_children(node);
@@ -405,6 +416,7 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                             self.mentioned.insert(n);
                         }
                         self.var_types.insert(name.text().to_string(), vt);
+                        self.note_var(name.text(), &p.ty());
                     }
                     self.walk_children(node);
                 }
@@ -420,6 +432,7 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                         for declarator in d.declarators() {
                             if let Some(name) = declarator.name() {
                                 self.var_types.insert(name.text().to_string(), vt.clone());
+                                self.note_var(name.text(), &Some(t.clone()));
                             }
                         }
                     }
@@ -437,6 +450,7 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                             self.mentioned.insert(n);
                         }
                         self.var_types.insert(name.text().to_string(), vt);
+                        self.note_var(name.text(), &p.types().first().cloned());
                     }
                     self.walk_children(node);
                 }
@@ -452,6 +466,7 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                             self.mentioned.insert(n);
                         }
                         self.var_types.insert(name.text().to_string(), vt);
+                        self.note_var(name.text(), &r.ty());
                     }
                     self.walk_children(node);
                 }
@@ -482,6 +497,16 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                 }
                 CLASS_LITERAL => {
                     self.use_completed("Class");
+                    if let Some(t) =
+                        ast::ClassLiteral::cast(node.clone()).and_then(|c| c.class_type())
+                        && let Some(name) = named_class(t.syntax())
+                    {
+                        if !self.completed.contains(&name) && !self.pattern_types.contains(&name) {
+                            self.use_completed(&name);
+                        } else {
+                            self.completed.insert(name);
+                        }
+                    }
                     self.walk_children(node);
                 }
                 NEW_EXPR => {
@@ -521,6 +546,57 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                     if let Some(receiver) =
                         ast::MethodCall::cast(node.clone()).and_then(|m| m.receiver())
                     {
+                        let rs = receiver.syntax();
+                        let mut segments: Vec<String> = Vec::new();
+                        {
+                            let mut cur = rs.clone();
+                            loop {
+                                match cur.kind() {
+                                    FIELD_ACCESS => {
+                                        if let Some(seg) = ast::FieldAccess::cast(cur.clone())
+                                            .and_then(|f| f.name())
+                                        {
+                                            segments.push(seg.text().to_string());
+                                        }
+                                        match ast::FieldAccess::cast(cur.clone())
+                                            .and_then(|f| f.receiver())
+                                        {
+                                            Some(r) => cur = r.syntax().clone(),
+                                            None => break,
+                                        }
+                                    }
+                                    NAME_EXPR => {
+                                        if let Some(t) =
+                                            ast::NameExpr::cast(cur.clone()).and_then(|n| n.name())
+                                        {
+                                            segments.push(t.text().to_string());
+                                        }
+                                        break;
+                                    }
+                                    _ => break,
+                                }
+                            }
+                            segments.reverse();
+                        }
+                        if segments.len() >= 2
+                            && segments[segments.len() - 2] == "System"
+                            && matches!(segments.last().map(|s| s.as_str()), Some("out" | "err"))
+                        {
+                            self.use_supers("PrintStream");
+                        }
+                        let array_receiver = match rs.kind() {
+                            NAME_EXPR => ast::NameExpr::cast(rs.clone())
+                                .and_then(|n| n.name())
+                                .is_some_and(|t| self.array_vars.contains(t.text())),
+                            ARRAY_CREATION_EXPR => true,
+                            CAST_EXPR => ast::CastExpr::cast(rs.clone())
+                                .and_then(|c| c.ty())
+                                .is_some_and(|t| matches!(t, ast::Type::ArrayType(_))),
+                            _ => false,
+                        };
+                        if array_receiver {
+                            self.use_supers("Cloneable");
+                        }
                         self.chain_use(receiver.syntax());
                     }
                     self.walk_children(node);
@@ -557,6 +633,7 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                         && let Some(t) = p.ty()
                         && let Some(name) = elem_named(&t)
                     {
+                        self.pattern_types.insert(name.clone());
                         self.mentioned.insert(name);
                     }
                     if self.suppressed == 0
@@ -565,6 +642,7 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
                     {
                         let vt = pat.as_ref().and_then(|p| p.ty()).and_then(|t| var_ty(&t));
                         self.var_types.insert(name.text().to_string(), vt);
+                        self.note_var(name.text(), &pat.as_ref().and_then(|p| p.ty()));
                         self.mentioned.insert(name.text().to_string());
                         if let Some(frame) = self.frames.last_mut() {
                             frame.push(name.text_range().start());
@@ -602,7 +680,9 @@ pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize
         completed,
         supers,
         mentioned,
+        pattern_types: rustc_hash::FxHashSet::default(),
         var_types: rustc_hash::FxHashMap::default(),
+        array_vars: rustc_hash::FxHashSet::default(),
         sig: 0,
     };
     scan.walk(root);

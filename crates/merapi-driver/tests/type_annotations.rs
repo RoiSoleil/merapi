@@ -314,6 +314,13 @@ class FlipL {
         if (o instanceof @TA String @TB [] p) System.out.println(p.length);
     }
 }
+class FlipM {
+    boolean classLit(Object o) {
+        Object c1 = Object.class;
+        if (o instanceof @TA String @TB [] p) return p.length > 0 && java.util.HashMap.class != null;
+        return false;
+    }
+}
 "#;
 
 fn normalize_pool(line: &str) -> String {
