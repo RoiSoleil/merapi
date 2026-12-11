@@ -878,9 +878,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let mut entries: Vec<crate::annotations::CodeAnno> =
                 std::mem::take(&mut self.code_annos);
             let mut merged: Vec<(usize, u32)> = Vec::new();
-            for (anno, path, code, start, end, index, group) in
-                std::mem::take(&mut self.local_annos)
-            {
+            let local_annos = std::mem::take(&mut self.local_annos);
+            for (anno, path, code, start, end, index, group) in local_annos.iter().cloned() {
+                let repeats = local_annos
+                    .iter()
+                    .filter(|(_, p, c, s, e, i, _)| {
+                        *p == path && *c == code && *s == start && *e == end && *i == index
+                    })
+                    .count();
                 let target = LocalVarTarget { start, end, index };
                 let existing = if group > 0 {
                     merged
@@ -898,12 +903,19 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 match existing {
                     Some(entry) => {
                         if let TargetInfo::LocalVar(targets) = &mut entries[entry].3 {
-                            targets.push(target);
+                            for _ in 0..repeats {
+                                targets.push(target.clone());
+                            }
                         }
                     }
                     None => {
                         merged.push((entries.len(), group));
-                        entries.push((anno, path, code, TargetInfo::LocalVar(vec![target])));
+                        entries.push((
+                            anno,
+                            path,
+                            code,
+                            TargetInfo::LocalVar(vec![target; repeats]),
+                        ));
                     }
                 }
             }

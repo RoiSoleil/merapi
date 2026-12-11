@@ -66,6 +66,41 @@ class P {
         return (@TA List<@TB String> s) -> s.get(0);
     }
     Object castNull() { return (@TA String @TB []) null; }
+    @TA @TB String dupField;
+    @TA @TB String dupRet() { return null; }
+    String dupParams(@TA @TB String p, @TA @TB @TC String q) {
+        @TA @TB String local2 = null;
+        @TA @TB @TC String local3 = null;
+        @TA @TB String[] localArr = null;
+        @TA @TB List<@TC String> mixed = null;
+        @TA String @TB [] dims = null;
+        return local2 + local3 + p + q;
+    }
+    void dupMulti() {
+        @TA @TB String a = null, b = null;
+        @TA List<@TB @TC String> x = null, y = null;
+    }
+    void dupForEach(List<String> l) {
+        for (@TA @TB String s : l) {
+            s.length();
+        }
+    }
+    boolean dupPattern(Object o) {
+        if (o instanceof @TA @TB String p) return p.length() > 0;
+        return false;
+    }
+    void dupResource() {
+        try (@TA @TB RL r = new RL()) {
+        } catch (Exception e) {
+        }
+    }
+    void dupLambdaBody() {
+        Runnable r = () -> { @TA @TB String inner = null; };
+    }
+    static class RL implements AutoCloseable {
+        public void close() {
+        }
+    }
     void qualMref() {
         IntFunction<Outer.Inner[]> q1 = @TA Outer.Inner[] :: new;
         IntFunction<Outer.Inner[][]> q2 = @TA Outer.Inner[][] :: new;
