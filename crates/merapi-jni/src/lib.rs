@@ -227,6 +227,74 @@ fn context_loader(env: &mut JNIEnv) -> jni::errors::Result<Option<jni::objects::
     env.new_global_ref(loader).map(Some)
 }
 
+fn debug_string(env: &JNIEnv, value: &JString, show_value: bool) -> String {
+    if value.is_null() {
+        return format!("ptr={:p} null", value.as_raw());
+    }
+    match unsafe { env.get_string_unchecked(value) } {
+        Ok(text) => {
+            let len = text.to_bytes().len();
+            if show_value {
+                format!(
+                    "ptr={:p} len={len} value={:?}",
+                    value.as_raw(),
+                    String::from(text)
+                )
+            } else {
+                format!("ptr={:p} len={len}", value.as_raw())
+            }
+        }
+        Err(error) => {
+            let _ = env.exception_clear();
+            format!("ptr={:p} error={error}", value.as_raw())
+        }
+    }
+}
+
+fn debug_element(env: &mut JNIEnv, out: &JObjectArray, index: i32) -> String {
+    match env.get_object_array_element(out, index) {
+        Ok(item) => {
+            if item.is_null() {
+                let _ = env.delete_local_ref(item);
+                return "null".to_string();
+            }
+            let item = JString::from(item);
+            let text = debug_string(env, &item, index == 0);
+            let _ = env.delete_local_ref(item);
+            text
+        }
+        Err(error) => {
+            let _ = env.exception_clear();
+            format!("error={error}")
+        }
+    }
+}
+
+fn debug_diagnostics_element(env: &mut JNIEnv, out: &JObjectArray) -> String {
+    match env.get_object_array_element(out, 3) {
+        Ok(item) => {
+            if item.is_null() {
+                let _ = env.delete_local_ref(item);
+                return "null".to_string();
+            }
+            let item = JObjectArray::from(item);
+            let text = match env.get_array_length(&item) {
+                Ok(len) => format!("ptr={:p} len={len}", item.as_raw()),
+                Err(error) => {
+                    let _ = env.exception_clear();
+                    format!("ptr={:p} error={error}", item.as_raw())
+                }
+            };
+            let _ = env.delete_local_ref(item);
+            text
+        }
+        Err(error) => {
+            let _ = env.exception_clear();
+            format!("error={error}")
+        }
+    }
+}
+
 fn call(
     env: &mut JNIEnv,
     args: &JObjectArray,
@@ -262,20 +330,78 @@ fn call(
     let result = compile(args, home, listener, attach, task);
     native_debug_log("MerapiNative.compile call compile done");
     drop(held);
+    let diag_fields = fields(&result.diagnostics);
     let out = object_array(
         env,
         4,
         cached_thread().map(|cached| &cached.object_class),
         "java/lang/Object",
     )?;
+    if native_debug() {
+        native_debug_log(&format!(
+            "MerapiNative.compile call result array created exit={} stdout_len={} stderr_len={} diagnostics={} fields={} listener={listener} task={task} out_ptr={:p}",
+            result.exit,
+            result.stdout.len(),
+            result.stderr.len(),
+            result.diagnostics.len(),
+            diag_fields.len(),
+            out.as_raw()
+        ));
+    }
     let exit = env.new_string(result.exit.to_string())?;
     env.set_object_array_element(&out, 0, &exit)?;
+    if native_debug() {
+        native_debug_log(&format!(
+            "MerapiNative.compile call exit set local={} elem0={}",
+            debug_string(env, &exit, true),
+            debug_element(env, &out, 0)
+        ));
+    }
     let stdout = env.new_string(&result.stdout)?;
     env.set_object_array_element(&out, 1, &stdout)?;
+    if native_debug() {
+        native_debug_log(&format!(
+            "MerapiNative.compile call stdout set local={} elem0={} elem1={}",
+            debug_string(env, &stdout, false),
+            debug_element(env, &out, 0),
+            debug_element(env, &out, 1)
+        ));
+    }
     let stderr = env.new_string(&result.stderr)?;
     env.set_object_array_element(&out, 2, &stderr)?;
-    let diagnostics = string_array(env, &fields(&result.diagnostics))?;
+    if native_debug() {
+        native_debug_log(&format!(
+            "MerapiNative.compile call stderr set local={} elem0={} elem1={} elem2={}",
+            debug_string(env, &stderr, false),
+            debug_element(env, &out, 0),
+            debug_element(env, &out, 1),
+            debug_element(env, &out, 2)
+        ));
+    }
+    let diagnostics = string_array(env, &diag_fields)?;
     env.set_object_array_element(&out, 3, &diagnostics)?;
+    if native_debug() {
+        native_debug_log(&format!(
+            "MerapiNative.compile call diagnostics set diagnostics_ptr={:p} elem0={} elem1={} elem2={} elem3={}",
+            diagnostics.as_raw(),
+            debug_element(env, &out, 0),
+            debug_element(env, &out, 1),
+            debug_element(env, &out, 2),
+            debug_diagnostics_element(env, &out)
+        ));
+    }
+    if native_debug() {
+        native_debug_log(&format!(
+            "MerapiNative.compile call readback done exit_rust={} stdout_len={} stderr_len={} elem0={} elem1={} elem2={} elem3={}",
+            result.exit,
+            result.stdout.len(),
+            result.stderr.len(),
+            debug_element(env, &out, 0),
+            debug_element(env, &out, 1),
+            debug_element(env, &out, 2),
+            debug_diagnostics_element(env, &out)
+        ));
+    }
     native_debug_log("MerapiNative.compile call result array done");
     Ok(out.into_raw())
 }
