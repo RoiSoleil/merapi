@@ -573,11 +573,16 @@ impl InferenceContext {
         *vars = out;
     }
 
-    pub(crate) fn dup_to(&self, that: &InferenceContext) {
+    pub(crate) fn dup_to(&self, that: &InferenceContext, reverse_bounds: bool) {
         let mine = self.vars.borrow().clone();
         let mut theirs = that.vars.borrow_mut();
-        for d in mine {
+        for mut d in mine {
             if !theirs.iter().any(|t| t.var == d.var) {
+                if reverse_bounds {
+                    for bounds in &mut d.bounds {
+                        bounds.reverse();
+                    }
+                }
                 theirs.push(d);
             }
         }
@@ -1204,7 +1209,7 @@ mod tests {
             );
             let dup = nested.duplicate();
             drop(nested);
-            dup.dup_to(&outer);
+            dup.dup_to(&outer, false);
             v
         };
         assert!(outer.owns(v));

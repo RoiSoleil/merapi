@@ -1111,3 +1111,5 @@ errors/bad-class-file-param-null-generic-scalar-bound-poly-ql-cond-incompat-x
 errors/bad-class-file-param-null-generic-scalar-bound-poly-p2-cond-incompat-x
 errors/bad-class-file-param-null-generic-scalar-bound-poly-qs-aslist-x
 errors/bad-class-file-param-null-generic-scalar-bound-poly-ql-aslist-x
+errors/cant-apply-poly-arg-found
+errors/cant-apply-poly-upper-order

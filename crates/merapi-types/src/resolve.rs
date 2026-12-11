@@ -878,6 +878,34 @@ impl PartialCall<'_> {
         self.ic.as_origin_type(types, &self.mt.ret)
     }
 
+    pub fn recovery_return_type(&self, types: &Types) -> Type {
+        let origin = self.ic.as_origin_type(types, &self.mt.ret);
+        if types.ecj {
+            return origin;
+        }
+        let nested = self.ic.duplicate();
+        let mut warn = Warner::new();
+        if complete_nested(
+            types,
+            &nested,
+            self.nodes.clone(),
+            DeferredMode::Recovery,
+            &mut warn,
+        )
+        .is_err()
+        {
+            return origin;
+        }
+        if nested.solve(types, &mut warn).is_err() {
+            return origin;
+        }
+        let ret = nested.as_inst_type(types, &self.mt.ret);
+        if crate::types::mentions(&ret, &mut |x| matches!(x, Type::Infer(_))) {
+            return origin;
+        }
+        types.capture(&ret)
+    }
+
     pub fn is_unchecked(&self) -> bool {
         self.unchecked
     }
@@ -2346,7 +2374,7 @@ impl Types<'_> {
             mt.ret = new_ret;
             if should_propagate {
                 if let Some(o) = outer.first() {
-                    nested.dup_to(o);
+                    nested.dup_to(o, mode == DeferredMode::Speculative && !self.ecj);
                     match nodes {
                         Some(n) => n.extend(pending.iter().cloned()),
                         None => complete_nested(self, o, pending, mode, warn)

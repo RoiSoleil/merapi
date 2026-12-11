@@ -510,7 +510,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn arg_type_display(&self, a: &ArgType) -> String {
         match (a, self.types().mt) {
             (ArgType::Standalone(t), _) => self.display(t),
-            (ArgType::Call(p), Some(mt)) => self.display(&p.return_type(mt)),
+            (ArgType::Call(p), Some(mt)) => self.display(&p.recovery_return_type(mt)),
             (other, Some(mt)) => other.display(mt),
             (_, None) => String::new(),
         }
