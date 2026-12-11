@@ -671,16 +671,51 @@ pub fn graph_diagnostics(
     if !model.is_modular() {
         return out;
     }
-    if options.mode != merapi_diag::Mode::Ecj && model.unnamed_is_root() {
-        for (package, first, second) in
-            model.visible_package_clashes(merapi_model::ModuleId::UNNAMED)
-        {
-            out.push(
-                Diagnostic::error(merapi_check::messages::PACKAGE_CLASH_FROM_REQUIRES_IN_UNNAMED)
+    if options.mode != merapi_diag::Mode::Ecj {
+        let mut roots: Vec<merapi_model::ModuleId> = Vec::new();
+        for unit in units {
+            if unit.module != merapi_model::ModuleId::UNNAMED && !roots.contains(&unit.module) {
+                roots.push(unit.module);
+            }
+        }
+        if model.unnamed_is_root() {
+            roots.push(merapi_model::ModuleId::UNNAMED);
+        }
+        let spanned: Vec<merapi_model::ModuleId> = units
+            .iter()
+            .filter(|u| is_module_info(u))
+            .map(|u| u.module)
+            .collect();
+        for module in model.completed_modules(&roots) {
+            if module == merapi_model::ModuleId::UNNAMED
+                || spanned.contains(&module)
+                || model.module_kind(module) == merapi_model::ModuleKind::Automatic
+            {
+                continue;
+            }
+            for (package, first, second) in model.visible_package_clashes(module) {
+                out.push(
+                    Diagnostic::error(merapi_check::messages::PACKAGE_CLASH_FROM_REQUIRES)
+                        .arg(model.module_name(module).to_string())
+                        .arg(package.as_str().replace('/', "."))
+                        .arg(model.module_name(first).to_string())
+                        .arg(model.module_name(second).to_string()),
+                );
+            }
+        }
+        if model.unnamed_is_root() {
+            for (package, first, second) in
+                model.visible_package_clashes(merapi_model::ModuleId::UNNAMED)
+            {
+                out.push(
+                    Diagnostic::error(
+                        merapi_check::messages::PACKAGE_CLASH_FROM_REQUIRES_IN_UNNAMED,
+                    )
                     .arg(package.as_str().replace('/', "."))
                     .arg(model.module_name(first).to_string())
                     .arg(model.module_name(second).to_string()),
-            );
+                );
+            }
         }
     }
     for jar in model.unnamed_module_jars() {

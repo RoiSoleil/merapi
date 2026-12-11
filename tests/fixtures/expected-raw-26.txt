@@ -1003,3 +1003,4 @@ errors/cant-apply-poly-arg-found
 errors/cant-apply-poly-upper-order
 errors/fbounded-uninferred-vars
 errors/nested-call-eager-capture-once
+modules/package-clash-binary-requires

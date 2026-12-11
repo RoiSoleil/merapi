@@ -1955,6 +1955,62 @@ impl Model {
         out
     }
 
+    pub fn completed_modules(&self, roots: &[ModuleId]) -> Vec<ModuleId> {
+        if !self.modular {
+            return Vec::new();
+        }
+        fn visit(
+            model: &Model,
+            module: ModuleId,
+            seen: &mut FxHashSet<ModuleId>,
+            out: &mut Vec<ModuleId>,
+        ) {
+            if !seen.insert(module) {
+                return;
+            }
+            if model.module_kind(module) != ModuleKind::Automatic {
+                let mut deps = model.declared_requires(module);
+                for added in &model.module_options.add_reads {
+                    if added.module.as_str() != model.module_name(module).as_str() {
+                        continue;
+                    }
+                    for target in &added.targets {
+                        if target.as_str() != modules::ALL_UNNAMED
+                            && let Some(dep) = model.module(target.as_str())
+                            && !deps.contains(&dep)
+                        {
+                            deps.push(dep);
+                        }
+                    }
+                }
+                for dep in deps {
+                    if model.in_graph(dep) {
+                        visit(model, dep, seen, out);
+                    }
+                }
+            }
+            out.push(module);
+        }
+        let mut seen = FxHashSet::default();
+        let mut out = Vec::new();
+        if roots.contains(&ModuleId::UNNAMED) {
+            let mut all: Vec<ModuleId> = self.graph().modules.iter().copied().collect();
+            all.sort_by(|&a, &b| {
+                self.module_name(a)
+                    .as_str()
+                    .cmp(self.module_name(b).as_str())
+            });
+            for m in all {
+                visit(self, m, &mut seen, &mut out);
+            }
+        } else {
+            for &root in roots {
+                visit(self, root, &mut seen, &mut out);
+            }
+        }
+        out
+    }
+
     pub fn accessible_exporters(&self, module: ModuleId, package: Symbol) -> Vec<ModuleId> {
         if !self.modular {
             return Vec::new();

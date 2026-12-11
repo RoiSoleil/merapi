@@ -1129,3 +1129,4 @@ errors/bad-class-file-param-null-generic-scalar-bound-deferred-reqnn-qL-x
 errors/bad-class-file-param-null-generic-scalar-bound-deferred-reqnn-cond-qL-x
 errors/cant-apply-poly-arg-found
 errors/cant-apply-poly-upper-order
+modules/package-clash-binary-requires

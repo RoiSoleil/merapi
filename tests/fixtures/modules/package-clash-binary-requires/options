@@ -1,0 +1,3 @@
+--module-path libs
+--module-source-path src
+--module d
