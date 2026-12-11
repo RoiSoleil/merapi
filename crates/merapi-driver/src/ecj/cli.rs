@@ -516,8 +516,23 @@ fn configure_with(
             }
             "--release" => {
                 let v = next(&mut index, "")?;
-                let Some(level) = option_string_to_version(&v) else {
+                let v = v.trim().to_string();
+                if v.is_empty() {
                     return Err(invalid("configure.unsupportedReleaseVersion", &[&v]));
+                }
+                let Ok(release) = v.parse::<i32>() else {
+                    return Err(format!("For input string: \"{v}\""));
+                };
+                if release < 8 {
+                    return Err(format!("release {v} is not found in the system"));
+                }
+                if !(8..=LATEST as i32).contains(&release) {
+                    return Err(invalid("configure.unsupportedReleaseVersion", &[&v]));
+                }
+                let level = if release == 8 {
+                    "1.8".to_string()
+                } else {
+                    release.to_string()
                 };
                 config.release = Some(v);
                 config.put(&format!("{C}compliance"), &level);
@@ -1782,6 +1797,33 @@ mod tests {
             configure(args(&["-11", "-bootclasspath", ".", "X.java"])).unwrap_err(),
             "option -bootclasspath not supported at compliance level 9 and above"
         );
+    }
+
+    #[test]
+    fn release_values_follow_ecj_parse_int() {
+        assert_eq!(
+            configure(args(&["--release", "7", "X.java"])).unwrap_err(),
+            "release 7 is not found in the system"
+        );
+        assert_eq!(
+            configure(args(&["--release", "abc", "X.java"])).unwrap_err(),
+            "For input string: \"abc\""
+        );
+        assert_eq!(
+            configure(args(&["--release", "8.0", "X.java"])).unwrap_err(),
+            "For input string: \"8.0\""
+        );
+        for value in ["08", "+8", "8"] {
+            let config = configure(args(&["--release", value, "X.java"])).unwrap();
+            assert_eq!(config.compliance(), "1.8");
+            assert_eq!(config.compliance_level(), 8);
+        }
+        for value in ["28", "99"] {
+            assert_eq!(
+                configure(args(&["--release", value, "X.java"])).unwrap_err(),
+                format!("release version {value} is not supported")
+            );
+        }
     }
 
     #[test]

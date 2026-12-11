@@ -324,7 +324,7 @@ pub const NO_OUTPUT_DIR: MessageKey = MessageKey {
     code: "M0114",
     merapi: "an output directory (`-d`) is required with `--module-source-path`",
     javac: "no class output directory specified",
-    ecj: "no class output directory specified",
+    ecj: "destination path must be provided with module source path",
     raw: "compiler.err.no.output.dir",
 };
 

@@ -1348,7 +1348,7 @@ fn ecj_module_source_path_without_destination_drains_one_problem() {
         + &String::from_utf8_lossy(&output.stdout);
     assert!(!output.status.success(), "{text}");
     assert!(
-        text.contains("no class output directory specified"),
+        text.contains("destination path must be provided with module source path"),
         "{text}"
     );
     assert_eq!(text.matches("1 problem (1 error)").count(), 1, "{text}");
@@ -1453,6 +1453,79 @@ fn ecj_release_with_valid_system_compiles() {
     );
     assert!(!text.contains("invalid location"), "{text}");
     assert!(work.path().join("out/Plain.class").exists(), "{text}");
+}
+
+#[test]
+fn ecj_release8_with_valid_system_compiles() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let home = jdk.home.display().to_string();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "8",
+            "--system",
+            home.as_str(),
+            "-d",
+            "out",
+            "Plain.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    let class = std::fs::read(work.path().join("out/Plain.class")).unwrap();
+    assert_eq!(u16::from_be_bytes([class[6], class[7]]), 52);
+}
+
+#[test]
+fn ecj_upgrade_module_path_is_unrecognized_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    for upgrade in [
+        "--upgrade-module-path".to_string(),
+        format!(
+            "--upgrade-module-path={}",
+            work.path().join("mods").display()
+        ),
+    ] {
+        let mut args = vec!["--mode=ecj", "--release", "21"];
+        if upgrade == "--upgrade-module-path" {
+            args.push("--upgrade-module-path");
+            args.push("mods");
+        } else {
+            args.push(&upgrade);
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env_remove("CLASSPATH")
+            .args(&args)
+            .args(["-d", "out", "Plain.java"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert!(
+            text.contains(&format!("Unrecognized option : {upgrade}")),
+            "{text}"
+        );
+        assert!(!work.path().join("out/Plain.class").exists(), "{text}");
+    }
 }
 
 fn ecj_full_text(file_name: &str, source: &str) -> Option<String> {
