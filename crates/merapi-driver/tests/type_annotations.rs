@@ -135,6 +135,17 @@ class P {
         public void close() {
         }
     }
+    BiFunction<String[], String[], String> fieldBiVarBoth = (@TA String @TB [] a, @TC String... rest) -> a[0] + rest[0];
+    BiFunction<List<String>, String[], String> fieldBiVarInnerFirst = (@TA List<@TB String> a, @TC String... rest) -> a.get(0) + rest[0];
+    BiFunction<String[], List<String>[], String> fieldBiVarTarg = (@TA String @TB [] a, @TC List<@TD String>... rest) -> a[0] + rest[0].get(0);
+    BiFunction<String[], String[][], String> fieldBiVarPrecDims = (@TA String @TB [] a, @TC String @TD []... rest) -> a[0] + rest[0][0];
+    Function<String[], String> fieldFnVar = (@TA String... all) -> all[0];
+    BiFunction<String[], String[], String> fieldBiVarAnnoArr = (@TA String @TB [] a, String @TC ... rest) -> a[0] + rest[0];
+    Tri<String[], String[], String[]> fieldTriVar = (@TA String @TB [] a, String[] b, @TC String... rest) -> a[0] + b[0] + rest[0];
+    Object localBiVar() {
+        BiFunction<String[], String[], String> f = (@TA String @TB [] a, @TC String... rest) -> a[0] + rest[0];
+        return f;
+    }
 }
 class Outer {
     static class Inner {
