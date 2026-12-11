@@ -40,6 +40,16 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
             seen_package = true;
             continue;
         }
+        if first && p.reject_module_decl && p.at_ckw(MODULE_KW) && matches!(p.nth(1), IDENT) {
+            rejected_module_decl(p, decl);
+            first = false;
+            continue;
+        }
+        if first && p.reject_module_decl && p.at_ckw(OPEN_KW) && p.nth_at_ckw(1, MODULE_KW) {
+            rejected_open_module_decl(p, decl);
+            first = false;
+            continue;
+        }
         if first && (p.at_ckw(OPEN_KW) || p.at_ckw(MODULE_KW)) {
             if p.at_ckw(OPEN_KW) && p.nth_at_ckw(1, MODULE_KW) {
                 module_decl(p, decl);
@@ -64,6 +74,75 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
         recover_after_error(p, first, false, false, false);
     }
     m.complete(p, COMPILATION_UNIT);
+}
+
+fn skip_qualified_name(p: &mut Parser<'_>) {
+    while is_lax_ident(p.current()) || p.at(DOT) {
+        p.bump_any();
+    }
+}
+
+fn skip_balanced_body(p: &mut Parser<'_>) {
+    if !p.at(L_BRACE) {
+        return;
+    }
+    let mut depth = 0usize;
+    while !p.at(EOF) {
+        if p.at(L_BRACE) {
+            depth += 1;
+        } else if p.at(R_BRACE) {
+            depth -= 1;
+        }
+        p.bump_any();
+        if depth == 0 {
+            break;
+        }
+    }
+}
+
+fn rejected_module_decl(p: &mut Parser<'_>, m: Marker) {
+    p.error_expected_here(&[CLASS_KW]);
+    p.bump_remap(MODULE_KW);
+    skip_qualified_name(p);
+    if p.at(L_BRACE) {
+        skip_balanced_body(p);
+    } else if p.at(SEMICOLON) {
+        p.bump_any();
+    }
+    m.complete(p, ERROR);
+}
+
+fn rejected_open_module_decl(p: &mut Parser<'_>, m: Marker) {
+    p.bump_remap(OPEN_KW);
+    p.bump_remap(MODULE_KW);
+    let mut ahead = 0usize;
+    while is_lax_ident(p.nth(ahead)) || p.nth(ahead) == DOT {
+        ahead += 1;
+    }
+    if p.nth(ahead) == L_BRACE {
+        p.error_expected_here(&[EQ]);
+        skip_qualified_name(p);
+        let range = p.current_range();
+        p.push_error(
+            range,
+            messages::INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
+            vec![],
+        );
+        skip_balanced_body(p);
+    } else if p.nth(ahead) == SEMICOLON {
+        p.error_here(messages::CLASS_METHOD_OR_FIELD_EXPECTED);
+        skip_qualified_name(p);
+        p.bump_any();
+    } else {
+        p.error_expected_here(&[EQ]);
+        skip_qualified_name(p);
+        if p.at(L_BRACE) {
+            skip_balanced_body(p);
+        } else if p.at(SEMICOLON) {
+            p.bump_any();
+        }
+    }
+    m.complete(p, ERROR);
 }
 
 fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {

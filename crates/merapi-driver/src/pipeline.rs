@@ -189,6 +189,7 @@ fn parse_file(
     let source = sources.get(file);
     let source_level = lang.source;
     let options = ParseOptions {
+        reject_module_decl: lang.ecj && source_level < 9,
         no_yield_statements: source_level < 14,
         string_templates: lang.string_templates(),
         no_value_classes: lang.javac < 28,
@@ -1073,7 +1074,10 @@ pub fn compile(
             });
         }
         reporter.times.mark("parse");
-        if syntax_errors && options.should_stop.should_stop(CompileState::Enter, true) {
+        if syntax_errors
+            && options.ecj.is_none()
+            && options.should_stop.should_stop(CompileState::Enter, true)
+        {
             if enter_only {
                 reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
             }

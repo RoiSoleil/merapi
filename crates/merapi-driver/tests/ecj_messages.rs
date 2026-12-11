@@ -1110,6 +1110,62 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
 }
 
 #[test]
+fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::write(root.join("Plain.java"), "public class Plain {}\n").unwrap();
+    let run = |module_info: &str, args: &[&str]| {
+        std::fs::write(root.join("module-info.java"), module_info).unwrap();
+        std::fs::remove_dir_all(root.join("out")).ok();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(args)
+            .args(["-d", "out", "module-info.java", "Plain.java"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        (output, text)
+    };
+    for args in [&["--mode=ecj"][..], &["--mode=ecj", "-source", "8"][..]] {
+        let (output, text) = run("module m {}\n", args);
+        assert!(!output.status.success(), "{text}");
+        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert!(
+            text.contains("Syntax error on token \"module\", class expected"),
+            "{text}"
+        );
+        assert!(text.contains("1 problem (1 error)"), "{text}");
+        assert!(root.join("out/Plain.class").is_file(), "{text}");
+        assert!(!root.join("out/module-info.class").exists(), "{text}");
+    }
+    let (output, text) = run("open module m {}\n", &["--mode=ecj", "-source", "8"]);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("Syntax error on token \"m\", = expected"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Syntax error, insert \";\" to complete CompilationUnit"),
+        "{text}"
+    );
+    assert!(root.join("out/Plain.class").is_file(), "{text}");
+    assert!(!root.join("out/module-info.class").exists(), "{text}");
+    let (output, text) = run(
+        "module m {}\n",
+        &["--mode=javac", "-source", "8", "-target", "8"],
+    );
+    assert!(output.status.success(), "{text}");
+    assert!(root.join("out/module-info.class").is_file(), "{text}");
+}
+
+#[test]
 fn ecj_release_with_system_drains_one_problem_and_prints_usage() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

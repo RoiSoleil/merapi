@@ -648,6 +648,14 @@ pub const PATTERN_MOD_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     raw: "compiler.err.mod.not.allowed.here: {0}",
 };
 
+pub const INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT: MessageKey = MessageKey {
+    code: "M1160",
+    merapi: "expected ';' to complete the compilation unit",
+    javac: "';' expected to complete CompilationUnit",
+    ecj: "Syntax error, insert \";\" to complete CompilationUnit",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -739,4 +747,5 @@ pub const ALL: &[MessageKey] = &[
     PROCESSOR_MISSING_FROM_STRING_TEMPLATE,
     PATTERN_MOD_NOT_ALLOWED_HERE,
     RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
+    INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
 ];

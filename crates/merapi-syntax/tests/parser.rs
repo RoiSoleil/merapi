@@ -768,6 +768,7 @@ fn syntax_errors_mirror_javac() {
         "class A {}",
         ParseOptions {
             module_info: true,
+            reject_module_decl: false,
             no_yield_statements: false,
             string_templates: false,
             no_value_classes: false,
@@ -782,6 +783,7 @@ fn syntax_errors_mirror_javac() {
         "foo;",
         ParseOptions {
             module_info: true,
+            reject_module_decl: false,
             no_yield_statements: false,
             string_templates: false,
             no_value_classes: false,
