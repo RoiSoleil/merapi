@@ -211,7 +211,12 @@ fn java_error(env: &mut JNIEnv, error: jni::errors::Error) -> JvmError {
         .call_method(&throwable, "toString", "()Ljava/lang/String;", &[])
         .and_then(|v| v.l())
         .ok()
-        .and_then(|o| env.get_string(&JString::from(o)).ok().map(String::from));
+        .and_then(|o| {
+            let js = JString::from(o);
+            unsafe { env.get_string_unchecked(&js) }
+                .ok()
+                .map(String::from)
+        });
     let _ = env.exception_clear();
     JvmError::Java(text.unwrap_or_else(|| error.to_string()))
 }
@@ -244,7 +249,7 @@ fn read_string(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<String>
         return Ok(String::new());
     }
     let s = JString::from(object);
-    let text = String::from(env.get_string(&s)?);
+    let text = String::from(unsafe { env.get_string_unchecked(&s)? });
     env.delete_local_ref(s)?;
     Ok(text)
 }

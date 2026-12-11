@@ -228,9 +228,9 @@ fn call(
     let home = if java_home.is_null() {
         None
     } else {
-        Some(std::path::PathBuf::from(String::from(
-            env.get_string(java_home)?,
-        )))
+        Some(std::path::PathBuf::from(String::from(unsafe {
+            env.get_string_unchecked(java_home)?
+        })))
     };
     let held = attach.clone();
     native_debug_log("MerapiNative.compile call strings/context_loader done");
@@ -271,14 +271,24 @@ fn pending_exception_text(env: &mut JNIEnv) -> String {
         env.call_method(&c, "getName", "()Ljava/lang/String;", &[])
             .and_then(|v| v.l())
             .ok()
-            .and_then(|o| env.get_string(&JString::from(o)).ok().map(String::from))
+            .and_then(|o| {
+                let js = JString::from(o);
+                unsafe { env.get_string_unchecked(&js) }
+                    .ok()
+                    .map(String::from)
+            })
     });
     let _ = env.exception_clear();
     let text = env
         .call_method(&throwable, "toString", "()Ljava/lang/String;", &[])
         .and_then(|v| v.l())
         .ok()
-        .and_then(|o| env.get_string(&JString::from(o)).ok().map(String::from));
+        .and_then(|o| {
+            let js = JString::from(o);
+            unsafe { env.get_string_unchecked(&js) }
+                .ok()
+                .map(String::from)
+        });
     let _ = env.exception_clear();
     text.or_else(|| class_name.map(|n| format!("pending JNI exception of class {n}")))
         .unwrap_or(fallback)
