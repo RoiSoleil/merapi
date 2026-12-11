@@ -500,28 +500,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         vec![(0u8, 0u8); p.dims()],
                     );
                     param_annos = collected;
-                    let threshold = p.dims() + depth;
-                    let mut segment: Vec<crate::annotate::PathAnno> = Vec::new();
-                    if self.init_field.is_some()
-                        && (25..=27).contains(&self.cx.sources.options.javac)
-                    {
-                        segment = param_annos
-                            .iter()
-                            .enumerate()
-                            .filter(|(index, (_, path, _))| {
-                                *index < preceding_len
-                                    || !(path.iter().all(|step| *step == (0u8, 0u8))
-                                        && path.len() < threshold)
-                            })
-                            .map(|(_, anno)| anno.clone())
-                            .collect();
-                    }
                     crate::annotate::insert_varargs_level(
                         &mut param_annos,
                         p.dims() + depth,
                         varargs,
                     );
-                    crate::annotate::insert_varargs_level(&mut segment, threshold, varargs);
                     let mark = self.diags.len();
                     let dims_annos = self.dims_annotations(p.syntax(), 0);
                     param_annos.splice(preceding_len..preceding_len, dims_annos);
@@ -530,14 +513,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.direct_annotations(p.syntax(), &path, &mut param_annos);
                     }
                     self.defer_type_annotation_diags(mark);
-                    if !segment.is_empty() {
-                        let mut paths: Vec<&Vec<(u8, u8)>> =
-                            segment.iter().map(|anno| &anno.1).collect();
+                    if self.init_field.is_some()
+                        && (25..=27).contains(&self.cx.sources.options.javac)
+                        && preceding_len < param_annos.len()
+                    {
+                        let mut paths: Vec<&Vec<(u8, u8)>> = param_annos[preceding_len..]
+                            .iter()
+                            .map(|anno| &anno.1)
+                            .collect();
                         paths.sort();
                         paths.dedup();
-                        if param_annos.len() > segment.len() || paths.len() > 1 {
-                            param_annos.extend(segment);
+                        let primary = param_annos.clone();
+                        for _ in 1..paths.len() {
+                            param_annos.extend(primary.iter().cloned());
                         }
+                        param_annos.extend(primary[..preceding_len].iter().cloned());
                     }
                 }
                 if self.identity_on() && crate::identity::requires_identity(self.model(), &ty) {

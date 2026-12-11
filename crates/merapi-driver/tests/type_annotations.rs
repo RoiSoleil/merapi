@@ -8,11 +8,14 @@ const ANNOTATIONS: &str = r#"import java.lang.annotation.*;
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TA {}
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TB {}
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TC {}
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TD {}
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @Repeatable(Conts.class) @interface Rep {}
 @Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface Conts { Rep[] value(); }
 "#;
 
-const BASE: &str = r#"import java.util.function.*;
+const BASE: &str = r#"import java.util.List;
+import java.util.Map;
+import java.util.function.*;
 class P {
     void mref(Object o) {
         IntFunction<String[]> a1 = @TA String[] :: new;
@@ -45,9 +48,22 @@ class P {
         @TA String[] p = null, q = null;
     }
     Function<String[], String> fieldLambda = (@TA String @TB [] s) -> s[0];
+    Function<List<String>, String> fieldLambdaSur = (@TA List<@TB String> s) -> s.get(0);
+    Function<String[][], String> fieldLambdaMulti = (@TA String @TB [] @TC [] s) -> s[0][0];
+    Function<List<String>[], String> fieldLambdaTaDim = (@TA List<@TB String> @TC [] s) -> s[0].get(0);
+    Function<List<String>[], String> fieldLambdaTargDim = (List<@TB String> @TC [] s) -> s[0].get(0);
+    Function<List<String[]>, String> fieldLambdaNested = (@TA List<@TB String @TC []> s) -> s.get(0)[0];
+    Function<String[][][], String> fieldLambdaMulti3 = (@TA String @TB [] @TC [] @TD [] s) -> s[0][0][0];
+    Function<Map<String, Integer>, String> fieldLambdaSiblings = (@TA Map<@TB String, @TC Integer> s) -> "";
+    Function<String[], String> fieldLambdaSamePath = (@TA String @TB @TC [] s) -> s[0];
+    Function<String[][], String> fieldLambdaDeclDim = (@TA String[] @TB [] s) -> s[0][0];
+    static Function<List<String>, String> staticLambdaSur = (@TA List<@TB String> s) -> s.get(0);
     Function<String[], String> localLambda() {
         Function<String[], String> l = (@TA String @TB [] s) -> s[0];
         return l;
+    }
+    Function<List<String>, String> localLambdaSur() {
+        return (@TA List<@TB String> s) -> s.get(0);
     }
     Object castNull() { return (@TA String @TB []) null; }
 }
