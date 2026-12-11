@@ -569,6 +569,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         cands: &[crate::resolve::Cand],
         args: &[Option<Type>],
         deferred: &[bool],
+        poly_args: &[Option<Type>],
     ) -> Option<ClassId> {
         let mt = self.types().mt;
         let mut owners: Vec<ClassId> = Vec::new();
@@ -585,7 +586,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let Some(mt) = mt else {
                     continue;
                 };
-                if c.bad_type_args.is_some() || c.varargs {
+                if c.bad_type_args.is_some() {
                     continue;
                 }
                 let params = c.unerased_params.as_deref().unwrap_or(&c.params);
@@ -599,6 +600,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                             && let Some(class) = self.bad_class_direct(formal)
                         {
                             return Some(class);
+                        }
+                        if let Some(p) = poly_args.get(i).and_then(Option::as_ref) {
+                            let mut warn = Warner::new();
+                            if mt.is_subtype_unchecked(
+                                &mt.erasure(p),
+                                &mt.erasure(formal),
+                                &mut warn,
+                            ) {
+                                continue;
+                            }
                         }
                         break;
                     };
@@ -634,9 +645,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         let deferred: Vec<bool> = exprs
             .iter()
             .enumerate()
-            .map(|(i, e)| poly.get(i).is_some_and(Option::is_some) && !e.is_error())
+            .map(|(i, _)| poly.get(i).is_some_and(Option::is_some))
             .collect();
-        if let Some(class) = self.bad_bound_or_scalar_prime(cands, &args, &deferred) {
+        let poly_args: Vec<Option<Type>> = exprs
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                (poly.get(i).is_some_and(Option::is_some) && !e.is_error()).then(|| e.ty.clone())
+            })
+            .collect();
+        if let Some(class) = self.bad_bound_or_scalar_prime(cands, &args, &deferred, &poly_args) {
             return Some(class);
         }
         if !cands.iter().any(|c| {

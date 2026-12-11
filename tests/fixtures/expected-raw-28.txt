@@ -1013,3 +1013,10 @@ errors/bad-class-file-param-null-generic-scalar-bound-ord-second-null
 errors/bad-class-file-param-null-generic-scalar-bound-ord-subk
 errors/bad-class-file-param-null-generic-boxing-clean-wins
 errors/bad-class-file-param-null-generic-mref-ctor-overload-order
+errors/bad-class-file-param-null-generic-scalar-bound-varargs-vaboth-x
+errors/bad-class-file-param-null-generic-scalar-bound-varargs-gf-x
+errors/bad-class-file-param-null-generic-scalar-bound-varargs-vaboth-null
+errors/bad-class-file-param-null-generic-scalar-bound-varargs-vaboth-2x
+errors/bad-class-file-param-null-generic-scalar-bound-poly-p2-x
+errors/bad-class-file-param-null-generic-scalar-bound-poly-p2-null
+errors/bad-class-file-param-null-generic-scalar-bound-lambda-p2
