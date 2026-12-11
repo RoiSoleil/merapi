@@ -93,6 +93,7 @@ pub struct Cand {
     pub raw_site: Option<Type>,
     pub erased_params_changed: bool,
     pub bad_type_args: Option<String>,
+    pub bad_bound: Option<ClassId>,
     pub unchecked_targs: bool,
     pub unchecked_infer: bool,
     pub method: Option<MethodId>,
@@ -1258,6 +1259,8 @@ impl Attr<'_, '_> {
         }
         let mut infer = false;
         let mut bad_type_args = None;
+        let mut bad_bound = None;
+        let track_bad_bound = !self.cx.sources.options.ecj.active;
         let mut unchecked_targs = false;
         let mut unerased_params = None;
         if !type_params.is_empty() {
@@ -1271,6 +1274,12 @@ impl Attr<'_, '_> {
                                 b
                             };
                             let bound = types.subst(&b, &type_params, ta);
+                            if track_bad_bound
+                                && bad_bound.is_none()
+                                && self.may_be_bad_class(&bound)
+                            {
+                                bad_bound = self.bad_class_anywhere_of(&bound);
+                            }
                             let conv = types.is_subtype_unchecked(a, &bound);
                             unchecked_targs |= conv == Conversion::Unchecked;
                             if conv == Conversion::No && bad_type_args.is_none() {
@@ -1300,6 +1309,23 @@ impl Attr<'_, '_> {
                 }
                 None => {
                     infer = true;
+                    if track_bad_bound {
+                        for v in &type_params {
+                            if bad_bound.is_some() {
+                                break;
+                            }
+                            for b in types.type_var_bounds(*v) {
+                                let b = if site_members {
+                                    types.member_type(site_ty, owner, &b)
+                                } else {
+                                    b
+                                };
+                                if bad_bound.is_none() && self.may_be_bad_class(&b) {
+                                    bad_bound = self.bad_class_anywhere_of(&b);
+                                }
+                            }
+                        }
+                    }
                     let unerased = std::mem::take(&mut params);
                     params = unerased.iter().map(|p| p.erasure(model)).collect();
                     unerased_params = Some(unerased);
@@ -1322,6 +1348,7 @@ impl Attr<'_, '_> {
             raw_site,
             erased_params_changed,
             bad_type_args,
+            bad_bound,
             unchecked_targs,
             unchecked_infer: false,
             method: None,

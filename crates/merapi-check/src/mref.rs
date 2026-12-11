@@ -296,6 +296,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 })
             })
         };
+        if !self.cx.sources.options.ecj.active {
+            for &id in methods.iter() {
+                if ctor && id.class != site {
+                    continue;
+                }
+                if let Some(class) = self.mref_bad_bound(id, targs) {
+                    return Some(class);
+                }
+            }
+        }
         let methods: Vec<MethodId> = methods
             .iter()
             .copied()
@@ -333,7 +343,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
-    fn may_be_bad_class(&self, t: &Type) -> bool {
+    pub(crate) fn may_be_bad_class(&self, t: &Type) -> bool {
         self.may_be_bad_class_inner(t, &mut HashSet::new(), &mut HashSet::new())
     }
 
@@ -397,6 +407,39 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (!model.is_completed(class) || model.completion_failed(class))
     }
 
+    fn mref_bad_bound(&self, id: MethodId, targs: Option<&[Type]>) -> Option<ClassId> {
+        let info = self.model().method(id)?;
+        if info.type_params.is_empty() {
+            return None;
+        }
+        let types = self.types();
+        if let Some(ta) = targs
+            && ta.len() != info.type_params.len()
+        {
+            return None;
+        }
+        for v in &info.type_params {
+            for b in types.type_var_bounds(*v) {
+                if !self.may_be_bad_class(&b) {
+                    continue;
+                }
+                let found = match targs {
+                    Some(ta) => {
+                        let bound = types.subst(&b, &info.type_params, ta);
+                        (self.may_be_bad_class(&bound))
+                            .then(|| self.bad_class_anywhere_of(&bound))
+                            .flatten()
+                    }
+                    None => self.bad_class_anywhere_of(&b),
+                };
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        None
+    }
+
     fn mref_check_args(&self, id: MethodId, args: &[Type], phase: u8) -> Result<bool, ClassId> {
         let Some(info) = self.model().method(id) else {
             return Ok(false);
@@ -412,6 +455,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         exprs: &[crate::ir::Expr],
         poly: &[Option<ast::Expr>],
     ) -> Option<ClassId> {
+        if let Some(class) = cands.iter().find_map(|c| c.bad_bound) {
+            return Some(class);
+        }
         if !cands.iter().any(|c| {
             c.bad_type_args.is_none()
                 && (c.params.iter().any(|t| self.may_be_bad_class(t))
@@ -2324,6 +2370,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             raw_site: None,
             erased_params_changed: false,
             bad_type_args: None,
+            bad_bound: None,
             unchecked_targs: false,
             unchecked_infer: false,
             method: Some(method),
