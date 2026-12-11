@@ -98,11 +98,28 @@ fn strings(env: &mut JNIEnv, array: &JObjectArray) -> jni::errors::Result<Vec<St
     Ok(out)
 }
 
+fn object_array<'l>(
+    env: &mut JNIEnv<'l>,
+    length: i32,
+    class: Option<&GlobalRef>,
+    name: &str,
+) -> jni::errors::Result<JObjectArray<'l>> {
+    match class {
+        Some(class) => env.new_object_array(length, class, JObject::null()),
+        None => env.new_object_array(length, name, JObject::null()),
+    }
+}
+
 fn string_array<'l>(
     env: &mut JNIEnv<'l>,
     items: &[String],
 ) -> jni::errors::Result<JObjectArray<'l>> {
-    let array = env.new_object_array(items.len() as i32, "java/lang/String", JObject::null())?;
+    let array = object_array(
+        env,
+        items.len() as i32,
+        cached_thread().map(|cached| &cached.string_class),
+        "java/lang/String",
+    )?;
     for (i, item) in items.iter().enumerate() {
         let s = env.new_string(item)?;
         env.set_object_array_element(&array, i as i32, &s)?;
@@ -116,6 +133,8 @@ struct CachedThread {
     current_thread: JStaticMethodID,
     context_loader: JMethodID,
     illegal_state: GlobalRef,
+    object_class: GlobalRef,
+    string_class: GlobalRef,
 }
 
 static CACHED_THREAD: std::sync::OnceLock<Option<CachedThread>> = std::sync::OnceLock::new();
@@ -140,11 +159,17 @@ fn warm_cache(env: &mut JNIEnv) {
         let thread = env.new_global_ref(thread)?;
         let illegal_state = env.find_class("java/lang/IllegalStateException")?;
         let illegal_state = env.new_global_ref(illegal_state)?;
+        let object_class = env.find_class("java/lang/Object")?;
+        let object_class = env.new_global_ref(object_class)?;
+        let string_class = env.find_class("java/lang/String")?;
+        let string_class = env.new_global_ref(string_class)?;
         Ok(CachedThread {
             thread,
             current_thread,
             context_loader,
             illegal_state,
+            object_class,
+            string_class,
         })
     })();
     match value {
@@ -237,7 +262,12 @@ fn call(
     let result = compile(args, home, listener, attach, task);
     native_debug_log("MerapiNative.compile call compile done");
     drop(held);
-    let out = env.new_object_array(4, "java/lang/Object", JObject::null())?;
+    let out = object_array(
+        env,
+        4,
+        cached_thread().map(|cached| &cached.object_class),
+        "java/lang/Object",
+    )?;
     let exit = env.new_string(result.exit.to_string())?;
     env.set_object_array_element(&out, 0, &exit)?;
     let stdout = env.new_string(&result.stdout)?;
