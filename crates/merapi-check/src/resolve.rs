@@ -2402,8 +2402,16 @@ impl Attr<'_, '_> {
         };
         let first = describe(a);
         let second = describe(b);
+        let shown_name = if a.name.as_str() == "<init>"
+            && !self.cx.sources.options.ecj.active
+        {
+            let qual = types.class_symbol(a.owner);
+            qual.rsplit('.').next().unwrap_or(&qual).to_string()
+        } else {
+            name.to_string()
+        };
         let args = [
-            name.to_string(),
+            shown_name,
             first,
             types.class_symbol(a.owner),
             second,

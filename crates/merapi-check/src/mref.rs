@@ -134,7 +134,7 @@ fn mref_key(pos: TextSize) -> u32 {
     u32::from(pos) | 0x8000_0000
 }
 
-type BadNullArg = (ClassId, usize, bool, bool);
+type BadNullArg = (ClassId, usize, bool, bool, Vec<Type>);
 
 fn call_arg(e: &crate::ir::Expr) -> bool {
     match &e.kind {
@@ -670,10 +670,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                     {
                         return Some(class);
                     }
-                    let ae = mt.erasure(a);
-                    let fe = mt.erasure(formal);
                     let mut warn = Warner::new();
-                    if mt.is_subtype_unchecked(&ae, &fe, &mut warn) {
+                    let ok = if self.bad_nested_of(formal).is_some()
+                        && !matches!(a, Type::Null)
+                    {
+                        mt.is_subtype_unchecked(a, formal, &mut warn)
+                    } else {
+                        let (ae, fe) = (mt.erasure(a), mt.erasure(formal));
+                        mt.is_subtype_unchecked(&ae, &fe, &mut warn)
+                    };
+                    if ok {
                         continue;
                     }
                     if let Some(class) = self.bad_class_direct(formal) {
@@ -708,7 +714,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect();
         let call_like: Vec<bool> = exprs
             .iter()
-            .map(|e| self.bad_arg_types.contains_key(&e.pos) || call_arg(e))
+            .map(|e| {
+                !self.upcast_pos.contains_key(&e.pos)
+                    && (self.bad_arg_types.contains_key(&e.pos) || call_arg(e))
+            })
             .collect();
         let deferred: Vec<bool> = exprs
             .iter()
@@ -741,7 +750,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut applicable = false;
             let mut bad_nulls: Vec<BadNullArg> = Vec::new();
             let mut bad_inapplicable: Vec<BadNullArg> = Vec::new();
-            let mut clean_formals: Vec<Vec<bool>> = Vec::new();
+            let mut clean_formals: Vec<Vec<Type>> = Vec::new();
             for c in cands {
                 if c.inaccessible || c.bad_type_args.is_some() {
                     continue;
@@ -760,7 +769,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if ok {
                             match cand_bad_null {
                                 Some(bad) => bad_nulls.push(bad),
-                                None => clean_formals.push(self.formal_array_flags(
+                                None => clean_formals.push(self.formal_types(
                                     params,
                                     c.varargs,
                                     args.len(),
@@ -773,24 +782,49 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
             }
+            let comparable = |a: &Type, b: &Type| {
+                let Some(mt) = self.types().mt else {
+                    return true;
+                };
+                let (ae, be) = (mt.erasure(a), mt.erasure(b));
+                let mut warn = Warner::new();
+                let mut warn2 = Warner::new();
+                mt.is_subtype_unchecked(&ae, &be, &mut warn)
+                    || mt.is_subtype_unchecked(&be, &ae, &mut warn2)
+            };
+            let contended = |idx: usize, is_array: bool, formals: &[Type]| {
+                clean_formals.iter().any(|clean| {
+                    (!is_array || matches!(clean.get(idx), Some(Type::Array(_))))
+                        && (0..idx).all(|j| {
+                            formals.get(j).is_some_and(|f| {
+                                clean
+                                    .get(j)
+                                    .is_some_and(|cf| comparable(f, cf))
+                            })
+                        })
+                })
+            };
             let bad = bad_nulls
                 .iter()
-                .find(|(_, _, _, immediate)| *immediate)
+                .find(|(_, _, _, immediate, _)| *immediate)
                 .or_else(|| {
-                    bad_nulls.iter().find(|(_, idx, is_array, _)| {
-                        clean_formals
-                            .iter()
-                            .any(|flags| !is_array || flags.get(*idx).copied().unwrap_or(false))
-                    })
+                    bad_nulls
+                        .iter()
+                        .find(|(_, idx, is_array, _, formals)| {
+                            contended(*idx, *is_array, formals)
+                        })
                 })
                 .or_else(|| {
-                    bad_inapplicable.iter().find(|(_, idx, is_array, _)| {
-                        clean_formals
-                            .iter()
-                            .any(|flags| !is_array || flags.get(*idx).copied().unwrap_or(false))
-                    })
+                    bad_inapplicable
+                        .iter()
+                        .find(|(_, idx, is_array, _, _)| {
+                            clean_formals.iter().any(|clean| {
+                                !is_array
+                                    || matches!(clean.get(*idx), Some(Type::Array(_)))
+                            })
+                        })
                 });
-            if let Some((class, _, _, _)) = bad {
+            if let Some((class, _, _, _, _)) = bad {
                 return Some(*class);
             }
             if applicable {
@@ -840,13 +874,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
-    fn formal_array_flags(
+    fn formal_types(
         &self,
         params: &[Type],
         _is_varargs: bool,
         nargs: usize,
         phase: u8,
-    ) -> Vec<bool> {
+    ) -> Vec<Type> {
         let varargs = phase == 2;
         let fixed = if varargs {
             params.len().saturating_sub(1)
@@ -855,14 +889,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         (0..nargs)
             .map(|i| {
-                let formal = if i < fixed {
+                if i < fixed {
                     params.get(i).cloned()
                 } else {
                     params
                         .last()
                         .and_then(|t| self.types().mt.and_then(|mt| mt.elemtype(t)))
-                };
-                matches!(formal, Some(Type::Array(_)))
+                }
+                .unwrap_or(Type::Error)
             })
             .collect()
     }
@@ -891,8 +925,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             params.len()
         };
         let mut bad_null = None;
+        let mut formals: Vec<Type> = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let Some(a) = a else {
+                formals.push(Type::Error);
                 continue;
             };
             let formal = if i < fixed {
@@ -903,33 +939,52 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None => return Ok((false, None)),
                 }
             };
+            formals.push(formal.clone());
+            let nested = self.bad_nested_of(&formal);
             if matches!(a, Type::Null) {
-                if let Some(class) = self.bad_class_anywhere_of(&formal) {
+                if let Some(class) = self.bad_class_of(&formal) {
                     bad_null.get_or_insert((
                         class,
                         i,
                         matches!(formal, Type::Array(_)),
                         self.bad_tv_bound_of(&formal).is_some(),
+                        formals.clone(),
                     ));
                 }
             } else if let Some(class) = self.bad_class_of(&formal) {
                 return Err(class);
             } else if call_like.get(i).copied().unwrap_or(false)
-                && let Some(class) = self.bad_nested_of(&formal)
+                && let Some(class) = nested
             {
                 return Err(class);
-            } else if let Some(class) = self.bad_class_anywhere_of(&formal) {
-                bad_null.get_or_insert((class, i, matches!(formal, Type::Array(_)), false));
+            } else if !self.cx.sources.options.ecj.active
+                && let Some(class) = self.bad_wildcard_of(&formal)
+            {
+                return Err(class);
             }
-            let (a, f) = (mt.erasure(a), mt.erasure(&formal));
+            let (ae, fe) = (mt.erasure(a), mt.erasure(&formal));
             let mut warn = Warner::new();
             let ok = if phase == 0 {
-                mt.is_subtype_unchecked(&a, &f, &mut warn)
+                mt.is_subtype_unchecked(&ae, &fe, &mut warn)
             } else {
-                mt.is_convertible(&a, &f, &mut warn)
+                mt.is_convertible(&ae, &fe, &mut warn)
             };
             if !ok {
                 return Ok((false, bad_null));
+            }
+            if !self.cx.sources.options.ecj.active
+                && nested.is_some()
+                && !matches!(a, Type::Null)
+            {
+                let mut warn = Warner::new();
+                let full = if phase == 0 {
+                    mt.is_subtype_unchecked(a, &formal, &mut warn)
+                } else {
+                    mt.is_convertible(a, &formal, &mut warn)
+                };
+                if !full {
+                    return Ok((false, None));
+                }
             }
         }
         let applicable = args.len() >= fixed;

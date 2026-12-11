@@ -981,3 +981,6 @@ errors/bad-class-file-param-null-ctor-this-source-contention
 errors/bad-class-file-param-null-ctor-super-callarg
 errors/bad-class-file-param-null-ctor-super-listarg
 errors/bad-class-file-param-null-ctor-super-genericarg
+errors/bad-class-file-param-null-nested-contention
+errors/bad-class-file-param-null-list-scalar-order
+errors/bad-class-file-param-null-list-callarg

@@ -116,6 +116,33 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn bad_wildcard_of(&self, t: &Type) -> Option<ClassId> {
+        match t {
+            Type::Array(e) => self.bad_wildcard_of(e),
+            Type::Class(c) => c
+                .args
+                .iter()
+                .find_map(|a| self.bad_wildcard_of(a))
+                .or_else(|| {
+                    c.outer
+                        .as_ref()
+                        .and_then(|o| self.bad_wildcard_of(o))
+                }),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.bad_class_anywhere_of(b),
+                Wildcard::Unbounded => None,
+            },
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .find_map(|c| self.bad_wildcard_of(c)),
+            Type::Captured(cap) => self
+                .bad_wildcard_of(cap.upper())
+                .or_else(|| self.bad_wildcard_of(&cap.lower)),
+            _ => None,
+        }
+    }
+
     fn bad_tv_bound(
         &self,
         t: &Type,
