@@ -599,7 +599,13 @@ fn configure_with(
                 bootclasspaths.push(process_paths(&args, &mut index, &v)?);
             }
             "--enable-preview" => config.enable_preview = true,
-            "--system" => config.system = Some(next(&mut index, "")?),
+            "--system" => {
+                let value = next(&mut index, "")?;
+                if !Path::new(&value).join("release").is_file() {
+                    return Err(invalid("configure.invalidSystem", &[&value]));
+                }
+                config.system = Some(value);
+            }
             "--module-path" | "-p" => {
                 let v = next(&mut index, "")?;
                 config.module_path = Some(process_paths(&args, &mut index, &v)?);
@@ -1776,6 +1782,23 @@ mod tests {
             configure(args(&["-11", "-bootclasspath", ".", "X.java"])).unwrap_err(),
             "option -bootclasspath not supported at compliance level 9 and above"
         );
+    }
+
+    #[test]
+    fn system_location_checked_at_parse_time() {
+        assert_eq!(
+            configure(args(&["--system", "none", "X.java"])).unwrap_err(),
+            "invalid location for system libraries: none"
+        );
+        assert_eq!(
+            configure(args(&["--system", "missing-merapi-home", "X.java"])).unwrap_err(),
+            "invalid location for system libraries: missing-merapi-home"
+        );
+        if let Some(home) = crate::pipeline::find_java_home() {
+            let value = home.display().to_string();
+            let config = configure(args(&["--system", &value, "X.java"])).unwrap();
+            assert_eq!(config.system.as_deref(), Some(value.as_str()));
+        }
     }
 
     #[test]

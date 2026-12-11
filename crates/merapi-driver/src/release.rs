@@ -95,7 +95,7 @@ pub fn validate(
     let mut release = None;
     if let Some(value) = options.release.as_deref() {
         let mut conflicts: Vec<&str> = Vec::new();
-        if !task {
+        if !task && !ecj {
             conflicts.extend(m.boot_class_path.iter().copied());
         }
         if options.source.is_some() {
@@ -104,7 +104,7 @@ pub fn validate(
         if options.target.is_some() {
             conflicts.push("--target");
         }
-        if !task && m.system.is_some() {
+        if !task && !ecj && m.system.is_some() {
             conflicts.push("--system");
         }
         if !task && m.upgrade_module_path.is_some() {
@@ -504,6 +504,40 @@ mod tests {
                 release: None
             })
         ));
+    }
+
+    #[test]
+    fn ecj_release_allows_bootclasspath_and_system() {
+        let boot: Vec<String> = ["--release", "8", "-bootclasspath", "x"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let options = crate::options::parse(Mode::Ecj, boot.clone()).unwrap();
+        assert_eq!(
+            validate(&options, 21, None, false).1,
+            Outcome::Ok(Levels {
+                source: 8,
+                target: 8,
+                release: Some(8)
+            })
+        );
+        let options = crate::options::parse(Mode::Javac, boot).unwrap();
+        assert_eq!(validate(&options, 21, None, false).1, Outcome::Usage);
+        let system: Vec<String> = ["--release", "21", "--system", "h"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let options = crate::options::parse(Mode::Ecj, system.clone()).unwrap();
+        assert_eq!(
+            validate(&options, 21, None, false).1,
+            Outcome::Ok(Levels {
+                source: 21,
+                target: 21,
+                release: Some(21)
+            })
+        );
+        let options = crate::options::parse(Mode::Javac, system).unwrap();
+        assert_eq!(validate(&options, 21, None, false).1, Outcome::Usage);
     }
 
     #[test]

@@ -1137,14 +1137,12 @@ fn ecj_release_with_system_drains_one_problem_and_prints_usage() {
         + &String::from_utf8_lossy(&output.stdout);
     assert!(!output.status.success(), "{text}");
     assert!(
-        text.contains("option --system is not supported when --release is used"),
+        text.contains("invalid location for system libraries: none"),
         "{text}"
     );
-    assert_eq!(text.matches("1 problem (1 error)").count(), 1, "{text}");
-    assert!(
-        text.contains("Usage: ecj <options> <source files>"),
-        "{text}"
-    );
+    assert!(!text.contains("1 problem"), "{text}");
+    assert!(!text.contains("Usage: ecj"), "{text}");
+    assert!(!text.contains("internal compiler error"), "{text}");
 }
 
 #[test]
@@ -1172,4 +1170,104 @@ fn ecj_module_source_path_without_destination_drains_one_problem() {
     );
     assert_eq!(text.matches("1 problem (1 error)").count(), 1, "{text}");
     assert!(!text.contains("Usage: ecj"), "{text}");
+}
+
+#[test]
+fn ecj_system_none_alone_is_an_invalid_location() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args(["--mode=ecj", "--system", "none", "-d", "out", "Plain.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains("invalid location for system libraries: none"),
+        "{text}"
+    );
+    assert!(!text.contains("1 problem"), "{text}");
+    assert!(!text.contains("internal compiler error"), "{text}");
+    assert!(!work.path().join("out/Plain.class").exists(), "{text}");
+}
+
+#[test]
+fn ecj_release8_with_bootclasspath_compiles() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let boot = work.path().display().to_string();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "8",
+            "-bootclasspath",
+            boot.as_str(),
+            "-d",
+            "out",
+            "Plain.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        !text.contains("is not supported when --release is used"),
+        "{text}"
+    );
+    let class = std::fs::read(work.path().join("out/Plain.class")).unwrap();
+    assert_eq!(u16::from_be_bytes([class[6], class[7]]), 52);
+}
+
+#[test]
+fn ecj_release_with_valid_system_compiles() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let release = jdk.feature.to_string();
+    let home = jdk.home.display().to_string();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args([
+            "--mode=ecj",
+            "--release",
+            release.as_str(),
+            "--system",
+            home.as_str(),
+            "-d",
+            "out",
+            "Plain.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        !text.contains("is not supported when --release is used"),
+        "{text}"
+    );
+    assert!(!text.contains("invalid location"), "{text}");
+    assert!(work.path().join("out/Plain.class").exists(), "{text}");
 }

@@ -575,9 +575,14 @@ fn compile(
         && home != "none"
         && !pipeline::valid_system(std::path::Path::new(home))
     {
-        let diagnostic = Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)
-            .arg("--system")
-            .arg(merapi_diag::display_path_str(home));
+        let diagnostic = if options.mode == Mode::Ecj {
+            Diagnostic::error(messages::HOST_MESSAGE)
+                .arg(crate::ecj::bind("configure.invalidSystem", &[home]))
+        } else {
+            Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)
+                .arg("--system")
+                .arg(merapi_diag::display_path_str(home))
+        };
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
         return ExitCode::CommandLine;
     }
