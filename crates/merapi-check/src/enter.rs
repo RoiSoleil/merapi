@@ -2874,6 +2874,7 @@ impl Sources {
         if let Some(cycles) = self.cycles.get() {
             if cycles.cyclic.get(index).copied().unwrap_or(false)
                 || cycles.bad_supertype.get(index).copied().unwrap_or(false)
+                || cycles.erroneous.get(index).copied().unwrap_or(false)
             {
                 superclass = None;
                 interfaces.clear();

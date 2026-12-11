@@ -1,6 +1,6 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{ClassId, Model};
-use merapi_span::Symbol;
+use merapi_span::{Span, Symbol};
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::enter::{NestKind, Sources, decl_keyword_pos, node_span};
@@ -10,12 +10,20 @@ use crate::messages;
 pub struct Cycles {
     pub cyclic: Vec<bool>,
     pub bad_supertype: Vec<bool>,
+    pub erroneous: Vec<bool>,
     pub errors: Vec<(usize, Diagnostic)>,
 }
 
 struct Frame {
     class: usize,
     attrib_done: usize,
+}
+
+#[derive(Clone)]
+struct RecordedEdge {
+    target: Res,
+    is_super: bool,
+    appended: bool,
 }
 
 #[derive(Clone)]
@@ -41,6 +49,7 @@ struct Checker<'a> {
     state: Vec<u8>,
     file_state: Vec<u8>,
     frames: Vec<Frame>,
+    appended: Vec<Vec<RecordedEdge>>,
     seen: Vec<usize>,
     binaries: Vec<ClassId>,
     acyclic_binaries: rustc_hash::FxHashSet<ClassId>,
@@ -362,6 +371,48 @@ impl Checker<'_> {
         }
     }
 
+    fn attrib_edges(&self, c: usize) -> Vec<(ast::Type, bool, bool)> {
+        let Some(decl) = self.sources.decl(c) else {
+            return Vec::new();
+        };
+        match &decl {
+            ast::TypeDecl::ClassDecl(d) => {
+                let mut out: Vec<(ast::Type, bool, bool)> = d
+                    .extends_clause()
+                    .iter()
+                    .flat_map(|e| e.types())
+                    .map(|t| (t, false, true))
+                    .collect();
+                out.extend(
+                    d.implements_clause()
+                        .iter()
+                        .flat_map(|i| i.types())
+                        .map(|t| (t, true, false)),
+                );
+                out
+            }
+            ast::TypeDecl::InterfaceDecl(d) => d
+                .extends_clause()
+                .iter()
+                .flat_map(|e| e.types())
+                .map(|t| (t, true, false))
+                .collect(),
+            ast::TypeDecl::EnumDecl(d) => d
+                .implements_clause()
+                .iter()
+                .flat_map(|i| i.types())
+                .map(|t| (t, true, false))
+                .collect(),
+            ast::TypeDecl::RecordDecl(d) => d
+                .implements_clause()
+                .iter()
+                .flat_map(|i| i.types())
+                .map(|t| (t, true, false))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     fn scan_edges(&self, c: usize) -> Vec<(usize, ast::Type)> {
         let Some(decl) = self.sources.decl(c) else {
             return Vec::new();
@@ -388,20 +439,67 @@ impl Checker<'_> {
         }
     }
 
-    fn note_cyclic(&mut self, c: usize) {
+    fn poison_targets(&self, c: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        if self.state[c] == 2 {
+            for e in &self.appended[c] {
+                if e.appended
+                    && let Res::Class(y) = e.target
+                {
+                    out.push(y);
+                }
+            }
+        } else if self.state[c] == 1 {
+            let done = self
+                .frames
+                .iter()
+                .rev()
+                .find(|frame| frame.class == c)
+                .map_or(0, |frame| frame.attrib_done);
+            if done >= 1 {
+                for e in &self.appended[c] {
+                    if e.is_super
+                        && e.appended
+                        && let Res::Class(y) = e.target
+                    {
+                        out.push(y);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn note_cyclic_at(&mut self, c: usize, at: Span) {
+        let targets = self.poison_targets(c);
         self.error_found = true;
         self.out.cyclic[c] = true;
         self.erroneous[c] = true;
+        self.out.erroneous[c] = true;
         self.acyclic[c] = true;
+        let shown = self.display(c);
+        let d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
+            .arg(shown)
+            .at(at);
+        self.out.errors.push((c, d));
+        for y in targets {
+            self.erroneous[y] = true;
+            self.out.erroneous[y] = true;
+        }
+    }
+
+    fn note_cyclic(&mut self, c: usize) {
         let class = &self.sources.classes()[c];
         if let Some(decl) = self.sources.decl(c) {
             let file = self.sources.files[class.file].file;
             let at = node_span(file, decl_keyword_pos(&decl), decl.syntax());
-            let shown = self.display(c);
-            let d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
-                .arg(shown)
-                .at(at);
-            self.out.errors.push((c, d));
+            self.note_cyclic_at(c, at);
+        } else {
+            self.error_found = true;
+            self.out.cyclic[c] = true;
+            self.erroneous[c] = true;
+            self.out.erroneous[c] = true;
+            self.acyclic[c] = true;
         }
     }
 
@@ -409,7 +507,7 @@ impl Checker<'_> {
         match res {
             Res::Class(i) => {
                 let i = *i;
-                if self.state[i] == 0 {
+                if self.erroneous[i] || self.state[i] == 0 {
                     self.partial = true;
                 } else {
                     self.scan_class(i);
@@ -470,6 +568,74 @@ impl Checker<'_> {
         if !local_partial && !local_error {
             self.acyclic_binaries.insert(c);
         }
+    }
+
+    fn filled_targets(&self, z: usize) -> Vec<Res> {
+        let mut out = Vec::new();
+        let mut super_target = None;
+        if self.state[z] == 2 {
+            for e in &self.appended[z] {
+                if !e.appended {
+                    continue;
+                }
+                if e.is_super {
+                    super_target = Some(e.target.clone());
+                } else {
+                    out.push(e.target.clone());
+                }
+            }
+        } else if self.state[z] == 1 {
+            let done = self
+                .frames
+                .iter()
+                .rev()
+                .find(|frame| frame.class == z)
+                .map_or(0, |frame| frame.attrib_done);
+            if done >= 1 {
+                for e in &self.appended[z] {
+                    if e.is_super && e.appended {
+                        super_target = Some(e.target.clone());
+                    }
+                }
+            }
+        }
+        if let Some(t) = super_target {
+            out.push(t);
+        }
+        let class = &self.sources.classes()[z];
+        if class.kind == NestKind::Member
+            && let Some(o) = class.outer
+        {
+            out.push(Res::Class(o));
+        }
+        out
+    }
+
+    fn internal_visit(&mut self, res: &Res, locked: &mut Vec<usize>, at: &Span) {
+        let Res::Class(z) = res else {
+            return;
+        };
+        let z = *z;
+        if self.acyclic[z] {
+            return;
+        }
+        if locked.contains(&z) {
+            self.note_cyclic_at(z, *at);
+            return;
+        }
+        if self.erroneous[z] {
+            return;
+        }
+        locked.push(z);
+        for t in self.filled_targets(z) {
+            self.internal_visit(&t, locked, at);
+        }
+        locked.pop();
+    }
+
+    fn internal_check(&mut self, res: &Res, at: &Span) {
+        let mut locked = Vec::new();
+        self.internal_visit(res, &mut locked, at);
     }
 
     fn scan_class(&mut self, c: usize) {
@@ -680,7 +846,7 @@ impl Checker<'_> {
         for q in self.qualifier_classes(c) {
             self.complete_hierarchy(q);
         }
-        for ty in supertype_nodes(self.sources, c) {
+        for (ty, expected_interface, is_super) in self.attrib_edges(c) {
             if let Some(ct) = class_type(&ty) {
                 let res = self.resolve(&ct, c, &mut Vec::new());
                 let mut target_before = false;
@@ -695,6 +861,33 @@ impl Checker<'_> {
                         self.complete_binary(binary);
                     }
                     _ => {}
+                }
+                let class_returned = match &res {
+                    Res::Class(t) => {
+                        !self.erroneous[*t]
+                            && self.sources.classes()[*t].is_interface == expected_interface
+                    }
+                    Res::Binary(b) => self
+                        .model
+                        .complete(*b)
+                        .map(|i| i.is_interface() == expected_interface)
+                        .unwrap_or(true),
+                    _ => false,
+                };
+                self.appended[c].push(RecordedEdge {
+                    target: res.clone(),
+                    is_super,
+                    appended: class_returned,
+                });
+                if class_returned {
+                    let class = &self.sources.classes()[c];
+                    let file = self.sources.files[class.file].file;
+                    let pos = ct.name().map_or_else(
+                        || ct.syntax().text_range().start(),
+                        |t| t.text_range().start(),
+                    );
+                    let at = node_span(file, pos, ct.syntax());
+                    self.internal_check(&res, &at);
                 }
                 if let Res::Class(target) = res
                     && (self.out.cyclic[target]
@@ -740,6 +933,7 @@ impl Sources {
             state: vec![0; n],
             file_state: vec![0; self.files.len()],
             frames: Vec::new(),
+            appended: vec![Vec::new(); n],
             seen: Vec::new(),
             binaries: Vec::new(),
             acyclic_binaries: rustc_hash::FxHashSet::default(),
@@ -748,6 +942,7 @@ impl Sources {
             out: Cycles {
                 cyclic: vec![false; n],
                 bad_supertype: vec![false; n],
+                erroneous: vec![false; n],
                 errors: Vec::new(),
             },
         };
