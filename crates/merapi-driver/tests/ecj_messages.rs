@@ -1271,3 +1271,265 @@ fn ecj_release_with_valid_system_compiles() {
     assert!(!text.contains("invalid location"), "{text}");
     assert!(work.path().join("out/Plain.class").exists(), "{text}");
 }
+
+fn ecj_full_text(file_name: &str, source: &str) -> Option<String> {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return None;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join(file_name), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d", "none", file_name])
+        .output()
+        .unwrap();
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    let canonical =
+        std::fs::canonicalize(work.path()).unwrap_or_else(|_| work.path().to_path_buf());
+    for root in [canonical, work.path().to_path_buf()] {
+        text = text.replace(&format!("{}/", root.display()), "");
+        text = text.replace(&format!("{}\\", root.display()), "");
+    }
+    Some(text.replace("\r\n", "\n"))
+}
+
+#[test]
+fn hierarchy_cycles_read_like_ecj() {
+    let expected = |lines: &[&str]| -> String {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
+    };
+    let Some(text) = ecj_full_text(
+        "D1.java",
+        "class A extends B {}\nclass B extends A {}\nclass C extends B {}\nclass D extends C {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in D1.java (at line 1)",
+            "\tclass A extends B {}",
+            "\t      ^",
+            "The hierarchy of the type A is inconsistent",
+            "----------",
+            "2. ERROR in D1.java (at line 2)",
+            "\tclass B extends A {}",
+            "\t                ^",
+            "Cycle detected: a cycle exists in the type hierarchy between B and A",
+            "----------",
+            "3. ERROR in D1.java (at line 3)",
+            "\tclass C extends B {}",
+            "\t      ^",
+            "The hierarchy of the type C is inconsistent",
+            "----------",
+            "4. ERROR in D1.java (at line 4)",
+            "\tclass D extends C {}",
+            "\t      ^",
+            "The hierarchy of the type D is inconsistent",
+            "----------",
+            "4 problems (4 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "D5.java",
+        "interface A extends C {}\ninterface B extends C {}\ninterface C extends A, B {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in D5.java (at line 1)",
+            "\tinterface A extends C {}",
+            "\t          ^",
+            "The hierarchy of the type A is inconsistent",
+            "----------",
+            "2. ERROR in D5.java (at line 2)",
+            "\tinterface B extends C {}",
+            "\t                    ^",
+            "Cycle detected: a cycle exists in the type hierarchy between B and C",
+            "----------",
+            "3. ERROR in D5.java (at line 3)",
+            "\tinterface C extends A, B {}",
+            "\t                    ^",
+            "Cycle detected: a cycle exists in the type hierarchy between C and A",
+            "----------",
+            "3 problems (3 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "D7.java",
+        "class Outer {\n  static class A extends Outer.B {}\n  static class B extends Outer.A {}\n}\nclass C extends Outer.A {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in D7.java (at line 2)",
+            "\tstatic class A extends Outer.B {}",
+            "\t             ^",
+            "The hierarchy of the type A is inconsistent",
+            "----------",
+            "2. ERROR in D7.java (at line 3)",
+            "\tstatic class B extends Outer.A {}",
+            "\t                       ^^^^^^^",
+            "Cycle detected: a cycle exists in the type hierarchy between Outer.B and Outer.A",
+            "----------",
+            "3. ERROR in D7.java (at line 5)",
+            "\tclass C extends Outer.A {}",
+            "\t      ^",
+            "The hierarchy of the type C is inconsistent",
+            "----------",
+            "3 problems (3 errors)",
+        ])
+    );
+    assert!(!text.contains("cannot be resolved"), "{text}");
+    assert!(!text.contains("cannot find"), "{text}");
+    let Some(text) = ecj_full_text(
+        "REV.java",
+        "interface I1 extends K1 {}\ninterface K1 extends I1 {}\ninterface P1 extends P1 {}\ninterface P2 extends P2 {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in REV.java (at line 1)",
+            "\tinterface I1 extends K1 {}",
+            "\t          ^^",
+            "The hierarchy of the type I1 is inconsistent",
+            "----------",
+            "2. ERROR in REV.java (at line 2)",
+            "\tinterface K1 extends I1 {}",
+            "\t                     ^^",
+            "Cycle detected: a cycle exists in the type hierarchy between K1 and I1",
+            "----------",
+            "3. ERROR in REV.java (at line 3)",
+            "\tinterface P1 extends P1 {}",
+            "\t                     ^^",
+            "Cycle detected: the type P1 cannot extend/implement itself or one of its own member types",
+            "----------",
+            "4. ERROR in REV.java (at line 4)",
+            "\tinterface P2 extends P2 {}",
+            "\t                     ^^",
+            "Cycle detected: the type P2 cannot extend/implement itself or one of its own member types",
+            "----------",
+            "4 problems (4 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "DENSE.java",
+        "interface C extends C, A {}\ninterface A extends C, A {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in DENSE.java (at line 1)",
+            "\tinterface C extends C, A {}",
+            "\t                    ^",
+            "Cycle detected: the type C cannot extend/implement itself or one of its own member types",
+            "----------",
+            "2. ERROR in DENSE.java (at line 2)",
+            "\tinterface A extends C, A {}",
+            "\t                    ^",
+            "Cycle detected: a cycle exists in the type hierarchy between A and C",
+            "----------",
+            "3. ERROR in DENSE.java (at line 2)",
+            "\tinterface A extends C, A {}",
+            "\t                       ^",
+            "Cycle detected: the type A cannot extend/implement itself or one of its own member types",
+            "----------",
+            "3 problems (3 errors)",
+        ])
+    );
+}
+
+#[test]
+fn binary_hierarchy_cycles_read_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    };
+    let javac = jdk
+        .home
+        .join("bin")
+        .join(if cfg!(windows) { "javac.exe" } else { "javac" });
+    let compile = |args: &[&str]| {
+        let output = Command::new(&javac)
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    write("stub-b/B.java", "class B {}\n");
+    compile(&["-d", "stub-b-classes", "stub-b/B.java"]);
+    write("a/A.java", "class A extends B {}\n");
+    compile(&["-cp", "stub-b-classes", "-d", "a-classes", "a/A.java"]);
+    write("stub-a/A.java", "class A {}\n");
+    compile(&["-d", "stub-a-classes", "stub-a/A.java"]);
+    write("b/B.java", "class B extends A {}\n");
+    compile(&["-cp", "stub-a-classes", "-d", "b-classes", "b/B.java"]);
+    std::fs::create_dir_all(root.join("lib")).unwrap();
+    std::fs::copy(root.join("a-classes/A.class"), root.join("lib/A.class")).unwrap();
+    std::fs::copy(root.join("b-classes/B.class"), root.join("lib/B.class")).unwrap();
+    let run = |file_name: &str, source: &str| -> String {
+        write(file_name, source);
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .args([
+                "--mode=ecj",
+                "--release",
+                "21",
+                "-cp",
+                "lib",
+                "-d",
+                "none",
+                file_name,
+            ])
+            .output()
+            .unwrap();
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        for prefix in [canonical, root.to_path_buf()] {
+            text = text.replace(&format!("{}/", prefix.display()), "");
+            text = text.replace(&format!("{}\\", prefix.display()), "");
+        }
+        text.replace("\r\n", "\n")
+    };
+    assert_eq!(
+        run("V1.java", "class A extends B {}\n"),
+        "----------\n1. ERROR in V1.java (at line 1)\n\tclass A extends B {}\n\t                ^\nCycle detected: a cycle exists in the type hierarchy between A and B\n----------\n1 problem (1 error)\n"
+    );
+    assert_eq!(
+        run("V3.java", "class C extends A {}\n"),
+        "----------\n1. ERROR in V3.java (at line 1)\n\tclass C extends A {}\n\t      ^\nThe hierarchy of the type C is inconsistent\n----------\n1 problem (1 error)\n"
+    );
+}

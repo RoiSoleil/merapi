@@ -3,7 +3,7 @@ use merapi_model::{ClassId, Model};
 use merapi_span::{Span, Symbol};
 use merapi_syntax::ast::{self, AstNode};
 
-use crate::enter::{NestKind, Sources, decl_keyword_pos, node_span};
+use crate::enter::{NestKind, Sources, decl_keyword_pos, decl_name, node_span, token_span};
 use crate::messages;
 
 #[derive(Default)]
@@ -55,7 +55,17 @@ struct Checker<'a> {
     acyclic_binaries: rustc_hash::FxHashSet<ClassId>,
     error_found: bool,
     partial: bool,
+    ecj_state: Vec<u8>,
+    ecj_tag: Vec<bool>,
+    ecj_tag_binaries: rustc_hash::FxHashSet<ClassId>,
     out: Cycles,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EcjWalk {
+    Clean,
+    Tagged,
+    Cycle,
 }
 
 pub(crate) fn supertype_nodes(sources: &Sources, index: usize) -> Vec<ast::Type> {
@@ -477,11 +487,13 @@ impl Checker<'_> {
         self.erroneous[c] = true;
         self.out.erroneous[c] = true;
         self.acyclic[c] = true;
-        let shown = self.display(c);
-        let d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
-            .arg(shown)
-            .at(at);
-        self.out.errors.push((c, d));
+        if !self.sources.options.ecj.active {
+            let shown = self.display(c);
+            let d = Diagnostic::error(messages::CYCLIC_INHERITANCE)
+                .arg(shown)
+                .at(at);
+            self.out.errors.push((c, d));
+        }
         for y in targets {
             self.erroneous[y] = true;
             self.out.erroneous[y] = true;
@@ -903,11 +915,13 @@ impl Checker<'_> {
                         |t| t.text_range().start(),
                     );
                     let at = node_span(file, pos, ct.syntax());
-                    let d = Diagnostic::error(messages::CANT_RESOLVE_TYPE)
-                        .arg(simple)
-                        .arg(location)
-                        .at(at);
-                    self.out.errors.push((c, d));
+                    if !self.sources.options.ecj.active {
+                        let d = Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                            .arg(simple)
+                            .arg(location)
+                            .at(at);
+                        self.out.errors.push((c, d));
+                    }
                     self.out.bad_supertype[c] = true;
                 }
             }
@@ -918,6 +932,304 @@ impl Checker<'_> {
         self.state[c] = 2;
         self.frames.pop();
         self.fresh_check(c);
+    }
+
+    fn ecj_readable(&self, index: usize) -> String {
+        let classes = self.sources.classes();
+        let mut parts = Vec::new();
+        let mut current = Some(index);
+        while let Some(i) = current {
+            let name = classes[i].simple_name.to_string();
+            if !name.is_empty() {
+                parts.push(name);
+            }
+            current = classes[i].outer;
+        }
+        parts.reverse();
+        parts.join(".")
+    }
+
+    fn ecj_ref_span(&self, c: usize, ct: &ast::ClassType) -> merapi_span::Span {
+        let class = &self.sources.classes()[c];
+        let file = self.sources.files[class.file].file;
+        node_span(file, ct.syntax().text_range().start(), ct.syntax())
+    }
+
+    fn ecj_active_enclosing(&self, t: usize) -> Option<usize> {
+        let classes = self.sources.classes();
+        if classes[t].kind != NestKind::Member {
+            return None;
+        }
+        let mut current = classes[t].outer;
+        while let Some(o) = current {
+            if self.ecj_state[o] == 1 {
+                return Some(o);
+            }
+            current = classes[o].outer;
+        }
+        None
+    }
+
+    fn ecj_visit_enclosing(&mut self, t: usize) {
+        let classes = self.sources.classes();
+        if classes[t].kind != NestKind::Member {
+            return;
+        }
+        let mut chain = Vec::new();
+        let mut current = classes[t].outer;
+        while let Some(o) = current {
+            chain.push(o);
+            current = classes[o].outer;
+        }
+        chain.reverse();
+        for o in chain {
+            self.ecj_visit(o);
+        }
+    }
+
+    fn ecj_binary_readable(&self, id: ClassId) -> String {
+        let internal = self.model.class_name(id).to_string();
+        let simple = internal.rsplit('/').next().unwrap_or(&internal);
+        simple.replace('$', ".")
+    }
+
+    fn ecj_is_source(&self, res: &Res, s: usize) -> bool {
+        match res {
+            Res::Class(i) => *i == s,
+            Res::Binary(id) => match self.sources.class_index(*id) {
+                Some(i) => i == s,
+                None => {
+                    self.model.class_name(*id)
+                        == self.model.class_name(self.sources.classes()[s].id)
+                }
+            },
+            _ => false,
+        }
+    }
+
+    fn ecj_chain_active(&self, p: usize) -> bool {
+        for ty in supertype_nodes(self.sources, p) {
+            let Some(ct) = class_type(&ty) else {
+                continue;
+            };
+            if let Res::Class(q) = self.resolve(&ct, p, &mut Vec::new()) {
+                let mut current = Some(q);
+                while let Some(o) = current {
+                    if self.ecj_state[o] == 1 {
+                        return true;
+                    }
+                    current = self.sources.classes()[o].outer;
+                }
+            }
+        }
+        false
+    }
+
+    fn ecj_detect_binary(
+        &mut self,
+        s: usize,
+        cur: Res,
+        at: merapi_span::Span,
+        stack: &mut rustc_hash::FxHashSet<ClassId>,
+        memo: &mut rustc_hash::FxHashMap<ClassId, EcjWalk>,
+    ) -> EcjWalk {
+        match cur {
+            Res::Binary(bid) => {
+                if self.ecj_tag_binaries.contains(&bid) {
+                    return EcjWalk::Tagged;
+                }
+                if stack.contains(&bid) {
+                    self.ecj_tag_binaries.insert(bid);
+                    return EcjWalk::Tagged;
+                }
+                if let Some(out) = memo.get(&bid) {
+                    return *out;
+                }
+                if stack.len() > 256 {
+                    return EcjWalk::Clean;
+                }
+                stack.insert(bid);
+                let mut acc = EcjWalk::Clean;
+                for parent in self.supertypes(&Res::Binary(bid), &mut Vec::new()) {
+                    if self.ecj_is_source(&parent, s) {
+                        self.ecj_tag[s] = true;
+                        self.ecj_tag_binaries.insert(bid);
+                        let first = self.ecj_readable(s);
+                        let second = self.ecj_binary_readable(bid);
+                        let d = Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
+                            .arg(first)
+                            .arg(second)
+                            .at(at);
+                        self.out.errors.push((s, d));
+                        stack.remove(&bid);
+                        memo.insert(bid, EcjWalk::Cycle);
+                        return EcjWalk::Cycle;
+                    }
+                    match self.ecj_detect_binary(s, parent, at, stack, memo) {
+                        EcjWalk::Cycle => {
+                            self.ecj_tag_binaries.insert(bid);
+                            acc = EcjWalk::Cycle;
+                        }
+                        EcjWalk::Tagged => {
+                            self.ecj_tag_binaries.insert(bid);
+                            if matches!(acc, EcjWalk::Clean) {
+                                acc = EcjWalk::Tagged;
+                            }
+                        }
+                        EcjWalk::Clean => {}
+                    }
+                }
+                stack.remove(&bid);
+                memo.insert(bid, acc);
+                acc
+            }
+            Res::Class(p) => {
+                if p == s {
+                    return EcjWalk::Clean;
+                }
+                if self.ecj_state[p] == 1 && self.ecj_chain_active(p) {
+                    self.ecj_tag[s] = true;
+                    self.ecj_tag[p] = true;
+                    let first = self.ecj_readable(s);
+                    let second = self.ecj_readable(p);
+                    let d = Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
+                        .arg(first)
+                        .arg(second)
+                        .at(at);
+                    self.out.errors.push((s, d));
+                    return EcjWalk::Cycle;
+                }
+                if self.ecj_state[p] == 0 {
+                    self.ecj_visit(p);
+                }
+                if self.ecj_tag[p] {
+                    EcjWalk::Tagged
+                } else {
+                    EcjWalk::Clean
+                }
+            }
+            _ => EcjWalk::Clean,
+        }
+    }
+
+    fn ecj_visit(&mut self, c: usize) {
+        if self.ecj_state[c] != 0 {
+            return;
+        }
+        self.ecj_state[c] = 1;
+        let mut no_problems = true;
+        for ty in supertype_nodes(self.sources, c) {
+            let Some(ct) = class_type(&ty) else {
+                continue;
+            };
+            let res = self.resolve(&ct, c, &mut Vec::new());
+            match res {
+                Res::Class(t) => {
+                    if t == c {
+                        self.ecj_tag[c] = true;
+                        no_problems = false;
+                        let at = self.ecj_ref_span(c, &ct);
+                        let arg = self.ecj_readable(c);
+                        let d = Diagnostic::error(messages::HIERARCHY_CIRCULARITY_SELF_REFERENCE)
+                            .arg(arg)
+                            .at(at);
+                        self.out.errors.push((c, d));
+                    } else if let Some(enc) = self.ecj_active_enclosing(t) {
+                        self.ecj_tag[c] = true;
+                        self.ecj_tag[enc] = true;
+                        no_problems = false;
+                        let at = self.ecj_ref_span(c, &ct);
+                        let d = if enc == c {
+                            let arg = self.ecj_readable(c);
+                            Diagnostic::error(messages::HIERARCHY_CIRCULARITY_SELF_REFERENCE)
+                                .arg(arg)
+                                .at(at)
+                        } else {
+                            let first = self.ecj_readable(c);
+                            let second = self.ecj_readable(enc);
+                            Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
+                                .arg(first)
+                                .arg(second)
+                                .at(at)
+                        };
+                        self.out.errors.push((c, d));
+                    } else if self.ecj_state[t] == 1 {
+                        self.ecj_tag[c] = true;
+                        self.ecj_tag[t] = true;
+                        no_problems = false;
+                        let at = self.ecj_ref_span(c, &ct);
+                        let first = self.ecj_readable(c);
+                        let second = self.ecj_readable(t);
+                        let d = Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
+                            .arg(first)
+                            .arg(second)
+                            .at(at);
+                        self.out.errors.push((c, d));
+                    } else {
+                        self.ecj_visit_enclosing(t);
+                        self.ecj_visit(t);
+                        if self.ecj_tag[t] {
+                            self.ecj_tag[c] = true;
+                        }
+                    }
+                }
+                Res::Binary(b) => {
+                    let at = self.ecj_ref_span(c, &ct);
+                    let mut stack = rustc_hash::FxHashSet::default();
+                    let mut memo = rustc_hash::FxHashMap::default();
+                    match self.ecj_detect_binary(c, Res::Binary(b), at, &mut stack, &mut memo) {
+                        EcjWalk::Cycle => {
+                            no_problems = false;
+                        }
+                        EcjWalk::Tagged => {
+                            self.ecj_tag[c] = true;
+                        }
+                        EcjWalk::Clean => {}
+                    }
+                }
+                Res::Package(_) | Res::Other => {
+                    self.ecj_tag[c] = true;
+                    no_problems = false;
+                    if let Some(q) = ct.qualifier()
+                        && let Res::Class(owner) = self.resolve(&q, c, &mut Vec::new())
+                        && self.ecj_state[owner] == 1
+                    {
+                        self.ecj_tag[owner] = true;
+                        let at = self.ecj_ref_span(c, &ct);
+                        let d = if owner == c {
+                            let arg = self.ecj_readable(c);
+                            Diagnostic::error(messages::HIERARCHY_CIRCULARITY_SELF_REFERENCE)
+                                .arg(arg)
+                                .at(at)
+                        } else {
+                            let first = self.ecj_readable(c);
+                            let second = self.ecj_readable(owner);
+                            Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
+                                .arg(first)
+                                .arg(second)
+                                .at(at)
+                        };
+                        self.out.errors.push((c, d));
+                    }
+                }
+            }
+        }
+        self.ecj_state[c] = 2;
+        if no_problems && self.ecj_tag[c] {
+            let at = self.sources.decl(c).and_then(|decl| {
+                let token = decl_name(&decl)?;
+                let class = &self.sources.classes()[c];
+                let file = self.sources.files[class.file].file;
+                Some(token_span(file, &token))
+            });
+            if let Some(at) = at {
+                let arg = self.sources.classes()[c].simple_name.to_string();
+                let d = Diagnostic::error(messages::HIERARCHY_HAS_PROBLEMS)
+                    .arg(arg)
+                    .at(at);
+                self.out.errors.push((c, d));
+            }
+        }
     }
 }
 
@@ -939,6 +1251,9 @@ impl Sources {
             acyclic_binaries: rustc_hash::FxHashSet::default(),
             error_found: false,
             partial: false,
+            ecj_state: vec![0; n],
+            ecj_tag: vec![false; n],
+            ecj_tag_binaries: rustc_hash::FxHashSet::default(),
             out: Cycles {
                 cyclic: vec![false; n],
                 bad_supertype: vec![false; n],
@@ -953,6 +1268,17 @@ impl Sources {
             } else if self.classes()[c].kind != NestKind::Anonymous {
                 let _read = merapi_model::ReadUnit::enter_phase(model, 2, c);
                 checker.complete_hierarchy(c);
+            }
+        }
+        if self.options.ecj.active {
+            for c in 0..n {
+                if self.classes()[c].kind == NestKind::Local {
+                    let _read = self.local_enter_unit(model, c);
+                    checker.ecj_visit(c);
+                } else if self.classes()[c].kind != NestKind::Anonymous {
+                    let _read = merapi_model::ReadUnit::enter_phase(model, 2, c);
+                    checker.ecj_visit(c);
+                }
             }
         }
         checker.out

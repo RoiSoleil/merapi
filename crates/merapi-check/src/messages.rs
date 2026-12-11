@@ -544,6 +544,30 @@ pub const CYCLIC_INHERITANCE: MessageKey = MessageKey {
     raw: "compiler.err.cyclic.inheritance: {0}",
 };
 
+pub const HIERARCHY_CIRCULARITY_SELF_REFERENCE: MessageKey = MessageKey {
+    code: "M3045",
+    merapi: "Cycle detected: the type {0} cannot extend/implement itself or one of its own member types",
+    javac: "Cycle detected: the type {0} cannot extend/implement itself or one of its own member types",
+    ecj: "Cycle detected: the type {0} cannot extend/implement itself or one of its own member types",
+    raw: "",
+};
+
+pub const HIERARCHY_CIRCULARITY: MessageKey = MessageKey {
+    code: "M3046",
+    merapi: "Cycle detected: a cycle exists in the type hierarchy between {0} and {1}",
+    javac: "Cycle detected: a cycle exists in the type hierarchy between {0} and {1}",
+    ecj: "Cycle detected: a cycle exists in the type hierarchy between {0} and {1}",
+    raw: "",
+};
+
+pub const HIERARCHY_HAS_PROBLEMS: MessageKey = MessageKey {
+    code: "M3047",
+    merapi: "The hierarchy of the type {0} is inconsistent",
+    javac: "The hierarchy of the type {0} is inconsistent",
+    ecj: "The hierarchy of the type {0} is inconsistent",
+    raw: "",
+};
+
 pub const NO_INTERFACE_EXPECTED: MessageKey = MessageKey {
     code: "M2047",
     merapi: "a class cannot extend an interface",

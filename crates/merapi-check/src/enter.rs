@@ -4570,20 +4570,23 @@ impl Sources {
                 import_slots.push((out.len(), file));
             }
         };
-        let cycle_pending: Vec<Diagnostic> = self
-            .cycles
-            .get()
-            .map(|cycles| {
-                cycles
-                    .errors
-                    .iter()
-                    .filter(|(index, _)| {
-                        eager(&self.classes()[*index]) && !self.inside_local(*index)
-                    })
-                    .map(|(_, d)| d.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let cycle_pending: Vec<Diagnostic> = if self.options.ecj.active {
+            Vec::new()
+        } else {
+            self.cycles
+                .get()
+                .map(|cycles| {
+                    cycles
+                        .errors
+                        .iter()
+                        .filter(|(index, _)| {
+                            eager(&self.classes()[*index]) && !self.inside_local(*index)
+                        })
+                        .map(|(_, d)| d.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let mut cycle_remaining = cycle_pending.clone();
         let mut cycle_next = 0;
         for index in 0..self.classes().len() {
