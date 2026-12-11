@@ -287,6 +287,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 d.fallback = inapplicable.into_iter().take(1).collect();
             }
             if d.fallback.is_empty()
+                && exprs
+                    .iter()
+                    .any(|e| e.is_error() && self.bad_arg_types.contains_key(&e.pos))
                 && d.args.get(1).is_some_and(|path| {
                     self.diags.iter().any(|o| {
                         o.key.code == d.key.code && o.args.get(1).is_some_and(|p| p == path)
