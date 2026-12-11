@@ -1035,89 +1035,125 @@ impl Checker<'_> {
         stack: &mut rustc_hash::FxHashSet<ClassId>,
         memo: &mut rustc_hash::FxHashMap<ClassId, EcjWalk>,
     ) -> EcjWalk {
-        match cur {
-            Res::Binary(bid) => {
-                if self.ecj_tag_binaries.contains(&bid) {
-                    return EcjWalk::Tagged;
-                }
-                if stack.contains(&bid) {
-                    self.ecj_tag_binaries.insert(bid);
-                    return EcjWalk::Tagged;
-                }
-                if let Some(out) = memo.get(&bid) {
-                    return *out;
-                }
-                if stack.len() > 256 {
-                    return EcjWalk::Partial;
-                }
-                stack.insert(bid);
-                let mut acc = EcjWalk::Clean;
-                for parent in self.supertypes(&Res::Binary(bid), &mut Vec::new()) {
-                    if self.ecj_is_source(&parent, s) {
-                        self.ecj_tag[s] = true;
-                        self.ecj_tag_binaries.insert(bid);
-                        let first = self.ecj_readable(s);
-                        let second = self.ecj_binary_readable(bid);
-                        let d = Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
-                            .arg(first)
-                            .arg(second)
-                            .at(at);
-                        self.out.errors.push((s, d));
-                        stack.remove(&bid);
-                        memo.insert(bid, EcjWalk::Cycle);
-                        return EcjWalk::Cycle;
+        struct Frame {
+            bid: ClassId,
+            parents: Vec<Res>,
+            index: usize,
+            acc: EcjWalk,
+        }
+        let mut frames: Vec<Frame> = Vec::new();
+        let mut call = Some(cur);
+        let mut ret: Option<EcjWalk> = None;
+        loop {
+            if let Some(out) = ret.take() {
+                let Some(frame) = frames.last_mut() else {
+                    return out;
+                };
+                match out {
+                    EcjWalk::Cycle => {
+                        self.ecj_tag_binaries.insert(frame.bid);
+                        frame.acc = EcjWalk::Cycle;
                     }
-                    match self.ecj_detect_binary(s, parent, at, stack, memo) {
-                        EcjWalk::Cycle => {
+                    EcjWalk::Tagged => {
+                        self.ecj_tag_binaries.insert(frame.bid);
+                        if matches!(frame.acc, EcjWalk::Clean) {
+                            frame.acc = EcjWalk::Tagged;
+                        }
+                    }
+                    EcjWalk::Partial => {
+                        if matches!(frame.acc, EcjWalk::Clean) {
+                            frame.acc = EcjWalk::Partial;
+                        }
+                    }
+                    EcjWalk::Clean => {}
+                }
+            }
+            if let Some(next) = call.take() {
+                match next {
+                    Res::Binary(bid) => {
+                        if self.ecj_tag_binaries.contains(&bid) {
+                            ret = Some(EcjWalk::Tagged);
+                        } else if stack.contains(&bid) {
                             self.ecj_tag_binaries.insert(bid);
-                            acc = EcjWalk::Cycle;
+                            ret = Some(EcjWalk::Tagged);
+                        } else if let Some(out) = memo.get(&bid) {
+                            ret = Some(*out);
+                        } else {
+                            stack.insert(bid);
+                            let parents = self.supertypes(&Res::Binary(bid), &mut Vec::new());
+                            frames.push(Frame {
+                                bid,
+                                parents,
+                                index: 0,
+                                acc: EcjWalk::Clean,
+                            });
                         }
-                        EcjWalk::Tagged => {
-                            self.ecj_tag_binaries.insert(bid);
-                            if matches!(acc, EcjWalk::Clean) {
-                                acc = EcjWalk::Tagged;
+                    }
+                    Res::Class(p) => {
+                        if p == s {
+                            ret = Some(EcjWalk::Clean);
+                        } else if self.ecj_state[p] == 1 && self.ecj_chain_active(p) {
+                            self.ecj_tag[s] = true;
+                            self.ecj_tag[p] = true;
+                            let first = self.ecj_readable(s);
+                            let second = self.ecj_readable(p);
+                            let d = Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
+                                .arg(first)
+                                .arg(second)
+                                .at(at);
+                            self.out.errors.push((s, d));
+                            ret = Some(EcjWalk::Cycle);
+                        } else {
+                            if self.ecj_state[p] == 0 {
+                                self.ecj_visit(p);
                             }
+                            ret = Some(if self.ecj_tag[p] {
+                                EcjWalk::Tagged
+                            } else {
+                                EcjWalk::Clean
+                            });
                         }
-                        EcjWalk::Partial => {
-                            if matches!(acc, EcjWalk::Clean) {
-                                acc = EcjWalk::Partial;
-                            }
-                        }
-                        EcjWalk::Clean => {}
+                    }
+                    _ => {
+                        ret = Some(EcjWalk::Clean);
                     }
                 }
+                continue;
+            }
+            let Some(frame) = frames.last_mut() else {
+                return EcjWalk::Clean;
+            };
+            if frame.index >= frame.parents.len() {
+                let bid = frame.bid;
+                let acc = frame.acc;
+                frames.pop();
                 stack.remove(&bid);
                 if acc != EcjWalk::Partial {
                     memo.insert(bid, acc);
                 }
-                acc
+                ret = Some(acc);
+                continue;
             }
-            Res::Class(p) => {
-                if p == s {
-                    return EcjWalk::Clean;
-                }
-                if self.ecj_state[p] == 1 && self.ecj_chain_active(p) {
-                    self.ecj_tag[s] = true;
-                    self.ecj_tag[p] = true;
-                    let first = self.ecj_readable(s);
-                    let second = self.ecj_readable(p);
-                    let d = Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
-                        .arg(first)
-                        .arg(second)
-                        .at(at);
-                    self.out.errors.push((s, d));
-                    return EcjWalk::Cycle;
-                }
-                if self.ecj_state[p] == 0 {
-                    self.ecj_visit(p);
-                }
-                if self.ecj_tag[p] {
-                    EcjWalk::Tagged
-                } else {
-                    EcjWalk::Clean
-                }
+            let bid = frame.bid;
+            let parent = frame.parents[frame.index].clone();
+            frame.index += 1;
+            if self.ecj_is_source(&parent, s) {
+                self.ecj_tag[s] = true;
+                self.ecj_tag_binaries.insert(bid);
+                let first = self.ecj_readable(s);
+                let second = self.ecj_binary_readable(bid);
+                let d = Diagnostic::error(messages::HIERARCHY_CIRCULARITY)
+                    .arg(first)
+                    .arg(second)
+                    .at(at);
+                self.out.errors.push((s, d));
+                frames.pop();
+                stack.remove(&bid);
+                memo.insert(bid, EcjWalk::Cycle);
+                ret = Some(EcjWalk::Cycle);
+                continue;
             }
-            _ => EcjWalk::Clean,
+            call = Some(parent);
         }
     }
 

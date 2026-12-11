@@ -2268,4 +2268,28 @@ fn binary_hierarchy_cycles_read_like_ecj() {
         run("VShallow.java", "class S extends M {}\n", "libdeep"),
         "----------\n1. ERROR in VShallow.java (at line 1)\n\tclass S extends M {}\n\t                ^\nCycle detected: a cycle exists in the type hierarchy between S and T\n----------\n1 problem (1 error)\n"
     );
+    std::fs::create_dir_all(root.join("libpure")).unwrap();
+    let write_pure = |name: &str, bytes: Vec<u8>| {
+        std::fs::write(root.join(format!("libpure/{name}.class")), bytes).unwrap();
+    };
+    for i in 0..253 {
+        let next = if i + 1 < 253 {
+            format!("D{}", i + 1)
+        } else {
+            "M".to_string()
+        };
+        write_pure(
+            &format!("D{i}"),
+            forged_class(&format!("D{i}"), &next, &[], false),
+        );
+    }
+    write_pure("M", forged_class("M", "P", &[], false));
+    write_pure("P", forged_class("P", "Q", &[], false));
+    write_pure("Q", forged_class("Q", "T", &[], false));
+    write_pure("T", forged_class("T", "S", &[], false));
+    write_pure("R", forged_class("R", "D0", &[], false));
+    assert_eq!(
+        run("VPure.java", "class S extends R {}\n", "libpure"),
+        "----------\n1. ERROR in VPure.java (at line 1)\n\tclass S extends R {}\n\t                ^\nCycle detected: a cycle exists in the type hierarchy between S and T\n----------\n1 problem (1 error)\n"
+    );
 }
