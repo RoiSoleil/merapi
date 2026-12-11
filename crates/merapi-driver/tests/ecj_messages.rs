@@ -1008,6 +1008,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
     let work = tempfile::tempdir().unwrap();
     let root = work.path();
     std::fs::create_dir_all(root.join("libsrc/lib")).unwrap();
+    std::fs::create_dir_all(root.join("libsrc/hidden")).unwrap();
     std::fs::create_dir_all(root.join("src/m/p")).unwrap();
     std::fs::write(
         root.join("libsrc/module-info.java"),
@@ -1019,6 +1020,11 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         "package lib;\npublic class Api {}\n",
     )
     .unwrap();
+    std::fs::write(
+        root.join("libsrc/hidden/Hidden.java"),
+        "package hidden;\npublic class Hidden {}\n",
+    )
+    .unwrap();
     let compiled = Command::new(jdk.javac())
         .current_dir(root)
         .args([
@@ -1026,6 +1032,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
             "mods/lib",
             "libsrc/module-info.java",
             "libsrc/lib/Api.java",
+            "libsrc/hidden/Hidden.java",
         ])
         .output()
         .unwrap();
@@ -1054,7 +1061,12 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
     assert!(plain.status.success(), "{text}");
     assert!(root.join("out/Plain.class").is_file(), "{text}");
     std::fs::write(root.join("Main.java"), "public class Main { lib.Api a; }\n").unwrap();
-    for args in [&["--mode=ecj"][..], &["--mode=ecj", "--release", "8"][..]] {
+    for args in [
+        &["--mode=ecj"][..],
+        &["--mode=ecj", "--release", "8"][..],
+        &["--mode=ecj", "--release", "21"][..],
+        &["--mode=ecj", "-source", "17", "-target", "17"][..],
+    ] {
         std::fs::remove_dir_all(root.join("out")).ok();
         let unnamed = Command::new(env!("CARGO_BIN_EXE_merapi"))
             .current_dir(root)
@@ -1068,8 +1080,46 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
             + &String::from_utf8_lossy(&unnamed.stdout);
         assert!(unnamed.status.success(), "{text}");
         assert!(!text.contains("cannot be resolved"), "{text}");
+        assert!(!text.contains("is not accessible"), "{text}");
         assert!(root.join("out/Main.class").is_file(), "{text}");
     }
+    std::fs::write(
+        root.join("Main.java"),
+        "public class Main { hidden.Hidden h; }\n",
+    )
+    .unwrap();
+    std::fs::remove_dir_all(root.join("out")).ok();
+    let hidden = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args(["--mode=ecj", "--release", "21"])
+        .args(["--module-path", "mods", "-d", "out", "Main.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&hidden.stderr).into_owned()
+        + &String::from_utf8_lossy(&hidden.stdout);
+    assert!(!hidden.status.success(), "{text}");
+    assert!(
+        text.contains("The package hidden is not accessible"),
+        "{text}"
+    );
+    assert!(!root.join("out/Main.class").is_file(), "{text}");
+    std::fs::write(root.join("Main.java"), "public class Main { lib.Api a; }\n").unwrap();
+    std::fs::remove_dir_all(root.join("out")).ok();
+    let javac_mode = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env_remove("CLASSPATH")
+        .args(["--release", "21"])
+        .args(["--module-path", "mods", "-d", "out", "Main.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&javac_mode.stderr).into_owned()
+        + &String::from_utf8_lossy(&javac_mode.stdout);
+    assert!(!javac_mode.status.success(), "{text}");
+    assert!(text.contains("is not visible"), "{text}");
+    assert!(!root.join("out/Main.class").is_file(), "{text}");
     std::fs::write(
         root.join("src/m/module-info.java"),
         "module m { requires lib; }\n",

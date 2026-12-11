@@ -80,6 +80,7 @@ pub struct ModelOptions {
     pub modules: ModuleOptions,
     pub multi_release: Option<u32>,
     pub member_annotations: bool,
+    pub unnamed_reads_module_path: bool,
 }
 
 struct ModuleEntry {
@@ -120,6 +121,7 @@ struct ModuleTable {
 pub struct ModuleGraph {
     pub modules: FxHashSet<ModuleId>,
     pub missing: Vec<Symbol>,
+    pub observable: Option<FxHashSet<ModuleId>>,
 }
 
 struct BinaryModule {
@@ -235,6 +237,7 @@ pub struct Model {
     track_reads: std::sync::atomic::AtomicBool,
     fail_complete: Vec<String>,
     member_annotations: bool,
+    unnamed_reads_module_path: bool,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
@@ -462,6 +465,7 @@ impl Model {
             track_reads: std::sync::atomic::AtomicBool::new(false),
             fail_complete: Vec::new(),
             member_annotations: options.member_annotations,
+            unnamed_reads_module_path: options.unnamed_reads_module_path,
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
         })
@@ -1286,7 +1290,9 @@ impl Model {
                 ModuleKind::Unnamed | ModuleKind::Automatic => {
                     let graph = &self.graph().modules;
                     self.modules()
-                        .filter(|m| *m != module && graph.contains(m))
+                        .filter(|m| {
+                            *m != module && (graph.contains(m) || self.readable_module(module, *m))
+                        })
                         .collect()
                 }
                 ModuleKind::Platform | ModuleKind::Source | ModuleKind::Binary => {
@@ -1387,6 +1393,21 @@ impl Model {
 
     pub fn in_graph(&self, module: ModuleId) -> bool {
         !self.modular || module == ModuleId::UNNAMED || self.graph().modules.contains(&module)
+    }
+
+    fn readable_module(&self, from: ModuleId, module: ModuleId) -> bool {
+        self.in_graph(module)
+            || (self.unnamed_reads_module_path
+                && from == ModuleId::UNNAMED
+                && matches!(
+                    self.module_kind(module),
+                    ModuleKind::Binary | ModuleKind::Automatic
+                )
+                && self
+                    .graph()
+                    .observable
+                    .as_ref()
+                    .is_none_or(|o| o.contains(&module)))
     }
 
     fn has_api(&self, module: ModuleId) -> bool {
@@ -1518,6 +1539,7 @@ impl Model {
             o.extend(extra_observable);
             o
         });
+        graph.observable = observable.clone();
         let mut missing = Vec::new();
         let mut result = self.closure(&enabled, &roots, observable.as_ref(), &mut missing);
         for m in missing {
@@ -1681,7 +1703,7 @@ impl Model {
             }
             None => return None,
         };
-        if !self.reads(from).contains(&owner) || !self.in_graph(owner) {
+        if !self.reads(from).contains(&owner) || !self.readable_module(from, owner) {
             return Some(PackageAccess::DoesNotRead(owner));
         }
         let qualified = self.module_info(owner).ok().flatten().is_some_and(|i| {
@@ -1777,7 +1799,7 @@ impl Model {
         match self.module_kind(module) {
             ModuleKind::Unnamed | ModuleKind::Automatic => {
                 for m in self.modules() {
-                    if self.in_graph(m) {
+                    if self.readable_module(module, m) {
                         add(&mut out, &mut seen, module, m);
                     }
                 }
@@ -2149,7 +2171,7 @@ impl Model {
             .find(|&m| {
                 m != from
                     && reads.contains(&m)
-                    && self.in_graph(m)
+                    && self.readable_module(from, m)
                     && self.exports(m, package, from)
             })
             .or_else(|| self.output_package(from, package).then_some(from))
@@ -2349,7 +2371,7 @@ impl Model {
             {
                 if tried.contains(&m)
                     || !reads.contains(&m)
-                    || !self.in_graph(m)
+                    || !self.readable_module(from, m)
                     || !self.exports(m, package_name, from)
                 {
                     continue;
