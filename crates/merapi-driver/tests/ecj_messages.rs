@@ -1343,6 +1343,147 @@ fn ecj_package_clash_from_requires_reads_like_ecj() {
 }
 
 #[test]
+fn ecj_transitive_package_clash_drains_module_problems_first() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("src/a/module-info.java", "module a {\n    exports p;\n}\n");
+    write("src/a/p/A.java", "package p;\n\npublic class A {\n}\n");
+    write("src/b/module-info.java", "module b {\n    exports p;\n}\n");
+    write("src/b/p/B.java", "package p;\n\npublic class B {\n}\n");
+    write(
+        "src/c/module-info.java",
+        "module c {\n    requires transitive a;\n    requires transitive b;\n}\n",
+    );
+    write(
+        "src/c/q/C.java",
+        "package q;\n\npublic class C {\n    p.A a;\n    p.B b;\n}\n",
+    );
+    write(
+        "src/d/module-info.java",
+        "module d {\n    requires transitive c;\n}\n",
+    );
+    write(
+        "src/d/r/D.java",
+        "package r;\n\npublic class D {\n    p.A a;\n    p.B b;\n}\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "src",
+            "-d",
+            "out",
+            "src/a/module-info.java",
+            "src/a/p/A.java",
+            "src/b/module-info.java",
+            "src/b/p/B.java",
+            "src/c/module-info.java",
+            "src/c/q/C.java",
+            "src/d/module-info.java",
+            "src/d/r/D.java",
+        ])
+        .output()
+        .unwrap();
+    let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for base in [canonical, root.to_path_buf()] {
+        text = text.replace(&format!("{}/", base.display()), "");
+    }
+    let text = text.replace("\r\n", "\n");
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    let clash = "The package p is accessible from more than one module: a, b";
+    fn push_problem(
+        expected: &mut Vec<String>,
+        clash: &str,
+        number: usize,
+        file: &str,
+        line: usize,
+        source: &str,
+        carets: usize,
+    ) {
+        expected.push(format!("{number}. ERROR in {file} (at line {line})"));
+        expected.push(format!("\t{source}"));
+        expected.push(format!("\t{}", "^".repeat(carets)));
+        expected.push(clash.to_string());
+        expected.push("----------".to_string());
+    }
+    let mut expected = vec!["----------".to_string()];
+    push_problem(
+        &mut expected,
+        clash,
+        1,
+        "src/c/module-info.java",
+        2,
+        "requires transitive a;",
+        21,
+    );
+    push_problem(
+        &mut expected,
+        clash,
+        2,
+        "src/c/module-info.java",
+        3,
+        "requires transitive b;",
+        21,
+    );
+    expected.push("----------".to_string());
+    push_problem(
+        &mut expected,
+        clash,
+        3,
+        "src/d/module-info.java",
+        2,
+        "requires transitive c;",
+        21,
+    );
+    push_problem(
+        &mut expected,
+        clash,
+        4,
+        "src/d/module-info.java",
+        2,
+        "requires transitive c;",
+        21,
+    );
+    expected.push("----------".to_string());
+    push_problem(&mut expected, clash, 5, "src/c/q/C.java", 4, "p.A a;", 1);
+    push_problem(&mut expected, clash, 6, "src/c/q/C.java", 5, "p.B b;", 1);
+    expected.push("----------".to_string());
+    push_problem(&mut expected, clash, 7, "src/d/r/D.java", 4, "p.A a;", 1);
+    push_problem(&mut expected, clash, 8, "src/d/r/D.java", 5, "p.B b;", 1);
+    expected.push("8 problems (8 errors)".to_string());
+    expected.push(String::new());
+    assert_eq!(text, expected.join("\n"));
+    for class in [
+        "out/a/module-info.class",
+        "out/a/p/A.class",
+        "out/b/module-info.class",
+        "out/b/p/B.class",
+    ] {
+        assert!(root.join(class).is_file(), "{text}");
+    }
+    assert!(!root.join("out/c/module-info.class").exists(), "{text}");
+    assert!(!root.join("out/c/q/C.class").exists(), "{text}");
+    assert!(!root.join("out/d/module-info.class").exists(), "{text}");
+    assert!(!root.join("out/d/r/D.class").exists(), "{text}");
+}
+
+#[test]
 fn ecj_release_with_system_drains_one_problem_and_prints_usage() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

@@ -706,6 +706,19 @@ impl Reporter<'_, '_, '_> {
         for (file, tree) in &self.trees {
             ecj.load_suppressions(*file, tree);
         }
+        let module_info_files: HashSet<FileId> = self
+            .trees
+            .keys()
+            .copied()
+            .filter(|file| {
+                self.sources
+                    .get(*file)
+                    .path()
+                    .file_name()
+                    .is_some_and(|name| name == "module-info.java")
+            })
+            .collect();
+        ecj.set_module_info_files(module_info_files);
         for d in ecj.drain() {
             let text = self.emitter.emit(&d, self.sources);
             let _ = write!(self.out.stderr, "{text}");

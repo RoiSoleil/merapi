@@ -16,6 +16,7 @@ pub struct EcjReport {
     errors: usize,
     suppressions: Suppressions,
     used_suppressions: std::collections::HashSet<(FileId, TextRange)>,
+    module_info_files: std::collections::HashSet<FileId>,
 }
 
 fn suppression_ranges(green: &merapi_check::Green) -> Vec<(TextRange, SuppressionTokens)> {
@@ -68,11 +69,16 @@ impl EcjReport {
             errors: 0,
             suppressions: HashMap::new(),
             used_suppressions: std::collections::HashSet::new(),
+            module_info_files: std::collections::HashSet::new(),
         }
     }
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    pub fn set_module_info_files(&mut self, files: std::collections::HashSet<FileId>) {
+        self.module_info_files = files;
     }
 
     pub fn severity(&self, d: &Diagnostic) -> Option<Severity> {
@@ -283,14 +289,16 @@ impl EcjReport {
     pub fn drain(&mut self) -> Vec<Diagnostic> {
         self.report_unused_suppressions();
         let mut all = std::mem::take(&mut self.buffered);
+        let modules_first = self.config.compliance_level() >= 9;
         let rank = |d: &Diagnostic| match d.primary.as_ref() {
             Some(label) => (
                 0,
+                u8::from(modules_first && !self.module_info_files.contains(&label.span.file)),
                 Some(label.span.file),
                 u32::from(label.span.range.start()),
                 u8::from(d.lint != Some("rawtypes")),
             ),
-            None => (1, None, 0, 1),
+            None => (1, 1, None, 0, 1),
         };
         all.sort_by_key(|d| rank(d));
         let mut out: Vec<Diagnostic> = Vec::with_capacity(all.len());
@@ -319,6 +327,42 @@ impl EcjReport {
 mod tests {
     use super::*;
     use merapi_check::messages;
+
+    #[test]
+    fn module_info_problems_drain_first_at_compliance_9_and_above() {
+        let sources = merapi_span::SourceMap::new();
+        let plain = sources.add("A.java", "class A {}");
+        let module_info = sources.add("module-info.java", "module m {}");
+        let at = |file: FileId| {
+            Diagnostic::error(messages::CANT_RESOLVE_TYPE).at(Span::new(
+                file,
+                TextRange::empty(merapi_span::TextSize::from(0)),
+            ))
+        };
+        for (args, expected) in [
+            (
+                vec!["-25".to_string(), "A.java".to_string()],
+                vec![module_info, plain],
+            ),
+            (vec!["A.java".to_string()], vec![plain, module_info]),
+        ] {
+            let config = super::super::configure(args).unwrap();
+            let mut report = EcjReport::new(Arc::new(config));
+            report.set_module_info_files(
+                [module_info]
+                    .into_iter()
+                    .collect::<std::collections::HashSet<_>>(),
+            );
+            report.collect(&at(plain), None);
+            report.collect(&at(module_info), None);
+            let drained: Vec<FileId> = report
+                .drain()
+                .iter()
+                .map(|d| d.primary.as_ref().unwrap().span.file)
+                .collect();
+            assert_eq!(drained, expected);
+        }
+    }
 
     #[test]
     fn errors_are_never_lowered() {
