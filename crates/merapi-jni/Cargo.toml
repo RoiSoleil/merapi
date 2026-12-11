@@ -14,6 +14,8 @@ jni = "0.21.1"
 merapi-diag = { path = "../merapi-diag" }
 merapi-driver = { path = "../merapi-driver" }
 merapi-jvm = { path = "../merapi-jvm" }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 mimalloc = { version = "0.1.52", default-features = false, features = ["local_dynamic_tls"] }
 
 [build-dependencies]

@@ -7,8 +7,13 @@ use jni::signature::ReturnType;
 use jni::sys::jobjectArray;
 use merapi_diag::{Collected, Severity};
 
+#[cfg(not(target_os = "macos"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static GLOBAL: std::alloc::System = std::alloc::System;
 
 pub const API_JAR: &str = env!("MERAPI_API_JAR");
 
