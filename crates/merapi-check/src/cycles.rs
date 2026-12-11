@@ -1146,6 +1146,15 @@ impl Checker<'_> {
                     if want_interface != self.sources.classes()[t].is_interface {
                         no_problems = false;
                     }
+                    if !want_interface
+                        && self
+                            .sources
+                            .source_flags(self.model, self.sources.classes()[t].id)
+                            .1
+                    {
+                        no_problems = false;
+                        self.ecj_tag[c] = true;
+                    }
                     if t == c {
                         self.ecj_tag[c] = true;
                         no_problems = false;
@@ -1199,6 +1208,10 @@ impl Checker<'_> {
                         && want_interface != info.is_interface()
                     {
                         no_problems = false;
+                    }
+                    if !want_interface && self.sources.source_flags(self.model, b).1 {
+                        no_problems = false;
+                        self.ecj_tag[c] = true;
                     }
                     let at = self.ecj_ref_span(c, &ct);
                     let mut stack = rustc_hash::FxHashSet::default();

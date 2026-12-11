@@ -2679,7 +2679,7 @@ impl Sources {
         ]
     }
 
-    fn source_flags(&self, model: &Model, id: ClassId) -> (bool, bool) {
+    pub(crate) fn source_flags(&self, model: &Model, id: ClassId) -> (bool, bool) {
         match self.class_index(id) {
             Some(i) => {
                 let c = &self.classes()[i];
@@ -2821,7 +2821,7 @@ impl Sources {
                     }
                     return false;
                 }
-                if !want_interface && is_final {
+                if !want_interface && is_final && !cycle_ref {
                     d.push(
                         Diagnostic::error(messages::CANT_INHERIT_FINAL)
                             .arg(types.display(ty))

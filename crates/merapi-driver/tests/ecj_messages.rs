@@ -1773,6 +1773,135 @@ fn cyclic_type_variables_read_like_ecj() {
 }
 
 #[test]
+fn final_supertype_cycles_read_like_ecj() {
+    let expected = |lines: &[&str]| -> String {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
+    };
+    let Some(text) = ecj_full_text("F1.java", "final class A extends A {}\n") else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in F1.java (at line 1)",
+            "\tfinal class A extends A {}",
+            "\t                      ^",
+            "Cycle detected: the type A cannot extend/implement itself or one of its own member types",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "F2.java",
+        "final class B extends A {} class A extends B {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in F2.java (at line 1)",
+            "\tfinal class B extends A {} class A extends B {}",
+            "\t            ^",
+            "The hierarchy of the type B is inconsistent",
+            "----------",
+            "2. ERROR in F2.java (at line 1)",
+            "\tfinal class B extends A {} class A extends B {}",
+            "\t                                           ^",
+            "Cycle detected: a cycle exists in the type hierarchy between A and B",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "F3.java",
+        "final class F{} class A extends F implements I{} interface I extends I{}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in F3.java (at line 1)",
+            "\tfinal class F{} class A extends F implements I{} interface I extends I{}",
+            "\t                                ^",
+            "The type A cannot subclass the final class F",
+            "----------",
+            "2. ERROR in F3.java (at line 1)",
+            "\tfinal class F{} class A extends F implements I{} interface I extends I{}",
+            "\t                                                                     ^",
+            "Cycle detected: the type I cannot extend/implement itself or one of its own member types",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text("W1.java", "final class F{} class A extends F{}\n") else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in W1.java (at line 1)",
+            "\tfinal class F{} class A extends F{}",
+            "\t                                ^",
+            "The type A cannot subclass the final class F",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "W2.java",
+        "class A extends B {} final class F{} class B extends F {} class C extends A {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in W2.java (at line 1)",
+            "\tclass A extends B {} final class F{} class B extends F {} class C extends A {}",
+            "\t      ^",
+            "The hierarchy of the type A is inconsistent",
+            "----------",
+            "2. ERROR in W2.java (at line 1)",
+            "\tclass A extends B {} final class F{} class B extends F {} class C extends A {}",
+            "\t                                                     ^",
+            "The type B cannot subclass the final class F",
+            "----------",
+            "3. ERROR in W2.java (at line 1)",
+            "\tclass A extends B {} final class F{} class B extends F {} class C extends A {}",
+            "\t                                                                ^",
+            "The hierarchy of the type C is inconsistent",
+            "----------",
+            "3 problems (3 errors)",
+        ])
+    );
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("F1.java"), "final class A extends A {}\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["-d", "none", "F1.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("cannot extend final class `A`"), "{text}");
+    assert!(text.contains("cyclic inheritance involving `A`"), "{text}");
+}
+
+#[test]
 fn binary_hierarchy_cycles_read_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
