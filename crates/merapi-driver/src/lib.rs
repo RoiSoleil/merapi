@@ -576,8 +576,25 @@ fn compile(
         && !pipeline::valid_system(std::path::Path::new(home))
     {
         let diagnostic = if options.mode == Mode::Ecj {
-            Diagnostic::error(messages::HOST_MESSAGE)
-                .arg(crate::ecj::bind("configure.invalidSystem", &[home]))
+            let jrt_fs = std::path::Path::new(home).join("lib").join("jrt-fs.jar");
+            let failed_init = !jrt_fs.is_file()
+                && options
+                    .ecj
+                    .as_ref()
+                    .is_some_and(|config| config.release.is_some())
+                && options
+                    .release
+                    .as_deref()
+                    .and_then(|release| release.parse::<u32>().ok())
+                    .is_some_and(|release| release < pipeline::host_javac());
+            if failed_init {
+                let path = std::path::absolute(&jrt_fs).unwrap_or(jrt_fs);
+                Diagnostic::error(messages::HOST_MESSAGE)
+                    .arg(format!("Failed to init packages for {}", path.display()))
+            } else {
+                Diagnostic::error(messages::HOST_MESSAGE)
+                    .arg(crate::ecj::bind("configure.invalidSystem", &[home]))
+            }
         } else {
             Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)
                 .arg("--system")

@@ -1667,6 +1667,82 @@ fn ecj_module_source_path_outside_module_aborts_with_destination() {
 }
 
 #[test]
+fn ecj_release_below_host_with_release_only_system_fails_to_init_packages() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    if jdk.feature <= 8 {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::write(
+        root.join("Hello.java"),
+        "public class Hello {\n    public static void main(String[] args) {}\n}\n",
+    )
+    .unwrap();
+    let home = root.join("fakehome");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("release"),
+        format!("JAVA_VERSION=\"{}\"\n", jdk.feature),
+    )
+    .unwrap();
+    let modules_home = root.join("moduleshome");
+    std::fs::create_dir_all(modules_home.join("lib")).unwrap();
+    std::fs::write(
+        modules_home.join("release"),
+        format!("JAVA_VERSION=\"{}\"\n", jdk.feature),
+    )
+    .unwrap();
+    std::fs::write(modules_home.join("lib/modules"), "").unwrap();
+    let run = |release: Option<String>, system: &std::path::Path| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        command
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .arg("--mode=ecj");
+        if let Some(release) = &release {
+            command.args(["--release", release]);
+        }
+        command
+            .arg("--system")
+            .arg(system)
+            .arg("Hello.java")
+            .output()
+            .unwrap()
+    };
+    for system in [&home, &modules_home] {
+        let output = run(Some("8".to_string()), system);
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert_eq!(
+            text,
+            format!(
+                "Failed to init packages for {}/lib/jrt-fs.jar\n",
+                system.display()
+            )
+        );
+    }
+    for release in [None, Some(jdk.feature.to_string())] {
+        let output = run(release, &home);
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert_eq!(
+            text,
+            format!(
+                "invalid location for system libraries: {}\n",
+                home.display()
+            )
+        );
+    }
+}
+
+#[test]
 fn ecj_system_none_alone_is_an_invalid_location() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
