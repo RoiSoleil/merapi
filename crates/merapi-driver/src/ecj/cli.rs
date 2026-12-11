@@ -972,7 +972,7 @@ fn configure_with(
     Ok(config)
 }
 
-fn module_dirs_on_source_path(entries: &[String], java_modules: bool) -> Vec<PathBuf> {
+pub(crate) fn module_dirs_on_source_path(entries: &[String], java_modules: bool) -> Vec<PathBuf> {
     let mut modules = Vec::new();
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut stack: Vec<PathBuf> = entries.iter().map(PathBuf::from).collect();

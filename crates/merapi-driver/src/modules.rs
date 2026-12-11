@@ -178,6 +178,31 @@ fn module_dirs(values: &[String]) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+fn ecj_module_dirs(options: &Options, values: &[String]) -> Vec<(String, PathBuf)> {
+    let entries: Vec<String> = values
+        .iter()
+        .flat_map(|v| std::env::split_paths(v))
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let java_modules = options
+        .ecj
+        .as_ref()
+        .is_none_or(|c| c.compliance_level() >= 9);
+    let mut dirs: Vec<(String, PathBuf)> =
+        crate::ecj::cli::module_dirs_on_source_path(&entries, java_modules)
+            .into_iter()
+            .filter_map(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| (n.to_string(), p.clone()))
+            })
+            .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
 fn absolute(path: &Path) -> PathBuf {
     std::fs::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
@@ -273,7 +298,12 @@ pub fn setup(
     let multi = !m.module_source_path.is_empty();
 
     if multi {
-        let dirs = module_dirs(&m.module_source_path);
+        let ecj = options.mode == merapi_diag::Mode::Ecj;
+        let dirs = if ecj {
+            ecj_module_dirs(options, &m.module_source_path)
+        } else {
+            module_dirs(&m.module_source_path)
+        };
         let absolute_dirs: Vec<(String, PathBuf)> =
             dirs.iter().map(|(n, d)| (n.clone(), absolute(d))).collect();
         let mut roots: Vec<String> = Vec::new();
@@ -326,7 +356,7 @@ pub fn setup(
             if seen.contains(name) {
                 continue;
             }
-            let info = units
+            let mut info = units
                 .iter()
                 .enumerate()
                 .find(|(i, u)| file_modules[*i].as_deref() == Some(name) && is_module_info(u))
@@ -336,12 +366,21 @@ pub fn setup(
                         parse_module_info(&merapi_model::exact_file(d, "module-info.java")?)
                     })
                 });
+            let mut info_from_class = false;
+            if info.is_none() && ecj {
+                info = dirs.iter().filter(|(n, _)| n == name).find_map(|(_, d)| {
+                    let bytes =
+                        std::fs::read(merapi_model::exact_file(d, "module-info.class")?).ok()?;
+                    merapi_model::read_module_info(&bytes).ok()
+                });
+                info_from_class = info.is_some();
+            }
             let Some(mut info) = info else {
                 continue;
             };
             seen.push(name.clone());
             let is_root = roots.contains(name);
-            if is_root {
+            if is_root && !info_from_class {
                 info.version = version;
             }
             let source_dirs: Vec<PathBuf> = dirs
@@ -362,7 +401,7 @@ pub fn setup(
                 packages,
                 root: is_root,
                 output: options.output_dir.as_ref().map(|d| d.join(name)),
-                info_from_class: false,
+                info_from_class,
             });
         }
         return Setup {

@@ -1667,6 +1667,397 @@ fn ecj_module_source_path_outside_module_aborts_with_destination() {
 }
 
 #[test]
+fn ecj_module_source_path_deep_modules_compile() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "srcs/group/sub/mod1/module-info.java",
+        "module mod1 {\n    exports demo;\n}\n",
+    );
+    write(
+        "srcs/group/sub/mod1/demo/Main.java",
+        "package demo;\n\npublic class Main {\n}\n",
+    );
+    write(
+        "srcs/group/sub/mod2/module-info.java",
+        "module mod2 {\n    requires mod1;\n    exports demo2;\n}\n",
+    );
+    write(
+        "srcs/group/sub/mod2/demo2/Second.java",
+        "package demo2;\n\npublic class Second {\n    demo.Main m;\n}\n",
+    );
+    write(
+        "srcs/mod0/module-info.java",
+        "module mod0 {\n    exports demo0;\n}\n",
+    );
+    write(
+        "srcs/mod0/demo0/Zero.java",
+        "package demo0;\n\npublic class Zero {\n}\n",
+    );
+    let run = |args: &[String]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        (output, text.replace("\r\n", "\n"))
+    };
+    let args = |head: &[&str], files: &[&str]| -> Vec<String> {
+        head.iter()
+            .map(|s| s.to_string())
+            .chain(files.iter().map(|s| s.to_string()))
+            .collect()
+    };
+    let deep = [
+        "srcs/group/sub/mod1/module-info.java",
+        "srcs/group/sub/mod1/demo/Main.java",
+        "srcs/group/sub/mod2/module-info.java",
+        "srcs/group/sub/mod2/demo2/Second.java",
+        "srcs/mod0/module-info.java",
+        "srcs/mod0/demo0/Zero.java",
+    ];
+    let (output, text) = run(&args(
+        &[
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "srcs",
+            "-d",
+            "out",
+        ],
+        &deep,
+    ));
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(text, "");
+    for class in [
+        "out/mod0/module-info.class",
+        "out/mod0/demo0/Zero.class",
+        "out/mod1/module-info.class",
+        "out/mod1/demo/Main.class",
+        "out/mod2/module-info.class",
+        "out/mod2/demo2/Second.class",
+    ] {
+        assert!(root.join(class).is_file(), "{text}");
+    }
+    let (output, text) = run(&args(
+        &[
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "srcs",
+        ],
+        &["srcs/group/sub/mod1/demo/Main.java"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(
+        text,
+        "destination path must be provided with module source path\n"
+    );
+    let (output, text) = run(&args(
+        &[
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "srcs",
+            "-d",
+            "none",
+        ],
+        &["srcs/group/sub/mod1/demo/Main.java"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(text, "");
+    assert!(root.join("none/mod1/demo/Main.class").is_file(), "{text}");
+    assert!(root.join("none/mod1/module-info.class").is_file(), "{text}");
+    let (output, text) = run(&args(
+        &[
+            "--release",
+            "25",
+            "--module-source-path",
+            "srcs",
+            "-d",
+            "out-javac",
+        ],
+        &deep,
+    ));
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("not in a module on the module source path"),
+        "{text}"
+    );
+    assert!(
+        !root.join("out-javac/mod1/demo/Main.class").exists(),
+        "{text}"
+    );
+}
+
+#[test]
+fn ecj_module_source_path_deep_modules_clash() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "srcs/grp/sub/a/module-info.java",
+        "module a {\n    exports p;\n}\n",
+    );
+    write(
+        "srcs/grp/sub/a/p/A.java",
+        "package p;\n\npublic class A {\n}\n",
+    );
+    write(
+        "srcs/grp/sub/b/module-info.java",
+        "module b {\n    exports p;\n}\n",
+    );
+    write(
+        "srcs/grp/sub/b/p/B.java",
+        "package p;\n\npublic class B {\n}\n",
+    );
+    write(
+        "srcs/grp/sub/c/module-info.java",
+        "module c {\n    requires transitive a;\n    requires transitive b;\n}\n",
+    );
+    write(
+        "srcs/grp/sub/c/q/C.java",
+        "package q;\n\npublic class C {\n    p.A a;\n    p.B b;\n}\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "srcs",
+            "-d",
+            "out",
+            "srcs/grp/sub/a/module-info.java",
+            "srcs/grp/sub/a/p/A.java",
+            "srcs/grp/sub/b/module-info.java",
+            "srcs/grp/sub/b/p/B.java",
+            "srcs/grp/sub/c/module-info.java",
+            "srcs/grp/sub/c/q/C.java",
+        ])
+        .output()
+        .unwrap();
+    let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for base in [canonical, root.to_path_buf()] {
+        text = text.replace(&format!("{}/", base.display()), "");
+    }
+    let text = text.replace("\r\n", "\n");
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    let clash = "The package p is accessible from more than one module: a, b";
+    fn push_problem(
+        expected: &mut Vec<String>,
+        clash: &str,
+        number: usize,
+        file: &str,
+        line: usize,
+        source: &str,
+        carets: usize,
+    ) {
+        expected.push(format!("{number}. ERROR in {file} (at line {line})"));
+        expected.push(format!("\t{source}"));
+        expected.push(format!("\t{}", "^".repeat(carets)));
+        expected.push(clash.to_string());
+        expected.push("----------".to_string());
+    }
+    let mut expected = vec!["----------".to_string()];
+    push_problem(
+        &mut expected,
+        clash,
+        1,
+        "srcs/grp/sub/c/module-info.java",
+        2,
+        "requires transitive a;",
+        21,
+    );
+    push_problem(
+        &mut expected,
+        clash,
+        2,
+        "srcs/grp/sub/c/module-info.java",
+        3,
+        "requires transitive b;",
+        21,
+    );
+    expected.push("----------".to_string());
+    push_problem(
+        &mut expected,
+        clash,
+        3,
+        "srcs/grp/sub/c/q/C.java",
+        4,
+        "p.A a;",
+        1,
+    );
+    push_problem(
+        &mut expected,
+        clash,
+        4,
+        "srcs/grp/sub/c/q/C.java",
+        5,
+        "p.B b;",
+        1,
+    );
+    expected.push("4 problems (4 errors)".to_string());
+    expected.push(String::new());
+    assert_eq!(text, expected.join("\n"));
+    for class in [
+        "out/a/module-info.class",
+        "out/a/p/A.class",
+        "out/b/module-info.class",
+        "out/b/p/B.class",
+    ] {
+        assert!(root.join(class).is_file(), "{text}");
+    }
+    assert!(!root.join("out/c/module-info.class").exists(), "{text}");
+    assert!(!root.join("out/c/q/C.class").exists(), "{text}");
+}
+
+#[test]
+fn ecj_module_source_path_deep_class_module_compiles() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "gen/module-info.java",
+        "module modc {\n    exports demo;\n}\n",
+    );
+    write(
+        "gen/demo/Gen.java",
+        "package demo;\n\npublic class Gen {\n}\n",
+    );
+    let built = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(["-d", "gen-out", "gen/module-info.java", "gen/demo/Gen.java"])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let target = root.join("srcs/group/sub/modc");
+    std::fs::create_dir_all(target.join("demo")).unwrap();
+    std::fs::copy(
+        root.join("gen-out/module-info.class"),
+        target.join("module-info.class"),
+    )
+    .unwrap();
+    write(
+        "srcs/group/sub/modc/demo/C.java",
+        "package demo;\n\npublic class C {\n}\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "srcs",
+            "-d",
+            "out",
+            "srcs/group/sub/modc/demo/C.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(text, "");
+    assert!(root.join("out/modc/demo/C.class").is_file(), "{text}");
+    assert!(!root.join("out/modc/module-info.class").exists(), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ecj_module_source_path_deep_symlink_duplicate_is_deduplicated() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "srcs/grp/sub/mod1/module-info.java",
+        "module mod1 {\n    exports demo;\n}\n",
+    );
+    write(
+        "srcs/grp/sub/mod1/demo/D.java",
+        "package demo;\n\npublic class D {\n}\n",
+    );
+    std::fs::create_dir_all(root.join("srcs/other")).unwrap();
+    std::os::unix::fs::symlink("../../grp/sub/mod1", root.join("srcs/other/mod1")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "srcs",
+            "-d",
+            "out",
+            "srcs/grp/sub/mod1/module-info.java",
+            "srcs/grp/sub/mod1/demo/D.java",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(text, "");
+    assert!(root.join("out/mod1/module-info.class").is_file(), "{text}");
+    assert!(root.join("out/mod1/demo/D.class").is_file(), "{text}");
+    assert!(!root.join("out/other").exists(), "{text}");
+}
+
+#[test]
 fn ecj_release_below_host_with_release_only_system_fails_to_init_packages() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
