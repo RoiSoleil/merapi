@@ -66,6 +66,7 @@ enum EcjWalk {
     Clean,
     Tagged,
     Cycle,
+    Partial,
 }
 
 pub(crate) fn supertype_nodes(sources: &Sources, index: usize) -> Vec<ast::Type> {
@@ -1046,7 +1047,7 @@ impl Checker<'_> {
                     return *out;
                 }
                 if stack.len() > 256 {
-                    return EcjWalk::Clean;
+                    return EcjWalk::Partial;
                 }
                 stack.insert(bid);
                 let mut acc = EcjWalk::Clean;
@@ -1076,11 +1077,18 @@ impl Checker<'_> {
                                 acc = EcjWalk::Tagged;
                             }
                         }
+                        EcjWalk::Partial => {
+                            if matches!(acc, EcjWalk::Clean) {
+                                acc = EcjWalk::Partial;
+                            }
+                        }
                         EcjWalk::Clean => {}
                     }
                 }
                 stack.remove(&bid);
-                memo.insert(bid, acc);
+                if acc != EcjWalk::Partial {
+                    memo.insert(bid, acc);
+                }
                 acc
             }
             Res::Class(p) => {
@@ -1184,7 +1192,7 @@ impl Checker<'_> {
                         EcjWalk::Tagged => {
                             self.ecj_tag[c] = true;
                         }
-                        EcjWalk::Clean => {}
+                        EcjWalk::Clean | EcjWalk::Partial => {}
                     }
                 }
                 Res::Package(_) | Res::Other => {
