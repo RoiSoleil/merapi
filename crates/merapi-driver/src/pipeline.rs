@@ -1280,6 +1280,9 @@ pub fn compile(
             &units,
             options.mode == merapi_diag::Mode::Ecj,
         ));
+        structure.extend(crate::modules::completed_module_clash_diagnostics(
+            options, &model, &units,
+        ));
         reporter.emit(&structure);
         if system_option == Some("none") && source_level >= 9 && model.module("java.base").is_none()
         {
