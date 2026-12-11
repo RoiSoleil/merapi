@@ -227,6 +227,90 @@ class PExtra {
 }
 "#;
 
+const FLIP27: &str = r#"import java.util.List;
+class FlipA {
+    boolean first(Object o) {
+        if (o instanceof @TA String @TB [] p) return p.length > 0;
+        return false;
+    }
+    boolean second(Object o) {
+        if (o instanceof @TA String @TB [] p) return p.length > 0;
+        return false;
+    }
+}
+class FlipB {
+    boolean threePaths(Object o) {
+        if (o instanceof @TA String @TB [] @TC [] p) return p.length > 0;
+        return false;
+    }
+}
+class FlipC {
+    boolean samePlusDim(Object o) {
+        if (o instanceof @TA @TB String @TC [] p) return p.length > 0;
+        return false;
+    }
+}
+class FlipD {
+    boolean samePath(Object o) {
+        if (o instanceof @TA @TB String p) return p.length() > 0;
+        return false;
+    }
+}
+class FlipE {
+    boolean wildFirst(Object o) {
+        if (o instanceof @TA List<@TB ?> p) return p.size() > 0;
+        return false;
+    }
+    boolean wildSecond(Object o) {
+        if (o instanceof @TA List<@TB ?> p) return p.size() > 0;
+        return false;
+    }
+}
+class FlipF {
+    boolean twoInOne(Object o) {
+        if (o instanceof @TA String @TB [] p) return p.length > 0;
+        if (o instanceof @TC String @TD [] q) return q.length > 0;
+        return false;
+    }
+}
+class FlipG {
+    boolean repLast(Object o) {
+        if (o instanceof @Rep @Rep String @Rep [] p) return p.length > 0;
+        return false;
+    }
+}
+class FlipH {
+    boolean switchLast(Object o) {
+        return switch (o) {
+            case @TA String @TB [] p -> p.length > 0;
+            default -> false;
+        };
+    }
+}
+class FlipI {
+    record R(String[] s) {}
+    boolean recLast(Object o) {
+        return o instanceof R(@TA String @TB [] p) && p.length > 0;
+    }
+}
+class FlipJ {
+    boolean patThenLocal(Object o) {
+        if (o instanceof @TA String @TB [] p) return p.length > 0;
+        int x = 1;
+        return x > 0;
+    }
+}
+class FlipK {
+    boolean ifForm(Object o) {
+        if (o instanceof @TA String @TB [] p) return p.length > 0;
+        return false;
+    }
+    boolean andForm(Object o) {
+        return o instanceof @TA String @TB [] p && p.length > 0;
+    }
+}
+"#;
+
 fn normalize_pool(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars();
@@ -332,6 +416,10 @@ fn complex_type_annotation_paths_match_javac() {
     if jdk.feature >= 26 {
         std::fs::write(root.join("PExtra.java"), BOTH).unwrap();
         sources.push("PExtra.java");
+    }
+    if jdk.feature == 27 {
+        std::fs::write(root.join("PFlip27.java"), FLIP27).unwrap();
+        sources.push("PFlip27.java");
     }
     let compile = |out: &str, command: &mut Command| {
         command.current_dir(root).arg("-d").arg(out).args(&sources);

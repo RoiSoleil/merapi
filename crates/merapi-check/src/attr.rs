@@ -54,6 +54,7 @@ pub struct ClassCx<'a> {
     pub(crate) mref_unchecked:
         std::cell::RefCell<std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
     members: std::cell::OnceCell<Vec<ast::Member>>,
+    pattern_flips: std::cell::OnceCell<rustc_hash::FxHashSet<TextSize>>,
     field_positions: std::cell::OnceCell<Vec<Option<TextSize>>>,
     pub(crate) clash_members:
         std::cell::OnceCell<Vec<(Symbol, merapi_model::MethodId, &'a merapi_model::MethodInfo)>>,
@@ -65,6 +66,18 @@ impl ClassCx<'_> {
     pub fn members(&self) -> &[ast::Member] {
         self.members
             .get_or_init(|| self.sources.members(self.index))
+    }
+
+    pub fn pattern_flips(&self) -> &rustc_hash::FxHashSet<TextSize> {
+        self.pattern_flips.get_or_init(|| {
+            if self.sources.options.javac != 27 || self.sources.options.ecj.active {
+                return rustc_hash::FxHashSet::default();
+            }
+            match self.sources.class_node(self.index) {
+                Some(node) => crate::patterns::pattern_flips(&node),
+                None => rustc_hash::FxHashSet::default(),
+            }
+        })
     }
 
     pub fn field_pos(&self, field: usize) -> Option<TextSize> {
@@ -1915,6 +1928,7 @@ impl<'a> ClassCx<'a> {
             mref_captures: Default::default(),
             mref_unchecked: Default::default(),
             members: std::cell::OnceCell::new(),
+            pattern_flips: std::cell::OnceCell::new(),
             field_positions: std::cell::OnceCell::new(),
             clash_members: Default::default(),
             clashed: Default::default(),

@@ -31,6 +31,108 @@ impl Bindings {
     }
 }
 
+pub(crate) fn pattern_flips(root: &SyntaxNode) -> rustc_hash::FxHashSet<TextSize> {
+    struct Scan {
+        frames: Vec<Vec<TextSize>>,
+        flipped: rustc_hash::FxHashSet<TextSize>,
+        suppressed: usize,
+    }
+    impl Scan {
+        fn flush(&mut self) {
+            for frame in &mut self.frames {
+                frame.clear();
+            }
+        }
+        fn close_frame(&mut self) {
+            let pending = self.frames.pop().unwrap_or_default();
+            self.flipped.extend(pending);
+        }
+        fn walk_children(&mut self, node: &SyntaxNode) {
+            for child in node.children() {
+                self.walk(&child);
+            }
+        }
+        fn walk(&mut self, node: &SyntaxNode) {
+            match node.kind() {
+                CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL => {
+                    self.flush();
+                    self.frames.push(Vec::new());
+                    self.walk_children(node);
+                    self.close_frame();
+                }
+                CLASS_BODY
+                    if matches!(
+                        node.parent().map(|p| p.kind()),
+                        Some(NEW_EXPR | ENUM_CONSTANT)
+                    ) =>
+                {
+                    self.flush();
+                    self.frames.push(Vec::new());
+                    self.walk_children(node);
+                    self.close_frame();
+                }
+                INITIALIZER | ENUM_CONSTANT => {
+                    self.flush();
+                    self.suppressed += 1;
+                    self.walk_children(node);
+                    self.suppressed -= 1;
+                }
+                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                    if node.children().any(|c| c.kind() == BLOCK) {
+                        self.flush();
+                    }
+                    self.walk_children(node);
+                }
+                LOCAL_VAR_DECL | CATCH_PARAMETER | RESOURCE => {
+                    self.flush();
+                    self.walk_children(node);
+                }
+                VARIABLE_DECLARATOR => {
+                    if node.parent().is_some_and(|p| p.kind() == FIELD_DECL)
+                        && ast::VariableDeclarator::cast(node.clone())
+                            .is_some_and(|d| d.initializer().is_some())
+                    {
+                        self.flush();
+                    }
+                    self.walk_children(node);
+                }
+                TYPE_PATTERN => {
+                    self.flush();
+                    if self.suppressed == 0
+                        && let Some(name) =
+                            ast::TypePattern::cast(node.clone()).and_then(|t| t.name())
+                        && name.text() != "_"
+                        && let Some(frame) = self.frames.last_mut()
+                    {
+                        frame.push(name.text_range().start());
+                    }
+                }
+                FOREACH_STMT => {
+                    let mut deferred = None;
+                    for child in node.children() {
+                        if child.kind() == LOCAL_VAR_DECL {
+                            deferred = Some(child);
+                        } else {
+                            self.walk(&child);
+                        }
+                    }
+                    if let Some(child) = deferred {
+                        self.walk(&child);
+                    }
+                }
+                _ => self.walk_children(node),
+            }
+        }
+    }
+    let mut scan = Scan {
+        frames: Vec::new(),
+        flipped: rustc_hash::FxHashSet::default(),
+        suppressed: 0,
+    };
+    scan.walk(root);
+    scan.flipped
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn take_bindings(&mut self) -> Bindings {
         std::mem::take(&mut self.bindings)
@@ -488,7 +590,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             ast::Pattern::TypePattern(tp) => {
                 let is_final = tp.modifiers().is_some_and(|m| m.has(FINAL_KW));
-                let (ty, annos) = match tp.ty() {
+                let (ty, annos, preceding_len) = match tp.ty() {
                     Some(ast::Type::ClassType(c)) if is_var(&c) => {
                         let ty = if top && self.cx.sources.options.ecj.active {
                             let at = self.span_of(c.syntax());
@@ -500,16 +602,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.identity_type_at(target, start(c.syntax()));
                             target.clone()
                         };
-                        (ty, Vec::new())
+                        (ty, Vec::new(), 0)
                     }
                     Some(t) => {
                         let ty = self.resolve_type_node(&t);
                         self.validate_type(&t, &ty, true);
                         self.identity_type_node(&ty, t.syntax());
-                        let annos = self.collect_type_annos(tp.syntax(), &t, &ty);
-                        (ty, annos)
+                        let (annos, preceding_len) =
+                            self.collect_type_annos_parts(tp.syntax(), &t, &ty, Vec::new());
+                        (ty, annos, preceding_len)
                     }
-                    None => (Type::Error, Vec::new()),
+                    None => (Type::Error, Vec::new(), 0),
                 };
                 if ty.is_primitive()
                     && !self.primitive_patterns_removed()
@@ -525,7 +628,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let npos = tok.text_range().start();
                         let at = node_span(self.cx.file, npos, node);
                         let id = self.declare_binding(name, ty.clone(), npos, at, is_final);
-                        self.locals[id.index()].annos = annos.clone();
+                        let mut annos = annos.clone();
+                        if preceding_len > 0
+                            && self.cx.sources.options.javac == 27
+                            && !self.cx.sources.options.ecj.active
+                            && self.cx.pattern_flips().contains(&npos)
+                        {
+                            annos.rotate_left(preceding_len);
+                        }
+                        self.locals[id.index()].annos = annos;
                         self.pattern_bindings.push(id);
                         Some(id)
                     }
