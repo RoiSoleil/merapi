@@ -1,0 +1,189 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use merapi_testkit::jdk;
+
+const ANNOTATIONS: &str = r#"import java.lang.annotation.*;
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TA {}
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TB {}
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface TC {}
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @Repeatable(Conts.class) @interface Rep {}
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.TYPE_USE) @interface Conts { Rep[] value(); }
+"#;
+
+const BASE: &str = r#"import java.util.function.*;
+class P {
+    void mref(Object o) {
+        IntFunction<String[]> a1 = @TA String[] :: new;
+        IntFunction<String[]> a2 = String @TB [] :: new;
+        IntFunction<String[][]> a4 = @TA String[][] :: new;
+        IntFunction<String[][]> a5 = String @TB [][] :: new;
+        IntFunction<String[][]> a6 = String[] @TB [] :: new;
+        Supplier<Object> r1 = ((@TA String @TB []) o) :: clone;
+    }
+    boolean inst(Object o) {
+        if (o instanceof @TA String @TB [] p) return p.length > 0;
+        return o instanceof @TA String @TB [] || o instanceof @TB String[][];
+    }
+    Object arr(int n, int m) {
+        Object a = new @TA String @TB [n];
+        Object b = new String @TA [n] @TB [m];
+        Object c = new @TC @TA String[n];
+        return new @TA String @TB [n][];
+    }
+    @Rep @Rep String @Rep [] field;
+    @Rep @Rep String @Rep [] ret() { return null; }
+    void rep() {
+        @Rep @Rep String @Rep [] @Rep [] local = null;
+        Object o = (@Rep @Rep String @Rep []) null;
+        Object p = new @Rep @Rep String @Rep [2];
+    }
+    void multi() {
+        @TA int @TB [] x = null, y = null;
+        @TB String @TA [] a = null, b = null;
+        @TA String[] p = null, q = null;
+    }
+    Function<String[], String> fieldLambda = (@TA String @TB [] s) -> s[0];
+    Function<String[], String> localLambda() {
+        Function<String[], String> l = (@TA String @TB [] s) -> s[0];
+        return l;
+    }
+    Object castNull() { return (@TA String @TB []) null; }
+}
+"#;
+
+const BOTH: &str = r#"import java.util.function.*;
+class PExtra {
+    void mref() {
+        IntFunction<String[]> a3 = @TA String @TB [] :: new;
+    }
+}
+"#;
+
+fn normalize_pool(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '#' {
+            let mut lookahead = chars.clone();
+            if lookahead.next().is_some_and(|d| d.is_ascii_digit()) {
+                for d in lookahead.by_ref() {
+                    if !d.is_ascii_digit() {
+                        break;
+                    }
+                }
+                chars = lookahead;
+                out.push('#');
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn type_annotation_entries(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut member = String::from("<class>");
+    let mut attribute: Option<(String, usize)> = None;
+    for line in text.lines() {
+        let stripped = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        if indent == 2
+            && (stripped.ends_with(';') || stripped.ends_with('{'))
+            && !stripped.starts_with('#')
+        {
+            member = stripped.to_string();
+            attribute = None;
+            continue;
+        }
+        if let Some((name, at)) = &attribute {
+            if indent > *at && !stripped.is_empty() {
+                out.push(format!("{member} | {name} {}", normalize_pool(stripped)));
+                continue;
+            }
+            attribute = None;
+        }
+        if matches!(
+            stripped,
+            "RuntimeVisibleTypeAnnotations:"
+                | "RuntimeInvisibleTypeAnnotations:"
+                | "LocalVariableTypeTable:"
+        ) {
+            if indent == 0 {
+                member = String::from("<class>");
+            }
+            attribute = Some((stripped.to_string(), indent));
+            out.push(format!("{member} | {stripped}"));
+        }
+    }
+    out
+}
+
+fn dump(jdk: &jdk::Jdk, classes: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut files = Vec::new();
+    fn collect(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect(&path, base, out);
+            } else if path.extension().is_some_and(|ext| ext == "class") {
+                out.push(path.strip_prefix(base).unwrap().to_path_buf());
+            }
+        }
+    }
+    collect(classes, classes, &mut files);
+    files.sort();
+    let mut result = BTreeMap::new();
+    for file in files {
+        let output = Command::new(jdk.tool("javap"))
+            .arg("-v")
+            .arg("-p")
+            .arg(classes.join(&file))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let entries = type_annotation_entries(&text);
+        if !entries.is_empty() {
+            result.insert(file.to_string_lossy().replace('\\', "/"), entries);
+        }
+    }
+    result
+}
+
+#[test]
+fn complex_type_annotation_paths_match_javac() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::write(root.join("Ann.java"), ANNOTATIONS).unwrap();
+    std::fs::write(root.join("P.java"), BASE).unwrap();
+    let mut sources = vec!["Ann.java", "P.java"];
+    if jdk.feature >= 27 {
+        std::fs::write(root.join("PExtra.java"), BOTH).unwrap();
+        sources.push("PExtra.java");
+    }
+    let compile = |out: &str, command: &mut Command| {
+        command.current_dir(root).arg("-d").arg(out).args(&sources);
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    compile("javac-out", &mut Command::new(jdk.javac()));
+    compile(
+        "merapi-out",
+        Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .arg("--mode=javac")
+            .env("JAVA_HOME", &jdk.home),
+    );
+    let expected = dump(&jdk, &root.join("javac-out"));
+    let actual = dump(&jdk, &root.join("merapi-out"));
+    assert_eq!(actual, expected);
+}

@@ -904,6 +904,7 @@ errors/bad-class-file-anon-supertype-cycle
 errors/bad-class-file-anon-supertype-bad-version
 errors/bad-class-file-anon-supertype-intermediate
 basic/type-annotations-mref-intersection
+basic/type-annotations-complex-paths
 basic/inherited-default-head
 errors/bad-class-file-mref-explicit-bounds
 errors/bad-class-file-truncated-supertype
