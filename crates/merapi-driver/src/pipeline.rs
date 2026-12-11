@@ -59,6 +59,178 @@ pub(crate) fn valid_system(home: &Path) -> bool {
     home.join("lib").join("jrt-fs.jar").is_file() && home.join("lib").join("modules").is_file()
 }
 
+#[derive(Clone)]
+enum JavaRoot {
+    Relative,
+    Root,
+    Rooted,
+    Drive(char),
+    DriveRoot(char),
+    Unc(String, String),
+}
+
+struct JavaParsed {
+    root: JavaRoot,
+    segments: Vec<String>,
+}
+
+fn java_segments(text: &str, windows: bool) -> Vec<String> {
+    text.split(|c| c == '/' || (windows && c == '\\'))
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn parse_java_path(text: &str, windows: bool) -> JavaParsed {
+    if !windows {
+        let root = if text.starts_with('/') {
+            JavaRoot::Root
+        } else {
+            JavaRoot::Relative
+        };
+        return JavaParsed {
+            root,
+            segments: java_segments(text, false),
+        };
+    }
+    let stripped = match text.strip_prefix("\\\\?\\UNC\\") {
+        Some(rest) => format!("\\\\{rest}"),
+        None => match text.strip_prefix("\\\\?\\") {
+            Some(rest) => rest.to_string(),
+            None => text.to_string(),
+        },
+    };
+    let bytes = stripped.as_bytes();
+    let is_separator = |byte: u8| byte == b'/' || byte == b'\\';
+    if bytes.len() >= 2 && is_separator(bytes[0]) && is_separator(bytes[1]) {
+        let mut segments = java_segments(&stripped, true).into_iter();
+        return match (segments.next(), segments.next()) {
+            (Some(host), Some(share)) => JavaParsed {
+                root: JavaRoot::Unc(host, share),
+                segments: segments.collect(),
+            },
+            (Some(host), None) => JavaParsed {
+                root: JavaRoot::Unc(host, String::new()),
+                segments: Vec::new(),
+            },
+            _ => JavaParsed {
+                root: JavaRoot::Rooted,
+                segments: java_segments(&stripped, true),
+            },
+        };
+    }
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let drive = bytes[0] as char;
+        let root = if bytes.len() >= 3 && is_separator(bytes[2]) {
+            JavaRoot::DriveRoot(drive)
+        } else {
+            JavaRoot::Drive(drive)
+        };
+        return JavaParsed {
+            root,
+            segments: java_segments(&stripped[2..], true),
+        };
+    }
+    if !bytes.is_empty() && is_separator(bytes[0]) {
+        return JavaParsed {
+            root: JavaRoot::Rooted,
+            segments: java_segments(&stripped, true),
+        };
+    }
+    JavaParsed {
+        root: JavaRoot::Relative,
+        segments: java_segments(&stripped, true),
+    }
+}
+
+fn render_java_path(root: &JavaRoot, segments: &[String], windows: bool) -> String {
+    let separator = if windows { '\\' } else { '/' };
+    let mut out = match root {
+        JavaRoot::Relative => String::new(),
+        JavaRoot::Root | JavaRoot::Rooted => separator.to_string(),
+        JavaRoot::Drive(drive) => format!("{drive}:"),
+        JavaRoot::DriveRoot(drive) => format!("{drive}:{separator}"),
+        JavaRoot::Unc(host, share) => {
+            if share.is_empty() {
+                format!("{separator}{separator}{host}{separator}")
+            } else {
+                format!("{separator}{separator}{host}{separator}{share}{separator}")
+            }
+        }
+    };
+    if !segments.is_empty() {
+        if !out.is_empty() && !out.ends_with(separator) && !matches!(root, JavaRoot::Drive(_)) {
+            out.push(separator);
+        }
+        out.push_str(&segments.join(&separator.to_string()));
+    }
+    out
+}
+
+fn java_file_string(text: &str, windows: bool) -> String {
+    let parsed = parse_java_path(text, windows);
+    render_java_path(&parsed.root, &parsed.segments, windows)
+}
+
+pub(crate) fn java_file_path(path: &Path) -> String {
+    java_file_string(&path.to_string_lossy(), cfg!(windows))
+}
+
+fn java_absolute_string(text: &str, windows: bool, cwd: Option<&str>) -> String {
+    let parsed = parse_java_path(text, windows);
+    match &parsed.root {
+        JavaRoot::Root | JavaRoot::DriveRoot(_) | JavaRoot::Unc(_, _) => {
+            render_java_path(&parsed.root, &parsed.segments, windows)
+        }
+        JavaRoot::Rooted => {
+            let Some(cwd) = cwd else {
+                return render_java_path(&parsed.root, &parsed.segments, windows);
+            };
+            let cwd_parsed = parse_java_path(cwd, windows);
+            match &cwd_parsed.root {
+                JavaRoot::DriveRoot(drive) | JavaRoot::Drive(drive) => {
+                    render_java_path(&JavaRoot::DriveRoot(*drive), &parsed.segments, windows)
+                }
+                JavaRoot::Unc(_, _) => {
+                    render_java_path(&cwd_parsed.root, &parsed.segments, windows)
+                }
+                _ => render_java_path(&parsed.root, &parsed.segments, windows),
+            }
+        }
+        JavaRoot::Relative | JavaRoot::Drive(_) => {
+            let Some(cwd) = cwd else {
+                return render_java_path(&parsed.root, &parsed.segments, windows);
+            };
+            let cwd_parsed = parse_java_path(cwd, windows);
+            if let JavaRoot::Drive(drive) = &parsed.root
+                && !matches!(&cwd_parsed.root, JavaRoot::DriveRoot(word) | JavaRoot::Drive(word) if word.eq_ignore_ascii_case(drive))
+            {
+                return render_java_path(&JavaRoot::DriveRoot(*drive), &parsed.segments, windows);
+            }
+            let mut segments = cwd_parsed.segments.clone();
+            segments.extend(parsed.segments.iter().cloned());
+            let root = if matches!(parsed.root, JavaRoot::Drive(_)) {
+                match &cwd_parsed.root {
+                    JavaRoot::DriveRoot(drive) | JavaRoot::Drive(drive) => {
+                        JavaRoot::DriveRoot(*drive)
+                    }
+                    other => other.clone(),
+                }
+            } else {
+                cwd_parsed.root.clone()
+            };
+            render_java_path(&root, &segments, windows)
+        }
+    }
+}
+
+pub(crate) fn java_absolute_path(path: &Path) -> String {
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|dir| dir.to_string_lossy().into_owned());
+    java_absolute_string(&path.to_string_lossy(), cfg!(windows), cwd.as_deref())
+}
+
 pub(crate) fn release_value(home: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(home.join("release")).ok()?;
     let prefix = format!("{key}=");
@@ -2490,6 +2662,95 @@ mod tests {
         assert_eq!(
             lexical(Path::new("../../x.java")),
             PathBuf::from("../../x.java")
+        );
+    }
+
+    #[test]
+    fn java_file_paths_keep_dot_segments() {
+        assert_eq!(java_file_string("./fakehome", false), "./fakehome");
+        assert_eq!(java_file_string(".//fakehome", false), "./fakehome");
+        assert_eq!(
+            java_file_string("sub//../fakehome", false),
+            "sub/../fakehome"
+        );
+        assert_eq!(java_file_string("fakehome//", false), "fakehome");
+        assert_eq!(java_file_string("fakehome/", false), "fakehome");
+        assert_eq!(java_file_string("fakehome/.", false), "fakehome/.");
+        assert_eq!(java_file_string("fakehome/./", false), "fakehome/.");
+        assert_eq!(java_file_string("./", false), ".");
+        assert_eq!(java_file_string(".", false), ".");
+        assert_eq!(java_file_string("../fakehome", false), "../fakehome");
+        assert_eq!(java_file_string("/w//fakehome", false), "/w/fakehome");
+        assert_eq!(java_file_string("/w/./fakehome/", false), "/w/./fakehome");
+        assert_eq!(java_file_string("/", false), "/");
+        assert_eq!(java_file_string("", false), "");
+        assert_eq!(
+            java_file_string(r"C:/w//./fakehome/", true),
+            r"C:\w\.\fakehome"
+        );
+        assert_eq!(
+            java_file_string(r"//server/share//fakehome/", true),
+            r"\\server\share\fakehome"
+        );
+        assert_eq!(java_file_string(r"C:fake//home", true), r"C:fake\home");
+    }
+
+    #[test]
+    fn java_absolute_paths_keep_dot_segments() {
+        let cwd = Some("/w");
+        assert_eq!(
+            java_absolute_string("./fakehome/lib/jrt-fs.jar", false, cwd),
+            "/w/./fakehome/lib/jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string(".//fakehome/lib/jrt-fs.jar", false, cwd),
+            "/w/./fakehome/lib/jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string("../fakehome/lib/jrt-fs.jar", false, Some("/w/sub")),
+            "/w/sub/../fakehome/lib/jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string("/w/./fakehome/lib/jrt-fs.jar", false, cwd),
+            "/w/./fakehome/lib/jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string("/w//fakehome/lib/jrt-fs.jar", false, cwd),
+            "/w/fakehome/lib/jrt-fs.jar"
+        );
+        assert_eq!(java_absolute_string(".", false, cwd), "/w/.");
+        assert_eq!(java_absolute_string("", false, cwd), "/w");
+        assert_eq!(
+            java_absolute_string(r"./fakehome/lib/jrt-fs.jar", true, Some(r"C:\w")),
+            r"C:\w\.\fakehome\lib\jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string(
+                r"C:\w\.\fakehome\lib\jrt-fs.jar",
+                true,
+                Some(r"C:\elsewhere")
+            ),
+            r"C:\w\.\fakehome\lib\jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string(r"\fakehome\lib\jrt-fs.jar", true, Some(r"C:\w")),
+            r"C:\fakehome\lib\jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string(
+                r"\\server\share\.\fakehome\lib\jrt-fs.jar",
+                true,
+                Some(r"C:\w")
+            ),
+            r"\\server\share\.\fakehome\lib\jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string(r"D:fakehome\lib\jrt-fs.jar", true, Some(r"C:\w")),
+            r"D:\fakehome\lib\jrt-fs.jar"
+        );
+        assert_eq!(
+            java_absolute_string(r"C:fakehome\lib\jrt-fs.jar", true, Some(r"c:\w")),
+            r"c:\w\fakehome\lib\jrt-fs.jar"
         );
     }
 

@@ -588,12 +588,15 @@ fn compile(
                     .and_then(|release| release.parse::<u32>().ok())
                     .is_some_and(|release| release < pipeline::host_javac());
             if failed_init {
-                let path = std::path::absolute(&jrt_fs).unwrap_or(jrt_fs);
+                let path = pipeline::java_absolute_path(&jrt_fs);
                 Diagnostic::error(messages::HOST_MESSAGE)
-                    .arg(format!("Failed to init packages for {}", path.display()))
+                    .arg(format!("Failed to init packages for {path}"))
             } else {
-                Diagnostic::error(messages::HOST_MESSAGE)
-                    .arg(crate::ecj::bind("configure.invalidSystem", &[home]))
+                let shown = pipeline::java_file_path(std::path::Path::new(home));
+                Diagnostic::error(messages::HOST_MESSAGE).arg(crate::ecj::bind(
+                    "configure.invalidSystem",
+                    &[shown.as_str()],
+                ))
             }
         } else {
             Diagnostic::error(messages::ILLEGAL_ARGUMENT_FOR_OPTION)

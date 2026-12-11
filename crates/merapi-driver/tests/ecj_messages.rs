@@ -1743,6 +1743,142 @@ fn ecj_release_below_host_with_release_only_system_fails_to_init_packages() {
 }
 
 #[test]
+fn ecj_system_path_forms_match_java_file_paths() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    if jdk.feature <= 8 {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::write(root.join("Hello.java"), "public class Hello {}\n").unwrap();
+    std::fs::create_dir_all(root.join("fakehome")).unwrap();
+    std::fs::write(
+        root.join("fakehome/release"),
+        format!("JAVA_VERSION=\"{}\"\n", jdk.feature),
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root_text = canonical.display().to_string();
+    let root_text = if cfg!(windows) {
+        root_text
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .or_else(|| root_text.strip_prefix(r"\\?\").map(str::to_string))
+            .unwrap_or(root_text)
+    } else {
+        root_text
+    };
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    let clean = format!("{root_text}{sep}fakehome");
+    let dotted = format!("{root_text}{sep}.{sep}fakehome");
+    let abs_clean = clean.clone();
+    let abs_dot = format!("{root_text}/./fakehome");
+    let abs_double = format!("{root_text}//fakehome");
+    let abs_dotdot = format!("{root_text}/sub/../fakehome");
+    let jrt = |home: &str| format!("{home}{sep}lib{sep}jrt-fs.jar");
+    let run = |cwd: &std::path::Path, release: bool, system: &str, source: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        command
+            .current_dir(cwd)
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .arg("--mode=ecj");
+        if release {
+            command.args(["--release", "8"]);
+        }
+        command
+            .arg("--system")
+            .arg(system)
+            .arg(source)
+            .output()
+            .unwrap()
+    };
+    let combined = |output: &std::process::Output| {
+        String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout)
+    };
+    let jrt_forms: &[(&str, String)] = &[
+        ("fakehome", jrt(&clean)),
+        ("./fakehome", jrt(&dotted)),
+        (".//fakehome", jrt(&dotted)),
+        ("fakehome//", jrt(&clean)),
+        ("fakehome/.", jrt(&format!("{clean}{sep}."))),
+        (abs_clean.as_str(), jrt(&clean)),
+        (abs_dot.as_str(), jrt(&dotted)),
+        (abs_double.as_str(), jrt(&clean)),
+        (
+            abs_dotdot.as_str(),
+            jrt(&format!("{root_text}{sep}sub{sep}..{sep}fakehome")),
+        ),
+    ];
+    for (system, expected) in jrt_forms {
+        let output = run(root, true, system, "Hello.java");
+        let text = combined(&output);
+        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert_eq!(text, format!("Failed to init packages for {expected}\n"));
+    }
+    let output = run(&root.join("sub"), true, "../fakehome", "../Hello.java");
+    let text = combined(&output);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        format!(
+            "Failed to init packages for {root_text}{sep}sub{sep}..{sep}fakehome{sep}lib{sep}jrt-fs.jar\n"
+        )
+    );
+    let boot_forms: &[(&str, String)] = &[
+        ("fakehome", "fakehome".to_string()),
+        ("./fakehome", format!(".{sep}fakehome")),
+        (".//fakehome", format!(".{sep}fakehome")),
+        ("fakehome//", "fakehome".to_string()),
+        ("fakehome/.", format!("fakehome{sep}.")),
+        ("fakehome/./", format!("fakehome{sep}.")),
+        (abs_clean.as_str(), clean.clone()),
+        (abs_dot.as_str(), dotted.clone()),
+        (abs_double.as_str(), clean.clone()),
+        (
+            abs_dotdot.as_str(),
+            format!("{root_text}{sep}sub{sep}..{sep}fakehome"),
+        ),
+    ];
+    for (system, expected) in boot_forms {
+        let output = run(root, false, system, "Hello.java");
+        let text = combined(&output);
+        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert_eq!(
+            text,
+            format!("invalid location for system libraries: {expected}\n")
+        );
+    }
+    let output = run(&root.join("sub"), false, "../fakehome", "../Hello.java");
+    let text = combined(&output);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        format!("invalid location for system libraries: ..{sep}fakehome\n")
+    );
+    let abs_missing_dot = format!("{root_text}/./missinghome");
+    for system in [
+        "./missinghome",
+        ".//missinghome",
+        "miss//inghome",
+        abs_missing_dot.as_str(),
+    ] {
+        let output = run(root, false, system, "Hello.java");
+        let text = combined(&output);
+        assert!(!output.status.success(), "{text}");
+        assert_eq!(
+            text,
+            format!("invalid location for system libraries: {system}\n")
+        );
+    }
+}
+
+#[test]
 fn ecj_system_none_alone_is_an_invalid_location() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
