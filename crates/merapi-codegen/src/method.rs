@@ -141,6 +141,8 @@ struct OpenVar {
     annos: Vec<merapi_check::annotate::PathAnno>,
     code: u8,
     kind: VarKind,
+    ranges: Vec<(Label, Label)>,
+    open_range: Option<(Label, usize)>,
 }
 
 pub struct MethodGen<'a, 'u> {
@@ -193,6 +195,8 @@ pub struct MethodGen<'a, 'u> {
     pub proxies_active: bool,
     pub init_redirects: Vec<(MemberRef, u16, Type)>,
     ctor_pos: TextSize,
+    segment_group: u32,
+    has_bindings: bool,
 }
 
 type CatchRange = ((Label, usize), (Label, usize));
@@ -376,6 +380,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             proxies_active: false,
             init_redirects: Vec::new(),
             ctor_pos: TextSize::from(0),
+            segment_group: 0,
+            has_bindings: false,
             strict_fields: Vec::new(),
         };
         if ctor && opts.value_classes {
@@ -414,6 +420,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     annos: Vec::new(),
                     code: 0x40,
                     kind: VarKind::Param,
+                    ranges: Vec::new(),
+                    open_range: None,
                     name: Symbol::intern("this"),
                     descriptor: format!("L{};", unit.name),
                     signature: model
@@ -621,7 +629,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let descriptor = var.ty.erasure(model).descriptor(model);
             let signature = merapi_check::needs_signature(&var.ty).then(|| var.ty.signature(model));
             let name = var.name;
+            let mut pushed_tracked = false;
             if let Some(scope) = self.scopes.last_mut() {
+                pushed_tracked = matches!(var.kind, VarKind::Binding | VarKind::PreservedBinding);
                 scope.push(OpenVar {
                     slot,
                     start,
@@ -639,7 +649,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         0x40
                     },
                     kind: var.kind,
+                    ranges: Vec::new(),
+                    open_range: None,
                 });
+            }
+            if pushed_tracked {
+                self.has_bindings = true;
             }
         }
         slot
@@ -709,39 +724,96 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         (self.next_reg, self.lvar.len())
     }
 
-    fn close_var(&mut self, v: OpenVar, end: Label) {
-        if !self.code_bound(v.start) {
+    fn sync_binding_ranges(&mut self, at: Label) {
+        if !self.has_bindings {
             return;
         }
-        for (anno, path, group) in &v.annos {
-            self.local_annos.push((
-                anno.clone(),
-                path.clone(),
-                v.code,
-                v.start,
-                end,
-                v.slot,
-                *group,
-            ));
+        let mut actions: Vec<(usize, usize, bool)> = Vec::new();
+        for (si, scope) in self.scopes.iter().enumerate() {
+            for (vi, v) in scope.iter().enumerate() {
+                if !matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding) {
+                    continue;
+                }
+                let defined = self.state.is_defined(v.slot as usize);
+                if v.open_range.is_some() && !defined {
+                    actions.push((si, vi, false));
+                } else if v.open_range.is_none() && defined && self.bound.contains(&v.start) {
+                    actions.push((si, vi, true));
+                }
+            }
         }
+        for (si, vi, open) in actions {
+            let Some(v) = self.scopes.get_mut(si).and_then(|s| s.get_mut(vi)) else {
+                continue;
+            };
+            if open {
+                if v.open_range.is_none() {
+                    v.open_range = Some((at, self.insns));
+                }
+            } else if let Some((start, stamp)) = v.open_range.take() {
+                if self.insns > stamp {
+                    v.ranges.push((start, at));
+                }
+            }
+        }
+    }
+
+    fn close_var(&mut self, v: OpenVar, end: Label) {
+        let tracked = matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding);
+        let mut segments = v.ranges;
+        if let Some((start, stamp)) = v.open_range {
+            if self.insns > stamp {
+                segments.push((start, end));
+            }
+        }
+        if segments.is_empty() {
+            if tracked || !self.code_bound(v.start) {
+                return;
+            }
+            segments.push((v.start, end));
+        }
+        let group = if segments.len() > 1 && tracked {
+            self.segment_group += 1;
+            0x8000_0000 | self.segment_group
+        } else {
+            0
+        };
         let name = self.pool.utf8(v.name.as_str());
         let descriptor = self.pool.utf8(&v.descriptor);
-        self.lvt.push(Lvt {
-            start: v.start,
-            end,
-            name,
-            descriptor,
-            index: v.slot,
-        });
         if let Some(sig) = &v.signature {
-            let descriptor = self.pool.utf8(sig);
-            self.lvtt.push(Lvt {
-                start: v.start,
-                end,
+            let signature = self.pool.utf8(sig);
+            for (start, end) in &segments {
+                self.lvtt.push(Lvt {
+                    start: *start,
+                    end: *end,
+                    name,
+                    descriptor: signature,
+                    index: v.slot,
+                });
+            }
+        }
+        for (start, end) in &segments {
+            self.lvt.push(Lvt {
+                start: *start,
+                end: *end,
                 name,
                 descriptor,
                 index: v.slot,
             });
+        }
+        for (anno, path, own_group) in &v.annos {
+            let anno_group = if group != 0 { group } else { *own_group };
+            for (start, end) in &segments {
+                self.local_annos.push((
+                    anno.clone(),
+                    path.clone(),
+                    v.code,
+                    *start,
+                    *end,
+                    v.slot,
+                    anno_group,
+                ));
+            }
         }
     }
 
@@ -1165,6 +1237,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.state = st;
             self.alive = true;
         }
+        self.sync_binding_ranges(label);
         let _ = count;
         if count > 0 || self.frames.last().is_some_and(|f| f.1 == self.insns) {
             self.frame_here(label);
@@ -1461,6 +1534,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.gen_stmt(s);
             }
             self.branch_to(Opcode::Goto, start);
+            let breaks_first = self.pending_goto.is_some_and(|g| {
+                self.targets
+                    .get(&target)
+                    .is_some_and(|env| env.breaks.contains(&g))
+            });
+            if breaks_first {
+                let breaks = std::mem::take(&mut self.targets.entry(target).or_default().breaks);
+                self.resolve(breaks);
+            }
             self.resolve(done);
         } else {
             self.gen_scoped(body);
@@ -1886,6 +1968,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 for l in pending {
                     self.code.bind(l);
                     self.bound.insert(l);
+                }
+                for scope in self.scopes.iter_mut().flatten() {
+                    if scope.slot == slot
+                        && matches!(scope.kind, VarKind::Binding | VarKind::PreservedBinding)
+                        && scope.open_range.is_none()
+                        && self.bound.contains(&scope.start)
+                    {
+                        scope.open_range = Some((scope.start, self.insns));
+                    }
                 }
             }
         }

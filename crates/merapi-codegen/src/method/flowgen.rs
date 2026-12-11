@@ -159,6 +159,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.state = state.clone();
         self.state.push(pushed);
         self.alive = true;
+        self.sync_binding_ranges(label);
         self.frame_here(label);
         (label, self.insns)
     }
@@ -580,6 +581,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.bound.insert(label);
         self.state = state.clone();
         self.alive = true;
+        self.sync_binding_ranges(label);
         self.frame_here(label);
     }
 

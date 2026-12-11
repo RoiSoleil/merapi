@@ -89,6 +89,42 @@ class P {
         if (o instanceof @TA @TB String p) return p.length() > 0;
         return false;
     }
+    boolean flowAnd(Object o) {
+        return o instanceof @TA String @TB [] p && p.length > 0;
+    }
+    boolean flowOrRightAnd(Object o) {
+        return o instanceof Integer || (o instanceof @TA String @TB [] p && p.length > 0);
+    }
+    boolean flowOrRightStandalone(Object o) {
+        return o instanceof Integer || o instanceof @TA String @TB [] p;
+    }
+    boolean flowOrLeftUnused(Object o) {
+        return o instanceof @TA String @TB [] p || o instanceof Integer;
+    }
+    boolean flowTernary(Object o) {
+        return o instanceof @TA String @TB [] p ? p.length > 0 : false;
+    }
+    boolean flowWhile(Object o) {
+        int n = 0;
+        while (o instanceof @TA String @TB [] p && p.length > 0) { n += p.length; break; }
+        return n > 0;
+    }
+    boolean flowNegPreserved(Object o) {
+        if (!(o instanceof @TA String @TB [] p)) return false;
+        return p.length > 0;
+    }
+    boolean flowNegPreservedDup(Object o) {
+        if (!(o instanceof @TA @TB String p)) return false;
+        return p.length() > 0;
+    }
+    boolean flowIfOrCond(Object o) {
+        if (o instanceof @TA String @TB [] p || o instanceof Integer) return true;
+        return false;
+    }
+    boolean flowIfOrRight(Object o) {
+        if (o instanceof Integer || (o instanceof @TA String @TB [] p && p.length > 0)) return true;
+        return false;
+    }
     void dupResource() {
         try (@TA @TB RL r = new RL()) {
         } catch (Exception e) {
