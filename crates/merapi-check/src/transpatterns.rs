@@ -50,9 +50,14 @@ fn true_lit(pos: TextSize) -> Expr {
 }
 
 fn exact_true(pos: TextSize) -> Expr {
+    materialize(true_lit(pos))
+}
+
+fn materialize(e: Expr) -> Expr {
+    let pos = e.pos;
     Expr::new(
         ExprKind::Convert {
-            expr: Box::new(true_lit(pos)),
+            expr: Box::new(e),
             from: PrimitiveType::Boolean,
             to: PrimitiveType::Boolean,
         },
@@ -559,7 +564,18 @@ impl<'a, 't> Tp<'a, 't> {
                     test
                 }
                 (Type::Primitive(p), _) => {
-                    let here = local(current, current_ty.clone(), pos);
+                    let unboxed = self.types.unboxed_type(&current_ty);
+                    let exact = unboxed.is_some_and(|u| {
+                        self.types
+                            .is_unconditionally_exact(&Type::Primitive(u), &principal)
+                    });
+                    let dollar = ((23..=25).contains(&self.javac) || !exact).then(|| {
+                        let n = self.index;
+                        self.index += 1;
+                        self.synthetic(format!("tmp{n}$"), current_ty.clone(), pos, VarKind::Local)
+                    });
+                    let check = dollar.unwrap_or(current);
+                    let here = local(check, current_ty.clone(), pos);
                     let not_null = Expr::new(
                         ExprKind::RefCompare {
                             equal: false,
@@ -569,16 +585,10 @@ impl<'a, 't> Tp<'a, 't> {
                         bool_ty(),
                         pos,
                     );
-                    match self.types.unboxed_type(&current_ty) {
-                        Some(u)
-                            if self
-                                .types
-                                .is_unconditionally_exact(&Type::Primitive(u), &principal) =>
-                        {
-                            not_null
-                        }
+                    let mut test = match unboxed {
+                        Some(_) if exact => not_null,
                         Some(u) => {
-                            let unboxed = Expr::new(
+                            let unboxed_expr = Expr::new(
                                 ExprKind::Unbox {
                                     expr: Box::new(here),
                                     prim: u,
@@ -588,17 +598,17 @@ impl<'a, 't> Tp<'a, 't> {
                             );
                             match exact_conversion_invoke(
                                 exact_conversions_owner(self.types.model, self.types.syms.string),
-                                unboxed,
+                                unboxed_expr,
                                 u,
                                 *p,
                                 pos,
                             ) {
-                                Some(exact) => and(not_null, exact),
+                                Some(exact_check) => and(not_null, exact_check),
                                 None => not_null,
                             }
                         }
                         None => {
-                            let test = Expr::new(
+                            let inst = Expr::new(
                                 ExprKind::InstanceOf {
                                     expr: Box::new(here),
                                     test: self.types.syms.boxed(*p),
@@ -606,9 +616,25 @@ impl<'a, 't> Tp<'a, 't> {
                                 bool_ty(),
                                 pos,
                             );
-                            and(not_null, test)
+                            and(not_null, inst)
                         }
+                    };
+                    if let Some(dollar) = dollar {
+                        test = materialize(test);
+                        test = Expr::new(
+                            ExprKind::Let {
+                                stmts: vec![decl(
+                                    dollar,
+                                    Some(local(current, current_ty.clone(), pos)),
+                                    pos,
+                                )],
+                                expr: Box::new(test),
+                            },
+                            bool_ty(),
+                            pos,
+                        );
                     }
+                    test
                 }
                 _ => {
                     let tested = principal.clone();
