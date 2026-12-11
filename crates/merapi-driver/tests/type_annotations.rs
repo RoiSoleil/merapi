@@ -26,6 +26,9 @@ class P {
         IntFunction<String[][]> a4 = @TA String[][] :: new;
         IntFunction<String[][]> a5 = String @TB [][] :: new;
         IntFunction<String[][]> a6 = String[] @TB [] :: new;
+        IntFunction<String[][][]> a7 = @TA String[][][] :: new;
+        IntFunction<String[][]> a8 = @TA String[] @TB [] :: new;
+        IntFunction<int[]> a9 = @TA int[] :: new;
         Supplier<Object> r1 = ((@TA String @TB []) o) :: clone;
     }
     boolean inst(Object o) {
@@ -195,7 +198,7 @@ fn complex_type_annotation_paths_match_javac() {
     std::fs::write(root.join("Ann.java"), ANNOTATIONS).unwrap();
     std::fs::write(root.join("P.java"), BASE).unwrap();
     let mut sources = vec!["Ann.java", "P.java"];
-    if jdk.feature >= 27 {
+    if jdk.feature >= 26 {
         std::fs::write(root.join("PExtra.java"), BOTH).unwrap();
         sources.push("PExtra.java");
     }

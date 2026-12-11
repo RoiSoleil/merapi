@@ -1610,9 +1610,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
                 if matches!(qual_ty, ast::Type::ArrayType(_)) {
                     let type_dims = crate::annotate::type_array_depth(Some(&qual_ty));
-                    let legacy = self.cx.sources.options.javac < 27;
                     let segment = &mut mref_annos[start..];
-                    if legacy {
+                    if self.cx.sources.options.javac < 26 {
                         for entry in segment.iter_mut() {
                             if entry.1.len() == type_dims
                                 && entry.1.iter().all(|step| *step == (0u8, 0u8))
