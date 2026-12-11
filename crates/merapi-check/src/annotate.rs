@@ -1236,13 +1236,23 @@ impl Attr<'_, '_> {
             None => type_param && self.cx.sources.options.source >= 14,
         };
         if !ok {
-            let at = self.span_at(start(a.syntax()), a.syntax());
-            let shown = self.display(&Type::class(c.ty));
-            self.validation_error(
-                messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
-                at,
-                &[shown],
-            );
+            let suppressed = a.syntax().parent().is_some_and(|p| {
+                p.kind() == CLASS_TYPE
+                    && !p.parent().is_some_and(|gp| gp.kind() == CLASS_TYPE)
+                    && self
+                        .cx
+                        .sources
+                        .javac_erroneous_ref(self.cx.index, p.text_range().start())
+            });
+            if !suppressed {
+                let at = self.span_at(start(a.syntax()), a.syntax());
+                let shown = self.display(&Type::class(c.ty));
+                self.validation_error(
+                    messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
+                    at,
+                    &[shown],
+                );
+            }
             return None;
         }
         Some(c)

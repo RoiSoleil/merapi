@@ -2700,6 +2700,14 @@ impl Sources {
         }
     }
 
+    pub(crate) fn javac_erroneous_ref(&self, index: usize, start: merapi_span::TextSize) -> bool {
+        !self.options.ecj.active
+            && self
+                .cycles
+                .get()
+                .is_some_and(|cycles| cycles.javac_erroneous_refs.contains(&(index, start)))
+    }
+
     fn compute_supers(&self, model: &Model, index: usize) -> Supers {
         let class = &self.classes()[index];
         if class.kind == NestKind::Anonymous {

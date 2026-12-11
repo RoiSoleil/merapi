@@ -342,6 +342,89 @@ fn cyclic_supertype_kind_and_final_diagnostics_skip_erroneous_targets() {
 }
 
 #[test]
+fn cyclic_supertype_annotation_applicability_skips_erroneous_targets() {
+    fn count(diags: &[Diagnostic], key: &str) -> usize {
+        diags.iter().filter(|d| d.key.code == key).count()
+    }
+    fn check_full(source: &str) -> Option<Vec<Diagnostic>> {
+        let model = model()?;
+        let sources = SourceMap::new();
+        let file = sources.add("A.java", source);
+        let parse = merapi_syntax::parse(source);
+        assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+        let (green, _, _) = parse.into_parts();
+        let entered = merapi_check::enter(
+            &model,
+            vec![ParsedFile {
+                file,
+                path: "A.java".into(),
+                green,
+                module: merapi_model::ModuleId::UNNAMED,
+            }],
+            CheckOptions {
+                major_version: 69,
+                preview: false,
+                source: 27,
+                compact_diags: true,
+                raw_diags: false,
+                javac: 27,
+                lints: 0,
+                record_uses: false,
+                ecj: Default::default(),
+                exhaustive_details: true,
+                find: 0,
+                warn_on_access: false,
+                string_concat_inline: false,
+            },
+        );
+        let mut diagnostics = entered.diagnostics.clone();
+        let db = entered.sources.clone();
+        diagnostics.extend(db.complete_all(&model));
+        for i in 0..db.classes().len() {
+            if let Some(a) = merapi_check::attribute(&model, None, &db, i) {
+                diagnostics.extend(a.validate_diagnostics.clone());
+                diagnostics.extend(a.diagnostics);
+            }
+        }
+        Some(diagnostics)
+    }
+    let anno = messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE.code;
+    let Some(diags) = check_full("class T extends T {} class D implements @Deprecated T {}\n")
+    else {
+        return;
+    };
+    assert_eq!(count(&diags, anno), 0, "{diags:?}");
+    assert_eq!(
+        count(&diags, messages::CYCLIC_INHERITANCE.code),
+        1,
+        "{diags:?}"
+    );
+    let Some(diags) = check_full("class T extends T {} class D extends @Deprecated T {}\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, anno), 0, "{diags:?}");
+    let Some(diags) = check_full("interface I {} class D implements @Deprecated I {}\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, anno), 1, "{diags:?}");
+    let Some(diags) = check_full(
+        "class T<S> extends T<S> {} class D implements @Deprecated T<@Deprecated String> {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(count(&diags, anno), 1, "{diags:?}");
+    let Some(diags) = check_full("class D implements @Deprecated Missing {}\n") else {
+        return;
+    };
+    assert_eq!(count(&diags, anno), 1, "{diags:?}");
+    let Some(diags) = check_full("final class T extends T {} class D extends @Deprecated T {}\n")
+    else {
+        return;
+    };
+    assert_eq!(count(&diags, anno), 0, "{diags:?}");
+}
+
+#[test]
 fn case_null_is_accepted() {
     let Some((_, diags)) =
         check("class A { void m(String s) { switch (s) { case null: break; default: } } }")
