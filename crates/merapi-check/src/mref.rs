@@ -671,9 +671,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         return Some(class);
                     }
                     let mut warn = Warner::new();
-                    let ok = if self.bad_nested_of(formal).is_some()
-                        && !matches!(a, Type::Null)
-                    {
+                    let ok = if self.bad_nested_of(formal).is_some() && !matches!(a, Type::Null) {
                         mt.is_subtype_unchecked(a, formal, &mut warn)
                     } else {
                         let (ae, fe) = (mt.erasure(a), mt.erasure(formal));
@@ -796,11 +794,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 clean_formals.iter().any(|clean| {
                     (!is_array || matches!(clean.get(idx), Some(Type::Array(_))))
                         && (0..idx).all(|j| {
-                            formals.get(j).is_some_and(|f| {
-                                clean
-                                    .get(j)
-                                    .is_some_and(|cf| comparable(f, cf))
-                            })
+                            formals
+                                .get(j)
+                                .is_some_and(|f| clean.get(j).is_some_and(|cf| comparable(f, cf)))
                         })
                 })
             };
@@ -810,19 +806,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .or_else(|| {
                     bad_nulls
                         .iter()
-                        .find(|(_, idx, is_array, _, formals)| {
-                            contended(*idx, *is_array, formals)
-                        })
+                        .find(|(_, idx, is_array, _, formals)| contended(*idx, *is_array, formals))
                 })
                 .or_else(|| {
-                    bad_inapplicable
-                        .iter()
-                        .find(|(_, idx, is_array, _, _)| {
-                            clean_formals.iter().any(|clean| {
-                                !is_array
-                                    || matches!(clean.get(*idx), Some(Type::Array(_)))
-                            })
+                    bad_inapplicable.iter().find(|(_, idx, is_array, _, _)| {
+                        clean_formals.iter().any(|clean| {
+                            !is_array || matches!(clean.get(*idx), Some(Type::Array(_)))
                         })
+                    })
                 });
             if let Some((class, _, _, _, _)) = bad {
                 return Some(*class);
@@ -972,10 +963,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             if !ok {
                 return Ok((false, bad_null));
             }
-            if !self.cx.sources.options.ecj.active
-                && nested.is_some()
-                && !matches!(a, Type::Null)
-            {
+            if !self.cx.sources.options.ecj.active && nested.is_some() && !matches!(a, Type::Null) {
                 let mut warn = Warner::new();
                 let full = if phase == 0 {
                     mt.is_subtype_unchecked(a, &formal, &mut warn)

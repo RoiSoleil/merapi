@@ -123,19 +123,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .args
                 .iter()
                 .find_map(|a| self.bad_wildcard_of(a))
-                .or_else(|| {
-                    c.outer
-                        .as_ref()
-                        .and_then(|o| self.bad_wildcard_of(o))
-                }),
+                .or_else(|| c.outer.as_ref().and_then(|o| self.bad_wildcard_of(o))),
             Type::Wildcard(w) => match &**w {
                 Wildcard::Extends(b) | Wildcard::Super(b) => self.bad_class_anywhere_of(b),
                 Wildcard::Unbounded => None,
             },
-            Type::Intersection(i) => i
-                .components
-                .iter()
-                .find_map(|c| self.bad_wildcard_of(c)),
+            Type::Intersection(i) => i.components.iter().find_map(|c| self.bad_wildcard_of(c)),
             Type::Captured(cap) => self
                 .bad_wildcard_of(cap.upper())
                 .or_else(|| self.bad_wildcard_of(&cap.lower)),
