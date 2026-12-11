@@ -3365,4 +3365,20 @@ fn binary_hierarchy_cycles_read_like_ecj() {
         run("VPure.java", "class S extends R {}\n", "libpure"),
         "----------\n1. ERROR in VPure.java (at line 1)\n\tclass S extends R {}\n\t                ^\nCycle detected: a cycle exists in the type hierarchy between S and T\n----------\n1 problem (1 error)\n"
     );
+    std::fs::create_dir_all(root.join("libalt")).unwrap();
+    for (name, sup) in [("B0", "S1"), ("B1", "S2"), ("B2", "S0")] {
+        std::fs::write(
+            root.join(format!("libalt/{name}.class")),
+            forged_class(name, sup, &[], false),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        run(
+            "VAlt.java",
+            "class S0 extends B0 {}\nclass S1 extends B1 {}\nclass S2 extends B2 {}\n",
+            "libalt"
+        ),
+        "----------\n1. ERROR in VAlt.java (at line 1)\n\tclass S0 extends B0 {}\n\t      ^^\nThe hierarchy of the type S0 is inconsistent\n----------\n2. ERROR in VAlt.java (at line 2)\n\tclass S1 extends B1 {}\n\t      ^^\nThe hierarchy of the type S1 is inconsistent\n----------\n3. ERROR in VAlt.java (at line 3)\n\tclass S2 extends B2 {}\n\t                 ^^\nCycle detected: a cycle exists in the type hierarchy between S2 and S0\n----------\n3 problems (3 errors)\n"
+    );
 }

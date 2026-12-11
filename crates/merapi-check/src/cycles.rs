@@ -1026,18 +1026,31 @@ impl Checker<'_> {
     }
 
     fn ecj_chain_active(&self, p: usize) -> bool {
+        let mut binaries = rustc_hash::FxHashSet::default();
+        let mut pending: Vec<Res> = Vec::new();
         for ty in supertype_nodes(self.sources, p) {
             let Some(ct) = class_type(&ty) else {
                 continue;
             };
-            if let Res::Class(q) = self.resolve(&ct, p, &mut Vec::new()) {
-                let mut current = Some(q);
-                while let Some(o) = current {
-                    if self.ecj_state[o] == 1 {
-                        return true;
+            pending.push(self.resolve(&ct, p, &mut Vec::new()));
+        }
+        while let Some(res) = pending.pop() {
+            match res {
+                Res::Class(q) => {
+                    let mut current = Some(q);
+                    while let Some(o) = current {
+                        if self.ecj_state[o] == 1 {
+                            return true;
+                        }
+                        current = self.sources.classes()[o].outer;
                     }
-                    current = self.sources.classes()[o].outer;
                 }
+                Res::Binary(bid) => {
+                    if binaries.insert(bid) {
+                        pending.extend(self.supertypes(&Res::Binary(bid), &mut Vec::new()));
+                    }
+                }
+                _ => {}
             }
         }
         false
