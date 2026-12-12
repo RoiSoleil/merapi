@@ -1000,6 +1000,52 @@ impl<'a> Attr<'a, '_> {
         }
     }
 
+    fn poisoned_cast_var_diag(&self, n: &ast::NewExpr, q: &Expr) -> Option<Diagnostic> {
+        let mut cur = n.outer()?;
+        let name = loop {
+            match cur {
+                ast::Expr::ParenExpr(p) => cur = p.expr()?,
+                ast::Expr::NameExpr(ne) => {
+                    break ast::token_name(&ne.name()?).to_string();
+                }
+                _ => return None,
+            }
+        };
+        let root = n.syntax().clone();
+        let declared =
+            crate::enter::scoped_var_declared(root.ancestors().skip(1), root.clone(), &name)?;
+        let mut icur = declared.init?;
+        let cast = loop {
+            match icur {
+                ast::Expr::ParenExpr(p) => icur = p.expr()?,
+                ast::Expr::CastExpr(c) => break c,
+                _ => return None,
+            }
+        };
+        let operand = cast.expr()?;
+        let prev_mode = set_anon_mode(ANON_BYPASS);
+        let op_class = self.cx.sources.qualifier_class(
+            self.model(),
+            self.cx.index,
+            &self.cx.scope,
+            &operand,
+            &root,
+        );
+        set_anon_mode(prev_mode);
+        let op_class = op_class?;
+        let start = operand.syntax().text_range().start();
+        let at = Span::new(
+            self.cx.file,
+            merapi_span::TextRange::new(start, start + TextSize::from(1)),
+        );
+        Some(
+            Diagnostic::error(messages::INCONVERTIBLE_CAST)
+                .arg(self.display(&Type::class(op_class)))
+                .arg(self.display(&q.ty))
+                .at(at),
+        )
+    }
+
     pub fn anonymous_new(
         &mut self,
         n: &ast::NewExpr,
@@ -1023,15 +1069,37 @@ impl<'a> Attr<'a, '_> {
         let claim = self.cx.sources.anon_claim(index);
         let mode = match &claim {
             Some(AnonClaim::Claimed(_)) => ANON_BYPASS,
-            Some(AnonClaim::Poisoned) => ANON_FORCE,
+            Some(AnonClaim::Poisoned) | Some(AnonClaim::PoisonedCast) => ANON_FORCE,
             None => 0,
         };
         let mut diags = Vec::new();
         let prev_mode = set_anon_mode(mode);
         let (created, diamond) = match &qualifier {
             Some(q) => {
-                if matches!(claim, Some(AnonClaim::Poisoned))
-                    && let Some(owner) = self.types().erasure(&q.ty).class_id()
+                if matches!(claim, Some(AnonClaim::PoisonedCast))
+                    && let ExprKind::CheckCast(inner) = &q.kind
+                {
+                    let at = Span::new(
+                        self.cx.file,
+                        merapi_span::TextRange::new(inner.pos, inner.pos + TextSize::from(1)),
+                    );
+                    let [found, req] = [self.display(&inner.ty), self.display(&q.ty)];
+                    diags.push(
+                        Diagnostic::error(messages::INCONVERTIBLE_CAST)
+                            .arg(found)
+                            .arg(req)
+                            .at(at),
+                    );
+                    (Type::Error, false)
+                } else if matches!(claim, Some(AnonClaim::PoisonedCast))
+                    && let Some(diag) = self.poisoned_cast_var_diag(n, q)
+                {
+                    diags.push(diag);
+                    (Type::Error, false)
+                } else if matches!(
+                    claim,
+                    Some(AnonClaim::Poisoned) | Some(AnonClaim::PoisonedCast)
+                ) && let Some(owner) = self.types().erasure(&q.ty).class_id()
                     && let Some(tok) = ct.name()
                 {
                     let name = ast::token_name(&tok).to_string();
@@ -1122,7 +1190,10 @@ impl<'a> Attr<'a, '_> {
             && !(model.is_erroneous(sup) && !matches!(claim, Some(AnonClaim::Claimed(_))))
             && let Some(q) = &qualifier
         {
-            let qpos = n.outer().map_or(q.pos, |o| o.syntax().text_range().start());
+            let qpos = match n.outer() {
+                Some(o) if o.syntax().kind() == PAREN_EXPR => o.syntax().text_range().start(),
+                _ => q.pos,
+            };
             let at = Span::new(
                 self.cx.file,
                 merapi_span::TextRange::new(qpos, qpos + TextSize::from(1)),

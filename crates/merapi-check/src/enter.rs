@@ -72,13 +72,19 @@ impl Drop for ResolvePosGuard {
 pub(crate) enum AnonClaim {
     Claimed(Vec<merapi_model::SupertypeProblem>),
     Poisoned,
+    PoisonedCast,
 }
 
-fn scoped_var_declared(
+pub(crate) struct ScopedVar {
+    ty: Option<ast::Type>,
+    pub(crate) init: Option<ast::Expr>,
+}
+
+pub(crate) fn scoped_var_declared(
     ancestors: impl Iterator<Item = SyntaxNode>,
     child: SyntaxNode,
     name: &str,
-) -> Option<Option<ast::Type>> {
+) -> Option<ScopedVar> {
     let mut child = child;
     for anc in ancestors {
         if matches!(
@@ -99,12 +105,15 @@ fn scoped_var_declared(
                 if sib.kind() == child.kind() && sib.text_range() == child.text_range() {
                     break;
                 }
-                if let Some(decl) = ast::LocalVarDecl::cast(sib)
-                    && decl
-                        .declarators()
-                        .any(|d| d.name().is_some_and(|t| ast::token_name(&t) == name))
-                {
-                    found = Some(decl.ty());
+                if let Some(decl) = ast::LocalVarDecl::cast(sib) {
+                    for d in decl.declarators() {
+                        if d.name().is_some_and(|t| ast::token_name(&t) == name) {
+                            found = Some(ScopedVar {
+                                ty: decl.ty(),
+                                init: (d.dims() == 0).then(|| d.initializer()).flatten(),
+                            });
+                        }
+                    }
                 }
             }
             if found.is_some() {
@@ -118,7 +127,10 @@ fn scoped_var_declared(
             if let Some(params) = anc.children().find_map(ast::ParameterList::cast) {
                 for p in params.params() {
                     if p.name().is_some_and(|t| ast::token_name(&t) == name) {
-                        return Some(p.ty());
+                        return Some(ScopedVar {
+                            ty: p.ty(),
+                            init: None,
+                        });
                     }
                 }
             }
@@ -129,7 +141,10 @@ fn scoped_var_declared(
         {
             for p in lambda.parameters() {
                 if p.name().is_some_and(|t| ast::token_name(&t) == name) {
-                    return Some(p.ty());
+                    return Some(ScopedVar {
+                        ty: p.ty(),
+                        init: None,
+                    });
                 }
             }
         }
@@ -137,7 +152,10 @@ fn scoped_var_declared(
             && let Some(cp) = anc.children().find_map(ast::CatchParameter::cast)
             && cp.name().is_some_and(|t| ast::token_name(&t) == name)
         {
-            return Some(cp.types().into_iter().next());
+            return Some(ScopedVar {
+                ty: cp.types().into_iter().next(),
+                init: None,
+            });
         }
         child = anc;
     }
@@ -4945,6 +4963,51 @@ impl Sources {
             let _read = merapi_model::ReadUnit::enter_phase(model, 2, enclosing);
             let scope = self.type_scope(model, enclosing);
             let qualified = new_expr.outer().is_some();
+            let mut cast_qualified = false;
+            if let Some(qexpr) = new_expr.outer() {
+                let mut cur = qexpr;
+                loop {
+                    match &cur {
+                        ast::Expr::ParenExpr(p) => match p.expr() {
+                            Some(inner) => cur = inner,
+                            None => break,
+                        },
+                        ast::Expr::CastExpr(_) => {
+                            cast_qualified = true;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+                if !cast_qualified
+                    && let ast::Expr::NameExpr(name_expr) = &cur
+                    && let Some(tok) = name_expr.name()
+                {
+                    let name = ast::token_name(&tok).to_string();
+                    let root = node.parent();
+                    let declared = root
+                        .as_ref()
+                        .and_then(|r| scoped_var_declared(r.ancestors().skip(1), r.clone(), &name));
+                    if let Some(declared) = declared
+                        && let Some(init) = declared.init
+                    {
+                        let mut icur = init;
+                        loop {
+                            match icur {
+                                ast::Expr::ParenExpr(p) => match p.expr() {
+                                    Some(inner) => icur = inner,
+                                    None => break,
+                                },
+                                ast::Expr::CastExpr(_) => {
+                                    cast_qualified = true;
+                                    break;
+                                }
+                                _ => break,
+                            }
+                        }
+                    }
+                }
+            }
             let sup = if let Some(qexpr) = new_expr.outer() {
                 let Some(owner) = self.qualifier_class(model, enclosing, &scope, &qexpr, &node)
                 else {
@@ -4992,13 +5055,18 @@ impl Sources {
                         .name()
                         .is_some_and(|t| scope.single_imported(&ast::token_name(&t)));
                 if !single {
-                    self.anon_claims.lock().insert(index, AnonClaim::Poisoned);
+                    let claim = if cast_qualified {
+                        AnonClaim::PoisonedCast
+                    } else {
+                        AnonClaim::Poisoned
+                    };
+                    self.anon_claims.lock().insert(index, claim);
                 }
             }
         }
     }
 
-    fn qualifier_class(
+    pub(crate) fn qualifier_class(
         &self,
         model: &Model,
         enclosing: usize,
@@ -5023,10 +5091,15 @@ impl Sources {
             ast::Expr::NameExpr(name_expr) => {
                 let tok = name_expr.name()?;
                 let name = ast::token_name(&tok).to_string();
-                match self.scoped_var_class(scope, node, &name) {
+                match self.scoped_var_class(model, enclosing, scope, node, &name) {
                     Some(c) => c,
                     None => self.field_class(model, enclosing, &name),
                 }
+            }
+            ast::Expr::CastExpr(c) => {
+                let ty = c.ty()?;
+                let mut diags = Vec::new();
+                scope.resolve_type(&ty, &mut diags).class_id()
             }
             ast::Expr::MethodCall(mc)
                 if mc.receiver().is_none() && mc.type_arguments().is_none() =>
@@ -5101,17 +5174,24 @@ impl Sources {
 
     fn scoped_var_class(
         &self,
+        model: &Model,
+        enclosing: usize,
         scope: &TypeScope<'_>,
         node: &SyntaxNode,
         name: &str,
     ) -> Option<Option<ClassId>> {
         let root = node.parent()?;
         let declared = scoped_var_declared(root.ancestors().skip(1), root.clone(), name)?;
-        let Some(ty) = declared else {
-            return Some(None);
-        };
-        let mut diags = Vec::new();
-        Some(scope.resolve_type(&ty, &mut diags).class_id())
+        if let Some(ty) = &declared.ty {
+            let mut diags = Vec::new();
+            if let Some(c) = scope.resolve_type(ty, &mut diags).class_id() {
+                return Some(Some(c));
+            }
+        }
+        if let Some(init) = &declared.init {
+            return Some(self.qualifier_class(model, enclosing, scope, init, node));
+        }
+        Some(None)
     }
 
     fn read_imported_classes(&self, model: &Model, file: usize) {
