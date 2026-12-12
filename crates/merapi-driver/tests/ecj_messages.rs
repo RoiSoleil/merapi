@@ -3742,3 +3742,82 @@ fn ecj_release_add_reads_on_system_module_compiles() {
     assert_eq!(stderr, "");
     assert_eq!(stdout, "");
 }
+
+#[test]
+fn ecj_unknown_root_modules_are_plain_errors() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("mods/mod1")).unwrap();
+    std::fs::write(
+        work.path().join("mods/mod1/module-info.java"),
+        "module mod1 {\n}\n",
+    )
+    .unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.code(), stdout, stderr)
+    };
+    for args in [
+        &[
+            "--mode=ecj",
+            "--release",
+            "21",
+            "--add-modules",
+            "bogusmod",
+            "-d",
+            "none",
+            "mods/mod1/module-info.java",
+        ][..],
+        &[
+            "--mode=ecj",
+            "--release",
+            "21",
+            "--add-modules",
+            "bogusmod,bogus2",
+            "-d",
+            "none",
+            "mods/mod1/module-info.java",
+        ][..],
+        &[
+            "--mode=ecj",
+            "--release",
+            "21",
+            "--limit-modules",
+            "bogusmod",
+            "-d",
+            "none",
+            "Plain.java",
+        ][..],
+    ] {
+        let (code, stdout, stderr) = run(args);
+        assert_eq!(code, Some(255), "{stdout}{stderr}");
+        assert_eq!(stderr, "invalid module name: bogusmod\n");
+        assert_eq!(stdout, "");
+    }
+    let (code, stdout, stderr) = run(&[
+        "--mode=ecj",
+        "--release",
+        "21",
+        "-proc:none",
+        "--add-modules",
+        "bogusmod",
+        "-d",
+        "none",
+        "mods/mod1/module-info.java",
+    ]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "");
+}

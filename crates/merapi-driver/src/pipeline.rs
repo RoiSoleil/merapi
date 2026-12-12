@@ -1458,6 +1458,52 @@ pub fn compile(
         structure.extend(crate::modules::completed_module_clash_diagnostics(
             options, &model, &units,
         ));
+        if let Some(config) = &options.ecj
+            && source_level >= 9
+        {
+            let mut roots: Vec<String> = Vec::new();
+            for value in options
+                .modules
+                .add_modules
+                .iter()
+                .chain(&options.modules.limit_modules)
+            {
+                for name in value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                {
+                    if !roots.iter().any(|root| root == name) {
+                        roots.push(name.to_string());
+                    }
+                }
+            }
+            let is_root = |d: &Diagnostic| {
+                d.key == messages::MODULE_OPTION_NOT_FOUND
+                    && d.args
+                        .first()
+                        .is_some_and(|name| roots.iter().any(|root| root == name))
+            };
+            let invalid_root = roots.iter().find(|root| {
+                model.module(root).is_none()
+                    || structure
+                        .iter()
+                        .any(|d| is_root(d) && d.args.first().is_some_and(|name| name == *root))
+            });
+            if let Some(name) = invalid_root.cloned() {
+                if config.get("org.eclipse.jdt.core.compiler.processAnnotations")
+                    == crate::ecj::ENABLED
+                {
+                    let _ = write!(
+                        reporter.out.stderr,
+                        "{}\n",
+                        crate::ecj::bind("configure.invalidModuleName", &[&name])
+                    );
+                    return ExitCode::CommandLine;
+                }
+                structure.retain(|d| !is_root(d));
+            }
+        }
         reporter.emit(&structure);
         if system_option == Some("none") && source_level >= 9 && model.module("java.base").is_none()
         {
