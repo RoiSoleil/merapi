@@ -7044,6 +7044,66 @@ fn ecj_unnamed_lambda_parameter_with_block_body_reports_like_ecj_parser() {
 }
 
 #[test]
+fn ecj_lambda_missing_explicit_parameter_types_report_like_ecj() {
+    let cases: [(&str, Vec<&str>, &str); 4] = [
+        (
+            "interface F { void m(Object x); }\nclass X { F f = (MissingE y) -> {}; }\n",
+            vec![
+                "This lambda expression refers to the missing type MissingE",
+                "MissingE cannot be resolved to a type",
+            ],
+            "\t                ^^^^^^^^^^^^^^^\nThis lambda expression refers to the missing type MissingE",
+        ),
+        (
+            "interface G { void m(Object a, Object b); }\nclass X { G g = (MissingA a, MissingB b) -> {}; }\n",
+            vec![
+                "This lambda expression refers to the missing type MissingA",
+                "MissingA cannot be resolved to a type",
+                "MissingB cannot be resolved to a type",
+            ],
+            "\t                ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nThis lambda expression refers to the missing type MissingA",
+        ),
+        (
+            "interface H { void m(MissingP x); }\nclass X { H h = (H) (x -> {}); }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "This lambda expression refers to the missing type MissingP",
+            ],
+            "\t                    ^^^^^\nThis lambda expression refers to the missing type MissingP",
+        ),
+        (
+            "interface R { MissingP get(); }\nclass X { R r = (() -> null); }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "This lambda expression refers to the missing type MissingP",
+            ],
+            "\t                ^^^^^^^^^^^^\nThis lambda expression refers to the missing type MissingP",
+        ),
+    ];
+    for (source, expected, caret) in cases {
+        let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+        let Some(jdk) = jdk::latest() else {
+            return;
+        };
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("X.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains(caret), "{text}");
+    }
+}
+
+#[test]
 fn ecj_type_without_declarator_reports_method_header_or_local_insertions() {
     let header = "Syntax error, insert \"Identifier (\" to complete MethodHeaderName";
     let method = "Syntax error, insert \")\" to complete MethodDeclaration";

@@ -401,20 +401,28 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn lambda_target_span(&self, l: &ast::LambdaExpr, at: merapi_span::Span) -> merapi_span::Span {
-        if self.syms().ecj && l.body_block().is_some() {
+        if !self.syms().ecj {
+            return at;
+        }
+        let mut node = l.syntax().clone();
+        while let Some(parent) = node.parent()
+            && ast::ParenExpr::cast(parent.clone()).is_some()
+        {
+            node = parent;
+        }
+        let begin = start(&node);
+        if l.body_block().is_some() {
             match l
                 .syntax()
                 .children_with_tokens()
                 .filter_map(|e| e.into_token())
                 .find(|t| t.kind() == ARROW)
             {
-                Some(arrow) => {
-                    crate::enter::span(self.cx.file, start(l.syntax()), arrow.text_range().end())
-                }
+                Some(arrow) => crate::enter::span(self.cx.file, begin, arrow.text_range().end()),
                 None => at,
             }
         } else {
-            at
+            crate::enter::span(self.cx.file, begin, node.text_range().end())
         }
     }
 
@@ -961,12 +969,44 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.functional_error(at_target, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
             return self.recover_lambda(l);
         }
+        let sam = if self.cx.sources.options.ecj.active && !self.speculative {
+            self.functional_class(&info.target).and_then(|c| {
+                self.types()
+                    .mt
+                    .and_then(|mt| mt.find_descriptor_symbol(c).ok())
+            })
+        } else {
+            None
+        };
+        if let Some(mid) = sam {
+            let asts: Vec<Option<ast::Type>> = l.parameters().iter().map(|p| p.ty()).collect();
+            let missing = match &explicit {
+                Some(ex) => {
+                    self.ecj_lambda_missing(mid, ex, &asts, &info.desc.ret, &info.desc.throws)
+                }
+                None => self
+                    .ecj_mref_missing_info(
+                        mid,
+                        &info.desc.params,
+                        &info.desc.ret,
+                        &info.desc.throws,
+                        false,
+                        false,
+                        false,
+                        &info.desc.params,
+                    )
+                    .map(|(_, missing, _)| missing),
+            };
+            if let Some(missing) = missing {
+                self.error(messages::MISSING_TYPE_IN_LAMBDA, at_target, &[missing]);
+            }
+        }
         let param_types = match &explicit {
             Some(ex) => {
-                let same = ex
-                    .iter()
-                    .zip(info.desc.params.iter())
-                    .all(|(a, b)| matches!(a, Type::Error) || self.types().is_same_type(a, b));
+                let same = ex.iter().zip(info.desc.params.iter()).all(|(a, b)| {
+                    matches!(a, Type::Error)
+                        || (!matches!(b, Type::Error) && self.types().is_same_type(a, b))
+                });
                 if !same {
                     let frag = format!(
                         "incompatible parameter types in lambda expression\n  required: {}\n  found:    {}",
@@ -988,27 +1028,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             .is_subtype(&info.target, &Type::class(self.syms().serializable));
         let body = self.lambda_body(l, &param_types, &ret, false);
         self.serializable_lambda = saved_ser_lambda;
-        if self.cx.sources.options.ecj.active && !self.speculative {
-            let sam = self.functional_class(&info.target).and_then(|c| {
-                self.types()
-                    .mt
-                    .and_then(|mt| mt.find_descriptor_symbol(c).ok())
-            });
-            if let Some(mid) = sam
-                && let Some((_, missing, _)) = self.ecj_mref_missing_info(
-                    mid,
-                    &info.desc.params,
-                    &info.desc.ret,
-                    &info.desc.throws,
-                    false,
-                    false,
-                    false,
-                    &info.desc.params,
-                )
-            {
-                self.error(messages::MISSING_TYPE_IN_LAMBDA, at_target, &[missing]);
-            }
-        }
         let last_local = self.locals.len() as u32;
         let func = self.functional_info(&info.target, &info.desc);
         Expr::new(

@@ -25,6 +25,15 @@ fn int_ty() -> Type {
     Type::Primitive(PrimitiveType::Int)
 }
 
+fn ast_last_ident(ty: &ast::Type) -> Option<String> {
+    ty.syntax()
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == IDENT)
+        .last()
+        .map(|t| t.text().to_string())
+}
+
 fn binary_op(kind: SyntaxKind) -> Option<BinaryOp> {
     Some(match kind {
         PLUS | PLUSEQ => BinaryOp::Add,
@@ -3025,6 +3034,48 @@ impl<'a, 'c> Attr<'a, 'c> {
             parts.push(shown);
         }
         Some((parts.join(", "), missing, params_missing))
+    }
+
+    pub(crate) fn ecj_lambda_missing(
+        &self,
+        method: MethodId,
+        params: &[Type],
+        param_asts: &[Option<ast::Type>],
+        ret: &Type,
+        thrown: &[Type],
+    ) -> Option<String> {
+        let info = self.model().method(method)?;
+        let mvars: Vec<TypeVarId> = info.type_params.to_vec();
+        let mut seen = HashSet::new();
+        let ret_pres = self.ecj_decl_presence(ret, false, &mvars, false, &mut seen);
+        if ret_pres
+            && let Some((_, missing, _)) =
+                self.ecj_mref_missing_info(method, &[], ret, &[], false, false, false, &[])
+        {
+            return Some(missing);
+        }
+        for (i, ast) in param_asts.iter().enumerate() {
+            let (Some(ast), Some(t)) = (ast, params.get(i)) else {
+                continue;
+            };
+            let mut seen = HashSet::new();
+            let pres = self.ecj_decl_presence(t, false, &mvars, true, &mut seen);
+            if !pres {
+                continue;
+            }
+            let (names, problem) = self.scope.ecj_missing_type_names(ast);
+            if let Some(name) = names.first() {
+                return Some(name.as_str().to_string());
+            }
+            if problem {
+                continue;
+            }
+            if let Some(name) = ast_last_ident(ast) {
+                return Some(name);
+            }
+        }
+        self.ecj_mref_missing_info(method, &[], &Type::Void, thrown, false, false, false, &[])
+            .map(|(_, missing, _)| missing)
     }
 
     #[allow(clippy::too_many_arguments)]
