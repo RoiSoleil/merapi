@@ -2247,7 +2247,88 @@ fn ecj_broken_annotation_paren_reports_insertions() {
     };
     assert!(lines.iter().any(|l| l == paren), "field case: {lines:?}");
 }
+
 #[test]
+fn ecj_broken_array_initializer_suppresses_the_enclosing_body() {
+    let delete_comma = "Syntax error on token \",\", delete this token";
+    let string_to_int = "Type mismatch: cannot convert from String to int";
+    let int_to_string = "Type mismatch: cannot convert from int to String";
+    let cases: [(&str, Vec<&str>); 16] = [
+        (
+            "class T { void m() { String[] a={1,,2}; } }\n",
+            vec![delete_comma],
+        ),
+        ("class T { String[] a={1,,2}; }\n", vec![delete_comma]),
+        (
+            "class T { void m() { int[] a={\"s\",,2}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] a={1,,\"s\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] a={1,,2}; int[] c={\"x\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] c={\"x\"}; int[] a={1,,2}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] a={1,,2}; int y=undefinedVar; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] a={undefinedVar,,2}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] a={1,,2}; } void n() { int[] c={\"x\"}; } }\n",
+            vec![delete_comma, string_to_int],
+        ),
+        (
+            "class T { int[] a={1,,2}; String[] b={1}; }\n",
+            vec![delete_comma, int_to_string],
+        ),
+        (
+            "class T { String[] a={1}, b={1,,2}; }\n",
+            vec![int_to_string, delete_comma],
+        ),
+        (
+            "class T { int[][] a={1 {2}}; }\n",
+            vec!["Syntax error on token \"1\", , expected after this token"],
+        ),
+        (
+            "class T { Runnable r=()->{ int[] a={1,,2}; int[] c={\"x\"}; }; String[] b={1}; }\n",
+            vec![delete_comma, string_to_int, int_to_string],
+        ),
+        (
+            "class T { void m() { int[] c={\"x\"}; } }\n",
+            vec![string_to_int],
+        ),
+        (
+            "class T { void m() { int[] c={\"x\"}; int y=undefinedVar; } }\n",
+            vec![
+                string_to_int,
+                "undefinedVar cannot be resolved to a variable",
+            ],
+        ),
+        (
+            "class T { void m() { int[] a={1,,2}; } String[] b={1}; }\n",
+            vec![delete_comma, int_to_string],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
+>>>>>>> c645ff0c (Suppress ECJ body diagnostics after a broken array initializer like Parser)
 fn ecj_missing_initializer_keeps_restricted_suppression_except_var_array() {
     let missing = "Syntax error on token \"=\", VariableInitializer expected after this token";
     let no_init = "Cannot use 'var' on variable without initializer";

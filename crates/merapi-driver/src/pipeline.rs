@@ -1982,16 +1982,23 @@ pub fn compile(
                         .map(|l| (l.span.file, l.span.range.start()))
                 })
                 .chain(restricted_errors.iter().copied());
-            (
-                merapi_check::unused::UseIndex::new(&sources_db),
-                merapi_check::unused::Tainted::new(
-                    &sources_db,
-                    &model,
-                    errors,
-                    tagged,
-                    &broken_files,
-                ),
-            )
+            let mut tainted = merapi_check::unused::Tainted::new(
+                &sources_db,
+                &model,
+                errors,
+                tagged,
+                &broken_files,
+            );
+            tainted.add_array_syntax_errors(
+                &sources_db,
+                parsed_cache.iter().flat_map(|(file, (_, diagnostics))| {
+                    diagnostics
+                        .iter()
+                        .filter(|d| d.severity == merapi_diag::Severity::Error)
+                        .filter_map(|d| d.primary.as_ref().map(|l| (*file, l.span.range)))
+                }),
+            );
+            (merapi_check::unused::UseIndex::new(&sources_db), tainted)
         });
         let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
             .par_iter()
@@ -2166,6 +2173,9 @@ pub fn compile(
                             }))
                             && !tainted.flow_suppressed(d)
                             && !tainted.suppress_lambda_missing(&sources_db, d)
+                            && d.primary.as_ref().is_none_or(|l| {
+                                !tainted.syntax_suppressed(l.span.file, l.span.range.start())
+                            })
                     })
                     .cloned()
                     .collect();
@@ -2219,7 +2229,18 @@ pub fn compile(
                     reporter.emit(&flow);
                 }
                 if !stop(CompileState::Flow, reporter.error_count()) {
-                    reporter.emit(&a.find);
+                    let find: Vec<Diagnostic> = a
+                        .find
+                        .into_iter()
+                        .filter(|d| {
+                            d.primary.as_ref().is_none_or(|l| {
+                                use_index.as_ref().is_none_or(|(_, tainted)| {
+                                    !tainted.syntax_suppressed(l.span.file, l.span.range.start())
+                                })
+                            })
+                        })
+                        .collect();
+                    reporter.emit(&find);
                 }
                 if jdk < 25 || !stop(CompileState::Warn, reporter.error_count()) {
                     reporter.emit(&warn);

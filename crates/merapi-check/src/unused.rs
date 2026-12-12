@@ -98,6 +98,7 @@ pub struct Tainted {
     collision: FxHashMap<FileId, Vec<TextRange>>,
     exempt: FxHashSet<(FileId, TextRange)>,
     nonexempt: FxHashSet<(FileId, TextRange)>,
+    syntax: Vec<(FileId, TextRange)>,
 }
 
 fn context_node(node: &SyntaxNode) -> bool {
@@ -121,6 +122,20 @@ fn creates_scope(node: &SyntaxNode) -> bool {
         }
         _ => false,
     }
+}
+
+fn lambda_syntax_range(lambda: &SyntaxNode, array: &SyntaxNode) -> TextRange {
+    use merapi_syntax::SyntaxKind::*;
+    if let Some(block) = lambda.children().find(|c| c.kind() == BLOCK) {
+        if let Some(stmt) = block
+            .children()
+            .find(|c| c.text_range().contains(array.text_range().start()))
+        {
+            return stmt.text_range();
+        }
+        return block.text_range();
+    }
+    lambda.text_range()
 }
 
 fn lambda_tags(lambda: &SyntaxNode, context: &SyntaxNode) -> SyntaxNode {
@@ -267,6 +282,7 @@ impl Tainted {
             collision,
             exempt,
             nonexempt,
+            syntax: Vec::new(),
         }
     }
 
@@ -294,6 +310,122 @@ impl Tainted {
                 self.flow.insert((file, context.text_range()));
             }
         }
+    }
+
+    pub fn add_array_syntax_errors(
+        &mut self,
+        sources: &Sources,
+        errors: impl IntoIterator<Item = (FileId, TextRange)>,
+    ) {
+        use merapi_syntax::SyntaxKind::*;
+        for (file, range) in errors {
+            let Some(f) = sources.files.iter().find(|f| f.file == file) else {
+                continue;
+            };
+            let root = SyntaxNode::new_root(f.green.clone());
+            if range.start() > root.text_range().end() {
+                continue;
+            }
+            let at = root.token_at_offset(range.start());
+            let Some(token) = at.clone().right_biased().or_else(|| at.left_biased()) else {
+                continue;
+            };
+            let Some(array) = token
+                .parent_ancestors()
+                .find(|n| n.kind() == ARRAY_INITIALIZER)
+            else {
+                continue;
+            };
+            let mut collected: Vec<TextRange> = Vec::new();
+            let mut lambda: Option<SyntaxNode> = None;
+            let mut annotation: Option<SyntaxNode> = None;
+            let mut abort = false;
+            for anc in array.ancestors().skip(1) {
+                match anc.kind() {
+                    ANNOTATION => {
+                        if annotation.is_none() {
+                            annotation = Some(anc.clone());
+                        }
+                    }
+                    LAMBDA_EXPR => {
+                        if lambda.is_none() {
+                            lambda = Some(anc.clone());
+                        }
+                    }
+                    METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL | INITIALIZER => {
+                        let body = anc.children().find(|c| c.kind() == BLOCK);
+                        if let Some(a) = &annotation {
+                            let inside = body
+                                .as_ref()
+                                .is_some_and(|b| b.text_range().contains(a.text_range().start()));
+                            if !inside {
+                                abort = true;
+                                break;
+                            }
+                            annotation = None;
+                        }
+                        if let Some(body) = body {
+                            collected.push(body.text_range());
+                        }
+                    }
+                    FIELD_DECL => {
+                        if annotation.is_some() {
+                            abort = true;
+                            break;
+                        }
+                        if collected.is_empty() {
+                            if let Some(lam) = &lambda {
+                                collected.push(lambda_syntax_range(lam, &array));
+                            } else if let Some(decl) = anc
+                                .children()
+                                .filter(|c| c.kind() == VARIABLE_DECLARATOR)
+                                .find(|d| d.text_range().contains(array.text_range().start()))
+                            {
+                                collected.push(TextRange::new(
+                                    decl.text_range().start(),
+                                    anc.text_range().end(),
+                                ));
+                            } else {
+                                abort = true;
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                    ENUM_CONSTANT => {
+                        if annotation.is_some() {
+                            abort = true;
+                            break;
+                        }
+                        if collected.is_empty() {
+                            if let Some(lam) = &lambda {
+                                collected.push(lambda_syntax_range(lam, &array));
+                            } else {
+                                collected.push(anc.text_range());
+                            }
+                        }
+                        break;
+                    }
+                    CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL
+                    | ANNOTATION_TYPE_DECL => match anc.parent() {
+                        Some(p) if matches!(p.kind(), CLASS_BODY | ENUM_BODY) => break,
+                        Some(_) => {}
+                        None => break,
+                    },
+                    COMPILATION_UNIT => break,
+                    _ => {}
+                }
+            }
+            if !abort {
+                self.syntax.extend(collected.into_iter().map(|r| (file, r)));
+            }
+        }
+    }
+
+    pub fn syntax_suppressed(&self, file: FileId, pos: TextSize) -> bool {
+        self.syntax
+            .iter()
+            .any(|(f, r)| *f == file && r.start() <= pos && pos < r.end())
     }
 
     fn covers_flow(&self, file: FileId, node: &SyntaxNode) -> bool {
