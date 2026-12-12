@@ -1063,6 +1063,13 @@ impl Scan {
 }
 
 pub(crate) fn implicit_broken(root: &SyntaxNode) -> bool {
+    if root.children().any(|c| c.kind() == PACKAGE_DECL)
+        && root
+            .children()
+            .any(|c| matches!(c.kind(), FIELD_DECL | METHOD_DECL | CONSTRUCTOR_DECL))
+    {
+        return true;
+    }
     root.descendants().any(|n| {
         let bad = n.kind() == ERROR
             || (n.kind() == FIELD_DECL && !n.children_with_tokens().any(|e| e.kind() == SEMICOLON));
@@ -1088,6 +1095,158 @@ pub(crate) fn implicit_broken(root: &SyntaxNode) -> bool {
             None => n.parent().as_ref() == Some(root),
         }
     })
+}
+
+fn simple_type_token(ty: &ast::Type) -> Option<SyntaxToken> {
+    match ty {
+        ast::Type::PrimitiveType(_) | ast::Type::VoidType(_) => ty
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| !t.kind().is_trivia()),
+        ast::Type::ClassType(c)
+            if c.qualifier().is_none()
+                && c.type_arguments().is_none()
+                && c.annotations().next().is_none() =>
+        {
+            c.name()
+        }
+        _ => None,
+    }
+}
+
+fn simple_implicit_body(block: &ast::Block) -> bool {
+    block.syntax().children().all(|s| match s.kind() {
+        LOCAL_VAR_DECL | EMPTY_STMT | BLOCK => true,
+        EXPR_STMT => s.children().any(|c| c.kind() == METHOD_CALL),
+        _ => false,
+    })
+}
+
+fn implicit_package_expected(
+    member: &SyntaxNode,
+    type_before: bool,
+    empty_before: bool,
+) -> Option<(SyntaxToken, merapi_syntax::SyntaxKind)> {
+    match member.kind() {
+        FIELD_DECL => {
+            if type_before || empty_before {
+                return None;
+            }
+            let field = ast::FieldDecl::cast(member.clone())?;
+            if let Some(mods) = field.modifiers()
+                && (mods.annotations().next().is_some() || mods.keywords().next().is_some())
+            {
+                return None;
+            }
+            let tok = simple_type_token(&field.ty()?)?;
+            let mut decls = field.declarators();
+            let decl = decls.next()?;
+            if decls.next().is_some() || decl.dims() != 0 || decl.initializer().is_some() {
+                return None;
+            }
+            if !member.children_with_tokens().any(|e| e.kind() == SEMICOLON) {
+                return None;
+            }
+            Some((tok, IMPORT_KW))
+        }
+        METHOD_DECL => {
+            if type_before {
+                return None;
+            }
+            let method = ast::MethodDecl::cast(member.clone())?;
+            if method.type_parameters().is_some()
+                || method.throws_clause().is_some()
+                || method.extra_dims() != 0
+                || method.default_value().is_some()
+            {
+                return None;
+            }
+            let tok = simple_type_token(&method.return_type()?)?;
+            method.name()?;
+            let block = method.body()?;
+            if !simple_implicit_body(&block) {
+                return None;
+            }
+            Some((tok, RECORD_KW))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn implicit_package_diagnostics(file: FileId, root: &SyntaxNode) -> Vec<Diagnostic> {
+    let Some(cu) = ast::CompilationUnit::cast(root.clone()) else {
+        return Vec::new();
+    };
+    let Some(pkg) = cu.package() else {
+        return Vec::new();
+    };
+    let mut end = pkg.syntax().text_range().end();
+    for imp in cu.imports() {
+        end = end.max(imp.syntax().text_range().end());
+    }
+    let mut bare: Vec<SyntaxNode> = Vec::new();
+    let mut type_before = false;
+    let mut empty_before = 0usize;
+    let mut empty_end = end;
+    for child in root.children() {
+        match child.kind() {
+            FIELD_DECL | METHOD_DECL | CONSTRUCTOR_DECL => bare.push(child),
+            _ => {
+                if bare.is_empty() {
+                    match child.kind() {
+                        CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL
+                        | ANNOTATION_TYPE_DECL => {
+                            type_before = true;
+                            end = end.max(child.text_range().end());
+                        }
+                        EMPTY_DECL => {
+                            empty_before += 1;
+                            empty_end = empty_end.max(child.text_range().end());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if bare.is_empty() {
+        return Vec::new();
+    }
+    if bare.len() == 1 && bare[0].kind() != CONSTRUCTOR_DECL {
+        if let Some((tok, kind)) =
+            implicit_package_expected(&bare[0], type_before, empty_before > 0)
+        {
+            let text = tok.text().to_string();
+            return vec![
+                Diagnostic::error(merapi_syntax::messages::EXPECTED)
+                    .arg(kind.javac_name().to_string())
+                    .arg(format!("`{text}`"))
+                    .arg(text)
+                    .arg(kind.text().unwrap_or("token").to_string())
+                    .at(Span::new(file, tok.text_range())),
+            ];
+        }
+    }
+    if bare.len() == 1 && bare[0].kind() == CONSTRUCTOR_DECL {
+        return Vec::new();
+    }
+    if empty_before >= 2 {
+        end = end.max(empty_end);
+    }
+    if let Some(mods) = bare[0].children().find(|c| c.kind() == MODIFIERS) {
+        for ann in mods.children() {
+            if ann.kind() == ANNOTATION {
+                end = end.max(ann.text_range().end());
+            }
+        }
+    }
+    vec![
+        Diagnostic::error(merapi_syntax::messages::MISPLACED_CONSTRUCTS).at(Span::new(
+            file,
+            TextRange::new(pkg.syntax().text_range().start(), end),
+        )),
+    ]
 }
 
 fn child_token(n: &SyntaxNode, kind: merapi_syntax::SyntaxKind) -> Option<SyntaxToken> {
@@ -1127,6 +1286,9 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
         .and_then(|c| c.members().next())
         .map(|m| m.syntax().clone());
     let first_member = first_member.filter(|m| m.parent().as_ref() == Some(root));
+    if scan.lang.ecj && implicit {
+        scan.out.extend(implicit_package_diagnostics(file, root));
+    }
     let green = root.green();
     for (i, child) in green.children().enumerate() {
         match child {
