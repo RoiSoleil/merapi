@@ -430,13 +430,33 @@ fn class_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     if p.at(EXTENDS_KW) {
         let c = p.start();
         p.bump(EXTENDS_KW);
-        parse_type(p);
+        if p.ecj && p.at(L_BRACE) {
+            let range = p.prev_range();
+            let text = p.prev_text();
+            p.push_error_force_args(
+                range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec![text, "Type".to_string()],
+            );
+        } else {
+            parse_type(p);
+        }
         c.complete(p, EXTENDS_CLAUSE);
     }
     if p.at(IMPLEMENTS_KW) {
         let c = p.start();
         p.bump(IMPLEMENTS_KW);
-        type_list(p);
+        if p.ecj && p.at(L_BRACE) {
+            let range = p.prev_range();
+            let text = p.prev_text();
+            p.push_error_force_args(
+                range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec![text, "InterfaceType".to_string()],
+            );
+        } else {
+            type_list(p);
+        }
         c.complete(p, IMPLEMENTS_CLAUSE);
     }
     permits_clause(p, sealed, "class", name, name.is_some());
@@ -480,7 +500,17 @@ fn interface_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     if p.at(EXTENDS_KW) {
         let c = p.start();
         p.bump(EXTENDS_KW);
-        type_list(p);
+        if p.ecj && p.at(L_BRACE) {
+            let range = p.prev_range();
+            let text = p.prev_text();
+            p.push_error_force_args(
+                range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec![text, "InterfaceType".to_string()],
+            );
+        } else {
+            type_list(p);
+        }
         c.complete(p, EXTENDS_CLAUSE);
     }
     permits_clause(p, sealed, "interface", name, name.is_some());
@@ -505,7 +535,17 @@ fn annotation_type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     if p.at(EXTENDS_KW) {
         let c = p.start();
         p.bump(EXTENDS_KW);
-        type_list(p);
+        if p.ecj && p.at(L_BRACE) {
+            let range = p.prev_range();
+            let text = p.prev_text();
+            p.push_error_force_args(
+                range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec![text, "Type".to_string()],
+            );
+        } else {
+            type_list(p);
+        }
         c.complete(p, EXTENDS_CLAUSE);
     }
     permits_clause(p, sealed, "interface", name, false);
@@ -529,7 +569,17 @@ fn record_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     if p.at(IMPLEMENTS_KW) {
         let c = p.start();
         p.bump(IMPLEMENTS_KW);
-        type_list(p);
+        if p.ecj && p.at(L_BRACE) {
+            let range = p.prev_range();
+            let text = p.prev_text();
+            p.push_error_force_args(
+                range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec![text, "InterfaceType".to_string()],
+            );
+        } else {
+            type_list(p);
+        }
         c.complete(p, IMPLEMENTS_CLAUSE);
     }
     class_body(
@@ -583,7 +633,17 @@ fn enum_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     if p.at(IMPLEMENTS_KW) {
         let c = p.start();
         p.bump(IMPLEMENTS_KW);
-        type_list(p);
+        if p.ecj && p.at(L_BRACE) {
+            let range = p.prev_range();
+            let text = p.prev_text();
+            p.push_error_force_args(
+                range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec![text, "InterfaceType".to_string()],
+            );
+        } else {
+            type_list(p);
+        }
         c.complete(p, IMPLEMENTS_CLAUSE);
     }
     enum_body(p, name);
@@ -974,10 +1034,59 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         return;
     }
     let decl_type = finish_decl_type(p, restricted, false, annotated_dims);
+    if p.ecj
+        && !has_type_params
+        && matches!(p.current(), SEMICOLON | R_BRACE | L_BRACE)
+        && !(p.at(L_BRACE) && ctx.kind == BodyKind::Annotation)
+    {
+        let range = p.prev_range();
+        p.push_error_force(range, messages::INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME);
+        if ctx.kind == BodyKind::Annotation {
+            p.push_error_force(
+                range,
+                messages::INSERT_PAREN_TO_COMPLETE_ANNOTATION_METHOD_HEADER,
+            );
+        } else {
+            p.push_error_force(range, messages::INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION);
+        }
+        if p.at(SEMICOLON) {
+            p.bump(SEMICOLON);
+        } else if p.at(R_BRACE) {
+            if ctx.kind == BodyKind::Annotation {
+                p.push_error_force(
+                    range,
+                    messages::INSERT_SEMI_TO_COMPLETE_ANNOTATION_TYPE_MEMBER_DECLARATION,
+                );
+            } else if ctx.kind == BodyKind::TopLevel {
+                p.push_error_force_args(
+                    range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec![";".to_string(), "ClassMemberDeclaration".to_string()],
+                );
+            } else {
+                let name = if !ctx.is_interface() && !p.semi_list_started {
+                    "ClassBodyDeclarations"
+                } else {
+                    "MethodDeclaration"
+                };
+                p.push_error_force_args(
+                    range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec![";".to_string(), name.to_string()],
+                );
+            }
+        } else {
+            block(p);
+        }
+        m.complete(p, ERROR);
+        return;
+    }
+    let eq_insert = p.ecj && !is_void && p.at(EQ);
     if !matches!(
         p.current(),
         IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
-    ) {
+    ) && !eq_insert
+    {
         if p.at(L_PAREN) && ctx.is_interface() {
             p.error_expected(&[IDENT]);
             method_declarator_rest(p, false);
@@ -988,7 +1097,11 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         m.complete(p, ERROR);
         return;
     }
-    if p.nth_at(1, L_PAREN) {
+    if matches!(
+        p.current(),
+        IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
+    ) && p.nth_at(1, L_PAREN)
+    {
         if let Some((name, release, range)) = decl_type.restricted
             && !decl_type.annotated_dims
         {
@@ -1003,12 +1116,21 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         m.complete(p, METHOD_DECL);
         return;
     }
-    if !is_void && !has_type_params {
-        if is_record && !is_static {
+    let follower = p.nth(1);
+    let dims_follower =
+        follower == L_BRACK || (follower == AT && p.nth_at(skip_annotations(p, 1), L_BRACK));
+    let void_field = p.ecj
+        && is_void
+        && !has_type_params
+        && (matches!(follower, SEMICOLON | L_BRACE | EQ | COMMA) || dims_follower)
+        && !(ctx.kind == BodyKind::Annotation && follower == L_BRACE);
+    if (!is_void && !has_type_params) || void_field {
+        if is_record && !is_static && !(p.ecj && (is_void || p.at(EQ))) {
             let range = p.current_range();
             p.push_error_force(range, messages::RECORD_CANNOT_DECLARE_INSTANCE_FIELDS);
         }
         variable_declarators(p, decl_type);
+        let mut brace_body = false;
         if p.at(SEMICOLON) {
             p.bump(SEMICOLON);
         } else if p.ecj && ctx.kind == BodyKind::TopLevel && p.at(EOF) {
@@ -1020,6 +1142,7 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
             );
             p.note_error(p.current_range());
         } else if p.ecj && can_start_class_member(p.current()) && !p.last_error_at_current() {
+            brace_body = p.at(L_BRACE);
             let range = p.prev_range();
             if ctx.kind == BodyKind::TopLevel {
                 p.push_error_force_args(
@@ -1042,6 +1165,9 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
             p.note_error(p.current_range());
         } else {
             p.expect(SEMICOLON);
+        }
+        if brace_body {
+            block(p);
         }
         m.complete(p, FIELD_DECL);
         return;
@@ -1513,7 +1639,12 @@ pub(crate) fn variable_declarators(p: &mut Parser<'_>, decl_type: DeclType) {
     p.last_declarator_name = Some(p.current_range());
     let mut compound = false;
     loop {
-        variable_declarator(p, decl_type, compound);
+        let ctx = if decl_type.local {
+            DeclaratorCtx::Local
+        } else {
+            DeclaratorCtx::Field
+        };
+        variable_declarator(p, decl_type, compound, ctx);
         compound = true;
         if !p.eat(COMMA) {
             break;
@@ -1521,9 +1652,22 @@ pub(crate) fn variable_declarators(p: &mut Parser<'_>, decl_type: DeclType) {
     }
 }
 
-pub(crate) fn variable_declarator(p: &mut Parser<'_>, decl_type: DeclType, compound: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeclaratorCtx {
+    Field,
+    Local,
+    ForInit,
+    Resource,
+}
+
+pub(crate) fn variable_declarator(
+    p: &mut Parser<'_>,
+    decl_type: DeclType,
+    compound: bool,
+    ctx: DeclaratorCtx,
+) {
     let m = p.start();
-    let head = variable_declarator_head(p);
+    let head = variable_declarator_head(p, ctx);
     variable_declarator_tail(p, m, decl_type, compound, head);
 }
 
@@ -1531,14 +1675,74 @@ pub(crate) fn variable_declarator(p: &mut Parser<'_>, decl_type: DeclType, compo
 pub(crate) struct DeclaratorHead {
     unnamed: bool,
     pub(crate) dims: bool,
+    invalid_eq: bool,
 }
 
-pub(crate) fn variable_declarator_head(p: &mut Parser<'_>) -> DeclaratorHead {
+pub(crate) fn variable_declarator_head(p: &mut Parser<'_>, ctx: DeclaratorCtx) -> DeclaratorHead {
     let unnamed = p.at(UNDERSCORE);
-    ident_or_error(p);
+    let mut invalid_eq = false;
+    if p.ecj && p.at(EQ) && p.nth_at(1, SEMICOLON) {
+        invalid_eq = true;
+        if ctx == DeclaratorCtx::Resource {
+            p.push_error_force_args(
+                p.prev_range(),
+                messages::INSERT_TO_COMPLETE,
+                vec![
+                    "VariableDeclaratorId = VariableInitializer".to_string(),
+                    "Resources".to_string(),
+                ],
+            );
+        } else {
+            p.push_error_force_args(
+                p.current_range(),
+                messages::INVALID_VARIABLE_INITIALIZER,
+                vec!["VariableDeclarator".to_string(), "=".to_string()],
+            );
+        }
+        p.bump(EQ);
+    } else if p.ecj && p.at(EQ) {
+        let range = p.prev_range();
+        let text = p.prev_text();
+        p.push_error_force_args(
+            range,
+            messages::EXPECTED_AFTER_THIS_TOKEN,
+            vec![text, "VariableDeclaratorId".to_string()],
+        );
+    } else if p.ecj && ctx == DeclaratorCtx::ForInit && p.at(SEMICOLON) {
+        let range = p.prev_range();
+        let text = p.prev_text();
+        p.push_error_force_args(
+            range,
+            messages::EXPECTED_AFTER_THIS_TOKEN,
+            vec![text, "VariableDeclarator".to_string()],
+        );
+    } else if p.ecj
+        && ctx == DeclaratorCtx::Local
+        && matches!(p.current(), SEMICOLON | R_BRACE | L_BRACE)
+    {
+        p.push_error_force(
+            p.prev_range(),
+            messages::INSERT_VAR_DECLARATORS_TO_COMPLETE_LOCAL_VAR_DECL,
+        );
+    } else if p.ecj && ctx == DeclaratorCtx::Resource && p.at(SEMICOLON) {
+        p.push_error_force_args(
+            p.prev_range(),
+            messages::INSERT_TO_COMPLETE,
+            vec![
+                "VariableDeclaratorId = VariableInitializer".to_string(),
+                "Resources".to_string(),
+            ],
+        );
+    } else {
+        ident_or_error(p);
+    }
     let dims = at_dims(p);
     declarator_dims(p);
-    DeclaratorHead { unnamed, dims }
+    DeclaratorHead {
+        unnamed,
+        dims,
+        invalid_eq,
+    }
 }
 
 fn can_start_var_init(kind: SyntaxKind) -> bool {
@@ -1595,7 +1799,7 @@ pub(crate) fn variable_declarator_tail(
     head: DeclaratorHead,
 ) {
     let recovered_eq = std::mem::replace(&mut p.recovered_eq, false);
-    if p.at(EQ) {
+    if !head.invalid_eq && p.at(EQ) {
         let eq_range = p.current_range();
         let eq_text = if p.ecj {
             p.nth_text(0).to_string()

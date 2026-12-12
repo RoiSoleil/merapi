@@ -6014,3 +6014,265 @@ fn local_type_hiding_messages_read_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn ecj_missing_declarator_id_before_equals_reports_expected_after_previous_token() {
+    let id = "VariableDeclaratorId expected after this token";
+    let cases: [(&str, Vec<String>); 14] = [
+        (
+            "public class T { int = 3; int ok; }\n",
+            vec![format!("Syntax error on token \"int\", {id}")],
+        ),
+        (
+            "public class T { String = \"x\"; int ok; }\n",
+            vec![format!("Syntax error on token \"String\", {id}")],
+        ),
+        (
+            "public class T { java.lang.String = \"x\"; int ok; }\n",
+            vec![format!("Syntax error on token \"String\", {id}")],
+        ),
+        (
+            "public class T { java.util.List<String> = null; int ok; }\n",
+            vec![format!("Syntax error on token \">\", {id}")],
+        ),
+        (
+            "public class T { int[] = null; int ok; }\n",
+            vec![format!("Syntax error on token \"]\", {id}")],
+        ),
+        (
+            "public class T { int ok, = 3; }\n",
+            vec![format!("Syntax error on token \",\", {id}")],
+        ),
+        (
+            "public interface T { int = 3; int ok = 1; }\n",
+            vec![format!("Syntax error on token \"int\", {id}")],
+        ),
+        (
+            "public class T { void m() { @Deprecated int = 3; } }\n",
+            vec![format!("Syntax error on token \"int\", {id}")],
+        ),
+        (
+            "public class T { void m() { final int = 3; } }\n",
+            vec![format!("Syntax error on token \"int\", {id}")],
+        ),
+        (
+            "public class T { void m() { java.util.List<String> = null; } }\n",
+            vec![format!("Syntax error on token \">\", {id}")],
+        ),
+        (
+            "public class T { void m() { for (final int = 0; true;) {} } }\n",
+            vec![format!("Syntax error on token \"int\", {id}")],
+        ),
+        (
+            "public class T { int =; }\n",
+            vec!["Syntax error on token \"=\", invalid VariableDeclarator".to_string()],
+        ),
+        (
+            "public class T { void m() { int =; } }\n",
+            vec!["Syntax error on token \"=\", invalid VariableDeclarator".to_string()],
+        ),
+        (
+            "public class T { void m() { java.util.List<String> =; } }\n",
+            vec!["Syntax error on token \"=\", invalid VariableDeclarator".to_string()],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = "public class T { int = 3; int ok; }\n";
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let caret = format!(
+        "\t{}^^^\nSyntax error on token \"int\", {id}",
+        " ".repeat(source.find("int =").unwrap())
+    );
+    assert!(text.contains(&caret), "{text}");
+    assert!(text.contains("1 problem (1 error)"), "{text}");
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("expected <identifier>, found `=`"), "{text}");
+}
+
+#[test]
+fn ecj_type_without_declarator_reports_method_header_or_local_insertions() {
+    let header = "Syntax error, insert \"Identifier (\" to complete MethodHeaderName";
+    let method = "Syntax error, insert \")\" to complete MethodDeclaration";
+    let annot_header = "Syntax error, insert \")\" to complete AnnotationMethodHeader";
+    let locals =
+        "Syntax error, insert \"VariableDeclarators\" to complete LocalVariableDeclaration";
+    let body = "Syntax error, insert \";\" to complete ClassBodyDeclarations";
+    let field = "Syntax error, insert \";\" to complete MethodDeclaration";
+    let block = "Syntax error, insert \";\" to complete BlockStatements";
+    let local = "Syntax error, insert \";\" to complete LocalVariableDeclarationStatement";
+    let member = "Syntax error, insert \";\" to complete AnnotationTypeMemberDeclaration";
+    let cases: [(&str, Vec<&str>); 10] = [
+        ("public class T { int; int ok; }\n", vec![header, method]),
+        ("public class T { String; int ok; }\n", vec![header, method]),
+        ("public class T { int }\n", vec![header, method, body]),
+        (
+            "public class T { int ok; int }\n",
+            vec![header, method, field],
+        ),
+        ("public interface T { int }\n", vec![header, method, field]),
+        ("@interface T { int }\n", vec![header, annot_header, member]),
+        (
+            "public class T { void m() { int; int ok; } }\n",
+            vec![locals],
+        ),
+        ("public class T { void m() { int } }\n", vec![locals, block]),
+        (
+            "public class T { void m() { int z; int } }\n",
+            vec![locals, local],
+        ),
+        (
+            "public class T { void m() { int {} } }\n",
+            vec![locals, block],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
+fn ecj_local_primitive_type_before_equals_reports_insert_dot_class() {
+    let dot_class = "Syntax error, insert \". class\" to complete Expression";
+    let cases = [
+        "public class T { void m() { int = 3; } }\n",
+        "public class T { void m() { long = 3; } }\n",
+        "public class T { void m() { int[] = null; } }\n",
+        "public class T { void m() { String[] = null; } }\n",
+    ];
+    for source in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, [dot_class], "{source}");
+    }
+}
+
+#[test]
+fn ecj_void_member_without_parentheses_is_a_field_with_void_type() {
+    let body = "Syntax error, insert \";\" to complete ClassBodyDeclarations";
+    let field = "Syntax error, insert \";\" to complete FieldDeclaration";
+    let block = "Syntax error, insert \";\" to complete BlockStatements";
+    let void_m = "void is an invalid type for the variable m";
+    let cases: [(&str, Vec<&str>); 7] = [
+        ("public class T { void m; void n() {} }\n", vec![void_m]),
+        (
+            "public class T { void m {} void n() {} }\n",
+            vec![body, void_m],
+        ),
+        ("public interface T { void m {} }\n", vec![field, void_m]),
+        (
+            "public class T { void m = x; }\n",
+            vec![void_m, "x cannot be resolved to a variable"],
+        ),
+        (
+            "public class T { void m, n; }\n",
+            vec![void_m, "void is an invalid type for the variable n"],
+        ),
+        (
+            "public class T { void m[]; }\n",
+            vec!["void[] is an invalid type"],
+        ),
+        (
+            "public class T { void m { int a int b; } }\n",
+            vec![body, void_m, block],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = "public class T { void m; void n() {} }\n";
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let caret = format!(
+        "\t{}^\n{void_m}",
+        " ".repeat(source.find(" m;").unwrap() + 1)
+    );
+    assert!(text.contains(&caret), "{text}");
+    assert!(text.contains("1 problem (1 error)"), "{text}");
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("expected '(', found `;`"), "{text}");
+}
+
+#[test]
+fn ecj_missing_supertype_before_body_reports_expected_after_keyword() {
+    let ty = "Syntax error on token \"extends\", Type expected after this token";
+    let iface = "Syntax error on token \"{0}\", InterfaceType expected after this token";
+    let cases: [(&str, Vec<String>); 6] = [
+        ("class T extends { }\n", vec![ty.to_string()]),
+        ("@interface T extends { }\n", vec![ty.to_string()]),
+        (
+            "class T implements { }\n",
+            vec![iface.replace("{0}", "implements")],
+        ),
+        (
+            "interface T extends { }\n",
+            vec![iface.replace("{0}", "extends")],
+        ),
+        (
+            "record T(int a) implements { }\n",
+            vec![iface.replace("{0}", "implements")],
+        ),
+        (
+            "class T extends Object implements { }\n",
+            vec![iface.replace("{0}", "implements")],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}

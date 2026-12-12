@@ -3615,10 +3615,14 @@ impl Sources {
                         }
                         let mut fscope = scope.clone();
                         fscope.static_ctx = fflags & Flags::STATIC.0 != 0;
+                        let diag_mark = diagnostics.len();
                         let base = match f.ty() {
                             Some(t) => fscope.resolve_type(&t, &mut diagnostics),
                             None => Type::Error,
                         };
+                        if self.options.ecj.active && f.declarators().all(|d| d.name().is_none()) {
+                            diagnostics.truncate(diag_mark);
+                        }
                         let missing_type_names = match f.ty() {
                             Some(t) => fscope.ecj_missing_type_names(&t),
                             None => Box::new([]),
@@ -3631,6 +3635,24 @@ impl Sources {
                             let mut ty = base.clone();
                             for _ in 0..d.dims() {
                                 ty = Type::array(ty);
+                            }
+                            if self.options.ecj.active && matches!(base, Type::Void) {
+                                if d.dims() > 0 {
+                                    if let Some(at) = f
+                                        .ty()
+                                        .map(|t| Span::new(file.file, t.syntax().text_range()))
+                                    {
+                                        diagnostics.push(
+                                            Diagnostic::error(messages::VOID_ARRAY_TYPE).at(at),
+                                        );
+                                    }
+                                } else {
+                                    diagnostics.push(
+                                        Diagnostic::error(messages::VOID_VARIABLE_TYPE)
+                                            .arg(name.as_str())
+                                            .at(token_span(file.file, &name_tok)),
+                                    );
+                                }
                             }
                             let implicit_final = if strict_fields != 0
                                 && !class.is_interface

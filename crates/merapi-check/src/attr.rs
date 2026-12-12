@@ -1484,6 +1484,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let ty = if is_var_decl { None } else { ty_node.as_ref() };
             self.body_annotations(decl.modifiers().as_ref(), ty, kind, &name);
         }
+        let diag_mark = self.diags.len();
         let base = match (&ty_node, is_var_decl) {
             (Some(_), true) => None,
             (Some(t), false) => {
@@ -1496,6 +1497,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (None, _) => Some(Type::Error),
         };
+        if self.cx.sources.options.ecj.active && decl.declarators().all(|d| d.name().is_none()) {
+            self.diags.truncate(diag_mark);
+        }
         let merge_group = if decl.declarators().count() > 1 {
             self.anno_group += 1;
             self.anno_group

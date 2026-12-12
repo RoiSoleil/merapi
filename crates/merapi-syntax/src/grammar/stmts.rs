@@ -1,10 +1,11 @@
 use super::decls::{
-    DeclCtx, DeclType, broken_generic_decl_shape, is_declaration, is_record_start, modifiers,
+    DeclCtx, DeclType, DeclaratorCtx, broken_generic_decl_shape, is_declaration, is_record_start,
+    modifiers,
     parse_decl_type, type_decl, variable_declarator, variable_declarator_head,
     variable_declarator_tail, variable_declarators,
 };
-use super::exprs::{self, Ctx};
-use super::types::{parse_type, scan_type};
+use super::exprs::{self, Ctx, variable_initializer};
+use super::types::{parse_type, scan_type, skip_annotation};
 use super::{can_start_block_statement, ident_or_error, is_lax_ident};
 use crate::SyntaxKind::{self, *};
 use crate::messages;
@@ -202,6 +203,43 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             let decl_type = parse_decl_type(p, true);
             return Some(local_variable_rest(p, m, decl_type));
         }
+        Some(end) if p.ecj && matches!(p.nth(end), SEMICOLON | R_BRACE | L_BRACE) => {
+            let m = p.start();
+            let decl_type = parse_decl_type(p, true);
+            return Some(local_variable_rest(p, m, decl_type));
+        }
+        Some(end) if p.ecj && p.nth_at(end, EQ) && scan_has(p, end, LT) => {
+            let m = p.start();
+            let decl_type = parse_decl_type(p, true);
+            return Some(local_variable_rest(p, m, decl_type));
+        }
+        Some(end)
+            if p.ecj
+                && p.nth_at(end, EQ)
+                && p.nth_at(end + 1, SEMICOLON)
+                && (p.nth(0).is_primitive_type() || scan_has(p, end, L_BRACK)) =>
+        {
+            let m = p.start();
+            let decl_type = parse_decl_type(p, true);
+            return Some(local_variable_rest(p, m, decl_type));
+        }
+        Some(end)
+            if p.ecj
+                && p.nth_at(end, EQ)
+                && !matches!(p.nth(end + 1), SEMICOLON | R_BRACE | EOF)
+                && (p.nth(0).is_primitive_type() || scan_has(p, end, L_BRACK)) =>
+        {
+            let m = p.start();
+            parse_decl_type(p, true);
+            let range = p.prev_range();
+            p.push_error_force(range, messages::DOT_CLASS_EXPECTED);
+            p.bump(EQ);
+            variable_initializer(p);
+            if p.at(SEMICOLON) {
+                p.bump(SEMICOLON);
+            }
+            return Some(m.complete(p, ERROR).kind());
+        }
         None if starts_with_generic_name(p) => {
             let m = p.start();
             if let Some(count) = broken_generic_local(p) {
@@ -220,6 +258,21 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         _ => {}
     }
     Some(expression_statement(p))
+}
+
+fn scan_has(p: &Parser<'_>, end: usize, kind: SyntaxKind) -> bool {
+    let mut i = 0;
+    while i < end {
+        if p.nth(i) == AT {
+            i = skip_annotation(p, i);
+            continue;
+        }
+        if p.nth(i) == kind {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn starts_with_generic_name(p: &Parser<'_>) -> bool {
@@ -486,16 +539,40 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
     }
     if !p.at(SEMICOLON) {
         let init = p.start();
+        let scan_end = scan_type(p, 0);
+        let dot_class = p.ecj
+            && scan_end.is_some_and(|end| {
+                p.nth_at(end, EQ)
+                    && !matches!(p.nth(end + 1), SEMICOLON | R_PAREN | EOF)
+                    && !scan_has(p, end, LT)
+                    && (p.nth(0).is_primitive_type() || scan_has(p, end, L_BRACK))
+            });
         let is_decl = p.at(FINAL_KW)
             || p.at(AT)
-            || scan_type(p, 0).is_some_and(|end| is_lax_ident(p.nth(end)));
-        if is_decl {
+            || scan_end.is_some_and(|end| is_lax_ident(p.nth(end)))
+            || (p.ecj && scan_end.is_some_and(|end| p.nth_at(end, SEMICOLON)))
+            || (p.ecj && scan_end.is_some_and(|end| p.nth_at(end, EQ) && scan_has(p, end, LT)))
+            || (p.ecj
+                && scan_end.is_some_and(|end| {
+                    p.nth_at(end, EQ)
+                        && p.nth_at(end + 1, SEMICOLON)
+                        && (p.nth(0).is_primitive_type() || scan_has(p, end, L_BRACK))
+                }));
+        if dot_class {
+            let decl = p.start();
+            parse_decl_type(p, true);
+            decl.complete(p, LOCAL_VAR_DECL);
+            let range = p.prev_range();
+            p.push_error_force(range, messages::DOT_CLASS_EXPECTED);
+            p.bump(EQ);
+            variable_initializer(p);
+        } else if is_decl {
             let decl = p.start();
             modifiers(p);
             let mut decl_type = parse_decl_type(p, true);
             decl_type.ctx = DeclCtx::ForInit;
             let vd = p.start();
-            let head = variable_declarator_head(p);
+            let head = variable_declarator_head(p, DeclaratorCtx::ForInit);
             if p.at(COLON) {
                 super::decls::check_restricted_decl_type(p, decl_type, false, head.dims);
                 vd.complete(p, VARIABLE_DECLARATOR);
@@ -509,7 +586,7 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
             }
             variable_declarator_tail(p, vd, decl_type, false, head);
             while p.eat(COMMA) {
-                variable_declarator(p, decl_type, true);
+                variable_declarator(p, decl_type, true, DeclaratorCtx::ForInit);
             }
             decl.complete(p, LOCAL_VAR_DECL);
         } else {
@@ -618,7 +695,7 @@ fn resource(p: &mut Parser<'_>) {
         modifiers(p);
         let mut decl_type = parse_decl_type(p, true);
         decl_type.ctx = DeclCtx::Resource;
-        variable_declarator(p, decl_type, false);
+        variable_declarator(p, decl_type, false, DeclaratorCtx::Resource);
         p.recovered_eq = false;
     } else {
         exprs::expr(p, Ctx::default());

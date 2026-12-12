@@ -3367,3 +3367,19 @@ pub const LOCAL_REDUNDANT_TYPE: MessageKey = MessageKey {
     ecj: "Redundant type for local variable (replace explicit type with 'var').",
     raw: "compiler.warn.local.redundant.type",
 };
+
+pub const VOID_VARIABLE_TYPE: MessageKey = MessageKey {
+    code: "M2717",
+    merapi: "`void` cannot be used as the type of variable `{0}`",
+    javac: "'void' type not allowed here",
+    ecj: "void is an invalid type for the variable {0}",
+    raw: "compiler.err.void.not.allowed.here",
+};
+
+pub const VOID_ARRAY_TYPE: MessageKey = MessageKey {
+    code: "M2718",
+    merapi: "`void[]` cannot be used as a type",
+    javac: "'void' type not allowed here",
+    ecj: "void[] is an invalid type",
+    raw: "compiler.err.void.not.allowed.here",
+};
