@@ -1824,6 +1824,22 @@ pub const MISPLACED_PACKAGE_TOKEN: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const LOCAL_TYPE_MAY_NOT_HAVE_SEALED_SUPERTYPE: MessageKey = MessageKey {
+    code: "M2355",
+    merapi: "The local type {0} may not have a sealed supertype {1}",
+    javac: "The local type {0} may not have a sealed supertype {1}",
+    ecj: "The local type {0} may not have a sealed supertype {1}",
+    raw: "",
+};
+
+pub const ANONYMOUS_CLASS_CANNOT_SUBCLASS_SEALED_TYPE: MessageKey = MessageKey {
+    code: "M2356",
+    merapi: "An anonymous class cannot subclass a sealed type {0}",
+    javac: "An anonymous class cannot subclass a sealed type {0}",
+    ecj: "An anonymous class cannot subclass a sealed type {0}",
+    raw: "",
+};
+
 pub const ANNOTATION_DECL_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     code: "M2600",
     merapi: "annotation interface declaration not allowed here",

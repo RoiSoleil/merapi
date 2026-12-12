@@ -3045,7 +3045,14 @@ impl Sources {
                     }
                     return false;
                 }
-                if !want_interface && is_final && !cycle_ref && !erroneous_ref {
+                let sup_sealed = self.options.ecj.active
+                    && match self.class_index(id) {
+                        Some(i) => self.is_sealed(i),
+                        None => model
+                            .complete(id)
+                            .is_ok_and(|i| i.flags.contains(Flags::SEALED)),
+                    };
+                if !want_interface && is_final && !sup_sealed && !cycle_ref && !erroneous_ref {
                     d.push(
                         Diagnostic::error(messages::CANT_INHERIT_FINAL)
                             .arg(types.display(ty))

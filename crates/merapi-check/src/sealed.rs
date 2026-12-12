@@ -96,6 +96,43 @@ fn permits_dot_follows(decl: &ast::TypeDecl, clause: &ast::PermitsClause, t: &as
     false
 }
 
+fn type_ref_span(cx: &ClassCx<'_>, t: &ast::Type) -> Span {
+    let start = crate::attr::start(t.syntax());
+    let end = match t {
+        ast::Type::ClassType(ct) => ct.name().map_or_else(
+            || t.syntax().text_range().end(),
+            |tok| tok.text_range().end(),
+        ),
+        _ => t.syntax().text_range().end(),
+    };
+    crate::enter::span(cx.file, start, end)
+}
+
+fn has_direct_wildcard(ty: &Type) -> bool {
+    match ty {
+        Type::Class(c) => {
+            c.args.iter().any(|a| matches!(a, Type::Wildcard(_)))
+                || c.outer.as_ref().is_some_and(has_direct_wildcard)
+        }
+        _ => false,
+    }
+}
+
+fn anon_ref_span(cx: &ClassCx<'_>, fallback: Span) -> Span {
+    let Some(node) = cx.sources.class_node(cx.index) else {
+        return fallback;
+    };
+    for anc in node.ancestors() {
+        if anc.kind() == merapi_syntax::SyntaxKind::NEW_EXPR
+            && let Some(n) = ast::NewExpr::cast(anc.clone())
+            && let Some(t) = n.ty()
+        {
+            return type_ref_span(cx, &ast::Type::ClassType(t));
+        }
+    }
+    fallback
+}
+
 fn sup_ref_span(cx: &ClassCx<'_>, sup: ClassId, fallback: Span) -> Span {
     let Some(decl) = cx.sources.decl(cx.index) else {
         return fallback;
@@ -130,7 +167,7 @@ fn sup_ref_span(cx: &ClassCx<'_>, sup: ClassId, fallback: Span) -> Span {
     let scope = cx.sources.type_scope(cx.model, cx.index);
     for t in &refs {
         if scope.resolve_type(t, &mut Vec::new()).class_id() == Some(sup) {
-            return node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
+            return type_ref_span(cx, t);
         }
     }
     fallback
@@ -527,6 +564,8 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
         .cloned()
         .collect();
     let mut sealed_super = false;
+    let is_local_ecj =
+        ecj && (matches!(class.kind, NestKind::Local) || sources.inside_local(index));
     for s in &supers {
         let Some(sup) = s.class_id() else {
             continue;
@@ -543,6 +582,27 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             None => info.permitted_subclasses.to_vec(),
         };
         let sup_short = sup_short(cx, s, sup, &sub_simple);
+        if ecj && matches!(class.kind, NestKind::Anonymous) {
+            let blocked = !info.is_interface()
+                && (info.flags.intersects(Flags::FINAL | Flags::RECORD) || has_direct_wildcard(s));
+            if !blocked {
+                out.push(
+                    Diagnostic::error(messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_SEALED_TYPE)
+                        .arg(sup_short.clone())
+                        .at(anon_ref_span(cx, at)),
+                );
+            }
+            continue;
+        }
+        if is_local_ecj && !has_direct_wildcard(s) {
+            out.push(
+                Diagnostic::error(messages::LOCAL_TYPE_MAY_NOT_HAVE_SEALED_SUPERTYPE)
+                    .arg(sub_simple.clone())
+                    .arg(sup_short.clone())
+                    .at(sup_ref_span(cx, sup, at)),
+            );
+            continue;
+        }
         if !permitted.contains(&cx.class) {
             let key = if info.is_interface() {
                 messages::CANT_INHERIT_FROM_SEALED_INTERFACE
