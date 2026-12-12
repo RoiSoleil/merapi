@@ -768,6 +768,22 @@ pub const INSERT_SEMI_TO_COMPLETE_ANNOTATION_TYPE_MEMBER_DECLARATION: MessageKey
     raw: "",
 };
 
+pub const INSERT_SEMI_TO_COMPLETE_FIELD_DECLARATION: MessageKey = MessageKey {
+    code: "M1175",
+    merapi: "expected ';' to complete the field declaration",
+    javac: "insert \";\" to complete FieldDeclaration",
+    ecj: "Syntax error, insert \";\" to complete FieldDeclaration",
+    raw: "",
+};
+
+pub const SEALED_INVALID_MODIFIERS_TOKEN: MessageKey = MessageKey {
+    code: "M1176",
+    merapi: "invalid Modifiers",
+    javac: "invalid Modifiers",
+    ecj: "Syntax error on token \"sealed\", invalid Modifiers",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -874,4 +890,6 @@ pub const ALL: &[MessageKey] = &[
     INSERT_SEMI_TO_COMPLETE_METHOD_DECLARATION,
     INSERT_PAREN_TO_COMPLETE_ANNOTATION_METHOD_HEADER,
     INSERT_SEMI_TO_COMPLETE_ANNOTATION_TYPE_MEMBER_DECLARATION,
+    INSERT_SEMI_TO_COMPLETE_FIELD_DECLARATION,
+    SEALED_INVALID_MODIFIERS_TOKEN,
 ];

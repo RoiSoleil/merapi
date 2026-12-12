@@ -241,32 +241,119 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                 if let Some(at_token) =
                     modifier_token_span(cx, merapi_syntax::SyntaxKind::SEALED_KW)
                 {
-                    let final_after_sealed =
-                        modifier_token_span(cx, merapi_syntax::SyntaxKind::FINAL_KW)
-                            .is_some_and(|t| t.range.start() > at_token.range.start());
-                    let has_permits = matches!(
+                    let mod_tokens: Vec<merapi_syntax::SyntaxToken> = decl
+                        .as_ref()
+                        .and_then(decl_modifiers)
+                        .map(|m| {
+                            m.syntax()
+                                .descendants_with_tokens()
+                                .filter_map(|e| e.into_token())
+                                .filter(|t| !t.kind().is_trivia())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let sealed_positions: Vec<usize> = mod_tokens
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| t.kind() == merapi_syntax::SyntaxKind::SEALED_KW)
+                        .map(|(i, _)| i)
+                        .collect();
+                    let first_sealed_start = sealed_positions
+                        .first()
+                        .map(|&i| mod_tokens[i].text_range().start());
+                    let token_before_first_sealed =
+                        sealed_positions.first().is_some_and(|&i| i > 0);
+                    let final_after_sealed = first_sealed_start.is_some_and(|start| {
+                        mod_tokens.iter().any(|t| {
+                            t.kind() == merapi_syntax::SyntaxKind::FINAL_KW
+                                && t.text_range().start() > start
+                        })
+                    });
+                    let decl_toks: Vec<merapi_syntax::SyntaxToken> = decl
+                        .as_ref()
+                        .map(|d| {
+                            d.syntax()
+                                .descendants_with_tokens()
+                                .filter_map(|e| e.into_token())
+                                .filter(|t| !t.kind().is_trivia())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let adjacent_interface = |start: merapi_span::TextSize| {
+                        decl_toks
+                            .iter()
+                            .position(|t| {
+                                t.kind() == merapi_syntax::SyntaxKind::SEALED_KW
+                                    && t.text_range().start() == start
+                            })
+                            .is_some_and(|i| {
+                                decl_toks
+                                    .get(i + 1)
+                                    .is_some_and(|t| t.kind() == merapi_syntax::SyntaxKind::AT)
+                                    && decl_toks.get(i + 2).is_some_and(|t| {
+                                        t.kind() == merapi_syntax::SyntaxKind::INTERFACE_KW
+                                    })
+                            })
+                    };
+                    let pair_second_span = if sealed_positions.len() == 2
+                        && sealed_positions[1] == sealed_positions[0] + 1
+                    {
+                        let second = &mod_tokens[sealed_positions[1]];
+                        adjacent_interface(second.text_range().start())
+                            .then(|| token_span(cx.file, second))
+                    } else {
+                        None
+                    };
+                    let permits_gate = matches!(
                         &decl,
                         Some(ast::TypeDecl::AnnotationTypeDecl(d))
                             if d.permits_clause().is_some()
-                    );
-                    let member_cascade = matches!(class.kind, NestKind::Member)
+                    ) && decl_toks
+                        .iter()
+                        .position(|t| t.kind() == merapi_syntax::SyntaxKind::PERMITS_KW)
+                        .is_some_and(|i| {
+                            decl_toks
+                                .get(i + 1)
+                                .is_some_and(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+                        });
+                    let member_sealed = matches!(class.kind, NestKind::Member)
                         && !non_sealed
-                        && !final_after_sealed
-                        && !has_permits
                         && !sources.inside_local(index);
-                    if member_cascade {
-                        let outer_decl = class.outer.and_then(|o| sources.decl(o));
-                        let outer_is_annotation =
-                            matches!(outer_decl, Some(ast::TypeDecl::AnnotationTypeDecl(_)));
-                        let outer_is_interface =
-                            matches!(outer_decl, Some(ast::TypeDecl::InterfaceDecl(_)));
-                        out.push(
+                    let adjacent_first = first_sealed_start.is_some_and(adjacent_interface);
+                    let member_cascade = member_sealed
+                        && adjacent_first
+                        && sealed_positions.len() == 1
+                        && !final_after_sealed
+                        && !permits_gate;
+                    if member_sealed {
+                        if let Some(second_span) = pair_second_span {
+                            let outer_decl = class.outer.and_then(|o| sources.decl(o));
+                            let outer_is_interface_or_annotation = matches!(
+                                outer_decl,
+                                Some(ast::TypeDecl::InterfaceDecl(_))
+                                    | Some(ast::TypeDecl::AnnotationTypeDecl(_))
+                            );
+                            out.push(
+                                Diagnostic::error(if outer_is_interface_or_annotation {
+                                    merapi_syntax::messages::INSERT_SEMI_TO_COMPLETE_FIELD_DECLARATION
+                                } else {
+                                    merapi_syntax::messages::INSERT_SEMI_TO_COMPLETE_CLASS_BODY_DECLARATIONS
+                                })
+                                .at(second_span),
+                            );
+                        } else if member_cascade {
+                            let outer_decl = class.outer.and_then(|o| sources.decl(o));
+                            let outer_is_annotation =
+                                matches!(outer_decl, Some(ast::TypeDecl::AnnotationTypeDecl(_)));
+                            let outer_is_interface =
+                                matches!(outer_decl, Some(ast::TypeDecl::InterfaceDecl(_)));
+                            out.push(
                             Diagnostic::error(
                                 merapi_syntax::messages::INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME,
                             )
                             .at(at_token),
                         );
-                        out.push(
+                            out.push(
                             Diagnostic::error(if outer_is_annotation {
                                 merapi_syntax::messages::INSERT_PAREN_TO_COMPLETE_ANNOTATION_METHOD_HEADER
                             } else {
@@ -274,7 +361,7 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                             })
                             .at(at_token),
                         );
-                        out.push(
+                            out.push(
                             Diagnostic::error(if outer_is_annotation {
                                 merapi_syntax::messages::INSERT_SEMI_TO_COMPLETE_ANNOTATION_TYPE_MEMBER_DECLARATION
                             } else if outer_is_interface {
@@ -284,6 +371,22 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                             })
                             .at(at_token),
                         );
+                        } else if !adjacent_first
+                            && !token_before_first_sealed
+                            && sealed_positions.len() == 1
+                        {
+                            out.push(
+                                Diagnostic::error(
+                                    merapi_syntax::messages::SEALED_INVALID_MODIFIERS_TOKEN,
+                                )
+                                .at(at_token),
+                            );
+                        } else {
+                            out.push(
+                                Diagnostic::error(messages::SEALED_BEFORE_ANNOTATION_TOKEN)
+                                    .at(at_token),
+                            );
+                        }
                     } else {
                         out.push(
                             Diagnostic::error(messages::SEALED_BEFORE_ANNOTATION_TOKEN)

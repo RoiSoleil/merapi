@@ -128,8 +128,14 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
         };
         let flag = modifier_flag(kind);
         if flags & flag != 0 {
-            let text = kind.text().unwrap_or("").to_string();
-            p.error_here_args(messages::REPEATED_MODIFIER, vec![text]);
+            let suppress = p.ecj
+                && p.nth_at(1, AT)
+                && p.nth_at(2, INTERFACE_KW)
+                && (kind == SEALED_KW || kind == FINAL_KW && flags & modifier_flag(SEALED_KW) != 0);
+            if !suppress {
+                let text = kind.text().unwrap_or("").to_string();
+                p.error_here_args(messages::REPEATED_MODIFIER, vec![text]);
+            }
         }
         flags |= flag;
         any = true;
