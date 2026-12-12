@@ -192,6 +192,10 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
                 unreachable_statement(&root, pos)
             } else if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
                 || key == messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR
+                || key == messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
+                || key == messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                || key == messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                || key == messages::TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR
             {
                 root.token_at_offset(pos)
                     .right_biased()

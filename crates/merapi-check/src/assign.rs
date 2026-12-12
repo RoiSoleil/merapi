@@ -5,7 +5,7 @@ use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bits::Bits;
-use crate::flow::{FlowFacts, Jump, is_false, is_true};
+use crate::flow::{CaptureEvent, ClearEvent, FlowFacts, Jump, is_false, is_true};
 use crate::ir::*;
 use crate::messages;
 
@@ -109,6 +109,12 @@ struct Assign<'u> {
     scanning_inits: bool,
     not_effectively_final: FxHashSet<(usize, LocalId)>,
     cond_yields: Vec<TargetId>,
+    seq: usize,
+    clear_events: Vec<ClearEvent>,
+    clear_seen: FxHashSet<(usize, LocalId, TextSize)>,
+    capture_events: Vec<CaptureEvent>,
+    capture_seen: FxHashSet<(usize, LocalId, TextSize)>,
+    lambda_ranges: Vec<(u32, u32)>,
 }
 
 impl<'u> Assign<'u> {
@@ -217,6 +223,52 @@ impl<'u> Assign<'u> {
         adr < self.nextadr
     }
 
+    fn next_seq(&mut self) -> usize {
+        let seq = self.seq;
+        self.seq += 1;
+        seq
+    }
+
+    fn record_clear(&mut self, table: usize, local: LocalId, pos: TextSize) {
+        if self.clear_seen.insert((table, local, pos)) {
+            let seq = self.next_seq();
+            let captured_write = self
+                .lambda_ranges
+                .last()
+                .is_some_and(|range| local.0 < range.0 || local.0 >= range.1);
+            self.clear_events.push(ClearEvent {
+                seq,
+                table,
+                local,
+                pos,
+                captured_write,
+            });
+        }
+    }
+
+    fn record_capture(&mut self, local: LocalId, pos: TextSize) {
+        if let Some((vars, _)) = self.tables.last() {
+            let table = vars.as_ptr() as usize;
+            if self.capture_seen.insert((table, local, pos)) {
+                let seq = self.next_seq();
+                self.capture_events.push(CaptureEvent {
+                    seq,
+                    table,
+                    local,
+                    pos,
+                });
+            }
+        }
+    }
+
+    fn lambda_capture(&mut self, local: LocalId, pos: TextSize) {
+        if let Some(range) = self.lambda_ranges.last()
+            && (local.0 < range.0 || local.0 >= range.1)
+        {
+            self.record_capture(local, pos);
+        }
+    }
+
     fn let_init_adr(&mut self, pos: TextSize, adr: usize) {
         if adr >= self.firstadr && self.trackable(adr) {
             let var = &self.vars[adr];
@@ -227,6 +279,7 @@ impl<'u> Assign<'u> {
                     self.uninit(adr);
                 } else if let VarRef::Local(id) = var.of {
                     self.not_effectively_final.insert((var.table, id));
+                    self.record_clear(var.table, id, pos);
                 }
             } else if matches!(var.kind, VarKind::Param | VarKind::CatchParam) {
                 self.error(messages::FINAL_PARAMETER_MAY_NOT_BE_ASSIGNED, pos, name);
@@ -449,7 +502,10 @@ impl<'u> Assign<'u> {
                     self.scan_expr(a);
                 }
             }
-            ExprKind::Local(id) => self.check_init(e.pos, VarRef::Local(*id)),
+            ExprKind::Local(id) => {
+                self.lambda_capture(*id, e.pos);
+                self.check_init(e.pos, VarRef::Local(*id));
+            }
             ExprKind::StaticField { named, field } => {
                 if *named && let Some(i) = self.field_index(field) {
                     self.check_init(e.pos, VarRef::Field(i));
@@ -589,6 +645,9 @@ impl<'u> Assign<'u> {
                     self.scan_lhs(target);
                 }
                 self.scan_expr(value);
+                if let ExprKind::Local(id) = &target.kind {
+                    self.lambda_capture(*id, target.pos);
+                }
                 self.let_init(target);
             }
             ExprKind::CompoundAssign { target, value, .. } => {
@@ -623,11 +682,13 @@ impl<'u> Assign<'u> {
         let prev_pending = std::mem::take(&mut self.pending);
         self.uninits.exclude_from(self.firstadr);
         self.returnadr = self.nextadr;
+        self.lambda_ranges.push(l.locals);
         for &p in &l.params {
             let adr = self.new_local(p);
             self.init_param(adr);
         }
         self.stats(&l.body.stmts);
+        self.lambda_ranges.pop();
         self.returnadr = returnadr;
         self.uninits = prev_uninits;
         self.uninits_try = prev_uninits_try;
@@ -709,6 +770,7 @@ impl<'u> Assign<'u> {
 
     fn capture_refs(&mut self, refs: &[CaptureRef]) {
         for r in refs {
+            self.record_capture(r.local, r.pos);
             if !r.write {
                 self.check_init(r.pos, VarRef::Local(r.local));
             }
@@ -1237,11 +1299,14 @@ fn is_boolean(t: &Type) -> bool {
     matches!(t, Type::Primitive(PrimitiveType::Boolean))
 }
 
-pub fn assign(
-    unit: &ClassUnit,
-    facts: &FlowFacts,
-    anon_reads: &AnonReads,
-) -> (Vec<Diagnostic>, FxHashSet<(usize, LocalId)>) {
+type AssignResult = (
+    Vec<Diagnostic>,
+    FxHashSet<(usize, LocalId)>,
+    Vec<ClearEvent>,
+    Vec<CaptureEvent>,
+);
+
+pub fn assign(unit: &ClassUnit, facts: &FlowFacts, anon_reads: &AnonReads) -> AssignResult {
     let mut a = Assign {
         unit,
         facts,
@@ -1267,6 +1332,12 @@ pub fn assign(
         scanning_inits: false,
         not_effectively_final: FxHashSet::default(),
         cond_yields: Vec::new(),
+        seq: 0,
+        clear_events: Vec::new(),
+        clear_seen: FxHashSet::default(),
+        capture_events: Vec::new(),
+        capture_seen: FxHashSet::default(),
+        lambda_ranges: Vec::new(),
     };
     let blank = |f: &FieldUnit| f.flags.contains(Flags::FINAL) && !f.has_init;
     for (i, f) in unit.fields.iter().enumerate() {
@@ -1308,5 +1379,10 @@ pub fn assign(
     for m in &unit.methods {
         a.method(m);
     }
-    (a.diagnostics, a.not_effectively_final)
+    (
+        a.diagnostics,
+        a.not_effectively_final,
+        a.clear_events,
+        a.capture_events,
+    )
 }

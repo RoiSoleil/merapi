@@ -1480,6 +1480,22 @@ pub const CANT_REF_NON_EFFECTIVELY_FINAL_VAR: MessageKey = MessageKey {
     raw: "compiler.err.cant.ref.non.effectively.final.var: {0}, {1:frag}",
 };
 
+pub const LOCAL_MUST_BE_EFFECTIVELY_FINAL: MessageKey = MessageKey {
+    code: "M2512",
+    merapi: "local variable `{0}` must be final or effectively final based on its usage",
+    javac: "local variable {0} must be final or effectively final based on its usage",
+    ecj: "Local variable {0} is required to be final or effectively final based on its usage",
+    raw: "compiler.err.local.must.be.effectively.final: {0}",
+};
+
+pub const RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL: MessageKey = MessageKey {
+    code: "M2513",
+    merapi: "local variable `{0}` used as a resource in a try with resources statement must be final or effectively final based on its usage",
+    javac: "local variable {0} used as a resource in a try with resources statement must be final or effectively final based on its usage",
+    ecj: "Local variable {0} used as a resource in a try with resources statement is required to be final or effectively final",
+    raw: "compiler.err.resource.local.must.be.effectively.final: {0}",
+};
+
 pub const BAD_FUNCTIONAL_INTF_ANNO: MessageKey = MessageKey {
     code: "M2505",
     merapi: "unexpected @FunctionalInterface annotation: {0}",

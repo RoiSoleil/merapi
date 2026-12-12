@@ -1,6 +1,7 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{FieldLookup, Flags};
 use merapi_span::{FileId, Span, TextRange, TextSize};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::flow::FlowFacts;
 use crate::ir::*;
@@ -14,9 +15,39 @@ struct Capture<'u, 't> {
     table: &'u [LocalVar],
     diagnostics: Vec<Diagnostic>,
     reported: Vec<merapi_span::TextSize>,
+    ecj: bool,
+    tables: FxHashMap<usize, &'u [LocalVar]>,
+    has_to: FxHashSet<(usize, LocalId)>,
+    resource_has_to: FxHashSet<(usize, LocalId)>,
 }
 
 impl Capture<'_, '_> {
+    fn cleared_before(&self, local: LocalId, pos: TextSize) -> bool {
+        let table = self.table.as_ptr() as usize;
+        let seq = self
+            .facts
+            .capture_events
+            .iter()
+            .find(|e| e.table == table && e.local == local && e.pos == pos)
+            .map(|e| e.seq);
+        match seq {
+            Some(seq) => self
+                .facts
+                .clear_events
+                .iter()
+                .any(|c| c.table == table && c.local == local && (c.seq < seq || c.pos == pos)),
+            None => !self.facts.is_effectively_final(self.table, local),
+        }
+    }
+
+    fn not_effectively_final(&self, local: LocalId, pos: TextSize) -> bool {
+        if self.ecj {
+            self.cleared_before(local, pos)
+        } else {
+            !self.facts.is_effectively_final(self.table, local)
+        }
+    }
+
     fn field_is_final(&self, field: &MemberRef) -> bool {
         let model = self.types.model;
         match model.find_field(field.owner, field.name.as_str()) {
@@ -36,16 +67,26 @@ impl Capture<'_, '_> {
             e = then;
         }
         let bad = match &e.kind {
-            ExprKind::Local(id) => (!self.facts.is_effectively_final(self.table, *id))
-                .then(|| self.table[id.index()].name),
+            ExprKind::Local(id) => {
+                let pair = (self.table.as_ptr() as usize, *id);
+                self.has_to.insert(pair);
+                self.resource_has_to.insert(pair);
+                (!self.facts.is_effectively_final(self.table, *id))
+                    .then(|| self.table[id.index()].name)
+            }
             ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
                 (!self.field_is_final(field)).then_some(field.name)
             }
             _ => None,
         };
         if let Some(name) = bad {
+            let key = if self.ecj {
+                messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
+            } else {
+                messages::TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR
+            };
             self.diagnostics.push(
-                Diagnostic::error(messages::TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR)
+                Diagnostic::error(key)
                     .arg(name.to_string())
                     .at(Span::new(self.file, TextRange::empty(r.pos))),
             );
@@ -54,7 +95,8 @@ impl Capture<'_, '_> {
 
     fn refs(&mut self, refs: &[CaptureRef]) {
         for r in refs {
-            if r.write || !self.facts.is_effectively_final(self.table, r.local) {
+            self.has_to.insert((self.table.as_ptr() as usize, r.local));
+            if r.write || self.not_effectively_final(r.local, r.pos) {
                 let name = self.table[r.local.index()].name;
                 self.diagnostics.push(
                     Diagnostic::error(messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR)
@@ -67,6 +109,38 @@ impl Capture<'_, '_> {
                         .at(Span::new(self.file, TextRange::empty(r.pos))),
                 );
             }
+        }
+    }
+
+    fn clear_diagnostics(&mut self) {
+        if !self.ecj {
+            return;
+        }
+        for c in &self.facts.clear_events {
+            if c.captured_write {
+                continue;
+            }
+            let pair = (c.table, c.local);
+            if !self.has_to.contains(&pair) {
+                continue;
+            }
+            let Some(table) = self.tables.get(&c.table) else {
+                continue;
+            };
+            let var = &table[c.local.index()];
+            if var.is_final {
+                continue;
+            }
+            let key = if self.resource_has_to.contains(&pair) {
+                messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
+            } else {
+                messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
+            };
+            self.diagnostics.push(
+                Diagnostic::error(key)
+                    .arg(var.name.to_string())
+                    .at(Span::new(self.file, TextRange::empty(c.pos))),
+            );
         }
     }
 
@@ -121,9 +195,12 @@ impl Capture<'_, '_> {
         match &e.kind {
             ExprKind::Local(id) => {
                 let outside = id.0 < range.0 || id.0 >= range.1;
+                if outside {
+                    self.has_to.insert((self.table.as_ptr() as usize, *id));
+                }
                 if outside
                     && e.constant.is_none()
-                    && !self.facts.is_effectively_final(self.table, *id)
+                    && self.not_effectively_final(*id, e.pos)
                     && !self.reported.contains(&e.pos)
                 {
                     self.reported.push(e.pos);
@@ -323,6 +400,16 @@ fn expr_refs(e: &Expr, out: &mut Vec<CaptureRef>) {
 }
 
 pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Diagnostic> {
+    let mut tables: FxHashMap<usize, &[LocalVar]> = FxHashMap::default();
+    for init in &unit.initializers {
+        let locals = match init {
+            Initializer::Block { locals, .. } | Initializer::Field { locals, .. } => locals,
+        };
+        tables.insert(locals.as_ptr() as usize, locals);
+    }
+    for m in &unit.methods {
+        tables.insert(m.locals.as_ptr() as usize, &m.locals);
+    }
     let mut c = Capture {
         types,
         facts,
@@ -330,6 +417,10 @@ pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Di
         table: &[],
         diagnostics: Vec::new(),
         reported: Vec::new(),
+        ecj: types.syms.ecj,
+        tables,
+        has_to: FxHashSet::default(),
+        resource_has_to: FxHashSet::default(),
     };
     for init in &unit.initializers {
         match init {
@@ -357,6 +448,7 @@ pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Di
             c.body(&body.stmts);
         }
     }
+    c.clear_diagnostics();
     c.diagnostics
 }
 

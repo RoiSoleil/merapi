@@ -68,10 +68,29 @@ pub(crate) fn is_false(e: &Expr) -> bool {
     e.constant.as_ref().and_then(Const::as_bool) == Some(false)
 }
 
+#[derive(Clone, Copy)]
+pub struct ClearEvent {
+    pub seq: usize,
+    pub table: usize,
+    pub local: LocalId,
+    pub pos: TextSize,
+    pub captured_write: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct CaptureEvent {
+    pub seq: usize,
+    pub table: usize,
+    pub local: LocalId,
+    pub pos: TextSize,
+}
+
 #[derive(Default)]
 pub struct FlowFacts {
     pub finally_cannot_complete: FxHashSet<u32>,
     pub not_effectively_final: FxHashSet<(usize, LocalId)>,
+    pub clear_events: Vec<ClearEvent>,
+    pub capture_events: Vec<CaptureEvent>,
 }
 
 impl FlowFacts {
@@ -659,9 +678,12 @@ pub fn flow_nest(units: &[ClassUnit], types: &Types<'_>) -> Vec<Diagnostic> {
     }
     let anon_reads = crate::assign::anon_outer_reads(units);
     for (unit, f) in units.iter().zip(facts.iter_mut()) {
-        let (assign, not_effectively_final) = crate::assign::assign(unit, f, &anon_reads);
+        let (assign, not_effectively_final, clear_events, capture_events) =
+            crate::assign::assign(unit, f, &anon_reads);
         diagnostics.extend(assign);
         f.not_effectively_final = not_effectively_final;
+        f.clear_events = clear_events;
+        f.capture_events = capture_events;
     }
     let anon_sites = crate::exc::anon_sites(units);
     for (unit, f) in units.iter().zip(&facts) {
