@@ -111,6 +111,13 @@ impl EcjDeclAsts {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MissingKind {
+    Method,
+    Allocation,
+    ExplicitCtor,
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub fn value(&mut self, e: &ast::Expr) -> Expr {
         let v = self.expr(e);
@@ -1344,6 +1351,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let name = ast::token_name(&name_tok).to_string();
         let ctx = self.take_call_context();
         let mut targ_annos: Vec<crate::annotate::TypeAnno> = Vec::new();
+        let mut targ_names: Option<Vec<Option<String>>> = None;
         let targs = match mc.type_arguments() {
             Some(ta) => {
                 let mut diags = Vec::new();
@@ -1356,6 +1364,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 } else {
                     self.scope.type_args(&ta, &mut diags)
                 };
+                if self.cx.sources.options.ecj.active
+                    && let Some(ts) = &resolved
+                {
+                    targ_names = Some(self.targ_missing_names(&ta, ts));
+                }
                 self.diags.extend(diags);
                 if self.cx.sources.options.ecj.active
                     && let Some(resolved) = &resolved
@@ -1922,13 +1935,35 @@ impl<'a, 'c> Attr<'a, 'c> {
             None
         };
         let param_missing = decl_missing.as_ref().is_some_and(|(_, _, p)| *p);
-        let inference_missing =
-            if use_infer && self.cx.sources.options.ecj.active && !self.ecj_declared_missing(&cand)
-            {
-                self.ecj_inference_missing_for(&cand, &args, expected_saved.as_ref())
-            } else {
-                None
-            };
+        let mut missing_reported = false;
+        if self.cx.sources.options.ecj.active
+            && let Some(ns) = &targ_names
+            && let Some((params, missing)) = self.ecj_missing_type_info(
+                &cand,
+                ns,
+                args.len(),
+                MissingKind::Method,
+                node.parent().is_some_and(|p| p.kind() == EXPR_STMT),
+            )
+        {
+            let at_name = Span::new(self.cx.file, name_tok.text_range());
+            let owner = self.ecj_owner_display(&site_ty, cand.owner);
+            self.error(
+                messages::MISSING_TYPE_IN_METHOD,
+                at_name,
+                &[owner, name.clone(), params, missing],
+            );
+            missing_reported = true;
+        }
+        let inference_missing = if !missing_reported
+            && use_infer
+            && self.cx.sources.options.ecj.active
+            && !self.ecj_declared_missing(&cand)
+        {
+            self.ecj_inference_missing_for(&cand, &args, expected_saved.as_ref())
+        } else {
+            None
+        };
         if let Some(missing) = inference_missing {
             let at_name = Span::new(self.cx.file, name_tok.text_range());
             let owner = self.ecj_owner_display(&site_ty, cand.owner);
@@ -1941,7 +1976,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at_name,
                 &[owner, name.clone(), params, missing],
             );
-        } else if let Some((params, missing, _)) = decl_missing {
+        } else if !missing_reported
+            && let Some((params, missing, _)) = decl_missing
+        {
             let at_name = Span::new(self.cx.file, name_tok.text_range());
             let owner = self.types().class_symbol(cand.owner);
             self.error(
@@ -2362,6 +2399,35 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }),
             false,
         ));
+        if self.cx.sources.options.ecj.active
+            && let Some(ts) = &targs
+            && let Some(ta) = node.children().find_map(ast::TypeArguments::cast)
+        {
+            let names = self.targ_missing_names(&ta, ts);
+            if names.iter().any(|n| n.is_some()) {
+                let span_start = match mc.receiver() {
+                    Some(r) => start(r.syntax()),
+                    None => mc
+                        .name()
+                        .map(|t| t.text_range().start())
+                        .unwrap_or(at.range.start()),
+                };
+                let mut span_end = node.text_range().end();
+                let mut anc = node.parent();
+                while let Some(a) = anc {
+                    if a.kind() == EXPR_STMT {
+                        span_end = crate::unused::trimmed_range(&a).end();
+                        break;
+                    }
+                    anc = a.parent();
+                }
+                self.ecj_missing_ctor = Some((
+                    Span::new(self.cx.file, TextRange::new(span_start, span_end)),
+                    MissingKind::ExplicitCtor,
+                    names,
+                ));
+            }
+        }
         let mut call = self
             .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, targs.as_deref(), pos, at)
             .0;
@@ -2773,6 +2839,26 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         missing
+    }
+
+    fn missing_leaf(&self, ty: &Type) -> bool {
+        if crate::enter::is_erroneous_type(self.model(), ty) {
+            return true;
+        }
+        match ty {
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.missing_leaf(b),
+                Wildcard::Unbounded => false,
+            },
+            Type::Captured(c) => {
+                self.missing_leaf(&c.lower)
+                    || match &c.wildcard {
+                        Wildcard::Extends(b) | Wildcard::Super(b) => self.missing_leaf(b),
+                        Wildcard::Unbounded => false,
+                    }
+            }
+            _ => false,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3686,6 +3772,299 @@ impl<'a, 'c> Attr<'a, 'c> {
         selected
     }
 
+    fn targ_missing_names(&self, ta: &ast::TypeArguments, targs: &[Type]) -> Vec<Option<String>> {
+        ta.args()
+            .zip(targs)
+            .map(|(a, t)| {
+                if !self.missing_leaf(t) {
+                    return None;
+                }
+                a.syntax()
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .filter(|tok| tok.kind() == IDENT)
+                    .last()
+                    .map(|tok| tok.text().to_string())
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn missing_walk(
+        &self,
+        sub: &Type,
+        orig: Option<&Type>,
+        ctx: Option<&str>,
+        tyvars: &[TypeVarId],
+        names: &[Option<String>],
+        all: &mut Vec<String>,
+        any: &mut Vec<String>,
+    ) -> bool {
+        let mapped = |v: &TypeVarId| -> Option<String> {
+            tyvars
+                .iter()
+                .position(|x| x == v)
+                .and_then(|i| names.get(i))
+                .and_then(|n| n.clone())
+        };
+        match sub {
+            Type::Error => {
+                let name = match orig {
+                    Some(Type::TypeVar(v)) => mapped(v).or_else(|| ctx.map(str::to_string)),
+                    _ => ctx.map(str::to_string),
+                };
+                let Some(name) = name else {
+                    return false;
+                };
+                all.push(name.clone());
+                any.push(name);
+                true
+            }
+            Type::Class(c) => {
+                let (o_outer, o_args): (Option<&Type>, &[Type]) = match orig {
+                    Some(Type::Class(o)) => (o.outer.as_ref(), &o.args),
+                    _ => (None, &[]),
+                };
+                let child_ctx = match orig {
+                    Some(Type::TypeVar(v)) => mapped(v),
+                    _ => None,
+                };
+                if let Some(outer) = &c.outer
+                    && !self.missing_walk(
+                        outer,
+                        o_outer,
+                        child_ctx.as_deref(),
+                        tyvars,
+                        names,
+                        all,
+                        any,
+                    )
+                {
+                    return false;
+                }
+                if crate::enter::is_unresolved_class(self.model(), c.class) {
+                    let name = match orig {
+                        Some(Type::TypeVar(v)) => mapped(v),
+                        _ => None,
+                    }
+                    .or_else(|| child_ctx.clone())
+                    .unwrap_or_else(|| self.types().simple_name(c.class));
+                    all.push(name);
+                }
+                for (i, a) in c.args.iter().enumerate() {
+                    if !self.missing_walk(
+                        a,
+                        o_args.get(i),
+                        child_ctx.as_deref(),
+                        tyvars,
+                        names,
+                        all,
+                        any,
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Type::Array(e) => {
+                let child_ctx = match orig {
+                    Some(Type::TypeVar(v)) => mapped(v),
+                    _ => None,
+                };
+                let o = match orig {
+                    Some(Type::Array(o)) => Some(o.as_ref()),
+                    _ => None,
+                };
+                self.missing_walk(e, o, child_ctx.as_deref(), tyvars, names, all, any)
+            }
+            Type::Wildcard(w) => {
+                let child_ctx = match orig {
+                    Some(Type::TypeVar(v)) => mapped(v),
+                    _ => None,
+                };
+                let (b, ob) = match &**w {
+                    Wildcard::Extends(b) => (
+                        b,
+                        match orig {
+                            Some(Type::Wildcard(o)) => match &**o {
+                                Wildcard::Extends(ob) => Some(ob),
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                    ),
+                    Wildcard::Super(b) => (
+                        b,
+                        match orig {
+                            Some(Type::Wildcard(o)) => match &**o {
+                                Wildcard::Super(ob) => Some(ob),
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                    ),
+                    Wildcard::Unbounded => return true,
+                };
+                self.missing_walk(b, ob, child_ctx.as_deref(), tyvars, names, all, any)
+            }
+            Type::Intersection(i) => {
+                let child_ctx = match orig {
+                    Some(Type::TypeVar(v)) => mapped(v),
+                    _ => None,
+                };
+                let o_comps: &[Type] = match orig {
+                    Some(Type::Intersection(o)) => &o.components,
+                    _ => &[],
+                };
+                for (idx, comp) in i.components.iter().enumerate() {
+                    if !self.missing_walk(
+                        comp,
+                        o_comps.get(idx),
+                        child_ctx.as_deref(),
+                        tyvars,
+                        names,
+                        all,
+                        any,
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            }
+            Type::Captured(c) => {
+                let mut sink = Vec::new();
+                let lower_ok =
+                    self.missing_walk(&c.lower, None, ctx, tyvars, names, all, &mut sink);
+                let bound_ok = match &c.wildcard {
+                    Wildcard::Extends(b) | Wildcard::Super(b) => {
+                        self.missing_walk(b, None, ctx, tyvars, names, all, &mut sink)
+                    }
+                    Wildcard::Unbounded => true,
+                };
+                lower_ok && bound_ok
+            }
+            _ => true,
+        }
+    }
+
+    fn ecj_missing_type_info(
+        &self,
+        cand: &crate::resolve::Cand,
+        targ_names: &[Option<String>],
+        arg_count: usize,
+        kind: MissingKind,
+        expr_stmt: bool,
+    ) -> Option<(String, String)> {
+        if !targ_names.iter().any(|n| n.is_some()) {
+            return None;
+        }
+        let (tyvars, orig_params, orig_ret, orig_thrown) =
+            match cand.method.and_then(|m| self.model().method(m)) {
+                Some(i) => (
+                    i.type_params.to_vec(),
+                    i.params.to_vec(),
+                    Some(i.ret.clone()),
+                    i.throws.to_vec(),
+                ),
+                None => (Vec::new(), Vec::new(), None, Vec::new()),
+            };
+        let mut ret_all = Vec::new();
+        let mut sink = Vec::new();
+        if !self.missing_walk(
+            &cand.ret,
+            orig_ret.as_ref(),
+            None,
+            &tyvars,
+            targ_names,
+            &mut ret_all,
+            &mut sink,
+        ) {
+            return None;
+        }
+        let mut per_param: Vec<Vec<String>> = Vec::new();
+        let mut any_names: Vec<String> = Vec::new();
+        for (i, p) in cand.params.iter().enumerate() {
+            let mut all = Vec::new();
+            let mut any = Vec::new();
+            if !self.missing_walk(
+                p,
+                orig_params.get(i),
+                None,
+                &tyvars,
+                targ_names,
+                &mut all,
+                &mut any,
+            ) {
+                return None;
+            }
+            any_names.extend(any);
+            per_param.push(all);
+        }
+        let mut thrown_all = Vec::new();
+        for (i, t) in cand.thrown.iter().enumerate() {
+            let mut all = Vec::new();
+            let mut s = Vec::new();
+            if !self.missing_walk(
+                t,
+                orig_thrown.get(i),
+                None,
+                &tyvars,
+                targ_names,
+                &mut all,
+                &mut s,
+            ) {
+                return None;
+            }
+            thrown_all.extend(all);
+        }
+        let params_missing = per_param.iter().any(|v| !v.is_empty());
+        if ret_all.is_empty() && !params_missing && thrown_all.is_empty() {
+            return None;
+        }
+        if kind == MissingKind::Method && expr_stmt && !params_missing && thrown_all.is_empty() {
+            return None;
+        }
+        if kind != MissingKind::ExplicitCtor
+            && cand.varargs
+            && arg_count < cand.params.len()
+            && (kind == MissingKind::Allocation || ret_all.is_empty())
+            && per_param[..arg_count].iter().all(|v| v.is_empty())
+        {
+            return None;
+        }
+        let first = if !ret_all.is_empty() {
+            ret_all[0].clone()
+        } else if params_missing {
+            per_param.iter().find(|v| !v.is_empty()).unwrap()[0].clone()
+        } else {
+            thrown_all[0].clone()
+        };
+        let mut parts: Vec<String> = Vec::new();
+        for (i, p) in cand.params.iter().enumerate() {
+            if cand.varargs && i + 1 == cand.params.len() {
+                match p {
+                    Type::Array(e) => parts.push(format!("{}...", self.types().display(e))),
+                    _ => parts.push(format!("{}...", self.types().display(p))),
+                }
+            } else {
+                parts.push(self.types().display(p));
+            }
+        }
+        let mut shown = parts.join(", ");
+        let mut rest = any_names.iter();
+        let mut out = String::new();
+        while let Some(at) = shown.find("<any>") {
+            let Some(name) = rest.next() else {
+                break;
+            };
+            out.push_str(&shown[..at]);
+            out.push_str(name);
+            shown = shown[at + "<any>".len()..].to_string();
+        }
+        out.push_str(&shown);
+        Some((out, first))
+    }
+
     pub(crate) fn ctor_type_args(
         &mut self,
         node: &SyntaxNode,
@@ -3788,6 +4167,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> (Expr, Type) {
         let identity_new = self.identity_new.take();
         let ecj_decl_ctor = self.ecj_decl_ctor.take();
+        let ecj_missing_ctor = self.ecj_missing_ctor.take();
         let (cands, hidden) = if diamond && self.types().is_interface(site) {
             let object = self.syms().object;
             self.ctor_candidates(&self.syms().object_type(), object, targs)
@@ -3982,7 +4362,24 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.warn_unchecked_call(&cand, raw, at);
                 }
                 let param_types: Box<[Type]> = cand.params.clone().into();
-                if let Some((params, missing, _)) = decl_missing {
+                let mut missing_reported = false;
+                if self.cx.sources.options.ecj.active
+                    && let Some((span, kind, ns)) = &ecj_missing_ctor
+                    && targs.is_some()
+                    && let Some((params, missing)) =
+                        self.ecj_missing_type_info(&cand, ns, args.len(), *kind, false)
+                {
+                    let owner = self.types().class_symbol(cand.owner);
+                    self.error(
+                        messages::MISSING_TYPE_IN_CONSTRUCTOR,
+                        *span,
+                        &[owner, params, missing],
+                    );
+                    missing_reported = true;
+                }
+                if !missing_reported
+                    && let Some((params, missing, _)) = decl_missing
+                {
                     let ctor_span = ecj_decl_ctor.and_then(|(_, span, _)| span);
                     let owner = if ecj_decl_ctor.is_some_and(|(_, _, created_owner)| created_owner)
                     {
@@ -4141,6 +4538,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         self.identity_new = self.identity_on().then(|| ct.syntax().clone());
         self.ecj_decl_ctor = Some((false, None, true));
+        if self.cx.sources.options.ecj.active
+            && let Some(ts) = &targs
+            && let Some(ta) = node.children().find_map(ast::TypeArguments::cast)
+        {
+            let names = self.targ_missing_names(&ta, ts);
+            if names.iter().any(|n| n.is_some()) {
+                self.ecj_missing_ctor = Some((
+                    Span::new(self.cx.file, crate::unused::trimmed_range(node)),
+                    MissingKind::Allocation,
+                    names,
+                ));
+            }
+        }
         let (call, created) = self.resolve_ctor_call_typed(
             class,
             &site_ty,

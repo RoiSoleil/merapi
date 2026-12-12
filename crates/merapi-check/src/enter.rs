@@ -24,8 +24,8 @@ thread_local! {
     static STATIC_TYPE_ERROR: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
     static PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static FORCE_PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    static ANON_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static LENIENT_TYPE_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ANON_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static RESOLVE_POS: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
     static RESOLVE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -6559,7 +6559,7 @@ impl TypeScope<'_> {
             ast::Type::ArrayType(a) => match a.element() {
                 Some(e) => {
                     let inner = self.with_preserve(|| self.resolve_type(&e, diagnostics));
-                    if matches!(inner, Type::Error) {
+                    if matches!(inner, Type::Error) && !self.lenient_type_args_active() {
                         Type::Error
                     } else {
                         Type::array(inner)
@@ -6604,10 +6604,10 @@ impl TypeScope<'_> {
             return Type::Wildcard(std::sync::Arc::new(Wildcard::Unbounded));
         };
         let ty = self.with_preserve(|| self.resolve_type(&bound, diagnostics));
-        if matches!(ty, Type::Error) {
+        if matches!(ty, Type::Error) && !self.lenient_type_args_active() {
             return Type::Error;
         }
-        if !ty.is_reference() {
+        if !matches!(ty, Type::Error) && !ty.is_reference() {
             diagnostics.push(self.type_found_req(&ty, "reference", w.syntax()));
             return Type::Error;
         }
@@ -6815,6 +6815,15 @@ impl TypeScope<'_> {
         args: &ast::TypeArguments,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<Vec<Type>> {
+        let (out, ok) = self.type_args_inner(args, diagnostics);
+        ok.then_some(out)
+    }
+
+    fn type_args_inner(
+        &self,
+        args: &ast::TypeArguments,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> (Vec<Type>, bool) {
         let mut out = Vec::new();
         let mut ok = true;
         for a in args.args() {
@@ -6835,7 +6844,7 @@ impl TypeScope<'_> {
             }
             out.push(t);
         }
-        ok.then_some(out)
+        (out, ok)
     }
 
     pub fn resolve_generic_class(

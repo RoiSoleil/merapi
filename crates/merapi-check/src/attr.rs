@@ -198,6 +198,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) identity_new: Option<SyntaxNode>,
     pub(crate) ecj_decl_ctor: Option<(bool, Option<Span>, bool)>,
     pub(crate) ecj_decl_name: Option<Span>,
+    pub(crate) ecj_missing_ctor: Option<(Span, crate::expr::MissingKind, Vec<Option<String>>)>,
     pub(crate) upcast_pos: rustc_hash::FxHashMap<TextSize, TextSize>,
     pub(crate) diamond_at: Option<Span>,
     pub serializable_ctx: bool,
@@ -328,6 +329,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             identity_new: None,
             ecj_decl_ctor: None,
             ecj_decl_name: None,
+            ecj_missing_ctor: None,
             upcast_pos: Default::default(),
             diamond_at: None,
             serializable_ctx: cx
