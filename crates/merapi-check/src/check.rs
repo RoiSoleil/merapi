@@ -831,11 +831,15 @@ impl ClassCx<'_> {
     }
 
     fn members_closure_order(&self, site: ClassId) -> Vec<ClassId> {
-        fn visit(cx: &ClassCx<'_>, c: ClassId, path: &mut Vec<ClassId>, out: &mut Vec<ClassId>) {
-            if path.contains(&c) {
+        fn visit(
+            cx: &ClassCx<'_>,
+            c: ClassId,
+            path: &mut FxHashSet<ClassId>,
+            out: &mut Vec<ClassId>,
+        ) {
+            if !path.insert(c) {
                 return;
             }
-            path.push(c);
             out.push(c);
             if let Ok(info) = cx.model.complete(c) {
                 if let Some(sup) = info.superclass_id() {
@@ -852,10 +856,10 @@ impl ClassCx<'_> {
                     visit(cx, iface, path, out);
                 }
             }
-            path.pop();
+            path.remove(&c);
         }
         let mut out = Vec::new();
-        visit(self, site, &mut Vec::new(), &mut out);
+        visit(self, site, &mut FxHashSet::default(), &mut out);
         out
     }
 
@@ -1240,12 +1244,10 @@ impl ClassCx<'_> {
             return;
         };
         let mut chain = Vec::new();
+        let mut seen = FxHashSet::default();
         let mut cur = Some(sup.clone());
         while let Some(t @ Type::Class(_)) = cur {
-            if chain
-                .iter()
-                .any(|c: &Type| c.class_id().is_some() && c.class_id() == t.class_id())
-            {
+            if !seen.insert(t.class_id()) {
                 break;
             }
             cur = mt.supertype(&t);
