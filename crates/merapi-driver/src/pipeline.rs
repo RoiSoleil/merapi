@@ -1941,9 +1941,22 @@ pub fn compile(
                         .chain(&a.validate_diagnostics)
                 }))
                 .filter(|d| d.severity == merapi_diag::Severity::Error && !ecj_flow_error(d))
-                .filter_map(|d| d.primary.as_ref())
-                .map(|l| (l.span.file, l.span.range.start()))
-                .chain(restricted_errors.iter().copied());
+                .filter_map(|d| {
+                    d.primary.as_ref().map(|l| {
+                        (
+                            l.span.file,
+                            l.span.range.start(),
+                            d.key == merapi_check::messages::TRY_RESOURCE_MAY_NOT_BE_ASSIGNED
+                                || d.key == merapi_check::messages::CANT_ASSIGN_FINAL,
+                        )
+                    })
+                })
+                .chain(
+                    restricted_errors
+                        .iter()
+                        .copied()
+                        .map(|(f, p)| (f, p, false)),
+                );
             (
                 merapi_check::unused::UseIndex::new(&sources_db),
                 merapi_check::unused::Tainted::new(&sources_db, &model, errors, &broken_files),
@@ -2149,20 +2162,24 @@ pub fn compile(
                     let kept: Vec<Diagnostic> = flow
                         .into_iter()
                         .filter(|d| {
+                            let eff = d.key
+                                == merapi_check::messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
+                                || d.key == merapi_check::messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                                || d.key
+                                    == merapi_check::messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL;
                             !tainted.flow_suppressed(d)
-                                && (d.key
-                                    == merapi_check::messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
-                                    || d.key
-                                        == merapi_check::messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
-                                    || d.key
-                                        == merapi_check::messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
-                                    || d.primary.as_ref().is_none_or(|l| {
+                                && d.primary.as_ref().is_none_or(|l| {
                                     !tainted.covers_at(
                                         &sources_db,
                                         l.span.file,
                                         l.span.range.start(),
-                                    )
-                                }))
+                                    ) || (eff
+                                        && tainted.exempt_at(
+                                            &sources_db,
+                                            l.span.file,
+                                            l.span.range.start(),
+                                        ))
+                                })
                         })
                         .collect();
                     reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));

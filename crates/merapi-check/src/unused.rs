@@ -95,6 +95,8 @@ pub struct Tainted {
     flow: FxHashSet<(FileId, TextRange)>,
     dead_compounds: FxHashSet<(FileId, TextSize)>,
     collision: FxHashMap<FileId, Vec<TextRange>>,
+    exempt: FxHashSet<(FileId, TextRange)>,
+    nonexempt: FxHashSet<(FileId, TextRange)>,
 }
 
 fn context_node(node: &SyntaxNode) -> bool {
@@ -150,10 +152,12 @@ impl Tainted {
     pub fn new(
         sources: &Sources,
         model: &Model,
-        errors: impl IntoIterator<Item = (FileId, TextSize)>,
+        errors: impl IntoIterator<Item = (FileId, TextSize, bool)>,
         broken: &[FileId],
     ) -> Tainted {
         let mut ranges = FxHashSet::default();
+        let mut exempt = FxHashSet::default();
+        let mut nonexempt = FxHashSet::default();
         let mut files = FxHashSet::default();
         let roots: FxHashMap<FileId, SyntaxNode> = sources
             .files
@@ -163,9 +167,10 @@ impl Tainted {
         for file in broken {
             if let Some(root) = roots.get(file) {
                 ranges.insert((*file, root.text_range()));
+                nonexempt.insert((*file, root.text_range()));
             }
         }
-        for (file, pos) in errors {
+        for (file, pos, is_exempt) in errors {
             files.insert(file);
             let Some(root) = roots.get(&file) else {
                 continue;
@@ -186,6 +191,11 @@ impl Tainted {
                     None => context,
                 };
                 ranges.insert((file, tagged.text_range()));
+                if is_exempt {
+                    exempt.insert((file, tagged.text_range()));
+                } else {
+                    nonexempt.insert((file, tagged.text_range()));
+                }
             }
         }
         files.extend(broken.iter().copied());
@@ -208,6 +218,8 @@ impl Tainted {
             flow: FxHashSet::default(),
             dead_compounds: FxHashSet::default(),
             collision,
+            exempt,
+            nonexempt,
         }
     }
 
@@ -303,6 +315,37 @@ impl Tainted {
             && d.primary
                 .as_ref()
                 .is_some_and(|l| self.in_collision(l.span.file, l.span.range))
+    }
+
+    pub fn exempt_at(&self, sources: &Sources, file: FileId, pos: TextSize) -> bool {
+        if self.ranges.is_empty() {
+            return false;
+        }
+        let Some(f) = sources.files.iter().find(|f| f.file == file) else {
+            return false;
+        };
+        let root = SyntaxNode::new_root(f.green.clone());
+        if pos >= root.text_range().end() {
+            return false;
+        }
+        let Some(node) = root
+            .token_at_offset(pos)
+            .right_biased()
+            .and_then(|t| t.parent())
+        else {
+            return false;
+        };
+        let mut covered = false;
+        for n in node.ancestors() {
+            let range = (file, n.text_range());
+            if self.ranges.contains(&range) {
+                covered = true;
+                if !self.exempt.contains(&range) || self.nonexempt.contains(&range) {
+                    return false;
+                }
+            }
+        }
+        covered
     }
 
     pub(crate) fn covers(&self, file: FileId, node: &SyntaxNode) -> bool {
