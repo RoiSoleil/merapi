@@ -881,12 +881,25 @@ impl<'a, 'c> Attr<'a, 'c> {
         let node = l.syntax();
         let pos = start(node);
         let at = self.span_at(pos, node);
+        let at_target = if self.syms().ecj && l.body_block().is_some() {
+            match l
+                .syntax()
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == ARROW)
+            {
+                Some(arrow) => crate::enter::span(self.cx.file, pos, arrow.text_range().end()),
+                None => at,
+            }
+        } else {
+            at
+        };
         let pt = match pt {
             Some(Type::Error) => return self.recover_lambda(l),
             Some(t) if self.speculative => return Expr::new(ExprKind::Error, t, pos),
             Some(t) => t,
             None => {
-                self.error(messages::UNEXPECTED_LAMBDA, at, &[]);
+                self.error(messages::UNEXPECTED_LAMBDA, at_target, &[]);
                 return self.recover_lambda(l);
             }
         };
@@ -909,7 +922,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Ok(i) => i,
             Err(frag) => {
                 self.functional_error(
-                    at,
+                    at_target,
                     &frag,
                     "The target type of this expression must be a functional interface",
                 );
