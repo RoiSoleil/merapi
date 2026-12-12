@@ -546,14 +546,41 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some(mut branch_diag) =
                     crate::enter::bad_class_file(self.model(), class, span)
                 {
-                    branch_diag.repeat = true;
+                    match prime.call {
+                        merapi_types::WildCall::Suppress => {
+                            let saved = std::mem::take(&mut self.diags);
+                            self.report_inapplicable(
+                                accessible,
+                                exprs,
+                                name,
+                                site,
+                                inapplicable_at,
+                                name == "<init>",
+                            );
+                            let inapplicable = std::mem::replace(&mut self.diags, saved);
+                            branch_diag.fallback = inapplicable.into_iter().take(1).collect();
+                        }
+                        _ => {
+                            branch_diag.repeat = true;
+                        }
+                    }
                     self.diags.push(branch_diag);
                 }
             }
             match prime.call {
                 merapi_types::WildCall::Cant => {
-                    if !prime.spans.is_empty() {
-                        d.repeat = true;
+                    if d.fallback.is_empty() {
+                        let saved = std::mem::take(&mut self.diags);
+                        self.report_inapplicable(
+                            accessible,
+                            exprs,
+                            name,
+                            site,
+                            inapplicable_at,
+                            name == "<init>",
+                        );
+                        let inapplicable = std::mem::replace(&mut self.diags, saved);
+                        d.fallback = inapplicable.into_iter().take(1).collect();
                     }
                     if !suppress_prime || !emitted_any {
                         self.diags.push(d);
