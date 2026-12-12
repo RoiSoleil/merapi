@@ -8527,6 +8527,7 @@ fn ecj_lambda_parameter_type_mismatched_reports_like_ecj() {
 }
 
 #[test]
+#[test]
 fn ecj_mixed_var_and_void_lambda_parameters_keep_void_binding() {
     let cases: [(&str, &str, Vec<String>); 3] = [
         (
@@ -8601,6 +8602,161 @@ fn ecj_var_lambda_parameter_inferred_from_void_array_sam_stays_in_scope() {
             text.contains("The value of the local variable o is not used"),
             "{source}\n{text}"
         );
+    }
+}
+
+#[test]
+fn ecj_lambda_wildcard_ground_type_mismatch_reports_like_ecj() {
+    let cases: [(&str, Vec<&str>, &str); 3] = [
+        (
+            "interface F<T> { void m(T x); }\nclass X { <T> void a(F<? extends T> f) { F<? extends T> g = (String s) -> {}; } }\n",
+            vec!["Type mismatch: cannot convert from F<String> to F<? extends T>"],
+            "\t                                                            ^^^^^^^^^^^^^^^^\nType mismatch: cannot convert from F<String> to F<? extends T>",
+        ),
+        (
+            "interface F<T> { void m(T x); }\nclass X { <T extends Number> void a(F<? extends T> f) { F<? extends T> g = (String s) -> {}; } }\n",
+            vec!["Type mismatch: cannot convert from F<String> to F<? extends T>"],
+            "\t                                                                           ^^^^^^^^^^^^^^^^\nType mismatch: cannot convert from F<String> to F<? extends T>",
+        ),
+        (
+            "import java.util.function.Consumer;\nclass X { <T> void a(Consumer<? extends T> f) { Consumer<? extends T> g = (String s) -> {}; } }\n",
+            vec!["Type mismatch: cannot convert from Consumer<String> to Consumer<? extends T>"],
+            "\t                                                                          ^^^^^^^^^^^^^^^^\nType mismatch: cannot convert from Consumer<String> to Consumer<? extends T>",
+        ),
+    ];
+    for (source, expected, caret) in cases {
+        let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+        let Some(jdk) = jdk::latest() else {
+            return;
+        };
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("X.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
+            .output()
+            .unwrap();
+        let text = decode(&output.stderr) + &decode(&output.stdout);
+        assert!(text.contains(caret), "{text}");
+    }
+}
+
+#[test]
+fn ecj_lambda_qualified_missing_sam_parameter_reports_like_ecj() {
+    let cases: [(&str, Vec<&str>, &str); 11] = [
+        (
+            "interface F { void m(Map.Entry e); }\nclass X { F f = (String s) -> {}; }\n",
+            vec![
+                "Map cannot be resolved to a type",
+                "Lambda expression's parameter s is expected to be of type Entry",
+            ],
+            "\t                 ^^^^^^\nLambda expression's parameter s is expected to be of type Entry",
+        ),
+        (
+            "interface F { void m(Map.Entry<String,String> e); }\nclass X { F f = (String s) -> {}; }\n",
+            vec![
+                "Map cannot be resolved to a type",
+                "The target type of this expression must be a functional interface",
+            ],
+            "\t                ^^^^^^^^^^^^^\nThe target type of this expression must be a functional interface",
+        ),
+        (
+            "interface F<T> { void m(Map.Entry<T,T> e); }\nclass X { <T> void a(F<T> f) { F<T> g = (String s) -> {}; } }\n",
+            vec![
+                "Map cannot be resolved to a type",
+                "The target type of this expression must be a functional interface",
+            ],
+            "\t                                        ^^^^^^^^^^^^^\nThe target type of this expression must be a functional interface",
+        ),
+        (
+            "interface F { void m(Map.Entry<String,String> e); }\nclass X { F f = (s) -> {}; }\n",
+            vec![
+                "Map cannot be resolved to a type",
+                "The target type of this expression must be a functional interface",
+            ],
+            "\t                ^^^^^^\nThe target type of this expression must be a functional interface",
+        ),
+        (
+            "import java.util.Map;\ninterface F { void m(Map.Entry<String,MissingQ> e); }\nclass X { F f = (String s) -> {}; }\n",
+            vec![
+                "MissingQ cannot be resolved to a type",
+                "Lambda expression's parameter s is expected to be of type Map.Entry<String,MissingQ>",
+            ],
+            "\t                 ^^^^^^\nLambda expression's parameter s is expected to be of type Map.Entry<String,MissingQ>",
+        ),
+        (
+            "interface F { void m(java.util.List<? extends Map.Entry> e); }\nclass X { F f = (String s) -> {}; }\n",
+            vec![
+                "Map cannot be resolved to a type",
+                "Lambda expression's parameter s is expected to be of type List<? extends Entry>",
+            ],
+            "\t                 ^^^^^^\nLambda expression's parameter s is expected to be of type List<? extends Entry>",
+        ),
+        (
+            "import java.util.Map;\ninterface F<T> { void m(Map.Entry<T,MissingQ> e); }\nclass X { <T> void a(F<T> f) { F<T> g = (String s) -> {}; } }\n",
+            vec![
+                "MissingQ cannot be resolved to a type",
+                "Lambda expression's parameter s is expected to be of type Map.Entry<T,MissingQ>",
+            ],
+            "\t                                         ^^^^^^\nLambda expression's parameter s is expected to be of type Map.Entry<T,MissingQ>",
+        ),
+        (
+            "interface F { void m(MissingOuter<String>.Inner e); }\nclass X { F f = (String s) -> {}; }\n",
+            vec![
+                "MissingOuter cannot be resolved to a type",
+                "The target type of this expression must be a functional interface",
+            ],
+            "\t                ^^^^^^^^^^^^^\nThe target type of this expression must be a functional interface",
+        ),
+        (
+            "interface F { void m(A.B.C<String> e); }\nclass X { F f = (String s) -> {}; }\n",
+            vec![
+                "A cannot be resolved to a type",
+                "The target type of this expression must be a functional interface",
+            ],
+            "\t                ^^^^^^^^^^^^^\nThe target type of this expression must be a functional interface",
+        ),
+        (
+            "interface F { void m(java.util.List<Map.Entry<String,String>> e); }\nclass X { F f = (String s) -> {}; }\n",
+            vec![
+                "Map cannot be resolved to a type",
+                "The target type of this expression must be a functional interface",
+            ],
+            "\t                ^^^^^^^^^^^^^\nThe target type of this expression must be a functional interface",
+        ),
+        (
+            "interface F { void m(@Deprecated Map.Entry<String,String> e); }\nclass X { F f = (String s) -> {}; }\n",
+            vec![
+                "Map cannot be resolved to a type",
+                "The target type of this expression must be a functional interface",
+            ],
+            "\t                ^^^^^^^^^^^^^\nThe target type of this expression must be a functional interface",
+        ),
+    ];
+    for (source, expected, caret) in cases {
+        let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+        let Some(jdk) = jdk::latest() else {
+            return;
+        };
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("X.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
+            .output()
+            .unwrap();
+        let text = decode(&output.stderr) + &decode(&output.stdout);
+        assert!(text.contains(caret), "{text}");
     }
 }
 

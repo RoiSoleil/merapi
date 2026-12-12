@@ -2689,6 +2689,75 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    pub(crate) fn ecj_descriptor_qualified_param_invalid(&self, sam: MethodId) -> bool {
+        let decl = self.ecj_decl_asts_of(sam);
+        let Some(idx) = decl.scope_index else {
+            return false;
+        };
+        let scope = self.cx.sources.type_scope(self.model(), idx);
+        decl.params
+            .iter()
+            .flatten()
+            .any(|p| self.ecj_qualified_param_invalid(p, &scope))
+    }
+
+    fn ecj_qualified_param_invalid(
+        &self,
+        ty: &ast::Type,
+        scope: &crate::enter::TypeScope<'_>,
+    ) -> bool {
+        match ty {
+            ast::Type::ClassType(ct) => {
+                let mut chain_param = ct.type_arguments().is_some_and(|a| !a.is_diamond());
+                let mut qualifier = ct.qualifier();
+                while let Some(q) = qualifier {
+                    if q.type_arguments().is_some_and(|a| !a.is_diamond()) {
+                        chain_param = true;
+                        break;
+                    }
+                    qualifier = q.qualifier();
+                }
+                if ct.qualifier().is_some() && chain_param {
+                    let preserved = scope.ecj_preserved_type(&ast::Type::ClassType(ct.clone()));
+                    if self.ecj_spine_unresolved(&preserved) {
+                        return true;
+                    }
+                }
+                if ct.qualifier().is_some_and(|q| {
+                    self.ecj_qualified_param_invalid(&ast::Type::ClassType(q), scope)
+                }) {
+                    return true;
+                }
+                ct.type_arguments().is_some_and(|ta| {
+                    ta.args()
+                        .any(|a| self.ecj_qualified_param_invalid(&a, scope))
+                })
+            }
+            ast::Type::ArrayType(at) => at
+                .element()
+                .is_some_and(|e| self.ecj_qualified_param_invalid(&e, scope)),
+            ast::Type::WildcardType(w) => w
+                .bound()
+                .is_some_and(|b| self.ecj_qualified_param_invalid(&b, scope)),
+            _ => false,
+        }
+    }
+
+    fn ecj_spine_unresolved(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Error => true,
+            Type::Class(c) => {
+                crate::enter::is_unresolved_class(self.model(), c.class)
+                    || c.outer
+                        .as_ref()
+                        .is_some_and(|o| self.ecj_spine_unresolved(o))
+            }
+            Type::Array(e) => self.ecj_spine_unresolved(e),
+            Type::Intersection(i) => i.components.iter().any(|c| self.ecj_spine_unresolved(c)),
+            _ => false,
+        }
+    }
+
     fn ecj_decl_direct_param_missing(
         &self,
         cand: &crate::resolve::Cand,

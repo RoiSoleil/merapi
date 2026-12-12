@@ -251,19 +251,28 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             _ => {
                 let mut t = pt.clone();
+                let mut kept = false;
                 if let Some(ex) = explicit {
                     match mt.instantiate_functional_interface(pt, ex) {
                         Ok(i) => t = i,
-                        Err(FunctionalInstError::WrongNumberArgs) => {
-                            return Err(self.wrong_arity(pt));
-                        }
-                        Err(FunctionalInstError::NoSuitableInstance) => {
-                            return Err(format!(
-                                "cannot infer functional interface descriptor for {}",
-                                self.display(pt)
-                            ));
+                        Err(inst) => {
+                            if !self.syms().ecj {
+                                return match inst {
+                                    FunctionalInstError::WrongNumberArgs => {
+                                        Err(self.wrong_arity(pt))
+                                    }
+                                    FunctionalInstError::NoSuitableInstance => Err(format!(
+                                        "cannot infer functional interface descriptor for {}",
+                                        self.display(pt)
+                                    )),
+                                };
+                            }
+                            kept = true;
                         }
                     }
+                }
+                if kept {
+                    return self.ecj_kept_target(pt, mt, lambda);
                 }
                 mt.remove_wildcards(&t)
             }
@@ -277,22 +286,85 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.display(pt)
             ));
         }
-        if lambda && desc.is_generic() {
-            let class = self.functional_class(&target).unwrap_or(self.syms().object);
-            let name = mt
-                .find_descriptor_symbol(class)
-                .ok()
-                .and_then(|m| self.model().method(m))
-                .map(|i| i.name.to_string())
-                .unwrap_or_default();
-            return Err(format!(
-                "invalid functional descriptor for lambda expression\n  method {}{name}({}) in interface {} is generic",
-                self.display_tvars(&desc),
-                self.types().display_list(&desc.params),
-                self.types().class_symbol(class)
-            ));
+        if self.ecj_invalid_descriptor(&target, mt, lambda) {
+            return Err(self.not_functional(pt, &FunctionalError::NoSuitableInstance(pt.clone())));
+        }
+        if lambda && let Some(e) = self.generic_descriptor_error(&target, mt, &desc) {
+            return Err(e);
         }
         Ok(TargetInfo { target, desc })
+    }
+
+    fn generic_descriptor_error(
+        &self,
+        target: &Type,
+        mt: &merapi_types::Types<'_>,
+        desc: &MethodType,
+    ) -> Option<String> {
+        if !desc.is_generic() {
+            return None;
+        }
+        let class = self.functional_class(target).unwrap_or(self.syms().object);
+        let name = mt
+            .find_descriptor_symbol(class)
+            .ok()
+            .and_then(|m| self.model().method(m))
+            .map(|i| i.name.to_string())
+            .unwrap_or_default();
+        Some(format!(
+            "invalid functional descriptor for lambda expression\n  method {}{name}({}) in interface {} is generic",
+            self.display_tvars(desc),
+            self.types().display_list(&desc.params),
+            self.types().class_symbol(class)
+        ))
+    }
+
+    fn ecj_invalid_descriptor(
+        &self,
+        target: &Type,
+        mt: &merapi_types::Types<'_>,
+        lambda: bool,
+    ) -> bool {
+        lambda
+            && self.syms().ecj
+            && !self.speculative
+            && self
+                .functional_class(target)
+                .and_then(|c| mt.find_descriptor_symbol(c).ok())
+                .is_some_and(|sam| self.ecj_descriptor_qualified_param_invalid(sam))
+    }
+
+    fn ecj_kept_target(
+        &self,
+        pt: &Type,
+        mt: &merapi_types::Types<'_>,
+        lambda: bool,
+    ) -> Result<TargetInfo, String> {
+        let target = mt.remove_wildcards(pt);
+        let mut desc = mt
+            .find_descriptor_type(&target)
+            .map_err(|e| self.not_functional(pt, &e))?;
+        let wild = match pt {
+            Type::Class(c) => c.args.iter().any(|a| matches!(a, Type::Wildcard(_))),
+            _ => false,
+        };
+        if wild
+            && let Some(m) = self
+                .functional_class(&target)
+                .and_then(|c| mt.find_descriptor_symbol(c).ok())
+        {
+            desc = mt.method_type(pt, m);
+        }
+        if self.ecj_invalid_descriptor(&target, mt, lambda) {
+            return Err(self.not_functional(pt, &FunctionalError::NoSuitableInstance(pt.clone())));
+        }
+        if lambda && let Some(e) = self.generic_descriptor_error(&target, mt, &desc) {
+            return Err(e);
+        }
+        Ok(TargetInfo {
+            target: pt.clone(),
+            desc,
+        })
     }
 
     fn display_tvars(&self, desc: &MethodType) -> String {
@@ -1202,6 +1274,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return self.recover_lambda(l);
             }
         };
+        if self.syms().ecj
+            && explicit.is_some()
+            && matches!(pt, Type::Class(_))
+            && info.target != pt
+            && !self.types().is_subtype(&info.target, &pt)
+        {
+            let found = self.display(&info.target);
+            let req = self.display(&pt);
+            let at = crate::enter::node_span(self.cx.file, start(node), node);
+            self.error(messages::INCOMPATIBLE_TYPES, at, &[found, req]);
+            return self.recover_lambda(l);
+        }
         self.check_synthetic_class(&info.target, pos);
         let nparams = l.parameters().len();
         let unnamed_typed = self.syms().ecj
