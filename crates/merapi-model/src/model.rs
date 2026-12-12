@@ -233,6 +233,8 @@ pub struct Model {
     newer_classfiles: parking_lot::Mutex<NewerClassfiles>,
     bad_supertypes: parking_lot::Mutex<FxHashMap<ClassId, Option<ClassId>>>,
     acyclic: parking_lot::Mutex<FxHashSet<ClassId>>,
+    erroneous_triggers: parking_lot::Mutex<FxHashMap<ClassId, usize>>,
+    has_erroneous: std::sync::atomic::AtomicBool,
     has_newer: std::sync::atomic::AtomicBool,
     track_reads: std::sync::atomic::AtomicBool,
     fail_complete: Vec<String>,
@@ -462,6 +464,8 @@ impl Model {
             newer_classfiles: parking_lot::Mutex::new(NewerClassfiles::default()),
             bad_supertypes: parking_lot::Mutex::new(FxHashMap::default()),
             acyclic: parking_lot::Mutex::new(FxHashSet::default()),
+            erroneous_triggers: parking_lot::Mutex::new(FxHashMap::default()),
+            has_erroneous: std::sync::atomic::AtomicBool::new(false),
             has_newer: std::sync::atomic::AtomicBool::new(false),
             track_reads: std::sync::atomic::AtomicBool::new(false),
             fail_complete: Vec::new(),
@@ -787,7 +791,7 @@ impl Model {
         }
     }
 
-    pub fn supertype_problems(&self, root: ClassId) -> Vec<SupertypeProblem> {
+    pub fn supertype_problems(&self, root: ClassId, trigger: usize) -> Vec<SupertypeProblem> {
         let mut out = Vec::new();
         let mut stack: Vec<(ClassId, Vec<ClassId>, usize)> = Vec::new();
         let mut done: FxHashSet<ClassId> = FxHashSet::default();
@@ -806,11 +810,24 @@ impl Model {
                 }
                 if stack.iter().any(|(c, _, _)| *c == class) {
                     if claimed.insert(class) {
+                        let supers: Vec<ClassId> = match self.complete(class) {
+                            Ok(info) => info
+                                .interfaces
+                                .iter()
+                                .filter_map(crate::Type::class_id)
+                                .chain(info.superclass_id())
+                                .collect(),
+                            Err(_) => Vec::new(),
+                        };
                         let mut acyclic = self.acyclic.lock();
                         if acyclic.insert(class) {
+                            self.has_erroneous.store(true, Ordering::Release);
                             out.push(SupertypeProblem::Cycle(class));
-                            if let Some((_, next, _)) = stack.iter().find(|(c, _, _)| *c == class) {
-                                acyclic.extend(next.iter().copied());
+                            acyclic.extend(supers.iter().copied());
+                            let mut triggers = self.erroneous_triggers.lock();
+                            triggers.entry(class).or_insert(trigger);
+                            for sup in supers {
+                                triggers.entry(sup).or_insert(trigger);
                             }
                         }
                     }
@@ -850,6 +867,14 @@ impl Model {
         }
         out.extend(bad.map(SupertypeProblem::Bad));
         out
+    }
+
+    pub fn is_erroneous(&self, class: ClassId) -> bool {
+        self.has_erroneous.load(Ordering::Acquire) && self.acyclic.lock().contains(&class)
+    }
+
+    pub fn erroneous_trigger(&self, class: ClassId) -> Option<usize> {
+        self.erroneous_triggers.lock().get(&class).copied()
     }
 
     fn fresh_version_parts(&self, class: ClassId) -> Option<(u16, u16, u16)> {

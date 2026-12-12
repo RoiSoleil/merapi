@@ -921,6 +921,8 @@ errors/bad-class-file-param-null-dropped
 errors/bad-class-file-param-prim
 errors/bad-class-file-supertype-chain
 errors/bad-class-file-supertype-cycle
+errors/bad-class-file-supertype-cycle-erased
+errors/bad-class-file-supertype-cycle-erroneous
 errors/class-file-version-newer-order
 errors/class-file-version-newer-shared
 errors/class-file-version-newer-transitive

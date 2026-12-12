@@ -1337,7 +1337,7 @@ impl<'a> Attr<'a, '_> {
                 }
                 None => self.span_of(ct.syntax()),
             };
-            let problems = model.supertype_problems(sup);
+            let problems = model.supertype_problems(sup, self.cx.index);
             let has_cycle = problems
                 .iter()
                 .any(|p| matches!(p, merapi_model::SupertypeProblem::Cycle(_)));

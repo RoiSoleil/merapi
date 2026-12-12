@@ -379,6 +379,8 @@ errors/bad-class-file-param-ctor
 errors/bad-class-file-param-null-dropped
 errors/bad-class-file-param-prim
 errors/bad-class-file-supertype-cycle
+errors/bad-class-file-supertype-cycle-erased
+errors/bad-class-file-supertype-cycle-erroneous
 errors/bad-operands
 errors/binding-scope-dead-break
 errors/boxed-case-constant

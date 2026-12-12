@@ -374,6 +374,8 @@ errors/bad-class-file-simple-name
 errors/bad-class-file-star-import
 errors/bad-class-file-supertype-chain
 errors/bad-class-file-supertype-cycle
+errors/bad-class-file-supertype-cycle-erased
+errors/bad-class-file-supertype-cycle-erroneous
 errors/bad-class-file-type-var
 errors/bad-class-file-use
 errors/bad-class-file-use-condition

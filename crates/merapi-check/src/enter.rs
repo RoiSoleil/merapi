@@ -2851,7 +2851,7 @@ impl Sources {
                 }
                 if !self.options.ecj.active {
                     let at = node_span(file.file, pos, node);
-                    for problem in model.supertype_problems(id) {
+                    for problem in model.supertype_problems(id, index) {
                         match problem {
                             merapi_model::SupertypeProblem::Cycle(c) => d.push(
                                 Diagnostic::error(messages::CYCLIC_INHERITANCE)
@@ -5848,6 +5848,38 @@ impl TypeScope<'_> {
         }
     }
 
+    fn erroneous_applies(&self, class: ClassId) -> bool {
+        if !self.model.is_erroneous(class) {
+            return false;
+        }
+        let Some(trigger) = self.model.erroneous_trigger(class) else {
+            return true;
+        };
+        let Some(current) = self.class.and_then(|c| self.sources.class_index(c)) else {
+            return true;
+        };
+        current >= trigger
+    }
+
+    fn single_imported(&self, name: &str) -> bool {
+        let Some(scope) = self.sources.scope_if_resolved(self.file_index) else {
+            return false;
+        };
+        scope.single.contains_key(&Symbol::intern(name))
+    }
+
+    fn erroneous_simple(&self, name: &str, class: ClassId) -> bool {
+        self.erroneous_applies(class) && !self.single_imported(name)
+    }
+
+    fn same_package_class(&self, class: ClassId) -> bool {
+        let file = &self.sources.files[self.file_index];
+        self.model.class_package(class)
+            == self
+                .model
+                .lookup_package(file.module, file.package.as_str())
+    }
+
     pub fn resolve_type(&self, ty: &ast::Type, diagnostics: &mut Vec<Diagnostic>) -> Type {
         match ty {
             ast::Type::PrimitiveType(p) => match p.kind() {
@@ -6082,6 +6114,20 @@ impl TypeScope<'_> {
                             return (Type::Error, false);
                         }
                         return (Type::TypeVar(var), false);
+                    }
+                    Lookup::Found(c)
+                        if STATIC_TYPE_ERROR.with(|e| e.get()) != Some(c)
+                            && self.erroneous_simple(&name, c) =>
+                    {
+                        if !self.same_package_class(c) {
+                            diagnostics.push(
+                                self.cant_resolve_unqualified(
+                                    name,
+                                    token_span(self.file_id(), &tok),
+                                ),
+                            );
+                        }
+                        return (Type::Error, false);
                     }
                     Lookup::Found(c) if STATIC_TYPE_ERROR.with(|e| e.get()) != Some(c) => c,
                     Lookup::Erroneous => return (Type::Error, false),
@@ -6606,6 +6652,13 @@ impl TypeScope<'_> {
                     );
                     TypeOrPackage::Missing
                 }
+                Lookup::Found(c) if self.erroneous_simple(&name, c) => {
+                    if !self.same_package_class(c) {
+                        diagnostics
+                            .push(self.cant_resolve_unqualified(name, token_span(file, &name_tok)));
+                    }
+                    TypeOrPackage::Missing
+                }
                 Lookup::Found(c) => TypeOrPackage::Type(c),
                 Lookup::Erroneous => TypeOrPackage::Missing,
                 Lookup::Ambiguous(..) | Lookup::NotFound if allow_package => {
@@ -6632,6 +6685,9 @@ impl TypeScope<'_> {
                     None => token_span(file, &name_tok),
                 };
                 match self.type_or_package(&q, diagnostics, true) {
+                    TypeOrPackage::Type(owner) if self.erroneous_applies(owner) => {
+                        TypeOrPackage::Missing
+                    }
                     TypeOrPackage::Type(owner)
                         if let Some(d) = self.bad_class_access(&q, owner) =>
                     {
@@ -6639,7 +6695,10 @@ impl TypeScope<'_> {
                         TypeOrPackage::Missing
                     }
                     TypeOrPackage::Type(owner) => {
-                        match self.member_type_at(owner, &name, ct.syntax()) {
+                        match self
+                            .member_type_at(owner, &name, ct.syntax())
+                            .filter(|&c| !self.erroneous_applies(c))
+                        {
                             Some(c) => {
                                 if let Some(d) = self.private_member_type(owner, c, at) {
                                     diagnostics.push(d);
@@ -6695,12 +6754,24 @@ impl TypeScope<'_> {
                             return TypeOrPackage::Missing;
                         }
                         if let Some(c) = found.filter(|_| !nested) {
-                            if !self.sources.class_visible(
-                                self.model,
-                                c,
-                                file_data.module,
-                                file_data.package,
-                            ) {
+                            let erroneous = self.erroneous_applies(c);
+                            if erroneous
+                                && self.model.is_completed(c)
+                                && self
+                                    .model
+                                    .complete(c)
+                                    .is_ok_and(|i| i.flags.contains(Flags::PUBLIC))
+                            {
+                                return TypeOrPackage::Missing;
+                            }
+                            if erroneous
+                                || !self.sources.class_visible(
+                                    self.model,
+                                    c,
+                                    file_data.module,
+                                    file_data.package,
+                                )
+                            {
                                 let ecj = self.sources.options.ecj.active;
                                 let at = if ecj {
                                     span(
