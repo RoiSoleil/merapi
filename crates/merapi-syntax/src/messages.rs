@@ -672,6 +672,46 @@ pub const INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INSERT_PAREN_TO_COMPLETE_CTOR_DECLARATION: MessageKey = MessageKey {
+    code: "M1168",
+    merapi: "expected ')' to complete the constructor declaration",
+    javac: "insert \")\" to complete ConstructorDeclaration",
+    ecj: "Syntax error, insert \")\" to complete ConstructorDeclaration",
+    raw: "",
+};
+
+pub const INSERT_VAR_DECL_ID_TO_COMPLETE_SINGLE_VAR_DECLARATOR: MessageKey = MessageKey {
+    code: "M1169",
+    merapi: "expected a variable declarator id to complete the single variable declarator",
+    javac: "insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator",
+    ecj: "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator",
+    raw: "",
+};
+
+pub const INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1: MessageKey = MessageKey {
+    code: "M1170",
+    merapi: "expected '>' to complete the reference type",
+    javac: "insert \">\" to complete ReferenceType1",
+    ecj: "Syntax error, insert \">\" to complete ReferenceType1",
+    raw: "",
+};
+
+pub const INSERT_VAR_DECLARATORS_TO_COMPLETE_LOCAL_VAR_DECL: MessageKey = MessageKey {
+    code: "M1171",
+    merapi: "expected variable declarators to complete the local variable declaration",
+    javac: "insert \"VariableDeclarators\" to complete LocalVariableDeclaration",
+    ecj: "Syntax error, insert \"VariableDeclarators\" to complete LocalVariableDeclaration",
+    raw: "",
+};
+
+pub const INSERT_PAREN_TO_COMPLETE_MODIFIERS: MessageKey = MessageKey {
+    code: "M1172",
+    merapi: "expected ')' to complete the modifiers",
+    javac: "insert \")\" to complete Modifiers",
+    ecj: "Syntax error, insert \")\" to complete Modifiers",
+    raw: "",
+};
+
 pub const INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION: MessageKey = MessageKey {
     code: "M1163",
     merapi: "expected ';' to complete the class member declaration",
@@ -878,6 +918,11 @@ pub const ALL: &[MessageKey] = &[
     INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
     INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME,
     INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION,
+    INSERT_PAREN_TO_COMPLETE_CTOR_DECLARATION,
+    INSERT_VAR_DECL_ID_TO_COMPLETE_SINGLE_VAR_DECLARATOR,
+    INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1,
+    INSERT_VAR_DECLARATORS_TO_COMPLETE_LOCAL_VAR_DECL,
+    INSERT_PAREN_TO_COMPLETE_MODIFIERS,
     INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
     INSERT_SEMI_TO_COMPLETE_IMPLICITLY_DECLARED_CLASS_BODY,
     MISPLACED_CONSTRUCTS,

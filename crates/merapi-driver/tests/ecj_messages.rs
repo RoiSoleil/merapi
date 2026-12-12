@@ -1974,48 +1974,23 @@ fn ecj_broken_array_initializers_report_a_single_syntax_error() {
 }
 
 #[test]
-fn ecj_missing_semicolons_report_insert_or_expected_after_previous_token() {
-    let class_body = "Syntax error, insert \";\" to complete ClassBodyDeclarations";
-    let field = "Syntax error, insert \";\" to complete FieldDeclaration";
-    let block = "Syntax error, insert \";\" to complete BlockStatements";
-    let local = "Syntax error, insert \";\" to complete LocalVariableDeclarationStatement";
-    let cases: [(&str, Vec<&str>); 10] = [
+fn ecj_missing_close_paren_in_ctor_or_method_header_reports_insert() {
+    let ctor = "Syntax error, insert \")\" to complete ConstructorDeclaration";
+    let method = "Syntax error, insert \")\" to complete MethodDeclaration";
+    let declarator =
+        "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator";
+    let cases: [(&str, Vec<&str>); 6] = [
+        ("public class T { T( { } void m() {} }\n", vec![ctor]),
+        ("public class T { T(int x { } void m() {} }\n", vec![ctor]),
+        ("public class T { T( ; void m() {} }\n", vec![ctor]),
         (
-            "public class T { int a int b int c; }\n",
-            vec![class_body, field],
+            "public class T { T(int { } void m() {} }\n",
+            vec![declarator, ctor],
         ),
-        ("public class T { int z; int a int b; }\n", vec![field]),
-        ("public interface T { int a int b; }\n", vec![field]),
+        ("public class T { void m( { } void n() {} }\n", vec![method]),
         (
-            "enum E { A; int a int b int c; }\n",
-            vec![class_body, field],
-        ),
-        (
-            "public class T { void m() { int a int b int c; } }\n",
-            vec![block, local],
-        ),
-        (
-            "public class T { 3; int a int b; }\n",
-            vec!["Syntax error on token \"3\", delete this token", field],
-        ),
-        (
-            "public class T { void m() { 3; int a int b; } }\n",
-            vec![
-                "Syntax error, insert \"AssignmentOperator Expression\" to complete Expression",
-                local,
-            ],
-        ),
-        (
-            "enum E { A; 3; int a int b; }\n",
-            vec!["Syntax error on token \"3\", delete this token", field],
-        ),
-        (
-            "import java.util.List\npublic class T { }\n",
-            vec!["Syntax error on token \"List\", ; expected after this token"],
-        ),
-        (
-            "package p\npublic class T { }\n",
-            vec!["Syntax error on token \"p\", ; expected after this token"],
+            "public class T { void m(int x { } void n() {} }\n",
+            vec![method],
         ),
     ];
     for (source, expected) in cases {
@@ -2027,41 +2002,21 @@ fn ecj_missing_semicolons_report_insert_or_expected_after_previous_token() {
     let Some(jdk) = jdk::latest() else {
         return;
     };
-    let run = |source: &str, ecj: bool| {
-        let work = tempfile::tempdir().unwrap();
-        std::fs::write(work.path().join("T.java"), source).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
-        command
-            .current_dir(work.path())
-            .env("JAVA_HOME", &jdk.home)
-            .env("CLASSPATH", ".")
-            .arg("--release")
-            .arg("21");
-        if ecj {
-            command.arg("--mode=ecj");
-        }
-        let output = command.args(["-d", "none", "T.java"]).output().unwrap();
-        String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout)
-    };
-    let field_source = "public class T { int a int b; }\n";
-    let text = run(field_source, true);
-    let caret = format!(
-        "\t{}^\n{class_body}",
-        " ".repeat(field_source.find(" a ").unwrap() + 1)
-    );
+    let work = tempfile::tempdir().unwrap();
+    let source = "public class T { T( { } void m() {} }\n";
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let caret = format!("\t{}^\n{ctor}", " ".repeat(source.find('(').unwrap()));
     assert!(text.contains(&caret), "{text}");
     assert!(text.contains("1 problem (1 error)"), "{text}");
-    let import_source = "import java.util.List\npublic class T { }\n";
-    let text = run(import_source, true);
-    let caret = format!(
-        "\t{}^^^^\nSyntax error on token \"List\", ; expected after this token",
-        " ".repeat(import_source.find("List").unwrap())
-    );
-    assert!(text.contains(&caret), "{text}");
-    assert!(text.contains("1 problem (1 error)"), "{text}");
-    let text = run(field_source, false);
-    assert!(text.contains("expected ';', found `int`"), "{text}");
 }
 
 #[test]

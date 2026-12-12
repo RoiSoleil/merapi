@@ -921,7 +921,14 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
 }
 
 fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
-    formal_parameters(p, ParamCtx::Method);
+    formal_parameters(
+        p,
+        if is_constructor {
+            ParamCtx::Constructor
+        } else {
+            ParamCtx::Method
+        },
+    );
     if !is_constructor {
         declarator_dims(p);
     }
@@ -955,6 +962,7 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParamCtx {
     Method,
+    Constructor,
     Record,
     Lambda,
 }
@@ -998,44 +1006,65 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) {
     let mut lambda_kind: Option<LambdaParamKind> = None;
     let mut lambda_error: Option<&'static str> = None;
     let mut lambda_failed = false;
+    let insert_paren_key = if ctx == ParamCtx::Constructor {
+        messages::INSERT_PAREN_TO_COMPLETE_CTOR_DECLARATION
+    } else {
+        messages::INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION
+    };
+    let ecj_paren_recover = p.ecj
+        && matches!(ctx, ParamCtx::Method | ParamCtx::Constructor)
+        && (p.at(L_BRACE) || p.at(SEMICOLON));
+    let mut paren_inserted = false;
     if !p.at(R_PAREN) {
-        let mut seen_varargs: Option<merapi_span::TextRange> = None;
-        let mut first = true;
-        loop {
-            if let Some(range) = seen_varargs.take() {
-                p.push_error(range, messages::VARARGS_MUST_BE_LAST, vec![]);
-            }
-            let start = p.position();
-            let checked = p.lambda_array_params.len();
-            let (varargs, kind) = formal_parameter(p, ctx, first);
-            if lambda_failed {
-                p.lambda_array_params.truncate(checked);
-            }
-            first = false;
-            if let Some(range) = varargs {
-                seen_varargs = Some(range);
-            }
-            if ctx == ParamCtx::Lambda && !lambda_failed {
-                match lambda_kind {
-                    None => lambda_kind = Some(kind),
-                    Some(current) if current != kind => {
-                        lambda_failed = true;
-                        let with_var =
-                            current == LambdaParamKind::Var || kind == LambdaParamKind::Var;
-                        if !with_var || p.source_level == 0 || p.source_level >= 11 {
-                            lambda_error = Some(lambda_mix_fragment(current, kind));
-                        }
-                    }
-                    Some(_) => {}
+        if ecj_paren_recover {
+            p.push_error_force(start_range, insert_paren_key);
+            paren_inserted = true;
+        } else {
+            let mut seen_varargs: Option<merapi_span::TextRange> = None;
+            let mut first = true;
+            loop {
+                if let Some(range) = seen_varargs.take() {
+                    p.push_error(range, messages::VARARGS_MUST_BE_LAST, vec![]);
                 }
-            }
-            if p.position() == start || !p.eat(COMMA) {
-                break;
+                let start = p.position();
+                let checked = p.lambda_array_params.len();
+                let (varargs, kind) = formal_parameter(p, ctx, first);
+                if lambda_failed {
+                    p.lambda_array_params.truncate(checked);
+                }
+                first = false;
+                if let Some(range) = varargs {
+                    seen_varargs = Some(range);
+                }
+                if ctx == ParamCtx::Lambda && !lambda_failed {
+                    match lambda_kind {
+                        None => lambda_kind = Some(kind),
+                        Some(current) if current != kind => {
+                            lambda_failed = true;
+                            let with_var =
+                                current == LambdaParamKind::Var || kind == LambdaParamKind::Var;
+                            if !with_var || p.source_level == 0 || p.source_level >= 11 {
+                                lambda_error = Some(lambda_mix_fragment(current, kind));
+                            }
+                        }
+                        Some(_) => {}
+                    }
+                }
+                if p.position() == start || !p.eat(COMMA) {
+                    break;
+                }
             }
         }
     }
-    if !p.eat(R_PAREN) {
-        p.error_expected(&[COMMA, R_PAREN, L_BRACK]);
+    if !paren_inserted && !p.eat(R_PAREN) {
+        if p.ecj
+            && matches!(ctx, ParamCtx::Method | ParamCtx::Constructor)
+            && (p.at(L_BRACE) || p.at(SEMICOLON))
+        {
+            p.push_error_force(p.prev_range(), insert_paren_key);
+        } else {
+            p.error_expected(&[COMMA, R_PAREN, L_BRACK]);
+        }
     }
     m.complete(p, node);
     let implicit_lambdas = p.source_level == 0 || p.source_level >= 11;
@@ -1101,6 +1130,7 @@ fn formal_parameter(
     } else {
         LambdaParamKind::Explicit
     };
+    let type_range_start = p.current_range().start();
     if parse_type(p).is_none() {
         m.complete(p, node);
         return (None, kind);
@@ -1124,7 +1154,7 @@ fn formal_parameter(
         let range = p.current_range();
         p.lambda_array_params.push((name, release, range));
     }
-    let allow_this = ctx == ParamCtx::Method && first;
+    let allow_this = matches!(ctx, ParamCtx::Method | ParamCtx::Constructor) && first;
     if allow_this && p.at(THIS_KW) {
         p.bump(THIS_KW);
         receiver_checks(p, varargs);
@@ -1156,7 +1186,7 @@ fn formal_parameter(
         }
         m.complete(
             p,
-            if ctx == ParamCtx::Method {
+            if matches!(ctx, ParamCtx::Method | ParamCtx::Constructor) {
                 RECEIVER_PARAMETER
             } else {
                 PARAMETER
@@ -1173,7 +1203,22 @@ fn formal_parameter(
             vec![name],
         );
     }
-    ident_or_error(p);
+    if p.ecj
+        && matches!(ctx, ParamCtx::Method | ParamCtx::Constructor)
+        && (p.at(L_BRACE) || p.at(SEMICOLON))
+        && !matches!(
+            p.current(),
+            IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
+        )
+    {
+        let ty_range = merapi_span::TextRange::new(type_range_start, p.prev_end());
+        p.push_error_force(
+            ty_range,
+            messages::INSERT_VAR_DECL_ID_TO_COMPLETE_SINGLE_VAR_DECLARATOR,
+        );
+    } else {
+        ident_or_error(p);
+    }
     declarator_dims(p);
     m.complete(p, node);
     (varargs.map(|_| name_range), kind)
