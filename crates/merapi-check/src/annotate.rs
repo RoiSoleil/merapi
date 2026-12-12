@@ -265,6 +265,40 @@ impl Attr<'_, '_> {
             .iter()
             .map(|t| ast::token_name(t).to_string())
             .collect();
+        let ranges: Vec<merapi_span::TextRange> = tokens.iter().map(|t| t.text_range()).collect();
+        let declaration_annotation = a.syntax().parent().is_some_and(|parent| {
+            ast::TypeParameter::cast(parent.clone()).is_some()
+                || ast::TypeDecl::cast(parent.clone()).is_some()
+                || (parent.kind() == MODIFIERS
+                    && parent
+                        .parent()
+                        .is_some_and(|owner| ast::TypeDecl::cast(owner).is_some()))
+        });
+        if !declaration_annotation {
+            match self.scope.ecj_type_var_path(&segments, &ranges, a.syntax()) {
+                crate::enter::EcjTypeVarPath::Unbounded(var) => {
+                    let at = node_span(self.cx.file, tokens[0].text_range().start(), name.syntax());
+                    self.error(messages::ILLEGAL_ACCESS_FROM_TYPE_VARIABLE, at, &[var]);
+                    return None;
+                }
+                crate::enter::EcjTypeVarPath::Missing { shown, end } => {
+                    let at = crate::enter::span(self.cx.file, tokens[0].text_range().start(), end);
+                    self.error(messages::CANT_RESOLVE_TYPE, at, &[shown]);
+                    return None;
+                }
+                crate::enter::EcjTypeVarPath::Resolved(c, shown) => {
+                    let class = c.class_id()?;
+                    if !self.is_annotation_type(class) {
+                        let at =
+                            node_span(self.cx.file, tokens[0].text_range().start(), name.syntax());
+                        self.error(messages::NOT_ANNOTATION_TYPE, at, &[shown]);
+                        return None;
+                    }
+                    return Some(class);
+                }
+                crate::enter::EcjTypeVarPath::Not => {}
+            }
+        }
         if let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) {
             return Some(c);
         }

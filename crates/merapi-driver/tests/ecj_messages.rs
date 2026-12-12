@@ -8506,3 +8506,271 @@ fn ecj_explicit_constructor_invocations_with_type_arguments_compile() {
         }
     }
 }
+
+#[test]
+fn illegal_qualified_access_from_type_parameter_like_ecj() {
+    let message = "Illegal qualified access from the type parameter T";
+    let unresolved = "T.Inner cannot be resolved to a type";
+    let cases: &[(&str, &[&str], &str)] = &[
+        (
+            "class X<T> { T.Inner f; }\n",
+            &[message],
+            "\t             ^^^^^^^\nIllegal qualified access from the type parameter T",
+        ),
+        (
+            "class X<T> { T.Inner[] f; }\n",
+            &[message],
+            "\t             ^^^^^^^^^\nIllegal qualified access from the type parameter T",
+        ),
+        (
+            "class X<T> { T.Inner.Inner2 f; }\n",
+            &[message],
+            "\t             ^^^^^^^^^^^^^^\nIllegal qualified access from the type parameter T",
+        ),
+        (
+            "class X { <T> T.Inner m() { return null; } }\n",
+            &[message],
+            "\t              ^^^^^^^\nIllegal qualified access from the type parameter T",
+        ),
+        (
+            "class X<T> extends T.Inner {}\n",
+            &[message],
+            "\t                   ^^^^^^^\nIllegal qualified access from the type parameter T",
+        ),
+        (
+            "class X<T> { @T.Inner int f; }\n",
+            &[message],
+            "\t              ^^^^^^^\nIllegal qualified access from the type parameter T",
+        ),
+        (
+            "class X<T> { void m(T.Inner a, T.Other b) {} }\n",
+            &[message, message],
+            "",
+        ),
+        ("class X<T> { T[] a; java.util.List<T> b; }\n", &[], ""),
+        (
+            "class A { static class Inner {} }\nclass X<T extends A> { T.Inner f; }\n",
+            &[],
+            "",
+        ),
+        (
+            "class X<T extends Object> { T.Inner f; }\n",
+            &[unresolved],
+            "\t                            ^^^^^^^\nT.Inner cannot be resolved to a type",
+        ),
+    ];
+    for (source, expected, caret) in cases {
+        let Some(text) = ecj_full_text("X.java", source) else {
+            return;
+        };
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("Illegal qualified access") || l.starts_with(unresolved))
+            .collect();
+        assert_eq!(lines, *expected, "{source}\n{text}");
+        if !caret.is_empty() {
+            assert!(text.contains(caret), "{source}\n{text}");
+        }
+    }
+}
+
+#[test]
+fn type_variable_bound_qualifiers_like_ecj() {
+    let illegal = "Illegal qualified access from the type parameter T";
+    let cases: &[(&str, &[&str], &[&str])] = &[
+        (
+            "class A { static class Inner { static class Inner2 {} } }\nclass B extends A {}\nclass C extends B {}\nclass X<T extends C> { T.Inner.Inner2 f; }\n",
+            &[],
+            &[],
+        ),
+        (
+            "interface I { class Inner {} }\ninterface J extends I {}\nclass X<T extends J> { T.Inner f; }\n",
+            &[],
+            &[],
+        ),
+        (
+            "class A { @interface Ann {} }\nclass B extends A {}\nclass X<T extends B> { @T.Ann int f; }\n",
+            &[],
+            &[],
+        ),
+        (
+            "class X<T extends java.lang.Thread> { T.State f; }\n",
+            &[],
+            &[],
+        ),
+        (
+            "class X<T extends java.util.ArrayList<String>> { T.Inner f; }\n",
+            &["T.Inner cannot be resolved to a type"],
+            &[],
+        ),
+        (
+            "interface A { static class Inner {} }\ninterface B {}\nclass X<T extends B & A> { T.Inner f; }\n",
+            &[],
+            &[],
+        ),
+        (
+            "class C {}\ninterface I { static class Inner {} }\nclass X<T extends C & I> { T.Inner f; }\n",
+            &[],
+            &[],
+        ),
+        (
+            "interface A {}\ninterface B {}\nclass X<T extends B & A> { T.Inner f; }\n",
+            &["T.Inner cannot be resolved to a type"],
+            &[],
+        ),
+        (
+            "class A { static class Inner {} }\nclass X<T extends A, U extends T.Inner> {}\n",
+            &[],
+            &[],
+        ),
+        (
+            "class A { static class Inner {} }\nclass X<U extends T.Inner, T extends A> {}\n",
+            &[illegal],
+            &[],
+        ),
+        (
+            "class X<T extends java.util.Map> { @T.Entry int f; }\n",
+            &["T.Entry is not an annotation type"],
+            &[],
+        ),
+        (
+            "class X<T> { class T { static class Inner {} } T.Inner f; }\n",
+            &[],
+            &[],
+        ),
+        (
+            "class X<T> { void m() { class T { static class Inner {} } T.Inner x = null; } }\n",
+            &[],
+            &[],
+        ),
+        (
+            "class A { static class Inner {} }\nclass X<T> { <T extends A> T.Inner m() { return null; } }\n",
+            &[],
+            &[],
+        ),
+        (
+            "class X<T> { <T> T.Inner m() { return null; } }\n",
+            &[illegal],
+            &[],
+        ),
+        ("class X<T> { @T.Inner void m() {} }\n", &[illegal], &[]),
+        (
+            "class A { static class Inner {} }\n@T.Inner class X<T extends A> {}\n",
+            &[],
+            &[illegal],
+        ),
+        ("@T.Inner class X<T> {}\n", &[], &[illegal]),
+        ("class X<@T.Inner T> {}\n", &[], &[illegal]),
+        (
+            "sealed class X<T> permits T.Inner {}\n",
+            &["T.Inner cannot be resolved to a type"],
+            &[illegal],
+        ),
+        (
+            "class X { MissingA.MissingB.Inner f; }\n",
+            &["MissingA cannot be resolved to a type"],
+            &[illegal, "MissingB cannot be resolved"],
+        ),
+    ];
+    for (source, present, absent) in cases {
+        let Some(text) = ecj_full_text("X.java", source) else {
+            return;
+        };
+        for line in *present {
+            assert_eq!(
+                text.matches(line).count(),
+                1,
+                "{source}\nexpected exactly one `{line}`\n{text}"
+            );
+        }
+        for line in *absent {
+            assert!(
+                !text.contains(line),
+                "{source}\nunexpected `{line}`\n{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn type_variable_bound_parameterization_like_ecj() {
+    let silent: &[&str] = &[
+        "class A<B> { class Inner {} }\nclass X<T extends A<String>> { T.Inner f; }\n",
+        "class A<B> { class Inner {} }\nclass X<T extends A<String>> { java.util.List<T.Inner> l; }\n",
+        "class A<B> { class Inner {} }\nclass X<T extends A<String>> { void m(T.Inner p) {} }\n",
+        "class A<B> { class Inner {} }\nclass X<T extends A<String>> { T.Inner[] f; }\n",
+        "class A<B> { class Inner { class Inner2 {} } }\nclass X<T extends A<String>> { T.Inner.Inner2 f; }\n",
+        "class A<B> { class Inner {} }\nclass X<T extends A<String>> { T.Inner r() { return null; } Object o = (T.Inner) null; }\n",
+        "class A<B> { class Inner {} }\nclass X<T extends A<String>> { java.util.List<? extends T.Inner> l; }\n",
+    ];
+    for source in silent {
+        let Some(text) = ecj_full_text("X.java", source) else {
+            return;
+        };
+        assert!(
+            !text.contains("ERROR")
+                && !text.contains("WARNING")
+                && !text.contains("raw type")
+                && !text.contains("cannot be resolved")
+                && !text.contains("Illegal qualified"),
+            "{source}\n{text}"
+        );
+    }
+    let raw = "class A<B> { class Inner {} }\nclass X<T extends A> { T.Inner f; }\n";
+    let Some(text) = ecj_full_text("X.java", raw) else {
+        return;
+    };
+    assert!(text.contains("A is a raw type"), "{text}");
+    assert!(text.contains("A.Inner is a raw type"), "{text}");
+    assert!(!text.contains("ERROR"), "{text}");
+    let allocation = "class A<B> { class Inner {} }\nclass X<T extends A<String>> { Object n = new T.Inner(); }\n";
+    let Some(text) = ecj_full_text("X.java", allocation) else {
+        return;
+    };
+    assert!(
+        !text.contains("raw type")
+            && !text.contains("cannot be resolved")
+            && !text.contains("Illegal qualified"),
+        "{text}"
+    );
+    let annotations: &[(&str, &str)] = &[
+        (
+            "class X<T extends java.lang.Thread> { @T.State int f; }\n",
+            "Thread.State is not an annotation type",
+        ),
+        (
+            "class H { static class N<K> {} }\nclass X<T extends H> { @T.N int f; }\n",
+            "T.N is not an annotation type",
+        ),
+        (
+            "class A<B> { class Inner {} }\nclass X<T extends A<String>> { @T.Inner int f; }\n",
+            "A<String>.Inner is not an annotation type",
+        ),
+        (
+            "class A<B> { static class Inner {} }\nclass X<T extends A<String>> { @T.Inner int f; }\n",
+            "A.Inner is not an annotation type",
+        ),
+        (
+            "class X<T extends java.util.HashMap<String,String>> { @T.Entry int f; }\n",
+            "Map.Entry is not an annotation type",
+        ),
+        (
+            "class X<T extends java.lang.Runnable & java.util.Map> { @T.Entry int f; }\n",
+            "Map.Entry is not an annotation type",
+        ),
+        (
+            "class A { static class N<K> {} }\nclass X<T extends A> { @T.N int f; }\n",
+            "T.N is not an annotation type",
+        ),
+    ];
+    for (source, expected) in annotations {
+        let Some(text) = ecj_full_text("X.java", source) else {
+            return;
+        };
+        assert_eq!(
+            text.matches(expected).count(),
+            1,
+            "{source}\nexpected exactly one `{expected}`\n{text}"
+        );
+    }
+}

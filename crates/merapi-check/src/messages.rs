@@ -3511,3 +3511,11 @@ pub const BOUND_CANNOT_BE_ARRAY: MessageKey = MessageKey {
     ecj: "The array type {0} cannot be used as a type parameter bound",
     raw: "",
 };
+
+pub const ILLEGAL_ACCESS_FROM_TYPE_VARIABLE: MessageKey = MessageKey {
+    code: "M3066",
+    merapi: "illegal qualified access from the type parameter {0}",
+    javac: "cannot select from a type variable",
+    ecj: "Illegal qualified access from the type parameter {0}",
+    raw: "",
+};

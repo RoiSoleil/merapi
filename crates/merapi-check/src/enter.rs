@@ -5466,6 +5466,13 @@ pub enum TypeOrPackage {
     Missing,
 }
 
+pub(crate) enum EcjTypeVarPath {
+    Not,
+    Unbounded(String),
+    Missing { shown: String, end: TextSize },
+    Resolved(Type, String),
+}
+
 #[derive(Clone)]
 pub struct TypeScope<'a> {
     pub model: &'a Model,
@@ -6493,6 +6500,374 @@ impl TypeScope<'_> {
         })
     }
 
+    pub(crate) fn ecj_type_var_path(
+        &self,
+        segments: &[String],
+        ranges: &[TextRange],
+        node: &SyntaxNode,
+    ) -> EcjTypeVarPath {
+        if !self.sources.options.ecj.active
+            || segments.len() < 2
+            || segments.len() != ranges.len()
+            || node.ancestors().any(|a| a.kind() == PERMITS_CLAUSE)
+        {
+            return EcjTypeVarPath::Not;
+        }
+        let (var, static_error) = match self.lookup_type_in_scope(&segments[0], node) {
+            Lookup::TypeVar(var, static_error) => (var, static_error),
+            _ => return EcjTypeVarPath::Not,
+        };
+        if static_error {
+            return EcjTypeVarPath::Not;
+        }
+        if self.ecj_type_var_first_bound_unset(var, &segments[0], node) {
+            return EcjTypeVarPath::Unbounded(segments[0].clone());
+        }
+        let Some(mut current) = self.ecj_type_var_bound_types(&segments[0], node, 0) else {
+            return EcjTypeVarPath::Not;
+        };
+        let erasure = current.first().and_then(Type::class_id);
+        let mut last = None;
+        for (i, name) in segments.iter().enumerate().skip(1) {
+            let found = self.ecj_member_candidates(&current, name);
+            if found.is_empty() {
+                return EcjTypeVarPath::Missing {
+                    shown: segments[..=i].join("."),
+                    end: ranges[i].end(),
+                };
+            }
+            if found.len() > 1 {
+                return EcjTypeVarPath::Not;
+            }
+            let (next, outer) = found.into_iter().next().unwrap();
+            let direct = erasure.is_some() && self.sources.outer_class(self.model, next) == erasure;
+            last = Some((next, outer.clone(), direct));
+            current = vec![self.ecj_member_type(next, outer)];
+        }
+        let ty = current.into_iter().next().unwrap();
+        let shown = match last {
+            Some((next, outer, direct)) => {
+                self.ecj_annotation_member_name(next, &outer, direct, segments)
+            }
+            None => String::new(),
+        };
+        EcjTypeVarPath::Resolved(ty, shown)
+    }
+
+    fn ecj_annotation_member_name(
+        &self,
+        member: ClassId,
+        owner: &Type,
+        direct: bool,
+        segments: &[String],
+    ) -> String {
+        if !direct {
+            return self.ecj_short_class_name(member);
+        }
+        if self.param_count(member) > 0 {
+            return segments.join(".");
+        }
+        if self.sources.has_outer_instance(self.model, member) {
+            let types = Types::new(self.model, &self.sources.syms);
+            format!("{}.{}", types.display(owner), types.simple_name(member))
+        } else {
+            self.ecj_short_class_name(member)
+        }
+    }
+
+    fn ecj_member_candidates(&self, current: &[Type], name: &str) -> Vec<(ClassId, Type)> {
+        let mut out = Vec::new();
+        for outer in current {
+            let Some(owner) = outer.class_id() else {
+                continue;
+            };
+            if let Some(next) = self.member_type(owner, name)
+                && !out.iter().any(|(class, _)| *class == next)
+            {
+                out.push((next, outer.clone()));
+            }
+        }
+        out
+    }
+
+    pub(crate) fn ecj_short_class_name(&self, class: ClassId) -> String {
+        let types = Types::new(self.model, &self.sources.syms);
+        let mut names = vec![types.simple_name(class)];
+        let mut current = class;
+        while let Some(outer) = self.sources.outer_class(self.model, current) {
+            names.push(types.simple_name(outer));
+            current = outer;
+        }
+        names.reverse();
+        names.join(".")
+    }
+
+    fn ecj_type_var_first_bound_unset(
+        &self,
+        var: TypeVarId,
+        name: &str,
+        node: &SyntaxNode,
+    ) -> bool {
+        let in_header = node
+            .ancestors()
+            .any(|a| matches!(a.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE));
+        if in_header && self.header && Some(var.class) == self.class {
+            return true;
+        }
+        if let Some(use_param) = node.ancestors().find_map(ast::TypeParameter::cast)
+            && let Some(use_params) = use_param
+                .syntax()
+                .parent()
+                .and_then(ast::TypeParameters::cast)
+            && let Some((var_param, _)) = self.ecj_type_param_decl(name, node)
+            && var_param
+                .syntax()
+                .parent()
+                .is_some_and(|parent| parent == use_params.syntax().clone())
+        {
+            let params: Vec<ast::TypeParameter> = use_params.params().collect();
+            let use_index = params.iter().position(|p| p.syntax() == use_param.syntax());
+            let var_index = params.iter().position(|p| p.syntax() == var_param.syntax());
+            if matches!((use_index, var_index), (Some(u), Some(v)) if v >= u) {
+                return true;
+            }
+        }
+        match self.ecj_type_param_decl(name, node) {
+            Some((param, bounds)) if !bounds.is_empty() => param
+                .syntax()
+                .text_range()
+                .contains_range(node.text_range()),
+            _ => true,
+        }
+    }
+
+    fn ecj_type_param_decl(
+        &self,
+        name: &str,
+        node: &SyntaxNode,
+    ) -> Option<(ast::TypeParameter, Vec<ast::Type>)> {
+        for anc in node.ancestors() {
+            let tps = match anc.kind() {
+                CLASS_DECL
+                | INTERFACE_DECL
+                | ENUM_DECL
+                | RECORD_DECL
+                | ANNOTATION_TYPE_DECL
+                | METHOD_DECL
+                | CONSTRUCTOR_DECL
+                | COMPACT_CONSTRUCTOR_DECL => anc.children().find_map(ast::TypeParameters::cast),
+                _ => None,
+            };
+            let Some(tps) = tps else {
+                continue;
+            };
+            for p in tps.params() {
+                if p.name().is_some_and(|t| ast::token_name(&t) == name) {
+                    let bounds = p.bounds();
+                    return Some((p, bounds));
+                }
+            }
+        }
+        None
+    }
+
+    fn ecj_type_var_bound_types(
+        &self,
+        name: &str,
+        node: &SyntaxNode,
+        depth: u32,
+    ) -> Option<Vec<Type>> {
+        if depth > 16 {
+            return None;
+        }
+        let (param, bounds) = self.ecj_type_param_decl(name, node)?;
+        if bounds.is_empty()
+            || param
+                .syntax()
+                .text_range()
+                .contains_range(node.text_range())
+        {
+            return Some(vec![self.sources.syms.object_type()]);
+        }
+        let mut out: Vec<Type> = Vec::new();
+        for bound in &bounds {
+            for ty in self.ecj_bound_ast_types(bound, depth + 1)? {
+                if !out.contains(&ty) {
+                    out.push(ty);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    fn ecj_bound_ast_types(&self, ty: &ast::Type, depth: u32) -> Option<Vec<Type>> {
+        if depth > 16 {
+            return None;
+        }
+        let ast::Type::ClassType(ct) = ty else {
+            return None;
+        };
+        let mut parts = Vec::new();
+        let mut current = Some(ct.clone());
+        while let Some(part) = current {
+            current = part.qualifier();
+            parts.push(part);
+        }
+        parts.reverse();
+        let root = &parts[0];
+        let tok = root.name()?;
+        let name = ast::token_name(&tok).to_string();
+        match self.lookup_type_in_scope(&name, root.syntax()) {
+            Lookup::TypeVar(_, true) => None,
+            Lookup::TypeVar(_, false) => {
+                let mut current = self.ecj_type_var_bound_types(&name, root.syntax(), depth + 1)?;
+                for part in &parts[1..] {
+                    let name = part.name().map(|t| ast::token_name(&t).to_string())?;
+                    let found = self.ecj_member_candidates(&current, &name);
+                    if found.is_empty() {
+                        return None;
+                    }
+                    current = found
+                        .into_iter()
+                        .map(|(class, outer)| {
+                            self.ecj_bound_member_type(class, part.type_arguments(), outer)
+                        })
+                        .collect::<Option<Vec<Type>>>()?;
+                }
+                Some(current)
+            }
+            _ => self.ecj_bound_class_type(ct).map(|ty| vec![ty]),
+        }
+    }
+
+    fn ecj_bound_class_type(&self, ct: &ast::ClassType) -> Option<Type> {
+        let mut parts = Vec::new();
+        let mut current = Some(ct.clone());
+        while let Some(part) = current {
+            current = part.qualifier();
+            parts.push(part);
+        }
+        parts.reverse();
+        let root = &parts[0];
+        let tok = root.name()?;
+        let name = ast::token_name(&tok).to_string();
+        match self.lookup_type_in_scope(&name, root.syntax()) {
+            Lookup::Found(class) => {
+                let mut current = self.ecj_bound_parameterized(class, root.type_arguments())?;
+                for part in &parts[1..] {
+                    let owner = current.class_id()?;
+                    let name = part.name().map(|t| ast::token_name(&t).to_string())?;
+                    let next = self.member_type(owner, &name)?;
+                    current = self.ecj_bound_member_type(next, part.type_arguments(), current)?;
+                }
+                Some(current)
+            }
+            Lookup::TypeVar(..) => None,
+            _ => {
+                let TypeOrPackage::Type(class) = self.type_or_package(ct, &mut Vec::new(), false)
+                else {
+                    return None;
+                };
+                self.ecj_bound_parameterized(class, ct.type_arguments())
+            }
+        }
+    }
+
+    fn ecj_bound_parameterized(
+        &self,
+        class: ClassId,
+        args: Option<ast::TypeArguments>,
+    ) -> Option<Type> {
+        let args = match args {
+            Some(args) => self.ecj_bound_type_args(&args)?,
+            None => Vec::new(),
+        };
+        Some(if args.is_empty() {
+            Type::class(class)
+        } else {
+            Type::parameterized(class, args, None)
+        })
+    }
+
+    fn ecj_bound_member_type(
+        &self,
+        class: ClassId,
+        args: Option<ast::TypeArguments>,
+        outer: Type,
+    ) -> Option<Type> {
+        let args = match args {
+            Some(args) => self.ecj_bound_type_args(&args)?,
+            None => Vec::new(),
+        };
+        Some(if self.sources.has_outer_instance(self.model, class) {
+            Type::parameterized(class, args, Some(outer))
+        } else if args.is_empty() {
+            Type::class(class)
+        } else {
+            Type::parameterized(class, args, None)
+        })
+    }
+
+    fn ecj_bound_type_args(&self, args: &ast::TypeArguments) -> Option<Vec<Type>> {
+        let mut out = Vec::new();
+        for arg in args.args() {
+            out.push(self.ecj_bound_type(&arg)?);
+        }
+        Some(out)
+    }
+
+    fn ecj_bound_type(&self, ty: &ast::Type) -> Option<Type> {
+        match ty {
+            ast::Type::PrimitiveType(p) => p.kind().and_then(primitive_of).map(Type::Primitive),
+            ast::Type::ArrayType(a) => Some(Type::array(self.ecj_bound_type(&a.element()?)?)),
+            ast::Type::WildcardType(w) => {
+                let bound = match w.bound() {
+                    Some(bound) => Some(self.ecj_bound_type(&bound)?),
+                    None => None,
+                };
+                Some(Type::Wildcard(Arc::new(match (bound, w.bound_kind()) {
+                    (Some(bound), Some(SUPER_KW)) => Wildcard::Super(bound),
+                    (Some(bound), _) => Wildcard::Extends(bound),
+                    (None, _) => Wildcard::Unbounded,
+                })))
+            }
+            ast::Type::ClassType(ct) => {
+                if ct.qualifier().is_none()
+                    && let Some(tok) = ct.name()
+                    && let Lookup::TypeVar(var, false) =
+                        self.lookup_type_in_scope(&ast::token_name(&tok), ct.syntax())
+                {
+                    return Some(Type::TypeVar(var));
+                }
+                self.ecj_bound_class_type(ct)
+            }
+            _ => None,
+        }
+    }
+
+    fn ecj_member_type(&self, class: ClassId, outer: Type) -> Type {
+        if self.sources.has_outer_instance(self.model, class) && self.param_count(class) == 0 {
+            Type::parameterized(class, Vec::new(), Some(outer))
+        } else {
+            Type::class(class)
+        }
+    }
+
+    fn ecj_type_var_qualified_end(ct: &ast::ClassType) -> TextSize {
+        let mut node = ct.syntax().clone();
+        let mut end = node.text_range().end();
+        while let Some(parent) = node.parent() {
+            if parent.kind() == ARRAY_TYPE && parent.text_range().contains_range(node.text_range())
+            {
+                end = parent.text_range().end();
+                node = parent;
+            } else {
+                break;
+            }
+        }
+        end
+    }
+
     fn qualified_type_name(ct: &ast::ClassType) -> String {
         let mut segments = Vec::new();
         let mut current = Some(ct.clone());
@@ -7169,6 +7544,50 @@ impl TypeScope<'_> {
         ct: &ast::ClassType,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> (Type, bool) {
+        if self.sources.options.ecj.active
+            && ct.qualifier().is_some()
+            && !ct.syntax().ancestors().any(|a| a.kind() == PERMITS_CLAUSE)
+        {
+            let mut parameterized = false;
+            let mut part = Some(ct.clone());
+            while let Some(current) = part {
+                if current.type_arguments().is_some() {
+                    parameterized = true;
+                }
+                part = current.qualifier();
+            }
+            if !parameterized {
+                let segments: Vec<String> = Self::qualified_type_name(ct)
+                    .split('.')
+                    .map(str::to_string)
+                    .collect();
+                let ranges = Self::qualified_type_ranges(ct);
+                match self.ecj_type_var_path(&segments, &ranges, ct.syntax()) {
+                    EcjTypeVarPath::Not => {}
+                    EcjTypeVarPath::Unbounded(name) => {
+                        diagnostics.push(
+                            Diagnostic::error(messages::ILLEGAL_ACCESS_FROM_TYPE_VARIABLE)
+                                .arg(name)
+                                .at(span(
+                                    self.file_id(),
+                                    crate::attr::start(ct.syntax()),
+                                    Self::ecj_type_var_qualified_end(ct),
+                                )),
+                        );
+                        return (Type::Error, false);
+                    }
+                    EcjTypeVarPath::Missing { shown, end } => {
+                        diagnostics.push(
+                            Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                .arg(shown)
+                                .at(span(self.file_id(), crate::attr::start(ct.syntax()), end)),
+                        );
+                        return (Type::Error, false);
+                    }
+                    EcjTypeVarPath::Resolved(ty, _) => return (ty, false),
+                }
+            }
+        }
         let name_tok = ct.name().or_else(|| {
             ct.syntax()
                 .children()
