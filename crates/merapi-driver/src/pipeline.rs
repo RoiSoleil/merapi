@@ -1494,9 +1494,9 @@ pub fn compile(
                 if config.get("org.eclipse.jdt.core.compiler.processAnnotations")
                     == crate::ecj::ENABLED
                 {
-                    let _ = write!(
+                    let _ = writeln!(
                         reporter.out.stderr,
-                        "{}\n",
+                        "{}",
                         crate::ecj::bind("configure.invalidModuleName", &[&name])
                     );
                     return ExitCode::CommandLine;
