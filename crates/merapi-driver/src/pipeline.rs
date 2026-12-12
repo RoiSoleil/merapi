@@ -1294,6 +1294,8 @@ pub fn compile(
             None => Some(java_home.clone()),
         };
         if system_option.is_some()
+            && options.ecj.is_none()
+            && options.mode != merapi_diag::Mode::Ecj
             && let Some(feature) = system.as_deref().and_then(jdk_feature)
             && feature > jdk
         {

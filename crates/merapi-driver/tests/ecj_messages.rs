@@ -2656,6 +2656,70 @@ fn ecj_release_with_valid_system_compiles() {
 }
 
 #[test]
+fn ecj_system_newer_than_host_jdk_compiles() {
+    let jdks = jdk::discover();
+    let Some(system) = jdks
+        .iter()
+        .filter(|j| (9..=27).contains(&j.feature))
+        .max_by_key(|j| j.feature)
+    else {
+        return;
+    };
+    let Some(host) = jdks
+        .iter()
+        .filter(|j| j.feature >= 9 && j.feature < system.feature)
+        .max_by_key(|j| j.feature)
+    else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let home = system.home.display().to_string();
+    let cases: [(Option<u32>, u16); 3] = [
+        (None, 52),
+        (Some(host.feature), (44 + host.feature) as u16),
+        (Some(system.feature), (44 + system.feature) as u16),
+    ];
+    for (index, (release, major)) in cases.iter().enumerate() {
+        let out = format!("out{index}");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        command
+            .current_dir(work.path())
+            .env("JAVA_HOME", &host.home)
+            .env_remove("CLASSPATH")
+            .args(["--mode=ecj", "--system", home.as_str(), "-d", out.as_str()]);
+        if let Some(release) = release {
+            let value = release.to_string();
+            command.args(["--release", value.as_str()]);
+        }
+        let output = command.arg("Plain.java").output().unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{text}");
+        let class = std::fs::read(work.path().join(&out).join("Plain.class")).unwrap();
+        assert_eq!(u16::from_be_bytes([class[6], class[7]]), *major, "{text}");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &host.home)
+        .env_remove("CLASSPATH")
+        .args(["--system", home.as_str(), "-d", "out-javac", "Plain.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{text}");
+    assert!(
+        text.contains(&format!(
+            "class file has wrong version {}.0, should be {}.0",
+            44 + system.feature,
+            44 + host.feature
+        )),
+        "{text}"
+    );
+}
+
+#[test]
 fn ecj_release8_with_valid_system_compiles() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
