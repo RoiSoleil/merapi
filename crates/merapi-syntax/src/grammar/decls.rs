@@ -554,12 +554,14 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         let start = p.position();
         let start_kind = p.current();
         member(p, ctx);
-        if can_start_class_member(start_kind) {
-            p.semi_list_started = true;
-        }
         recover_after_error(p, false, true, true, false);
         if p.position() == start {
             p.bump_error();
+        }
+        if can_start_class_member(start_kind)
+            || (p.position() > start && p.prev_kind() == SEMICOLON)
+        {
+            p.semi_list_started = true;
         }
     }
     p.expect(R_BRACE);
@@ -664,11 +666,14 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
             }
             was_error = false;
             let start_kind = p.current();
+            let member_start = p.position();
             member(p, &ctx);
-            if can_start_class_member(start_kind) {
+            recover_after_error(p, false, true, true, false);
+            if can_start_class_member(start_kind)
+                || (was_semi && p.position() > member_start && p.prev_kind() == SEMICOLON)
+            {
                 p.semi_list_started = true;
             }
-            recover_after_error(p, false, true, true, false);
         }
         if p.position() == start {
             p.bump_error();

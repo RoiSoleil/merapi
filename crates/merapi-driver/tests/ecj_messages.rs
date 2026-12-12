@@ -1935,7 +1935,7 @@ fn ecj_missing_semicolons_report_insert_or_expected_after_previous_token() {
     let field = "Syntax error, insert \";\" to complete FieldDeclaration";
     let block = "Syntax error, insert \";\" to complete BlockStatements";
     let local = "Syntax error, insert \";\" to complete LocalVariableDeclarationStatement";
-    let cases: [(&str, Vec<&str>); 7] = [
+    let cases: [(&str, Vec<&str>); 10] = [
         (
             "public class T { int a int b int c; }\n",
             vec![class_body, field],
@@ -1949,6 +1949,21 @@ fn ecj_missing_semicolons_report_insert_or_expected_after_previous_token() {
         (
             "public class T { void m() { int a int b int c; } }\n",
             vec![block, local],
+        ),
+        (
+            "public class T { 3; int a int b; }\n",
+            vec!["Syntax error on token \"3\", delete this token", field],
+        ),
+        (
+            "public class T { void m() { 3; int a int b; } }\n",
+            vec![
+                "Syntax error, insert \"AssignmentOperator Expression\" to complete Expression",
+                local,
+            ],
+        ),
+        (
+            "enum E { A; 3; int a int b; }\n",
+            vec!["Syntax error on token \"3\", delete this token", field],
         ),
         (
             "import java.util.List\npublic class T { }\n",

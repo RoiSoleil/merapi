@@ -58,9 +58,6 @@ fn block_statements_loop(p: &mut Parser<'_>) {
         let start = p.position();
         let start_kind = p.current();
         block_statement(p);
-        if can_start_block_statement(start_kind) {
-            p.semi_list_started = true;
-        }
         if last_err_pos == Some(p.position()) {
             return;
         }
@@ -73,6 +70,11 @@ fn block_statements_loop(p: &mut Parser<'_>) {
                 return;
             }
             p.bump_error();
+        }
+        if can_start_block_statement(start_kind)
+            || (p.position() > start && p.prev_kind() == SEMICOLON)
+        {
+            p.semi_list_started = true;
         }
     }
 }
