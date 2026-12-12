@@ -2074,7 +2074,15 @@ fn ecj_missing_close_paren_in_ctor_or_method_header_reports_insert() {
     let paren_open = "Syntax error on token \"(\", ) expected after this token";
     let throw_expected = "Syntax error on token \"throws\", throw expected";
     let invalid_paren = "Syntax error on token \",\", invalid )";
-    let cases: [(&str, Vec<&str>); 15] = [
+    let byte_expected = "Syntax error on token \"throws\", byte expected";
+    let lt_expected = "Syntax error on token \"throws\", < expected";
+    let semi_expected_brace = "Syntax error on token \"{\", ; expected";
+    let semi_expected_comma = "Syntax error on token \",\", ; expected";
+    let delete_comma = "Syntax error on token \",\", delete this token";
+    let insert_typearg = "Syntax error, insert \", TypeArgument1\" to complete TypeArgumentList1";
+    let insert_super = "Syntax error, insert \"super ( ) ;\" to complete BlockStatements";
+    let insert_gt = "Syntax error, insert \">\" to complete ReferenceType1";
+    let cases: [(&str, Vec<&str>); 23] = [
         ("public class T { T( { } void m() {} }\n", vec![ctor]),
         ("public class T { T(int x { } void m() {} }\n", vec![ctor]),
         ("public class T { T( ; void m() {} }\n", vec![ctor]),
@@ -2121,6 +2129,50 @@ fn ecj_missing_close_paren_in_ctor_or_method_header_reports_insert() {
         ),
         (
             "public class T { T(int x, throws E { } void m() {} }\n",
+            vec![invalid_paren],
+        ),
+        (
+            "public class T { T(int x throws E, F { } void m() {} }\n",
+            vec![paren_x, byte_expected, semi_expected_brace],
+        ),
+        (
+            "public class T { T(int x throws E, F; void m() {} }\n",
+            vec![paren_x, byte_expected],
+        ),
+        (
+            "public class T { T( throws E, F { } void m() {} }\n",
+            vec![paren_open, byte_expected, semi_expected_brace],
+        ),
+        (
+            "public class T { T(int x throws java.io.IOException, F { } void m() {} }\n",
+            vec![
+                paren_x,
+                lt_expected,
+                delete_comma,
+                insert_typearg,
+                insert_super,
+            ],
+        ),
+        (
+            "public class T { T(int x throws E<String>, F { } void m() {} }\n",
+            vec![
+                paren_x,
+                lt_expected,
+                delete_comma,
+                insert_typearg,
+                insert_super,
+            ],
+        ),
+        (
+            "public class T { T(int x throws java.io.IOException, F; void m() {} }\n",
+            vec![paren_x, lt_expected, insert_gt, insert_super],
+        ),
+        (
+            "public class T { T(int x, ; void m() {} }\n",
+            vec![invalid_paren, semi_expected_comma],
+        ),
+        (
+            "public class T { void m(int x, ; void n() {} }\n",
             vec![invalid_paren],
         ),
     ];

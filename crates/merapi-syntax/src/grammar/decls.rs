@@ -1050,8 +1050,11 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
             p.error_here_args(messages::INVALID_METH_DECL_RET_TYPE_REQ, vec![]);
         }
         p.bump(IDENT);
-        method_declarator_rest(p, true);
-        m.complete(p, CONSTRUCTOR_DECL);
+        if method_declarator_rest(p, true) {
+            m.complete(p, ERROR);
+        } else {
+            m.complete(p, CONSTRUCTOR_DECL);
+        }
         return;
     }
     if is_record && p.at(IDENT) && p.nth_at(1, L_BRACE) {
@@ -1135,8 +1138,11 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
     {
         if p.at(L_PAREN) && ctx.is_interface() {
             p.error_expected(&[IDENT]);
-            method_declarator_rest(p, false);
-            m.complete(p, METHOD_DECL);
+            if method_declarator_rest(p, false) {
+                m.complete(p, ERROR);
+            } else {
+                m.complete(p, METHOD_DECL);
+            }
             return;
         }
         p.error_expected(&[IDENT]);
@@ -1158,8 +1164,11 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
             );
         }
         ident_or_error(p);
-        method_declarator_rest(p, false);
-        m.complete(p, METHOD_DECL);
+        if method_declarator_rest(p, false) {
+            m.complete(p, ERROR);
+        } else {
+            m.complete(p, METHOD_DECL);
+        }
         return;
     }
     let follower = p.nth(1);
@@ -1242,8 +1251,8 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
     m.complete(p, METHOD_DECL);
 }
 
-fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
-    let throws_recovered = formal_parameters(
+fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) -> bool {
+    let recovery = formal_parameters(
         p,
         if is_constructor {
             ParamCtx::Constructor
@@ -1254,9 +1263,17 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
     if !is_constructor {
         declarator_dims(p);
     }
-    if throws_recovered && let Some((count, _, _)) = scan_broken_throws(p) {
+    if recovery == ParamRecovery::CommaSemi {
+        if p.at(SEMICOLON) {
+            p.bump(SEMICOLON);
+        }
+        return true;
+    }
+    if recovery == ParamRecovery::Throws
+        && let Some(scan) = scan_broken_throws(p)
+    {
         let t = p.start();
-        for _ in 0..count {
+        for _ in 0..scan.count {
             p.bump_any();
         }
         t.complete(p, ERROR);
@@ -1268,7 +1285,7 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
     }
     if p.at(L_BRACE) {
         block_named(p, "MethodBody", "MethodBody");
-        return;
+        return false;
     }
     if p.at(DEFAULT_KW) {
         let d = p.start();
@@ -1285,6 +1302,7 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
             block_named(p, "MethodBody", "MethodBody");
         }
     }
+    false
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1311,7 +1329,14 @@ fn lambda_mix_fragment(a: LambdaParamKind, b: LambdaParamKind) -> &'static str {
     }
 }
 
-pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParamRecovery {
+    None,
+    Throws,
+    CommaSemi,
+}
+
+pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> ParamRecovery {
     let node = if ctx == ParamCtx::Record {
         RECORD_HEADER
     } else {
@@ -1329,7 +1354,7 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> bool {
             p.error_here(messages::ILLEGAL_START_OF_TYPE);
         }
         m.complete(p, node);
-        return false;
+        return ParamRecovery::None;
     }
     let mut lambda_kind: Option<LambdaParamKind> = None;
     let mut lambda_error: Option<&'static str> = None;
@@ -1343,7 +1368,7 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> bool {
         && matches!(ctx, ParamCtx::Method | ParamCtx::Constructor)
         && (p.at(L_BRACE) || p.at(SEMICOLON));
     let mut paren_inserted = false;
-    let mut throws_recovered = false;
+    let mut recovery = ParamRecovery::None;
     if !p.at(R_PAREN) {
         if ecj_paren_recover {
             p.push_error_force(start_range, insert_paren_key);
@@ -1366,9 +1391,23 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> bool {
                         paren_inserted = true;
                         break;
                     }
+                    if !first && p.prev_kind() == COMMA && p.at(SEMICOLON) {
+                        let range = p.prev_range();
+                        p.push_error_force_args(
+                            range,
+                            messages::INVALID_VARIABLE_INITIALIZER,
+                            vec![")".to_string(), ",".to_string()],
+                        );
+                        if ctx == ParamCtx::Constructor {
+                            super::push_expected_range(p, range, ",", SEMICOLON);
+                        }
+                        paren_inserted = true;
+                        recovery = ParamRecovery::CommaSemi;
+                        break;
+                    }
                     if broken_throws(p, ctx, !first && p.prev_kind() == COMMA) {
                         paren_inserted = true;
-                        throws_recovered = true;
+                        recovery = ParamRecovery::Throws;
                         break;
                     }
                 }
@@ -1404,7 +1443,7 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> bool {
     }
     if !paren_inserted && broken_throws(p, ctx, false) {
         paren_inserted = true;
-        throws_recovered = true;
+        recovery = ParamRecovery::Throws;
     }
     if !paren_inserted && !p.eat(R_PAREN) {
         if p.ecj
@@ -1440,17 +1479,32 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> bool {
             vec![fragment.to_string()],
         );
     }
-    throws_recovered
+    recovery
+}
+
+struct BrokenThrows {
+    count: usize,
+    types: usize,
+    terminator: SyntaxKind,
+    any_dot_or_lt: bool,
+    all_simple: bool,
+    first_complex: bool,
+    first_annot: bool,
+    rest_simple: bool,
+    first_comma_off: usize,
+    term_off: usize,
+    last_type_off: usize,
+    empty_body: bool,
 }
 
 fn broken_throws(p: &mut Parser<'_>, ctx: ParamCtx, after_comma: bool) -> bool {
     if !p.ecj || !matches!(ctx, ParamCtx::Method | ParamCtx::Constructor) || !p.at(THROWS_KW) {
         return false;
     }
-    let Some((_, types, terminator)) = scan_broken_throws(p) else {
+    let Some(scan) = scan_broken_throws(p) else {
         return false;
     };
-    if after_comma && terminator != L_BRACE {
+    if after_comma && scan.terminator != L_BRACE {
         return false;
     }
     let range = p.prev_range();
@@ -1467,37 +1521,95 @@ fn broken_throws(p: &mut Parser<'_>, ctx: ParamCtx, after_comma: bool) -> bool {
             messages::EXPECTED_AFTER_THIS_TOKEN,
             vec![text, ")".to_string()],
         );
-        if ctx == ParamCtx::Constructor && terminator == SEMICOLON && types == 1 {
+        if ctx == ParamCtx::Constructor && scan.terminator == SEMICOLON && scan.types == 1 {
             p.error_expected_here(&[THROW_KW]);
+        } else if ctx == ParamCtx::Constructor && scan.types > 1 && !scan.first_annot {
+            if scan.any_dot_or_lt {
+                p.error_expected_here(&[LT]);
+            } else {
+                p.error_expected_here(&[BYTE_KW]);
+            }
+            if scan.all_simple {
+                if scan.terminator == L_BRACE {
+                    super::push_expected(p, scan.term_off, SEMICOLON);
+                }
+            } else if scan.first_complex && scan.rest_simple {
+                if scan.terminator == L_BRACE {
+                    if scan.empty_body {
+                        super::push_delete(p, scan.first_comma_off);
+                        let cr = p.nth_range(scan.first_comma_off);
+                        p.push_error_force_args(
+                            cr,
+                            messages::INSERT_TO_COMPLETE,
+                            vec![
+                                ", TypeArgument1".to_string(),
+                                "TypeArgumentList1".to_string(),
+                            ],
+                        );
+                        p.push_error_force_args(
+                            cr,
+                            messages::INSERT_TO_COMPLETE,
+                            vec!["super ( ) ;".to_string(), "BlockStatements".to_string()],
+                        );
+                    }
+                } else {
+                    let lr = p.nth_range(scan.last_type_off);
+                    p.push_error_force(lr, messages::INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1);
+                    p.push_error_force_args(
+                        lr,
+                        messages::INSERT_TO_COMPLETE,
+                        vec!["super ( ) ;".to_string(), "BlockStatements".to_string()],
+                    );
+                }
+            }
         }
     }
     true
 }
 
-fn scan_broken_throws(p: &Parser<'_>) -> Option<(usize, usize, SyntaxKind)> {
+fn scan_broken_throws(p: &Parser<'_>) -> Option<BrokenThrows> {
     let mut n = 1;
     let mut types = 0;
+    let mut any_dot_or_lt = false;
+    let mut all_simple = true;
+    let mut first_complex = false;
+    let mut first_annot = false;
+    let mut rest_simple = true;
+    let mut first_comma_off = 0;
+    let mut last_type_off;
     loop {
+        let mut t_dot = false;
+        let mut t_lt = false;
+        let mut t_annot = false;
+        let mut t_brack = false;
+        let mut idents = 0;
         while p.nth_at(n, AT) {
+            t_annot = true;
             n = skip_annotation(p, n);
         }
         if !p.nth_at(n, IDENT) {
             return None;
         }
+        let first_ident_off = n;
+        idents += 1;
         n += 1;
         loop {
             if p.nth_at(n, DOT) {
+                t_dot = true;
                 n += 1;
                 while p.nth_at(n, AT) {
+                    t_annot = true;
                     n = skip_annotation(p, n);
                 }
                 if !p.nth_at(n, IDENT) {
                     return None;
                 }
+                idents += 1;
                 n += 1;
                 continue;
             }
             if p.nth_at(n, LT) {
+                t_lt = true;
                 let mut depth = 0i32;
                 loop {
                     match p.nth(n) {
@@ -1532,17 +1644,37 @@ fn scan_broken_throws(p: &Parser<'_>) -> Option<(usize, usize, SyntaxKind)> {
                 continue;
             }
             if p.nth_at(n, AT) {
+                t_annot = true;
                 n = skip_annotation(p, n);
                 continue;
             }
             if p.nth_at(n, L_BRACK) && p.nth_at(n + 1, R_BRACK) {
+                t_brack = true;
                 n += 2;
                 continue;
             }
             break;
         }
+        let complex = t_dot || t_lt;
+        let simple = idents == 1 && !complex && !t_annot && !t_brack;
+        if types == 0 {
+            first_complex = complex;
+            first_annot = t_annot;
+        } else if !simple {
+            rest_simple = false;
+        }
+        if complex {
+            any_dot_or_lt = true;
+        }
+        if !simple {
+            all_simple = false;
+        }
         types += 1;
+        last_type_off = first_ident_off;
         if p.nth_at(n, COMMA) {
+            if types == 1 {
+                first_comma_off = n;
+            }
             n += 1;
             continue;
         }
@@ -1550,7 +1682,21 @@ fn scan_broken_throws(p: &Parser<'_>) -> Option<(usize, usize, SyntaxKind)> {
     }
     let terminator = p.nth(n);
     if terminator == L_BRACE || terminator == SEMICOLON {
-        Some((n, types, terminator))
+        let empty_body = terminator == L_BRACE && p.nth_at(n + 1, R_BRACE);
+        Some(BrokenThrows {
+            count: n,
+            types,
+            terminator,
+            any_dot_or_lt,
+            all_simple,
+            first_complex,
+            first_annot,
+            rest_simple,
+            first_comma_off,
+            term_off: n,
+            last_type_off,
+            empty_body,
+        })
     } else {
         None
     }
