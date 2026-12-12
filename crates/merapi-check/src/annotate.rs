@@ -1106,7 +1106,10 @@ impl Attr<'_, '_> {
             && t.syntax().descendants().any(|n| n.kind() == ANNOTATION)
         {
             let mark = self.diags.len();
+            let saved = self.no_static_fallback;
+            self.no_static_fallback = true;
             self.inner_type_annotations(t, &Type::Error, Vec::new(), &mut out);
+            self.no_static_fallback = saved;
             self.defer_type_annotation_diags(mark);
         }
         out
@@ -1168,6 +1171,8 @@ impl Attr<'_, '_> {
         preceding.reverse();
         mods_annos.extend(preceding);
         let preceding = mods_annos;
+        let preceding_nodes: Vec<SyntaxNode> =
+            preceding.iter().map(|a| a.syntax().clone()).collect();
         if preceding.is_empty() && !ty.syntax().descendants().any(|n| n.kind() == ANNOTATION) {
             return (Vec::new(), 0);
         }
@@ -1192,9 +1197,226 @@ impl Attr<'_, '_> {
         let preceding_len = out.len();
         let stripped = strip_arrays(resolved, base.len());
         self.inner_type_annotations(ty, &stripped, base, &mut out);
+        let mut kept: Vec<Diagnostic> = self
+            .diags
+            .drain(mark..)
+            .filter(|d| d.key == messages::ILLEGAL_TYPE_ANNOTATIONS_IN_STATIC_MEMBER_ACCESS)
+            .collect();
         self.diags.truncate(mark);
         restore_queues(queues);
+        self.diags.append(&mut kept);
+        if parent.kind() != INSTANCEOF_EXPR {
+            self.check_preceding_static(&preceding_nodes, ty, &stripped);
+        }
         (out, preceding_len)
+    }
+
+    fn ecj_static_access_open(&self) -> bool {
+        self.cx.sources.options.ecj.active && !self.speculative
+    }
+
+    fn static_chain(&self, leaf: ClassId) -> Vec<ClassId> {
+        let mut chain = vec![leaf];
+        while chain.len() < 64 {
+            let Some(outer) = self
+                .cx
+                .sources
+                .outer_class(self.cx.model, *chain.last().unwrap())
+            else {
+                break;
+            };
+            if chain.contains(&outer) {
+                break;
+            }
+            chain.push(outer);
+        }
+        chain
+    }
+
+    fn syntax_chain(&self, leaf_seg: &ast::ClassType) -> Vec<ClassId> {
+        let mut segs = vec![leaf_seg.clone()];
+        while let Some(q) = segs.last().and_then(|s| s.qualifier()) {
+            segs.push(q);
+        }
+        let mut names: Vec<String> = Vec::new();
+        for s in segs.iter().rev() {
+            let Some(tok) = s.name() else {
+                return Vec::new();
+            };
+            names.push(ast::token_name(&tok).to_string());
+        }
+        self.scope
+            .resolve_dotted(&names, leaf_seg.syntax())
+            .map(|leaf| self.static_chain(leaf))
+            .unwrap_or_default()
+    }
+
+    fn is_static_member(&self, class: ClassId) -> bool {
+        self.cx.sources.outer_class(self.cx.model, class).is_some()
+            && !self.cx.sources.has_outer_instance(self.cx.model, class)
+    }
+
+    fn pure_type_use(&self, class: ClassId) -> bool {
+        targets(self.cx, class)
+            .is_some_and(|t| !t.is_empty() && t.iter().all(|n| n.as_str() == "TYPE_USE"))
+    }
+
+    fn anno_class(&self, a: &ast::Annotation) -> Option<ClassId> {
+        let name = a.name()?;
+        let segments: Vec<String> = name
+            .segments()
+            .map(|t| ast::token_name(&t).to_string())
+            .collect();
+        self.scope.resolve_dotted(&segments, a.syntax())
+    }
+
+    fn reject_static_qualifier_annos(&mut self, annos: &[SyntaxNode], next: ClassId) {
+        if !self.ecj_static_access_open() || annos.is_empty() || !self.is_static_member(next) {
+            return;
+        }
+        let at = self.span_at(start(&annos[0]), annos.last().unwrap());
+        self.error(
+            messages::ILLEGAL_TYPE_ANNOTATIONS_IN_STATIC_MEMBER_ACCESS,
+            at,
+            &[],
+        );
+    }
+
+    fn check_preceding_static(&mut self, annos: &[SyntaxNode], ty: &ast::Type, resolved: &Type) {
+        if !self.ecj_static_access_open() || annos.is_empty() {
+            return;
+        }
+        let mut node = Some(ty.clone());
+        while let Some(ast::Type::ArrayType(a)) = &node {
+            node = a.element();
+        }
+        let Some(ast::Type::ClassType(ct)) = &node else {
+            return;
+        };
+        if ct.qualifier().is_none() {
+            return;
+        }
+        let chain = match resolved.class_id() {
+            Some(leaf) => self.static_chain(leaf),
+            None => self.syntax_chain(ct),
+        };
+        if !chain.iter().any(|&c| self.is_static_member(c)) {
+            return;
+        }
+        for n in annos {
+            let Some(a) = ast::Annotation::cast(n.clone()) else {
+                continue;
+            };
+            let Some(c) = self.anno_class(&a) else {
+                continue;
+            };
+            if self.pure_type_use(c) {
+                let at = self.span_at(start(a.syntax()), a.syntax());
+                self.error(
+                    messages::ILLEGAL_TYPE_ANNOTATIONS_IN_STATIC_MEMBER_ACCESS,
+                    at,
+                    &[],
+                );
+            }
+        }
+    }
+
+    fn ecj_static_chain(&self, ty: &Type, syntax: Option<&ast::Type>) -> Option<bool> {
+        let mut t = ty;
+        while let Type::Array(e) = t {
+            t = e;
+        }
+        let Some(mut node) = syntax.cloned() else {
+            let chain = self.static_chain(t.class_id()?);
+            return chain
+                .iter()
+                .any(|&c| self.is_static_member(c))
+                .then_some(false);
+        };
+        while let ast::Type::ArrayType(a) = &node {
+            node = a.element()?;
+        }
+        let ast::Type::ClassType(ct) = &node else {
+            return None;
+        };
+        let chain = match t.class_id() {
+            Some(leaf) => self.static_chain(leaf),
+            None => self.syntax_chain(ct),
+        };
+        if !chain.iter().any(|&c| self.is_static_member(c)) {
+            return None;
+        }
+        let mut segs = 1usize;
+        let mut q = ct.qualifier();
+        while let Some(qq) = q {
+            segs += 1;
+            q = qq.qualifier();
+        }
+        Some(segs > chain.len())
+    }
+
+    fn decl_anno_nodes(
+        &self,
+        target: TypeTarget,
+        syntax: Option<&ast::Type>,
+        node: &SyntaxNode,
+    ) -> Vec<SyntaxNode> {
+        let mods = if matches!(target, TypeTarget::Receiver) {
+            syntax
+                .and_then(|s| {
+                    s.syntax()
+                        .ancestors()
+                        .find(|a| a.kind() == RECEIVER_PARAMETER)
+                })
+                .and_then(|r| r.children().find(|c| c.kind() == MODIFIERS))
+        } else {
+            node.children().find(|c| c.kind() == MODIFIERS)
+        };
+        mods.map(|m| m.children().filter(|c| c.kind() == ANNOTATION).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn check_first_segment_annos(
+        &mut self,
+        annos: &[SyntaxNode],
+        ty: &ast::Type,
+        resolved: &Type,
+    ) {
+        if !self.ecj_static_access_open() || annos.is_empty() {
+            return;
+        }
+        let mut node = Some(ty.clone());
+        while let Some(ast::Type::ArrayType(a)) = &node {
+            node = a.element();
+        }
+        let Some(ast::Type::ClassType(ct)) = &node else {
+            return;
+        };
+        let mut segs = 1usize;
+        let mut q = ct.qualifier();
+        while let Some(qq) = q {
+            segs += 1;
+            q = qq.qualifier();
+        }
+        if segs < 2 {
+            return;
+        }
+        let chain = match resolved.class_id() {
+            Some(leaf) => self.static_chain(leaf),
+            None => self.syntax_chain(ct),
+        };
+        let Some(&next) = chain.get(segs - 2) else {
+            return;
+        };
+        if !self.is_static_member(next) {
+            return;
+        }
+        let at = self.span_at(start(&annos[0]), annos.last().unwrap());
+        self.error(
+            messages::ILLEGAL_TYPE_ANNOTATIONS_IN_STATIC_MEMBER_ACCESS,
+            at,
+            &[],
+        );
     }
 
     pub(crate) fn receiver_declaration_annotations(&mut self, mods: &ast::Modifiers) {
@@ -1354,7 +1576,12 @@ impl Attr<'_, '_> {
         let mark = self.diags.len();
         let mut out = Vec::new();
         match ast::Type::cast(node.clone()) {
-            Some(t) => self.inner_type_annotations(&t, &Type::Error, Vec::new(), &mut out),
+            Some(t) => {
+                let saved = self.no_static_fallback;
+                self.no_static_fallback = true;
+                self.inner_type_annotations(&t, &Type::Error, Vec::new(), &mut out);
+                self.no_static_fallback = saved;
+            }
             None => {
                 let mut group = Vec::new();
                 let mut idx = 0usize;
@@ -1467,8 +1694,25 @@ impl Attr<'_, '_> {
                 while let Some(q) = segments.last().and_then(|s| s.qualifier()) {
                     segments.push(q);
                 }
+                let chain: Vec<ClassId> = match ty.class_id() {
+                    Some(leaf) if self.cx.sources.options.ecj.active => self.static_chain(leaf),
+                    None if self.ecj_static_access_open() && !self.no_static_fallback => {
+                        self.syntax_chain(ct)
+                    }
+                    _ => Vec::new(),
+                };
                 let mut current = Some(ty.clone());
-                for seg in segments {
+                for (k, seg) in segments.into_iter().enumerate() {
+                    if k >= 1
+                        && let Some(&next) = chain.get(k - 1)
+                    {
+                        let annos: Vec<SyntaxNode> = seg
+                            .syntax()
+                            .children()
+                            .filter(|n| n.kind() == ANNOTATION)
+                            .collect();
+                        self.reject_static_qualifier_annos(&annos, next);
+                    }
                     let Some(t) = current.clone() else {
                         break;
                     };
@@ -1702,11 +1946,79 @@ impl ClassCx<'_> {
                         .map(|c| self.types.class_symbol(c))
                         .unwrap_or_default();
                     let span = node_span(self.file, at, node);
-                    attr.error(
-                        messages::TYPE_ANNOTATION_INADMISSIBLE,
-                        span,
-                        &[what, qualifier, format!("{} {}", shown.join(" "), simple)],
-                    );
+                    let mut suppress = false;
+                    if attr.ecj_static_access_open()
+                        && let Some(pkg_prefix) = attr.ecj_static_chain(ty, syntax)
+                    {
+                        let only_classes: Vec<ClassId> = only.iter().map(|c| c.ty).collect();
+                        let anno_nodes = attr.decl_anno_nodes(target, syntax, node);
+                        if pkg_prefix {
+                            let misplaced_span = anno_nodes
+                                .iter()
+                                .find_map(|n| ast::Annotation::cast(n.clone()))
+                                .and_then(|a| {
+                                    let c = attr.anno_class(&a)?;
+                                    let container = attr
+                                        .model()
+                                        .complete(c)
+                                        .ok()
+                                        .and_then(|i| i.annotation_meta.repeatable);
+                                    (only_classes.contains(&c)
+                                        || container.is_some_and(|ct| only_classes.contains(&ct)))
+                                    .then(|| attr.span_at(start(a.syntax()), a.syntax()))
+                                })
+                                .unwrap_or(span);
+                            attr.error(
+                                messages::TYPE_ANNOTATION_INADMISSIBLE,
+                                misplaced_span,
+                                &[
+                                    what.clone(),
+                                    qualifier.clone(),
+                                    format!("{} {}", shown.join(" "), simple),
+                                ],
+                            );
+                        }
+                        let repeats = if matches!(target, TypeTarget::Parameter(_)) {
+                            2
+                        } else {
+                            1
+                        };
+                        for n in anno_nodes {
+                            let Some(a) = ast::Annotation::cast(n) else {
+                                continue;
+                            };
+                            let Some(c) = attr.anno_class(&a) else {
+                                continue;
+                            };
+                            let container = attr
+                                .model()
+                                .complete(c)
+                                .ok()
+                                .and_then(|i| i.annotation_meta.repeatable);
+                            if !(only_classes.contains(&c)
+                                || container.is_some_and(|ct| only_classes.contains(&ct)))
+                                || !attr.pure_type_use(c)
+                            {
+                                continue;
+                            }
+                            let at = attr.span_at(start(a.syntax()), a.syntax());
+                            for _ in 0..repeats {
+                                attr.error(
+                                    messages::ILLEGAL_TYPE_ANNOTATIONS_IN_STATIC_MEMBER_ACCESS,
+                                    at,
+                                    &[],
+                                );
+                            }
+                        }
+                        suppress = true;
+                    }
+                    if !suppress {
+                        attr.error(
+                            messages::TYPE_ANNOTATION_INADMISSIBLE,
+                            span,
+                            &[what, qualifier, format!("{} {}", shown.join(" "), simple)],
+                        );
+                    }
                 }
                 mixed
             }

@@ -160,6 +160,41 @@ fn qualified_restricted_type_names_like_ecj() {
     assert_eq!(lines, [restricted]);
 }
 
+#[test]
+fn annotated_static_member_access_like_ecj() {
+    let illegal = "Type annotations are not allowed on type names used to access static members";
+    let ann = "import java.lang.annotation.ElementType;\nimport java.lang.annotation.Target;\n@Target(ElementType.TYPE_USE)\n@interface Ann {}\n";
+    let a = "class A { static class Foo { public Foo() {} } class Inner {} }\n";
+    let Some(lines) = ecj_problems(
+        &[
+            ("Ann.java", ann),
+            ("A.java", a),
+            (
+                "X.java",
+                "class X { @Ann A.Foo f; void m(@Ann A.Foo p) { Object o = (@Ann A.Foo) p; } }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, [illegal, illegal, illegal, illegal]);
+    let Some(lines) = ecj_problems(
+        &[
+            ("Ann.java", ann),
+            ("A.java", a),
+            (
+                "X.java",
+                "class X { A.@Ann Foo f; @Ann A.Inner g; Object m(Object x) { return (@Ann A.Inner) x; } }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, Vec::<String>::new());
+}
+
 const EARLY_ASSIGN: &str = "class B { int inheritedX; B(int i) {} }
 class C extends B {
     int y = 3;

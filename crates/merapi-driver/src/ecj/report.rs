@@ -312,10 +312,23 @@ impl EcjReport {
                 u8::from(modules_first && !self.module_info_files.contains(&label.span.file)),
                 Some(label.span.file),
                 u32::from(label.span.range.start()),
+                if d.key == merapi_check::messages::TYPE_ANNOTATION_INADMISSIBLE {
+                    0u8
+                } else if d.key
+                    == merapi_check::messages::ILLEGAL_TYPE_ANNOTATIONS_IN_STATIC_MEMBER_ACCESS
+                {
+                    1u8
+                } else if d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED
+                    || d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE
+                {
+                    2u8
+                } else {
+                    3u8
+                },
                 u8::from(d.key == merapi_check::messages::IMPLICIT_CLASS_NO_MAIN),
                 u8::from(d.lint != Some("rawtypes")),
             ),
-            None => (1, 1, None, 0, 1, 1),
+            None => (1, 1, None, 0, 2, 1, 1),
         };
         all.sort_by_key(|d| rank(d));
         let mut out: Vec<Diagnostic> = Vec::with_capacity(all.len());

@@ -3407,3 +3407,11 @@ pub const MISSING_TYPE_IN_CONSTRUCTOR: MessageKey = MessageKey {
     ecj: "The constructor {0}({1}) refers to the missing type {2}",
     raw: "",
 };
+
+pub const ILLEGAL_TYPE_ANNOTATIONS_IN_STATIC_MEMBER_ACCESS: MessageKey = MessageKey {
+    code: "M3056",
+    merapi: "Type annotations are not allowed on type names used to access static members",
+    javac: "Type annotations are not allowed on type names used to access static members",
+    ecj: "Type annotations are not allowed on type names used to access static members",
+    raw: "",
+};

@@ -3631,6 +3631,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 for t in it.types() {
                     let c = self.resolve_type_node(&t);
                     self.validate_type(&t, &c, false);
+                    let _ = self.collect_type_annos(node, &t, &c);
                     comps.push(c);
                 }
                 if comps.iter().any(|c| matches!(c, Type::Error)) {
@@ -3649,6 +3650,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => {
                 let t = self.resolve_type_node(&ty);
                 self.validate_type(&ty, &t, false);
+                let _ = self.collect_type_annos(node, &ty, &t);
                 (t, Vec::new())
             }
         };
@@ -3854,6 +3856,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         let v = self.value(&e);
         let target = self.resolve_type_node(&ty);
         self.validate_type(&ty, &target, false);
+        let _ = self.collect_type_annos(node, &ty, &target);
+        if let Some(mods) = node.children().find(|c| c.kind() == MODIFIERS) {
+            let annos: Vec<_> = mods.children().filter(|c| c.kind() == ANNOTATION).collect();
+            self.check_first_segment_annos(&annos, &ty, &target);
+        }
         if v.is_error() && target.is_primitive() && self.primitive_patterns_removed() {
             self.class_or_array_required(ty.syntax(), &target);
         }
