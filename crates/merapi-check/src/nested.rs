@@ -1131,6 +1131,12 @@ impl<'a> Attr<'a, '_> {
                     self.qualified_member_type(q, &ct, &mut diags)
                 }
             }
+            None if claim.is_none() => match self.cx.sources.anon_created(index) {
+                Some(created) if crate::enter::created_type_reusable(self.model(), &created.ty) => {
+                    (created.ty, created.diamond)
+                }
+                _ => self.scope.resolve_generic_class(&ct, &mut diags),
+            },
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         });
         set_anon_mode(prev_mode);

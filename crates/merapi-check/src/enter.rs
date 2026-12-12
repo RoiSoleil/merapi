@@ -84,6 +84,12 @@ pub(crate) enum AnonClaim {
     PoisonedCast,
 }
 
+#[derive(Clone)]
+pub(crate) struct AnonCreated {
+    pub(crate) ty: Type,
+    pub(crate) diamond: bool,
+}
+
 pub(crate) struct ScopedVar {
     ty: Option<ast::Type>,
     pub(crate) init: Option<ast::Expr>,
@@ -169,6 +175,55 @@ pub(crate) fn scoped_var_declared(
         child = anc;
     }
     None
+}
+
+pub(crate) fn created_type_reusable(model: &Model, ty: &Type) -> bool {
+    match ty {
+        Type::Primitive(_) => true,
+        Type::Class(c) => {
+            !is_erroneous_class(model, c.class)
+                && c.args.iter().all(|a| created_type_reusable(model, a))
+                && c.outer
+                    .as_ref()
+                    .is_none_or(|o| created_type_reusable(model, o))
+        }
+        Type::Array(e) => created_type_reusable(model, e),
+        Type::TypeVar(v) => model
+            .type_var_info(*v)
+            .is_some_and(|i| matches!(i.owner, TypeVarOwner::Class(_))),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Unbounded => true,
+            Wildcard::Extends(b) | Wildcard::Super(b) => created_type_reusable(model, b),
+        },
+        _ => false,
+    }
+}
+
+fn mentions_method_type_param(node: &SyntaxNode, ct: &ast::ClassType) -> bool {
+    let mut tps = None;
+    for anc in node.ancestors().skip(1) {
+        if matches!(
+            anc.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+        ) {
+            tps = anc.children().find_map(ast::TypeParameters::cast);
+            break;
+        }
+    }
+    let Some(tps) = tps else {
+        return false;
+    };
+    let names: Vec<String> = tps
+        .params()
+        .filter_map(|p| p.name())
+        .map(|t| ast::token_name(&t).to_string())
+        .collect();
+    !names.is_empty()
+        && ct
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .any(|t| t.kind() == IDENT && names.iter().any(|n| n == t.text()))
 }
 
 #[derive(Clone)]
@@ -378,6 +433,7 @@ pub struct Sources {
     pub(crate) bridges: crate::bridges::BridgeCache,
     pub(crate) ecj_cache: crate::ecj_verify::EcjCache,
     pub(crate) anon_claims: parking_lot::Mutex<FxHashMap<usize, AnonClaim>>,
+    pub(crate) anon_created: parking_lot::Mutex<FxHashMap<usize, AnonCreated>>,
     pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
     pub syms: Symtab,
@@ -1460,6 +1516,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         bridges: crate::bridges::BridgeCache::default(),
         ecj_cache: crate::ecj_verify::EcjCache::default(),
         anon_claims: parking_lot::Mutex::new(FxHashMap::default()),
+        anon_created: parking_lot::Mutex::new(FxHashMap::default()),
         anon_first_sites: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
         syms: {
@@ -5105,6 +5162,7 @@ impl Sources {
                     }
                 }
             }
+            let mut reusable = None;
             let sup = if let Some(qexpr) = new_expr.outer() {
                 let Some(owner) = self.qualifier_class(model, enclosing, &scope, &qexpr, &node)
                 else {
@@ -5119,10 +5177,20 @@ impl Sources {
                 member
             } else {
                 let mut diags = Vec::new();
-                let (created, _) = scope.resolve_generic_class(&ct, &mut diags);
+                let (created, diamond) = scope.resolve_generic_class(&ct, &mut diags);
                 let Some(sup) = created.class_id() else {
                     continue;
                 };
+                if !qualified
+                    && diags.is_empty()
+                    && created_type_reusable(model, &created)
+                    && !mentions_method_type_param(&node, &ct)
+                {
+                    reusable = Some(AnonCreated {
+                        ty: created,
+                        diamond,
+                    });
+                }
                 sup
             };
             let problems = model.supertype_problems(sup, enclosing);
@@ -5159,8 +5227,14 @@ impl Sources {
                     };
                     self.anon_claims.lock().insert(index, claim);
                 }
+            } else if let Some(created) = reusable {
+                self.anon_created.lock().insert(index, created);
             }
         }
+    }
+
+    pub(crate) fn anon_created(&self, index: usize) -> Option<AnonCreated> {
+        self.anon_created.lock().get(&index).cloned()
     }
 
     pub(crate) fn qualifier_class(
