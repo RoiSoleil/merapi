@@ -443,7 +443,10 @@ fn seg_visible(sources: &Sources, model: &Model, seg: &Seg, name: &str, sym: Sym
             in_header,
             static_only,
         } => {
-            if !in_header && let Some(c) = sources.member_classes_named(*index, sym) {
+            if !in_header
+                && let Some(c) = sources.member_classes_named(*index, sym)
+                && !member_collides_with_enclosing(sources, *index, sym)
+            {
                 return Visible::Found(c);
             }
             if sources.class_vars(*index).iter().any(|(n, _)| *n == sym) {
@@ -464,6 +467,24 @@ fn seg_visible(sources: &Sources, model: &Model, seg: &Seg, name: &str, sym: Sym
     }
 }
 
+pub(crate) fn member_collides_with_enclosing(
+    sources: &Sources,
+    declaring_index: usize,
+    sym: Symbol,
+) -> bool {
+    let mut cur = Some(declaring_index);
+    for _ in 0..64 {
+        let Some(i) = cur else {
+            break;
+        };
+        if sources.classes()[i].simple_name == sym {
+            return true;
+        }
+        cur = sources.classes()[i].outer;
+    }
+    false
+}
+
 fn global_visible(sources: &Sources, model: &Model, file_index: usize, sym: Symbol) -> Visible {
     if let Some(&c) = sources.scope(model, file_index).single.get(&sym) {
         return Visible::Found(c);
@@ -480,7 +501,9 @@ fn global_visible(sources: &Sources, model: &Model, file_index: usize, sym: Symb
         }
     }
     for &i in &tops {
-        if let Some(c) = sources.member_classes_named(i, sym) {
+        if let Some(c) = sources.member_classes_named(i, sym)
+            && !member_collides_with_enclosing(sources, i, sym)
+        {
             return Visible::Found(c);
         }
     }
@@ -738,6 +761,32 @@ pub(crate) fn check_local_type_hiding(cx: &ClassCx<'_>) {
         }
         LocalKind::Enclosing => enclosing(cx),
         LocalKind::None | LocalKind::Duplicate => {}
+    }
+}
+
+pub(crate) fn check_member_enclosing_collision(cx: &ClassCx<'_>) {
+    if !cx.sources.options.ecj.active {
+        return;
+    }
+    let Some(outer) = cx.sources.classes()[cx.index].outer else {
+        return;
+    };
+    let Some(node) = cx.sources.class_node(cx.index) else {
+        return;
+    };
+    let Some(decl) = ast::TypeDecl::cast(node) else {
+        return;
+    };
+    let Some(name_tok) = crate::enter::decl_name(&decl) else {
+        return;
+    };
+    let name = ast::token_name(&name_tok).to_string();
+    if member_collides_with_enclosing(cx.sources, outer, Symbol::intern(&name)) {
+        cx.sources.ecj_warn(
+            Diagnostic::error(em::HIDING_ENCLOSING_TYPE)
+                .arg(name)
+                .at(Span::new(cx.file, name_tok.text_range())),
+        );
     }
 }
 

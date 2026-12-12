@@ -737,6 +737,18 @@ impl Unused<'_> {
                                 &ast::token_name(&name),
                             )
                         }))
+                && (class.kind != NestKind::Member
+                    || class.outer.is_none_or(|o| {
+                        ast::TypeDecl::cast(node.clone())
+                            .and_then(|d| crate::enter::decl_name(&d))
+                            .is_none_or(|name| {
+                                !crate::hiding::member_collides_with_enclosing(
+                                    self.sources,
+                                    o,
+                                    merapi_span::Symbol::intern(&ast::token_name(&name)),
+                                )
+                            })
+                    }))
                 && let Some(name) =
                     ast::TypeDecl::cast(node.clone()).and_then(|d| crate::enter::decl_name(&d))
             {

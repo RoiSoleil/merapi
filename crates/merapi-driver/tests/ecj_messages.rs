@@ -5360,3 +5360,21 @@ fn ecj_missing_file_has_no_usage_trailer() {
         );
     }
 }
+
+#[test]
+fn local_type_hiding_messages_read_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[("X.java", "class X {\n<X> void foo() {\nclass X {}\n}\n}\n")],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The type parameter X is hiding the type X",
+            "The nested type X is hiding the type parameter X of the generic method foo() of type X",
+            "The nested type X cannot hide an enclosing type",
+        ]
+    );
+}

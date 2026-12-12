@@ -311,3 +311,16 @@ pub const CONFLICTING_PACKAGE_FROM_OTHER_MODULES: MessageKey = ecj(
     "W4574",
     "The package {0} conflicts with a package accessible from another module: {1}",
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_type_hiding_codes() {
+        assert_eq!(TYPE_HIDING_TYPE.code, "W4575");
+        assert_eq!(TYPE_HIDING_TYPE_PARAMETER_FROM_TYPE.code, "W4576");
+        assert_eq!(TYPE_HIDING_TYPE_PARAMETER_FROM_METHOD.code, "W4577");
+        assert_eq!(HIDING_ENCLOSING_TYPE.code, "W4578");
+    }
+}
