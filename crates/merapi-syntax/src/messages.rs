@@ -840,6 +840,22 @@ pub const DELETE_TOKENS: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const ILLEGAL_MODIFIERS_FOR_ELIDED_TYPE: MessageKey = MessageKey {
+    code: "M1187",
+    merapi: "modifiers and annotations are not allowed for a lambda parameter with an elided type",
+    javac: "modifiers and annotations are not allowed for a lambda parameter with an elided type",
+    ecj: "Syntax error, modifiers and annotations are not allowed for the lambda parameter {0} as its type is elided",
+    raw: "",
+};
+
+pub const TYPE_ANNOTATIONS_ILLEGAL_HERE: MessageKey = MessageKey {
+    code: "M1188",
+    merapi: "type annotations are not allowed here",
+    javac: "type annotations are not allowed here",
+    ecj: "Syntax error, type annotations are illegal here",
+    raw: "",
+};
+
 pub const EXPECTED_INSTEAD_TOKENS: MessageKey = MessageKey {
     code: "M1184",
     merapi: "expected {0} instead",
@@ -973,4 +989,6 @@ pub const ALL: &[MessageKey] = &[
     DELETE_TOKENS,
     EXPECTED_INSTEAD_TOKENS,
     INSERT_RPAREN_TO_COMPLETE,
+    ILLEGAL_MODIFIERS_FOR_ELIDED_TYPE,
+    TYPE_ANNOTATIONS_ILLEGAL_HERE,
 ];

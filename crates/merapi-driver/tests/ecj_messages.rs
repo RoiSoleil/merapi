@@ -6874,10 +6874,13 @@ fn ecj_missing_parameter_name_reports_like_ecj_parser() {
     let class_body = "Syntax error, insert \"}\" to complete ClassBody";
     let delete_final = "Syntax error on token \"}\", delete this token";
     let delete_tokens = "Syntax error on tokens, delete these tokens";
-    let formal = "Syntax error, insert \"... VariableDeclaratorId\" to complete FormalParameterList";
-    let single = "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator";
+    let formal =
+        "Syntax error, insert \"... VariableDeclaratorId\" to complete FormalParameterList";
+    let single =
+        "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator";
     let list = "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclaratorList";
-    let components = "Syntax error, insert \"... VariableDeclaratorId\" to complete RecordComponentsopt";
+    let components =
+        "Syntax error, insert \"... VariableDeclaratorId\" to complete RecordComponentsopt";
     let cases: [(&str, Vec<&str>); 12] = [
         (
             "public class T { void m(int) {} }\n",
@@ -6915,14 +6918,8 @@ fn ecj_missing_parameter_name_reports_like_ecj_parser() {
         ),
         ("public record T(int) {}\n", vec![components]),
         ("public record T(int = 3) {}\n", vec![delete_tokens]),
-        (
-            "public record T(String b, int) {}\n",
-            vec![single],
-        ),
-        (
-            "public interface T { void m(int); }\n",
-            vec![formal],
-        ),
+        ("public record T(String b, int) {}\n", vec![single]),
+        ("public interface T { void m(int); }\n", vec![formal]),
         (
             "public class T { void m(int...) {} }\n",
             vec![
@@ -6947,7 +6944,16 @@ fn ecj_unnamed_lambda_parameter_with_block_body_reports_like_ecj_parser() {
     let after_paren =
         "Syntax error on token \")\", TypeElidedUnnamedFormalParameter expected after this token";
     let delete_final_param = "Syntax error on token \"final\", delete this token";
-    let cases: [(&str, Vec<&str>); 8] = [
+    let delete_tokens = "Syntax error on tokens, delete these tokens";
+    let elided_mods = "Syntax error, modifiers and annotations are not allowed for the lambda parameter String as its type is elided";
+    let type_annotations = "Syntax error, type annotations are illegal here";
+    let formal_insert =
+        "Syntax error, insert \"... VariableDeclaratorId\" to complete FormalParameterList";
+    let eq_anchor = "Syntax error on token \"=\", ( expected after this token";
+    let varargs_name =
+        "Syntax error on token \"...\", VariableDeclaratorId expected after this token";
+    let delete_comma = "Syntax error on token \",\", delete this token";
+    let cases: [(&str, Vec<&str>); 19] = [
         (
             "public class T { void m() { java.util.function.Consumer<Integer> c = (int) -> {}; } }\n",
             vec![tokens, insert_paren],
@@ -6979,6 +6985,54 @@ fn ecj_unnamed_lambda_parameter_with_block_body_reports_like_ecj_parser() {
         (
             "public class T { void m() { java.util.function.Consumer<String> c = (java.lang.String) -> {}; } }\n",
             vec![after_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String[]> c = (String...) -> {}; } }\n",
+            vec![delete_tokens, insert_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String[]> c = (java.lang.String...) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String[]> c = (final String...) -> {}; } }\n",
+            vec![eq_anchor, varargs_name],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String[]> c = (@Deprecated String...) -> {}; } }\n",
+            vec![eq_anchor, type_annotations, varargs_name],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String> c = (final String) -> {}; } }\n",
+            vec![elided_mods],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String> c = (@Deprecated String) -> {}; } }\n",
+            vec![elided_mods],
+        ),
+        (
+            "public class T { interface F { void apply(String s, Integer i); } void m() { F f = (final String, Integer) -> {}; } }\n",
+            vec![elided_mods],
+        ),
+        (
+            "public class T { interface F { void apply(int i, String s); } void m() { F f = (int, String) -> {}; } }\n",
+            vec![
+                tokens,
+                "Syntax error on token \",\", & expected",
+                insert_paren,
+            ],
+        ),
+        (
+            "public class T { void m() { java.util.function.IntConsumer c = (@Deprecated final int) -> {}; } }\n",
+            vec![eq_anchor, formal_insert],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String[]> c = (@Deprecated final String[]) -> {}; } }\n",
+            vec![eq_anchor, formal_insert],
+        ),
+        (
+            "public class T { interface F { void apply(int i, String s); } void m() { F f = (@Deprecated final int, String) -> {}; } }\n",
+            vec![eq_anchor, delete_comma],
         ),
     ];
     for (source, expected) in cases {

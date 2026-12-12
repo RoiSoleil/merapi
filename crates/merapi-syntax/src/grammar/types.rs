@@ -512,10 +512,41 @@ fn lax(kind: SyntaxKind) -> bool {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct EcjUnnamedLambda {
-    pub(crate) prim: bool,
-    pub(crate) span_start: merapi_span::TextSize,
-    pub(crate) final_range: Option<merapi_span::TextRange>,
+pub(crate) enum EcjUnnamedLambda {
+    Prim {
+        span_start: merapi_span::TextSize,
+        final_range: Option<merapi_span::TextRange>,
+    },
+    Ref {
+        final_range: Option<merapi_span::TextRange>,
+    },
+    RefVarargsDelete {
+        range: merapi_span::TextRange,
+    },
+    RefVarargsExpected {
+        span_start: merapi_span::TextSize,
+    },
+    PrimMixedRefExpected {
+        span_start: merapi_span::TextSize,
+        comma_range: merapi_span::TextRange,
+    },
+    DeclFallback {
+        annotation_range: Option<merapi_span::TextRange>,
+        comma_delete: Option<merapi_span::TextRange>,
+    },
+    ElidedWithModifiers,
+}
+
+impl EcjUnnamedLambda {
+    pub(crate) fn inserts_paren(self) -> bool {
+        matches!(
+            self,
+            EcjUnnamedLambda::Prim { .. }
+                | EcjUnnamedLambda::RefVarargsDelete { .. }
+                | EcjUnnamedLambda::RefVarargsExpected { .. }
+                | EcjUnnamedLambda::PrimMixedRefExpected { .. }
+        )
+    }
 }
 
 pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
@@ -525,6 +556,8 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
     let mut pos = 1usize;
     let mut count = 0usize;
     let mut all_prim = true;
+    let mut all_simple = true;
+    let mut any_mods_simple = false;
     let mut any_at_final = false;
     let mut first_span_start = None;
     let mut first_final_range = None;
@@ -532,16 +565,31 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
     let mut first_has_final = false;
     let mut first_type_tokens = 0usize;
     let mut first_prim = false;
+    let mut ref_varargs = None;
+    let mut first_prim_unnamed = false;
+    let mut first_comma_range = None;
+    let mut second_ref_unnamed = false;
+    let mut second_name_like = false;
+    let mut decl_fallback = false;
+    let mut fallback_annotation = None;
     loop {
         let param_start = pos;
         let mut i = pos;
         let mut has_at = false;
         let mut has_final = false;
         let mut final_range = None;
+        let mut at_range = None;
         loop {
             if p.nth_at(i, AT) {
                 has_at = true;
-                i = skip_annotation(p, i);
+                let j = skip_annotation(p, i);
+                if at_range.is_none() {
+                    at_range = Some(merapi_span::TextRange::new(
+                        p.nth_range(i).start(),
+                        p.nth_range(j - 1).end(),
+                    ));
+                }
+                i = j;
             } else if p.nth_at(i, FINAL_KW) {
                 has_final = true;
                 final_range = Some(p.nth_range(i));
@@ -553,6 +601,7 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
         let type_start = i;
         let tok = p.nth(i);
         let mut varargs = false;
+        let mut simple_ident = false;
         let prim = if tok.is_primitive_type() || tok == VOID_KW {
             i += 1;
             loop {
@@ -570,14 +619,35 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
             }
             true
         } else if tok == IDENT {
-            i = scan_type(p, type_start)?;
-            if p.nth_at(i, ELLIPSIS) {
-                return None;
+            if matches!(p.nth(i + 1), COMMA | R_PAREN) {
+                simple_ident = true;
+                i += 1;
+            } else {
+                i = scan_type(p, type_start)?;
+                if p.nth_at(i, ELLIPSIS) {
+                    let simple = i == type_start + 1;
+                    let dims = (type_start..i).any(|k| p.nth_at(k, L_BRACK));
+                    let ellipsis = p.nth_range(i);
+                    i += 1;
+                    varargs = true;
+                    if !has_at && !has_final {
+                        if dims {
+                            return None;
+                        }
+                        ref_varargs = Some((simple, ellipsis, p.nth_range(type_start).start()));
+                    }
+                }
             }
             false
         } else {
             return None;
         };
+        if !simple_ident {
+            all_simple = false;
+        }
+        if simple_ident && (has_at || has_final) {
+            any_mods_simple = true;
+        }
         if varargs && !matches!(p.nth(i), R_PAREN) {
             return None;
         }
@@ -595,6 +665,25 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
             } else {
                 p.nth_range(param_start).start()
             });
+            first_prim_unnamed =
+                prim && !varargs && !has_at && !has_final && matches!(p.nth(i), COMMA);
+            if matches!(p.nth(i), COMMA) {
+                first_comma_range = Some(p.nth_range(i));
+            }
+            let has_dims = (type_start..i).any(|k| p.nth_at(k, L_BRACK));
+            if (has_at && has_final) || (varargs && (has_at || has_final)) {
+                decl_fallback = true;
+                fallback_annotation = if varargs && has_at && !has_final && !prim && !has_dims {
+                    at_range
+                } else {
+                    None
+                };
+            }
+        } else if count == 1 {
+            second_ref_unnamed =
+                tok == IDENT && !varargs && !has_at && !has_final && matches!(p.nth(i), R_PAREN);
+            second_name_like =
+                second_ref_unnamed && !(type_start..i).any(|k| matches!(p.nth(k), DOT | LT));
         }
         if !prim {
             all_prim = false;
@@ -612,8 +701,39 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
             _ => return None,
         }
     }
+    if all_simple && any_mods_simple && p.nth_at(pos, ARROW) {
+        return Some(EcjUnnamedLambda::ElidedWithModifiers);
+    }
+    if decl_fallback && p.nth_at(pos, ARROW) {
+        return Some(EcjUnnamedLambda::DeclFallback {
+            annotation_range: fallback_annotation,
+            comma_delete: if count == 2 && second_name_like {
+                first_comma_range
+            } else {
+                None
+            },
+        });
+    }
     if !p.nth_at(pos, ARROW) || !p.nth_at(pos + 1, L_BRACE) {
         return None;
+    }
+    if let Some((simple, ellipsis, span_start)) = ref_varargs {
+        if count != 1 || first_prim {
+            return None;
+        }
+        return Some(if simple {
+            EcjUnnamedLambda::RefVarargsDelete {
+                range: merapi_span::TextRange::new(ellipsis.start(), p.nth_range(pos - 1).end()),
+            }
+        } else {
+            EcjUnnamedLambda::RefVarargsExpected { span_start }
+        });
+    }
+    if count == 2 && first_prim_unnamed && second_ref_unnamed {
+        return Some(EcjUnnamedLambda::PrimMixedRefExpected {
+            span_start: first_span_start?,
+            comma_range: first_comma_range?,
+        });
     }
     if all_prim {
         if any_at_final {
@@ -622,8 +742,7 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
         if count > 1 && first_has_final {
             return None;
         }
-        Some(EcjUnnamedLambda {
-            prim: true,
+        Some(EcjUnnamedLambda::Prim {
             span_start: first_span_start?,
             final_range: if count == 1 && !first_has_at {
                 first_final_range
@@ -635,9 +754,7 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
         if count != 1 || first_prim || (first_has_at && first_has_final) || first_type_tokens <= 1 {
             return None;
         }
-        Some(EcjUnnamedLambda {
-            prim: false,
-            span_start: first_span_start?,
+        Some(EcjUnnamedLambda::Ref {
             final_range: if first_has_at {
                 None
             } else {

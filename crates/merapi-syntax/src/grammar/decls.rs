@@ -1,9 +1,9 @@
 use super::exprs::{Ctx, arg_list, can_start_expr, element_value, expr, variable_initializer};
 use super::stmts::{block, block_named, block_statement, is_definite_statement_start};
 use super::types::{
-    at_dims, declarator_dims, ecj_unnamed_lambda_scan, parse_type, parse_type_or_void,
-    parse_type_unchecked, scan_type, skip_annotation, skip_annotations, type_annotations,
-    type_list, type_parameters,
+    EcjUnnamedLambda, at_dims, declarator_dims, ecj_unnamed_lambda_scan, parse_type,
+    parse_type_or_void, parse_type_unchecked, scan_type, skip_annotation, skip_annotations,
+    type_annotations, type_list, type_parameters,
 };
 use super::{
     MODIFIER_KEYWORDS, can_start_class_member, ident_or_error, is_lax_ident, qualified_name,
@@ -1443,6 +1443,10 @@ pub(crate) fn formal_parameters(
     } else {
         None
     };
+    let fallback_anchor = match unnamed_lambda {
+        Some(EcjUnnamedLambda::DeclFallback { .. }) => Some((p.prev_range(), p.prev_text())),
+        _ => None,
+    };
     let m = p.start();
     if !p.expect(L_PAREN) {
         if ctx == ParamCtx::Record
@@ -1455,6 +1459,20 @@ pub(crate) fn formal_parameters(
         }
         m.complete(p, node);
         return (ParamRecovery::None, false);
+    }
+    if let Some((range, text)) = fallback_anchor {
+        p.push_error_force_args(
+            range,
+            messages::EXPECTED_AFTER_THIS_TOKEN,
+            vec![text, "(".to_string()],
+        );
+        if let Some(EcjUnnamedLambda::DeclFallback {
+            annotation_range: Some(range),
+            ..
+        }) = unnamed_lambda
+        {
+            p.push_error_force(range, messages::TYPE_ANNOTATIONS_ILLEGAL_HERE);
+        }
     }
     let mut lambda_kind: Option<LambdaParamKind> = None;
     let mut lambda_error: Option<&'static str> = None;
@@ -1537,6 +1555,28 @@ pub(crate) fn formal_parameters(
                         suppress_next: suppress,
                         anonymous_body,
                         unnamed_lambda: unnamed_lambda.is_some(),
+                        elided_mods: matches!(
+                            unnamed_lambda,
+                            Some(EcjUnnamedLambda::ElidedWithModifiers)
+                        ),
+                        force_explicit: matches!(
+                            unnamed_lambda,
+                            Some(
+                                EcjUnnamedLambda::PrimMixedRefExpected { .. }
+                                    | EcjUnnamedLambda::DeclFallback { .. }
+                            )
+                        ),
+                        decl_fallback: matches!(
+                            unnamed_lambda,
+                            Some(EcjUnnamedLambda::DeclFallback { .. })
+                        ),
+                        decl_fallback_comma: matches!(
+                            unnamed_lambda,
+                            Some(EcjUnnamedLambda::DeclFallback {
+                                comma_delete: Some(_),
+                                ..
+                            })
+                        ),
                     },
                 );
                 if outcome.abandon {
@@ -1600,20 +1640,64 @@ pub(crate) fn formal_parameters(
         && ate_rparen
         && let Some(range) = rparen_range
     {
-        if unnamed.prim {
-            if let Some(final_range) = unnamed.final_range {
-                push_delete_token(p, final_range, "final");
+        match unnamed {
+            EcjUnnamedLambda::Prim {
+                span_start,
+                final_range,
+            } => {
+                if let Some(final_range) = final_range {
+                    push_delete_token(p, final_range, "final");
+                }
+                p.push_error_force_args(
+                    merapi_span::TextRange::new(span_start, range.end()),
+                    messages::EXPECTED_INSTEAD_TOKENS,
+                    vec!["TypeElidedUnnamedFormalParameter".to_string()],
+                );
             }
-            p.push_error_force_args(
-                merapi_span::TextRange::new(unnamed.span_start, range.end()),
-                messages::EXPECTED_INSTEAD_TOKENS,
-                vec!["TypeElidedUnnamedFormalParameter".to_string()],
-            );
-        } else {
-            if let Some(final_range) = unnamed.final_range {
-                push_delete_token(p, final_range, "final");
+            EcjUnnamedLambda::Ref { final_range } => {
+                if let Some(final_range) = final_range {
+                    push_delete_token(p, final_range, "final");
+                }
+                push_expected_after(p, range, ")", "TypeElidedUnnamedFormalParameter");
             }
-            push_expected_after(p, range, ")", "TypeElidedUnnamedFormalParameter");
+            EcjUnnamedLambda::RefVarargsDelete { range: delete } => {
+                p.push_error_force(delete, messages::DELETE_TOKENS);
+            }
+            EcjUnnamedLambda::RefVarargsExpected { span_start } => {
+                p.push_error_force_args(
+                    merapi_span::TextRange::new(span_start, range.end()),
+                    messages::EXPECTED_INSTEAD_TOKENS,
+                    vec!["TypeElidedUnnamedFormalParameter".to_string()],
+                );
+            }
+            EcjUnnamedLambda::PrimMixedRefExpected {
+                span_start,
+                comma_range,
+            } => {
+                p.push_error_force_args(
+                    merapi_span::TextRange::new(span_start, range.end()),
+                    messages::EXPECTED_INSTEAD_TOKENS,
+                    vec!["TypeElidedUnnamedFormalParameter".to_string()],
+                );
+                p.push_error_force_args(
+                    comma_range,
+                    messages::EXPECTED,
+                    vec![
+                        "&".to_string(),
+                        ",".to_string(),
+                        ",".to_string(),
+                        "&".to_string(),
+                    ],
+                );
+            }
+            EcjUnnamedLambda::DeclFallback {
+                comma_delete: Some(range),
+                ..
+            } => push_delete_token(p, range, ","),
+            EcjUnnamedLambda::DeclFallback {
+                comma_delete: None, ..
+            }
+            | EcjUnnamedLambda::ElidedWithModifiers => {}
         }
     }
     if !paren_inserted && !ate_rparen {
@@ -1659,7 +1743,6 @@ pub(crate) fn formal_parameters(
     (recovery, abandon_decl)
 }
 
-
 struct BrokenThrows {
     count: usize,
     types: usize,
@@ -1675,7 +1758,6 @@ struct BrokenThrows {
     empty_body: bool,
 }
 
-
 #[derive(Clone, Copy)]
 struct ParamSite {
     body_kind: BodyKind,
@@ -1685,6 +1767,10 @@ struct ParamSite {
     suppress_next: bool,
     anonymous_body: bool,
     unnamed_lambda: bool,
+    elided_mods: bool,
+    force_explicit: bool,
+    decl_fallback: bool,
+    decl_fallback_comma: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -2495,6 +2581,7 @@ fn formal_parameter(
     let component_mods = ctx == ParamCtx::Record && mods.is_some_and(|m| m.flags != 0);
     if ctx == ParamCtx::Lambda
         && !has_mods
+        && !site.force_explicit
         && matches!(p.current(), IDENT | UNDERSCORE)
         && matches!(p.nth(1), COMMA | R_PAREN)
     {
@@ -2505,6 +2592,29 @@ fn formal_parameter(
             None,
             LambdaParamKind::Implicit,
             Some(implicit_range),
+            UnnamedOutcome::default(),
+        );
+    }
+    if p.ecj
+        && ctx == ParamCtx::Lambda
+        && site.elided_mods
+        && has_mods
+        && p.at(IDENT)
+        && matches!(p.nth(1), COMMA | R_PAREN)
+    {
+        let range = p.current_range();
+        let name = p.nth_text(0).to_string();
+        p.push_error_force_args(
+            range,
+            messages::ILLEGAL_MODIFIERS_FOR_ELIDED_TYPE,
+            vec![name],
+        );
+        p.bump_any();
+        m.complete(p, node);
+        return (
+            None,
+            LambdaParamKind::Implicit,
+            Some(range),
             UnnamedOutcome::default(),
         );
     }
@@ -2654,6 +2764,20 @@ fn formal_parameter(
             ty_range,
             messages::INSERT_VAR_DECL_ID_TO_COMPLETE_SINGLE_VAR_DECLARATOR,
         );
+    } else if ctx == ParamCtx::Lambda
+        && site.decl_fallback
+        && !site.decl_fallback_comma
+        && !ident_like
+    {
+        if let Some(range) = varargs {
+            push_expected_after(p, range, "...", "VariableDeclaratorId");
+        } else {
+            push_insert_id(
+                p,
+                p.prev_range(),
+                insert_id_target(first, p.at(COMMA), false),
+            );
+        }
     } else if ctx == ParamCtx::Lambda && site.unnamed_lambda && !ident_like {
     } else {
         ident_or_error(p);

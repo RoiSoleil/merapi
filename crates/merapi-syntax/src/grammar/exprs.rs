@@ -1121,7 +1121,7 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
     }
     let cm = m.complete(p, LAMBDA_EXPR);
     if let Some(unnamed) = unnamed_lambda {
-        if unnamed.prim && p.prev_kind() == R_BRACE {
+        if unnamed.inserts_paren() && p.prev_kind() == R_BRACE {
             let anchor = if p.at(R_PAREN) {
                 p.current_range()
             } else {
