@@ -205,7 +205,7 @@ impl Capture<'_, '_> {
                     self.has_to.insert((self.table.as_ptr() as usize, *id));
                 }
                 if outside
-                    && e.constant.is_none()
+                    && (e.constant.is_none() || self.ecj)
                     && self.not_effectively_final(*id, e.pos)
                     && !self.reported.contains(&e.pos)
                 {

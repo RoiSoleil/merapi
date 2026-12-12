@@ -2150,13 +2150,19 @@ pub fn compile(
                         .into_iter()
                         .filter(|d| {
                             !tainted.flow_suppressed(d)
-                                && d.primary.as_ref().is_none_or(|l| {
+                                && (d.key
+                                    == merapi_check::messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
+                                    || d.key
+                                        == merapi_check::messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                                    || d.key
+                                        == merapi_check::messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                                    || d.primary.as_ref().is_none_or(|l| {
                                     !tainted.covers_at(
                                         &sources_db,
                                         l.span.file,
                                         l.span.range.start(),
                                     )
-                                })
+                                }))
                         })
                         .collect();
                     reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));

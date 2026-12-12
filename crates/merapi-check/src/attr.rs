@@ -60,6 +60,7 @@ pub struct ClassCx<'a> {
         std::cell::OnceCell<Vec<(Symbol, merapi_model::MethodId, &'a merapi_model::MethodInfo)>>,
     pub(crate) clashed: std::cell::RefCell<Vec<usize>>,
     pub(crate) reifiable_reported: std::cell::Cell<bool>,
+    pub final_assigns: std::cell::RefCell<Vec<(crate::ir::LocalId, TextSize, TextSize)>>,
 }
 
 impl ClassCx<'_> {
@@ -1946,6 +1947,7 @@ impl<'a> ClassCx<'a> {
             clash_members: Default::default(),
             clashed: Default::default(),
             reifiable_reported: Default::default(),
+            final_assigns: Default::default(),
         })
     }
 
@@ -2735,6 +2737,7 @@ pub fn attribute_with<'a>(
         },
         annotations,
         module,
+        final_assigns: cx.final_assigns.take(),
     };
     if sources.options.javac >= 22 {
         diagnostics.extend(crate::check::super_init_calls(

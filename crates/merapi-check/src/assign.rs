@@ -282,6 +282,12 @@ impl<'u> Assign<'u> {
             let var = &self.vars[adr];
             let name = var.name;
             let field = var.field.is_some();
+            let fin_clear = match var.of {
+                VarRef::Local(id) if var.is_final && !self.uninits.is_member(adr) => {
+                    Some((var.table, id))
+                }
+                _ => None,
+            };
             if !var.is_final {
                 if self.uninits.is_member(adr) {
                     self.uninit(adr);
@@ -290,14 +296,23 @@ impl<'u> Assign<'u> {
                     self.record_clear(var.table, id, pos);
                 }
             } else if matches!(var.kind, VarKind::Param | VarKind::CatchParam) {
+                if let Some((table, id)) = fin_clear {
+                    self.record_clear(table, id, pos);
+                }
                 self.error(messages::FINAL_PARAMETER_MAY_NOT_BE_ASSIGNED, pos, name);
             } else if var.kind == VarKind::MultiCatchParam {
+                if let Some((table, id)) = fin_clear {
+                    self.record_clear(table, id, pos);
+                }
                 self.error(
                     messages::MULTICATCH_PARAMETER_MAY_NOT_BE_ASSIGNED,
                     pos,
                     name,
                 );
             } else if !self.uninits.is_member(adr) {
+                if let Some((table, id)) = fin_clear {
+                    self.record_clear(table, id, pos);
+                }
                 if !(self.ecj && self.in_guard > 0 && !field && var.kind == VarKind::Local) {
                     let key = match (self.flow_kind, field) {
                         (FlowKind::Normal, false) => messages::VAR_MIGHT_ALREADY_BE_ASSIGNED,
@@ -502,10 +517,26 @@ impl<'u> Assign<'u> {
             return;
         }
         match &e.kind {
+            ExprKind::Error => {
+                let found = self
+                    .unit
+                    .final_assigns
+                    .iter()
+                    .rev()
+                    .find(|(_, start, end)| {
+                        *start <= e.pos && e.pos <= *end + TextSize::from(16u32)
+                    })
+                    .map(|(id, _, _)| *id);
+                if let Some(id) = found
+                    && let Some((vars, _)) = self.tables.last()
+                {
+                    let table = vars.as_ptr() as usize;
+                    self.record_clear(table, id, e.pos);
+                }
+            }
             ExprKind::Const
             | ExprKind::Null
             | ExprKind::This
-            | ExprKind::Error
             | ExprKind::ClassLit(_)
             | ExprKind::AssertionsDisabled
             | ExprKind::OuterThis { .. }

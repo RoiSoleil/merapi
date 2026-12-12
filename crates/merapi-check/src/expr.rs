@@ -3437,6 +3437,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             ExprKind::Local(id) => {
                 let info = &self.info[id.index()];
                 if info.is_final && info.has_init {
+                    let tok_range = std::iter::successors(node.first_token(), |t| t.next_token())
+                        .find(|t| !t.kind().is_trivia())
+                        .map_or_else(|| at.range, |t| t.text_range());
+                    self.cx.final_assigns.borrow_mut().push((
+                        *id,
+                        tok_range.start(),
+                        tok_range.end(),
+                    ));
                     let name = self.locals[id.index()].name.to_string();
                     if info.kind == VarKind::Resource {
                         self.error(messages::TRY_RESOURCE_MAY_NOT_BE_ASSIGNED, at, &[name]);

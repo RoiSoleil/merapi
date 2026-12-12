@@ -344,6 +344,7 @@ impl Sources {
             nest,
             annotations: Default::default(),
             module: None,
+            final_assigns: Vec::new(),
         })
     }
 }

@@ -712,6 +712,7 @@ pub struct ClassUnit {
     pub nest: Nest,
     pub annotations: crate::annotate::ClassAnnotations,
     pub module: Option<Box<ModuleDirectives>>,
+    pub final_assigns: Vec<(LocalId, TextSize, TextSize)>,
 }
 
 #[derive(Clone, Debug)]
