@@ -909,6 +909,7 @@ fn read_class_inner(
             constant: constant_value,
             annotation_types: field_annotation_types.into_boxed_slice(),
             missing_type_names: Box::new([]),
+            missing_type_problem: false,
         });
     }
 

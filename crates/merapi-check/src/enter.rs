@@ -3354,7 +3354,7 @@ impl Sources {
                     };
                     component_missing.push(match c.ty() {
                         Some(t) => scope.ecj_missing_type_names(&t),
-                        None => Box::new([]),
+                        None => (Box::default(), false),
                     });
                     if c.is_varargs() {
                         ty = Type::array(ty);
@@ -3372,6 +3372,10 @@ impl Sources {
                 vars: &type_vars,
             };
             for (i, (name, ty, _)) in components.iter().enumerate() {
+                let (missing_names, missing_problem) = component_missing
+                    .get(i)
+                    .cloned()
+                    .unwrap_or_else(|| (Box::default(), false));
                 fields.push(FieldInfo {
                     name: *name,
                     descriptor: Symbol::intern(&ty.erasure(&lcx).descriptor(&lcx)),
@@ -3380,10 +3384,8 @@ impl Sources {
                     ty: ty.clone(),
                     constant: None,
                     annotation_types: Box::new([]),
-                    missing_type_names: component_missing
-                        .get(i)
-                        .cloned()
-                        .unwrap_or_else(|| Box::new([])),
+                    missing_type_names: missing_names,
+                    missing_type_problem: missing_problem,
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX - 1,
@@ -3489,6 +3491,7 @@ impl Sources {
                     constant: None,
                     annotation_types: Box::new([]),
                     missing_type_names: Box::new([]),
+                    missing_type_problem: false,
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX,
@@ -3623,9 +3626,9 @@ impl Sources {
                         if self.options.ecj.active && f.declarators().all(|d| d.name().is_none()) {
                             diagnostics.truncate(diag_mark);
                         }
-                        let missing_type_names = match f.ty() {
+                        let (missing_type_names, missing_type_problem) = match f.ty() {
                             Some(t) => fscope.ecj_missing_type_names(&t),
-                            None => Box::new([]),
+                            None => (Box::default(), false),
                         };
                         for (declarator_index, d) in f.declarators().enumerate() {
                             let Some(name_tok) = d.name() else {
@@ -3699,6 +3702,7 @@ impl Sources {
                                 constant: None,
                                 annotation_types: Box::new([]),
                                 missing_type_names: missing_type_names.clone(),
+                                missing_type_problem,
                             });
                             field_sources.push(FieldSource {
                                 member: member_index,
@@ -6517,14 +6521,66 @@ impl TypeScope<'_> {
         r
     }
 
-    pub fn ecj_missing_type_names(&self, ty: &ast::Type) -> Box<[Symbol]> {
+    pub fn ecj_missing_type_names(&self, ty: &ast::Type) -> (Box<[Symbol]>, bool) {
         if !self.sources.options.ecj.active {
-            return Box::new([]);
+            return (Box::new([]), false);
         }
+        let problem = self.ecj_type_is_problem(ty);
         let preserved = self.with_force_preserve(|| self.resolve_type(ty, &mut Vec::new()));
         let mut out = Vec::new();
-        collect_missing_type_names(self.model, &preserved, &mut out);
-        out.into_boxed_slice()
+        if !problem {
+            collect_missing_type_names(self.model, &preserved, &mut out);
+        }
+        (out.into_boxed_slice(), problem)
+    }
+
+    fn force_preserve_active(&self) -> bool {
+        FORCE_PRESERVE_UNRESOLVED.with(|d| d.get() > 0)
+    }
+
+    fn ecj_type_is_problem(&self, ty: &ast::Type) -> bool {
+        match ty {
+            ast::Type::ClassType(ct) => self.ecj_class_is_problem(ct),
+            ast::Type::ArrayType(a) => a.element().is_some_and(|e| self.ecj_type_is_problem(&e)),
+            ast::Type::WildcardType(w) => w.bound().is_some_and(|b| self.ecj_type_is_problem(&b)),
+            ast::Type::IntersectionType(i) => i.types().any(|t| self.ecj_type_is_problem(&t)),
+            ast::Type::UnionType(u) => u.types().any(|t| self.ecj_type_is_problem(&t)),
+            _ => false,
+        }
+    }
+
+    fn ecj_class_is_problem(&self, ct: &ast::ClassType) -> bool {
+        if let Some(q) = ct.qualifier()
+            && (self.ecj_qualified_member_missing(ct, &q) || self.ecj_class_is_problem(&q))
+        {
+            return true;
+        }
+        if let Some(args) = ct.type_arguments()
+            && !args.is_diamond()
+            && args.args().any(|a| self.ecj_type_is_problem(&a))
+        {
+            return true;
+        }
+        false
+    }
+
+    fn ecj_qualified_member_missing(&self, ct: &ast::ClassType, q: &ast::ClassType) -> bool {
+        let Some(name_tok) = ct.name().or_else(|| {
+            ct.syntax()
+                .children()
+                .find_map(ast::NameExpr::cast)
+                .and_then(|n| n.name())
+        }) else {
+            return false;
+        };
+        let name = ast::token_name(&name_tok).to_string();
+        matches!(
+            self.type_or_package(q, &mut Vec::new(), true),
+            TypeOrPackage::Type(owner)
+                if !self.is_unresolved_class(owner)
+                    && !is_bad_class_file(self.model, owner)
+                    && self.member_type(owner, &name).is_none()
+        )
     }
 
     fn is_unresolved_class(&self, class: ClassId) -> bool {
@@ -6690,7 +6746,16 @@ impl TypeScope<'_> {
                         TypeOrPackage::Type(c) => c,
                         _ => match self.unresolved_class_id(&name) {
                             Some(c) => c,
-                            None => return (Type::Error, false),
+                            None => {
+                                if self.sources.options.ecj.active
+                                    && !self.force_preserve_active()
+                                    && let Some(args) = ct.type_arguments()
+                                    && !args.is_diamond()
+                                {
+                                    let _ = self.type_args(&args, diagnostics);
+                                }
+                                return (Type::Error, false);
+                            }
                         },
                     },
                 }
@@ -6928,7 +6993,16 @@ impl TypeScope<'_> {
                             .and_then(|n| self.unresolved_class_id(&n));
                         match leaf {
                             Some(c) => c,
-                            None => return (Type::Error, false),
+                            None => {
+                                if self.sources.options.ecj.active
+                                    && !self.force_preserve_active()
+                                    && let Some(args) = ct.type_arguments()
+                                    && !args.is_diamond()
+                                {
+                                    let _ = self.type_args(&args, diagnostics);
+                                }
+                                return (Type::Error, false);
+                            }
                         }
                     }
                 }
@@ -6965,7 +7039,13 @@ impl TypeScope<'_> {
         let Some(actuals) = self.with_preserve(|| self.type_args(&args, diagnostics)) else {
             return (Type::Error, false);
         };
-        if bad || missing {
+        if bad {
+            return (Type::class(class), false);
+        }
+        if missing {
+            if self.force_preserve_active() {
+                return (Type::parameterized(class, actuals, outer), false);
+            }
             return (Type::class(class), false);
         }
         let formals = self.param_count(class);
@@ -7268,10 +7348,10 @@ impl TypeScope<'_> {
                                             Diagnostic::error(messages::CANT_RESOLVE_TYPE)
                                                 .arg(Self::qualified_type_name(ct))
                                                 .arg(self.sources.location(self.model, owner))
-                                                .at(node_span(
+                                                .at(span(
                                                     file,
                                                     ct.syntax().text_range().start(),
-                                                    ct.syntax(),
+                                                    name_tok.text_range().end(),
                                                 )),
                                         );
                                     }
@@ -7489,10 +7569,16 @@ fn collect_missing_type_names(model: &Model, t: &Type, out: &mut Vec<Symbol>) {
     match t {
         Type::Class(c) => {
             if is_unresolved_class(model, c.class) {
+                if let Some(o) = &c.outer {
+                    collect_missing_type_names(model, o, out);
+                }
                 let internal = model.class_name(c.class);
                 let simple = internal.as_str().rsplit('/').next().unwrap_or("");
                 let simple = simple.rsplit('$').next().unwrap_or(simple);
                 out.push(Symbol::intern(simple));
+                for a in &c.args {
+                    collect_missing_type_names(model, a, out);
+                }
             } else {
                 if let Some(o) = &c.outer {
                     collect_missing_type_names(model, o, out);

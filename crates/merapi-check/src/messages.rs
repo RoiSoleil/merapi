@@ -16,6 +16,14 @@ pub const CANT_RESOLVE_VAR_NO_LOCATION: MessageKey = MessageKey {
     raw: "compiler.err.cant.resolve: kindname.variable, {0}, , ",
 };
 
+pub const UNDEFINED_NAME: MessageKey = MessageKey {
+    code: "M2719",
+    merapi: "cannot resolve `{0}`",
+    javac: "cannot find symbol\n  symbol: variable {0}",
+    ecj: "{0} cannot be resolved",
+    raw: "compiler.err.cant.resolve: kindname.variable, {0}, , ",
+};
+
 pub const CANT_RESOLVE_METHOD_NO_LOCATION: MessageKey = MessageKey {
     code: "M2674",
     merapi: "cannot find method `{0}({1})`",

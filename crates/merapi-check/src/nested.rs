@@ -11,7 +11,7 @@ use crate::enter::{
 };
 use crate::ir::*;
 use crate::messages;
-use crate::resolve::Resolved;
+use crate::resolve::{FieldProblemKind, Resolved};
 use crate::types::Types;
 
 pub struct AnonCtor {
@@ -904,6 +904,7 @@ impl<'a> Attr<'a, '_> {
         name: &str,
         pos: TextSize,
         at: Span,
+        kind: FieldProblemKind,
         inaccessible: &mut Option<(ClassId, merapi_model::FieldId)>,
         ambiguity: &mut Option<(merapi_model::FieldId, merapi_model::FieldId)>,
     ) -> Option<Resolved> {
@@ -951,6 +952,8 @@ impl<'a> Attr<'a, '_> {
                         pos,
                         at,
                         at,
+                        kind,
+                        at,
                         true,
                     )));
                 }
@@ -971,7 +974,8 @@ impl<'a> Attr<'a, '_> {
                     level.this_type.clone(),
                     pos,
                 );
-                let mut e = self.field_expr(level.class, f, Some(receiver), pos, at, at, false);
+                let mut e =
+                    self.field_expr(level.class, f, Some(receiver), pos, at, at, kind, at, false);
                 if e.constant.is_none()
                     && matches!(e.kind, ExprKind::Field { .. })
                     && let Some(ty) = self.model().field(f).map(|i| i.ty.clone())
