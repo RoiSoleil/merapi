@@ -198,6 +198,7 @@ impl Attr<'_, '_> {
         args: &[crate::ir::Expr],
         nodes: Option<ast::ArgList>,
         at: Span,
+        param_missing: bool,
     ) {
         let nodes: Vec<ast::Expr> = nodes.map(|l| l.args().collect()).unwrap_or_default();
         let mut unchecked = Vec::new();
@@ -220,6 +221,7 @@ impl Attr<'_, '_> {
             }
         }
         if unchecked.is_empty()
+            && !param_missing
             && !cand.unchecked_targs
             && cand.unchecked_infer
             && let Some(declared) = cand
@@ -265,7 +267,7 @@ impl Attr<'_, '_> {
                 &where_,
             );
         }
-        if !unchecked.is_empty() || cand.unchecked_targs {
+        if !param_missing && (!unchecked.is_empty() || cand.unchecked_targs) {
             let (ctor, name, javac_name) = self.invocation_names(cand);
             let declared = cand
                 .method
@@ -339,6 +341,7 @@ impl Attr<'_, '_> {
             }
         }
         if phase == 3
+            && !param_missing
             && !cand.flags.contains(merapi_model::Flags::SAFE_VARARGS)
             && let Some(last) = cand.params.last()
             && !self.types().is_reifiable(last)

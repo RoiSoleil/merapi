@@ -1751,6 +1751,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.bad_arg_types.insert(pos, Type::class(class));
                 return Expr::error(pos);
             }
+            self.ecj_decl_name = Some(Span::new(self.cx.file, name_tok.text_range()));
             match self.resolve_inferred(
                 &site_ty,
                 &cands,
@@ -1825,7 +1826,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         } else {
                             None
                         };
-                        if let Some((owner, (params, missing))) = closest_info {
+                        if let Some((owner, (params, missing, _))) = closest_info {
                             let at_name = Span::new(self.cx.file, name_tok.text_range());
                             let owner = self.types().class_symbol(owner);
                             self.error(
@@ -1865,8 +1866,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (cand, phase, args)
         };
-        if self.cx.sources.options.ecj.active
-            && let Some((params, missing)) = self.ecj_decl_missing_info(
+        let decl_missing = if self.cx.sources.options.ecj.active {
+            self.ecj_decl_missing_info(
                 &cand,
                 args.len(),
                 false,
@@ -1875,7 +1876,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 node.parent().is_some_and(|p| p.kind() == EXPR_STMT),
                 false,
             )
-        {
+        } else {
+            None
+        };
+        let param_missing = decl_missing.as_ref().is_some_and(|(_, _, p)| *p);
+        if let Some((params, missing, _)) = decl_missing {
             let at_name = Span::new(self.cx.file, name_tok.text_range());
             let owner = self.types().class_symbol(cand.owner);
             self.error(
@@ -1934,7 +1939,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &args,
             );
         }
-        self.check_raw_call(&cand, node);
+        if !(self.cx.sources.options.ecj.active
+            && self.ecj_decl_direct_param_missing(&cand, targs.is_some()))
+        {
+            self.check_raw_call(&cand, node);
+        }
         let resource_site = match &site {
             Site::Value(v) => match v.kind {
                 ExprKind::Local(id) => self.info[id.index()].kind == VarKind::Resource,
@@ -1990,7 +1999,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
         }
         let call_at = self.span_at(pos, node);
-        self.check_call_args(&cand, phase, &args, mc.args(), call_at);
+        self.check_call_args(&cand, phase, &args, mc.args(), call_at, param_missing);
         if cand.flags.contains(Flags::REQUIRES_IDENTITY) {
             self.identity_args(cand.method, cand.flags, &args, mc.args());
         }
@@ -2444,6 +2453,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    fn ecj_decl_direct_param_missing(
+        &self,
+        cand: &crate::resolve::Cand,
+        explicit_targs: bool,
+    ) -> bool {
+        let mvars: Vec<TypeVarId> = cand
+            .method
+            .and_then(|m| self.model().method(m))
+            .map(|i| i.type_params.to_vec())
+            .unwrap_or_default();
+        cand.params.iter().any(|p| {
+            let mut seen = HashSet::new();
+            self.ecj_decl_presence(p, false, &mvars, explicit_targs, &mut seen)
+        })
+    }
+
     fn ecj_decl_presence(
         &self,
         ty: &Type,
@@ -2677,7 +2702,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn ecj_decl_scan_vars(&self, ty: &Type, mvars: &[TypeVarId], occurs: &mut HashSet<TypeVarId>) {
+    pub(crate) fn ecj_decl_scan_vars(
+        &self,
+        ty: &Type,
+        mvars: &[TypeVarId],
+        occurs: &mut HashSet<TypeVarId>,
+    ) {
         match ty {
             Type::TypeVar(v) if mvars.contains(v) => {
                 occurs.insert(*v);
@@ -2715,7 +2745,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn ecj_decl_closest(&self, cands: &[crate::resolve::Cand], arg_tys: &[Type]) -> Option<usize> {
+    pub(crate) fn ecj_decl_closest(
+        &self,
+        cands: &[crate::resolve::Cand],
+        arg_tys: &[Type],
+    ) -> Option<usize> {
         if cands.is_empty() {
             return None;
         }
@@ -2754,7 +2788,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn ecj_decl_missing_info(
+    pub(crate) fn ecj_decl_missing_info(
         &self,
         cand: &crate::resolve::Cand,
         arg_count: usize,
@@ -2763,7 +2797,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         explicit_targs: bool,
         expr_stmt: bool,
         closest: bool,
-    ) -> Option<(String, String)> {
+    ) -> Option<(String, String, bool)> {
         let orig = cand.method.and_then(|m| self.model().method(m));
         let mvars: Vec<TypeVarId> = orig.map(|i| i.type_params.to_vec()).unwrap_or_default();
         let mut occurs: HashSet<TypeVarId> = HashSet::new();
@@ -2990,7 +3024,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             parts.push(shown);
         }
-        Some((parts.join(", "), missing))
+        Some((parts.join(", "), missing, params_missing))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3078,7 +3112,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return None;
             }
         }
-        let (shown, missing) = self.ecj_decl_missing_info(
+        let (shown, missing, _) = self.ecj_decl_missing_info(
             &cand,
             params.len(),
             is_ctor,
@@ -3326,7 +3360,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         } else {
                             None
                         };
-                        if let Some((owner, (params, missing))) = closest_info {
+                        if let Some((owner, (params, missing, _))) = closest_info {
                             let at_span = ecj_decl_ctor
                                 .as_ref()
                                 .and_then(|(_, span, _)| *span)
@@ -3362,15 +3396,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     );
                     return (Expr::error(pos), Type::Error);
                 }
-                if let Some(raw) = &cand.raw_site
-                    && cand.erased_params_changed
+                let decl_missing = if self.cx.sources.options.ecj.active
+                    && let Some((explicit_ctor, _, _)) = ecj_decl_ctor
                 {
-                    self.warn_unchecked_call(&cand, raw, at);
-                }
-                let param_types: Box<[Type]> = cand.params.clone().into();
-                if self.cx.sources.options.ecj.active
-                    && let Some((explicit_ctor, ctor_span, created_owner)) = ecj_decl_ctor
-                    && let Some((params, missing)) = self.ecj_decl_missing_info(
+                    self.ecj_decl_missing_info(
                         &cand,
                         args.len(),
                         true,
@@ -3379,8 +3408,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                         false,
                         false,
                     )
+                } else {
+                    None
+                };
+                let param_missing = decl_missing.as_ref().is_some_and(|(_, _, p)| *p);
+                if !(self.cx.sources.options.ecj.active
+                    && self.ecj_decl_direct_param_missing(&cand, targs.is_some()))
+                    && let Some(raw) = &cand.raw_site
+                    && cand.erased_params_changed
                 {
-                    let owner = if created_owner {
+                    self.warn_unchecked_call(&cand, raw, at);
+                }
+                let param_types: Box<[Type]> = cand.params.clone().into();
+                if let Some((params, missing, _)) = decl_missing {
+                    let ctor_span = ecj_decl_ctor.and_then(|(_, span, _)| span);
+                    let owner = if ecj_decl_ctor.is_some_and(|(_, _, created_owner)| created_owner)
+                    {
                         self.ecj_site_name(&created, cand.owner)
                     } else {
                         self.types().class_symbol(cand.owner)
@@ -3404,7 +3447,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     );
                 }
                 self.check_deprecated_cand(&cand, at);
-                self.check_call_args(&cand, phase, &args, arg_list.clone(), at);
+                self.check_call_args(&cand, phase, &args, arg_list.clone(), at, param_missing);
                 if let Some(clazz) = &identity_new {
                     self.identity_type_node(&created, clazz);
                 }

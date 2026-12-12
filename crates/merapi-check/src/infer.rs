@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use merapi_model::{ClassId, Type};
+use merapi_model::{ClassId, MethodId, Type};
 use merapi_span::Span;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
@@ -717,6 +717,78 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_missing_bound_candidate(
+        &mut self,
+        cands: &[Cand],
+        cargs: &CallArgs<'c>,
+        targs: Option<&[Type]>,
+        ctor: bool,
+    ) -> Option<MethodId> {
+        if !self.cx.sources.options.ecj.active || targs.is_some() {
+            return None;
+        }
+        let mut arg_tys: Vec<Type> = Vec::new();
+        for t in cargs.types.iter() {
+            match t {
+                ArgType::Standalone(t) => arg_tys.push(t.clone()),
+                _ => return None,
+            }
+        }
+        if arg_tys
+            .iter()
+            .any(|t| crate::enter::is_erroneous_type(self.model(), t))
+        {
+            return None;
+        }
+        for cand in cands.iter() {
+            let Some(m) = cand.method else {
+                continue;
+            };
+            let Some(info) = self.model().method(m) else {
+                continue;
+            };
+            if info.type_params.is_empty() && cand.params.as_slice() == arg_tys.as_slice() {
+                return None;
+            }
+        }
+        let mt = self.types().mt?;
+        for cand in cands.iter() {
+            let Some(m) = cand.method else {
+                continue;
+            };
+            let Some(info) = self.model().method(m).cloned() else {
+                continue;
+            };
+            if info.type_params.is_empty() {
+                continue;
+            }
+            let formals: &[Type] = cand
+                .unerased_params
+                .as_deref()
+                .unwrap_or(cand.params.as_slice());
+            let mut occurs = std::collections::HashSet::new();
+            for p in formals.iter() {
+                self.ecj_decl_scan_vars(p, &info.type_params, &mut occurs);
+            }
+            if occurs.is_empty() {
+                continue;
+            }
+            if self
+                .ecj_decl_missing_info(cand, arg_tys.len(), ctor, false, false, false, false)
+                .is_none()
+            {
+                continue;
+            }
+            if mt
+                .infer_type_args(&info.type_params, formals, &info.ret, &arg_tys, None)
+                .is_some()
+            {
+                return Some(m);
+            }
+        }
+        None
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn resolve_inferred(
         &mut self,
@@ -731,6 +803,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: Span,
         call_at: Span,
     ) -> Outcome {
+        let ecj_decl_name = self.ecj_decl_name.take();
         let diamond_at = if diamond.is_some() {
             self.diamond_at.take()
         } else {
@@ -797,10 +870,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => None,
         };
         let ids: Vec<_> = cands.iter().filter_map(|c| c.method).collect();
-        let res = match diamond {
+        let mut res = match diamond {
             Some(c) => mt.resolve_diamond(c, diamond_outer.as_ref(), &ids, &cargs.types),
             None => mt.resolve_method(&site, &ids, &cargs.types, targs),
         };
+        if diamond.is_none()
+            && let Some(missing) =
+                self.ecj_missing_bound_candidate(cands, cargs, targs, name == "<init>")
+        {
+            match &res.selection {
+                Selection::Found(m) if *m != missing => res.selection = Selection::Found(missing),
+                Selection::Ambiguous(_) => res.selection = Selection::Found(missing),
+                _ => {}
+            }
+        }
         let cand_of = |m| cands.iter().find(|c| c.method == Some(m)).cloned();
         match res.selection {
             Selection::Found(m) => {
@@ -885,6 +968,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 call_at,
                                 diamond.is_some() || name == "<init>",
                                 diamond.is_some(),
+                                ecj_decl_name,
+                                false,
                             );
                             self.finish_failed_call(Some(&cand), true, cargs);
                             return Outcome::Failed;
@@ -947,6 +1032,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     at,
                     diamond.is_some() || name == "<init>",
                     diamond.is_some(),
+                    ecj_decl_name,
+                    true,
                 );
                 let recover = Self::recovery_candidate(&failing, cargs.types.len()).cloned();
                 self.finish_failed_call(recover.as_ref(), false, cargs);
@@ -1051,6 +1138,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: Span,
         ctor: bool,
         diamond: bool,
+        name_at: Option<Span>,
+        closest_fallback: bool,
     ) {
         if diamond {
             let shown = format!("{}<>", self.types().class_symbol(site));
@@ -1096,6 +1185,64 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.compressed_functional(e)
         {
             return;
+        }
+        if closest_fallback
+            && !diamond
+            && self.cx.sources.options.ecj.active
+            && failing.iter().all(|(_, e)| {
+                !matches!(
+                    e,
+                    MethodCheckError::ExplicitParamDoNotConform { .. }
+                        | MethodCheckError::WrongNumberTypeArgs { .. }
+                )
+            })
+            && !crate::enter::is_erroneous_type(self.model(), &Type::class(site))
+        {
+            let mut arg_tys: Vec<Type> = Vec::new();
+            let mut standalone = true;
+            for t in cargs.types.iter() {
+                match t {
+                    ArgType::Standalone(t) => arg_tys.push(t.clone()),
+                    _ => {
+                        standalone = false;
+                        break;
+                    }
+                }
+            }
+            if standalone
+                && !arg_tys
+                    .iter()
+                    .any(|t| crate::enter::is_erroneous_type(self.model(), t))
+            {
+                let closest_cands: Vec<Cand> = failing.iter().map(|(c, _)| c.clone()).collect();
+                if let Some(bi) = self.ecj_decl_closest(&closest_cands, &arg_tys)
+                    && let Some((params, missing, _)) = self.ecj_decl_missing_info(
+                        &closest_cands[bi],
+                        arg_tys.len(),
+                        ctor,
+                        false,
+                        false,
+                        false,
+                        true,
+                    )
+                {
+                    let owner = self.types().class_symbol(closest_cands[bi].owner);
+                    if ctor {
+                        self.error(
+                            messages::MISSING_TYPE_IN_CONSTRUCTOR,
+                            at,
+                            &[owner, params, missing],
+                        );
+                    } else {
+                        self.error(
+                            messages::MISSING_TYPE_IN_METHOD,
+                            name_at.unwrap_or(at),
+                            &[owner, name.to_string(), params, missing],
+                        );
+                    }
+                    return;
+                }
+            }
         }
         if let [(c, e)] = failing {
             let (_, declared) = self.method_desc(c);

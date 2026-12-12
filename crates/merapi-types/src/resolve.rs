@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use merapi_model::{
     ClassId, ClassSource, Flags, InferVar, MethodId, PrimitiveType, Type, TypeVarId, TypeVarOwner,
+    Wildcard,
 };
 
 use crate::infer::{BoundKind, InferenceContext, InferenceError, VarKind};
@@ -1316,7 +1317,15 @@ impl Types<'_> {
         to.extend(ivars.iter().map(|&v| Type::Infer(v)));
         let mt = self.subst_method_type(&decl, &from, &to);
         for (i, &tv) in sig.tvars.iter().enumerate() {
-            let bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
+            let mut bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
+            if self.ecj
+                && matches!(
+                    self.model.type_var_info(tv).map(|i| i.owner),
+                    Some(TypeVarOwner::Method(_))
+                )
+            {
+                bounds.retain(|b| !self.mentions_unresolved_class(b));
+            }
             let throws = (sig.throws.iter().any(|t| t == &Type::TypeVar(tv))
                 && (self.ecj
                     || matches!(
@@ -2641,6 +2650,41 @@ impl Types<'_> {
             Raw::Done { mt, .. } => Ok(mt),
             Raw::Partial(p) => Ok(p.mt.clone()),
             Raw::Propagated { mt, .. } => Ok(mt),
+        }
+    }
+
+    fn mentions_unresolved_class(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Error => true,
+            Type::Class(c) => {
+                (matches!(self.model.source(c.class), ClassSource::Missing)
+                    && !self
+                        .model
+                        .source_requested(self.model.class_name(c.class).as_str()))
+                    || c.args.iter().any(|a| self.mentions_unresolved_class(a))
+                    || c.outer
+                        .as_ref()
+                        .is_some_and(|o| self.mentions_unresolved_class(o))
+            }
+            Type::Array(e) => self.mentions_unresolved_class(e),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.mentions_unresolved_class(b),
+                Wildcard::Unbounded => false,
+            },
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .any(|c| self.mentions_unresolved_class(c)),
+            Type::Captured(c) => {
+                self.mentions_unresolved_class(&c.lower)
+                    || match &c.wildcard {
+                        Wildcard::Extends(b) | Wildcard::Super(b) => {
+                            self.mentions_unresolved_class(b)
+                        }
+                        Wildcard::Unbounded => false,
+                    }
+            }
+            _ => false,
         }
     }
 
