@@ -979,7 +979,7 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         variable_declarators(p, decl_type);
         if p.at(SEMICOLON) {
             p.bump(SEMICOLON);
-        } else if p.ecj && can_start_class_member(p.current()) {
+        } else if p.ecj && can_start_class_member(p.current()) && !p.last_error_at_current() {
             let range = p.prev_range();
             if ctx.kind == BodyKind::TopLevel {
                 p.push_error_force_args(

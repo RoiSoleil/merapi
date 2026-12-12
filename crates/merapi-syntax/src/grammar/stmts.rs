@@ -281,7 +281,7 @@ fn local_variable_rest(p: &mut Parser<'_>, m: Marker, decl_type: DeclType) -> Sy
     variable_declarators(p, decl_type);
     if p.at(SEMICOLON) {
         p.bump(SEMICOLON);
-    } else if p.ecj && can_start_block_statement(p.current()) {
+    } else if p.ecj && can_start_block_statement(p.current()) && !p.last_error_at_current() {
         let range = p.prev_range();
         let name = if p.semi_list_started {
             "LocalVariableDeclarationStatement"

@@ -546,6 +546,10 @@ impl<'t> Parser<'t> {
         self.last_error = Some(range.start());
     }
 
+    pub(crate) fn last_error_at_current(&self) -> bool {
+        self.last_error == Some(self.current_range().start())
+    }
+
     pub(crate) fn snapshot(&self) -> ParserSnapshot {
         ParserSnapshot {
             pos: self.pos,
