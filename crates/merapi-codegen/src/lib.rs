@@ -5,7 +5,9 @@ mod state;
 use merapi_check::ir::{
     ClassUnit, Const, Initializer, MemberRef, MethodKind, MethodUnit, ModuleDirectives, StmtKind,
 };
-use merapi_classfile::write::{Attr, ClassBuilder, ModuleAttr, ModuleExport, WriteError};
+use merapi_classfile::write::{
+    Attr, ClassBuilder, CodeBuilder, ConstantPoolBuilder, ModuleAttr, ModuleExport, WriteError,
+};
 use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
 use merapi_span::SourceFile;
@@ -139,78 +141,17 @@ pub fn generate(
     if class_flags.contains(Flags::PROTECTED) {
         class_flags = Flags(class_flags.0 | Flags::PUBLIC.0);
     }
-    let mut cb = ClassBuilder::new(
-        opts.major_version,
-        access(class_flags, 0x7631),
-        unit.name.as_str(),
-        super_name.map(|s| s.as_str()),
-    );
+    let mut cb = ClassBuilder::with_pool(ConstantPoolBuilder::new());
+    cb.major_version = opts.major_version;
+    cb.access_flags = access(class_flags, 0x7631);
     if unit.preview {
         cb.minor_version = 0xFFFF;
-    }
-    for &i in &unit.interfaces {
-        cb.add_interface(model.class_name(i).as_str());
     }
     let mut annos = annotations::Emitter {
         model,
         descriptors: Vec::new(),
         last_default: (0, 0),
     };
-    let mut field_annos: Vec<(usize, usize)> = Vec::new();
-    let assert_at = unit.uses_assert.then(|| {
-        unit.fields
-            .iter()
-            .position(|f| {
-                let name = f.name.as_str();
-                f.flags.contains(Flags::SYNTHETIC)
-                    && (name.starts_with("val$") || name.starts_with("this$"))
-            })
-            .unwrap_or(unit.fields.len())
-    });
-    for (fi, f) in unit.fields.iter().enumerate() {
-        let anno_start = annos.descriptors.len();
-        if assert_at == Some(fi) {
-            cb.add_field(0x1018, "$assertionsDisabled", "Z");
-        }
-        let constant = f.constant.as_ref().map(|c| match (c, &f.ty) {
-            (Const::Int(v), _) => cb.pool.integer(*v),
-            (Const::Long(v), _) => cb.pool.long(*v),
-            (Const::Float(v), _) => cb.pool.float(*v),
-            (Const::Double(v), _) => cb.pool.double(*v),
-            (Const::String(s), _) => cb.pool.string_utf16(s),
-        });
-        let fb = cb.add_field(
-            access(f.flags, 0x58DF),
-            f.name.as_str(),
-            f.descriptor.as_str(),
-        );
-        if let Some(c) = constant {
-            fb.attributes.push(Attr::ConstantValue(c));
-        }
-        if f.flags.contains(Flags::DEPRECATED) {
-            fb.attributes.push(Attr::Deprecated);
-        }
-        if let Some(sig) = f.signature {
-            let i = cb.pool.utf8(sig.as_str());
-            cb.fields
-                .last_mut()
-                .expect("field just added")
-                .attributes
-                .push(Attr::Signature(i));
-        }
-        if let Some(a) = unit.annotations.field(f.name, f.descriptor) {
-            let attrs = annos.member(&mut cb.pool, a);
-            cb.fields
-                .last_mut()
-                .expect("field just added")
-                .attributes
-                .extend(attrs);
-        }
-        field_annos.push((anno_start, annos.descriptors.len()));
-    }
-    if assert_at == Some(unit.fields.len()) {
-        cb.add_field(0x1018, "$assertionsDisabled", "Z");
-    }
     let method_mask = if opts.major_version >= 61 {
         0x1DFF & !Flags::STRICT.0
     } else {
@@ -229,8 +170,8 @@ pub fn generate(
             .collect();
         (!reads.is_empty()).then_some(reads)
     };
+    let mut codes: Vec<Option<CodeBuilder>> = Vec::new();
     for m in &unit.methods {
-        let anno_start = annos.descriptors.len();
         let is_static = m.flags.contains(Flags::STATIC);
         let code = match &m.body {
             Some(body) => {
@@ -313,7 +254,110 @@ pub fn generate(
             }
             None => None,
         };
-        let anno_code_end = annos.descriptors.len();
+        codes.push(code);
+    }
+    let probe = unit.assertions.as_ref().is_some_and(|a| a.probe);
+    let mut clinit_code: Option<CodeBuilder> = None;
+    if unit.uses_assert || probe || unit.initializers.iter().any(Initializer::is_static) {
+        let mut g = MethodGen::new(
+            model,
+            unit,
+            source,
+            opts,
+            &mut cb.pool,
+            true,
+            false,
+            Type::Void,
+        );
+        g.member_refs = std::mem::take(&mut member_refs);
+        if unit.uses_assert {
+            let top = merapi_check::outermost_class(model, unit.class);
+            g.gen_assertions_init(unit.decl_pos, model.class_name(top));
+        }
+        if probe {
+            g.gen_assertions_probe(unit.decl_pos);
+        }
+        gen_initializers(&mut g, unit, true);
+        let end = unit
+            .initializers
+            .iter()
+            .rev()
+            .find(|i| i.is_static())
+            .map(|i| match i {
+                Initializer::Field { pos, .. } => *pos,
+                Initializer::Block { body, .. } => body.end,
+            })
+            .unwrap_or(unit.decl_pos);
+        g.gen_return_if_alive(end);
+        if let Some(what) = g.internal_error {
+            return Err(WriteError::Internal(what));
+        }
+        let (code, indy) = g.finish();
+        uses_indy |= indy;
+        clinit_code = Some(code);
+    }
+    cb.this_class = cb.pool.class(unit.name.as_str());
+    cb.super_class = super_name.map_or(0, |s| cb.pool.class(s.as_str()));
+    for &i in &unit.interfaces {
+        cb.add_interface(model.class_name(i).as_str());
+    }
+    let mut field_annos: Vec<(usize, usize)> = Vec::new();
+    let assert_at = unit.uses_assert.then(|| {
+        unit.fields
+            .iter()
+            .position(|f| {
+                let name = f.name.as_str();
+                f.flags.contains(Flags::SYNTHETIC)
+                    && (name.starts_with("val$") || name.starts_with("this$"))
+            })
+            .unwrap_or(unit.fields.len())
+    });
+    for (fi, f) in unit.fields.iter().enumerate() {
+        let anno_start = annos.descriptors.len();
+        if assert_at == Some(fi) {
+            cb.add_field(0x1018, "$assertionsDisabled", "Z");
+        }
+        let constant = f.constant.as_ref().map(|c| match (c, &f.ty) {
+            (Const::Int(v), _) => cb.pool.integer(*v),
+            (Const::Long(v), _) => cb.pool.long(*v),
+            (Const::Float(v), _) => cb.pool.float(*v),
+            (Const::Double(v), _) => cb.pool.double(*v),
+            (Const::String(s), _) => cb.pool.string_utf16(s),
+        });
+        let fb = cb.add_field(
+            access(f.flags, 0x58DF),
+            f.name.as_str(),
+            f.descriptor.as_str(),
+        );
+        if let Some(c) = constant {
+            fb.attributes.push(Attr::ConstantValue(c));
+        }
+        if f.flags.contains(Flags::DEPRECATED) {
+            fb.attributes.push(Attr::Deprecated);
+        }
+        if let Some(sig) = f.signature {
+            let i = cb.pool.utf8(sig.as_str());
+            cb.fields
+                .last_mut()
+                .expect("field just added")
+                .attributes
+                .push(Attr::Signature(i));
+        }
+        if let Some(a) = unit.annotations.field(f.name, f.descriptor) {
+            let attrs = annos.member(&mut cb.pool, a);
+            cb.fields
+                .last_mut()
+                .expect("field just added")
+                .attributes
+                .extend(attrs);
+        }
+        field_annos.push((anno_start, annos.descriptors.len()));
+    }
+    if assert_at == Some(unit.fields.len()) {
+        cb.add_field(0x1018, "$assertionsDisabled", "Z");
+    }
+    for (mi, m) in unit.methods.iter().enumerate() {
+        let anno_start = annos.descriptors.len();
         let signature = m.signature.map(|s| cb.pool.utf8(s.as_str()));
         let all_names = opts.parameters
             && !m.params.is_empty()
@@ -365,7 +409,7 @@ pub fn generate(
                     .collect::<Vec<_>>()
             })
         };
-        annos.last_default = (anno_code_end, anno_code_end);
+        annos.last_default = (anno_start, anno_start);
         let mut method_annos = method_annotations(unit, m)
             .map(|a| annos.member(&mut cb.pool, a))
             .unwrap_or_default();
@@ -406,7 +450,7 @@ pub fn generate(
         }
         method_anno_ranges.push((
             anno_start,
-            anno_code_end,
+            anno_start,
             annos.last_default.1,
             annos.descriptors.len(),
         ));
@@ -415,7 +459,7 @@ pub fn generate(
             m.name.as_str(),
             m.descriptor.as_str(),
         );
-        if let Some(code) = code {
+        if let Some(code) = codes[mi].take() {
             mb.set_code(code);
         }
         if m.flags.contains(Flags::DEPRECATED) {
@@ -429,48 +473,11 @@ pub fn generate(
         }
         mb.attributes.extend(method_annos);
     }
-    let probe = unit.assertions.as_ref().is_some_and(|a| a.probe);
-    let clinit_anno_start = annos.descriptors.len();
-    if unit.uses_assert || probe || unit.initializers.iter().any(Initializer::is_static) {
-        let mut g = MethodGen::new(
-            model,
-            unit,
-            source,
-            opts,
-            &mut cb.pool,
-            true,
-            false,
-            Type::Void,
-        );
-        g.member_refs = std::mem::take(&mut member_refs);
-        if unit.uses_assert {
-            let top = merapi_check::outermost_class(model, unit.class);
-            g.gen_assertions_init(unit.decl_pos, model.class_name(top));
-        }
-        if probe {
-            g.gen_assertions_probe(unit.decl_pos);
-        }
-        gen_initializers(&mut g, unit, true);
-        let end = unit
-            .initializers
-            .iter()
-            .rev()
-            .find(|i| i.is_static())
-            .map(|i| match i {
-                Initializer::Field { pos, .. } => *pos,
-                Initializer::Block { body, .. } => body.end,
-            })
-            .unwrap_or(unit.decl_pos);
-        g.gen_return_if_alive(end);
-        if let Some(what) = g.internal_error {
-            return Err(WriteError::Internal(what));
-        }
-        let (code, indy) = g.finish();
-        uses_indy |= indy;
+    if let Some(code) = clinit_code {
         let mb = cb.add_method(0x0008, "<clinit>", "()V");
         mb.set_code(code);
     }
-    let clinit_annos = (clinit_anno_start, annos.descriptors.len());
+    let clinit_annos = (annos.descriptors.len(), annos.descriptors.len());
     let mut throws_only: Vec<u16> = Vec::new();
     for (mi, m) in unit.methods.iter().enumerate() {
         let mut thrown: Vec<u16> = Vec::new();

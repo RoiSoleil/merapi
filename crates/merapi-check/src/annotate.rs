@@ -1824,7 +1824,7 @@ fn collect_annotations(
             &shown,
         );
         out.class = a.decl;
-        out.class_types = cx.type_parameters(
+        let tp_types = cx.type_parameters(
             attr,
             sources.decl_type_params(index),
             &info.type_params,
@@ -1869,6 +1869,7 @@ fn collect_annotations(
             let found = cx.inner(attr, Some(t), &it, 0, TypeTarget::Supertype(i as u16));
             out.class_types.extend(found);
         }
+        out.class_types.extend(tp_types);
     } else if let Some(node) = &class_node
         && let Some(new) = node.ancestors().take(2).find_map(ast::NewExpr::cast)
         && let Some(ct) = new.ty()
@@ -2045,23 +2046,27 @@ fn collect_annotations(
             ast::Member::ConstructorDecl(d) => (None, d.type_parameters(), d.throws_clause()),
             _ => (None, None, None),
         };
-        let mut types = Vec::new();
+        let mut ret_dims = Vec::new();
         if matches!(m, ast::Member::MethodDecl(_)) {
-            types.extend(with_target(
+            ret_dims.extend(with_target(
                 attr.dims_annotations(&node, 0),
                 TypeTarget::Return,
             ));
         }
+        let mut inner_ret = Vec::new();
         if let Some((t, dims)) = &raw_ret {
-            types.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
+            inner_ret.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
         }
-        types.extend(element_types);
         let element = format!(
             "{}{}",
             crate::check::type_params_prefix(&cx.types, &minfo.type_params),
             member_display(cx, minfo.name, &minfo.params)
         );
-        types.extend(cx.type_parameters(attr, tparams, &minfo.type_params, false, &element));
+        let tp_types = cx.type_parameters(attr, tparams, &minfo.type_params, false, &element);
+        let mut receiver_types = Vec::new();
+        let mut receiver_inner = Vec::new();
+        let mut param_elements: Vec<TypeCompound> = Vec::new();
+        let mut param_rest: Vec<TypeCompound> = Vec::new();
         let mut param_annos = Vec::new();
         if let Some(list) = &params {
             if let Some(recv) = list.receiver() {
@@ -2072,7 +2077,7 @@ fn collect_annotations(
                 let at = rt.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
                 let mut ts = ra.types;
                 ts.extend(ra.decl.into_iter().map(|c| (c, true)));
-                types.extend(cx.type_compounds(
+                receiver_types.extend(cx.type_compounds(
                     attr,
                     ts,
                     TypeTarget::Receiver,
@@ -2080,6 +2085,13 @@ fn collect_annotations(
                     &recv_ty,
                     at,
                     &node,
+                ));
+                receiver_inner.extend(cx.inner(
+                    attr,
+                    rt.as_ref(),
+                    &recv_ty,
+                    0,
+                    TypeTarget::Receiver,
                 ));
             }
             let mut element_segments: Vec<Vec<TypeCompound>> = Vec::new();
@@ -2130,13 +2142,24 @@ fn collect_annotations(
                 rest_segments.push(rest);
                 param_annos.push(pa.decl);
             }
-            types.extend(element_segments.into_iter().flatten());
-            types.extend(rest_segments.into_iter().flatten());
+            param_elements.extend(element_segments.into_iter().flatten());
+            param_rest.extend(rest_segments.into_iter().flatten());
         }
+        let mut throws_types = Vec::new();
         for (i, t) in throws.iter().flat_map(|t| t.types()).enumerate() {
             let tt = minfo.throws.get(i).cloned().unwrap_or(Type::Error);
-            types.extend(cx.inner(attr, Some(&t), &tt, 0, TypeTarget::Throws(i as u16)));
+            throws_types.extend(cx.inner(attr, Some(&t), &tt, 0, TypeTarget::Throws(i as u16)));
         }
+        let mut types = Vec::new();
+        types.extend(ret_dims);
+        types.extend(inner_ret);
+        types.extend(tp_types);
+        types.extend(throws_types);
+        types.extend(element_types);
+        types.extend(receiver_types);
+        types.extend(param_elements);
+        types.extend(receiver_inner);
+        types.extend(param_rest);
         let default = match m {
             ast::Member::MethodDecl(d) => d.default_value().and_then(|dv| {
                 let value = dv.syntax().children().last()?;
