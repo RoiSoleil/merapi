@@ -2823,6 +2823,31 @@ impl Model {
         !self.package_classes(package).is_empty()
     }
 
+    pub fn package_prefix_exists(&self, from: ModuleId, name: &str) -> bool {
+        if self.package_exists(self.lookup_package(from, name)) {
+            return true;
+        }
+        let prefix = format!("{name}/");
+        if self
+            .platform_packages()
+            .iter()
+            .any(|p| p.as_str().starts_with(&prefix))
+        {
+            return true;
+        }
+        if self
+            .module_table()
+            .local_packages
+            .keys()
+            .any(|p| p.as_str().starts_with(&prefix))
+        {
+            return true;
+        }
+        self.class_path[..self.unnamed_entries]
+            .iter()
+            .any(|e| e.has_package_prefix(name))
+    }
+
     pub fn platform_packages(&self) -> &[Symbol] {
         self.platform_packages.get_or_init(|| match &self.platform {
             Some(platform) => platform

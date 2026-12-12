@@ -468,8 +468,15 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                         .decl(index)
                         .is_some_and(|decl| permits_dot_follows(&decl, &clause, &t));
                     if ecj && !name.is_empty() && !dot_follows {
-                        out.push(
-                            Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                        let missing = crate::cycles::class_type(&t)
+                            .and_then(|ct| scope.ecj_missing_type(&ct));
+                        out.push(match missing {
+                            Some((shown, at)) => {
+                                Diagnostic::error(messages::CANT_RESOLVE_TYPE_NO_LOCATION)
+                                    .arg(shown)
+                                    .at(at)
+                            }
+                            None => Diagnostic::error(messages::CANT_RESOLVE_TYPE)
                                 .arg(name)
                                 .arg(sources.location(model, cx.class))
                                 .at(node_span(
@@ -477,7 +484,7 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                                     crate::attr::start(t.syntax()),
                                     t.syntax(),
                                 )),
-                        );
+                        });
                     }
                     continue;
                 };

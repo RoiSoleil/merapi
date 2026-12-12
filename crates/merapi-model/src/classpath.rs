@@ -181,6 +181,10 @@ impl Directory {
             .is_some_and(|listing| !listing.files.is_empty())
     }
 
+    pub(crate) fn has_package(&self, package: &str) -> bool {
+        self.package(package).is_some()
+    }
+
     pub(crate) fn classes(&self, package: &str, suffix: &str) -> Vec<String> {
         let Some(listing) = self.package(package) else {
             return Vec::new();
@@ -392,6 +396,17 @@ impl Entry {
         match self {
             Entry::Directory(dir) => dir.path(),
             Entry::Jar(jar) => &jar.path,
+        }
+    }
+
+    pub(crate) fn has_package_prefix(&self, package: &str) -> bool {
+        let prefix = format!("{package}/");
+        match self {
+            Entry::Directory(dir) => dir.has_package(package),
+            Entry::Jar(jar) => jar
+                .packages
+                .keys()
+                .any(|p| p.as_ref() == package || p.starts_with(&prefix)),
         }
     }
 

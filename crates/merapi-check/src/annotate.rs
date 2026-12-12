@@ -1,6 +1,6 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{ClassId, Flags, PrimitiveType, Type};
-use merapi_span::{Symbol, TextSize};
+use merapi_span::{Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -289,6 +289,14 @@ impl Attr<'_, '_> {
                 at,
                 &[segments[0].clone(), location],
             );
+        } else if self.cx.sources.options.ecj.active {
+            let ranges: Vec<TextRange> = tokens.iter().map(|t| t.text_range()).collect();
+            if let Some((shown, at)) =
+                self.scope
+                    .ecj_missing_annotation_type(&segments, &ranges, a.syntax())
+            {
+                self.error(messages::CANT_RESOLVE_TYPE_NO_LOCATION, at, &[shown]);
+            }
         } else {
             let dot = name
                 .syntax()

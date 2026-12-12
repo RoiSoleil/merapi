@@ -143,9 +143,15 @@ fn restricted_whole_type(
     range: TextRange,
 ) -> Option<Option<(TextRange, String, u32)>> {
     let token = root.token_at_offset(range.start()).right_biased()?;
-    let node = token
+    let mut node = token
         .parent_ancestors()
-        .find(|n| n.kind() == CLASS_TYPE && n.text_range().contains_range(range))?;
+        .find(|n| matches!(n.kind(), CLASS_TYPE | NAME) && n.text_range().contains_range(range))?;
+    while let Some(parent) = node.parent()
+        && parent.kind() == node.kind()
+        && parent.text_range().contains_range(range)
+    {
+        node = parent;
+    }
     if node.descendants().any(|n| n.kind() == TYPE_ARGUMENTS) {
         return Some(None);
     }

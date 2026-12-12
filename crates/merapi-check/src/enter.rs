@@ -6475,6 +6475,103 @@ impl TypeScope<'_> {
         ranges
     }
 
+    pub fn ecj_missing_type(&self, ct: &ast::ClassType) -> Option<(String, Span)> {
+        let name = Self::qualified_type_name(ct);
+        let segments: Vec<String> = name.split('.').map(str::to_string).collect();
+        let ranges = Self::qualified_type_ranges(ct);
+        self.ecj_missing_type_segments(&segments, &ranges, ct.syntax())
+    }
+
+    fn ecj_missing_type_segments(
+        &self,
+        segments: &[String],
+        ranges: &[TextRange],
+        node: &SyntaxNode,
+    ) -> Option<(String, Span)> {
+        let first = segments.first()?;
+        if segments.len() != ranges.len() {
+            return None;
+        }
+        let at = |i: usize| span(self.file_id(), ranges[0].start(), ranges[i].end());
+        let current = match self.lookup_type(first, node) {
+            Lookup::Found(c) => c,
+            Lookup::TypeVar(..) | Lookup::Erroneous | Lookup::Ambiguous(..) => return None,
+            Lookup::NotFound => return self.ecj_missing_package_type(segments, ranges),
+        };
+        let mut current = current;
+        for (i, name) in segments.iter().enumerate().skip(1) {
+            let Some(next) = self.member_type(current, name) else {
+                return Some((segments[..=i].join("."), at(i)));
+            };
+            current = next;
+        }
+        None
+    }
+
+    fn ecj_missing_package_type(
+        &self,
+        segments: &[String],
+        ranges: &[TextRange],
+    ) -> Option<(String, Span)> {
+        let file_data = &self.sources.files[self.file_index];
+        let mut prefix = String::new();
+        for (i, segment) in segments.iter().enumerate() {
+            if i > 0 {
+                prefix.push('.');
+            }
+            prefix.push_str(segment);
+            let internal = prefix.replace('.', "/");
+            if let Some(c) = self
+                .sources
+                .find(self.model, self.file_index, &internal)
+                .or_else(|| self.sources.class_named(file_data.module, &internal))
+            {
+                let mut current = c;
+                for (j, name) in segments.iter().enumerate().skip(i + 1) {
+                    let Some(next) = self.member_type(current, name) else {
+                        return Some((
+                            segments[..=j].join("."),
+                            span(self.file_id(), ranges[0].start(), ranges[j].end()),
+                        ));
+                    };
+                    current = next;
+                }
+                return None;
+            }
+            let source_prefix = format!("{internal}/");
+            let has_sources = self.sources.files.iter().any(|f| {
+                f.module == file_data.module
+                    && (f.package.as_str() == internal
+                        || f.package.as_str().starts_with(&source_prefix))
+            });
+            if has_sources
+                || self
+                    .model
+                    .package_prefix_exists(file_data.module, &internal)
+            {
+                continue;
+            }
+            return Some((
+                prefix,
+                span(self.file_id(), ranges[0].start(), ranges[i].end()),
+            ));
+        }
+        let last = segments.len() - 1;
+        Some((
+            prefix,
+            span(self.file_id(), ranges[0].start(), ranges[last].end()),
+        ))
+    }
+
+    pub fn ecj_missing_annotation_type(
+        &self,
+        segments: &[String],
+        ranges: &[TextRange],
+        node: &SyntaxNode,
+    ) -> Option<(String, Span)> {
+        self.ecj_missing_type_segments(segments, ranges, node)
+    }
+
     fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
         if self.header {
             let outer = self
@@ -7809,22 +7906,30 @@ impl TypeScope<'_> {
                             ecj_site,
                         ) {
                             diagnostics.push(d);
+                        } else if self.sources.options.ecj.active {
+                            if let Some((name, at)) = self.ecj_missing_type(ct) {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::CANT_RESOLVE_TYPE_NO_LOCATION)
+                                        .arg(name)
+                                        .at(at),
+                                );
+                            } else {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                        .arg(Self::qualified_type_name(ct))
+                                        .arg(format!("package {p}"))
+                                        .at(span(
+                                            file,
+                                            ct.syntax().text_range().start(),
+                                            name_tok.text_range().end(),
+                                        )),
+                                );
+                            }
                         } else if !self.model.package_exists(pid) && !has_sources {
                             diagnostics.push(
                                 Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                                     .arg(p)
                                     .at(at),
-                            );
-                        } else if self.sources.options.ecj.active {
-                            diagnostics.push(
-                                Diagnostic::error(messages::CANT_RESOLVE_TYPE)
-                                    .arg(Self::qualified_type_name(ct))
-                                    .arg(format!("package {p}"))
-                                    .at(span(
-                                        file,
-                                        ct.syntax().text_range().start(),
-                                        name_tok.text_range().end(),
-                                    )),
                             );
                         } else {
                             diagnostics.push(
