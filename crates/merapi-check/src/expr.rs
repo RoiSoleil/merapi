@@ -1550,11 +1550,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let mut cargs = self.call_args(mc.args());
         let prev_super = std::mem::replace(&mut self.select_super, matches!(site, Site::Super));
-        let select_pos = name_tok.text_range().start();
         let (mut cands, mut hidden) = match &site {
-            Site::Value(_) => {
+            Site::Value(v) => {
                 let (cands, hidden, captured) = self.method_candidates_at(
-                    select_pos,
+                    v.pos,
                     crate::resolve::CAPTURE_RECEIVER,
                     &site_ty,
                     site_class,
@@ -1594,7 +1593,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     continue;
                 }
                 let (found, _, _) = self.method_candidates_at(
-                    select_pos,
+                    v.pos,
                     crate::resolve::CAPTURE_RECEIVER + 1 + i as u32,
                     b,
                     c,
@@ -2290,6 +2289,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         if cand.is_static() {
+            if self.cx.sources.options.ecj.active {
+                let keys = self.ecj_capture_keys(&ret);
+                self.cx
+                    .sources
+                    .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
+            }
             let mut call = Expr::new(
                 ExprKind::Invoke {
                     kind,
@@ -2354,6 +2359,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         };
+        if self.cx.sources.options.ecj.active {
+            let keys = self.ecj_capture_keys(&ret);
+            self.cx
+                .sources
+                .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
+        }
         let mut out = Expr::new(
             ExprKind::Invoke {
                 kind,
@@ -5616,6 +5627,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .collect(),
         };
         self.identity_type_node(&target, ty.syntax());
+        if self.cx.sources.options.ecj.active && !crate::lambda::is_functional_expr(&inner) {
+            let keys = self.ecj_capture_keys(&target);
+            self.cx.sources.record_ecj_capture(
+                self.cx.scope.file_index,
+                u32::from(ty.syntax().text_range().start()),
+                &keys,
+            );
+        }
         if crate::lambda::is_functional_expr(&inner) {
             if matches!(target, Type::Error) {
                 return Expr::error(pos);

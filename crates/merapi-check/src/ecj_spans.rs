@@ -338,6 +338,20 @@ pub fn documented_fallthrough(sources: &Sources, file: merapi_span::FileId, pos:
     false
 }
 
+fn capture_anchor(root: &SyntaxNode, pos: TextSize) -> Option<TextSize> {
+    let token = root.token_at_offset(pos).right_biased()?;
+    token
+        .parent_ancestors()
+        .take_while(|n| n.text_range().start() <= pos)
+        .find(|n| {
+            matches!(
+                n.kind(),
+                METHOD_CALL | FIELD_ACCESS | METHOD_REF | ARRAY_ACCESS
+            )
+        })
+        .map(|n| n.text_range().start())
+}
+
 pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {
     diagnostics
         .iter()
@@ -352,8 +366,10 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
             };
             let file = &sources.files[file_index];
             if d.args.iter().any(|a| a.contains(crate::expr::CAPTURE_ORD)) {
-                let base =
-                    sources.ecj_capture_base(file_index, u32::from(label.span.range.start()));
+                let start = label.span.range.start();
+                let anchor = capture_anchor(&SyntaxNode::new_root(file.green.clone()), start)
+                    .unwrap_or(start);
+                let base = sources.ecj_capture_base(file_index, u32::from(anchor));
                 for arg in &mut d.args {
                     *arg = capture_ordinals(arg, base);
                 }

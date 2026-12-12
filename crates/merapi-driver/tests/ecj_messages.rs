@@ -8398,6 +8398,84 @@ fn class_type_variable_bound_capture_numbers_restart_per_compilation_unit() {
 }
 
 #[test]
+fn invocation_wildcard_before_method_reference_numbers_captures_in_source_order() {
+    ecj_exact(
+        "interface F { Object m(Host<?> h); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { void m() { java.util.List<?> l = null; Object o = l.get(0); F f = Host::foo; } }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class Host<U extends MissingB> { U foo() { return null; } }
+	                     ^^^^^^^^
+MissingB cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 3)
+	class X { void m() { java.util.List<?> l = null; Object o = l.get(0); F f = Host::foo; } }
+	                                                                            ^^^^^^^^^
+The method foo() from the type Host<capture#2-of ?> refers to the missing type MissingB
+----------
+2 problems (2 errors)
+"#,
+    );
+}
+
+#[test]
+fn field_wildcard_before_method_reference_numbers_captures_in_source_order() {
+    ecj_exact(
+        "interface F { Object m(Host<?> h); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { java.util.List<?> l; void m() { Object o = l.get(0); F f = Host::foo; } }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class Host<U extends MissingB> { U foo() { return null; } }
+	                     ^^^^^^^^
+MissingB cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 3)
+	class X { java.util.List<?> l; void m() { Object o = l.get(0); F f = Host::foo; } }
+	                                                                     ^^^^^^^^^
+The method foo() from the type Host<capture#2-of ?> refers to the missing type MissingB
+----------
+2 problems (2 errors)
+"#,
+    );
+}
+
+#[test]
+fn cast_wildcard_before_method_reference_numbers_captures_in_source_order() {
+    ecj_exact(
+        "interface F { Object m(Host<?> h); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { void m() { Object o = (java.util.List<?>) null; F f = Host::foo; } }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class Host<U extends MissingB> { U foo() { return null; } }
+	                     ^^^^^^^^
+MissingB cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 3)
+	class X { void m() { Object o = (java.util.List<?>) null; F f = Host::foo; } }
+	                                                                ^^^^^^^^^
+The method foo() from the type Host<capture#2-of ?> refers to the missing type MissingB
+----------
+2 problems (2 errors)
+"#,
+    );
+}
+
+#[test]
+fn lambda_capture_before_method_reference_numbers_captures_in_source_order() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "interface F { Object m(Host<?> h); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { void m() { java.util.function.Function<Host<?>,Object> f = h -> h.foo(); F g = Host::foo; } }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert!(
+        lines.iter().any(|l| l
+            == "The method foo() from the type Host<capture#2-of ?> refers to the missing type MissingB"),
+        "{lines:?}"
+    );
+}
+
+#[test]
 fn binary_class_bound_missing_type_is_indirectly_referenced_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

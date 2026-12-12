@@ -1722,6 +1722,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let cap = mt.capture(t);
         self.cx.mref_captures.borrow_mut().insert(key, cap.clone());
+        if pos != TextSize::from(u32::MAX) && self.cx.sources.options.ecj.active {
+            let keys = self.ecj_capture_keys(t);
+            self.cx
+                .sources
+                .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
+        }
         cap
     }
 
@@ -1733,18 +1739,43 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn ecj_capture_wildcards(&self, t: &Type) -> u32 {
-        let Type::Class(c) = t else {
-            return 0;
-        };
-        c.args
-            .iter()
-            .filter(|a| {
-                matches!(a, Type::Wildcard(w)
-                    if !matches!(&**w, Wildcard::Super(b)
-                        if b.class_id() == Some(self.model().object_class())))
-            })
-            .count() as u32
+    pub(crate) fn ecj_capture_keys(&self, t: &Type) -> Vec<u64> {
+        let mut keys = Vec::new();
+        let mut cur = t.clone();
+        while let Type::Class(c) = &cur {
+            for (i, a) in c.args.iter().enumerate() {
+                let Type::Wildcard(w) = a else {
+                    continue;
+                };
+                if let Wildcard::Super(b) = &**w
+                    && b.class_id() == Some(self.model().object_class())
+                {
+                    continue;
+                }
+                let kind = match &**w {
+                    Wildcard::Unbounded => 0u8,
+                    Wildcard::Extends(_) => 1,
+                    Wildcard::Super(_) => 2,
+                };
+                let bound = match &**w {
+                    Wildcard::Extends(b) | Wildcard::Super(b) => format!("{b:?}"),
+                    Wildcard::Unbounded => String::new(),
+                };
+                let mut hasher = std::hash::DefaultHasher::new();
+                std::hash::Hash::hash(&c.class, &mut hasher);
+                std::hash::Hash::hash(&i, &mut hasher);
+                std::hash::Hash::hash(&kind, &mut hasher);
+                std::hash::Hash::hash(&bound, &mut hasher);
+                keys.push(std::hash::Hasher::finish(&hasher));
+            }
+            match &c.outer {
+                Some(o) => cur = o.clone(),
+                None => break,
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        keys
     }
 
     fn mref_missing_owner(
@@ -1939,15 +1970,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.check_synthetic_class(&info.target, pos);
         let desc = info.desc.clone();
         if self.cx.sources.options.ecj.active && !self.speculative {
-            let mut captures = self.ecj_capture_wildcards(q.ty());
+            let mut keys = self.ecj_capture_keys(q.ty());
             for p in desc.params.iter() {
-                captures += self.ecj_capture_wildcards(p);
+                keys.extend(self.ecj_capture_keys(p));
             }
-            self.cx.sources.record_ecj_mref_captures(
-                self.cx.scope.file_index,
-                u32::from(pos),
-                captures,
-            );
+            self.cx
+                .sources
+                .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
         }
         if let Some(class) = self.mref_bad_candidate(&q, m, &desc.params, targs.as_deref()) {
             if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {

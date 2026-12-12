@@ -591,7 +591,7 @@ impl Attr<'_, '_> {
             declared.clone()
         } else {
             let site_ty = match &receiver {
-                Some(r) => self.site_capture(at.range.start(), CAPTURE_RECEIVER, &r.ty),
+                Some(r) => self.site_capture(r.pos, CAPTURE_RECEIVER, &r.ty),
                 None if site == self.cx.class => self.cx.this_type.clone(),
                 None => Type::class(site),
             };
@@ -732,6 +732,12 @@ impl Attr<'_, '_> {
                     whole_at,
                 );
             }
+            if self.cx.sources.options.ecj.active {
+                let keys = self.ecj_capture_keys(&ty);
+                self.cx
+                    .sources
+                    .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
+            }
             let mut e = Expr::new(
                 ExprKind::Field {
                     receiver: Box::new(receiver),
@@ -789,7 +795,13 @@ impl Attr<'_, '_> {
 
     pub fn local_expr(&self, id: LocalId, pos: TextSize) -> Expr {
         let ty = self.locals[id.index()].ty.clone();
-        let mut e = Expr::new(ExprKind::Local(id), ty, pos);
+        let mut e = Expr::new(ExprKind::Local(id), ty.clone(), pos);
+        if self.cx.sources.options.ecj.active {
+            let keys = self.ecj_capture_keys(&ty);
+            self.cx
+                .sources
+                .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
+        }
         e.constant = self.info[id.index()].constant.clone();
         self.cx.sources.record_use(
             crate::unused::Used::Local(self.cx.file, self.locals[id.index()].pos),
