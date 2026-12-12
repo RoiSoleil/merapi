@@ -886,13 +886,7 @@ fn inner_creator(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     }
     let t = p.start();
     type_annotations(p);
-    let restricted = if p.ecj {
-        super::types::restricted_here(p)
-    } else {
-        None
-    };
     ident_or_error(p);
-    super::types::report_restricted(p, restricted);
     if p.at(LT) {
         super::types::diamond_type_arguments(p);
     }

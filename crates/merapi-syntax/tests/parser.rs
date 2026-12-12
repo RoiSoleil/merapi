@@ -1193,6 +1193,7 @@ fn ecj_restricted_supertype_creation_and_permits_entry() {
     assert!(keys("class X { A<String>.permits f; }").is_empty());
     assert!(keys("class X { A.permits.Foo f; }").is_empty());
     assert!(keys("class X { permits<String>.Foo f; }").is_empty());
+    assert!(keys("class X { Object m(Object o) { return o.new permits(); } }").is_empty());
     assert!(keys("class X { Object m(Object o) { return o.new permits<>(); } }").is_empty());
     let javac_keys = |text: &str| -> Vec<&'static str> {
         parse_with(
