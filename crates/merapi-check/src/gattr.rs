@@ -1431,17 +1431,20 @@ impl Attr<'_, '_> {
                         }
                         all_params.extend(params.iter().copied());
                         all_args.extend(c.args.iter().cloned());
+                        let declared_binary =
+                            crate::enter::is_binary_origin_class(self.model(), c.class);
                         let bad = (0..params.len())
                             .find(|&i| {
-                                !self.within_bounds(&c.args[i], params[i], &all_params, &all_args)
+                                !self.within_bounds(
+                                    &c.args[i],
+                                    params[i],
+                                    &all_params,
+                                    &all_args,
+                                    declared_binary,
+                                )
                             })
                             .or_else(|| {
                                 if !c.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
-                                    return None;
-                                }
-                                if !self.syms().ecj
-                                    && c.args.iter().any(|a| self.erroneous_type_arg(a))
-                                {
                                     return None;
                                 }
                                 let mt = self.types().mt?;
@@ -1582,14 +1585,25 @@ impl Attr<'_, '_> {
         var: merapi_model::TypeVarId,
         params: &[merapi_model::TypeVarId],
         args: &[Type],
+        declared_binary: bool,
     ) -> bool {
         if !self.syms().ecj && self.erroneous_type_arg(arg) {
             return true;
         }
         let types = self.types();
         let bounds = types.type_var_bounds(var);
+        let single = bounds.len() == 1;
+        let formal_types: Vec<Type> = params.iter().map(|&v| Type::TypeVar(v)).collect();
         bounds.iter().all(|b| {
             let bound = types.subst(b, params, args);
+            if single
+                && !self.syms().ecj
+                && types.mt.is_some_and(|mt| {
+                    mt.declared_bound_source_erroneous(b, &formal_types, args, declared_binary)
+                })
+            {
+                return true;
+            }
             match arg {
                 Type::Wildcard(w) => match &**w {
                     merapi_model::Wildcard::Extends(u) => {

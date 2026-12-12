@@ -4706,6 +4706,7 @@ impl Sources {
                 class_bound: None,
                 interface_bounds: Box::new([]),
                 requires_identity: false,
+                bound_diagnosed: false,
             });
             if push_names {
                 scope.vars.push((name, id, false));
@@ -4717,12 +4718,14 @@ impl Sources {
             let bounds = p.bounds();
             let mut class_bound = None;
             let mut interface_bounds = Vec::new();
+            let mut bound_diagnosed = false;
             if bounds.is_empty() {
                 class_bound = Some(self.syms.object_type());
             }
             for (j, b) in bounds.iter().enumerate() {
                 let ty = scope.resolve_type(b, diagnostics);
                 if matches!(ty, Type::Error) {
+                    bound_diagnosed = true;
                     if j == 0 {
                         class_bound = Some(self.syms.object_type());
                     }
@@ -4796,6 +4799,7 @@ impl Sources {
             let info = &mut vars[start + i];
             info.class_bound = class_bound;
             info.interface_bounds = interface_bounds.into_boxed_slice();
+            info.bound_diagnosed = bound_diagnosed;
         }
         ids
     }
@@ -4866,6 +4870,7 @@ impl Sources {
                     diagnostics.push(d);
                 }
                 vars[i].class_bound = Some(self.syms.object_type());
+                vars[i].bound_diagnosed = true;
             }
         }
     }
@@ -8539,6 +8544,13 @@ pub fn bad_scope_class_file(
 pub fn is_unresolved_class(model: &Model, class: ClassId) -> bool {
     matches!(model.source(class), ClassSource::Missing)
         && !model.source_requested(model.class_name(class).as_str())
+}
+
+pub fn is_binary_origin_class(model: &Model, class: ClassId) -> bool {
+    matches!(
+        model.source(class),
+        ClassSource::ClassPath(_) | ClassSource::Bytes(_) | ClassSource::Platform
+    )
 }
 
 fn collect_unresolved_classes(model: &Model, t: &Type, out: &mut Vec<ClassId>) {

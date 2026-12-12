@@ -394,6 +394,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn desc_is_binary(&self, target: &Type) -> bool {
+        let Some(class) = self.functional_class(target) else {
+            return false;
+        };
+        let Some(mt) = self.types().mt else {
+            return false;
+        };
+        let Ok(m) = mt.find_descriptor_symbol(class) else {
+            return false;
+        };
+        crate::enter::is_binary_origin_class(self.model(), m.class)
+    }
+
     pub(crate) fn method_descriptor(&self, params: &[Type], ret: &Type) -> Symbol {
         let model = self.model();
         let mut d = String::from("(");
@@ -1359,13 +1372,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ex.clone()
             }
             Some(ex) => {
+                let desc_binary = self.desc_is_binary(&info.target);
                 let same = ex.iter().zip(info.desc.params.iter()).all(|(a, b)| {
                     if self.syms().ecj {
                         matches!(a, Type::Error)
                             || (!matches!(b, Type::Error) && self.types().is_same_type(a, b))
                     } else {
-                        crate::enter::is_erroneous_type(self.model(), a)
-                            || self.types().is_same_type(a, b)
+                        let a = crate::enter::unresolved_to_error(self.model(), a);
+                        let b = if desc_binary {
+                            b.clone()
+                        } else {
+                            crate::enter::unresolved_to_error(self.model(), b)
+                        };
+                        self.types().is_same_type(&a, &b)
                     }
                 });
                 if !same {
@@ -2334,8 +2353,20 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
         }
         let param_types = match &self.explicit {
             Some(ex) => {
+                let desc_binary = self.env.desc_is_binary(&info.target);
                 for (a, b) in desc.params.iter().zip(ex.iter()) {
-                    if !matches!(b, Type::Error) && !cx.is_same_type(a, b) {
+                    let same = if self.env.syms().ecj {
+                        matches!(b, Type::Error) || cx.is_same_type(a, b)
+                    } else {
+                        let a = if desc_binary {
+                            a.clone()
+                        } else {
+                            crate::enter::unresolved_to_error(self.env.model(), a)
+                        };
+                        let b = crate::enter::unresolved_to_error(self.env.model(), b);
+                        cx.is_same_type(&a, &b)
+                    };
+                    if !same {
                         return Err(MethodCheckDetail::functional(
                             pos,
                             format!(

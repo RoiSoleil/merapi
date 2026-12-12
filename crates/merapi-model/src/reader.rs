@@ -276,6 +276,7 @@ impl<'m> Reader<'m> {
                 class_bound: None,
                 interface_bounds: Box::new([]),
                 requires_identity: false,
+                bound_diagnosed: false,
             });
         }
         (start, self.type_vars.len())

@@ -557,6 +557,7 @@ errors/cant-resolve-this-site
 errors/cant-resolve-type
 errors/cant-resolve-var
 errors/capture-erroneous-bounds
+errors/capture-erroneous-bounds-positions
 errors/capture-where-after-message
 errors/case-label-definite-assignment
 errors/case-underscore-guard
@@ -695,6 +696,7 @@ errors/intersection-bound-weaker-access
 errors/jumps
 errors/lambda-constant-return-ambiguity
 errors/lambda-diamond-captured-arg
+errors/lambda-erroneous-params
 errors/lambda-flow
 errors/lambda-functional-anno
 errors/lambda-pending-call-thrown
