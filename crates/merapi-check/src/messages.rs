@@ -1688,6 +1688,22 @@ pub const INVALID_PERMITS_CLAUSE_INTERFACE: MessageKey = MessageKey {
     raw: "compiler.err.invalid.permits.clause: {0:frag}",
 };
 
+pub const PERMITTED_TYPE_OUTSIDE_OF_MODULE: MessageKey = MessageKey {
+    code: "M2283",
+    merapi: "Permitted type {0} in a named module {1} should be declared in the same module {1} of declaring type {2}",
+    javac: "Permitted type {0} in a named module {1} should be declared in the same module {1} of declaring type {2}",
+    ecj: "Permitted type {0} in a named module {1} should be declared in the same module {1} of declaring type {2}",
+    raw: "",
+};
+
+pub const PERMITTED_TYPE_OUTSIDE_OF_PACKAGE: MessageKey = MessageKey {
+    code: "M2284",
+    merapi: "Permitted type {0} in an unnamed module should be declared in the same package {1} of declaring type {2}",
+    javac: "Permitted type {0} in an unnamed module should be declared in the same package {1} of declaring type {2}",
+    ecj: "Permitted type {0} in an unnamed module should be declared in the same package {1} of declaring type {2}",
+    raw: "",
+};
+
 pub const ANNOTATION_DECL_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     code: "M2600",
     merapi: "annotation interface declaration not allowed here",

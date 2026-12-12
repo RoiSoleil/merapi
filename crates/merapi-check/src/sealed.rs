@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, Flags, Type};
+use merapi_model::{ClassId, Flags, ModuleId, Type};
 use merapi_span::Span;
 use merapi_syntax::ast::{self, AstNode};
 
@@ -64,6 +64,41 @@ fn sup_ref_span(cx: &ClassCx<'_>, sup: ClassId, fallback: Span) -> Span {
     fallback
 }
 
+fn proximity_diagnostic(cx: &ClassCx<'_>, sub: ClassId, at: Span) -> Option<Diagnostic> {
+    let model = cx.model;
+    if model.class_package(sub) == model.class_package(cx.class) {
+        return None;
+    }
+    let module = model.class_module(cx.class);
+    let sub_name = cx.types.simple_name(sub);
+    let sealed_name = cx.types.simple_name(cx.class);
+    if module == ModuleId::UNNAMED {
+        let package = model.package_name(model.class_package(cx.class));
+        let package = if package.as_str().is_empty() {
+            "default".to_string()
+        } else {
+            package.as_str().replace('/', ".")
+        };
+        Some(
+            Diagnostic::error(messages::PERMITTED_TYPE_OUTSIDE_OF_PACKAGE)
+                .arg(sub_name)
+                .arg(package)
+                .arg(sealed_name)
+                .at(at),
+        )
+    } else if model.class_module(sub) != module {
+        Some(
+            Diagnostic::error(messages::PERMITTED_TYPE_OUTSIDE_OF_MODULE)
+                .arg(sub_name)
+                .arg(model.module_name(module).as_str().to_string())
+                .arg(sealed_name)
+                .at(at),
+        )
+    } else {
+        None
+    }
+}
+
 pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let sources = cx.sources;
@@ -93,6 +128,10 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                 let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
                     continue;
                 };
+                let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
+                if ecj && let Some(diagnostic) = proximity_diagnostic(cx, sub, at) {
+                    out.push(diagnostic);
+                }
                 let direct = model.complete(sub).is_ok_and(|i| {
                     i.superclass
                         .iter()
@@ -127,12 +166,21 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                             .arg(detail)
                             .arg(cx.types.simple_name(sub))
                             .arg(crate::lints::qualified_name(model, cx.class))
-                            .at(node_span(
-                                cx.file,
-                                crate::attr::start(t.syntax()),
-                                t.syntax(),
-                            )),
+                            .at(at),
                     );
+                }
+            }
+        }
+    } else if ecj {
+        if let Some(clause) = sources.permits_clause(index) {
+            let scope = sources.type_scope(model, index);
+            for t in clause.types() {
+                let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
+                    continue;
+                };
+                let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
+                if let Some(diagnostic) = proximity_diagnostic(cx, sub, at) {
+                    out.push(diagnostic);
                 }
             }
         }
