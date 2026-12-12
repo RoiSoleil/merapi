@@ -193,6 +193,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) ecj_inferred: rustc_hash::FxHashMap<TextSize, (Type, bool)>,
     pub signature_types: bool,
     pub(crate) identity_new: Option<SyntaxNode>,
+    pub(crate) ecj_decl_ctor: Option<(bool, Option<Span>)>,
     pub(crate) upcast_pos: rustc_hash::FxHashMap<TextSize, TextSize>,
     pub(crate) diamond_at: Option<Span>,
     pub serializable_ctx: bool,
@@ -320,6 +321,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ecj_inferred: Default::default(),
             signature_types: false,
             identity_new: None,
+            ecj_decl_ctor: None,
             upcast_pos: Default::default(),
             diamond_at: None,
             serializable_ctx: cx

@@ -3391,3 +3391,19 @@ pub const VOID_ARRAY_TYPE: MessageKey = MessageKey {
     ecj: "void[] is an invalid type",
     raw: "compiler.err.void.not.allowed.here",
 };
+
+pub const MISSING_TYPE_IN_METHOD: MessageKey = MessageKey {
+    code: "M3053",
+    merapi: "The method {1}({2}) from the type {0} refers to the missing type {3}",
+    javac: "The method {1}({2}) from the type {0} refers to the missing type {3}",
+    ecj: "The method {1}({2}) from the type {0} refers to the missing type {3}",
+    raw: "",
+};
+
+pub const MISSING_TYPE_IN_CONSTRUCTOR: MessageKey = MessageKey {
+    code: "M3054",
+    merapi: "The constructor {0}({1}) refers to the missing type {2}",
+    javac: "The constructor {0}({1}) refers to the missing type {2}",
+    ecj: "The constructor {0}({1}) refers to the missing type {2}",
+    raw: "",
+};

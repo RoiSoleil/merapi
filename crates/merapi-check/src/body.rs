@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use merapi_diag::Diagnostic;
 use merapi_model::{Flags, Model, Type};
-use merapi_span::{Symbol, TextSize};
+use merapi_span::{Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
@@ -124,6 +124,25 @@ pub fn default_constructor(
             attr.enum_super_call(pos, at)
         } else {
             attr.select_super = true;
+            let name_span = match cx.sources.decl(cx.index) {
+                Some(ast::TypeDecl::ClassDecl(d)) => {
+                    d.name().map(|t| Span::new(cx.file, t.text_range()))
+                }
+                Some(ast::TypeDecl::InterfaceDecl(d)) => {
+                    d.name().map(|t| Span::new(cx.file, t.text_range()))
+                }
+                Some(ast::TypeDecl::EnumDecl(d)) => {
+                    d.name().map(|t| Span::new(cx.file, t.text_range()))
+                }
+                Some(ast::TypeDecl::RecordDecl(d)) => {
+                    d.name().map(|t| Span::new(cx.file, t.text_range()))
+                }
+                Some(ast::TypeDecl::AnnotationTypeDecl(d)) => {
+                    d.name().map(|t| Span::new(cx.file, t.text_range()))
+                }
+                _ => None,
+            };
+            attr.ecj_decl_ctor = Some((true, name_span));
             let call = attr.resolve_ctor_call(sup, Vec::new(), pos, at);
             attr.select_super = false;
             call
@@ -321,6 +340,13 @@ pub fn method(
             attr.compact_at = Some(crate::enter::token_span(cx.file, &tok));
         }
     }
+    let implicit_ctor_span = match (name_pos, &params_node) {
+        (Some(s), Some(pl)) => Some(Span::new(
+            cx.file,
+            TextRange::new(s, pl.syntax().text_range().end()),
+        )),
+        _ => None,
+    };
     if let Some(list) = params_node {
         attr.method_params = true;
         for (i, p) in list.params().enumerate() {
@@ -450,6 +476,7 @@ pub fn method(
                         attr.enum_super_call(body_pos, at)
                     } else {
                         attr.select_super = true;
+                        attr.ecj_decl_ctor = Some((true, implicit_ctor_span));
                         let call = attr.resolve_ctor_call(sup, Vec::new(), body_pos, at);
                         attr.select_super = false;
                         call

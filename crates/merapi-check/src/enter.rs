@@ -6583,6 +6583,10 @@ impl TypeScope<'_> {
         )
     }
 
+    pub fn ecj_preserved_type(&self, ty: &ast::Type) -> Type {
+        self.with_force_preserve(|| self.resolve_type(ty, &mut Vec::new()))
+    }
+
     fn is_unresolved_class(&self, class: ClassId) -> bool {
         is_unresolved_class(self.model, class)
     }
