@@ -1612,8 +1612,8 @@ pub(crate) fn formal_parameters(
         Some(EcjUnnamedLambda::NamedPrimThenUnnamedRef { first_off, .. }) => {
             (Some(p.nth_text(first_off)), None)
         }
-        Some(EcjUnnamedLambda::RefNamedThenPrim { last_off, .. }) => {
-            (None, Some(p.nth_text(last_off)))
+        Some(EcjUnnamedLambda::DisplacedRefThenPrim { token_off, .. }) => {
+            (None, Some(p.nth_text(token_off)))
         }
         _ => (None, None),
     };
@@ -1740,6 +1740,11 @@ pub(crate) fn formal_parameters(
                                     | EcjUnnamedLambda::DeclFallback { .. }
                                     | EcjUnnamedLambda::NamedPrimThenUnnamedRef { .. }
                                     | EcjUnnamedLambda::RefUnnamedThenPrim { .. }
+                                    | EcjUnnamedLambda::ScopedList { .. }
+                                    | EcjUnnamedLambda::RefSuffixExpr { .. }
+                                    | EcjUnnamedLambda::PrimMixedRefExpr { .. }
+                                    | EcjUnnamedLambda::WholeListExpr
+                                    | EcjUnnamedLambda::PrimExprArrow { .. }
                                     | EcjUnnamedLambda::MultiFinalPrimHead { .. }
                             )
                         ),
@@ -1874,15 +1879,9 @@ pub(crate) fn formal_parameters(
             EcjUnnamedLambda::DeclFallback {
                 comma_delete: None, ..
             }
-            | EcjUnnamedLambda::ElidedWithModifiers => {}
-            EcjUnnamedLambda::RefVarargsExpr { span_start } => {
-                p.push_error_force_args(
-                    merapi_span::TextRange::new(span_start, range.end()),
-                    messages::EXPECTED_INSTEAD_TOKENS,
-                    vec!["TypeElidedUnnamedFormalParameter".to_string()],
-                );
-            }
-            EcjUnnamedLambda::RefArrayVarargsBlock { expected_start, .. } => {
+            | EcjUnnamedLambda::ElidedWithModifiers
+            | EcjUnnamedLambda::RefSuffixExpr { .. } => {}
+            EcjUnnamedLambda::ScopedList { expected_start, .. } => {
                 p.push_error_force_args(
                     merapi_span::TextRange::new(expected_start, range.end()),
                     messages::EXPECTED_INSTEAD_TOKENS,
@@ -1948,24 +1947,40 @@ pub(crate) fn formal_parameters(
                     push_expected_on(p, arrow, "->", ";");
                 }
             }
-            EcjUnnamedLambda::RefNamedThenPrim {
+            EcjUnnamedLambda::PrimMixedRefExpr { comma } => {
+                push_expected_on(p, comma, ",", "&");
+            }
+            EcjUnnamedLambda::WholeListExpr => {
+                p.push_error_force_args(
+                    merapi_span::TextRange::new(start_range.start(), range.end()),
+                    messages::EXPECTED_INSTEAD_TOKENS,
+                    vec!["TypeElidedUnnamedFormalParameter".to_string()],
+                );
+            }
+            EcjUnnamedLambda::PrimExprArrow { final_range } => {
+                if let Some(final_range) = final_range {
+                    push_delete_token(p, final_range, "final");
+                }
+            }
+            EcjUnnamedLambda::DisplacedRefThenPrim {
                 displaced,
-                last,
+                token,
                 second_start,
                 expr_body,
                 ..
             } => {
                 let last_text = special_last_text.unwrap_or("");
-                if displaced.start() < last.start() {
+                if last_text == "@" {
                     p.push_error_force(displaced, messages::MISPLACED_CONSTRUCTS);
-                    push_expected_after(p, last, last_text, "(");
+                    push_expected_on(p, token, "@", "<");
+                } else if displaced.start() < token.start() {
+                    p.push_error_force(displaced, messages::MISPLACED_CONSTRUCTS);
+                    push_expected_after(p, token, last_text, "(");
                 } else {
-                    push_expected_after(p, last, last_text, "(");
+                    push_expected_after(p, token, last_text, "(");
                     p.push_error_force(displaced, messages::MISPLACED_CONSTRUCTS);
                 }
-                if expr_body {
-                    push_expected_on(p, p.current_range(), "->", "-");
-                } else {
+                if !expr_body {
                     p.push_error_force_args(
                         merapi_span::TextRange::new(second_start, range.end()),
                         messages::EXPECTED_INSTEAD_TOKENS,
@@ -2765,7 +2780,7 @@ fn body_insert_name(kind: BodyKind) -> Option<&'static str> {
     }
 }
 
-fn push_insert_to_complete(
+pub(super) fn push_insert_to_complete(
     p: &mut Parser<'_>,
     range: merapi_span::TextRange,
     arg0: &str,
@@ -2786,7 +2801,12 @@ fn push_delete_token(p: &mut Parser<'_>, range: merapi_span::TextRange, text: &s
     );
 }
 
-fn push_expected_on(p: &mut Parser<'_>, range: merapi_span::TextRange, text: &str, expected: &str) {
+pub(super) fn push_expected_on(
+    p: &mut Parser<'_>,
+    range: merapi_span::TextRange,
+    text: &str,
+    expected: &str,
+) {
     p.push_error_force_args(
         range,
         messages::EXPECTED,
@@ -2812,7 +2832,7 @@ fn push_expected_after(
     );
 }
 
-fn push_invalid_token(
+pub(super) fn push_invalid_token(
     p: &mut Parser<'_>,
     range: merapi_span::TextRange,
     text: &str,

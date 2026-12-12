@@ -466,6 +466,22 @@ fn scan_type_arguments(p: &Parser<'_>, mut n: usize) -> Option<usize> {
 }
 
 pub(crate) fn scan_type(p: &Parser<'_>, n: usize) -> Option<usize> {
+    Some(scan_dimensions(p, scan_base_type(p, n)?))
+}
+
+fn scan_dimensions(p: &Parser<'_>, mut n: usize) -> usize {
+    loop {
+        let after = skip_annotations(p, n);
+        if p.nth_at(after, L_BRACK) && p.nth_at(after + 1, R_BRACK) {
+            n = after + 2;
+        } else {
+            break;
+        }
+    }
+    n
+}
+
+fn scan_base_type(p: &Parser<'_>, n: usize) -> Option<usize> {
     let mut n = skip_annotations(p, n);
     let kind = p.nth(n);
     if kind.is_primitive_type() {
@@ -487,14 +503,6 @@ pub(crate) fn scan_type(p: &Parser<'_>, n: usize) -> Option<usize> {
         }
     } else {
         return None;
-    }
-    loop {
-        let after = skip_annotations(p, n);
-        if p.nth_at(after, L_BRACK) && p.nth_at(after + 1, R_BRACK) {
-            n = after + 2;
-        } else {
-            break;
-        }
     }
     Some(n)
 }
@@ -535,10 +543,12 @@ pub(crate) enum EcjUnnamedLambda {
         comma_delete: Option<merapi_span::TextRange>,
     },
     ElidedWithModifiers,
-    RefVarargsExpr {
-        span_start: merapi_span::TextSize,
+    WholeListExpr,
+    RefSuffixExpr {
+        suffix: merapi_span::TextRange,
+        list: merapi_span::TextRange,
     },
-    RefArrayVarargsBlock {
+    ScopedList {
         expected_start: merapi_span::TextSize,
         insert_bracket: bool,
     },
@@ -561,10 +571,16 @@ pub(crate) enum EcjUnnamedLambda {
         comma: merapi_span::TextRange,
         expr_body: bool,
     },
-    RefNamedThenPrim {
+    PrimMixedRefExpr {
+        comma: merapi_span::TextRange,
+    },
+    PrimExprArrow {
+        final_range: Option<merapi_span::TextRange>,
+    },
+    DisplacedRefThenPrim {
         displaced: merapi_span::TextRange,
-        last_off: usize,
-        last: merapi_span::TextRange,
+        token_off: usize,
+        token: merapi_span::TextRange,
         second_start: merapi_span::TextSize,
         expr_body: bool,
     },
@@ -587,12 +603,14 @@ impl EcjUnnamedLambda {
             | EcjUnnamedLambda::RefVarargsDelete { .. }
             | EcjUnnamedLambda::RefVarargsExpected { .. }
             | EcjUnnamedLambda::PrimMixedRefExpected { .. }
-            | EcjUnnamedLambda::RefNamedThenPrim { .. } => &[(")", "Expression")],
-            EcjUnnamedLambda::RefArrayVarargsBlock {
+            | EcjUnnamedLambda::DisplacedRefThenPrim {
+                expr_body: false, ..
+            } => &[(")", "Expression")],
+            EcjUnnamedLambda::ScopedList {
                 insert_bracket: true,
                 ..
             } => &[("]", "Expression"), (")", "Expression")],
-            EcjUnnamedLambda::RefArrayVarargsBlock {
+            EcjUnnamedLambda::ScopedList {
                 insert_bracket: false,
                 ..
             } => &[(")", "Expression")],
@@ -610,6 +628,8 @@ struct MixParam {
     final_range: Option<merapi_span::TextRange>,
     varargs: bool,
     dims: usize,
+    marker_dimension: Option<usize>,
+    ref_suffix: Option<usize>,
     generic: bool,
     dot: bool,
     name: Option<merapi_span::TextRange>,
@@ -637,6 +657,8 @@ fn mix_param(p: &Parser<'_>, pos: usize) -> Option<MixParam> {
     let prim = p.nth(i).is_primitive_type() || p.nth(i) == VOID_KW;
     let mut varargs = false;
     let mut dims = 0usize;
+    let mut marker_dimension = None;
+    let mut ref_suffix = None;
     let mut generic = false;
     let mut dot = false;
     let type_end;
@@ -659,19 +681,26 @@ fn mix_param(p: &Parser<'_>, pos: usize) -> Option<MixParam> {
         }
         type_end = i;
     } else if p.nth(i) == IDENT {
-        let end = scan_type(p, i)?;
+        let base = scan_base_type(p, i)?;
+        let end = scan_dimensions(p, base);
+        marker_dimension = p.nth_at(base, AT).then_some(base);
         let mut angle = 0i32;
         for k in i..end {
             match p.nth(k) {
                 LT => {
+                    ref_suffix.get_or_insert(k);
                     angle += 1;
                     generic = true;
                 }
                 GT => angle -= 1,
                 DOT if angle == 0 => dot = true,
-                L_BRACK if angle == 0 => dims += 1,
+                L_BRACK if k >= base => dims += 1,
+                AT | L_PAREN if k > base => marker_dimension = None,
                 _ => {}
             }
+        }
+        if base < end {
+            ref_suffix.get_or_insert(base);
         }
         type_end = end;
         i = end;
@@ -701,11 +730,47 @@ fn mix_param(p: &Parser<'_>, pos: usize) -> Option<MixParam> {
         final_range,
         varargs,
         dims,
+        marker_dimension,
+        ref_suffix,
         generic,
         dot,
         name,
         next: i,
     })
+}
+
+fn list_repair(p: &Parser<'_>, close: usize, first: &MixParam) -> EcjUnnamedLambda {
+    let body = close + 2;
+    if !p.nth_at(body, L_BRACE) && p.nth_at(body + 1, SEMICOLON) {
+        return EcjUnnamedLambda::WholeListExpr;
+    }
+    if first.varargs && !first.prim && first.type_end == first.type_start + 1 {
+        return EcjUnnamedLambda::RefVarargsDelete {
+            range: merapi_span::TextRange::new(
+                p.nth_range(first.type_end).start(),
+                p.nth_range(close).end(),
+            ),
+        };
+    }
+    let plain = first.dims == 1 && first.ref_suffix.is_some_and(|k| p.nth_at(k, L_BRACK));
+    if !plain
+        && !p.nth_at(body, L_BRACE)
+        && let Some(suffix) = first.ref_suffix
+    {
+        return EcjUnnamedLambda::RefSuffixExpr {
+            suffix: merapi_span::TextRange::new(
+                p.nth_range(suffix).start(),
+                p.nth_range(close + 1).end(),
+            ),
+            list: merapi_span::TextRange::new(p.nth_range(1).start(), p.nth_range(close).end()),
+        };
+    }
+    EcjUnnamedLambda::ScopedList {
+        expected_start: p
+            .nth_range(if plain { first.type_end - 1 } else { 1 })
+            .start(),
+        insert_bracket: plain,
+    }
 }
 
 fn ecj_mixed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
@@ -721,25 +786,8 @@ fn ecj_mixed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
         if first.has_at || first.has_final || !first.varargs || first.name.is_some() {
             return None;
         }
-        if expr_body {
-            if first.prim && first.dims > 0 {
-                return None;
-            }
-            return Some(EcjUnnamedLambda::RefVarargsExpr {
-                span_start: p.nth_range(0).start(),
-            });
-        }
-        if !first.prim && first.dims > 0 {
-            let plain = !first.generic && first.dims == 1;
-            let expected_start = if plain {
-                p.nth_range(first.type_end - 1).start()
-            } else {
-                p.nth_range(first.type_start).start()
-            };
-            return Some(EcjUnnamedLambda::RefArrayVarargsBlock {
-                expected_start,
-                insert_bracket: plain,
-            });
+        if expr_body || !first.prim && first.dims > 0 {
+            return Some(list_repair(p, first.next, &first));
         }
         return None;
     }
@@ -813,6 +861,59 @@ fn ecj_mixed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
         return Some(EcjUnnamedLambda::RefUnnamedThenPrim { comma, expr_body });
     }
     if !first.prim
+        && first.name.is_none()
+        && !first.has_final
+        && !first.varargs
+        && (first.dims > 0 || first.generic)
+        && second.prim
+        && second.name.is_none()
+        && !second.has_at
+        && !second.has_final
+        && !second.varargs
+        && second.dims == 0
+    {
+        if !first.generic
+            && let Some(at) = first.marker_dimension
+        {
+            return Some(EcjUnnamedLambda::DisplacedRefThenPrim {
+                displaced: merapi_span::TextRange::new(p.nth_range(1).start(), comma.end()),
+                token_off: at,
+                token: p.nth_range(at),
+                second_start: p.nth_range(second.type_start).start(),
+                expr_body,
+            });
+        }
+        return Some(list_repair(p, second.next, &first));
+    }
+    if first.prim
+        && first.name.is_none()
+        && !first.has_final
+        && first.dims == 0
+        && !first.varargs
+        && !second.prim
+        && second.name.is_none()
+        && !second.has_at
+        && !second.has_final
+        && !second.varargs
+        && expr_body
+    {
+        return Some(EcjUnnamedLambda::PrimMixedRefExpr { comma });
+    }
+    if first.prim
+        && first.name.is_none()
+        && !first.has_final
+        && !first.varargs
+        && second.prim
+        && second.name.is_none()
+        && !second.has_at
+        && !second.has_final
+        && !second.varargs
+        && second.dims == 0
+        && expr_body
+    {
+        return Some(list_repair(p, second.next, &first));
+    }
+    if !first.prim
         && first.name.is_some()
         && !first.has_at
         && !first.has_final
@@ -828,10 +929,10 @@ fn ecj_mixed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
     {
         let displaced =
             merapi_span::TextRange::new(p.nth_range(first.type_start).start(), comma.end());
-        return Some(EcjUnnamedLambda::RefNamedThenPrim {
+        return Some(EcjUnnamedLambda::DisplacedRefThenPrim {
             displaced,
-            last_off: first.type_end - 1,
-            last: p.nth_range(first.type_end - 1),
+            token_off: first.type_end - 1,
+            token: first_last,
             second_start: p.nth_range(second.type_start).start(),
             expr_body,
         });
@@ -1051,7 +1152,19 @@ pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda
             },
         });
     }
-    if !p.nth_at(pos, ARROW) || !p.nth_at(pos + 1, L_BRACE) {
+    if !p.nth_at(pos, ARROW) {
+        return None;
+    }
+    if !p.nth_at(pos + 1, L_BRACE) {
+        if all_prim && count == 1 && !any_at_final && super::exprs::can_start_expr(p.nth(pos + 1)) {
+            return Some(EcjUnnamedLambda::PrimExprArrow {
+                final_range: if first_has_at {
+                    None
+                } else {
+                    first_final_range
+                },
+            });
+        }
         return None;
     }
     if let Some((simple, ellipsis, span_start)) = ref_varargs {

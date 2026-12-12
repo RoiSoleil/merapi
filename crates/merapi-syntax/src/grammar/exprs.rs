@@ -2,8 +2,9 @@ use super::decls::{BodyCtx, BodyKind, ParamCtx, annotation, class_body, formal_p
 use super::ident_or_error;
 use super::stmts::{block_named, par_expr, switch_block};
 use super::types::{
-    ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt, ecj_unnamed_lambda_scan,
-    is_parameterized_type_prefix, parse_type, type_annotations, type_arguments,
+    EcjUnnamedLambda, ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt,
+    ecj_unnamed_lambda_scan, is_parameterized_type_prefix, parse_type, type_annotations,
+    type_arguments,
 };
 use crate::SyntaxKind::{self, *};
 use crate::literals::{self, FloatLiteralError, IntLiteralError};
@@ -1113,15 +1114,49 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
         }
         params.complete(p, LAMBDA_PARAMETERS);
     }
+    let repair = unnamed_lambda.map(|header| (header, p.current_range()));
     p.expect(ARROW);
     if p.at(L_BRACE) {
         block_named(p, "Block", "Block");
     } else {
-        with_expr_completion(p, |p| expr(p, Ctx::default()));
+        let body = with_expr_completion(p, |p| expr(p, Ctx::default()));
+        if let Some(EcjUnnamedLambda::RefSuffixExpr { suffix, list }) = unnamed_lambda {
+            let assignment = body.is_some_and(|cm| cm.kind() == ASSIGN_EXPR);
+            let (range, expected) = if assignment {
+                (list, "TypeElidedUnnamedFormalParameter")
+            } else {
+                (suffix, ")")
+            };
+            p.push_error_force_args(
+                range,
+                messages::EXPECTED_INSTEAD_TOKENS,
+                vec![expected.to_string()],
+            );
+            if assignment {
+                super::decls::push_insert_to_complete(p, p.prev_range(), ")", "Expression");
+            }
+        } else if let Some((
+            EcjUnnamedLambda::PrimExprArrow { .. }
+            | EcjUnnamedLambda::PrimMixedRefExpr { .. }
+            | EcjUnnamedLambda::DisplacedRefThenPrim { .. },
+            arrow,
+        )) = repair
+        {
+            if body.is_some_and(|cm| matches!(cm.kind(), ASSIGN_EXPR | LAMBDA_EXPR)) {
+                super::decls::push_invalid_token(p, arrow, "->", "(");
+                super::decls::push_insert_to_complete(p, p.prev_range(), ")", "Expression");
+            } else {
+                super::decls::push_expected_on(p, arrow, "->", "-");
+            }
+        }
     }
     let cm = m.complete(p, LAMBDA_EXPR);
     if let Some(unnamed) = unnamed_lambda
-        && p.prev_kind() == R_BRACE
+        && (p.prev_kind() == R_BRACE
+            || matches!(
+                unnamed,
+                EcjUnnamedLambda::ScopedList { .. } | EcjUnnamedLambda::RefVarargsDelete { .. }
+            ))
     {
         let anchor = if p.at(R_PAREN) {
             p.current_range()

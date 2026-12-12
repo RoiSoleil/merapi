@@ -7135,6 +7135,238 @@ fn ecj_unnamed_lambda_parameter_with_block_body_reports_like_ecj_parser() {
 }
 
 #[test]
+fn ecj_unnamed_lambda_expression_repairs_preserve_ranges() {
+    ecj_exact(
+        r#"class T {
+void m0() { Object o = (int[]...) -> 1; }
+void m1() { Object o = (int @Deprecated []...) -> 1; }
+void m2() { Object o = (String @Deprecated [][], int) -> "s"; }
+void m3() { Object o = (int) -> x -> x; }
+void m4() { Object o = (int) -> i=2; }
+void m5() { Object o = (String [] @Deprecated [], int) -> "s"; }
+void m6() { Object o = (int) -> x == y; }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	void m0() { Object o = (int[]...) -> 1; }
+	                       ^^^^^^^^^^
+Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead
+----------
+2. ERROR in T.java (at line 3)
+	void m1() { Object o = (int @Deprecated []...) -> 1; }
+	                       ^^^^^^^^^^^^^^^^^^^^^^^
+Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead
+----------
+3. ERROR in T.java (at line 4)
+	void m2() { Object o = (String @Deprecated [][], int) -> "s"; }
+	                        ^^^^^^^^^^^^^^^^^^^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+4. ERROR in T.java (at line 4)
+	void m2() { Object o = (String @Deprecated [][], int) -> "s"; }
+	                               ^
+Syntax error on token "@", < expected
+----------
+5. ERROR in T.java (at line 4)
+	void m2() { Object o = (String @Deprecated [][], int) -> "s"; }
+	                                                      ^^
+Syntax error on token "->", - expected
+----------
+6. ERROR in T.java (at line 5)
+	void m3() { Object o = (int) -> x -> x; }
+	                             ^^
+Syntax error on token "->", invalid (
+----------
+7. ERROR in T.java (at line 5)
+	void m3() { Object o = (int) -> x -> x; }
+	                                     ^
+Syntax error, insert ")" to complete Expression
+----------
+8. ERROR in T.java (at line 6)
+	void m4() { Object o = (int) -> i=2; }
+	                             ^^
+Syntax error on token "->", invalid (
+----------
+9. ERROR in T.java (at line 6)
+	void m4() { Object o = (int) -> i=2; }
+	                                  ^
+Syntax error, insert ")" to complete Expression
+----------
+10. ERROR in T.java (at line 7)
+	void m5() { Object o = (String [] @Deprecated [], int) -> "s"; }
+	                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead
+----------
+11. ERROR in T.java (at line 8)
+	void m6() { Object o = (int) -> x == y; }
+	                             ^^
+Syntax error on token "->", - expected
+----------
+11 problems (11 errors)
+"#,
+    );
+}
+
+#[test]
+fn ecj_unnamed_lambda_body_repairs_preserve_ranges() {
+    ecj_exact(
+        r#"class T {
+void m0() { Object o = (String s, int) -> x -> {}; }
+void m1() { Object o = (String s, int) -> a = new int[] {1,2}; }
+void m2() { Object o = (String @A [] @B [], int) -> 1; }
+void m3() { Object o = (int[]...) -> 1+2; }
+void m4() { Object o = (int, String) -> x -> x; }
+void m5() { Object o = (String s, int) -> new int[] {1,2}; }
+void m6() { Object o = (long @A []...) -> f(); }
+void m7() { Object o = (int, String[]) -> a = 2; }
+void m8() { Object o = (String @A [] @B [], int) -> 1+2; }
+void m9() { Object o = (String @A [] @B [], int) -> i=2; }
+void m10() { Object o = (String...) -> f(); }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	void m0() { Object o = (String s, int) -> x -> {}; }
+	                        ^^^^^^
+Syntax error on token "String", ( expected after this token
+----------
+2. ERROR in T.java (at line 2)
+	void m0() { Object o = (String s, int) -> x -> {}; }
+	                        ^^^^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+3. ERROR in T.java (at line 2)
+	void m0() { Object o = (String s, int) -> x -> {}; }
+	                                       ^^
+Syntax error on token "->", invalid (
+----------
+4. ERROR in T.java (at line 2)
+	void m0() { Object o = (String s, int) -> x -> {}; }
+	                                                ^
+Syntax error, insert ")" to complete Expression
+----------
+5. ERROR in T.java (at line 3)
+	void m1() { Object o = (String s, int) -> a = new int[] {1,2}; }
+	                        ^^^^^^
+Syntax error on token "String", ( expected after this token
+----------
+6. ERROR in T.java (at line 3)
+	void m1() { Object o = (String s, int) -> a = new int[] {1,2}; }
+	                        ^^^^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+7. ERROR in T.java (at line 3)
+	void m1() { Object o = (String s, int) -> a = new int[] {1,2}; }
+	                                       ^^
+Syntax error on token "->", invalid (
+----------
+8. ERROR in T.java (at line 3)
+	void m1() { Object o = (String s, int) -> a = new int[] {1,2}; }
+	                                                            ^
+Syntax error, insert ")" to complete Expression
+----------
+9. ERROR in T.java (at line 4)
+	void m2() { Object o = (String @A [] @B [], int) -> 1; }
+	                       ^^^^^^^^^^^^^^^^^^^^^^^^^
+Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead
+----------
+10. ERROR in T.java (at line 5)
+	void m3() { Object o = (int[]...) -> 1+2; }
+	                        ^^^^^^^^^
+Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead
+----------
+11. ERROR in T.java (at line 5)
+	void m3() { Object o = (int[]...) -> 1+2; }
+	                                       ^
+Syntax error, insert ")" to complete Expression
+----------
+12. ERROR in T.java (at line 6)
+	void m4() { Object o = (int, String) -> x -> x; }
+	                           ^
+Syntax error on token ",", & expected
+----------
+13. ERROR in T.java (at line 6)
+	void m4() { Object o = (int, String) -> x -> x; }
+	                                     ^^
+Syntax error on token "->", invalid (
+----------
+14. ERROR in T.java (at line 6)
+	void m4() { Object o = (int, String) -> x -> x; }
+	                                             ^
+Syntax error, insert ")" to complete Expression
+----------
+15. ERROR in T.java (at line 7)
+	void m5() { Object o = (String s, int) -> new int[] {1,2}; }
+	                        ^^^^^^
+Syntax error on token "String", ( expected after this token
+----------
+16. ERROR in T.java (at line 7)
+	void m5() { Object o = (String s, int) -> new int[] {1,2}; }
+	                        ^^^^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+17. ERROR in T.java (at line 7)
+	void m5() { Object o = (String s, int) -> new int[] {1,2}; }
+	                                       ^^
+Syntax error on token "->", - expected
+----------
+18. ERROR in T.java (at line 8)
+	void m6() { Object o = (long @A []...) -> f(); }
+	                        ^^^^^^^^^^^^^^
+Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead
+----------
+19. ERROR in T.java (at line 8)
+	void m6() { Object o = (long @A []...) -> f(); }
+	                                            ^
+Syntax error, insert ")" to complete Expression
+----------
+20. ERROR in T.java (at line 9)
+	void m7() { Object o = (int, String[]) -> a = 2; }
+	                           ^
+Syntax error on token ",", & expected
+----------
+21. ERROR in T.java (at line 9)
+	void m7() { Object o = (int, String[]) -> a = 2; }
+	                                       ^^
+Syntax error on token "->", invalid (
+----------
+22. ERROR in T.java (at line 9)
+	void m7() { Object o = (int, String[]) -> a = 2; }
+	                                              ^
+Syntax error, insert ")" to complete Expression
+----------
+23. ERROR in T.java (at line 10)
+	void m8() { Object o = (String @A [] @B [], int) -> 1+2; }
+	                               ^^^^^^^^^^^^^^^^^^^^
+Syntax error on tokens, ) expected instead
+----------
+24. ERROR in T.java (at line 11)
+	void m9() { Object o = (String @A [] @B [], int) -> i=2; }
+	                        ^^^^^^^^^^^^^^^^^^^^^^^^
+Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead
+----------
+25. ERROR in T.java (at line 11)
+	void m9() { Object o = (String @A [] @B [], int) -> i=2; }
+	                                                      ^
+Syntax error, insert ")" to complete Expression
+----------
+26. ERROR in T.java (at line 12)
+	void m10() { Object o = (String...) -> f(); }
+	                               ^^^^
+Syntax error on tokens, delete these tokens
+----------
+27. ERROR in T.java (at line 12)
+	void m10() { Object o = (String...) -> f(); }
+	                                         ^
+Syntax error, insert ")" to complete Expression
+----------
+27 problems (27 errors)
+"#,
+    );
+}
+
+#[test]
 fn ecj_unnamed_lambda_statement_recovery_reports_like_ecj_parser() {
     let tokens = "Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead";
     let insert_bracket = "Syntax error, insert \"]\" to complete Expression";
@@ -7155,7 +7387,10 @@ fn ecj_unnamed_lambda_statement_recovery_reports_like_ecj_parser() {
         "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator";
     let enum_name = "Syntax error, insert \"enum Identifier\" to complete EnumHeaderName";
     let enum_body = "Syntax error, insert \"EnumBody\" to complete BlockStatements";
-    let cases: [(&str, Vec<&str>); 13] = [
+    let amp = "Syntax error on token \",\", & expected";
+    let arrow_expected = "Syntax error on token \"->\", - expected";
+    let delete_final_param = "Syntax error on token \"final\", delete this token";
+    let cases: [(&str, Vec<&str>); 27] = [
         (
             "public class T { void m() { java.util.function.Consumer<String[][]> c = (String[]...) -> {}; } }\n",
             vec![tokens, insert_bracket, insert_paren],
@@ -7211,6 +7446,62 @@ fn ecj_unnamed_lambda_statement_recovery_reports_like_ecj_parser() {
                 misplaced,
                 "Syntax error on token \"->\", - expected",
             ],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String[][]> c = (String @Deprecated []...) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String[][]> c = (java.lang.String @Deprecated []...) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { interface F { void apply(java.util.List<String> l, int i); } void m() { F f = (java.util.List<String>, int) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { interface F { void apply(String[] s, int i); } void m() { F f = (String[], int) -> {}; } }\n",
+            vec![tokens, insert_bracket, insert_paren],
+        ),
+        (
+            "public class T { interface F { void apply(String[] s, int i); } void m() { F f = (@Deprecated String[], int) -> {}; } }\n",
+            vec![tokens, insert_bracket, insert_paren],
+        ),
+        (
+            "public class T { interface F { void apply(java.util.List<String> l, int i); } void m() { F f = (@Deprecated java.util.List<String>, int) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { interface F { void apply(String[] s, int i); } void m() { F f = (@Deprecated String[], int) -> \"s\"; } }\n",
+            vec![tokens],
+        ),
+        (
+            "public class T { interface F { void apply(java.util.List<String> l, int i); } void m() { F f = (java.util.List<String>, int) -> \"s\"; } }\n",
+            vec![tokens],
+        ),
+        (
+            "public class T { interface F { void apply(String[] s, int i); } void m() { F f = (String[], int) -> \"s\"; } }\n",
+            vec![tokens],
+        ),
+        (
+            "public class T { interface F { void apply(int i, String s); } void m() { F f = (int, String) -> \"s\"; } }\n",
+            vec![amp, arrow_expected],
+        ),
+        (
+            "public class T { interface F { void apply(int i, long j); } void m() { F f = (int, long) -> 1; } }\n",
+            vec![tokens],
+        ),
+        (
+            "public class T { interface F { void apply(int[] a, long j); } void m() { F f = (int[], long) -> 1; } }\n",
+            vec![tokens],
+        ),
+        (
+            "public class T { void m() { java.util.function.IntUnaryOperator f = (int) -> 1; } }\n",
+            vec![arrow_expected],
+        ),
+        (
+            "public class T { void m() { java.util.function.IntFunction<String> f = (final int) -> \"s\"; } }\n",
+            vec![delete_final_param, arrow_expected],
         ),
     ];
     for (source, expected) in cases {
