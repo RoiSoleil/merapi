@@ -102,6 +102,23 @@ impl FlowFacts {
     }
 }
 
+fn expr_binds_pattern(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::PatternTest { pattern, .. } => crate::switch::pattern_has_bindings(pattern),
+        _ => {
+            let mut found = false;
+            e.for_each_child(&mut |c| found = found || expr_binds_pattern(c));
+            found
+        }
+    }
+}
+
+fn case_binds_pattern(c: &Case) -> bool {
+    c.pats.iter().any(|(label, _)| {
+        matches!(label, CaseLabel::Pattern(p) if crate::switch::pattern_has_bindings(p))
+    }) || c.guard.as_ref().is_some_and(expr_binds_pattern)
+}
+
 fn expr_refers(e: &Expr, var: LocalId) -> bool {
     match &e.kind {
         ExprKind::Local(id) => *id == var,
@@ -143,6 +160,7 @@ struct Alive {
     legacy_exhaustive: bool,
     missing_cases: bool,
     live_breaks: Vec<TargetId>,
+    ecj: bool,
 }
 
 enum Nested<'e> {
@@ -260,6 +278,15 @@ impl Alive {
                 self.nested(found);
             }
             self.stats(&c.stmts);
+            if self.ecj
+                && self.alive == Liveness::Alive
+                && !c.rule
+                && !c.stmts.is_empty()
+                && let Some(next) = sw.cases.get(i + 1)
+                && !case_binds_pattern(next)
+            {
+                self.warning("fallthrough", lm::POSSIBLE_FALL_THROUGH, next.pos);
+            }
             if self.alive == Liveness::Alive {
                 if c.rule {
                     self.error(messages::RULE_COMPLETES_NORMALLY, c.end);
@@ -528,6 +555,7 @@ pub(crate) fn stmt_can_complete(file: FileId, s: &Stmt) -> bool {
         legacy_exhaustive: false,
         missing_cases: false,
         live_breaks: Vec::new(),
+        ecj: false,
     };
     flow.scan_stat(s);
     flow.alive != Liveness::Dead
@@ -545,6 +573,7 @@ pub(crate) fn breaks_to(file: FileId, s: &Stmt, target: TargetId) -> bool {
         legacy_exhaustive: false,
         missing_cases: false,
         live_breaks: Vec::new(),
+        ecj: false,
     };
     flow.scan_stat(s);
     flow.live_breaks.contains(&target)
@@ -562,6 +591,7 @@ pub(crate) fn can_complete_normally(file: FileId, block: &Block) -> bool {
         legacy_exhaustive: false,
         missing_cases: false,
         live_breaks: Vec::new(),
+        ecj: false,
     };
     flow.stats(&block.stmts);
     flow.alive != Liveness::Dead
@@ -579,6 +609,7 @@ pub(crate) fn block_facts(file: FileId, block: &Block) -> FlowFacts {
         legacy_exhaustive: false,
         missing_cases: false,
         live_breaks: Vec::new(),
+        ecj: false,
     };
     flow.stats(&block.stmts);
     flow.facts
@@ -596,6 +627,7 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
         legacy_exhaustive: types.syms.javac < 26,
         missing_cases: types.syms.javac >= 28,
         live_breaks: Vec::new(),
+        ecj: types.syms.ecj,
     };
     for statics in [true, false] {
         for entry in unit.init_order.iter().filter(|e| e.is_static == statics) {

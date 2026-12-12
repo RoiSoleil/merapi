@@ -8952,3 +8952,185 @@ Unreachable catch block for ParseException. This exception is never thrown from 
 "#,
     );
 }
+
+#[test]
+fn throws_clause_non_throwable_reads_like_ecj() {
+    ecj_exact(
+        r#"class T {
+  void m() throws String { }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	void m() throws String { }
+	                ^^^^^^
+No exception of type String can be thrown; an exception type must be a subclass of Throwable
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn member_semicolons_read_like_ecj() {
+    ecj_exact_args(
+        r#"class C { ; int x; ; }
+"#,
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class C { ; int x; ; }
+	          ^
+Unnecessary semicolon
+----------
+2. WARNING in T.java (at line 1)
+	class C { ; int x; ; }
+	                   ^
+Unnecessary semicolon
+----------
+2 problems (2 warnings)
+"#,
+    );
+}
+
+#[test]
+fn switch_expression_fallthrough_reads_like_ecj() {
+    ecj_exact_args(
+        r#"class T {
+  int m(int x) {
+    return switch (x) {
+      case 0: x++;
+      case 1: yield x;
+      default: yield 0;
+    };
+  }
+}
+"#,
+        &["-warn:fallthrough"],
+        r#"----------
+1. WARNING in T.java (at line 5)
+	case 1: yield x;
+	^^^^^^
+Switch case may be entered by falling through previous case. If intended, add a new comment //$FALL-THROUGH$ on the line above
+----------
+1 problem (1 warning)
+"#,
+    );
+}
+
+#[test]
+fn documented_switch_expression_fallthrough_reads_like_ecj() {
+    ecj_exact_args(
+        r#"class T {
+  int m(int x) {
+    return switch (x) {
+      case 0: x++;
+              //$FALL-THROUGH$
+      case 1: yield x;
+      default: yield 0;
+    };
+  }
+}
+"#,
+        &["-warn:fallthrough"],
+        "",
+    );
+}
+
+#[test]
+fn unused_allocation_in_for_init_reads_like_ecj() {
+    ecj_exact_args(
+        r#"class T {
+  boolean b;
+  void m() {
+    for (new Object(); b;) { }
+  }
+}
+"#,
+        &["-warn:unusedAllocation"],
+        r#"----------
+1. WARNING in T.java (at line 4)
+	for (new Object(); b;) { }
+	     ^^^^^^^^^^^^
+The allocated object is never used
+----------
+1 problem (1 warning)
+"#,
+    );
+}
+
+#[test]
+fn multi_catch_never_thrown_reports_only_unreached_alternative() {
+    ecj_exact(
+        r#"import java.io.*;
+import java.text.*;
+class T {
+  void m() {
+    try { throw new IOException(); } catch (IOException | ParseException e) {}
+  }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 5)
+	try { throw new IOException(); } catch (IOException | ParseException e) {}
+	                                                      ^^^^^^^^^^^^^^
+Unreachable catch block for ParseException. This exception is never thrown from the try statement body
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn valid_multi_catch_generates_runnable_class_in_ecj_mode() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let out = work.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(
+        work.path().join("T.java"),
+        r#"import java.io.*;
+import java.text.*;
+class T {
+  static String m(boolean b) {
+    try { if (b) throw new IOException(); throw new ParseException("x", 0); }
+    catch (IOException | ParseException e) { return e.getClass().getSimpleName(); }
+  }
+  public static void main(String[] args) {
+    System.out.println(m(true));
+    System.out.println(m(false));
+  }
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d"])
+        .arg(&out)
+        .arg("T.java")
+        .output()
+        .unwrap();
+    let text = decode(&output.stdout) + &decode(&output.stderr);
+    assert!(output.status.success(), "{text}");
+    assert!(out.join("T.class").exists());
+    let java = jdk
+        .home
+        .join("bin")
+        .join(if cfg!(windows) { "java.exe" } else { "java" });
+    let run = Command::new(java)
+        .args(["-cp"])
+        .arg(&out)
+        .arg("T")
+        .output()
+        .unwrap();
+    let stdout = decode(&run.stdout);
+    let stderr = decode(&run.stderr);
+    assert!(run.status.success(), "{stdout}{stderr}");
+    assert_eq!(stdout, "IOException\nParseException\n");
+}

@@ -4989,10 +4989,16 @@ impl Sources {
             .filter(|(_, _, at)| range.is_none_or(|r| r.contains_range(at.range)))
             .filter(|(_, erased, _)| !types.is_subtype(erased, &throwable))
             .map(|(ty, _, at)| {
-                Diagnostic::error(messages::INCOMPATIBLE_TYPES)
-                    .arg(types.display(ty))
-                    .arg(types.display(&throwable))
-                    .at(*at)
+                if self.options.ecj.active {
+                    Diagnostic::error(messages::CANNOT_THROW_TYPE)
+                        .arg(types.display(ty))
+                        .at(*at)
+                } else {
+                    Diagnostic::error(messages::INCOMPATIBLE_TYPES)
+                        .arg(types.display(ty))
+                        .arg(types.display(&throwable))
+                        .at(*at)
+                }
             })
             .collect()
     }

@@ -418,6 +418,16 @@ impl<'a> Walker<'a> {
         }
     }
 
+    fn check_unused_allocation(&mut self, node: &SyntaxNode) {
+        let ex = strip(node);
+        if self.opts.unused_allocation && ex.kind() == NEW_EXPR {
+            self.out.push(
+                Diagnostic::warning(crate::messages::UNUSED_OBJECT_ALLOCATION)
+                    .at(Span::new(self.file, trimmed_range(&ex))),
+            );
+        }
+    }
+
     fn complain(&mut self, s: &SyntaxNode, flow: &Flow, level: u8) -> u8 {
         if flow.reach_mode() & UNREACHABLE != 0 {
             if flow.is_dead_end() {
@@ -473,13 +483,7 @@ impl<'a> Walker<'a> {
             }
             ast::Stmt::ExprStmt(e) => match e.expr() {
                 Some(e) => {
-                    let ex = strip(e.syntax());
-                    if self.opts.unused_allocation && ex.kind() == NEW_EXPR {
-                        self.out.push(
-                            Diagnostic::warning(crate::messages::UNUSED_OBJECT_ALLOCATION)
-                                .at(Span::new(self.file, trimmed_range(&ex))),
-                        );
-                    }
+                    self.check_unused_allocation(e.syntax());
                     Flow::U(self.expr(e.syntax(), flow).unconditional_inits())
                 }
                 None => flow,
@@ -1124,6 +1128,7 @@ impl<'a> Walker<'a> {
             }
             for e in init.expressions() {
                 if let Some(e) = e.expr() {
+                    self.check_unused_allocation(e.syntax());
                     flow = Flow::U(self.expr(e.syntax(), flow).unconditional_inits());
                 }
             }

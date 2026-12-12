@@ -129,6 +129,12 @@ fn empty_statements(root: &merapi_syntax::SyntaxNode, file: FileId, out: &mut Ve
             {
                 continue;
             }
+            if child.kind() == EMPTY_DECL {
+                out.push(
+                    Diagnostic::warning(messages::SUPERFLUOUS_SEMICOLON)
+                        .at(Span::new(file, child.text_range())),
+                );
+            }
             if child.kind() == EMPTY_STMT {
                 let then_without_else = child
                     .parent()
