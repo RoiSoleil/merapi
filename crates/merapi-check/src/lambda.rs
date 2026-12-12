@@ -400,6 +400,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.error(messages::FUNCTIONAL_PROB, at, &[msg, ecj.to_string()]);
     }
 
+    fn lambda_target_span(&self, l: &ast::LambdaExpr, at: merapi_span::Span) -> merapi_span::Span {
+        if self.syms().ecj && l.body_block().is_some() {
+            match l
+                .syntax()
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == ARROW)
+            {
+                Some(arrow) => {
+                    crate::enter::span(self.cx.file, start(l.syntax()), arrow.text_range().end())
+                }
+                None => at,
+            }
+        } else {
+            at
+        }
+    }
+
     pub(crate) fn check_synthetic_class(&mut self, ty: &Type, pos: TextSize) {
         if self.syms().ecj {
             return;
@@ -615,7 +633,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let block = self.block(&b);
             can_complete = crate::flow::can_complete_normally(self.cx.file, &block);
             if !speculative && can_complete && !matches!(ret, Type::Void | Type::Error) {
-                let at = self.span_at(lambda_pos, node);
+                let at = self.lambda_target_span(l, self.span_at(lambda_pos, node));
                 self.functional_error(
                     at,
                     "bad return type in lambda expression\n  missing return value",
@@ -881,19 +899,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let node = l.syntax();
         let pos = start(node);
         let at = self.span_at(pos, node);
-        let at_target = if self.syms().ecj && l.body_block().is_some() {
-            match l
-                .syntax()
-                .children_with_tokens()
-                .filter_map(|e| e.into_token())
-                .find(|t| t.kind() == ARROW)
-            {
-                Some(arrow) => crate::enter::span(self.cx.file, pos, arrow.text_range().end()),
-                None => at,
-            }
-        } else {
-            at
-        };
+        let at_target = self.lambda_target_span(l, at);
         let pt = match pt {
             Some(Type::Error) => return self.recover_lambda(l),
             Some(t) if self.speculative => return Expr::new(ExprKind::Error, t, pos),
@@ -933,7 +939,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let nparams = l.parameters().len();
         if nparams != info.desc.params.len() {
             let frag = self.wrong_arity(&info.target);
-            self.functional_error(at, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
+            self.functional_error(at_target, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
             return self.recover_lambda(l);
         }
         let param_types = match &explicit {
