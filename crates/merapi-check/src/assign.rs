@@ -116,7 +116,14 @@ struct Assign<'u> {
     capture_seen: FxHashSet<(usize, LocalId, TextSize)>,
     lambda_ranges: Vec<(u32, u32)>,
     in_guard: usize,
+    loop_floor: usize,
+    loop_finals: Vec<LoopFinal>,
     ecj: bool,
+}
+
+struct LoopFinal {
+    floor: usize,
+    sites: Vec<(usize, TextSize)>,
 }
 
 impl<'u> Assign<'u> {
@@ -283,6 +290,7 @@ impl<'u> Assign<'u> {
             let name = var.name;
             let field = var.field.is_some();
             let kind_local = var.kind == VarKind::Local;
+            let final_local = var.is_final && !field && kind_local;
             let fin_clear = match var.of {
                 VarRef::Local(id) if var.is_final && !self.uninits.is_member(adr) => {
                     Some((var.table, id))
@@ -314,7 +322,12 @@ impl<'u> Assign<'u> {
                 if let Some((table, id)) = fin_clear {
                     self.record_clear(table, id, pos);
                 }
-                if !(self.ecj && self.in_guard > 0 && !field && kind_local) {
+                if !(self.ecj && self.in_guard > 0 && !field && kind_local)
+                    && !(self.ecj
+                        && self.flow_kind == FlowKind::SpeculativeLoop
+                        && !field
+                        && adr >= self.loop_floor)
+                {
                     let key = match (self.flow_kind, field) {
                         (FlowKind::Normal, false) => messages::VAR_MIGHT_ALREADY_BE_ASSIGNED,
                         (FlowKind::Normal, true) => messages::FIELD_MIGHT_ALREADY_BE_ASSIGNED,
@@ -328,7 +341,15 @@ impl<'u> Assign<'u> {
                     self.error(key, pos, name);
                 }
             } else {
+                let dead = self.inits.is_member(adr) && self.uninits.is_member(adr);
                 self.uninit(adr);
+                if self.ecj && final_local && !dead {
+                    for ctx in self.loop_finals.iter_mut().rev() {
+                        if adr < ctx.floor {
+                            ctx.sites.push((adr, pos));
+                        }
+                    }
+                }
             }
             self.inits.incl(adr);
         } else if self.vars.get(adr).is_some_and(|v| v.is_final) {
@@ -348,6 +369,47 @@ impl<'u> Assign<'u> {
             self.uninits_try.excl(adr);
         } else {
             self.uninits.excl(adr);
+        }
+    }
+
+    fn complain_final(&mut self) {
+        if !self.ecj {
+            return;
+        }
+        let Some(ctx) = self.loop_finals.last() else {
+            return;
+        };
+        let sites = ctx.sites.clone();
+        let mut keep = Vec::new();
+        let mut resolved = Vec::new();
+        for (adr, pos) in sites {
+            let potential = adr < self.nextadr && !self.uninits.is_member(adr);
+            if !potential {
+                keep.push((adr, pos));
+                continue;
+            }
+            let reported = self.diagnostics.iter().any(|d| {
+                matches!(
+                    d.key,
+                    messages::VAR_MIGHT_ALREADY_BE_ASSIGNED
+                        | messages::VAR_MIGHT_BE_ASSIGNED_IN_LOOP
+                ) && d
+                    .primary
+                    .as_ref()
+                    .is_some_and(|l| l.span.range.start() == pos)
+            });
+            if !reported {
+                let name = self.vars[adr].name;
+                self.error(messages::VAR_MIGHT_ALREADY_BE_ASSIGNED, pos, name);
+            }
+            resolved.push((adr, pos));
+        }
+        self.loop_finals.last_mut().unwrap().sites = keep;
+        if !resolved.is_empty() {
+            let n = self.loop_finals.len();
+            for parent in self.loop_finals[..n - 1].iter_mut() {
+                parent.sites.retain(|s| !resolved.contains(s));
+            }
         }
     }
 
@@ -395,7 +457,9 @@ impl<'u> Assign<'u> {
             };
             let name = self.vars[adr].name;
             self.error(key, pos, name);
-            self.inits.incl(adr);
+            if !self.ecj {
+                self.inits.incl(adr);
+            }
         }
     }
 
@@ -403,7 +467,9 @@ impl<'u> Assign<'u> {
         if adr >= self.firstadr && self.trackable(adr) && !self.inits.is_member(adr) {
             let name = self.vars[adr].name;
             self.error(key, pos, name);
-            self.inits.incl(adr);
+            if !self.ecj {
+                self.inits.incl(adr);
+            }
         }
     }
 
@@ -533,6 +599,13 @@ impl<'u> Assign<'u> {
                 {
                     let table = vars.as_ptr() as usize;
                     self.record_clear(table, id, e.pos);
+                    if self.ecj
+                        && let Some(adr) = self.adr_of(VarRef::Local(id))
+                    {
+                        self.inits.incl(adr);
+                        self.uninits.excl(adr);
+                        self.uninits_try.excl(adr);
+                    }
                 }
             }
             ExprKind::Const
@@ -870,6 +943,14 @@ impl<'u> Assign<'u> {
             StmtKind::While { target, cond, body } => {
                 let saved = std::mem::take(&mut self.pending);
                 let prev_kind = self.flow_kind;
+                let prev_floor = self.loop_floor;
+                self.loop_floor = self.nextadr;
+                if self.ecj {
+                    self.loop_finals.push(LoopFinal {
+                        floor: self.loop_floor,
+                        sites: Vec::new(),
+                    });
+                }
                 self.flow_kind = FlowKind::Normal;
                 let mut inits_skip = Bits::new();
                 let mut uninits_skip = Bits::new();
@@ -886,6 +967,7 @@ impl<'u> Assign<'u> {
                     self.uninits = self.t_uninits.clone();
                     self.stmt(body);
                     self.resolve_continues(*target);
+                    self.complain_final();
                     if self.errors() != prev_errors
                         || self.flow_kind == FlowKind::SpeculativeLoop
                         || uninits_entry
@@ -901,6 +983,10 @@ impl<'u> Assign<'u> {
                     self.flow_kind = FlowKind::SpeculativeLoop;
                 }
                 self.flow_kind = prev_kind;
+                if self.ecj {
+                    self.loop_finals.pop();
+                }
+                self.loop_floor = prev_floor;
                 self.inits = inits_skip;
                 self.uninits = uninits_skip;
                 self.resolve(Jump::Break(*target), saved);
@@ -908,6 +994,14 @@ impl<'u> Assign<'u> {
             StmtKind::DoWhile { target, body, cond } => {
                 let saved = std::mem::take(&mut self.pending);
                 let prev_kind = self.flow_kind;
+                let prev_floor = self.loop_floor;
+                self.loop_floor = self.nextadr;
+                if self.ecj {
+                    self.loop_finals.push(LoopFinal {
+                        floor: self.loop_floor,
+                        sites: Vec::new(),
+                    });
+                }
                 self.flow_kind = FlowKind::Normal;
                 let mut inits_skip = Bits::new();
                 let mut uninits_skip = Bits::new();
@@ -918,6 +1012,7 @@ impl<'u> Assign<'u> {
                     self.stmt(body);
                     self.resolve_continues(*target);
                     self.scan_cond(cond);
+                    self.complain_final();
                     if self.flow_kind == FlowKind::Normal {
                         inits_skip = self.f_inits.clone();
                         uninits_skip = self.f_uninits.clone();
@@ -938,6 +1033,10 @@ impl<'u> Assign<'u> {
                     self.flow_kind = FlowKind::SpeculativeLoop;
                 }
                 self.flow_kind = prev_kind;
+                if self.ecj {
+                    self.loop_finals.pop();
+                }
+                self.loop_floor = prev_floor;
                 self.inits = inits_skip;
                 self.uninits = uninits_skip;
                 self.resolve(Jump::Break(*target), saved);
@@ -950,9 +1049,17 @@ impl<'u> Assign<'u> {
                 body,
             } => {
                 let prev_kind = self.flow_kind;
+                let prev_floor = self.loop_floor;
                 self.flow_kind = FlowKind::Normal;
                 let nextadr_prev = self.nextadr;
+                self.loop_floor = nextadr_prev;
                 self.stats(init);
+                if self.ecj {
+                    self.loop_finals.push(LoopFinal {
+                        floor: self.loop_floor,
+                        sites: Vec::new(),
+                    });
+                }
                 let mut inits_skip = Bits::new();
                 let mut uninits_skip = Bits::new();
                 let saved = std::mem::take(&mut self.pending);
@@ -981,7 +1088,9 @@ impl<'u> Assign<'u> {
                     }
                     self.stmt(body);
                     self.resolve_continues(*target);
+                    self.complain_final();
                     self.stats(update);
+                    self.complain_final();
                     if self.errors() != prev_errors
                         || self.flow_kind == FlowKind::SpeculativeLoop
                         || uninits_entry
@@ -997,6 +1106,10 @@ impl<'u> Assign<'u> {
                     self.flow_kind = FlowKind::SpeculativeLoop;
                 }
                 self.flow_kind = prev_kind;
+                if self.ecj {
+                    self.loop_finals.pop();
+                }
+                self.loop_floor = prev_floor;
                 self.inits = inits_skip;
                 self.uninits = uninits_skip;
                 self.resolve(Jump::Break(*target), saved);
@@ -1009,14 +1122,22 @@ impl<'u> Assign<'u> {
                 body,
                 ..
             } => {
-                let adr = self.new_local(*var);
                 let prev_kind = self.flow_kind;
+                let prev_floor = self.loop_floor;
+                self.loop_floor = self.nextadr;
+                let adr = self.new_local(*var);
                 self.flow_kind = FlowKind::Normal;
                 let nextadr_prev = self.nextadr;
                 self.scan_expr(array);
                 let inits_start = self.inits.clone();
                 let mut uninits_start = self.uninits.clone();
                 self.let_init_adr(s.pos, adr);
+                if self.ecj {
+                    self.loop_finals.push(LoopFinal {
+                        floor: self.loop_floor,
+                        sites: Vec::new(),
+                    });
+                }
                 let saved = std::mem::take(&mut self.pending);
                 let prev_errors = self.errors();
                 loop {
@@ -1024,6 +1145,7 @@ impl<'u> Assign<'u> {
                     uninits_entry.exclude_from(self.nextadr);
                     self.stmt(body);
                     self.resolve_continues(*target);
+                    self.complain_final();
                     if self.errors() != prev_errors
                         || self.flow_kind == FlowKind::SpeculativeLoop
                         || uninits_entry
@@ -1039,6 +1161,10 @@ impl<'u> Assign<'u> {
                     self.flow_kind = FlowKind::SpeculativeLoop;
                 }
                 self.flow_kind = prev_kind;
+                if self.ecj {
+                    self.loop_finals.pop();
+                }
+                self.loop_floor = prev_floor;
                 self.inits = inits_start;
                 uninits_start.and_set(&self.uninits);
                 self.uninits = uninits_start;
@@ -1401,6 +1527,8 @@ pub fn assign(
         capture_seen: FxHashSet::default(),
         lambda_ranges: Vec::new(),
         in_guard: 0,
+        loop_floor: 0,
+        loop_finals: Vec::new(),
         ecj,
     };
     let blank = |f: &FieldUnit| f.flags.contains(Flags::FINAL) && !f.has_init;

@@ -44,7 +44,7 @@ pub const POSSIBLE_FALL_THROUGH: MessageKey = MessageKey {
     code: "W4006",
     merapi: "possible fall-through into case",
     javac: "possible fall-through into case",
-    ecj: "Switch case may be entered by falling through previous case",
+    ecj: "Switch case may be entered by falling through previous case. If intended, add a new comment //$FALL-THROUGH$ on the line above",
     raw: "compiler.warn.possible.fall-through.into.case",
 };
 

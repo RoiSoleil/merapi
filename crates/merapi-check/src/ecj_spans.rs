@@ -88,6 +88,45 @@ fn whole_expression(root: &SyntaxNode, range: TextRange) -> Option<TextRange> {
 }
 
 fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> Option<TextRange> {
+    if key == crate::lint_messages::POSSIBLE_FALL_THROUGH {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let label = token.parent_ancestors().find(|n| {
+            matches!(n.kind(), SWITCH_LABEL | DEFAULT_LABEL)
+                && n.text_range().start() == range.start()
+        })?;
+        return Some(trimmed_range(&label));
+    }
+    if key == crate::lint_messages::FINALLY_CANNOT_COMPLETE {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let clause = token
+            .parent_ancestors()
+            .find(|n| n.kind() == FINALLY_CLAUSE)?;
+        let block = clause.children().find(|n| n.kind() == BLOCK)?;
+        return Some(block.text_range());
+    }
+    if matches!(
+        key,
+        messages::EXCEPT_ALREADY_CAUGHT
+            | messages::EXCEPT_NEVER_THROWN
+            | messages::UNREACHABLE_CATCH
+            | messages::UNREACHABLE_CATCH1
+            | messages::CANNOT_THROW_TYPE
+            | messages::INVALID_CATCH_BLOCK_SEQUENCE
+            | messages::MASKED_CATCH
+    ) {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let mut node = token
+            .parent_ancestors()
+            .find(|n| ast::Type::can_cast(n.kind()) && n.text_range().start() == range.start())?;
+        while let Some(parent) = node.parent()
+            && ast::Type::can_cast(parent.kind())
+            && parent.kind() != UNION_TYPE
+            && parent.text_range().start() == range.start()
+        {
+            node = parent;
+        }
+        return Some(trimmed_range(&node));
+    }
     if key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED {
         let token = root.token_at_offset(range.start()).right_biased()?;
         let array = token
@@ -260,6 +299,45 @@ fn capture_ordinals(arg: &str, base: u32) -> String {
     out
 }
 
+pub fn documented_fallthrough(sources: &Sources, file: merapi_span::FileId, pos: TextSize) -> bool {
+    let Some(source) = sources.files.iter().find(|f| f.file == file) else {
+        return false;
+    };
+    let root = SyntaxNode::new_root(source.green.clone());
+    let Some(token) = root.token_at_offset(pos).right_biased() else {
+        return false;
+    };
+    let Some(label) = token.parent_ancestors().find(|n| {
+        matches!(n.kind(), SWITCH_LABEL | DEFAULT_LABEL) && n.text_range().start() == pos
+    }) else {
+        return false;
+    };
+    let Some(first) = label.first_token() else {
+        return false;
+    };
+    let mut tok = first.prev_token();
+    while let Some(t) = tok {
+        if !t.kind().is_trivia() {
+            return false;
+        }
+        if matches!(
+            t.kind(),
+            LINE_COMMENT | DOC_LINE_COMMENT | BLOCK_COMMENT | DOC_COMMENT
+        ) {
+            let text = t.text();
+            let rest = text
+                .strip_prefix("//")
+                .or_else(|| text.strip_prefix("/*"))
+                .unwrap_or(text);
+            return rest
+                .trim_start_matches(|c: char| c.is_whitespace())
+                .starts_with("$FALL-THROUGH$");
+        }
+        tok = t.prev_token();
+    }
+    false
+}
+
 pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {
     diagnostics
         .iter()
@@ -305,6 +383,7 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
             } else if key == messages::UNREACHABLE {
                 unreachable_statement(&root, pos)
             } else if key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                || key == messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED
                 || key == messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR
                 || key == messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
                 || key == messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL

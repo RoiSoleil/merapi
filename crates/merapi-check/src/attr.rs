@@ -1151,8 +1151,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .find("java/lang/Throwable")
                         .map(Type::class)
                         .unwrap_or(Type::Error);
-                    let v = self.assign_convert(v, &throwable, e.syntax());
-                    StmtKind::Throw(v)
+                    if self.cx.sources.options.ecj.active
+                        && !matches!(v.ty, Type::Error | Type::Null)
+                        && !self.types().is_subtype(&v.ty, &throwable)
+                    {
+                        let at = self.span_of(e.syntax());
+                        let args = [self.display(&v.ty)];
+                        self.error(messages::CANNOT_THROW_TYPE, at, &args);
+                        StmtKind::Throw(Expr::error(start(e.syntax())))
+                    } else {
+                        let v = self.assign_convert(v, &throwable, e.syntax());
+                        StmtKind::Throw(v)
+                    }
                 }
                 None => StmtKind::Empty,
             },
@@ -1460,16 +1470,36 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let (Some(component), Some(tok)) = (&component, &name_tok) {
             let probe = Expr::new(ExprKind::Error, component.clone(), pos);
             if !matches!(declared, Type::Error) && !self.assignable(&probe, &declared) {
-                let _ = tok;
                 let at = match f.iterable() {
                     Some(e) => self.span_of(e.syntax()),
                     None => node_span(self.cx.file, tok.text_range().start(), node),
                 };
-                self.error(
-                    messages::INCOMPATIBLE_TYPES,
-                    at,
-                    &[self.display(component), self.display(&declared)],
-                );
+                let key = if self.cx.sources.options.ecj.active {
+                    messages::INCOMPATIBLE_TYPES_IN_FOREACH
+                } else {
+                    messages::INCOMPATIBLE_TYPES
+                };
+                self.error(key, at, &[self.display(component), self.display(&declared)]);
+            } else if self.cx.sources.options.ecj.active
+                && self.is_unchecked_conversion(component, &declared)
+            {
+                let at = match f.iterable() {
+                    Some(e) => self.span_of(e.syntax()),
+                    None => node_span(self.cx.file, tok.text_range().start(), node),
+                };
+                let suppressed = decl.as_ref().and_then(|d| d.modifiers()).is_some_and(|m| {
+                    crate::lint::variable_suppressions(Some(&m))
+                        & crate::lint::category_bit("unchecked")
+                        != 0
+                });
+                if !suppressed {
+                    self.diags.push(
+                        Diagnostic::warning(messages::UNSAFE_ELEMENT_TYPE_CONVERSION)
+                            .arg(self.display(component))
+                            .arg(self.display(&declared))
+                            .at(at),
+                    );
+                }
             }
         }
         let var = match &name_tok {

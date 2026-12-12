@@ -508,8 +508,36 @@ impl<'u, 't> Exc<'u, 't> {
         );
         self.thrown = thrown_prev.clone();
         self.caught = caught_prev;
+        let ecj = self.types.syms.ecj;
+        let mut sequence_bad = vec![false; t.catches.len()];
+        if ecj {
+            for (i, c) in t.catches.iter().enumerate() {
+                'alt: for (ty, pos) in &c.types {
+                    if matches!(ty, Type::Error | Type::Array(_)) {
+                        continue;
+                    }
+                    for prev in &t.catches[..i] {
+                        for (pty, _) in &prev.types {
+                            if !matches!(pty, Type::Error)
+                                && !matches!(pty, Type::Array(_))
+                                && self.types.is_subtype(ty, pty)
+                            {
+                                self.diagnostics.push(
+                                    Diagnostic::error(messages::INVALID_CATCH_BLOCK_SEQUENCE)
+                                        .arg(self.types.display(ty))
+                                        .arg(self.types.display(pty))
+                                        .at(Span::new(self.file, TextRange::empty(*pos))),
+                                );
+                                sequence_bad[i] = true;
+                                break 'alt;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mut caught_in_try: Vec<Type> = Vec::new();
-        for c in &t.catches {
+        for (index, c) in t.catches.iter().enumerate() {
             let mut ctypes = Vec::new();
             let rethrown = self.diff(&thrown_in_try, &caught_in_try);
             let multi = c.types.len() > 1;
@@ -521,8 +549,10 @@ impl<'u, 't> Exc<'u, 't> {
                 if exc.class_id() == Some(syms.object) {
                     continue;
                 }
-                let pos = if multi { *pos } else { c.pos };
-                self.check_caught_type(pos, exc, &thrown_in_try, &caught_in_try);
+                let pos = if ecj || multi { *pos } else { c.pos };
+                if !sequence_bad[index] {
+                    self.check_caught_type(pos, exc, &thrown_in_try, &caught_in_try);
+                }
                 caught_in_try = self.incl(exc, &caught_in_try);
             }
             let precise = self.intersect(&ctypes, &rethrown);
@@ -568,6 +598,29 @@ impl<'u, 't> Exc<'u, 't> {
         caught_in_try: &[Type],
     ) {
         let shown = self.types.display(exc);
+        if self.types.syms.ecj {
+            if self.subset(exc, caught_in_try) {
+                return;
+            }
+            if !self.is_unchecked(exc)
+                && !self.is_exception_or_throwable(exc)
+                && !self.intersects(exc, thrown_in_try)
+            {
+                self.report(messages::EXCEPT_NEVER_THROWN, pos, vec![shown]);
+                return;
+            }
+            let catchable = self.intersect(std::slice::from_ref(exc), thrown_in_try);
+            if self.diff(&catchable, caught_in_try).is_empty()
+                && !self.is_exception_or_throwable(exc)
+            {
+                self.diagnostics.push(
+                    Diagnostic::warning(messages::MASKED_CATCH)
+                        .arg(shown)
+                        .at(Span::new(self.file, TextRange::empty(pos))),
+                );
+            }
+            return;
+        }
         if self.subset(exc, caught_in_try) {
             self.report(messages::EXCEPT_ALREADY_CAUGHT, pos, vec![shown]);
         } else if !self.is_unchecked(exc)

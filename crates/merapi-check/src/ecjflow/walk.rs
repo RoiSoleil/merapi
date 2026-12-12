@@ -472,7 +472,16 @@ impl<'a> Walker<'a> {
                 flow
             }
             ast::Stmt::ExprStmt(e) => match e.expr() {
-                Some(e) => Flow::U(self.expr(e.syntax(), flow).unconditional_inits()),
+                Some(e) => {
+                    let ex = strip(e.syntax());
+                    if self.opts.unused_allocation && ex.kind() == NEW_EXPR {
+                        self.out.push(
+                            Diagnostic::warning(crate::messages::UNUSED_OBJECT_ALLOCATION)
+                                .at(Span::new(self.file, trimmed_range(&ex))),
+                        );
+                    }
+                    Flow::U(self.expr(e.syntax(), flow).unconditional_inits())
+                }
                 None => flow,
             },
             ast::Stmt::IfStmt(i) => self.if_stmt(&i, flow),
@@ -481,6 +490,16 @@ impl<'a> Walker<'a> {
             ast::Stmt::ForStmt(f) => self.for_stmt(&f, flow),
             ast::Stmt::ForeachStmt(f) => self.foreach_stmt(&f, flow),
             ast::Stmt::LabeledStmt(l) => {
+                if self.opts.unused_label
+                    && let Some(tok) = l.label()
+                    && !label_referenced(l.syntax(), &ast::token_name(&tok))
+                {
+                    self.out.push(
+                        Diagnostic::warning(crate::messages::UNUSED_LABEL)
+                            .arg(ast::token_name(&tok))
+                            .at(Span::new(self.file, tok.text_range())),
+                    );
+                }
                 let ci = self.push_ctx(Kind::Label, &flow);
                 self.ctxs[ci].label = label_text(l.label());
                 let saved = self.enter(ci);
@@ -3922,4 +3941,35 @@ impl<'a> Walker<'a> {
             _ => flow,
         }
     }
+}
+
+fn label_referenced(node: &SyntaxNode, label: &str) -> bool {
+    for child in node.children() {
+        match child.kind() {
+            BREAK_STMT => {
+                if ast::BreakStmt::cast(child.clone())
+                    .and_then(|b| b.label())
+                    .is_some_and(|t| ast::token_name(&t) == label)
+                {
+                    return true;
+                }
+            }
+            CONTINUE_STMT => {
+                if ast::ContinueStmt::cast(child.clone())
+                    .and_then(|b| b.label())
+                    .is_some_and(|t| ast::token_name(&t) == label)
+                {
+                    return true;
+                }
+            }
+            LAMBDA_EXPR | CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL
+            | ANNOTATION_TYPE_DECL => {}
+            _ => {
+                if label_referenced(&child, label) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }

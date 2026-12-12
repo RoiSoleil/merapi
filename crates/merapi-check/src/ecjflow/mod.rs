@@ -5,11 +5,14 @@ mod leak;
 mod walk;
 
 use merapi_diag::Diagnostic;
-use merapi_span::{FileId, TextSize};
+use merapi_span::{FileId, Span, TextSize};
 
 use crate::enter::Sources;
 use crate::ir::ClassUnit;
+use crate::messages;
 use crate::unused::Tainted;
+use merapi_syntax::ast;
+use merapi_syntax::ast::AstNode;
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -19,6 +22,9 @@ pub struct Options {
     pub null: bool,
     pub asserts: bool,
     pub comparing_identical: bool,
+    pub empty_statement: bool,
+    pub unused_label: bool,
+    pub unused_allocation: bool,
     pub leak: bool,
     pub leak_owning: bool,
 }
@@ -84,6 +90,9 @@ pub fn analyse(
         }) {
             continue;
         }
+        if options.empty_statement {
+            empty_statements(&node, unit.file, &mut out);
+        }
         let mut w = walk::Walker::new(
             unit.file,
             facts.get(&unit.file).unwrap_or(&empty),
@@ -101,4 +110,47 @@ pub fn analyse(
         dead.extend(w.dead_compounds.into_iter().map(|p| (unit.file, p)));
     }
     (out, dead)
+}
+
+fn empty_statements(root: &merapi_syntax::SyntaxNode, file: FileId, out: &mut Vec<Diagnostic>) {
+    use merapi_syntax::SyntaxKind::*;
+    fn scan(
+        node: &merapi_syntax::SyntaxNode,
+        root: &merapi_syntax::SyntaxNode,
+        file: FileId,
+        out: &mut Vec<Diagnostic>,
+    ) {
+        for child in node.children() {
+            if child != *root
+                && crate::enter::is_class_level(&child)
+                && !child
+                    .ancestors()
+                    .any(|a| matches!(a.kind(), BLOCK | NEW_EXPR))
+            {
+                continue;
+            }
+            if child.kind() == EMPTY_STMT {
+                let then_without_else = child
+                    .parent()
+                    .and_then(ast::IfStmt::cast)
+                    .is_some_and(|i| i.else_branch().is_none());
+                if !then_without_else {
+                    let useful = child.parent().is_some_and(|p| {
+                        matches!(
+                            p.kind(),
+                            IF_STMT | WHILE_STMT | DO_STMT | FOR_STMT | FOREACH_STMT | LABELED_STMT
+                        )
+                    });
+                    let key = if useful {
+                        messages::EMPTY_CONTROL_FLOW_STATEMENT
+                    } else {
+                        messages::SUPERFLUOUS_SEMICOLON
+                    };
+                    out.push(Diagnostic::warning(key).at(Span::new(file, child.text_range())));
+                }
+            }
+            scan(&child, root, file, out);
+        }
+    }
+    scan(root, root, file, out);
 }

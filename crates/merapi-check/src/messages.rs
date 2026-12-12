@@ -664,6 +664,78 @@ pub const UNREPORTED_EXCEPTION_IMPLICIT_CLOSE: MessageKey = MessageKey {
     raw: "compiler.err.unreported.exception.implicit.close: {0}, {1}",
 };
 
+pub const EMPTY_CONTROL_FLOW_STATEMENT: MessageKey = MessageKey {
+    code: "M3070",
+    merapi: "empty control-flow statement",
+    javac: "empty statement after control flow",
+    ecj: "Empty control-flow statement",
+    raw: "compiler.warn.empty.control.flow.statement",
+};
+
+pub const SUPERFLUOUS_SEMICOLON: MessageKey = MessageKey {
+    code: "M3071",
+    merapi: "unnecessary semicolon",
+    javac: "empty statement",
+    ecj: "Unnecessary semicolon",
+    raw: "compiler.warn.superfluous.semicolon",
+};
+
+pub const UNUSED_LABEL: MessageKey = MessageKey {
+    code: "M3072",
+    merapi: "label `{0}` is never referenced",
+    javac: "label {0} is never used",
+    ecj: "The label {0} is never explicitly referenced",
+    raw: "compiler.warn.unused.label: {0}",
+};
+
+pub const UNUSED_OBJECT_ALLOCATION: MessageKey = MessageKey {
+    code: "M3073",
+    merapi: "allocated object is never used",
+    javac: "creating a new instance without using it",
+    ecj: "The allocated object is never used",
+    raw: "compiler.warn.unused.object.allocation",
+};
+
+pub const INCOMPATIBLE_TYPES_IN_FOREACH: MessageKey = MessageKey {
+    code: "M3067",
+    merapi: "incompatible types in for-each: cannot convert from element type `{0}` to `{1}`",
+    javac: "incompatible types: {0} cannot be converted to {1}",
+    ecj: "Type mismatch: cannot convert from element type {0} to {1}",
+    raw: "compiler.err.incompatible.types.in.foreach: {0}, {1}",
+};
+
+pub const UNSAFE_ELEMENT_TYPE_CONVERSION: MessageKey = MessageKey {
+    code: "M3068",
+    merapi: "unchecked conversion of for-each element type `{0}` to `{1}`",
+    javac: "unchecked conversion: {0} cannot be converted to {1}",
+    ecj: "Type safety: Elements of type {0} need unchecked conversion to conform to {1}",
+    raw: "compiler.warn.unsafe.element.type.conversion: {0}, {1}",
+};
+
+pub const CANNOT_THROW_TYPE: MessageKey = MessageKey {
+    code: "M3064",
+    merapi: "no exception of type `{0}` can be thrown",
+    javac: "incompatible types: {0} cannot be converted to Throwable",
+    ecj: "No exception of type {0} can be thrown; an exception type must be a subclass of Throwable",
+    raw: "compiler.err.cannot.throw.type: {0}",
+};
+
+pub const INVALID_CATCH_BLOCK_SEQUENCE: MessageKey = MessageKey {
+    code: "M3065",
+    merapi: "unreachable catch block for `{0}`: `{1}` is caught earlier",
+    javac: "unreachable catch clause\n  thrown type {0} has already been caught",
+    ecj: "Unreachable catch block for {0}. It is already handled by the catch block for {1}",
+    raw: "compiler.err.invalid.catch.block.sequence: {0}, {1}",
+};
+
+pub const MASKED_CATCH: MessageKey = MessageKey {
+    code: "M3066",
+    merapi: "unreachable catch block for `{0}`: only more specific exceptions are thrown",
+    javac: "unreachable catch clause\n  thrown type {0} has already been caught",
+    ecj: "Unreachable catch block for {0}. Only more specific exceptions are thrown and they are handled by previous catch block(s).",
+    raw: "compiler.err.masked.catch: {0}",
+};
+
 pub const EXCEPT_ALREADY_CAUGHT: MessageKey = MessageKey {
     code: "M2113",
     merapi: "exception `{0}` has already been caught",

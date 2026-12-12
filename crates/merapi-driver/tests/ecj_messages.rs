@@ -993,6 +993,10 @@ fn inherited_method_problems_read_like_ecj() {
 }
 
 fn ecj_exact(source: &str, expected: &str) {
+    ecj_exact_args(source, &[], expected);
+}
+
+fn ecj_exact_args(source: &str, args: &[&str], expected: &str) {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return;
@@ -1003,7 +1007,9 @@ fn ecj_exact(source: &str, expected: &str) {
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
         .env("CLASSPATH", ".")
-        .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+        .args(["--mode=ecj", "--release", "21"])
+        .args(args)
+        .args(["-d", "none", "T.java"])
         .output()
         .unwrap();
     let text = normalize_paths(
@@ -8773,4 +8779,98 @@ fn type_variable_bound_parameterization_like_ecj() {
             "{source}\nexpected exactly one `{expected}`\n{text}"
         );
     }
+}
+
+#[test]
+fn empty_statement_after_if_without_else_reported_once() {
+    ecj_exact_args(
+        r#"class H { void o() { if (true) ; } }
+"#,
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class H { void o() { if (true) ; } }
+	                               ^
+Empty control-flow statement
+----------
+1 problem (1 warning)
+"#,
+    );
+}
+
+#[test]
+fn member_class_empty_statements_reported_once() {
+    ecj_exact_args(
+        r#"class N { static class K { void m(){ ; } void n(boolean b){ if (b) ; } } }
+"#,
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class N { static class K { void m(){ ; } void n(boolean b){ if (b) ; } } }
+	                                     ^
+Unnecessary semicolon
+----------
+2. WARNING in T.java (at line 1)
+	class N { static class K { void m(){ ; } void n(boolean b){ if (b) ; } } }
+	                                                                   ^
+Empty control-flow statement
+----------
+2 problems (2 warnings)
+"#,
+    );
+}
+
+#[test]
+fn fallthrough_after_infinite_loops_uses_liveness() {
+    ecj_exact_args(
+        r#"class F {
+  void f(int x) {
+    switch (x) {
+      case 0: while (true) {}
+      case 1: x++;
+      case 2: for (;;) {}
+      case 3: do {} while (true);
+      case 4: x++; break;
+    }
+  }
+}
+"#,
+        &["-warn:fallthrough"],
+        r#"----------
+1. WARNING in T.java (at line 6)
+	case 2: for (;;) {}
+	^^^^^^
+Switch case may be entered by falling through previous case. If intended, add a new comment //$FALL-THROUGH$ on the line above
+----------
+1 problem (1 warning)
+"#,
+    );
+}
+
+#[test]
+fn multi_catch_unreachable_spans_each_alternative() {
+    ecj_exact_args(
+        r#"import java.io.*;
+import java.text.*;
+class M2 {
+  void m() {
+    try {} catch (IOException | ParseException e) {}
+  }
+}
+"#,
+        &[],
+        r#"----------
+1. ERROR in T.java (at line 5)
+	try {} catch (IOException | ParseException e) {}
+	              ^^^^^^^^^^^
+Unreachable catch block for IOException. This exception is never thrown from the try statement body
+----------
+2. ERROR in T.java (at line 5)
+	try {} catch (IOException | ParseException e) {}
+	                            ^^^^^^^^^^^^^^
+Unreachable catch block for ParseException. This exception is never thrown from the try statement body
+----------
+2 problems (2 errors)
+"#,
+    );
 }

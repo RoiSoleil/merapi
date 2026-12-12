@@ -279,8 +279,13 @@ impl Attr<'_, '_> {
                     continue;
                 }
                 if !self.types().is_subtype(&ty, &throwable) {
-                    let args = [self.display(&ty), self.display(&throwable)];
-                    self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                    if self.cx.sources.options.ecj.active {
+                        let args = [self.display(&ty)];
+                        self.error(messages::CANNOT_THROW_TYPE, at, &args);
+                    } else {
+                        let args = [self.display(&ty), self.display(&throwable)];
+                        self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                    }
                     alts.push((Type::Error, tpos));
                     alt_annos.push(annos);
                     continue;

@@ -1920,6 +1920,10 @@ pub fn compile(
                     == "enabled",
                 comparing_identical: c
                     .enabled("org.eclipse.jdt.core.compiler.problem.comparingIdentical"),
+                empty_statement: c.enabled("org.eclipse.jdt.core.compiler.problem.emptyStatement"),
+                unused_label: c.enabled("org.eclipse.jdt.core.compiler.problem.unusedLabel"),
+                unused_allocation: c
+                    .enabled("org.eclipse.jdt.core.compiler.problem.unusedObjectAllocation"),
                 leak: [
                     "org.eclipse.jdt.core.compiler.problem.unclosedCloseable",
                     "org.eclipse.jdt.core.compiler.problem.potentiallyUnclosedCloseable",
@@ -2009,7 +2013,19 @@ pub fn compile(
             .zip(&wanted)
             .map(|((_, a), &wanted)| {
                 wanted.then(|| {
-                    let flow = merapi_check::flow_nest(&a.units, &types);
+                    let mut flow = merapi_check::flow_nest(&a.units, &types);
+                    if options.ecj.is_some() {
+                        flow.retain(|d| {
+                            !(d.key == merapi_check::lint_messages::POSSIBLE_FALL_THROUGH
+                                && d.primary.as_ref().is_some_and(|l| {
+                                    merapi_check::ecj_spans::documented_fallthrough(
+                                        &sources_db,
+                                        l.span.file,
+                                        l.span.range.start(),
+                                    )
+                                }))
+                        });
+                    }
                     let warn = if this_escape {
                         merapi_check::this_escape(&model, &sources_db, &a.units)
                     } else {
@@ -2025,6 +2041,9 @@ pub fn compile(
                     || o.unnecessary_else
                     || o.null
                     || o.comparing_identical
+                    || o.empty_statement
+                    || o.unused_label
+                    || o.unused_allocation
                     || o.leak
                     || o.leak_owning
                     || ecj_unused_private =>
