@@ -951,6 +951,35 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     let tvars = self.method_tvars(Some(m));
                                     (!vars.iter().all(|v| tvars.contains(v))).then(|| vars.clone())
                                 }
+                                MethodCheckError::Inference(e2) => {
+                                    let var = match e2 {
+                                        merapi_types::InferenceError::IncompatibleEqBounds {
+                                            var,
+                                            ..
+                                        }
+                                        | merapi_types::InferenceError::IncompatibleUpperBounds {
+                                            var,
+                                            ..
+                                        }
+                                        | merapi_types::InferenceError::IncompatibleBounds {
+                                            var,
+                                            ..
+                                        }
+                                        | merapi_types::InferenceError::NoUniqueMaximalInstance {
+                                            var,
+                                            ..
+                                        }
+                                        | merapi_types::InferenceError::NoUniqueMinimalInstance {
+                                            var,
+                                            ..
+                                        } => Some(var.clone()),
+                                        _ => None,
+                                    };
+                                    var.and_then(|var| {
+                                        let tvars = self.method_tvars(Some(m));
+                                        (!tvars.contains(&var)).then(|| vec![var])
+                                    })
+                                }
                                 _ => None,
                             }
                         } else {

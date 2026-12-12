@@ -864,7 +864,7 @@ impl InferenceContext {
 
     fn bound_error(&self, types: &Types, v: InferVar, kind: BoundKind) -> InferenceError {
         let var = self.as_origin_type(types, &Type::Infer(v));
-        let bounds = self.origins(types, &self.bounds_of(v, kind));
+        let bounds = self.error_bound_list(types, v, &self.bounds_of(v, kind));
         match kind {
             BoundKind::Eq => InferenceError::IncompatibleEqBounds { var, bounds },
             _ => InferenceError::IncompatibleUpperBounds { var, bounds },
@@ -880,9 +880,63 @@ impl InferenceContext {
     ) -> InferenceError {
         InferenceError::IncompatibleBounds {
             var: self.as_origin_type(types, &Type::Infer(v)),
-            first: (k1, self.origins(types, &self.bounds_of(v, k1))),
-            second: (k2, self.origins(types, &self.bounds_of(v, k2))),
+            first: (k1, self.error_bound_list(types, v, &self.bounds_of(v, k1))),
+            second: (k2, self.error_bound_list(types, v, &self.bounds_of(v, k2))),
         }
+    }
+
+    fn error_bound_list(&self, types: &Types, v: InferVar, ts: &[Type]) -> Vec<Type> {
+        if types.ecj {
+            return self.origins(types, ts);
+        }
+        let owner = self.origin_of(v).and_then(|o| match o {
+            Type::TypeVar(id) => types.model.type_var_info(id).map(|info| info.owner),
+            _ => None,
+        });
+        let is_sibling = |var: InferVar| {
+            owner.is_some()
+                && matches!(self.origin_of(var), Some(Type::TypeVar(id2)) if types.model.type_var_info(id2).is_some_and(|info| Some(info.owner) == owner))
+        };
+        let (from, to): (Vec<Type>, Vec<Type>) = self
+            .vars
+            .borrow()
+            .iter()
+            .filter_map(|d| {
+                if d.var == v || is_sibling(d.var) {
+                    return None;
+                }
+                let target = match &d.inst {
+                    Some(inst) => inst.clone(),
+                    None => {
+                        let lowers = self.bounds_of(d.var, BoundKind::Lower);
+                        let connected = lowers.iter().any(|l| {
+                            mentions(l, &mut |x| matches!(x, Type::Infer(w) if is_sibling(*w)))
+                        });
+                        if !connected {
+                            return None;
+                        }
+                        lowers.into_iter().next()?
+                    }
+                };
+                Some((Type::Infer(d.var), target))
+            })
+            .unzip();
+        let mut out: Vec<Type> = Vec::new();
+        for t in ts {
+            let mapped = match t {
+                Type::Infer(v2) => from
+                    .iter()
+                    .position(|f| f == &Type::Infer(*v2))
+                    .map(|i| to[i].clone())
+                    .unwrap_or_else(|| t.clone()),
+                _ => t.clone(),
+            };
+            let presented = self.as_origin_type(types, &mapped);
+            if !out.contains(&presented) {
+                out.push(presented);
+            }
+        }
+        out
     }
 
     fn subst_bounds(&self, types: &Types, v: InferVar, from_var: InferVar, to: &Type) {

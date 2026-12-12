@@ -1434,8 +1434,14 @@ impl Types<'_> {
                     }
                     nodes = later;
                 }
-                ic.do_incorporation(self, warn)
-                    .map_err(MethodCheckError::Inference)?;
+                if let Err(e) = ic.do_incorporation(self, warn) {
+                    let err = MethodCheckError::Inference(e);
+                    match self.poly_walk_on_failure(&mt, &poly, sig.varargs, phase, mode, &ic, warn)
+                    {
+                        Err(walk_err) => return Err(walk_err),
+                        Ok(()) => return Err(err),
+                    }
+                }
                 if !warn.has_non_silent_unchecked() {
                     let should_propagate = self.should_propagate(&mt.ret, &ri, &ic);
                     let new_ret = self
@@ -1456,7 +1462,13 @@ impl Types<'_> {
                 self.complete_deferred(&ic, std::mem::take(&mut nodes), mode, warn)?;
             }
         }
-        ic.solve(self, warn).map_err(MethodCheckError::Inference)?;
+        if let Err(e) = ic.solve(self, warn) {
+            let err = MethodCheckError::Inference(e);
+            match self.poly_walk_on_failure(&mt, &poly, sig.varargs, phase, mode, &ic, warn) {
+                Err(walk_err) => return Err(walk_err),
+                Ok(()) => return Err(err),
+            }
+        }
         let mt = MethodType {
             tvars: Box::new([]),
             bounds: None,
@@ -1665,6 +1677,44 @@ impl Types<'_> {
                     MethodCheckError::ArgMismatch { infer_vars, detail }
                 }
             })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn poly_walk_on_failure<'d>(
+        &self,
+        mt: &MethodType,
+        poly: &[Option<PolyRecord<'d>>],
+        sig_varargs: bool,
+        phase: Phase,
+        mode: DeferredMode,
+        ic: &InferenceContext,
+        warn: &mut Warner,
+    ) -> Result<(), MethodCheckError> {
+        if mode == DeferredMode::Speculative || self.ecj || poly.iter().all(|r| r.is_none()) {
+            return Ok(());
+        }
+        let params: Vec<Type> = ic.as_inst_types(self, &mt.params).into_iter().collect();
+        let strict = !phase.boxing();
+        let use_varargs = phase.varargs() && sig_varargs;
+        for (i, rec) in poly.iter().enumerate() {
+            let Some(rec) = rec else {
+                continue;
+            };
+            let Some((formal, formal_varargs)) = self.poly_formal_at(&params, use_varargs, i)
+            else {
+                continue;
+            };
+            self.check_poly_record_after_solve(
+                rec,
+                &formal,
+                formal_varargs,
+                strict,
+                ic,
+                &[],
+                warn,
+            )?;
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
