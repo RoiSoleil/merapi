@@ -96,7 +96,7 @@ fn permits_dot_follows(decl: &ast::TypeDecl, clause: &ast::PermitsClause, t: &as
     false
 }
 
-fn type_ref_span(cx: &ClassCx<'_>, t: &ast::Type) -> Span {
+pub(crate) fn type_ref_span(file: merapi_span::FileId, t: &ast::Type) -> Span {
     let start = crate::attr::start(t.syntax());
     let end = match t {
         ast::Type::ClassType(ct) => ct.name().map_or_else(
@@ -105,15 +105,12 @@ fn type_ref_span(cx: &ClassCx<'_>, t: &ast::Type) -> Span {
         ),
         _ => t.syntax().text_range().end(),
     };
-    crate::enter::span(cx.file, start, end)
+    crate::enter::span(file, start, end)
 }
 
-fn has_direct_wildcard(ty: &Type) -> bool {
+pub(crate) fn has_direct_wildcard(ty: &Type) -> bool {
     match ty {
-        Type::Class(c) => {
-            c.args.iter().any(|a| matches!(a, Type::Wildcard(_)))
-                || c.outer.as_ref().is_some_and(has_direct_wildcard)
-        }
+        Type::Class(c) => c.args.iter().any(|a| matches!(a, Type::Wildcard(_))),
         _ => false,
     }
 }
@@ -127,7 +124,7 @@ fn anon_ref_span(cx: &ClassCx<'_>, fallback: Span) -> Span {
             && let Some(n) = ast::NewExpr::cast(anc.clone())
             && let Some(t) = n.ty()
         {
-            return type_ref_span(cx, &ast::Type::ClassType(t));
+            return type_ref_span(cx.file, &ast::Type::ClassType(t));
         }
     }
     fallback
@@ -167,7 +164,7 @@ fn sup_ref_span(cx: &ClassCx<'_>, sup: ClassId, fallback: Span) -> Span {
     let scope = cx.sources.type_scope(cx.model, cx.index);
     for t in &refs {
         if scope.resolve_type(t, &mut Vec::new()).class_id() == Some(sup) {
-            return type_ref_span(cx, t);
+            return type_ref_span(cx.file, t);
         }
     }
     fallback
@@ -573,28 +570,57 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
         let Ok(info) = model.complete(sup) else {
             continue;
         };
+        let direct_wildcard = ecj && has_direct_wildcard(s);
+        if ecj && matches!(class.kind, NestKind::Anonymous) {
+            let sup_short = sup_short(cx, s, sup, &sub_simple);
+            let anon_at = anon_ref_span(cx, at);
+            let wildcard = || {
+                Diagnostic::error(messages::SUPER_TYPE_USING_WILDCARD)
+                    .arg(sup_short.clone())
+                    .arg(format!("new {}(){{}}", cx.types.simple_name(sup)))
+                    .at(anon_at)
+            };
+            let sealed_diag = || {
+                Diagnostic::error(messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_SEALED_TYPE)
+                    .arg(sup_short.clone())
+                    .at(anon_at)
+            };
+            if info.is_interface() {
+                if direct_wildcard {
+                    out.push(wildcard());
+                }
+                if info.flags.contains(Flags::SEALED) && !info.flags.contains(Flags::ENUM) {
+                    out.push(sealed_diag());
+                }
+                continue;
+            }
+            if info.flags.intersects(Flags::FINAL | Flags::RECORD) {
+                continue;
+            }
+            if direct_wildcard {
+                out.push(wildcard());
+                continue;
+            }
+            if info.flags.contains(Flags::SEALED) && !info.flags.contains(Flags::ENUM) {
+                out.push(sealed_diag());
+            }
+            continue;
+        }
         if !info.flags.contains(Flags::SEALED) || info.flags.contains(Flags::ENUM) {
             continue;
         }
-        sealed_super = true;
+        if !direct_wildcard || info.is_interface() {
+            sealed_super = true;
+        }
+        if direct_wildcard {
+            continue;
+        }
+        let sup_short = sup_short(cx, s, sup, &sub_simple);
         let permitted = match sources.class_index(sup) {
             Some(i) => sources.permitted(model, i),
             None => info.permitted_subclasses.to_vec(),
         };
-        let sup_short = sup_short(cx, s, sup, &sub_simple);
-        if ecj && matches!(class.kind, NestKind::Anonymous) {
-            let blocked = !info.is_interface()
-                && (info.flags.intersects(Flags::FINAL | Flags::RECORD) || has_direct_wildcard(s));
-            if !blocked {
-                out.push(
-                    Diagnostic::error(messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_SEALED_TYPE)
-                        .arg(sup_short.clone())
-                        .at(anon_ref_span(cx, at)),
-                );
-            }
-            continue;
-        }
-        if is_local_ecj && !has_direct_wildcard(s) {
+        if is_local_ecj {
             out.push(
                 Diagnostic::error(messages::LOCAL_TYPE_MAY_NOT_HAVE_SEALED_SUPERTYPE)
                     .arg(sub_simple.clone())

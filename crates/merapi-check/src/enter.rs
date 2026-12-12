@@ -2984,10 +2984,11 @@ impl Sources {
                     dup
                 };
             let check_super = |ty: &Type,
-                               node: &SyntaxNode,
+                               tref: &ast::Type,
                                want_interface: bool,
                                d: &mut Vec<Diagnostic>|
              -> bool {
+                let node = tref.syntax();
                 let Some(id) = ty.class_id() else {
                     if let Type::TypeVar(_) = ty {
                         d.push(scope.type_found_req(ty, "class", node));
@@ -3057,7 +3058,27 @@ impl Sources {
                         Diagnostic::error(messages::CANT_INHERIT_FINAL)
                             .arg(types.display(ty))
                             .arg(class.simple_name.as_str())
-                            .at(node_span(file.file, pos, node)),
+                            .at(if self.options.ecj.active {
+                                crate::sealed::type_ref_span(file.file, tref)
+                            } else {
+                                node_span(file.file, pos, node)
+                            }),
+                    );
+                } else if self.options.ecj.active
+                    && !cycle_ref
+                    && crate::sealed::has_direct_wildcard(ty)
+                {
+                    let short = crate::unused::Short(model).short_type(ty);
+                    let short = if short == class.simple_name.as_str() {
+                        crate::lints::qualified_name(model, id)
+                    } else {
+                        short
+                    };
+                    d.push(
+                        Diagnostic::error(messages::SUPER_TYPE_USING_WILDCARD)
+                            .arg(short)
+                            .arg(class.simple_name.as_str())
+                            .at(crate::sealed::type_ref_span(file.file, tref)),
                     );
                 }
                 if !self.options.ecj.active {
@@ -3081,7 +3102,7 @@ impl Sources {
                 if let Some(ext) = extends {
                     for t in ext.types() {
                         let ty = scope.resolve_type(&t, &mut diagnostics);
-                        if check_super(&ty, t.syntax(), true, &mut diagnostics)
+                        if check_super(&ty, &t, true, &mut diagnostics)
                             && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics)
                         {
                             interfaces.push(ty);
@@ -3094,7 +3115,7 @@ impl Sources {
                 {
                     let ty = scope.resolve_type(&t, &mut diagnostics);
                     erroneous_superclass = matches!(ty, Type::Error);
-                    if check_super(&ty, t.syntax(), false, &mut diagnostics) {
+                    if check_super(&ty, &t, false, &mut diagnostics) {
                         superclass = Some(ty);
                     } else {
                         superclass_error = true;
@@ -3103,7 +3124,7 @@ impl Sources {
                 if let Some(imp) = implements {
                     for t in imp.types() {
                         let ty = scope.resolve_type(&t, &mut diagnostics);
-                        if check_super(&ty, t.syntax(), true, &mut diagnostics)
+                        if check_super(&ty, &t, true, &mut diagnostics)
                             && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics)
                         {
                             interfaces.push(ty);

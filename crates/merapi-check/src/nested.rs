@@ -1158,7 +1158,7 @@ impl<'a> Attr<'a, '_> {
         if diamond && !feature.allowed_in(level) && !self.syms().ecj {
             self.diamond_source_error(&ct, &created, feature.fragment(level));
         }
-        if self.new_wildcard_args(&ct, &created) {
+        if !self.syms().ecj && self.new_wildcard_args(&ct, &created) {
             if let Type::Class(c) = &created
                 && let Some(w) = c.args.iter().find(|a| matches!(a, Type::Wildcard(_)))
             {
@@ -1238,12 +1238,24 @@ impl<'a> Attr<'a, '_> {
         }
         if diamond {
             if !sup_info.is_interface() && sup_info.flags.contains(Flags::FINAL) {
-                let shown = self.display(&created);
-                self.error(
-                    messages::CANT_INHERIT_FINAL,
-                    self.span_of(ct.syntax()),
-                    &[shown, String::new()],
-                );
+                if self.syms().ecj {
+                    let shown = crate::unused::Short(self.model()).short_type(&created);
+                    self.error(
+                        messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE,
+                        crate::sealed::type_ref_span(
+                            self.cx.file,
+                            &ast::Type::ClassType(ct.clone()),
+                        ),
+                        &[shown],
+                    );
+                } else {
+                    let shown = self.display(&created);
+                    self.error(
+                        messages::CANT_INHERIT_FINAL,
+                        self.span_of(ct.syntax()),
+                        &[shown, String::new()],
+                    );
+                }
                 return Expr::error(pos);
             }
             let site_ty = self.diamond_site(sup, qualifier.as_ref(), &ct);
@@ -1368,12 +1380,24 @@ impl<'a> Attr<'a, '_> {
             });
         } else {
             if sup_info.flags.contains(Flags::FINAL) {
-                let shown = self.display(&created);
-                self.error(
-                    messages::CANT_INHERIT_FINAL,
-                    self.span_of(ct.syntax()),
-                    &[shown, String::new()],
-                );
+                if self.syms().ecj {
+                    let shown = crate::unused::Short(self.model()).short_type(&created);
+                    self.error(
+                        messages::ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE,
+                        crate::sealed::type_ref_span(
+                            self.cx.file,
+                            &ast::Type::ClassType(ct.clone()),
+                        ),
+                        &[shown],
+                    );
+                } else {
+                    let shown = self.display(&created);
+                    self.error(
+                        messages::CANT_INHERIT_FINAL,
+                        self.span_of(ct.syntax()),
+                        &[shown, String::new()],
+                    );
+                }
                 return Expr::error(pos);
             }
             let ctx = crate::infer::CallContext {

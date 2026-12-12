@@ -3439,3 +3439,19 @@ pub const MISSING_TYPE_IN_LAMBDA: MessageKey = MessageKey {
     ecj: "This lambda expression refers to the missing type {0}",
     raw: "",
 };
+
+pub const SUPER_TYPE_USING_WILDCARD: MessageKey = MessageKey {
+    code: "M3060",
+    merapi: "The type {1} cannot extend or implement {0}; a supertype may not specify any wildcard",
+    javac: "a supertype may not specify a wildcard type",
+    ecj: "The type {1} cannot extend or implement {0}. A supertype may not specify any wildcard",
+    raw: "",
+};
+
+pub const ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE: MessageKey = MessageKey {
+    code: "M3061",
+    merapi: "An anonymous class cannot subclass the final class {0}",
+    javac: "cannot inherit from final {0}",
+    ecj: "An anonymous class cannot subclass the final class {0}",
+    raw: "",
+};
