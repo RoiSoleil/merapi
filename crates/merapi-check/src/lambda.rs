@@ -516,10 +516,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.direct_annotations(p.syntax(), &path, &mut param_annos);
                     }
                     self.defer_type_annotation_diags(mark);
-                    if self.init_field.is_some()
-                        && (25..=27).contains(&self.cx.sources.options.javac)
-                        && preceding_len < param_annos.len()
-                    {
+                    let javac = self.cx.sources.options.javac;
+                    let duplicated = match self.init_field {
+                        Some(Some(_)) => (24..=27).contains(&javac),
+                        Some(None) => (21..=27).contains(&javac),
+                        None => false,
+                    };
+                    if duplicated && preceding_len < param_annos.len() {
                         let mut paths: Vec<&Vec<(u8, u8)>> = param_annos[preceding_len..]
                             .iter()
                             .map(|anno| &anno.1)

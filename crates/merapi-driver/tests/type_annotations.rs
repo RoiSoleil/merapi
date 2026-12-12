@@ -360,6 +360,45 @@ class FlipP {
 }
 "#;
 
+const BLOCKINIT: &str = r#"import java.util.function.*;
+class BlockInstLocal {
+    {
+        Function<String[], String> f = (@TA String @TB [] s) -> s[0];
+        f.apply(new String[0]);
+    }
+}
+class BlockInstField {
+    Function<String[], String> hold;
+    {
+        hold = (@TA String @TB [] s) -> s[0];
+    }
+}
+class BlockInstMulti {
+    {
+        Function<String[][], String> f = (@TA String @TB [] @TC [] s) -> s[0][0];
+        f.apply(new String[0][0]);
+    }
+}
+class BlockStatLocal {
+    static {
+        Function<String[], String> f = (@TA String @TB [] s) -> s[0];
+        f.apply(new String[0]);
+    }
+}
+class BlockStatField {
+    static Function<String[], String> hold;
+    static {
+        hold = (@TA String @TB [] s) -> s[0];
+    }
+}
+class BlockStatMulti {
+    static {
+        Function<String[][], String> f = (@TA String @TB [] @TC [] s) -> s[0][0];
+        f.apply(new String[0][0]);
+    }
+}
+"#;
+
 fn normalize_pool(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars();
@@ -469,6 +508,10 @@ fn complex_type_annotation_paths_match_javac() {
     if jdk.feature == 27 {
         std::fs::write(root.join("PFlip27.java"), FLIP27).unwrap();
         sources.push("PFlip27.java");
+    }
+    if jdk.feature >= 21 {
+        std::fs::write(root.join("PBlockInit.java"), BLOCKINIT).unwrap();
+        sources.push("PBlockInit.java");
     }
     let compile = |out: &str, command: &mut Command| {
         command.current_dir(root).arg("-d").arg(out).args(&sources);
