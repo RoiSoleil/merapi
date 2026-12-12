@@ -632,7 +632,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         let body = if let Some(b) = l.body_block() {
             let block = self.block(&b);
             can_complete = crate::flow::can_complete_normally(self.cx.file, &block);
-            if !speculative && can_complete && !matches!(ret, Type::Void | Type::Error) {
+            if !speculative
+                && can_complete
+                && !matches!(ret, Type::Void | Type::Error)
+                && !(self.syms().ecj && block_has_bare_return(&block))
+            {
                 let at = self.lambda_target_span(l, self.span_at(lambda_pos, node));
                 self.functional_error(
                     at,
@@ -1617,6 +1621,51 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         let checked = cx.check_nested_thrown_at(arg, ret, u32::from(at));
         cx.strict = strict;
         checked
+    }
+}
+
+fn block_has_bare_return(block: &Block) -> bool {
+    block.stmts.iter().any(|s| stmt_has_bare_return(s, true))
+}
+
+fn stmt_has_bare_return(s: &Stmt, erroneous: bool) -> bool {
+    if erroneous && matches!(&s.kind, StmtKind::Return(None)) {
+        return true;
+    }
+    s.parts().iter().any(|part| match part {
+        crate::walk::Part::Stmt(st) => stmt_has_bare_return(st, erroneous),
+        crate::walk::Part::Expr(e) => expr_has_bare_return(e, erroneous),
+    })
+}
+
+fn expr_has_bare_return(e: &Expr, erroneous: bool) -> bool {
+    match &e.kind {
+        ExprKind::Lambda(l) => {
+            let inner = !matches!(l.func.desc_ret, Type::Void | Type::Error);
+            l.body.stmts.iter().any(|s| stmt_has_bare_return(s, inner))
+        }
+        ExprKind::Switch(sw) => {
+            expr_has_bare_return(&sw.selector, erroneous)
+                || sw.cases.iter().any(|c| {
+                    c.stmts.iter().any(|s| stmt_has_bare_return(s, erroneous))
+                        || c.guard
+                            .as_ref()
+                            .is_some_and(|g| expr_has_bare_return(g, erroneous))
+                })
+        }
+        ExprKind::Let { stmts, expr } => {
+            stmts.iter().any(|s| stmt_has_bare_return(s, erroneous))
+                || expr_has_bare_return(expr, erroneous)
+        }
+        _ => {
+            let mut found = false;
+            e.for_each_child(&mut |c| {
+                if !found {
+                    found = expr_has_bare_return(c, erroneous);
+                }
+            });
+            found
+        }
     }
 }
 
