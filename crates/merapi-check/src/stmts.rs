@@ -116,6 +116,7 @@ impl Attr<'_, '_> {
                             Some(ast::Expr::NewExpr(_))
                         );
                         if !matches!(ty, Type::Error)
+                            && (!self.cx.sources.options.ecj.active || init_node.is_some())
                             && !self.types().is_subtype(&ty, &auto_closeable)
                         {
                             let shown = self.display(&ty);

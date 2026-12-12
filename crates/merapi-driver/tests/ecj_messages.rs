@@ -2233,6 +2233,119 @@ fn ecj_missing_initializer_keeps_restricted_suppression_except_var_array() {
 }
 
 #[test]
+fn ecj_missing_rhs_after_assign_and_declarator_equals() {
+    let expr_eq = "Syntax error on token \"=\", Expression expected after this token";
+    let expr_star = "Syntax error on token \"*=\", Expression expected after this token";
+    let init_eq = "Syntax error on token \"=\", VariableInitializer expected after this token";
+    let semi_eq = "Syntax error on token \"=\", ; expected";
+    let delete_semi = "Syntax error on token \";\", delete this token";
+    let delete_comma = "Syntax error on token \",\", delete this token";
+    let cases: [(&str, Vec<&str>); 20] = [
+        (
+            "public class T { void m(int x) { x = ; } }\n",
+            vec![expr_eq],
+        ),
+        (
+            "public class T { void m(int x) { x += ; } }\n",
+            vec!["Syntax error on token \"+=\", ++ expected"],
+        ),
+        (
+            "public class T { void m(int x) { x -= ; } }\n",
+            vec!["Syntax error on token \"-=\", -- expected"],
+        ),
+        (
+            "public class T { void m(int x) { x *= ; } }\n",
+            vec![expr_star],
+        ),
+        (
+            "public class T { void m(int x) { x = ; x = ; } }\n",
+            vec![delete_semi, expr_eq],
+        ),
+        (
+            "public class T { void m(int x,int y) { x = ; y; } }\n",
+            vec![delete_semi],
+        ),
+        (
+            "public class T { void n(int v) {} void m(int x) { n(x = ); } }\n",
+            vec![expr_eq],
+        ),
+        (
+            "public class T { void n(int v) {} void m(int x) { n(x += ); } }\n",
+            vec!["Syntax error on token \"+=\", ++ expected"],
+        ),
+        (
+            "public class T { void n(int v,int w) {} void m(int x,int y) { n(x += , y); } }\n",
+            vec!["Syntax error on token \"+=\", ++ expected"],
+        ),
+        (
+            "public class T { void m(int x) { for (x = ; x < 3; x++) {} } }\n",
+            vec![expr_eq],
+        ),
+        (
+            "public class T { void m(int x) { for (; x = ) {} } }\n",
+            vec![semi_eq],
+        ),
+        ("public class T { int x = }\n", vec![semi_eq]),
+        ("public class T { void m() { int x = } }\n", vec![semi_eq]),
+        (
+            "public class T { void m() { int x = ; x = 1; } }\n",
+            vec![delete_semi],
+        ),
+        (
+            "public class T { int x = , y = ; }\n",
+            vec![delete_comma, expr_eq],
+        ),
+        (
+            "public class T { void m() { try (int x = ;) {} catch (RuntimeException e) {} } }\n",
+            vec![init_eq],
+        ),
+        (
+            "public class T { void m() { try (int x = ) {} catch (RuntimeException e) {} } }\n",
+            vec![init_eq],
+        ),
+        (
+            "public class T { void m(int x) { x = , ; } }\n",
+            vec!["Syntax error on token \",\", invalid Expression"],
+        ),
+        (
+            "public class T { int x = , ; }\n",
+            vec!["Syntax error on token \",\", invalid VariableInitializer"],
+        ),
+        (
+            "public class T { void m(int x) { x = = ; } }\n",
+            vec!["Syntax error on token \"=\", invalid Expression"],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = "public class T { void m(int x) { x += ; } }\n";
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let caret = format!(
+        "\t{}^^\nSyntax error on token \"+=\", ++ expected",
+        " ".repeat(source.find("+=").unwrap())
+    );
+    assert!(text.contains(&caret), "{text}");
+    assert!(text.contains("1 problem (1 error)"), "{text}");
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
