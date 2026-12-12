@@ -191,12 +191,9 @@ fn ecj_module_dirs(options: &Options, values: &[String]) -> Vec<(String, PathBuf
         .is_none_or(|c| c.compliance_level() >= 9);
     let mut dirs: Vec<(String, PathBuf)> =
         crate::ecj::cli::module_dirs_on_source_path(&entries, java_modules)
+            .unwrap_or_default()
             .into_iter()
-            .filter_map(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| (n.to_string(), p.clone()))
-            })
+            .map(|(p, name)| (name, p))
             .collect();
     dirs.sort();
     dirs.dedup();
@@ -209,7 +206,7 @@ fn absolute(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn parse_module_info(path: &Path) -> Option<ModuleInfo> {
+pub(crate) fn parse_module_info(path: &Path) -> Option<ModuleInfo> {
     let text = std::fs::read_to_string(path).ok()?;
     let parse = merapi_syntax::parse_with(&text, merapi_syntax::ParseOptions::for_path(path));
     let (green, _, _) = parse.into_parts();
@@ -369,6 +366,9 @@ pub fn setup(
             let mut info_from_class = false;
             if info.is_none() && ecj {
                 info = dirs.iter().filter(|(n, _)| n == name).find_map(|(_, d)| {
+                    if merapi_model::exact_file(d, "module-info.java").is_some() {
+                        return None;
+                    }
                     let bytes =
                         std::fs::read(merapi_model::exact_file(d, "module-info.class")?).ok()?;
                     merapi_model::read_module_info(&bytes).ok()
@@ -394,13 +394,22 @@ pub fn setup(
                 .filter(|(i, _)| file_modules[*i].as_deref() == Some(name))
                 .filter_map(|(_, u)| package_of(u))
                 .collect();
+            let output_name = if ecj && info_from_class {
+                source_dirs
+                    .iter()
+                    .find_map(|d| d.file_name().and_then(|n| n.to_str()))
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| name.clone())
+            } else {
+                name.clone()
+            };
             out.source_modules.push(SourceModule {
                 name: name.clone(),
                 info,
                 source_dirs,
                 packages,
                 root: is_root,
-                output: options.output_dir.as_ref().map(|d| d.join(name)),
+                output: options.output_dir.as_ref().map(|d| d.join(&output_name)),
                 info_from_class,
             });
         }

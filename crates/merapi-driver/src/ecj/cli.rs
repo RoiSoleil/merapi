@@ -1050,7 +1050,10 @@ fn configure_with(
                 .pending_errors
                 .push(bind("configure.missingDestinationPath", &[]));
         }
-        let modules = module_dirs_on_source_path(&entries, config.compliance_level() >= 9);
+        let modules = module_dirs_on_source_path(&entries, config.compliance_level() >= 9)?
+            .into_iter()
+            .map(|(dir, _)| dir)
+            .collect::<Vec<_>>();
         for file in &config.files {
             if !belongs_to_module(file, &modules) {
                 return Err(invalid("configure.notOnModuleSourcePath", &[file]));
@@ -1065,40 +1068,67 @@ fn configure_with(
     Ok(config)
 }
 
-pub(crate) fn module_dirs_on_source_path(entries: &[String], java_modules: bool) -> Vec<PathBuf> {
+pub(crate) fn module_dirs_on_source_path(
+    entries: &[String],
+    java_modules: bool,
+) -> Result<Vec<(PathBuf, String)>, String> {
     let mut modules = Vec::new();
     let mut seen: Vec<PathBuf> = Vec::new();
-    let mut stack: Vec<PathBuf> = entries.iter().map(PathBuf::from).collect();
+    let mut stack: Vec<PathBuf> = entries.iter().rev().map(PathBuf::from).collect();
     while let Some(dir) = stack.pop() {
         let key = canonical_path(&dir);
-        if seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
+        let already_seen = seen.contains(&key);
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        let mut is_module = false;
+        let mut java_info = None;
+        let mut class_info = None;
         let mut subdirs = Vec::new();
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.eq_ignore_ascii_case("module-info.class")
-                || (java_modules && name.eq_ignore_ascii_case("module-info.java"))
-            {
-                is_module = true;
+            if name == "module-info.java" {
+                java_info = Some(entry.path());
+            } else if name == "module-info.class" {
+                class_info = Some(entry.path());
             }
             if entry.path().is_dir() {
                 subdirs.push(entry.path());
             }
         }
-        if is_module {
-            modules.push(canonical_path(&dir));
+        let declared = if let Some(path) = &java_info {
+            let declared = if java_modules {
+                crate::modules::parse_module_info(path).map(|info| info.name.as_str().to_string())
+            } else {
+                None
+            };
+            if let Some(name) = &declared
+                && let Some(leaf) = dir.file_name().and_then(|n| n.to_str())
+                && name != leaf
+            {
+                return Err(format!(
+                    "module name {name} does not match expected name {leaf}"
+                ));
+            }
+            declared
+        } else if let Some(path) = &class_info {
+            std::fs::read(path)
+                .ok()
+                .and_then(|bytes| merapi_model::read_module_info(&bytes).ok())
+                .map(|info| info.name.as_str().to_string())
         } else {
-            stack.extend(subdirs);
+            None
+        };
+        if let Some(name) = declared {
+            if !already_seen {
+                seen.push(key.clone());
+                modules.push((key, name));
+            }
+        } else if !already_seen {
+            seen.push(key);
+            stack.extend(subdirs.into_iter().rev());
         }
     }
-    modules
+    Ok(modules)
 }
 
 fn belongs_to_module(file: &str, modules: &[PathBuf]) -> bool {

@@ -1440,13 +1440,30 @@ pub fn compile(
         }
         let mut output_modules: std::collections::HashMap<FileId, String> =
             std::collections::HashMap::new();
+        let output_segments: std::collections::HashMap<&str, String> = setup
+            .options
+            .source_modules
+            .iter()
+            .filter_map(|module| {
+                let segment = module
+                    .output
+                    .as_ref()
+                    .and_then(|output| output.file_name())
+                    .and_then(|name| name.to_str())?;
+                Some((module.name.as_str(), segment.to_string()))
+            })
+            .collect();
         for (unit, name) in units.iter_mut().zip(&setup.file_modules) {
             if let Some(name) = name {
                 if let Some(id) = model.module(name) {
                     unit.module = id;
                 }
                 if setup.multi {
-                    output_modules.insert(unit.file, name.clone());
+                    let segment = output_segments
+                        .get(name.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| name.clone());
+                    output_modules.insert(unit.file, segment);
                 }
             }
         }
