@@ -3455,3 +3455,11 @@ pub const ANONYMOUS_CLASS_CANNOT_SUBCLASS_FINAL_TYPE: MessageKey = MessageKey {
     ecj: "An anonymous class cannot subclass the final class {0}",
     raw: "",
 };
+
+pub const INDIRECTLY_REFERENCED_MISSING_TYPE: MessageKey = MessageKey {
+    code: "M3062",
+    merapi: "The type {0} cannot be resolved. It is indirectly referenced from required type {1}",
+    javac: "The type {0} cannot be resolved. It is indirectly referenced from required type {1}",
+    ecj: "The type {0} cannot be resolved. It is indirectly referenced from required type {1}",
+    raw: "",
+};

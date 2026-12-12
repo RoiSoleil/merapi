@@ -7340,3 +7340,78 @@ fn ecj_missing_supertype_before_body_reports_expected_after_keyword() {
         assert_eq!(lines, expected, "{source}");
     }
 }
+
+#[test]
+fn binary_class_bound_missing_type_is_indirectly_referenced_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("p1")).unwrap();
+    std::fs::create_dir_all(work.path().join("p2")).unwrap();
+    std::fs::write(
+        work.path().join("p1/A.java"),
+        "package p1;\npublic class A {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        work.path().join("p1/B.java"),
+        "package p1;\nimport p1.A;\npublic class B<T extends A> {\n\tpublic void m(T t) {}\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        work.path().join("p2/C.java"),
+        "package p2;\nimport p1.B;\nclass C {\n\tvoid test(B<C> b) {\n\t\tb.m(this);\n\t}\n}\n",
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "21",
+            "-d",
+            "classes",
+            "p1/A.java",
+            "p1/B.java",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    std::fs::remove_file(work.path().join("classes/p1/A.class")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "21",
+            "-cp",
+            "classes",
+            "-d",
+            "none",
+            "p2/C.java",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let indirect =
+        "The type p1.A cannot be resolved. It is indirectly referenced from required type p1.B";
+    assert!(stderr.contains(indirect), "{stderr}");
+    assert!(
+        stderr.contains("Bound mismatch: The type C is not a valid substitute"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.find(indirect).unwrap() < stderr.find("Bound mismatch").unwrap(),
+        "{stderr}"
+    );
+}

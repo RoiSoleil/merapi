@@ -355,6 +355,12 @@ pub struct SourceClass {
     class_vars: OnceLock<Vec<(Symbol, TypeVarId)>>,
 }
 
+#[derive(Default)]
+pub struct EcjIndirect {
+    seen: FxHashSet<(FileId, ClassId)>,
+    diagnostics: Vec<Diagnostic>,
+}
+
 pub struct Sources {
     pub files: Vec<FileData>,
     classes: OnceLock<Vec<SourceClass>>,
@@ -365,6 +371,7 @@ pub struct Sources {
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
     pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
+    pub ecj_indirect: parking_lot::Mutex<EcjIndirect>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
         parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
@@ -1447,6 +1454,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
         ecj_diags: parking_lot::Mutex::new(FxHashMap::default()),
+        ecj_indirect: parking_lot::Mutex::new(EcjIndirect::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),
@@ -1536,10 +1544,22 @@ impl Sources {
         }
     }
 
+    pub fn ecj_indirect_report(&self, missing: ClassId, d: Diagnostic) {
+        let Some(label) = &d.primary else {
+            return;
+        };
+        let mut state = self.ecj_indirect.lock();
+        if state.seen.insert((label.span.file, missing)) {
+            state.diagnostics.push(d);
+        }
+    }
+
     pub fn take_ecj_diags(&self) -> Vec<Diagnostic> {
         let mut out: Vec<(_, Diagnostic)> = self.ecj_diags.lock().drain().collect();
         out.sort_by_key(|(k, _)| *k);
-        out.into_iter().map(|(_, d)| d).collect()
+        let mut diagnostics: Vec<Diagnostic> = out.into_iter().map(|(_, d)| d).collect();
+        diagnostics.extend(std::mem::take(&mut self.ecj_indirect.lock().diagnostics));
+        diagnostics
     }
 
     pub fn record_use(&self, what: crate::unused::Used, file: FileId, pos: TextSize) {
@@ -6752,6 +6772,7 @@ impl TypeScope<'_> {
         let _pos_guard =
             ResolvePosGuard::new(self.file_index, u32::from(ct.syntax().text_range().start()));
         let resolved = self.resolve_generic_class_inner(ct, diagnostics);
+        self.report_indirect_missing(ct, &resolved.0);
         let restricted = match ct
             .name()
             .map(|t| ast::token_name(&t).to_string())
@@ -6790,6 +6811,116 @@ impl TypeScope<'_> {
             return (Type::Error, false);
         }
         resolved
+    }
+
+    fn supertype_context(&self, ct: &ast::ClassType) -> Option<(SyntaxNode, Span)> {
+        let mut top: Option<ast::ClassType> = None;
+        for anc in ct.syntax().ancestors() {
+            if matches!(
+                anc.kind(),
+                EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE | PERMITS_CLAUSE
+            ) {
+                let top = top?;
+                let span = self.supertype_name_span(&top);
+                return Some((top.syntax().clone(), span));
+            }
+            if ast::ClassType::cast(anc.clone()).is_some() {
+                top = ast::ClassType::cast(anc);
+            } else if ast::TypeDecl::cast(anc).is_some() {
+                break;
+            }
+        }
+        None
+    }
+
+    fn class_type_span_start(ct: &ast::ClassType) -> TextSize {
+        if let Some(q) = ct.qualifier() {
+            return Self::class_type_span_start(&q);
+        }
+        ct.syntax()
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| !t.kind().is_trivia())
+            .map_or_else(
+                || ct.syntax().text_range().start(),
+                |t| t.text_range().start(),
+            )
+    }
+
+    fn class_type_name_end(ct: &ast::ClassType) -> TextSize {
+        if let Some(tok) = ct.name() {
+            return tok.text_range().end();
+        }
+        if let Some(node) = ct.syntax().children().find_map(ast::NameExpr::cast)
+            && let Some(tok) = node.name()
+        {
+            return tok.text_range().end();
+        }
+        let args = ct
+            .syntax()
+            .children()
+            .find(|c| c.kind() == TYPE_ARGUMENTS)
+            .map(|a| a.text_range().start());
+        ct.syntax()
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| !t.kind().is_trivia())
+            .filter(|t| args.is_none_or(|s| t.text_range().end() <= s))
+            .last()
+            .map_or_else(|| ct.syntax().text_range().end(), |t| t.text_range().end())
+    }
+
+    fn supertype_name_span(&self, top: &ast::ClassType) -> Span {
+        let start = Self::class_type_span_start(top);
+        let end = Self::class_type_name_end(top).max(start);
+        Span::new(self.file_id(), TextRange::new(start, end))
+    }
+
+    fn report_indirect_missing(&self, ct: &ast::ClassType, ty: &Type) {
+        if !self.sources.options.ecj.active || crate::find::active() {
+            return;
+        }
+        let Some(class) = ty.class_id() else {
+            return;
+        };
+        if !is_binary_class(self.model, class) {
+            return;
+        }
+        let context = self.supertype_context(ct);
+        let is_top = context
+            .as_ref()
+            .is_some_and(|(top, _)| *top == *ct.syntax());
+        if ct.type_arguments().is_none() && !is_top {
+            return;
+        }
+        let span = context.as_ref().map_or_else(
+            || {
+                Span::new(
+                    self.file_id(),
+                    TextRange::new(TextSize::from(0), TextSize::from(0)),
+                )
+            },
+            |(_, span)| *span,
+        );
+        let mut missing = Vec::new();
+        if ct.type_arguments().is_some() || is_top {
+            collect_bound_missing(self.model, class, &mut missing);
+        }
+        if is_top {
+            let mut visited = FxHashSet::default();
+            collect_hierarchy_missing(self.model, class, &mut missing, &mut visited);
+        }
+        if missing.is_empty() {
+            return;
+        }
+        let types = Types::new(self.model, &self.sources.syms);
+        for missing in missing {
+            let diagnostic = Diagnostic::error(messages::INDIRECTLY_REFERENCED_MISSING_TYPE)
+                .arg(types.raw_class_name(missing))
+                .arg(types.raw_class_name(class))
+                .at(span);
+            self.sources.ecj_indirect_report(missing, diagnostic);
+        }
     }
 
     fn resolve_generic_class_inner(
@@ -7675,6 +7806,79 @@ pub fn bad_scope_class_file(
 pub fn is_unresolved_class(model: &Model, class: ClassId) -> bool {
     matches!(model.source(class), ClassSource::Missing)
         && !model.source_requested(model.class_name(class).as_str())
+}
+
+fn collect_unresolved_classes(model: &Model, t: &Type, out: &mut Vec<ClassId>) {
+    match t {
+        Type::Class(c) => {
+            if is_unresolved_class(model, c.class) {
+                out.push(c.class);
+            }
+            if let Some(o) = &c.outer {
+                collect_unresolved_classes(model, o, out);
+            }
+            for a in &c.args {
+                collect_unresolved_classes(model, a, out);
+            }
+        }
+        Type::Array(e) => collect_unresolved_classes(model, e, out),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Extends(b) | Wildcard::Super(b) => collect_unresolved_classes(model, b, out),
+            Wildcard::Unbounded => {}
+        },
+        Type::Intersection(i) => {
+            for c in &i.components {
+                collect_unresolved_classes(model, c, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_binary_class(model: &Model, class: ClassId) -> bool {
+    matches!(
+        model.source(class),
+        ClassSource::ClassPath(_) | ClassSource::Bytes(_)
+    )
+}
+
+fn collect_bound_missing(model: &Model, class: ClassId, out: &mut Vec<ClassId>) {
+    let Ok(info) = model.complete(class) else {
+        return;
+    };
+    for &v in info.type_params.iter().rev() {
+        let Some(info) = model.type_var_info(v) else {
+            continue;
+        };
+        if let Some(b) = &info.class_bound {
+            collect_unresolved_classes(model, b, out);
+        }
+        for b in info.interface_bounds.iter() {
+            collect_unresolved_classes(model, b, out);
+        }
+    }
+}
+
+fn collect_hierarchy_missing(
+    model: &Model,
+    class: ClassId,
+    out: &mut Vec<ClassId>,
+    visited: &mut FxHashSet<ClassId>,
+) {
+    if !visited.insert(class) {
+        return;
+    }
+    let Ok(info) = model.complete(class) else {
+        return;
+    };
+    for sup in info.superclass.iter().chain(info.interfaces.iter()) {
+        collect_unresolved_classes(model, sup, out);
+        if let Some(sup) = sup.class_id()
+            && is_binary_class(model, sup)
+        {
+            collect_hierarchy_missing(model, sup, out, visited);
+        }
+    }
 }
 
 fn collect_missing_type_names(model: &Model, t: &Type, out: &mut Vec<Symbol>) {

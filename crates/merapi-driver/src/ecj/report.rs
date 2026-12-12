@@ -326,7 +326,13 @@ impl EcjReport {
                     3u8
                 },
                 u8::from(d.key == merapi_check::messages::IMPLICIT_CLASS_NO_MAIN),
-                u8::from(d.lint != Some("rawtypes")),
+                if d.key == merapi_check::messages::INDIRECTLY_REFERENCED_MISSING_TYPE {
+                    0
+                } else if d.lint == Some("rawtypes") {
+                    1
+                } else {
+                    2
+                },
             ),
             None => (1, 1, None, 0, 2, 1, 1),
         };
