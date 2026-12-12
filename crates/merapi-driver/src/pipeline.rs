@@ -1989,12 +1989,15 @@ pub fn compile(
                 tagged,
                 &broken_files,
             );
-            tainted.add_array_syntax_errors(
+            tainted.add_body_syntax_errors(
                 &sources_db,
                 parsed_cache.iter().flat_map(|(file, (_, diagnostics))| {
                     diagnostics
                         .iter()
-                        .filter(|d| d.severity == merapi_diag::Severity::Error)
+                        .filter(|d| {
+                            d.severity == merapi_diag::Severity::Error
+                                && d.key.ecj.starts_with("Syntax error")
+                        })
                         .filter_map(|d| d.primary.as_ref().map(|l| (*file, l.span.range)))
                 }),
             );

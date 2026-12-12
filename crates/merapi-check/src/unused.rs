@@ -124,18 +124,31 @@ fn creates_scope(node: &SyntaxNode) -> bool {
     }
 }
 
-fn lambda_syntax_range(lambda: &SyntaxNode, array: &SyntaxNode) -> TextRange {
+fn lambda_syntax_range(lambda: &SyntaxNode, pos: TextSize) -> TextRange {
     use merapi_syntax::SyntaxKind::*;
     if let Some(block) = lambda.children().find(|c| c.kind() == BLOCK) {
-        if let Some(stmt) = block
-            .children()
-            .find(|c| c.text_range().contains(array.text_range().start()))
-        {
+        if let Some(stmt) = block.children().find(|c| c.text_range().contains(pos)) {
             return stmt.text_range();
         }
         return block.text_range();
     }
     lambda.text_range()
+}
+
+fn enclosing_type_is_local(node: &SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    let Some(decl) = node.ancestors().skip(1).find(|n| {
+        matches!(
+            n.kind(),
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL
+        )
+    }) else {
+        return false;
+    };
+    match decl.parent() {
+        Some(p) => !matches!(p.kind(), CLASS_BODY | ENUM_BODY | COMPILATION_UNIT),
+        None => false,
+    }
 }
 
 fn lambda_tags(lambda: &SyntaxNode, context: &SyntaxNode) -> SyntaxNode {
@@ -312,7 +325,7 @@ impl Tainted {
         }
     }
 
-    pub fn add_array_syntax_errors(
+    pub fn add_body_syntax_errors(
         &mut self,
         sources: &Sources,
         errors: impl IntoIterator<Item = (FileId, TextRange)>,
@@ -330,17 +343,17 @@ impl Tainted {
             let Some(token) = at.clone().right_biased().or_else(|| at.left_biased()) else {
                 continue;
             };
-            let Some(array) = token
-                .parent_ancestors()
-                .find(|n| n.kind() == ARRAY_INITIALIZER)
-            else {
+            if token.kind() == EOF {
                 continue;
-            };
+            }
+            let pos = range.start();
             let mut collected: Vec<TextRange> = Vec::new();
+            let mut from_method = false;
+            let mut from_lambda = false;
             let mut lambda: Option<SyntaxNode> = None;
             let mut annotation: Option<SyntaxNode> = None;
             let mut abort = false;
-            for anc in array.ancestors().skip(1) {
+            for anc in token.parent_ancestors() {
                 match anc.kind() {
                     ANNOTATION => {
                         if annotation.is_none() {
@@ -365,7 +378,11 @@ impl Tainted {
                             annotation = None;
                         }
                         if let Some(body) = body {
-                            collected.push(body.text_range());
+                            let body_range = body.text_range();
+                            if body_range.start() < pos && pos < body_range.end() {
+                                collected.push(body_range);
+                                from_method = true;
+                            }
                         }
                     }
                     FIELD_DECL => {
@@ -375,11 +392,13 @@ impl Tainted {
                         }
                         if collected.is_empty() {
                             if let Some(lam) = &lambda {
-                                collected.push(lambda_syntax_range(lam, &array));
+                                collected.push(lambda_syntax_range(lam, pos));
+                                from_lambda = true;
                             } else if let Some(decl) = anc
                                 .children()
                                 .filter(|c| c.kind() == VARIABLE_DECLARATOR)
-                                .find(|d| d.text_range().contains(array.text_range().start()))
+                                .filter(|d| d.text_range().start() <= pos)
+                                .last()
                             {
                                 collected.push(TextRange::new(
                                     decl.text_range().start(),
@@ -388,6 +407,28 @@ impl Tainted {
                             } else {
                                 abort = true;
                                 break;
+                            }
+                        } else if !from_method {
+                            if from_lambda {
+                                if let Some(lam) = &lambda {
+                                    let range = lam
+                                        .children()
+                                        .find(|c| c.kind() == BLOCK)
+                                        .map(|b| b.text_range())
+                                        .unwrap_or_else(|| lam.text_range());
+                                    collected.push(range);
+                                }
+                            } else if lambda.is_none()
+                                && let Some(decl) = anc
+                                    .children()
+                                    .filter(|c| c.kind() == VARIABLE_DECLARATOR)
+                                    .filter(|d| d.text_range().start() <= pos)
+                                    .last()
+                            {
+                                collected.push(TextRange::new(
+                                    decl.text_range().start(),
+                                    anc.text_range().end(),
+                                ));
                             }
                         }
                     }
@@ -398,9 +439,21 @@ impl Tainted {
                         }
                         if collected.is_empty() {
                             if let Some(lam) = &lambda {
-                                collected.push(lambda_syntax_range(lam, &array));
+                                collected.push(lambda_syntax_range(lam, pos));
+                                from_lambda = true;
                             } else {
                                 collected.push(anc.text_range());
+                            }
+                        }
+                        if !enclosing_type_is_local(&anc) {
+                            break;
+                        }
+                    }
+                    CLASS_BODY => {
+                        if anc.parent().is_some_and(|p| p.kind() == NEW_EXPR) {
+                            let range = anc.text_range();
+                            if range.start() < pos && pos < range.end() {
+                                collected.push(range);
                             }
                         }
                     }

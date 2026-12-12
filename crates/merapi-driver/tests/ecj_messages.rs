@@ -2428,20 +2428,168 @@ fn ecj_broken_array_initializer_suppresses_the_enclosing_body() {
 }
 
 #[test]
+fn ecj_broken_body_suppresses_the_enclosing_body_beyond_array_initializers() {
+    let missing_init = "Syntax error on token \"=\", VariableInitializer expected after this token";
+    let expr_expected = "Syntax error on token \"=\", Expression expected after this token";
+    let semi_on_eq = "Syntax error on token \"=\", ; expected";
+    let delete_comma = "Syntax error on token \",\", delete this token";
+    let insert_block = "Syntax error, insert \";\" to complete BlockStatements";
+    let insert_local = "Syntax error, insert \";\" to complete LocalVariableDeclarationStatement";
+    let insert_class_body = "Syntax error, insert \";\" to complete ClassBodyDeclarations";
+    let insert_rparen_method = "Syntax error, insert \")\" to complete MethodDeclaration";
+    let insert_rparen_ctor = "Syntax error, insert \")\" to complete ConstructorDeclaration";
+    let string_to_int = "Type mismatch: cannot convert from String to int";
+    let int_to_string = "Type mismatch: cannot convert from int to String";
+    let cases: [(&str, Vec<&str>); 32] = [
+        (
+            "class T { void m() { int x=; int[] c={\"x\"}; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { void m() { int[] c={\"x\"}; int x=; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { void m() { int x=; int y=undefinedVar; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { void m() { int x=; } void n() { int[] c={\"x\"}; } }\n",
+            vec![missing_init, string_to_int],
+        ),
+        (
+            "class T { void m() throws UndefinedEx { int x=; } }\n",
+            vec!["UndefinedEx cannot be resolved to a type", missing_init],
+        ),
+        (
+            "class T { int x=; String[] b={1}; }\n",
+            vec![missing_init, int_to_string],
+        ),
+        (
+            "class T { String[] b={1}, x=; }\n",
+            vec![int_to_string, missing_init],
+        ),
+        ("class T { int x=, y=undefinedVar; }\n", vec![delete_comma]),
+        (
+            "class T { void m() { int x; x=; int[] c={\"x\"}; } }\n",
+            vec![expr_expected],
+        ),
+        (
+            "class T { void m() { for(int x=;;) {} int[] c={\"x\"}; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { void m() { Runnable r=()->{ int x=; int[] c={\"x\"}; }; int[] d={\"y\"}; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { Runnable r=()->{ int x=; int[] c={\"x\"}; }; String[] b={1}; }\n",
+            vec![missing_init, string_to_int, int_to_string],
+        ),
+        (
+            "class T { static { int x=; int[] c={\"x\"}; } String[] b={1}; }\n",
+            vec![missing_init, int_to_string],
+        ),
+        (
+            "class T { T() { int x=; int[] c={\"x\"}; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { void m() { Object o=new Object(){ void n(){ int x=; int[] c={\"x\"}; } }; int[] d={\"y\"}; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { void m() { class L { void n(){ int x=; int[] c={\"x\"}; } } int[] d={\"y\"}; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { void m() { int[] c={\"x\"}; int x= } }\n",
+            vec![semi_on_eq],
+        ),
+        (
+            "class T { void m() { var x=; int[] c={\"x\"}; } }\n",
+            vec![missing_init],
+        ),
+        (
+            "class T { void m() { int y=1 int[] c={\"x\"}; } }\n",
+            vec![insert_block],
+        ),
+        (
+            "class T { void m() { int z; int y=1 int[] c={\"x\"}; } }\n",
+            vec![insert_local],
+        ),
+        (
+            "class T { void m() { int y int[] c={\"x\"}; } }\n",
+            vec![insert_block],
+        ),
+        (
+            "class T { void m() { int[] c={\"x\"}; int y=1 int z=2; } }\n",
+            vec![insert_local],
+        ),
+        (
+            "class T { void m() { int[] c={\"x\"}; int y=1 } }\n",
+            vec![insert_local],
+        ),
+        (
+            "class T { void m() { Runnable r=()->{ int y=1 int[] c={\"x\"}; }; int[] d={\"y\"}; } }\n",
+            vec![insert_block],
+        ),
+        (
+            "class T { Runnable r=()->{ int y=1 int[] c={\"x\"}; }; String[] b={1}; }\n",
+            vec![insert_block, string_to_int, int_to_string],
+        ),
+        (
+            "class T { int y=1 String[] b={1}; }\n",
+            vec![insert_class_body, int_to_string],
+        ),
+        (
+            "class T { void m() { int y=1 int[] c={\"x\"}; } void n() { int[] e={\"z\"}; } }\n",
+            vec![insert_block, string_to_int],
+        ),
+        (
+            "class T { void m() { int y=1; y+=; int[] c={\"x\"}; } }\n",
+            vec!["Syntax error on token \"+=\", ++ expected"],
+        ),
+        (
+            "class T { void m(int p { int[] c={\"x\"}; } }\n",
+            vec![insert_rparen_method, string_to_int],
+        ),
+        (
+            "class T { T( { int[] c={\"x\"}; } }\n",
+            vec![insert_rparen_ctor, string_to_int],
+        ),
+        (
+            "class T { void m() { Object o=new Object(){ void n(int p { int[] c={\"x\"}; } }; int[] d={\"y\"}; } }\n",
+            vec![insert_rparen_method],
+        ),
+        (
+            "class T { void m() { java.util.List< c; int[] d={\"x\"}; } }\n",
+            vec![
+                "Syntax error, insert \">\" to complete ReferenceType1",
+                "Syntax error, insert \"VariableDeclarators\" to complete LocalVariableDeclaration",
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
 fn ecj_missing_initializer_keeps_restricted_suppression_except_var_array() {
     let missing = "Syntax error on token \"=\", VariableInitializer expected after this token";
-    let no_init = "Cannot use 'var' on variable without initializer";
     let cases: [(&str, Vec<&str>); 4] = [
         (
             "public class T { void m() { var a, b = ; } }\n",
-            vec![no_init, no_init, missing],
+            vec![missing],
         ),
         (
             "public class T { void m() { var a, x[] = ; } }\n",
             vec![
                 "'var' is not allowed as an element type of an array",
-                no_init,
-                no_init,
                 missing,
             ],
         ),
@@ -2449,16 +2597,12 @@ fn ecj_missing_initializer_keeps_restricted_suppression_except_var_array() {
             "public class T { void m() { var x[] = ; } }\n",
             vec![
                 "'var' is not allowed as an element type of an array",
-                no_init,
                 missing,
             ],
         ),
         (
             "public class T { void m() { sealed x = ; } }\n",
-            vec![
-                "'sealed' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 17",
-                missing,
-            ],
+            vec![missing],
         ),
     ];
     for (source, expected) in cases {
