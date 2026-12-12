@@ -2305,7 +2305,7 @@ fn ecj_broken_array_initializer_suppresses_the_enclosing_body() {
     let delete_comma = "Syntax error on token \",\", delete this token";
     let string_to_int = "Type mismatch: cannot convert from String to int";
     let int_to_string = "Type mismatch: cannot convert from int to String";
-    let cases: [(&str, Vec<&str>); 16] = [
+    let cases: [(&str, Vec<&str>); 28] = [
         (
             "class T { void m() { String[] a={1,,2}; } }\n",
             vec![delete_comma],
@@ -2369,6 +2369,54 @@ fn ecj_broken_array_initializer_suppresses_the_enclosing_body() {
         (
             "class T { void m() { int[] a={1,,2}; } String[] b={1}; }\n",
             vec![delete_comma, int_to_string],
+        ),
+        (
+            "class T { void m() { int[] before={\"x\"}; class L { Runnable f=()->{ int[] a={1,,2}; int[] c={\"x\"}; }; String[] g={1}; } int[] after={\"y\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] before={\"x\"}; class L { String[] f={1,,2}; String[] g={1}; } int[] after={\"y\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] before={\"x\"}; enum L { A(new String[]{1,,2}); String[] g={1}; } int[] after={\"y\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] before={\"x\"}; class L { Object o=new Object(){ void n(){ int[] a={1,,2}; int[] c={\"x\"}; } }; String[] g={1}; } int[] after={\"y\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] before={\"x\"}; Object o=new Object(){ String[] f={1,,2}; String[] g={1}; }; int[] after={\"y\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] before={\"x\"}; Runnable r=()->{ class L { String[] f={1,,2}; String[] g={1}; } int[] d={\"y\"}; }; int[] after={\"z\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { static { int[] before={\"x\"}; class L { String[] f={1,,2}; String[] g={1}; } int[] after={\"y\"}; } String[] b={1}; }\n",
+            vec![delete_comma, int_to_string],
+        ),
+        (
+            "class T { void m() { int[] before={\"x\"}; class L { java.util.function.Supplier<String[]> s=()->new String[]{1,,2}; String[] g={1}; } int[] after={\"y\"}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { Runnable r=()->{ class L { String[] f={1,,2}; String[] g={1}; } int[] d={\"y\"}; }; String[] b={1}; }\n",
+            vec![delete_comma, int_to_string, string_to_int, int_to_string],
+        ),
+        (
+            "class T { class U { String[] f={1,,2}; String[] g={1}; } void m() { int[] c={\"x\"}; } }\n",
+            vec![delete_comma, int_to_string, string_to_int],
+        ),
+        (
+            "class T { Runnable r=()->{ class L { void n() { int[] a={1,,2}; int[] c={\"x\"}; } } int[] d={\"y\"}; }; String[] b={1}; }\n",
+            vec![delete_comma, string_to_int, int_to_string],
+        ),
+        (
+            "class T { Runnable r=()->{ Object o=new Object(){ void n(){ int[] a={1,,2}; int[] c={\"x\"}; } }; int[] d={\"y\"}; }; String[] b={1}; }\n",
+            vec![delete_comma, string_to_int, int_to_string],
         ),
     ];
     for (source, expected) in cases {

@@ -390,7 +390,6 @@ impl Tainted {
                                 break;
                             }
                         }
-                        break;
                     }
                     ENUM_CONSTANT => {
                         if annotation.is_some() {
@@ -404,7 +403,6 @@ impl Tainted {
                                 collected.push(anc.text_range());
                             }
                         }
-                        break;
                     }
                     CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL
                     | ANNOTATION_TYPE_DECL => match anc.parent() {
