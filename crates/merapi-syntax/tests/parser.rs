@@ -1134,7 +1134,37 @@ fn javac_only_restricted_checks_stay_out_of_ecj_mode() {
         keys(true),
         [
             messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code,
-            messages::SWITCH_CASE_UNEXPECTED_STATEMENT.code
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code,
+            messages::SWITCH_CASE_UNEXPECTED_STATEMENT.code,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code,
         ]
+    );
+}
+
+#[test]
+fn ecj_restricted_supertype_creation_and_permits_entry() {
+    let keys = |text: &str| -> Vec<&'static str> {
+        parse_with(
+            text,
+            ParseOptions {
+                source_level: 0,
+                ecj: true,
+                restricted_array_bracket: false,
+                ..ParseOptions::default()
+            },
+        )
+        .errors()
+        .iter()
+        .map(|e| e.key.code)
+        .collect()
+    };
+    let here = messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE.code;
+    assert_eq!(keys("class X extends permits {}"), [here]);
+    assert_eq!(keys("sealed class S permits permits {}"), [here]);
+    assert_eq!(
+        keys("class X { void m() { Object o = new permits(); } }"),
+        [here]
     );
 }

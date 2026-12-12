@@ -470,7 +470,10 @@ fn javac_only_syntax_checks_stay_out_of_ecj_mode() {
         [
             "'yield' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 8",
             "'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 8",
+            "'var' is not allowed here",
             "pattern matching in instanceof is only available with source level 16 and above",
+            "'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 8",
+            "'record' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 8",
         ]
     );
     let Some(lines) = problems_with(JAVAC_ONLY_SYNTAX, &["-21"]) else {
@@ -482,7 +485,6 @@ fn javac_only_syntax_checks_stay_out_of_ecj_mode() {
         messages,
         [
             "'yield' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 14",
-            record,
             record,
             "'var' is not allowed here",
             record,

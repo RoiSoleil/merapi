@@ -21,6 +21,14 @@ pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let restricted = restricted_here(p);
     let ty = parse_type_unchecked(p);
     if ty.is_some() {
+        let restricted = match (restricted, &ty) {
+            (Some((name, release, range)), Some(ty)) if p.ecj && ty.kind() == ARRAY_TYPE => Some((
+                name,
+                release,
+                merapi_span::TextRange::new(range.start(), p.node_range(ty).end()),
+            )),
+            other => other.0,
+        };
         report_restricted(p, restricted);
     }
     ty
@@ -28,8 +36,8 @@ pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 
 type Restricted = (&'static str, &'static str, merapi_span::TextRange);
 
-fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
-    if p.ecj || annotated_dims(p) {
+pub(crate) fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
+    if annotated_dims(p) {
         return None;
     }
     match super::decls::restricted_type_name(p, 0) {
@@ -45,7 +53,7 @@ fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
     }
 }
 
-fn report_restricted(p: &mut Parser<'_>, restricted: Option<Restricted>) {
+pub(crate) fn report_restricted(p: &mut Parser<'_>, restricted: Option<Restricted>) {
     if let Some((name, release, range)) = restricted {
         p.push_error(
             range,
@@ -266,10 +274,13 @@ fn type_parameter(p: &mut Parser<'_>) {
 
 pub(crate) fn qualident_list(p: &mut Parser<'_>, allow_annotations: bool) {
     loop {
+        let entry_start = p.current_range().start();
         let m = p.start();
         if allow_annotations {
             type_annotations(p);
         }
+        let mut last_restricted =
+            super::decls::restricted_type_name(p, 0).filter(|(name, _)| *name != "var");
         ident_or_error(p);
         let mut cm = m.complete(p, CLASS_TYPE);
         while p.at(DOT) {
@@ -278,8 +289,19 @@ pub(crate) fn qualident_list(p: &mut Parser<'_>, allow_annotations: bool) {
             if allow_annotations {
                 type_annotations(p);
             }
+            last_restricted =
+                super::decls::restricted_type_name(p, 0).filter(|(name, _)| *name != "var");
             ident_or_error(p);
             cm = m.complete(p, CLASS_TYPE);
+        }
+        if p.ecj
+            && let Some((name, release)) = last_restricted
+        {
+            p.push_error(
+                merapi_span::TextRange::new(entry_start, p.prev_end()),
+                messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
+                vec![name.into(), release.into()],
+            );
         }
         if !p.eat(COMMA) {
             break;

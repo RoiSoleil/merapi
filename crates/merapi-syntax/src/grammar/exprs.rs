@@ -849,7 +849,13 @@ fn creator(p: &mut Parser<'_>) -> CompletedMarker {
         t.abandon(p);
         return m.complete(p, NEW_EXPR);
     }
+    let restricted = if p.ecj {
+        super::types::restricted_here(p)
+    } else {
+        None
+    };
     class_type_rest(p, t, true);
+    super::types::report_restricted(p, restricted);
     if p.at(L_BRACK) || (p.at(AT) && at_dims_or_dim_expr(p)) {
         return array_creator_rest(p, m);
     }
@@ -880,7 +886,13 @@ fn inner_creator(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     }
     let t = p.start();
     type_annotations(p);
+    let restricted = if p.ecj {
+        super::types::restricted_here(p)
+    } else {
+        None
+    };
     ident_or_error(p);
+    super::types::report_restricted(p, restricted);
     if p.at(LT) {
         super::types::diamond_type_arguments(p);
     }

@@ -17,6 +17,8 @@ pub struct EcjReport {
     suppressions: Suppressions,
     used_suppressions: std::collections::HashSet<(FileId, TextRange)>,
     module_info_files: std::collections::HashSet<FileId>,
+    restricted_seen:
+        std::collections::HashSet<(FileId, merapi_span::TextSize, &'static str, Vec<String>)>,
 }
 
 fn suppression_ranges(green: &merapi_check::Green) -> Vec<(TextRange, SuppressionTokens)> {
@@ -70,6 +72,7 @@ impl EcjReport {
             suppressions: HashMap::new(),
             used_suppressions: std::collections::HashSet::new(),
             module_info_files: std::collections::HashSet::new(),
+            restricted_seen: std::collections::HashSet::new(),
         }
     }
 
@@ -181,6 +184,19 @@ impl EcjReport {
     pub fn collect(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) {
         let mut d = d.clone();
         merapi_check::ecj_spans::restricted_type_name(&mut d, self.config.compliance_level());
+        if d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED
+            && let Some(label) = &d.primary
+        {
+            let id = (
+                label.span.file,
+                label.span.range.start(),
+                d.key.code,
+                d.args.clone(),
+            );
+            if !self.restricted_seen.insert(id) {
+                return;
+            }
+        }
         let d = &d;
         let Some(severity) = self.severity(d) else {
             return;

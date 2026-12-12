@@ -88,6 +88,13 @@ fn whole_expression(root: &SyntaxNode, range: TextRange) -> Option<TextRange> {
 }
 
 fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> Option<TextRange> {
+    if key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let array = token
+            .parent_ancestors()
+            .find(|n| n.kind() == ARRAY_TYPE && n.text_range().start() == range.start())?;
+        return Some(array.text_range());
+    }
     if key == messages::CANT_RESOLVE_METHOD
         || key == messages::REF_AMBIGUOUS
         || key == messages::CANT_APPLY_METHOD
@@ -139,6 +146,10 @@ pub fn restricted_type_name(d: &mut Diagnostic, source: u32) {
         return;
     };
     if source < feature {
+        d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;
+        d.severity = merapi_diag::Severity::Warning;
+        d.args.truncate(1);
+        d.args.push(source.to_string());
         return;
     }
     d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;

@@ -338,6 +338,17 @@ fn finish_decl_type(
     local: bool,
     annotated_dims: bool,
 ) -> DeclType {
+    let restricted = restricted.map(|(name, release, range)| {
+        if p.ecj && p.prev_kind() == R_BRACK {
+            (
+                name,
+                release,
+                merapi_span::TextRange::new(range.start(), p.prev_end()),
+            )
+        } else {
+            (name, release, range)
+        }
+    });
     DeclType {
         restricted,
         array: p.prev_kind() == R_BRACK,
@@ -810,7 +821,6 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
     }
     if p.nth_at(1, L_PAREN) {
         if let Some((name, release, range)) = decl_type.restricted
-            && (!p.ecj || name == "value")
             && !decl_type.annotated_dims
         {
             p.push_error(
