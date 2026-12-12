@@ -1132,7 +1132,10 @@ pub(crate) fn starts_ecj_member_not_statement(p: &Parser<'_>) -> bool {
         n += 1;
     }
     let kind = p.nth(n);
-    if kind == LT || kind == VOID_KW {
+    if kind == LT {
+        return !ecj_explicit_ctor_invocation(p, n);
+    }
+    if kind == VOID_KW {
         return true;
     }
     if matches!(kind, CLASS_KW | INTERFACE_KW | ENUM_KW)
@@ -1160,6 +1163,23 @@ pub(crate) fn starts_ecj_member_not_statement(p: &Parser<'_>) -> bool {
         }
         None => false,
     }
+}
+
+fn ecj_explicit_ctor_invocation(p: &Parser<'_>, mut n: usize) -> bool {
+    let mut depth = 0i32;
+    loop {
+        match p.nth(n) {
+            LT => depth += 1,
+            GT => depth -= 1,
+            EOF | SEMICOLON | L_BRACE | R_BRACE | L_PAREN | EQ => return false,
+            _ => {}
+        }
+        n += 1;
+        if depth <= 0 {
+            break;
+        }
+    }
+    matches!(p.nth(n), THIS_KW | SUPER_KW) && p.nth_at(n + 1, L_PAREN)
 }
 
 pub(crate) fn broken_generic_decl_shape(p: &Parser<'_>) -> Option<(usize, merapi_span::TextRange)> {

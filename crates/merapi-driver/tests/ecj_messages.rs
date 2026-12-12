@@ -7415,3 +7415,49 @@ fn binary_class_bound_missing_type_is_indirectly_referenced_like_ecj() {
         "{stderr}"
     );
 }
+
+#[test]
+fn ecj_explicit_constructor_invocations_with_type_arguments_compile() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let cases: &[&[(&str, &str)]] = &[
+        &[(
+            "T.java",
+            "public class T { <X> T(X x) {} T() { <String>this(\"a\"); } }\n",
+        )],
+        &[
+            ("B.java", "class B { <X> B(X x) {} }\n"),
+            (
+                "U.java",
+                "public class U extends B { U() { <String>super(\"a\"); } }\n",
+            ),
+        ],
+    ];
+    for files in cases {
+        let work = tempfile::tempdir().unwrap();
+        for (name, text) in *files {
+            std::fs::write(work.path().join(name), text).unwrap();
+        }
+        for mode in ["--mode=ecj", "--mode=javac"] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+            command
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .env("CLASSPATH", ".")
+                .args(["--release", "21", mode, "-d", "none"]);
+            for (name, _) in *files {
+                command.arg(name);
+            }
+            let output = command.output().unwrap();
+            let text = String::from_utf8_lossy(&output.stderr).into_owned()
+                + &String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success()
+                    && !text.contains("ERROR")
+                    && !text.contains("Syntax error"),
+                "{mode} {files:?}: {text}"
+            );
+        }
+    }
+}
