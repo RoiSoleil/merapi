@@ -323,6 +323,28 @@ pub enum Prepared {
     Done(crate::ExitCode),
 }
 
+fn jar_has_jrt_provider(jar: &std::path::Path) -> bool {
+    let Ok(zip) = merapi_jimage::Zip::open(jar) else {
+        return false;
+    };
+    let mut service = false;
+    let mut provider = false;
+    let _ = zip.scan_names(|_, name| {
+        service |= name == b"META-INF/services/java.nio.file.spi.FileSystemProvider";
+        provider |= name.starts_with(b"jdk/internal/jrtfs/") && name.ends_with(b".class");
+    });
+    service && provider
+}
+
+fn system_fails_set_paths(home: &std::path::Path) -> bool {
+    let jar = home.join("lib").join("jrt-fs.jar");
+    if !jar.is_file() {
+        return true;
+    }
+    jar_has_jrt_provider(&jar)
+        && merapi_jimage::JImage::open(home.join("lib").join("modules")).is_err()
+}
+
 pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
     let mut merapi_flags = Vec::new();
     let mut ecj_args = Vec::new();
@@ -373,14 +395,10 @@ pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
             for message in &config.warnings {
                 let _ = writeln!(out.stdout, "{message}");
             }
-            let jrt_missing = config.system.as_deref().is_some_and(|home| {
-                home != "none"
-                    && !std::path::Path::new(home)
-                        .join("lib")
-                        .join("jrt-fs.jar")
-                        .is_file()
+            let system_fails = config.system.as_deref().is_some_and(|home| {
+                home != "none" && system_fails_set_paths(std::path::Path::new(home))
             });
-            if !jrt_missing {
+            if !system_fails {
                 if let Some(message) = &config.multiple_encodings {
                     let _ = writeln!(out.stdout, "{message}");
                 }

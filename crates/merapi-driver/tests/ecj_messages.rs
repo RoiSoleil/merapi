@@ -2455,7 +2455,21 @@ fn ecj_system_failure_without_classpath_has_no_pending_errors() {
     let jar_invalid = format!("invalid location for system libraries: {jar_text}\n");
     let bogus = "invalid warning token: 'bogus'. Ignoring warning and compiling\n";
     let no_classpath = "no classpath defined, using default directory instead\n";
-    let cases: Vec<(Vec<&str>, &str, String)> = vec![
+    let real_home = root.join("realjarhome");
+    std::fs::create_dir_all(real_home.join("lib")).unwrap();
+    std::fs::write(
+        real_home.join("release"),
+        format!("JAVA_VERSION=\"{}\"\n", jdk.feature),
+    )
+    .unwrap();
+    let real_jar = jdk.home.join("lib").join("jrt-fs.jar");
+    let has_real_jar = real_jar.is_file();
+    if has_real_jar {
+        std::fs::copy(&real_jar, real_home.join("lib").join("jrt-fs.jar")).unwrap();
+    }
+    let real_text = real_home.display().to_string();
+    let real_invalid = format!("invalid location for system libraries: {real_text}\n");
+    let mut cases: Vec<(Vec<&str>, &str, String)> = vec![
         (vec!["--system", &home_text], "", invalid_home.clone()),
         (
             vec!["--release", "8", "--system", &home_text],
@@ -2549,6 +2563,31 @@ fn ecj_system_failure_without_classpath_has_no_pending_errors() {
             format!("{bogus}{no_classpath}{jar_invalid}"),
         ),
     ];
+    if has_real_jar {
+        cases.push((
+            vec!["-warn:bogus", "--system", &real_text],
+            "",
+            real_invalid.clone(),
+        ));
+        cases.push((
+            vec!["--release", "8", "-warn:bogus", "--system", &real_text],
+            "",
+            real_invalid.clone(),
+        ));
+        cases.push((
+            vec![
+                "-encoding",
+                "UTF-8",
+                "-encoding",
+                "ISO-8859-1",
+                "-warn:bogus",
+                "--system",
+                &real_text,
+            ],
+            "Found encoding ISO-8859-1. A different encoding was specified: UTF-8\n",
+            real_invalid,
+        ));
+    }
     for (args, stdout, stderr) in &cases {
         let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
             .current_dir(root)
