@@ -856,14 +856,6 @@ pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     raw: "compiler.err.record.patterns.annotations.not.allowed",
 };
 
-pub const DELETE_TOKENS: MessageKey = MessageKey {
-    code: "M1183",
-    merapi: "delete these tokens",
-    javac: "delete these tokens",
-    ecj: "Syntax error on tokens, delete these tokens",
-    raw: "",
-};
-
 pub const ALL: &[MessageKey] = &[
     ILLEGAL_CHAR,
     UNCLOSED_STR_LIT,
