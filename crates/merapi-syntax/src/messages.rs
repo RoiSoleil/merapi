@@ -736,6 +736,38 @@ pub const INSERT_TO_COMPLETE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INSERT_SEMI_TO_COMPLETE_CLASS_BODY_DECLARATIONS: MessageKey = MessageKey {
+    code: "M1171",
+    merapi: "expected ';' to complete the class body declarations",
+    javac: "insert \";\" to complete ClassBodyDeclarations",
+    ecj: "Syntax error, insert \";\" to complete ClassBodyDeclarations",
+    raw: "",
+};
+
+pub const INSERT_SEMI_TO_COMPLETE_METHOD_DECLARATION: MessageKey = MessageKey {
+    code: "M1172",
+    merapi: "expected ';' to complete the method declaration",
+    javac: "insert \";\" to complete MethodDeclaration",
+    ecj: "Syntax error, insert \";\" to complete MethodDeclaration",
+    raw: "",
+};
+
+pub const INSERT_PAREN_TO_COMPLETE_ANNOTATION_METHOD_HEADER: MessageKey = MessageKey {
+    code: "M1173",
+    merapi: "expected ')' to complete the annotation method header",
+    javac: "insert \")\" to complete AnnotationMethodHeader",
+    ecj: "Syntax error, insert \")\" to complete AnnotationMethodHeader",
+    raw: "",
+};
+
+pub const INSERT_SEMI_TO_COMPLETE_ANNOTATION_TYPE_MEMBER_DECLARATION: MessageKey = MessageKey {
+    code: "M1174",
+    merapi: "expected ';' to complete the annotation type member declaration",
+    javac: "insert \";\" to complete AnnotationTypeMemberDeclaration",
+    ecj: "Syntax error, insert \";\" to complete AnnotationTypeMemberDeclaration",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -838,4 +870,8 @@ pub const ALL: &[MessageKey] = &[
     INVALID_VARIABLE_INITIALIZER,
     INSERT_RBRACE_TO_COMPLETE_ARRAY_INITIALIZER,
     INSERT_TO_COMPLETE,
+    INSERT_SEMI_TO_COMPLETE_CLASS_BODY_DECLARATIONS,
+    INSERT_SEMI_TO_COMPLETE_METHOD_DECLARATION,
+    INSERT_PAREN_TO_COMPLETE_ANNOTATION_METHOD_HEADER,
+    INSERT_SEMI_TO_COMPLETE_ANNOTATION_TYPE_MEMBER_DECLARATION,
 ];

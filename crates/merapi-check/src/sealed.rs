@@ -241,9 +241,55 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                 if let Some(at_token) =
                     modifier_token_span(cx, merapi_syntax::SyntaxKind::SEALED_KW)
                 {
-                    out.push(
-                        Diagnostic::error(messages::SEALED_BEFORE_ANNOTATION_TOKEN).at(at_token),
+                    let final_after_sealed =
+                        modifier_token_span(cx, merapi_syntax::SyntaxKind::FINAL_KW)
+                            .is_some_and(|t| t.range.start() > at_token.range.start());
+                    let has_permits = matches!(
+                        &decl,
+                        Some(ast::TypeDecl::AnnotationTypeDecl(d))
+                            if d.permits_clause().is_some()
                     );
+                    let member_cascade = matches!(class.kind, NestKind::Member)
+                        && !non_sealed
+                        && !final_after_sealed
+                        && !has_permits
+                        && !sources.inside_local(index);
+                    if member_cascade {
+                        let outer_decl = class.outer.and_then(|o| sources.decl(o));
+                        let outer_is_annotation =
+                            matches!(outer_decl, Some(ast::TypeDecl::AnnotationTypeDecl(_)));
+                        let outer_is_interface =
+                            matches!(outer_decl, Some(ast::TypeDecl::InterfaceDecl(_)));
+                        out.push(
+                            Diagnostic::error(
+                                merapi_syntax::messages::INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME,
+                            )
+                            .at(at_token),
+                        );
+                        out.push(
+                            Diagnostic::error(if outer_is_annotation {
+                                merapi_syntax::messages::INSERT_PAREN_TO_COMPLETE_ANNOTATION_METHOD_HEADER
+                            } else {
+                                merapi_syntax::messages::INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION
+                            })
+                            .at(at_token),
+                        );
+                        out.push(
+                            Diagnostic::error(if outer_is_annotation {
+                                merapi_syntax::messages::INSERT_SEMI_TO_COMPLETE_ANNOTATION_TYPE_MEMBER_DECLARATION
+                            } else if outer_is_interface {
+                                merapi_syntax::messages::INSERT_SEMI_TO_COMPLETE_METHOD_DECLARATION
+                            } else {
+                                merapi_syntax::messages::INSERT_SEMI_TO_COMPLETE_CLASS_BODY_DECLARATIONS
+                            })
+                            .at(at_token),
+                        );
+                    } else {
+                        out.push(
+                            Diagnostic::error(messages::SEALED_BEFORE_ANNOTATION_TOKEN)
+                                .at(at_token),
+                        );
+                    }
                 }
             } else if let Some(at_token) =
                 modifier_token_span(cx, merapi_syntax::SyntaxKind::NON_SEALED_KW)
