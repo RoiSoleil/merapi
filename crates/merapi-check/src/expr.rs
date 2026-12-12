@@ -3751,6 +3751,29 @@ impl<'a, 'c> Attr<'a, 'c> {
         .map(|(_, missing, _)| missing)
     }
 
+    pub(crate) fn ecj_lambda_param_display(
+        &self,
+        method: MethodId,
+        params: &[Type],
+        index: usize,
+    ) -> Option<String> {
+        let expected = params.get(index)?;
+        let decl = if self.cx.sources.class_index(method.class).is_some() {
+            self.ecj_decl_asts_of(method)
+        } else {
+            EcjDeclAsts::empty()
+        };
+        let arrays = decl.param_dims.get(index).copied().unwrap_or(0)
+            + usize::from(decl.param_varargs.get(index).copied().unwrap_or(false));
+        Some(self.ecj_short_type_decl(
+            expected,
+            decl.params.get(index).and_then(|o| o.as_ref()),
+            true,
+            &decl,
+            arrays,
+        ))
+    }
+
     pub(crate) fn ecj_sam_short_signature(&self, method: MethodId, params: &[Type]) -> String {
         let name = self
             .model()

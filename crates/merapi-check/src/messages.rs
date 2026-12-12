@@ -3472,6 +3472,22 @@ pub const MISSING_TYPE_FOR_INFERENCE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const LAMBDA_PARAMETER_TYPE_MISMATCHED: MessageKey = MessageKey {
+    code: "M3064",
+    merapi: "Lambda expression's parameter {0} is expected to be of type {1}",
+    javac: "Lambda expression's parameter {0} is expected to be of type {1}",
+    ecj: "Lambda expression's parameter {0} is expected to be of type {1}",
+    raw: "",
+};
+
+pub const INCOMPATIBLE_LAMBDA_PARAMETER_TYPE: MessageKey = MessageKey {
+    code: "M3065",
+    merapi: "Incompatible type specified for lambda expression's parameter {0}",
+    javac: "Incompatible type specified for lambda expression's parameter {0}",
+    ecj: "Incompatible type specified for lambda expression's parameter {0}",
+    raw: "",
+};
+
 pub const BOUND_MISMATCH_METHOD: MessageKey = MessageKey {
     code: "M3057",
     merapi: "Bound mismatch: The generic method {0}({1}) of type {2} is not applicable for the arguments ({3}). The inferred type {4} is not a valid substitute for the bounded parameter <{5} extends {6}>",

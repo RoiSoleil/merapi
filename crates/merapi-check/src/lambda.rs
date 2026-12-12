@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use merapi_model::{ClassId, InferVar, Type};
+use merapi_model::{ClassId, InferVar, MethodId, Type, TypeVarId, Wildcard};
 use merapi_span::{Symbol, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
@@ -423,6 +423,208 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         } else {
             crate::enter::span(self.cx.file, begin, node.text_range().end())
+        }
+    }
+
+    fn ecj_type_ref_start(ty: &ast::Type) -> TextSize {
+        match ty {
+            ast::Type::ClassType(ct) => match ct.qualifier() {
+                Some(q) => Self::ecj_type_ref_start(&ast::Type::ClassType(q)),
+                None => ct
+                    .name()
+                    .map(|n| n.text_range().start())
+                    .unwrap_or_else(|| ty.syntax().text_range().start()),
+            },
+            ast::Type::ArrayType(at) => at
+                .element()
+                .map(|e| Self::ecj_type_ref_start(&e))
+                .unwrap_or_else(|| ty.syntax().text_range().start()),
+            _ => ty.syntax().text_range().start(),
+        }
+    }
+
+    fn ecj_param_type_span(&self, p: &ast::Parameter, ty: &ast::Type) -> merapi_span::Span {
+        let mut end = match ty {
+            ast::Type::ArrayType(_) => ty.syntax().text_range().end(),
+            ast::Type::ClassType(ct) => ct
+                .name()
+                .map(|n| n.text_range().end())
+                .unwrap_or_else(|| ty.syntax().text_range().end()),
+            _ => ty.syntax().text_range().end(),
+        };
+        if p.dims() > 0 {
+            if let Some(d) = p.syntax().children().find_map(ast::Dims::cast) {
+                end = d.syntax().text_range().end();
+            }
+        } else if p.is_varargs()
+            && let Some(t) = p
+                .syntax()
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == ELLIPSIS)
+        {
+            end = t.text_range().end();
+        }
+        crate::enter::span(self.cx.file, Self::ecj_type_ref_start(ty), end)
+    }
+
+    fn ecj_only_wildcard_mismatch(&self, expected: &Type, arg: &Type) -> bool {
+        let (Type::Class(e), Type::Class(a)) = (expected, arg) else {
+            return false;
+        };
+        if e.class != a.class || e.args.len() != a.args.len() || e.args.is_empty() {
+            return false;
+        }
+        let mut only = false;
+        for (ea, aa) in e.args.iter().zip(a.args.iter()) {
+            if self.types().is_same_type(ea, aa) {
+                continue;
+            }
+            let extends_object = matches!(
+                ea,
+                Type::Wildcard(w)
+                    if matches!(&**w, merapi_model::Wildcard::Extends(b)
+                        if matches!(b, Type::Class(c) if c.class == self.syms().object))
+            );
+            let unbound = matches!(
+                aa,
+                Type::Wildcard(w) if matches!(&**w, merapi_model::Wildcard::Unbounded)
+            );
+            if extends_object && unbound {
+                only = true;
+            } else {
+                return false;
+            }
+        }
+        only
+    }
+
+    fn ecj_binding_valid(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Error => false,
+            Type::Class(c) => !crate::enter::is_unresolved_class(self.model(), c.class),
+            Type::Array(e) => self.ecj_binding_valid(e),
+            _ => true,
+        }
+    }
+
+    fn ecj_expected_proper(&self, ty: &Type) -> bool {
+        self.ecj_expected_proper_in(ty, &mut Vec::new())
+    }
+
+    fn ecj_expected_proper_in(&self, ty: &Type, seen: &mut Vec<TypeVarId>) -> bool {
+        match ty {
+            Type::Infer(_) => false,
+            Type::Class(c) => {
+                c.args.iter().all(|a| self.ecj_expected_proper_in(a, seen))
+                    && c.outer
+                        .as_ref()
+                        .is_none_or(|o| self.ecj_expected_proper_in(o, seen))
+            }
+            Type::Array(e) => self.ecj_expected_proper_in(e, seen),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => true,
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.ecj_expected_proper_in(b, seen),
+            },
+            Type::TypeVar(v) => {
+                if seen.contains(v) {
+                    return true;
+                }
+                seen.push(*v);
+                let proper =
+                    <merapi_model::Model as merapi_model::TypeContext>::type_var(self.model(), *v)
+                        .is_none_or(|info| {
+                            info.bounds().all(|b| self.ecj_expected_proper_in(b, seen))
+                        });
+                seen.pop();
+                proper
+            }
+            Type::Captured(c) => {
+                self.ecj_expected_proper_in(&c.lower, seen)
+                    && match &c.wildcard {
+                        Wildcard::Unbounded => true,
+                        Wildcard::Extends(b) | Wildcard::Super(b) => {
+                            self.ecj_expected_proper_in(b, seen)
+                        }
+                    }
+            }
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .all(|c| self.ecj_expected_proper_in(c, seen)),
+            _ => true,
+        }
+    }
+
+    fn ecj_lambda_param_mismatches(
+        &mut self,
+        l: &ast::LambdaExpr,
+        explicit: &[Type],
+        expected: &[Type],
+        sam: Option<MethodId>,
+    ) {
+        let params = l.parameters();
+        for (i, (arg, exp)) in explicit.iter().zip(expected.iter()).enumerate() {
+            if matches!(arg, Type::Void) {
+                continue;
+            }
+            let Some(p) = params.get(i) else { continue };
+            let Some(ty) = p.ty() else { continue };
+            let preserved = matches!(arg, Type::Error).then(|| self.scope.ecj_preserved_type(&ty));
+            let cmp = preserved.as_ref().unwrap_or(arg);
+            let valid = match &preserved {
+                Some(t) => self.ecj_binding_valid(t),
+                None => self.ecj_binding_valid(arg),
+            };
+            if !valid {
+                continue;
+            }
+            let mismatch = if matches!(exp, Type::Error) {
+                true
+            } else {
+                self.ecj_expected_proper(exp)
+                    && !self.types().is_same_type(cmp, exp)
+                    && !self.ecj_only_wildcard_mismatch(exp, cmp)
+            };
+            if !mismatch {
+                continue;
+            }
+            let Some(name) = p.name() else { continue };
+            let at = self.ecj_param_type_span(p, &ty);
+            let name = ast::token_name(&name).into_owned();
+            if matches!(exp, Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_)) {
+                self.error(messages::INCOMPATIBLE_LAMBDA_PARAMETER_TYPE, at, &[name]);
+            } else {
+                let shown = sam
+                    .and_then(|m| self.ecj_lambda_param_display(m, expected, i))
+                    .unwrap_or_else(|| self.display(exp));
+                self.error(
+                    messages::LAMBDA_PARAMETER_TYPE_MISMATCHED,
+                    at,
+                    &[name, shown],
+                );
+            }
+        }
+    }
+
+    fn ecj_lambda_void_params(
+        &mut self,
+        l: &ast::LambdaExpr,
+        explicit: &[Type],
+        at: merapi_span::Span,
+    ) {
+        let params = l.parameters();
+        for (i, arg) in explicit.iter().enumerate() {
+            if !matches!(arg, Type::Void) {
+                continue;
+            }
+            let Some(p) = params.get(i) else { continue };
+            let Some(name) = p.name() else { continue };
+            let name = ast::token_name(&name);
+            let msg = format!(
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {{1}} of a method\" with arguments: {{{name}}}"
+            );
+            self.functional_error(at, "", &msg);
         }
     }
 
@@ -964,7 +1166,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             && l.parameters()
                 .iter()
                 .any(|p| p.ty().is_some() && p.name().is_none());
-        let sam = if self.cx.sources.options.ecj.active && !self.speculative {
+        let ecj_mode = self.cx.sources.options.ecj.active && !self.speculative;
+        let sam = if ecj_mode {
             self.functional_class(&info.target).and_then(|c| {
                 self.types()
                     .mt
@@ -983,6 +1186,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ecj.push_str(&self.ecj_sam_short_signature(mid, &info.desc.params));
             }
             self.functional_error(at_target, &frag, &ecj);
+            if ecj_mode && let Some(ex) = &explicit {
+                self.ecj_lambda_void_params(l, ex, at);
+                self.ecj_lambda_param_mismatches(l, ex, &info.desc.params, sam);
+            }
             if explicit.is_some()
                 && !self.speculative
                 && let Some(mid) = sam
@@ -992,6 +1199,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(messages::MISSING_TYPE_IN_LAMBDA, at_target, &[missing]);
             }
             return self.recover_lambda(l);
+        }
+        if ecj_mode && let Some(ex) = &explicit {
+            self.ecj_lambda_void_params(l, ex, at);
         }
         if let Some(mid) = sam {
             let asts: Vec<Option<ast::Type>> = l.parameters().iter().map(|p| p.ty()).collect();
@@ -1018,6 +1228,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let param_types = match &explicit {
+            Some(ex) if ecj_mode => {
+                self.ecj_lambda_param_mismatches(l, ex, &info.desc.params, sam);
+                ex.clone()
+            }
             Some(ex) => {
                 let same = ex.iter().zip(info.desc.params.iter()).all(|(a, b)| {
                     matches!(a, Type::Error)

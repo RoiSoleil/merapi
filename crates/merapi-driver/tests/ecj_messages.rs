@@ -92,7 +92,8 @@ fn ecj_problems(files: &[(&str, &str)], args: &[&str]) -> Option<Vec<String>> {
                 !l.starts_with('\t')
                     && !l.starts_with("----------")
                     && !l.contains(". ERROR in ")
-                    && !l.contains(" problem")
+                    && !(l.contains(" problem")
+                        && l.chars().next().is_some_and(|c| c.is_ascii_digit()))
             })
             .map(str::to_string)
             .collect(),
@@ -7438,6 +7439,151 @@ fn ecj_lambda_signature_mismatch_renders_varargs_and_declarator_dimensions() {
                 "Lambda expression's signature does not match the signature of the functional interface method m(MissingP[])",
             ],
             "\t                                                      ^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(MissingP[])",
+        ),
+    ];
+    for (source, expected, caret) in cases {
+        let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+        let Some(jdk) = jdk::latest() else {
+            return;
+        };
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("X.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains(caret), "{text}");
+    }
+}
+
+#[test]
+fn ecj_lambda_parameter_type_mismatched_reports_like_ecj() {
+    let cases: [(&str, Vec<&str>, &str); 18] = [
+        (
+            "interface F { void m(Integer x); }\nclass X { F f = (String x) -> {}; }\n",
+            vec!["Lambda expression's parameter x is expected to be of type Integer"],
+            "\t                 ^^^^^^\nLambda expression's parameter x is expected to be of type Integer",
+        ),
+        (
+            "interface F { void m(Integer a, Integer b); }\nclass X { F f = (Integer a, String b) -> {}; }\n",
+            vec!["Lambda expression's parameter b is expected to be of type Integer"],
+            "\t                            ^^^^^^\nLambda expression's parameter b is expected to be of type Integer",
+        ),
+        (
+            "interface F { void m(Integer a, Integer b); }\nclass X { F f = (String a, Long b) -> {}; }\n",
+            vec![
+                "Lambda expression's parameter a is expected to be of type Integer",
+                "Lambda expression's parameter b is expected to be of type Integer",
+            ],
+            "\t                           ^^^^\nLambda expression's parameter b is expected to be of type Integer",
+        ),
+        (
+            "import java.util.List;\ninterface F { void m(List<Integer> x); }\nclass X { F f = (List<String> x) -> {}; }\n",
+            vec!["Lambda expression's parameter x is expected to be of type List<Integer>"],
+            "\t                 ^^^^\nLambda expression's parameter x is expected to be of type List<Integer>",
+        ),
+        (
+            "interface F { void m(MissingP x); }\nclass X { F f = (String y) -> {}; }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "Lambda expression's parameter y is expected to be of type MissingP",
+            ],
+            "\t                 ^^^^^^\nLambda expression's parameter y is expected to be of type MissingP",
+        ),
+        (
+            "interface F { void m(Object x); }\nclass X { F f = (String a, Integer b) -> {}; }\n",
+            vec![
+                "Lambda expression's signature does not match the signature of the functional interface method m(Object)",
+                "Lambda expression's parameter a is expected to be of type Object",
+            ],
+            "\t                 ^^^^^^\nLambda expression's parameter a is expected to be of type Object",
+        ),
+        (
+            "import java.util.List;\ninterface F { void m(Object x); }\nclass X { F f = (List<MissingE> x) -> {}; }\n",
+            vec![
+                "This lambda expression refers to the missing type MissingE",
+                "Lambda expression's parameter x is expected to be of type Object",
+                "MissingE cannot be resolved to a type",
+            ],
+            "\t                 ^^^^\nLambda expression's parameter x is expected to be of type Object",
+        ),
+        (
+            "interface F { void m(Integer[] x); }\nclass X { F f = (String[] x) -> {}; }\n",
+            vec!["Lambda expression's parameter x is expected to be of type Integer[]"],
+            "\t                 ^^^^^^^^\nLambda expression's parameter x is expected to be of type Integer[]",
+        ),
+        (
+            "interface F { void m(Integer... x); }\nclass X { F f = (String... x) -> {}; }\n",
+            vec!["Lambda expression's parameter x is expected to be of type Integer[]"],
+            "\t                 ^^^^^^^^^\nLambda expression's parameter x is expected to be of type Integer[]",
+        ),
+        (
+            "interface F { void m(MissingP x); }\nclass X { F f = (String a, Integer b) -> {}; }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method m(MissingP)",
+                "Lambda expression's parameter a is expected to be of type MissingP",
+            ],
+            "\t                 ^^^^^^\nLambda expression's parameter a is expected to be of type MissingP",
+        ),
+        (
+            "interface F<T> { void m(T x); }\nclass X { <T> void a(F<T> f) { F<T> g = (String s) -> {}; } }\n",
+            vec!["Incompatible type specified for lambda expression's parameter s"],
+            "\t                                         ^^^^^^\nIncompatible type specified for lambda expression's parameter s",
+        ),
+        (
+            "interface F<T> { void m(T x); }\nclass X { <T extends Number> void a(F<T> f) { F<T> g = (String s) -> {}; } }\n",
+            vec!["Incompatible type specified for lambda expression's parameter s"],
+            "\t                                                        ^^^^^^\nIncompatible type specified for lambda expression's parameter s",
+        ),
+        (
+            "import java.util.function.Consumer;\nclass X { <T> void a(Consumer<T> f) { Consumer<T> g = (String s) -> {}; } }\n",
+            vec!["Incompatible type specified for lambda expression's parameter s"],
+            "\t                                                       ^^^^^^\nIncompatible type specified for lambda expression's parameter s",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = (void s, String x) -> {}; }\n",
+            vec![
+                "Lambda expression's signature does not match the signature of the functional interface method m(String)",
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                ^^^^^^^^^^^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = (void s) -> {}; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                ^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void s, void t) -> {}; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {t}",
+            ],
+            "\t                ^^^^^^^^^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {t}",
+        ),
+        (
+            "interface F<T> { void m(T x); }\nclass X { <T> void a(F<T> f) { F<T> v = (void s, T x) -> {}; } }\n",
+            vec![
+                "Lambda expression's signature does not match the signature of the functional interface method m(T)",
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                                        ^^^^^^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
+        (
+            "import java.util.List;\ninterface F { void m(List<Integer> x); }\nclass X { F f = (List  <String> x) -> {}; }\n",
+            vec!["Lambda expression's parameter x is expected to be of type List<Integer>"],
+            "\t                 ^^^^\nLambda expression's parameter x is expected to be of type List<Integer>",
         ),
     ];
     for (source, expected, caret) in cases {
