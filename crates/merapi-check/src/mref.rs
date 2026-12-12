@@ -3008,7 +3008,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         )
     }
 
-    pub(crate) fn method_ref_arg(&mut self, m: &ast::MethodRef) -> Option<ArgType<'c>> {
+    pub(crate) fn method_ref_arg(
+        &mut self,
+        m: &ast::MethodRef,
+        arg_pos: TextSize,
+    ) -> Option<ArgType<'c>> {
         let mark = self.diags.len();
         let found_mark = crate::find::mark();
         let q = self.mref_qualifier(m)?;
@@ -3020,6 +3024,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         Some(ArgType::Deferred(Rc::new(MethodRefArg {
             env: self.fork(),
             node: m.clone(),
+            arg_pos,
             qual: q,
             targs,
             exact,
@@ -3106,6 +3111,7 @@ enum BadRef {
 pub(crate) struct MethodRefArg<'a, 'c> {
     env: Attr<'a, 'c>,
     node: ast::MethodRef,
+    arg_pos: TextSize,
     qual: Qual,
     targs: Option<Vec<Type>>,
     exact: Option<MethodId>,
@@ -3192,6 +3198,7 @@ impl MethodRefArg<'_, '_> {
     fn exact_check(
         &self,
         cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
         m: MethodId,
         desc: &MethodType,
     ) -> Result<(), MethodCheckDetail> {
@@ -3265,6 +3272,7 @@ impl MethodRefArg<'_, '_> {
             self.env.cx.mref_unchecked.borrow_mut().remove(&self.pos());
         }
         if matches!(desc.ret, Type::Void) {
+            self.ecj_record_inference_missing(cx, formal, m, desc, &mtype, unbound, ctor);
             return Ok(());
         }
         let ret = if ctor {
@@ -3287,7 +3295,58 @@ impl MethodRefArg<'_, '_> {
         if !cx.assignable_with(&captured, &desc.ret, &mut Warner::new()) {
             return Err(self.bad_return(cx, &ret, &desc.ret));
         }
+        self.ecj_record_inference_missing(cx, formal, m, desc, &mtype, unbound, ctor);
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ecj_record_inference_missing(
+        &self,
+        cx: &ArgCheck<'_, '_>,
+        formal: &Type,
+        m: MethodId,
+        desc: &MethodType,
+        selected: &MethodType,
+        unbound: bool,
+        ctor: bool,
+    ) {
+        if !self.env.cx.sources.options.ecj.active || cx.free_vars(formal).is_empty() {
+            return;
+        }
+        let record = |text: String| {
+            let mut map = self.env.cx.ecj_inference_missing.borrow_mut();
+            map.insert(u32::from(self.arg_pos), (formal.clone(), text.clone()));
+            map.insert(self.pos(), (formal.clone(), text));
+        };
+        let skip = usize::from(unbound);
+        for i in skip..desc.params.len() {
+            let left = &desc.params[i];
+            if self.env.ecj_missing_type(left) {
+                let text = self.env.ecj_short_type(left);
+                if !text.is_empty() {
+                    record(text);
+                }
+                continue;
+            }
+            let Some(right) = selected.params.get(i - skip) else {
+                continue;
+            };
+            if let Some(text) = self.env.ecj_missing_display(m, Some(i - skip), right) {
+                record(text);
+            }
+        }
+        if ctor || matches!(desc.ret, Type::Void) {
+            return;
+        }
+        let left = &desc.ret;
+        if self.env.ecj_missing_type(left) {
+            let text = self.env.ecj_short_type(left);
+            if !text.is_empty() {
+                record(text);
+            }
+        } else if let Some(text) = self.env.ecj_missing_display(m, None, &selected.ret) {
+            record(text);
+        }
     }
 }
 
@@ -3442,7 +3501,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             .map_err(|f| MethodCheckDetail::functional(self.pos(), f))?;
         let desc = info.desc;
         if let Some(m) = self.exact {
-            self.exact_check(cx, m, &desc)?;
+            self.exact_check(cx, formal, m, &desc)?;
             let site =
                 self.env
                     .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, self.qual.ty());

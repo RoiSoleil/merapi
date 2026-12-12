@@ -3463,3 +3463,11 @@ pub const INDIRECTLY_REFERENCED_MISSING_TYPE: MessageKey = MessageKey {
     ecj: "The type {0} cannot be resolved. It is indirectly referenced from required type {1}",
     raw: "",
 };
+
+pub const MISSING_TYPE_FOR_INFERENCE: MessageKey = MessageKey {
+    code: "M3063",
+    merapi: "Inference for this invocation of method {1}({2}) from the type {0} refers to the missing type {3}",
+    javac: "Inference for this invocation of method {1}({2}) from the type {0} refers to the missing type {3}",
+    ecj: "Inference for this invocation of method {1}({2}) from the type {0} refers to the missing type {3}",
+    raw: "",
+};

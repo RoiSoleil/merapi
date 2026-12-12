@@ -53,6 +53,8 @@ pub struct ClassCx<'a> {
         std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, u32, Type), Type>>,
     pub(crate) mref_unchecked:
         std::cell::RefCell<std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>>,
+    pub(crate) ecj_inference_missing:
+        std::cell::RefCell<std::collections::BTreeMap<u32, (Type, String)>>,
     members: std::cell::OnceCell<Vec<ast::Member>>,
     pattern_flips: std::cell::OnceCell<rustc_hash::FxHashSet<TextSize>>,
     field_positions: std::cell::OnceCell<Vec<Option<TextSize>>>,
@@ -2274,6 +2276,7 @@ impl<'a> ClassCx<'a> {
             candidates: Default::default(),
             mref_captures: Default::default(),
             mref_unchecked: Default::default(),
+            ecj_inference_missing: Default::default(),
             members: std::cell::OnceCell::new(),
             pattern_flips: std::cell::OnceCell::new(),
             field_positions: std::cell::OnceCell::new(),

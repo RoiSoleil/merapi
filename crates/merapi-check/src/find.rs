@@ -373,6 +373,7 @@ struct Saved {
     early_reads: usize,
     mref_captures: rustc_hash::FxHashMap<(TextSize, u32, Type), Type>,
     mref_unchecked: std::collections::BTreeMap<u32, (merapi_model::MethodId, Vec<Type>)>,
+    ecj_inference_missing: std::collections::BTreeMap<u32, (Type, String)>,
     clashed: usize,
     deferred: crate::annotate::Queues,
 }
@@ -467,6 +468,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             early_reads: cx.early_reads.borrow().len(),
             mref_captures: cx.mref_captures.borrow().clone(),
             mref_unchecked: cx.mref_unchecked.borrow().clone(),
+            ecj_inference_missing: cx.ecj_inference_missing.borrow().clone(),
             clashed: cx.clashed.borrow().len(),
             deferred,
         }
@@ -481,6 +483,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         cx.early_reads.borrow_mut().truncate(saved.early_reads);
         *cx.mref_captures.borrow_mut() = saved.mref_captures;
         *cx.mref_unchecked.borrow_mut() = saved.mref_unchecked;
+        *cx.ecj_inference_missing.borrow_mut() = saved.ecj_inference_missing;
         cx.clashed.borrow_mut().truncate(saved.clashed);
         crate::annotate::restore_queues(saved.deferred);
     }

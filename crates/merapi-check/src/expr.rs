@@ -34,6 +34,31 @@ fn ast_last_ident(ty: &ast::Type) -> Option<String> {
         .map(|t| t.text().to_string())
 }
 
+fn ecj_same_shape(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_),
+            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_),
+        ) => true,
+        (Type::Class(x), Type::Class(y)) => {
+            x.class == y.class
+                && x.args.len() == y.args.len()
+                && x.args
+                    .iter()
+                    .zip(y.args.iter())
+                    .all(|(p, q)| ecj_same_shape(p, q))
+        }
+        (Type::Array(x), Type::Array(y)) => ecj_same_shape(x, y),
+        (Type::Wildcard(x), Type::Wildcard(y)) => match (&**x, &**y) {
+            (Wildcard::Unbounded, Wildcard::Unbounded) => true,
+            (Wildcard::Extends(p), Wildcard::Extends(q))
+            | (Wildcard::Super(p), Wildcard::Super(q)) => ecj_same_shape(p, q),
+            _ => false,
+        },
+        _ => a == b,
+    }
+}
+
 fn binary_op(kind: SyntaxKind) -> Option<BinaryOp> {
     Some(match kind {
         PLUS | PLUSEQ => BinaryOp::Add,
@@ -1746,6 +1771,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
+        let mut expected_saved = None;
         let (mut cand, phase, args) = if use_infer {
             if let Some(class) = self.bad_param_access(
                 diag_cands,
@@ -1761,6 +1787,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
             self.ecj_decl_name = Some(Span::new(self.cx.file, name_tok.text_range()));
+            if self.cx.sources.options.ecj.active {
+                expected_saved = ctx.expected.clone();
+            }
             match self.resolve_inferred(
                 &site_ty,
                 &cands,
@@ -1889,7 +1918,26 @@ impl<'a, 'c> Attr<'a, 'c> {
             None
         };
         let param_missing = decl_missing.as_ref().is_some_and(|(_, _, p)| *p);
-        if let Some((params, missing, _)) = decl_missing {
+        let inference_missing =
+            if use_infer && self.cx.sources.options.ecj.active && !self.ecj_declared_missing(&cand)
+            {
+                self.ecj_inference_missing_for(&cand, &args, expected_saved.as_ref())
+            } else {
+                None
+            };
+        if let Some(missing) = inference_missing {
+            let at_name = Span::new(self.cx.file, name_tok.text_range());
+            let owner = self.ecj_owner_display(&site_ty, cand.owner);
+            let params = cand
+                .method
+                .map(|m| crate::unused::Short(self.model()).params(m))
+                .unwrap_or_default();
+            self.error(
+                messages::MISSING_TYPE_FOR_INFERENCE,
+                at_name,
+                &[owner, name.clone(), params, missing],
+            );
+        } else if let Some((params, missing, _)) = decl_missing {
             let at_name = Span::new(self.cx.file, name_tok.text_range());
             let owner = self.types().class_symbol(cand.owner);
             self.error(
@@ -2382,10 +2430,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn ecj_decl_asts(&self, cand: &crate::resolve::Cand) -> EcjDeclAsts {
-        let mut out = EcjDeclAsts::empty();
         let Some(m) = cand.method else {
-            return out;
+            return EcjDeclAsts::empty();
         };
+        self.ecj_decl_asts_of(m)
+    }
+
+    fn ecj_decl_asts_of(&self, m: MethodId) -> EcjDeclAsts {
+        let mut out = EcjDeclAsts::empty();
         let Some(idx) = self.cx.sources.class_index(m.class) else {
             return out;
         };
@@ -2533,6 +2585,179 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             _ => false,
         }
+    }
+
+    pub(crate) fn ecj_missing_type(&self, ty: &Type) -> bool {
+        self.ecj_decl_presence(ty, false, &[], true, &mut HashSet::new())
+    }
+
+    fn ecj_declared_missing(&self, cand: &crate::resolve::Cand) -> bool {
+        let Some(m) = cand.method else {
+            return false;
+        };
+        let Some(info) = self.model().method(m) else {
+            return false;
+        };
+        let decl = self.ecj_decl_asts_of(m);
+        info.params.iter().any(|p| self.ecj_missing_type(p))
+            || self.ecj_missing_type(&info.ret)
+            || info.throws.iter().any(|t| self.ecj_missing_type(t))
+            || info.type_params.iter().any(|v| {
+                self.ecj_decl_presence(
+                    &Type::TypeVar(*v),
+                    false,
+                    &info.type_params,
+                    false,
+                    &mut HashSet::new(),
+                )
+            })
+            || decl.bounds.values().flatten().any(|b| {
+                !self
+                    .ecj_decl_ast_names(&decl, b, &info.type_params)
+                    .is_empty()
+            })
+            || decl.thrown.iter().flatten().any(|t| {
+                !self
+                    .ecj_decl_ast_names(&decl, t, &info.type_params)
+                    .is_empty()
+            })
+    }
+
+    pub(crate) fn ecj_missing_display(
+        &self,
+        method: MethodId,
+        param: Option<usize>,
+        selected: &Type,
+    ) -> Option<String> {
+        if !self.ecj_missing_type(selected) {
+            return None;
+        }
+        let decl = self.ecj_decl_asts_of(method);
+        let ast_ty = match param {
+            Some(i) => decl.params.get(i).cloned().flatten(),
+            None => decl.ret.clone(),
+        };
+        let shown = match (ast_ty, decl.scope_index) {
+            (Some(a), Some(idx)) => {
+                let preserved = self
+                    .cx
+                    .sources
+                    .type_scope(self.model(), idx)
+                    .ecj_preserved_type(&a);
+                if self.ecj_missing_type(&preserved) {
+                    preserved
+                } else {
+                    selected.clone()
+                }
+            }
+            _ => selected.clone(),
+        };
+        let text = self.ecj_short_type(&shown);
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn ecj_owner_display(&self, site: &Type, owner: ClassId) -> String {
+        let ty = self
+            .types()
+            .as_super(site, owner)
+            .unwrap_or_else(|| Type::class(owner));
+        self.ecj_short_type(&ty)
+    }
+
+    pub(crate) fn ecj_short_type(&self, t: &Type) -> String {
+        let short = crate::unused::Short(self.model());
+        match t {
+            Type::Primitive(p) => p.keyword().to_string(),
+            Type::Void => "void".to_string(),
+            Type::Null => "null".to_string(),
+            Type::Array(e) => format!("{}[]", self.ecj_short_type(e)),
+            Type::TypeVar(v) => short.type_var_name(*v),
+            Type::Captured(_) => short.short_type(t),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => "?".to_string(),
+                Wildcard::Extends(b) => format!("? extends {}", self.ecj_short_type(b)),
+                Wildcard::Super(b) => format!("? super {}", self.ecj_short_type(b)),
+            },
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .map(|c| self.ecj_short_type(c))
+                .collect::<Vec<_>>()
+                .join("&"),
+            Type::Class(c) => {
+                let leaf = self
+                    .model()
+                    .class_name(c.class)
+                    .as_str()
+                    .rsplit(['/', '$'])
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let mut base = match &c.outer {
+                    Some(outer) => format!("{}.{}", self.ecj_short_type(outer), leaf),
+                    None => {
+                        let plain = short.short_type(&Type::class(c.class));
+                        if plain.is_empty() { leaf } else { plain }
+                    }
+                };
+                if !c.args.is_empty() {
+                    let args: Vec<String> = c.args.iter().map(|a| self.ecj_short_type(a)).collect();
+                    base.push('<');
+                    base.push_str(&args.join(","));
+                    base.push('>');
+                }
+                base
+            }
+            Type::Error | Type::Infer(_) => String::new(),
+        }
+    }
+
+    fn ecj_inference_missing_for(
+        &self,
+        cand: &crate::resolve::Cand,
+        args: &[Expr],
+        expected: Option<&Type>,
+    ) -> Option<String> {
+        let m = cand.method?;
+        let orig = self.model().method(m)?;
+        if orig.type_params.is_empty() {
+            return None;
+        }
+        if expected.is_some_and(|t| self.ecj_missing_type(t)) {
+            return None;
+        }
+        let varargs = orig.flags.contains(Flags::VARARGS);
+        let fixed = if varargs {
+            orig.params.len().saturating_sub(1)
+        } else {
+            orig.params.len()
+        };
+        let mut missing = None;
+        for (i, a) in args.iter().enumerate() {
+            let Some((formal, text)) = self
+                .cx
+                .ecj_inference_missing
+                .borrow()
+                .get(&u32::from(a.pos))
+                .cloned()
+            else {
+                continue;
+            };
+            let declared = if i < fixed {
+                orig.params.get(i)
+            } else if varargs {
+                orig.params.last().map(|p| match p {
+                    Type::Array(e) => &**e,
+                    _ => p,
+                })
+            } else {
+                None
+            };
+            if declared.is_some_and(|d| ecj_same_shape(d, &formal)) {
+                missing = Some(text);
+            }
+        }
+        missing
     }
 
     #[allow(clippy::too_many_arguments)]

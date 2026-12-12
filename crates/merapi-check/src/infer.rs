@@ -528,7 +528,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ast::Expr::MethodRef(m) => {
                     let pos = crate::attr::start(a.syntax());
                     let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
-                    return match self.method_ref_arg(&m) {
+                    return match self.method_ref_arg(&m, pos) {
                         Some(t) => (placeholder, t, Some(a.clone())),
                         None => (placeholder, ArgType::Standalone(Type::Error), None),
                     };
