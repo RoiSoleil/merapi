@@ -194,7 +194,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) ecj_inferred: rustc_hash::FxHashMap<TextSize, (Type, bool)>,
     pub signature_types: bool,
     pub(crate) identity_new: Option<SyntaxNode>,
-    pub(crate) ecj_decl_ctor: Option<(bool, Option<Span>)>,
+    pub(crate) ecj_decl_ctor: Option<(bool, Option<Span>, bool)>,
     pub(crate) upcast_pos: rustc_hash::FxHashMap<TextSize, TextSize>,
     pub(crate) diamond_at: Option<Span>,
     pub serializable_ctx: bool,

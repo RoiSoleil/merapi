@@ -25,6 +25,7 @@ thread_local! {
     static PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static FORCE_PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ANON_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static LENIENT_TYPE_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static RESOLVE_POS: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
     static RESOLVE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -34,6 +35,13 @@ pub(crate) const ANON_FORCE: u8 = 2;
 
 pub(crate) fn set_anon_mode(mode: u8) -> u8 {
     ANON_MODE.with(|m| m.replace(mode))
+}
+
+pub(crate) fn with_lenient_type_args<R>(f: impl FnOnce() -> R) -> R {
+    LENIENT_TYPE_ARGS.with(|d| d.set(d.get() + 1));
+    let r = f();
+    LENIENT_TYPE_ARGS.with(|d| d.set(d.get().saturating_sub(1)));
+    r
 }
 
 struct ResolvePosGuard {
@@ -6612,6 +6620,74 @@ impl TypeScope<'_> {
         mentions_unresolved_class(self.model, t)
     }
 
+    fn lenient_type_args_active(&self) -> bool {
+        self.sources.options.ecj.active && LENIENT_TYPE_ARGS.with(|d| d.get() > 0)
+    }
+
+    pub fn type_args_ecj_lenient(
+        &self,
+        args: &ast::TypeArguments,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Vec<Type>> {
+        with_lenient_type_args(|| {
+            let mut out = Vec::new();
+            let mut ok = true;
+            for a in args.args() {
+                let t = self.ecj_lenient_type(&a, diagnostics);
+                if matches!(t, Type::Error) {
+                    ok = false;
+                }
+                out.push(t);
+            }
+            ok.then_some(out)
+        })
+    }
+
+    fn ecj_lenient_type(&self, ty: &ast::Type, diagnostics: &mut Vec<Diagnostic>) -> Type {
+        match ty {
+            ast::Type::ArrayType(a) => match a.element() {
+                Some(e) => {
+                    let inner = self.ecj_lenient_type(&e, diagnostics);
+                    if matches!(inner, Type::Error) {
+                        Type::Error
+                    } else {
+                        Type::array(inner)
+                    }
+                }
+                None => Type::Error,
+            },
+            ast::Type::WildcardType(w) => {
+                let Some(bound) = w.bound() else {
+                    return Type::Wildcard(std::sync::Arc::new(Wildcard::Unbounded));
+                };
+                let t = self.ecj_lenient_type(&bound, diagnostics);
+                if matches!(t, Type::Error) {
+                    return Type::Error;
+                }
+                if !t.is_reference() {
+                    diagnostics.push(self.type_found_req(&t, "reference", w.syntax()));
+                    return Type::Error;
+                }
+                Type::Wildcard(std::sync::Arc::new(match w.bound_kind() {
+                    Some(SUPER_KW) => Wildcard::Super(t),
+                    _ => Wildcard::Extends(t),
+                }))
+            }
+            ast::Type::ClassType(_) => {
+                self.with_force_preserve(|| self.resolve_type(ty, diagnostics))
+            }
+            other => {
+                let t = self.resolve_type(other, diagnostics);
+                if !matches!(t, Type::Error) && !t.is_reference() {
+                    diagnostics.push(self.type_found_req(&t, "reference", other.syntax()));
+                    Type::Error
+                } else {
+                    t
+                }
+            }
+        }
+    }
+
     pub fn type_args(
         &self,
         args: &ast::TypeArguments,
@@ -7040,7 +7116,11 @@ impl TypeScope<'_> {
         if args.is_diamond() {
             return (Type::class(class), true);
         }
-        let Some(actuals) = self.with_preserve(|| self.type_args(&args, diagnostics)) else {
+        let Some(actuals) = (if self.lenient_type_args_active() {
+            self.with_force_preserve(|| self.type_args_ecj_lenient(&args, diagnostics))
+        } else {
+            self.with_preserve(|| self.type_args(&args, diagnostics))
+        }) else {
             return (Type::Error, false);
         };
         if bad {

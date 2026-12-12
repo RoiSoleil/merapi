@@ -1505,6 +1505,12 @@ impl Short<'_> {
             Type::Array(e) => format!("{}[]", self.short_type(e)),
             Type::TypeVar(v) => self.type_var_name(*v),
             Type::Class(c) => {
+                if matches!(
+                    self.0.complete(c.class).map(|i| i.nesting),
+                    Ok(Nesting::Anonymous { .. })
+                ) {
+                    return self.short_class(c.class);
+                }
                 let base = match (&c.outer, self.0.complete(c.class).map(|i| i.nesting)) {
                     (Some(outer), _) => {
                         format!("{}.{}", self.short_type(outer), self.simple(c.class))
@@ -1541,10 +1547,14 @@ impl Short<'_> {
     }
 
     fn simple(&self, class: ClassId) -> String {
-        self.0
-            .complete(class)
-            .map(|i| i.simple_name.to_string())
-            .unwrap_or_default()
+        if let Ok(info) = self.0.complete(class) {
+            return info.simple_name.to_string();
+        }
+        let name = self.0.class_name(class).as_str();
+        let simple = name.rsplit('/').next().unwrap_or(name);
+        let last = simple.rsplit('$').next().unwrap_or(simple);
+        last.trim_start_matches(|c: char| c.is_ascii_digit())
+            .to_string()
     }
 
     pub(crate) fn params(&self, m: MethodId) -> String {

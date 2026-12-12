@@ -1309,7 +1309,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         let targs = match mc.type_arguments() {
             Some(ta) => {
                 let mut diags = Vec::new();
-                let resolved = self.scope.type_args(&ta, &mut diags);
+                let use_lenient = self.cx.sources.options.ecj.active
+                    && ta.args().all(|a| {
+                        !matches!(a, ast::Type::PrimitiveType(_) | ast::Type::VoidType(_))
+                    });
+                let resolved = if use_lenient {
+                    self.scope.type_args_ecj_lenient(&ta, &mut diags)
+                } else {
+                    self.scope.type_args(&ta, &mut diags)
+                };
                 self.diags.extend(diags);
                 if self.cx.sources.options.ecj.active
                     && let Some(resolved) = &resolved
@@ -2270,11 +2278,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .and_then(|p| token_of(&p, |k| k == SEMICOLON))
                 .map(|semi| {
                     let r = crate::unused::trimmed_range(node);
+                    let span_start = match mc.receiver() {
+                        Some(recv) => start(recv.syntax()),
+                        None => mc
+                            .name()
+                            .map(|t| t.text_range().start())
+                            .unwrap_or_else(|| r.start()),
+                    };
                     Span::new(
                         self.cx.file,
-                        TextRange::new(r.start(), semi.text_range().end()),
+                        TextRange::new(span_start, semi.text_range().end()),
                     )
                 }),
+            false,
         ));
         let mut call = self
             .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, targs.as_deref(), pos, at)
@@ -2504,7 +2520,35 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             Type::Class(c) => {
                 if crate::enter::is_unresolved_class(self.model(), c.class) {
-                    if let Some(a) = ast_ty
+                    let ast_is_var = match (ast_ty, decl.scope_index) {
+                        (Some(a), Some(idx)) => {
+                            matches!(
+                                self.cx
+                                    .sources
+                                    .type_scope(self.model(), idx)
+                                    .ecj_preserved_type(a),
+                                Type::TypeVar(_)
+                            ) || (if let ast::Type::ClassType(ct) = a
+                                && ct.qualifier().is_none()
+                                && ct.type_arguments().is_none()
+                                && let Some(name_tok) = ct.name()
+                            {
+                                let simple = ast::token_name(&name_tok);
+                                mvars.iter().any(|v| {
+                                    <merapi_model::Model as merapi_model::TypeContext>::type_var(
+                                        self.model(),
+                                        *v,
+                                    )
+                                    .is_some_and(|info| info.name.as_str() == simple)
+                                })
+                            } else {
+                                false
+                            })
+                        }
+                        _ => false,
+                    };
+                    if !ast_is_var
+                        && let Some(a) = ast_ty
                         && let Some(last) = a
                             .syntax()
                             .descendants_with_tokens()
@@ -3054,7 +3098,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Ok((None, Vec::new()));
         };
         let mut diags = Vec::new();
-        let resolved = self.scope.type_args(&ta, &mut diags);
+        let resolved = if self.cx.sources.options.ecj.active {
+            self.scope.type_args_ecj_lenient(&ta, &mut diags)
+        } else {
+            self.scope.type_args(&ta, &mut diags)
+        };
         self.diags.extend(diags);
         let mut annos = Vec::new();
         for (i, a) in ta.args().enumerate() {
@@ -3258,7 +3306,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         })
                     {
                         let closest_info = if self.cx.sources.options.ecj.active
-                            && let Some((explicit_ctor, _)) = ecj_decl_ctor
+                            && let Some((explicit_ctor, _, _)) = ecj_decl_ctor
                             && targs.is_none()
                         {
                             let arg_tys: Vec<Type> =
@@ -3281,9 +3329,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if let Some((owner, (params, missing))) = closest_info {
                             let at_span = ecj_decl_ctor
                                 .as_ref()
-                                .and_then(|(_, span)| *span)
+                                .and_then(|(_, span, _)| *span)
                                 .unwrap_or(at);
-                            let owner = self.types().class_symbol(owner);
+                            let owner = if ecj_decl_ctor
+                                .is_some_and(|(_, _, created_owner)| created_owner)
+                            {
+                                self.ecj_site_name(&created, owner)
+                            } else {
+                                self.types().class_symbol(owner)
+                            };
                             self.error(
                                 messages::MISSING_TYPE_IN_CONSTRUCTOR,
                                 at_span,
@@ -3315,7 +3369,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 let param_types: Box<[Type]> = cand.params.clone().into();
                 if self.cx.sources.options.ecj.active
-                    && let Some((explicit_ctor, ctor_span)) = ecj_decl_ctor
+                    && let Some((explicit_ctor, ctor_span, created_owner)) = ecj_decl_ctor
                     && let Some((params, missing)) = self.ecj_decl_missing_info(
                         &cand,
                         args.len(),
@@ -3326,7 +3380,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         false,
                     )
                 {
-                    let owner = self.types().class_symbol(cand.owner);
+                    let owner = if created_owner {
+                        self.ecj_site_name(&created, cand.owner)
+                    } else {
+                        self.types().class_symbol(cand.owner)
+                    };
                     self.error(
                         messages::MISSING_TYPE_IN_CONSTRUCTOR,
                         ctor_span.unwrap_or(at),
@@ -3414,10 +3472,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         self.expr_type_annotations(ct.syntax());
         let mut diags = Vec::new();
-        let (created, diamond) = match &qualifier {
+        let (created, diamond) = crate::enter::with_lenient_type_args(|| match &qualifier {
             Some(q) => self.qualified_member_type(q, &ct, &mut diags),
             None => self.scope.resolve_generic_class(&ct, &mut diags),
-        };
+        });
         self.diags.extend(diags);
         let new_annos: Vec<_> = self
             .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
@@ -3477,7 +3535,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             created
         };
         self.identity_new = self.identity_on().then(|| ct.syntax().clone());
-        self.ecj_decl_ctor = Some((false, None));
+        self.ecj_decl_ctor = Some((false, None, true));
         let (call, created) = self.resolve_ctor_call_typed(
             class,
             &site_ty,

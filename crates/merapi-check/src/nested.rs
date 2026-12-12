@@ -1072,6 +1072,16 @@ impl<'a> Attr<'a, '_> {
             return Expr::error(pos);
         };
         let at = self.span_at(pos, node);
+        let anon_at = {
+            let end = n
+                .args()
+                .map(|a| a.syntax().text_range().end())
+                .unwrap_or_else(|| ct.syntax().text_range().end());
+            Span::new(
+                self.cx.file,
+                merapi_span::TextRange::new(ct.syntax().text_range().start(), end),
+            )
+        };
         let claim = self.cx.sources.anon_claim(index);
         let mode = match &claim {
             Some(AnonClaim::Claimed(_)) => ANON_BYPASS,
@@ -1080,7 +1090,7 @@ impl<'a> Attr<'a, '_> {
         };
         let mut diags = Vec::new();
         let prev_mode = set_anon_mode(mode);
-        let (created, diamond) = match &qualifier {
+        let (created, diamond) = crate::enter::with_lenient_type_args(|| match &qualifier {
             Some(q) => {
                 if matches!(claim, Some(AnonClaim::PoisonedCast))
                     && let ExprKind::CheckCast(inner) = &q.kind
@@ -1122,7 +1132,7 @@ impl<'a> Attr<'a, '_> {
                 }
             }
             None => self.scope.resolve_generic_class(&ct, &mut diags),
-        };
+        });
         set_anon_mode(prev_mode);
         self.diags.extend(diags);
         let inner_annos: Vec<_> = self
@@ -1373,6 +1383,7 @@ impl<'a> Attr<'a, '_> {
             };
             let prev = std::mem::replace(&mut self.select_super, true);
             self.identity_new = self.identity_on().then(|| ct.syntax().clone());
+            self.ecj_decl_ctor = Some((true, Some(anon_at), true));
             let (call, _) = self.resolve_ctor_call_typed(
                 sup,
                 &created,
@@ -1835,7 +1846,11 @@ impl<'a> Attr<'a, '_> {
         let outer = self.member_outer(&q.ty, class);
         match ct.type_arguments() {
             Some(a) if a.is_diamond() => (Type::class(class), true),
-            Some(a) => match self.scope.type_args(&a, diags) {
+            Some(a) => match if self.cx.sources.options.ecj.active {
+                self.scope.type_args_ecj_lenient(&a, diags)
+            } else {
+                self.scope.type_args(&a, diags)
+            } {
                 Some(args) => (Type::parameterized(class, args, outer), false),
                 None => (Type::Error, false),
             },

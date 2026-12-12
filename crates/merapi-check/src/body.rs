@@ -142,7 +142,7 @@ pub fn default_constructor(
                 }
                 _ => None,
             };
-            attr.ecj_decl_ctor = Some((true, name_span));
+            attr.ecj_decl_ctor = Some((true, name_span, false));
             let call = attr.resolve_ctor_call(sup, Vec::new(), pos, at);
             attr.select_super = false;
             call
@@ -476,7 +476,7 @@ pub fn method(
                         attr.enum_super_call(body_pos, at)
                     } else {
                         attr.select_super = true;
-                        attr.ecj_decl_ctor = Some((true, implicit_ctor_span));
+                        attr.ecj_decl_ctor = Some((true, implicit_ctor_span, false));
                         let call = attr.resolve_ctor_call(sup, Vec::new(), body_pos, at);
                         attr.select_super = false;
                         call
