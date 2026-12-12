@@ -1432,6 +1432,20 @@ impl Walker<'_> {
         }
     }
 
+    pub(super) fn rl_field_receiver_acquisition(&mut self, recv: &SyntaxNode, flow: &mut Flow) {
+        if !self.rl_on() || self.opts.leak_owning {
+            return;
+        }
+        let k = key(recv);
+        let Some(t) = self.leak.exprs.get(&k).copied() else {
+            return;
+        };
+        if self.leak.ftvs[t].acquisition != Some(k) {
+            return;
+        }
+        self.rl_mark_null_status(t, flow, NULL);
+    }
+
     pub(super) fn rl_acquisition(&mut self, node: &SyntaxNode, flow: Flow) -> Flow {
         let k = key(node);
         if self.rl_fluent(node) {
@@ -1622,9 +1636,12 @@ impl Walker<'_> {
     }
 
     fn rl_clean_up_unassigned_at(&mut self, node: &SyntaxNode, flow: &Flow, missing_owning: bool) {
-        let Some(_s) = self.leak.cur else {
+        let Some(s) = self.leak.cur else {
             return;
         };
+        if self.leak.scopes[s].trackers.is_empty() {
+            return;
+        }
         let mut nodes: Vec<SyntaxNode> = std::iter::once(node.clone())
             .chain(node.descendants().skip(1))
             .filter(|n| matches!(n.kind(), METHOD_CALL | NEW_EXPR))
@@ -2235,7 +2252,13 @@ impl Walker<'_> {
             {
                 continue;
             }
-            let status = self.rl_most_specific_status(t, &flow, scope, None);
+            let home = self.leak.ftvs[t].scope;
+            let location_scope = if self.opts.leak_owning {
+                None
+            } else {
+                Some(scope)
+            };
+            let status = self.rl_most_specific_status(t, &flow, home, location_scope);
             self.rl_record_error_location(t, loc, status);
             self.rl_report_recorded_errors(t, status, flow.reach_mode() != REACHABLE);
         }

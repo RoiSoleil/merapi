@@ -1261,7 +1261,7 @@ impl<'a> Walker<'a> {
         if let Some(l) = &element {
             self.rl_declare(l);
         }
-        let mut cond_info = flow.null_info_less_unconditional_copy();
+        let mut cond_info = flow.unconditional_inits();
         if let Some(l) = &element {
             cond_info.mark_as_definitely_assigned(l.var);
         }
@@ -1283,7 +1283,9 @@ impl<'a> Walker<'a> {
                 if let Some(l) = &element {
                     self.rl_mark_foreach_element(l);
                 }
-                self.rl_end_of_block(&action);
+                let mut action_null_info = cond_info.clone();
+                action_null_info.add_info_from(&action.unconditional_inits(), false);
+                self.rl_end_of_block(&Flow::U(action_null_info));
             }
         }
         let mut exit_branch = flow.clone();
@@ -2914,6 +2916,7 @@ impl<'a> Walker<'a> {
                     return flow;
                 };
                 let mut flow = Flow::U(self.expr(&recv, flow).unconditional_inits());
+                self.rl_field_receiver_acquisition(&recv, &mut flow);
                 if !self.facts.static_fields.contains(&crate::attr::pref(node)) {
                     self.check_npe(&recv, &mut flow);
                 }
