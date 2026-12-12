@@ -24,6 +24,22 @@ fn sup_short(cx: &ClassCx<'_>, ty: &Type, sup: ClassId, sub_simple: &str) -> Str
     }
 }
 
+fn qualified_permitted_name(t: &ast::Type) -> String {
+    let Some(mut current) = crate::cycles::class_type(t) else {
+        return String::new();
+    };
+    let mut segments = Vec::new();
+    loop {
+        segments.push(crate::cycles::class_type_name(&current).unwrap_or_default());
+        match current.qualifier() {
+            Some(q) => current = q,
+            None => break,
+        }
+    }
+    segments.reverse();
+    segments.join(".")
+}
+
 fn sup_ref_span(cx: &ClassCx<'_>, sup: ClassId, fallback: Span) -> Span {
     let Some(decl) = cx.sources.decl(cx.index) else {
         return fallback;
@@ -126,6 +142,19 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             let scope = sources.type_scope(model, index);
             for t in clause.types() {
                 let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
+                    let name = qualified_permitted_name(&t);
+                    if ecj && !name.is_empty() {
+                        out.push(
+                            Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                .arg(name)
+                                .arg(sources.location(model, cx.class))
+                                .at(node_span(
+                                    cx.file,
+                                    crate::attr::start(t.syntax()),
+                                    t.syntax(),
+                                )),
+                        );
+                    }
                     continue;
                 };
                 let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
