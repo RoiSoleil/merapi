@@ -206,10 +206,22 @@ impl Checker<'_> {
             if let Some(c) = self.sources.find(self.model, file_index, &internal) {
                 return self.of(Some(c));
             }
+        }
+        for import in imports.iter().filter(|i| i.on_demand && !i.is_static) {
             let owner = self.import_owner(ctx, file_index, &import.texts);
-            if matches!(owner, Res::Class(_) | Res::Binary(_))
-                && let found @ (Res::Class(_) | Res::Binary(_)) =
-                    self.member(&owner, name, ctx, &mut Vec::new())
+            if !matches!(owner, Res::Class(_) | Res::Binary(_)) {
+                continue;
+            }
+            let found = self.member(&owner, name, ctx, &mut Vec::new());
+            let class = match found {
+                Res::Class(i) => self.sources.classes()[i].id,
+                Res::Binary(c) => c,
+                _ => continue,
+            };
+            if self
+                .sources
+                .import_access(self.model, class, file.package, file.module)
+                != Some(false)
             {
                 return found;
             }
