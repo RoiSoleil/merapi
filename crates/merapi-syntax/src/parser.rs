@@ -152,6 +152,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) top_level_field: bool,
     pub(crate) seen_package_decl: bool,
     pub(crate) top_level_type_seen: bool,
+    pub(crate) top_level_bare_seen: bool,
     pub(crate) module_info: bool,
     pub(crate) reject_module_decl: bool,
     pub(crate) no_yield_statements: bool,
@@ -191,6 +192,7 @@ pub(crate) struct ParserSnapshot {
     top_level_field: bool,
     seen_package_decl: bool,
     top_level_type_seen: bool,
+    top_level_bare_seen: bool,
     module_info: bool,
     reject_module_decl: bool,
     no_yield_statements: bool,
@@ -314,6 +316,7 @@ impl<'t> Parser<'t> {
             top_level_field: false,
             seen_package_decl: false,
             top_level_type_seen: false,
+            top_level_bare_seen: false,
             module_info: false,
             reject_module_decl: false,
             no_yield_statements: false,
@@ -684,6 +687,7 @@ impl<'t> Parser<'t> {
             top_level_field: self.top_level_field,
             seen_package_decl: self.seen_package_decl,
             top_level_type_seen: self.top_level_type_seen,
+            top_level_bare_seen: self.top_level_bare_seen,
             module_info: self.module_info,
             reject_module_decl: self.reject_module_decl,
             no_yield_statements: self.no_yield_statements,
@@ -723,6 +727,7 @@ impl<'t> Parser<'t> {
         self.top_level_field = s.top_level_field;
         self.seen_package_decl = s.seen_package_decl;
         self.top_level_type_seen = s.top_level_type_seen;
+        self.top_level_bare_seen = s.top_level_bare_seen;
         self.module_info = s.module_info;
         self.reject_module_decl = s.reject_module_decl;
         self.no_yield_statements = s.no_yield_statements;

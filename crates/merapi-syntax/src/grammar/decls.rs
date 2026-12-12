@@ -1082,6 +1082,7 @@ pub(crate) fn member_rest(
                 && p.seen_package_decl
                 && !p.top_level_type_seen
                 && !has_type_params
+                && !p.top_level_bare_seen
             {
                 let range = p.prev_range();
                 let text = p.prev_text();
@@ -1089,6 +1090,20 @@ pub(crate) fn member_rest(
                     range,
                     messages::EXPECTED_AFTER_THIS_TOKEN,
                     vec![text, "record".to_string()],
+                );
+            } else if p.ecj
+                && ctx.kind == BodyKind::TopLevel
+                && p.seen_package_decl
+                && !p.top_level_type_seen
+                && !has_type_params
+                && p.top_level_bare_seen
+            {
+                let range = p.current_range();
+                let text = p.nth_text(0).to_string();
+                p.push_error_force_args(
+                    range,
+                    messages::EXPECTED_AFTER_THIS_TOKEN,
+                    vec![text, "Identifier".to_string()],
                 );
             } else {
                 p.error_here_args(messages::INVALID_METH_DECL_RET_TYPE_REQ, vec![]);
@@ -1204,6 +1219,9 @@ pub(crate) fn member_rest(
         }
         ident_or_error(p);
         let abandon = method_declarator_rest(p, false, ctx.kind, member_prev, anonymous_body);
+        if ctx.kind == BodyKind::TopLevel {
+            p.top_level_bare_seen = true;
+        }
         m.complete(p, if abandon { ERROR } else { METHOD_DECL });
         return;
     }
@@ -1279,11 +1297,17 @@ pub(crate) fn member_rest(
         if brace_body {
             block(p);
         }
+        if ctx.kind == BodyKind::TopLevel {
+            p.top_level_bare_seen = true;
+        }
         m.complete(p, FIELD_DECL);
         return;
     }
     ident_or_error(p);
     p.error_expected_here(&[L_PAREN]);
+    if ctx.kind == BodyKind::TopLevel {
+        p.top_level_bare_seen = true;
+    }
     m.complete(p, METHOD_DECL);
 }
 

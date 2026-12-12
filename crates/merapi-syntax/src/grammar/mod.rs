@@ -15,9 +15,13 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
     let mut first = true;
     let mut seen_package = false;
     let mut seen_import = false;
+    let mut empty_before_package = false;
     while !p.at(EOF) {
         let start = p.position();
         if p.at(SEMICOLON) {
+            if !seen_package {
+                empty_before_package = true;
+            }
             let semi_range = p.current_range();
             while p.at(SEMICOLON) {
                 let e = p.start();
@@ -37,9 +41,9 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
         let decl = p.start();
         modifiers(p);
         if first && !seen_package && !seen_import && p.at(PACKAGE_KW) {
-            package_decl(p, decl);
+            let terminated = package_decl(p, decl);
             seen_package = true;
-            p.seen_package_decl = true;
+            p.seen_package_decl = terminated && !empty_before_package;
             continue;
         }
         if first && p.reject_module_decl && p.at_ckw(MODULE_KW) && matches!(p.nth(1), IDENT) {
@@ -649,10 +653,10 @@ pub(crate) fn can_start_compilation_unit_item(kind: SyntaxKind) -> bool {
     )
 }
 
-fn expect_compilation_unit_semicolon(p: &mut Parser<'_>) {
+fn expect_compilation_unit_semicolon(p: &mut Parser<'_>) -> bool {
     if p.at(SEMICOLON) {
         p.bump(SEMICOLON);
-        return;
+        return true;
     }
     if p.ecj && can_start_compilation_unit_item(p.current()) {
         let range = p.prev_range();
@@ -663,9 +667,10 @@ fn expect_compilation_unit_semicolon(p: &mut Parser<'_>) {
             vec![text, ";".to_string()],
         );
         p.note_error(p.current_range());
-        return;
+        return false;
     }
     p.expect(SEMICOLON);
+    false
 }
 
 #[derive(Clone, Copy)]
@@ -910,11 +915,12 @@ pub(crate) fn skip(
     }
 }
 
-fn package_decl(p: &mut Parser<'_>, m: Marker) {
+fn package_decl(p: &mut Parser<'_>, m: Marker) -> bool {
     p.bump(PACKAGE_KW);
     qualified_name(p);
-    expect_compilation_unit_semicolon(p);
+    let terminated = expect_compilation_unit_semicolon(p);
     m.complete(p, PACKAGE_DECL);
+    terminated
 }
 
 fn import_decl(p: &mut Parser<'_>) {
