@@ -710,6 +710,31 @@ pub fn graph_diagnostics(
     if !model.is_modular() {
         return out;
     }
+    if options.mode != merapi_diag::Mode::Ecj
+        && options
+            .modules
+            .add_modules
+            .iter()
+            .flat_map(|a| a.split(','))
+            .any(|a| a == merapi_model::ALL_MODULE_PATH)
+        && units
+            .iter()
+            .any(|u| u.module != merapi_model::ModuleId::UNNAMED)
+        && !units.iter().any(|u| {
+            model.module_kind(u.module) == merapi_model::ModuleKind::Automatic
+                && options.modules.patch_module.iter().any(|p| {
+                    p.split_once('=').is_some_and(|(name, dirs)| {
+                        name == model.module_name(u.module).as_str()
+                            && std::env::split_paths(dirs)
+                                .any(|d| absolute(&u.path).starts_with(absolute(&d)))
+                    })
+                })
+        })
+    {
+        out.push(Diagnostic::error(
+            merapi_check::messages::ADD_MODS_ALL_MODULE_PATH_INVALID,
+        ));
+    }
     if options.mode != merapi_diag::Mode::Ecj && model.unnamed_is_root() {
         for (package, first, second) in
             model.visible_package_clashes(merapi_model::ModuleId::UNNAMED)
@@ -821,6 +846,7 @@ pub fn completed_module_clash_diagnostics(
     options: &Options,
     model: &merapi_model::Model,
     units: &[ParsedFile],
+    whole_graph: bool,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if !model.is_modular() || options.mode == merapi_diag::Mode::Ecj {
@@ -840,7 +866,7 @@ pub fn completed_module_clash_diagnostics(
         .filter(|u| is_module_info(u))
         .map(|u| u.module)
         .collect();
-    for module in model.completed_modules(&roots) {
+    for module in model.completed_modules(&roots, whole_graph) {
         if module == merapi_model::ModuleId::UNNAMED
             || spanned.contains(&module)
             || model.module_kind(module) == merapi_model::ModuleKind::Automatic

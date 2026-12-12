@@ -1977,7 +1977,7 @@ impl Model {
         out
     }
 
-    pub fn completed_modules(&self, roots: &[ModuleId]) -> Vec<ModuleId> {
+    pub fn completed_modules(&self, roots: &[ModuleId], whole_graph: bool) -> Vec<ModuleId> {
         if !self.modular {
             return Vec::new();
         }
@@ -2015,7 +2015,7 @@ impl Model {
         }
         let mut seen = FxHashSet::default();
         let mut out = Vec::new();
-        if roots.contains(&ModuleId::UNNAMED) {
+        if whole_graph || roots.contains(&ModuleId::UNNAMED) {
             let mut all: Vec<ModuleId> = self.graph().modules.iter().copied().collect();
             all.sort_by(|&a, &b| {
                 self.module_name(a)

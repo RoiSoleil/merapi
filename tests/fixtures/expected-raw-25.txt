@@ -819,6 +819,7 @@ lints/yield-type-old-source
 modules/add-exports
 modules/add-exports-release
 modules/add-modules-missing
+modules/addmods-allmp-named
 modules/add-reads
 modules/add-reads-automatic
 modules/add-reads-missing
@@ -993,6 +994,7 @@ errors/cant-apply-poly-arg-found
 errors/cant-apply-poly-upper-order
 errors/fbounded-uninferred-vars
 errors/nested-call-eager-capture-once
+modules/package-clash-add-modules
 modules/package-clash-binary-requires
 errors/bad-class-file-param-null-generic-priv-direct
 errors/bad-class-file-param-null-generic-priv-scalar-x

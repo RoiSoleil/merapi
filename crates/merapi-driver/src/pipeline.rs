@@ -1456,7 +1456,10 @@ pub fn compile(
             options.mode == merapi_diag::Mode::Ecj,
         ));
         structure.extend(crate::modules::completed_module_clash_diagnostics(
-            options, &model, &units,
+            options,
+            &model,
+            &units,
+            lint_javac >= 26,
         ));
         if let Some(config) = &options.ecj
             && source_level >= 9

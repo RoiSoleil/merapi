@@ -2672,6 +2672,14 @@ pub const PACKAGE_CLASH_FROM_REQUIRES_IN_UNNAMED: MessageKey = MessageKey {
     raw: "compiler.err.package.clash.from.requires.in.unnamed: {0}, {1}, {2}",
 };
 
+pub const ADD_MODS_ALL_MODULE_PATH_INVALID: MessageKey = MessageKey {
+    code: "M3048",
+    merapi: "--add-modules ALL-MODULE-PATH can only be used when compiling the unnamed module or when compiling in the context of an automatic module",
+    javac: "--add-modules ALL-MODULE-PATH can only be used when compiling the unnamed module or when compiling in the context of an automatic module",
+    ecj: "--add-modules ALL-MODULE-PATH can only be used when compiling the unnamed module or when compiling in the context of an automatic module",
+    raw: "compiler.err.addmods.all.module.path.invalid",
+};
+
 pub const SERVICE_IMPLEMENTATION_IS_ABSTRACT: MessageKey = MessageKey {
     code: "M3017",
     merapi: "the service implementation `{0}` is abstract",

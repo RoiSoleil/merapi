@@ -579,6 +579,7 @@ lints/yield-call-release11
 modules/add-exports
 modules/add-exports-release
 modules/add-modules-missing
+modules/addmods-allmp-named
 modules/add-reads
 modules/add-reads-automatic
 modules/add-reads-missing
@@ -1129,6 +1130,7 @@ errors/bad-class-file-param-null-generic-scalar-bound-deferred-reqnn-qL-x
 errors/bad-class-file-param-null-generic-scalar-bound-deferred-reqnn-cond-qL-x
 errors/cant-apply-poly-arg-found
 errors/cant-apply-poly-upper-order
+modules/package-clash-add-modules
 modules/package-clash-binary-requires
 errors/bad-class-file-param-null-generic-priv-direct
 errors/bad-class-file-param-null-generic-priv-scalar-x
