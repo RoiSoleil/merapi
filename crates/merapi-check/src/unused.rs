@@ -1,4 +1,4 @@
-use merapi_diag::Diagnostic;
+use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, FieldId, Flags, MethodId, Model, Nesting, Type, Wildcard};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use merapi_syntax::SyntaxNode;
@@ -8,6 +8,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ecj_messages as em;
 use crate::enter::{MethodSource, NestKind, Sources};
 use crate::ir::{ClassUnit, Expr, ExprKind, Initializer, Operand, Stmt, StmtKind, VarKind};
+use crate::lint_messages;
+use crate::messages;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Used {
@@ -92,6 +94,7 @@ pub struct Tainted {
     files: FxHashSet<FileId>,
     flow: FxHashSet<(FileId, TextRange)>,
     dead_compounds: FxHashSet<(FileId, TextSize)>,
+    collision: FxHashMap<FileId, Vec<TextRange>>,
 }
 
 fn context_node(node: &SyntaxNode) -> bool {
@@ -146,6 +149,7 @@ fn lambda_tags(lambda: &SyntaxNode, context: &SyntaxNode) -> SyntaxNode {
 impl Tainted {
     pub fn new(
         sources: &Sources,
+        model: &Model,
         errors: impl IntoIterator<Item = (FileId, TextSize)>,
         broken: &[FileId],
     ) -> Tainted {
@@ -185,11 +189,25 @@ impl Tainted {
             }
         }
         files.extend(broken.iter().copied());
+        let mut collision = FxHashMap::default();
+        let mut local_files = FxHashSet::default();
+        for class in sources.classes() {
+            if class.kind == NestKind::Local {
+                local_files.insert(class.file);
+            }
+        }
+        for idx in local_files {
+            let ranges = crate::hiding::enclosing_collision_scopes(sources, model, idx);
+            if !ranges.is_empty() {
+                collision.insert(sources.files[idx].file, ranges);
+            }
+        }
         Tainted {
             ranges,
             files,
             flow: FxHashSet::default(),
             dead_compounds: FxHashSet::default(),
+            collision,
         }
     }
 
@@ -241,6 +259,50 @@ impl Tainted {
             .right_biased()
             .and_then(|t| t.parent())
             .is_some_and(|n| self.covers(file, &n))
+    }
+
+    pub fn collision_ranges(&self, file: FileId) -> &[TextRange] {
+        self.collision.get(&file).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn in_collision(&self, file: FileId, range: TextRange) -> bool {
+        self.collision_ranges(file)
+            .iter()
+            .any(|r| r.contains_range(range) || r.contains(range.start()))
+    }
+
+    pub fn flow_suppressed(&self, d: &Diagnostic) -> bool {
+        if self.collision.is_empty() {
+            return false;
+        }
+        const KEYS: &[MessageKey] = &[
+            messages::UNREACHABLE,
+            messages::MISSING_RETURN,
+            messages::INITIALIZER_MUST_COMPLETE,
+            messages::RULE_COMPLETES_NORMALLY,
+            messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED,
+            messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED,
+            messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR,
+            messages::VAR_MIGHT_ALREADY_BE_ASSIGNED,
+            messages::FIELD_MIGHT_ALREADY_BE_ASSIGNED,
+            messages::VAR_MIGHT_BE_ASSIGNED_IN_LOOP,
+            messages::FIELD_MIGHT_BE_ASSIGNED_IN_LOOP,
+            messages::FINAL_PARAMETER_MAY_NOT_BE_ASSIGNED,
+            messages::MULTICATCH_PARAMETER_MAY_NOT_BE_ASSIGNED,
+            messages::UNREPORTED_EXCEPTION,
+            messages::UNREPORTED_EXCEPTION_DEFAULT_CTOR,
+            messages::UNREPORTED_EXCEPTION_IMPLICIT_CLOSE,
+            messages::EXCEPT_NEVER_THROWN,
+            messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR,
+            messages::TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR,
+            messages::CANT_ASSIGN_FINAL,
+            messages::CANT_ASSIGN_FINAL_FIELD,
+            lint_messages::FINALLY_CANNOT_COMPLETE,
+        ];
+        KEYS.contains(&d.key)
+            && d.primary
+                .as_ref()
+                .is_some_and(|l| self.in_collision(l.span.file, l.span.range))
     }
 
     pub(crate) fn covers(&self, file: FileId, node: &SyntaxNode) -> bool {
@@ -526,7 +588,6 @@ struct Unused<'a> {
     tainted: &'a Tainted,
     writes: FxHashSet<(FileId, TextSize)>,
     out: Vec<Diagnostic>,
-    collision_scopes: std::cell::RefCell<FxHashMap<usize, Vec<TextRange>>>,
 }
 
 pub fn unused_declarations(
@@ -547,7 +608,6 @@ pub fn unused_declarations(
         tainted,
         writes: FxHashSet::default(),
         out: Vec::new(),
-        collision_scopes: std::cell::RefCell::new(FxHashMap::default()),
     };
     for unit in units {
         u.collect_writes(unit);
@@ -702,13 +762,9 @@ impl Unused<'_> {
     }
 
     fn collision_ranges(&self, file_index: usize) -> Vec<TextRange> {
-        self.collision_scopes
-            .borrow_mut()
-            .entry(file_index)
-            .or_insert_with(|| {
-                crate::hiding::enclosing_collision_scopes(self.sources, self.model, file_index)
-            })
-            .clone()
+        self.tainted
+            .collision_ranges(self.sources.files[file_index].file)
+            .to_vec()
     }
 
     fn suppressed_by_enclosing_collision(&self, file_index: usize, node: &SyntaxNode) -> bool {

@@ -792,17 +792,26 @@ pub(crate) fn check_member_enclosing_collision(cx: &ClassCx<'_>) {
 
 fn collision_scope(node: &SyntaxNode) -> TextRange {
     let mut class_scope = None;
+    let mut in_lambda = false;
     for anc in node.ancestors().skip(1) {
-        if matches!(
-            anc.kind(),
-            SyntaxKind::METHOD_DECL
-                | SyntaxKind::CONSTRUCTOR_DECL
-                | SyntaxKind::COMPACT_CONSTRUCTOR_DECL
-        ) {
+        if anc.kind() == SyntaxKind::LAMBDA_EXPR {
+            in_lambda = true;
+        }
+        if !in_lambda
+            && matches!(
+                anc.kind(),
+                SyntaxKind::METHOD_DECL
+                    | SyntaxKind::CONSTRUCTOR_DECL
+                    | SyntaxKind::COMPACT_CONSTRUCTOR_DECL
+            )
+        {
             return anc.text_range();
         }
         if class_scope.is_none() && is_class_level(&anc) {
             class_scope = Some(anc.text_range());
+            if in_lambda {
+                return anc.text_range();
+            }
         }
     }
     class_scope.unwrap_or_else(|| node.text_range())

@@ -1946,7 +1946,7 @@ pub fn compile(
                 .chain(restricted_errors.iter().copied());
             (
                 merapi_check::unused::UseIndex::new(&sources_db),
-                merapi_check::unused::Tainted::new(&sources_db, errors, &broken_files),
+                merapi_check::unused::Tainted::new(&sources_db, &model, errors, &broken_files),
             )
         });
         let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
@@ -2116,10 +2116,11 @@ pub fn compile(
                 let kept: Vec<Diagnostic> = diagnostics
                     .iter()
                     .filter(|d| {
-                        !ecj_flow_error(d)
+                        (!ecj_flow_error(d)
                             || d.primary.as_ref().is_none_or(|l| {
                                 !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
-                            })
+                            }))
+                            && !tainted.flow_suppressed(d)
                     })
                     .cloned()
                     .collect();
@@ -2148,9 +2149,14 @@ pub fn compile(
                     let kept: Vec<Diagnostic> = flow
                         .into_iter()
                         .filter(|d| {
-                            d.primary.as_ref().is_none_or(|l| {
-                                !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
-                            })
+                            !tainted.flow_suppressed(d)
+                                && d.primary.as_ref().is_none_or(|l| {
+                                    !tainted.covers_at(
+                                        &sources_db,
+                                        l.span.file,
+                                        l.span.range.start(),
+                                    )
+                                })
                         })
                         .collect();
                     reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));

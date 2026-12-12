@@ -148,6 +148,9 @@ impl<'a> Walker<'a> {
     }
 
     pub(super) fn report(&mut self, key: MessageKey, args: &[&str], range: TextRange) {
+        if key != em::COMPARING_IDENTICAL && self.tainted.in_collision(self.file, range) {
+            return;
+        }
         let mut d = Diagnostic::warning(key).at(Span::new(self.file, range));
         d.args = args.iter().map(|s| s.to_string()).collect();
         self.out.push(d);
