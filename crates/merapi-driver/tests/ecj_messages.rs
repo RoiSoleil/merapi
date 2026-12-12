@@ -2,6 +2,35 @@ use std::process::Command;
 
 use merapi_testkit::jdk;
 
+fn decode(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+fn exit_code(status: &std::process::ExitStatus) -> Option<i32> {
+    status
+        .code()
+        .map(|code| if code < 0 { code & 0xFF } else { code })
+}
+
+fn normalize_paths(mut text: String, root: &std::path::Path) -> String {
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for base in [canonical.as_path(), root] {
+        for sep in ["/", "\\"] {
+            text = text.replace(&format!("{}{sep}", base.display()), "");
+        }
+    }
+    text.split('\n')
+        .map(|line| {
+            if line.contains(". ERROR in ") || line.contains(". WARNING in ") {
+                line.replace('\\', "/")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 const SOURCE: &str = r#"import java.util.*;
 
 interface S3<X> { <T extends X> List<T> m(Class<T> c); }
@@ -53,8 +82,8 @@ fn unchecked_override_messages_read_like_ecj() {
         .args(["--mode=ecj", "-Xlint:unchecked", "-d", "none", "E.java"])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = decode(&output.stderr);
+    let stdout = decode(&output.stdout);
     let lines: Vec<&str> = stderr
         .lines()
         .chain(stdout.lines())
@@ -82,8 +111,8 @@ fn ecj_problems(files: &[(&str, &str)], args: &[&str]) -> Option<Vec<String>> {
         .args(files.iter().map(|(name, _)| name))
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = decode(&output.stderr);
+    let stdout = decode(&output.stdout);
     Some(
         stdout
             .lines()
@@ -952,8 +981,7 @@ fn inherited_method_problems_read_like_ecj() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout).into_owned()
-        + &String::from_utf8_lossy(&output.stderr);
+    let text = decode(&output.stdout) + &decode(&output.stderr);
     let canonical =
         std::fs::canonicalize(work.path()).unwrap_or_else(|_| work.path().to_path_buf());
     let mut text = text.replace("\r\n", "\n");
@@ -978,15 +1006,10 @@ fn ecj_exact(source: &str, expected: &str) {
         .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout).into_owned()
-        + &String::from_utf8_lossy(&output.stderr);
-    let canonical =
-        std::fs::canonicalize(work.path()).unwrap_or_else(|_| work.path().to_path_buf());
-    let mut text = text.replace("\r\n", "\n");
-    for root in [canonical, work.path().to_path_buf()] {
-        text = text.replace(&format!("{}/", root.display()), "");
-        text = text.replace(&format!("{}\\", root.display()), "");
-    }
+    let text = normalize_paths(
+        decode(&output.stdout) + &decode(&output.stderr),
+        work.path(),
+    );
     assert_eq!(text, expected);
 }
 
@@ -1084,8 +1107,7 @@ fn deep_hierarchies_read_like_ecj() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout).into_owned()
-        + &String::from_utf8_lossy(&output.stderr);
+    let text = decode(&output.stdout) + &decode(&output.stderr);
     assert!(
         text.contains("The type D70 must implement the inherited abstract method D0.m()"),
         "{text}"
@@ -1117,8 +1139,8 @@ fn ecj_mode_reads_class_files_newer_than_the_jdk() {
         .args(["--mode=ecj", "-cp", "lib", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = decode(&output.stderr);
+    let stdout = decode(&output.stdout);
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(
         !stdout.contains("version") && !stderr.contains("version"),
@@ -1148,11 +1170,7 @@ fn ecj_default_classpath_comes_from_the_environment() {
         .args(["-d", "lib", "libsrc/dep/Dep.java"])
         .output()
         .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
+    assert!(compiled.status.success(), "{}", decode(&compiled.stderr));
     std::fs::write(
         work.path().join("T.java"),
         "class T {\n    int a = dep.Dep.value();\n}\n",
@@ -1175,14 +1193,12 @@ fn ecj_default_classpath_comes_from_the_environment() {
         command.output().unwrap()
     };
     let output = run(Some("lib"));
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(output.status.success(), "{text}");
     assert!(!text.contains("cannot be resolved"), "{text}");
     assert!(!text.contains("no classpath defined"), "{text}");
     let output = run(None);
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(!output.status.success(), "{text}");
     assert!(
         text.contains("no classpath defined, using default directory instead"),
@@ -1228,11 +1244,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         ])
         .output()
         .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
+    assert!(compiled.status.success(), "{}", decode(&compiled.stderr));
     std::fs::write(root.join("Plain.java"), "public class Plain {}\n").unwrap();
     let plain = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(root)
@@ -1248,8 +1260,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&plain.stderr).into_owned()
-        + &String::from_utf8_lossy(&plain.stdout);
+    let text = decode(&plain.stderr) + &decode(&plain.stdout);
     assert!(plain.status.success(), "{text}");
     assert!(root.join("out/Plain.class").is_file(), "{text}");
     std::fs::write(root.join("Main.java"), "public class Main { lib.Api a; }\n").unwrap();
@@ -1268,8 +1279,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
             .args(["--module-path", "mods", "-d", "out", "Main.java"])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&unnamed.stderr).into_owned()
-            + &String::from_utf8_lossy(&unnamed.stdout);
+        let text = decode(&unnamed.stderr) + &decode(&unnamed.stdout);
         assert!(unnamed.status.success(), "{text}");
         assert!(!text.contains("cannot be resolved"), "{text}");
         assert!(!text.contains("is not accessible"), "{text}");
@@ -1289,8 +1299,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         .args(["--module-path", "mods", "-d", "out", "Main.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&hidden.stderr).into_owned()
-        + &String::from_utf8_lossy(&hidden.stdout);
+    let text = decode(&hidden.stderr) + &decode(&hidden.stdout);
     assert!(!hidden.status.success(), "{text}");
     assert!(
         text.contains("hidden cannot be resolved to a type"),
@@ -1311,8 +1320,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         .args(["--module-path", "mods", "-d", "out", "Main.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&javac_mode.stderr).into_owned()
-        + &String::from_utf8_lossy(&javac_mode.stdout);
+    let text = decode(&javac_mode.stderr) + &decode(&javac_mode.stdout);
     assert!(!javac_mode.status.success(), "{text}");
     assert!(text.contains("is not visible"), "{text}");
     assert!(!root.join("out/Main.class").is_file(), "{text}");
@@ -1343,8 +1351,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&named.stderr).into_owned()
-        + &String::from_utf8_lossy(&named.stdout);
+    let text = decode(&named.stderr) + &decode(&named.stdout);
     assert!(named.status.success(), "{text}");
     assert!(root.join("out/module-info.class").is_file(), "{text}");
     assert!(root.join("out/p/Main.class").is_file(), "{text}");
@@ -1364,8 +1371,7 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&lowered.stderr).into_owned()
-        + &String::from_utf8_lossy(&lowered.stdout);
+    let text = decode(&lowered.stderr) + &decode(&lowered.stdout);
     assert!(lowered.status.success(), "{text}");
     assert!(!text.contains("incompatible"), "{text}");
     let class = std::fs::read(root.join("out-lowered/Plain.class")).unwrap();
@@ -1418,11 +1424,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
         .output()
         .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
+    assert!(compiled.status.success(), "{}", decode(&compiled.stderr));
     let run = |files: &[&str], args: &[&str]| -> (std::process::ExitStatus, String) {
         let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
             .current_dir(root)
@@ -1433,14 +1435,10 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
             .args(files)
             .output()
             .unwrap();
-        let mut text = String::from_utf8_lossy(&output.stdout).into_owned()
-            + &String::from_utf8_lossy(&output.stderr);
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        for prefix in [canonical, root.to_path_buf()] {
-            text = text.replace(&format!("{}/", prefix.display()), "");
-            text = text.replace(&format!("{}\\", prefix.display()), "");
-        }
-        (output.status, text.replace("\r\n", "\n"))
+        (
+            output.status,
+            normalize_paths(decode(&output.stdout) + &decode(&output.stderr), root),
+        )
     };
     let ecj = |files: &[&str], extra: &[&str]| {
         let mut args = vec!["--mode=ecj", "--release", "21", "--module-path", "mods"];
@@ -1457,7 +1455,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ecj(&["Main.java"], &[])
     };
     let (status, text) = unnamed("public class Main { q.Q q; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1471,7 +1469,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("import q.Q;\npublic class Main { Q q; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1490,7 +1488,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("import q.*;\npublic class Main { Q q; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1509,7 +1507,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { p.A a; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1523,7 +1521,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("import p.A;\npublic class Main { A a; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1542,7 +1540,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("import p.*;\npublic class Main { A a; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1561,7 +1559,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { Object o = new p.A(); }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1575,7 +1573,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = p.A.x; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1589,7 +1587,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = q.Q.x; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1603,7 +1601,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { r.s.S s; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1617,7 +1615,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { r.t.T t; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1631,7 +1629,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { p.A.Inner a; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1645,7 +1643,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = (p.A).x; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1659,7 +1657,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = (p.A.x); }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1673,7 +1671,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = ((p.A.x)); }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1687,7 +1685,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = (p.A).m(); }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1701,7 +1699,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = ((p.A).x); }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1715,7 +1713,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = (p.A).x.y; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1729,7 +1727,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
         ])
     );
     let (status, text) = unnamed("public class Main { int x = (r.s.S).x; }\n");
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1748,7 +1746,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
     );
     write("d/module-info.java", "module d { requires a; }\n");
     let (status, text) = ecj(&["d/module-info.java", "d/Main.java"], &[]);
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1764,7 +1762,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
     write("d/Main.java", "package d;\npublic class Main { q.Q q; }\n");
     write("d/module-info.java", "module d { requires a; }\n");
     let (status, text) = ecj(&["d/module-info.java", "d/Main.java"], &[]);
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1784,7 +1782,7 @@ fn ecj_non_exported_package_forms_read_like_ecj() {
     write("e/Main.java", "package e;\npublic class Main { p.A a; }\n");
     write("e/module-info.java", "module e { }\n");
     let (status, text) = ecj(&["e/module-info.java", "e/Main.java"], &[]);
-    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&status), Some(255), "{text}");
     assert_eq!(
         text,
         expected(&[
@@ -1841,14 +1839,13 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
             .args(["-d", "out", "module-info.java", "Plain.java"])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
+        let text = decode(&output.stderr) + &decode(&output.stdout);
         (output, text)
     };
     for args in [&["--mode=ecj"][..], &["--mode=ecj", "-source", "8"][..]] {
         let (output, text) = run("module m {}\n", args);
         assert!(!output.status.success(), "{text}");
-        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{text}");
         assert!(
             text.contains("Syntax error on token \"module\", class expected"),
             "{text}"
@@ -1858,7 +1855,7 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
         assert!(!root.join("out/module-info.class").exists(), "{text}");
     }
     let (output, text) = run("open module m {}\n", &["--mode=ecj", "-source", "8"]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(
         text.contains("Syntax error on token \"m\", = expected"),
         "{text}"
@@ -1870,7 +1867,7 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
     assert!(root.join("out/Plain.class").is_file(), "{text}");
     assert!(!root.join("out/module-info.class").exists(), "{text}");
     let (output, text) = run("module m { requires lib; }\n", &["--mode=ecj"]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(
         text.contains("Syntax error on token \"module\", class expected"),
         "{text}"
@@ -1881,7 +1878,7 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
         "open module m { requires lib; }\n",
         &["--mode=ecj", "-source", "8"],
     );
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(
         text.contains("Syntax error on token \"m\", = expected"),
         "{text}"
@@ -1901,14 +1898,14 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
         "open module m { requires a; exports p; }\n",
         &["--mode=ecj"],
     );
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(
         text.contains("Syntax error on token \"a\", } expected"),
         "{text}"
     );
     assert!(text.contains("3 problems (3 errors)"), "{text}");
     let (output, text) = run("module\n", &["--mode=ecj", "-source", "8"]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(
         text.contains("Syntax error, insert \"Identifier (\" to complete MethodHeaderName"),
         "{text}"
@@ -1924,17 +1921,17 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
     assert!(text.contains("3 problems (3 errors)"), "{text}");
     assert!(root.join("out/Plain.class").is_file(), "{text}");
     let (output, text) = run("module {}\n", &["--mode=ecj"]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(text.contains("2 problems (2 errors)"), "{text}");
     let (output, text) = run("module m\n", &["--mode=ecj"]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(
         text.contains("Syntax error, insert \";\" to complete CompilationUnit"),
         "{text}"
     );
     assert!(text.contains("1 problem (1 error)"), "{text}");
     let (output, text) = run("open module m\n", &["--mode=ecj"]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(
         text.contains("Syntax error on token \"m\", ; expected"),
         "{text}"
@@ -1944,7 +1941,7 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
         "module a.b { requires lib; }\n",
         &["--mode=ecj", "-source", "8"],
     );
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(
         text.contains("Syntax error on token(s), misplaced construct(s)"),
         "{text}"
@@ -1993,8 +1990,7 @@ fn ecj_missing_variable_initializer_reports_the_equals_token() {
         .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     let caret = format!("\t{}^\n{expected}", " ".repeat(source.find('=').unwrap()));
     assert!(text.contains(&caret), "{text}");
     assert!(text.contains("1 problem (1 error)"), "{text}");
@@ -2093,8 +2089,7 @@ fn ecj_broken_array_initializers_report_a_single_syntax_error() {
             .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
+        let text = decode(&output.stderr) + &decode(&output.stdout);
         let caret = format!("\t{}^\n{expected}", " ".repeat(at));
         assert!(text.contains(&caret), "{text}");
         assert!(text.contains("1 problem (1 error)"), "{text}");
@@ -2169,8 +2164,7 @@ fn ecj_missing_semicolons_report_insert_or_expected_after_previous_token() {
             command.arg("--mode=ecj");
         }
         let output = command.args(["-d", "none", "T.java"]).output().unwrap();
-        String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout)
+        decode(&output.stderr) + &decode(&output.stdout)
     };
     let field_source = "public class T { int a int b; }\n";
     let text = run(field_source, true);
@@ -2323,8 +2317,7 @@ fn ecj_missing_close_paren_in_ctor_or_method_header_reports_insert() {
         .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     let caret = format!("\t{}^\n{ctor}", " ".repeat(source.find('(').unwrap()));
     assert!(text.contains(&caret), "{text}");
     assert!(text.contains("1 problem (1 error)"), "{text}");
@@ -2337,8 +2330,7 @@ fn ecj_missing_close_paren_in_ctor_or_method_header_reports_insert() {
         .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     let caret = format!(
         "\t{}^\n{invalid_paren}",
         " ".repeat(source.find(", {").unwrap())
@@ -2385,8 +2377,7 @@ fn ecj_broken_generic_type_in_field_or_local_reports_insertions() {
         .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     let at = source.find("< l").unwrap() + 2;
     let caret = format!("\t{}^\n{gt}", " ".repeat(at));
     assert!(text.contains(&caret), "{text}");
@@ -2844,8 +2835,7 @@ fn ecj_missing_rhs_after_assign_and_declarator_equals() {
         .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     let caret = format!(
         "\t{}^^\nSyntax error on token \"+=\", ++ expected",
         " ".repeat(source.find("+=").unwrap())
@@ -2951,8 +2941,7 @@ fn ecj_eof_after_declarator_and_assignment_equals_inserts_closers() {
             command.arg("--mode=ecj");
         }
         let output = command.args(["-d", "none", "T.java"]).output().unwrap();
-        String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout)
+        decode(&output.stderr) + &decode(&output.stdout)
     };
     let local_source = "public class T { void m() { int x =";
     let text = run(local_source, true);
@@ -3021,8 +3010,7 @@ fn ecj_eof_after_present_resource_initializer_inserts_closers() {
         .args(["--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(text.contains("unexpected end of file"), "{text}");
     assert!(!text.contains("insert"), "{text}");
     assert!(!text.contains("AutoCloseable"), "{text}");
@@ -3299,16 +3287,11 @@ fn ecj_package_clash_from_requires_reads_like_ecj() {
             .args(files)
             .output()
             .unwrap();
-        let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        for base in [canonical, root.to_path_buf()] {
-            text = text.replace(&format!("{}/", base.display()), "");
-        }
-        (output, text.replace("\r\n", "\n"))
+        let text = normalize_paths(decode(&output.stderr) + &decode(&output.stdout), root);
+        (output, text)
     };
     let (output, text) = run("ecj");
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         [
@@ -3418,14 +3401,8 @@ fn ecj_package_clash_imports_cannot_be_resolved_like_ecj() {
         ])
         .output()
         .unwrap();
-    let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    for base in [canonical, root.to_path_buf()] {
-        text = text.replace(&format!("{}/", base.display()), "");
-    }
-    let text = text.replace("\r\n", "\n");
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = normalize_paths(decode(&output.stderr) + &decode(&output.stdout), root);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         [
@@ -3531,14 +3508,8 @@ fn ecj_transitive_package_clash_drains_module_problems_first() {
         ])
         .output()
         .unwrap();
-    let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    for base in [canonical, root.to_path_buf()] {
-        text = text.replace(&format!("{}/", base.display()), "");
-    }
-    let text = text.replace("\r\n", "\n");
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = normalize_paths(decode(&output.stderr) + &decode(&output.stdout), root);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     let clash = "The package p is accessible from more than one module: a, b";
     fn push_problem(
         expected: &mut Vec<String>,
@@ -3640,8 +3611,7 @@ fn ecj_release_with_system_drains_one_problem_and_prints_usage() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(!output.status.success(), "{text}");
     assert!(
         text.contains("invalid location for system libraries: none"),
@@ -3668,9 +3638,8 @@ fn ecj_module_source_path_without_destination_aborts_outside_module() {
         .args(["--mode=ecj", "--module-source-path", "mods", "Plain.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = decode(&output.stderr) + &decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         "'Plain.java' does not belong to a module on the module source path\n"
@@ -3715,16 +3684,11 @@ fn ecj_module_source_path_without_destination_is_a_pending_error_inside_module()
             .arg(file)
             .output()
             .unwrap();
-        let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        for base in [canonical, root.to_path_buf()] {
-            text = text.replace(&format!("{}/", base.display()), "");
-        }
-        (output, text.replace("\r\n", "\n"))
+        let text = normalize_paths(decode(&output.stderr) + &decode(&output.stdout), root);
+        (output, text)
     };
     let (output, text) = run("mods/mod1/demo/Main.java", &[]);
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(
         text,
         "destination path must be provided with module source path\n"
@@ -3732,7 +3696,7 @@ fn ecj_module_source_path_without_destination_is_a_pending_error_inside_module()
     assert!(!root.join("mods/mod1/demo/Main.class").exists(), "{text}");
     assert!(!root.join("Main.class").exists(), "{text}");
     let (output, text) = run("mods/mod1/demo/Bad.java", &[]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         [
@@ -3749,12 +3713,12 @@ fn ecj_module_source_path_without_destination_is_a_pending_error_inside_module()
         .join("\n")
     );
     let (output, text) = run("mods/mod1/demo/Main.java", &["-d", "none"]);
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(text, "");
     assert!(root.join("none/mod1/demo/Main.class").is_file(), "{text}");
     assert!(root.join("none/mod1/module-info.class").is_file(), "{text}");
     let (output, text) = run("mods/mod1/demo/Main.java", &["-d", "out"]);
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(text, "");
     assert!(root.join("out/mod1/demo/Main.class").is_file(), "{text}");
 }
@@ -3790,9 +3754,8 @@ fn ecj_module_source_path_outside_module_aborts_with_destination() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = decode(&output.stderr) + &decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         "'outside/Plain.java' does not belong to a module on the module source path\n"
@@ -3816,51 +3779,107 @@ fn ecj_module_source_path_with_only_empty_entries_is_no_module_source_path() {
         "",
     ]
     .join("\n");
-    let cases = &[
-        (
-            "",
-            None,
-            "Plain.java",
-            0,
-            String::new(),
-            Some("Plain.class"),
-        ),
-        (
-            "",
-            Some("out"),
-            "mods/mod1/demo/Main.java",
-            0,
-            String::new(),
-            Some("out/demo/Main.class"),
-        ),
-        ("", Some("none"), "Plain.java", 0, String::new(), None),
-        (
-            ":",
-            None,
-            "Plain.java",
-            0,
-            String::new(),
-            Some("Plain.class"),
-        ),
-        (
-            ":",
-            Some("out"),
-            "Plain.java",
-            0,
-            String::new(),
-            Some("out/Plain.class"),
-        ),
-        (
-            ":",
-            Some("none"),
-            "mods/mod1/demo/Main.java",
-            0,
-            String::new(),
-            None,
-        ),
-        (":", None, "mods/mod1/demo/Bad.java", 255, bad, None),
-    ];
-    for (msp, dest, file, code, expected, class) in cases {
+    let does_not_belong =
+        |file: &str| format!("'{file}' does not belong to a module on the module source path\n");
+    let cases = if cfg!(windows) {
+        [
+            (
+                "",
+                None,
+                "Plain.java",
+                0,
+                String::new(),
+                Some("Plain.class"),
+            ),
+            (
+                "",
+                Some("out"),
+                "mods/mod1/demo/Main.java",
+                0,
+                String::new(),
+                Some("out/demo/Main.class"),
+            ),
+            ("", Some("none"), "Plain.java", 0, String::new(), None),
+            (
+                ":",
+                None,
+                "Plain.java",
+                255,
+                does_not_belong("Plain.java"),
+                None,
+            ),
+            (
+                ":",
+                Some("out"),
+                "Plain.java",
+                255,
+                does_not_belong("Plain.java"),
+                None,
+            ),
+            (
+                ":",
+                Some("none"),
+                "mods/mod1/demo/Main.java",
+                255,
+                does_not_belong("mods/mod1/demo/Main.java"),
+                None,
+            ),
+            (
+                ":",
+                None,
+                "mods/mod1/demo/Bad.java",
+                255,
+                does_not_belong("mods/mod1/demo/Bad.java"),
+                None,
+            ),
+        ]
+    } else {
+        [
+            (
+                "",
+                None,
+                "Plain.java",
+                0,
+                String::new(),
+                Some("Plain.class"),
+            ),
+            (
+                "",
+                Some("out"),
+                "mods/mod1/demo/Main.java",
+                0,
+                String::new(),
+                Some("out/demo/Main.class"),
+            ),
+            ("", Some("none"), "Plain.java", 0, String::new(), None),
+            (
+                ":",
+                None,
+                "Plain.java",
+                0,
+                String::new(),
+                Some("Plain.class"),
+            ),
+            (
+                ":",
+                Some("out"),
+                "Plain.java",
+                0,
+                String::new(),
+                Some("out/Plain.class"),
+            ),
+            (
+                ":",
+                Some("none"),
+                "mods/mod1/demo/Main.java",
+                0,
+                String::new(),
+                None,
+            ),
+            (":", None, "mods/mod1/demo/Bad.java", 255, bad, None),
+        ]
+    };
+    for (msp, dest, file, code, expected, class) in &cases {
         let work = tempfile::tempdir().unwrap();
         let root = work.path();
         let write = |relative: &str, text: &str| {
@@ -3891,15 +3910,9 @@ fn ecj_module_source_path_with_only_empty_entries_is_no_module_source_path() {
             command.args(["-d", dest]);
         }
         let output = command.arg(file).output().unwrap();
-        let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        for base in [canonical, root.to_path_buf()] {
-            text = text.replace(&format!("{}/", base.display()), "");
-        }
-        let text = text.replace("\r\n", "\n");
+        let text = normalize_paths(decode(&output.stderr) + &decode(&output.stdout), root);
         assert_eq!(
-            output.status.code(),
+            exit_code(&output.status),
             Some(*code),
             "{msp:?} {dest:?} {file}: {text}"
         );
@@ -3935,9 +3948,8 @@ fn ecj_module_source_path_with_only_empty_entries_is_no_module_source_path() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = decode(&output.stderr) + &decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         "cannot specify both -source-path and --module-source-path\n"
@@ -3979,10 +3991,9 @@ fn ecj_module_source_path_with_bracket_entries_aborts_like_ecj() {
                     command.args(["-d", dest]);
                 }
                 let output = command.arg(file).output().unwrap();
-                let text = String::from_utf8_lossy(&output.stderr).into_owned()
-                    + &String::from_utf8_lossy(&output.stdout);
+                let text = decode(&output.stderr) + &decode(&output.stdout);
                 assert_eq!(
-                    output.status.code(),
+                    exit_code(&output.status),
                     Some(255),
                     "{msp:?} {dest:?} {file}: {text}"
                 );
@@ -4043,9 +4054,8 @@ fn ecj_module_source_path_deep_modules_compile() {
             .args(args)
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        (output, text.replace("\r\n", "\n"))
+        let text = decode(&output.stderr) + &decode(&output.stdout);
+        (output, text)
     };
     let args = |head: &[&str], files: &[&str]| -> Vec<String> {
         head.iter()
@@ -4073,7 +4083,7 @@ fn ecj_module_source_path_deep_modules_compile() {
         ],
         &deep,
     ));
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(text, "");
     for class in [
         "out/mod0/module-info.class",
@@ -4095,7 +4105,7 @@ fn ecj_module_source_path_deep_modules_compile() {
         ],
         &["srcs/group/sub/mod1/demo/Main.java"],
     ));
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(
         text,
         "destination path must be provided with module source path\n"
@@ -4112,7 +4122,7 @@ fn ecj_module_source_path_deep_modules_compile() {
         ],
         &["srcs/group/sub/mod1/demo/Main.java"],
     ));
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(text, "");
     assert!(root.join("none/mod1/demo/Main.class").is_file(), "{text}");
     assert!(root.join("none/mod1/module-info.class").is_file(), "{text}");
@@ -4127,7 +4137,7 @@ fn ecj_module_source_path_deep_modules_compile() {
         ],
         &deep,
     ));
-    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert_eq!(exit_code(&output.status), Some(1), "{text}");
     assert!(
         text.contains("not in a module on the module source path"),
         "{text}"
@@ -4196,14 +4206,8 @@ fn ecj_module_source_path_deep_modules_clash() {
         ])
         .output()
         .unwrap();
-    let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    for base in [canonical, root.to_path_buf()] {
-        text = text.replace(&format!("{}/", base.display()), "");
-    }
-    let text = text.replace("\r\n", "\n");
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = normalize_paths(decode(&output.stderr) + &decode(&output.stdout), root);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     let clash = "The package p is accessible from more than one module: a, b";
     fn push_problem(
         expected: &mut Vec<String>,
@@ -4299,11 +4303,7 @@ fn ecj_module_source_path_deep_class_module_compiles() {
         .args(["-d", "gen-out", "gen/module-info.java", "gen/demo/Gen.java"])
         .output()
         .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    assert!(built.status.success(), "{}", decode(&built.stderr));
     let target = root.join("srcs/group/sub/modc");
     std::fs::create_dir_all(target.join("demo")).unwrap();
     std::fs::copy(
@@ -4331,9 +4331,8 @@ fn ecj_module_source_path_deep_class_module_compiles() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    let text = decode(&output.stderr) + &decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(text, "");
     assert!(root.join("out/modc/demo/C.class").is_file(), "{text}");
     assert!(!root.join("out/modc/module-info.class").exists(), "{text}");
@@ -4380,9 +4379,8 @@ fn ecj_module_source_path_deep_symlink_duplicate_is_deduplicated() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    let text = decode(&output.stderr) + &decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(text, "");
     assert!(root.join("out/mod1/module-info.class").is_file(), "{text}");
     assert!(root.join("out/mod1/demo/D.class").is_file(), "{text}");
@@ -4431,15 +4429,14 @@ fn ecj_module_source_path_broken_module_info_recurses_to_submodule() {
                 .args(files)
                 .output()
                 .unwrap();
-            let text = String::from_utf8_lossy(&output.stderr).into_owned()
-                + &String::from_utf8_lossy(&output.stdout);
+            let text = decode(&output.stderr) + &decode(&output.stdout);
             (output, text.replace("\r\n", "\n"))
         };
         let (output, text) = run(&[
             "srcs/broken/sub/modgood/module-info.java",
             "srcs/broken/sub/modgood/q/G.java",
         ]);
-        assert_eq!(output.status.code(), Some(0), "{content:?} {text}");
+        assert_eq!(exit_code(&output.status), Some(0), "{content:?} {text}");
         assert_eq!(text, "", "{content:?}");
         assert!(
             root.join("out/modgood/module-info.class").is_file(),
@@ -4452,7 +4449,7 @@ fn ecj_module_source_path_broken_module_info_recurses_to_submodule() {
             "srcs/broken/sub/modgood/module-info.java",
             "srcs/broken/sub/modgood/q/G.java",
         ]);
-        assert_eq!(output.status.code(), Some(255), "{content:?} {text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{content:?} {text}");
         assert_eq!(
             text,
             "'srcs/broken/module-info.java' does not belong to a module on the module source path\n",
@@ -4460,7 +4457,7 @@ fn ecj_module_source_path_broken_module_info_recurses_to_submodule() {
         );
         assert!(!root.join("out").exists(), "{content:?}");
         let (output, text) = run(&["srcs/broken/p/A.java"]);
-        assert_eq!(output.status.code(), Some(255), "{content:?} {text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{content:?} {text}");
         assert_eq!(
             text, "'srcs/broken/p/A.java' does not belong to a module on the module source path\n",
             "{content:?}"
@@ -4514,9 +4511,8 @@ fn ecj_module_source_path_named_broken_module_info_stops_the_descent() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = normalize_paths(decode(&output.stderr) + &decode(&output.stdout), root);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert!(text.contains("srcs/broken/module-info.java"), "{text}");
     assert!(text.contains("garbage"), "{text}");
     assert!(root.join("out/broken/p/A.class").is_file(), "{text}");
@@ -4557,8 +4553,7 @@ fn ecj_module_source_path_name_mismatch_aborts() {
                 .args(args)
                 .output()
                 .unwrap();
-            let text = String::from_utf8_lossy(&output.stderr).into_owned()
-                + &String::from_utf8_lossy(&output.stdout);
+            let text = decode(&output.stderr) + &decode(&output.stdout);
             (output, text.replace("\r\n", "\n"))
         };
         let head = [
@@ -4576,7 +4571,7 @@ fn ecj_module_source_path_name_mismatch_aborts() {
             format!("{base}/p/A.java"),
         ]);
         let (output, text) = run(&args);
-        assert_eq!(output.status.code(), Some(255), "{base} {text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{base} {text}");
         assert_eq!(
             text, "module name rightname does not match expected name wrongname\n",
             "{base}"
@@ -4590,7 +4585,7 @@ fn ecj_module_source_path_name_mismatch_aborts() {
             "srcs/good/g/G.java".to_string(),
         ]);
         let (output, text) = run(&args);
-        assert_eq!(output.status.code(), Some(255), "{base} {text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{base} {text}");
         assert_eq!(
             text, "module name rightname does not match expected name wrongname\n",
             "{base}"
@@ -4599,7 +4594,7 @@ fn ecj_module_source_path_name_mismatch_aborts() {
         let mut args: Vec<String> = head.iter().map(|s| s.to_string()).collect();
         args.push(format!("{base}/p/A.java"));
         let (output, text) = run(&args);
-        assert_eq!(output.status.code(), Some(255), "{base} {text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{base} {text}");
         assert_eq!(
             text, "module name rightname does not match expected name wrongname\n",
             "{base}"
@@ -4633,11 +4628,7 @@ fn ecj_module_source_path_unreadable_module_info_class_recurses() {
                 .args(["-d", "gen-out", "Gen.java"])
                 .output()
                 .unwrap();
-            assert!(
-                built.status.success(),
-                "{}",
-                String::from_utf8_lossy(&built.stderr)
-            );
+            assert!(built.status.success(), "{}", decode(&built.stderr));
             std::fs::copy(root.join("gen-out/Gen.class"), &forged).unwrap();
         }
         write(
@@ -4670,8 +4661,7 @@ fn ecj_module_source_path_unreadable_module_info_class_recurses() {
                 .args(files)
                 .output()
                 .unwrap();
-            let text = String::from_utf8_lossy(&output.stderr).into_owned()
-                + &String::from_utf8_lossy(&output.stdout);
+            let text = decode(&output.stderr) + &decode(&output.stdout);
             (output, text.replace("\r\n", "\n"))
         };
         let base = format!("srcs/{dirname}");
@@ -4679,7 +4669,7 @@ fn ecj_module_source_path_unreadable_module_info_class_recurses() {
             format!("{base}/sub/modgood/module-info.java"),
             format!("{base}/sub/modgood/q/G.java"),
         ]);
-        assert_eq!(output.status.code(), Some(0), "{dirname} {text}");
+        assert_eq!(exit_code(&output.status), Some(0), "{dirname} {text}");
         assert_eq!(text, "", "{dirname}");
         assert!(
             root.join("out/modgood/module-info.class").is_file(),
@@ -4687,7 +4677,7 @@ fn ecj_module_source_path_unreadable_module_info_class_recurses() {
         );
         assert!(root.join("out/modgood/q/G.class").is_file(), "{text}");
         let (output, text) = run(&[format!("{base}/p/A.java")]);
-        assert_eq!(output.status.code(), Some(255), "{dirname} {text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{dirname} {text}");
         assert_eq!(
             text,
             format!(
@@ -4722,11 +4712,7 @@ fn ecj_module_source_path_class_module_uses_declared_name() {
         .args(["-d", "gen-out", "gen/module-info.java", "gen/p/Gen.java"])
         .output()
         .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    assert!(built.status.success(), "{}", decode(&built.stderr));
     let target = root.join("srcs/wrongname");
     std::fs::create_dir_all(&target).unwrap();
     std::fs::copy(
@@ -4761,9 +4747,8 @@ fn ecj_module_source_path_class_module_uses_declared_name() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    let text = decode(&output.stderr) + &decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(text, "");
     assert!(
         root.join("out/consumer/module-info.class").is_file(),
@@ -4810,12 +4795,11 @@ fn ecj_module_source_path_module_info_name_is_exact_and_source_wins() {
             .args(files)
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        (output, text.replace("\r\n", "\n"))
+        let text = decode(&output.stderr) + &decode(&output.stdout);
+        (output, text)
     };
     let (output, text) = run(&["srcs/uppermod/p/A.java"]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         "'srcs/uppermod/p/A.java' does not belong to a module on the module source path\n"
@@ -4831,11 +4815,7 @@ fn ecj_module_source_path_module_info_name_is_exact_and_source_wins() {
         .args(["-d", "gen-out", "gen/module-info.java", "gen/p/Gen.java"])
         .output()
         .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    assert!(built.status.success(), "{}", decode(&built.stderr));
     let target = root.join("srcs/bothmod");
     std::fs::create_dir_all(target.join("p")).unwrap();
     std::fs::copy(
@@ -4846,7 +4826,7 @@ fn ecj_module_source_path_module_info_name_is_exact_and_source_wins() {
     write("srcs/bothmod/module-info.java", "!!!\n");
     write("srcs/bothmod/p/A.java", "package p;\npublic class A {}\n");
     let (output, text) = run(&["srcs/bothmod/p/A.java"]);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         "'srcs/bothmod/p/A.java' does not belong to a module on the module source path\n"
@@ -4858,7 +4838,7 @@ fn ecj_module_source_path_module_info_name_is_exact_and_source_wins() {
     );
     std::fs::write(target.join("module-info.class"), b"not a class").unwrap();
     let (output, text) = run(&["srcs/bothmod/module-info.java", "srcs/bothmod/p/A.java"]);
-    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert_eq!(exit_code(&output.status), Some(0), "{text}");
     assert_eq!(text, "");
     assert!(
         root.join("out/bothmod/module-info.class").is_file(),
@@ -4883,11 +4863,10 @@ fn ecj_module_source_path_module_info_name_is_exact_and_source_wins() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = decode(&output.stderr) + &decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
-        text.replace("\r\n", "\n"),
+        text,
         "'srcs/bothmod/module-info.java' does not belong to a module on the module source path\n"
     );
     assert!(!root.join("out").exists(), "{text}");
@@ -4934,9 +4913,8 @@ fn ecj_module_source_path_symlink_alias_name_mismatch_aborts() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    let text = decode(&output.stderr) + &decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text.replace("\r\n", "\n"),
         "module name mod1 does not match expected name aliasname\n"
@@ -4992,24 +4970,23 @@ fn ecj_release_below_host_with_release_only_system_fails_to_init_packages() {
             .output()
             .unwrap()
     };
+    let sep = if cfg!(windows) { "\\" } else { "/" };
     for system in [&home, &modules_home] {
         let output = run(Some("8".to_string()), system);
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        assert_eq!(output.status.code(), Some(255), "{text}");
+        let text = decode(&output.stderr) + &decode(&output.stdout);
+        assert_eq!(exit_code(&output.status), Some(255), "{text}");
         assert_eq!(
             text,
             format!(
-                "Failed to init packages for {}/lib/jrt-fs.jar\n",
+                "Failed to init packages for {}{sep}lib{sep}jrt-fs.jar\n",
                 system.display()
             )
         );
     }
     for release in [None, Some(jdk.feature.to_string())] {
         let output = run(release, &home);
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        assert_eq!(output.status.code(), Some(255), "{text}");
+        let text = decode(&output.stderr) + &decode(&output.stdout);
+        assert_eq!(exit_code(&output.status), Some(255), "{text}");
         assert_eq!(
             text,
             format!(
@@ -5199,9 +5176,9 @@ fn ecj_system_failure_without_classpath_has_no_pending_errors() {
             .arg("Hello.java")
             .output()
             .unwrap();
-        let out = String::from_utf8_lossy(&output.stdout).into_owned();
-        let err = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert_eq!(output.status.code(), Some(255), "{args:?}: {out}{err}");
+        let out = decode(&output.stdout);
+        let err = decode(&output.stderr);
+        assert_eq!(exit_code(&output.status), Some(255), "{args:?}: {out}{err}");
         assert_eq!(&out, stdout, "{args:?}");
         assert_eq!(&err, stderr, "{args:?}");
     }
@@ -5226,16 +5203,13 @@ fn ecj_system_path_forms_match_java_file_paths() {
     )
     .unwrap();
     std::fs::create_dir_all(root.join("sub")).unwrap();
-    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let root_text = canonical.display().to_string();
     let root_text = if cfg!(windows) {
-        root_text
-            .strip_prefix(r"\\?\UNC\")
-            .map(|rest| format!(r"\\{rest}"))
-            .or_else(|| root_text.strip_prefix(r"\\?\").map(str::to_string))
-            .unwrap_or(root_text)
+        root.display().to_string()
     } else {
-        root_text
+        std::fs::canonicalize(root)
+            .unwrap_or_else(|_| root.to_path_buf())
+            .display()
+            .to_string()
     };
     let sep = if cfg!(windows) { "\\" } else { "/" };
     let clean = format!("{root_text}{sep}fakehome");
@@ -5262,10 +5236,7 @@ fn ecj_system_path_forms_match_java_file_paths() {
             .output()
             .unwrap()
     };
-    let combined = |output: &std::process::Output| {
-        String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout)
-    };
+    let combined = |output: &std::process::Output| decode(&output.stderr) + &decode(&output.stdout);
     let jrt_forms: &[(&str, String)] = &[
         ("fakehome", jrt(&clean)),
         ("./fakehome", jrt(&dotted)),
@@ -5283,12 +5254,12 @@ fn ecj_system_path_forms_match_java_file_paths() {
     for (system, expected) in jrt_forms {
         let output = run(root, true, system, "Hello.java");
         let text = combined(&output);
-        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{text}");
         assert_eq!(text, format!("Failed to init packages for {expected}\n"));
     }
     let output = run(&root.join("sub"), true, "../fakehome", "../Hello.java");
     let text = combined(&output);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         format!(
@@ -5313,7 +5284,7 @@ fn ecj_system_path_forms_match_java_file_paths() {
     for (system, expected) in boot_forms {
         let output = run(root, false, system, "Hello.java");
         let text = combined(&output);
-        assert_eq!(output.status.code(), Some(255), "{text}");
+        assert_eq!(exit_code(&output.status), Some(255), "{text}");
         assert_eq!(
             text,
             format!("invalid location for system libraries: {expected}\n")
@@ -5321,7 +5292,7 @@ fn ecj_system_path_forms_match_java_file_paths() {
     }
     let output = run(&root.join("sub"), false, "../fakehome", "../Hello.java");
     let text = combined(&output);
-    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(exit_code(&output.status), Some(255), "{text}");
     assert_eq!(
         text,
         format!("invalid location for system libraries: ..{sep}fakehome\n")
@@ -5358,8 +5329,7 @@ fn ecj_system_none_alone_is_an_invalid_location() {
         .args(["--mode=ecj", "--system", "none", "-d", "out", "Plain.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(!output.status.success(), "{text}");
     assert!(
         text.contains("invalid location for system libraries: none"),
@@ -5395,8 +5365,7 @@ fn ecj_release8_with_bootclasspath_compiles() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(output.status.success(), "{text}");
     assert!(
         !text.contains("is not supported when --release is used"),
@@ -5432,8 +5401,7 @@ fn ecj_release_with_valid_system_compiles() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(output.status.success(), "{text}");
     assert!(
         !text.contains("is not supported when --release is used"),
@@ -5481,8 +5449,7 @@ fn ecj_system_newer_than_host_jdk_compiles() {
             command.args(["--release", value.as_str()]);
         }
         let output = command.arg("Plain.java").output().unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
+        let text = decode(&output.stderr) + &decode(&output.stdout);
         assert!(output.status.success(), "{text}");
         let class = std::fs::read(work.path().join(&out).join("Plain.class")).unwrap();
         assert_eq!(u16::from_be_bytes([class[6], class[7]]), *major, "{text}");
@@ -5494,8 +5461,7 @@ fn ecj_system_newer_than_host_jdk_compiles() {
         .args(["--system", home.as_str(), "-d", "out-javac", "Plain.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(!output.status.success(), "{text}");
     assert!(
         text.contains(&format!(
@@ -5532,8 +5498,7 @@ fn ecj_release8_with_valid_system_compiles() {
         ])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(output.status.success(), "{text}");
     let class = std::fs::read(work.path().join("out/Plain.class")).unwrap();
     assert_eq!(u16::from_be_bytes([class[6], class[7]]), 52);
@@ -5569,9 +5534,8 @@ fn ecj_upgrade_module_path_is_unrecognized_like_ecj() {
             .args(["-d", "out", "Plain.java"])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        assert_eq!(output.status.code(), Some(255), "{text}");
+        let text = decode(&output.stderr) + &decode(&output.stdout);
+        assert_eq!(exit_code(&output.status), Some(255), "{text}");
         assert!(
             text.contains(&format!("Unrecognized option : {upgrade}")),
             "{text}"
@@ -5594,15 +5558,10 @@ fn ecj_full_text(file_name: &str, source: &str) -> Option<String> {
         .args(["--mode=ecj", "--release", "21", "-d", "none", file_name])
         .output()
         .unwrap();
-    let mut text = String::from_utf8_lossy(&output.stdout).into_owned()
-        + &String::from_utf8_lossy(&output.stderr);
-    let canonical =
-        std::fs::canonicalize(work.path()).unwrap_or_else(|_| work.path().to_path_buf());
-    for root in [canonical, work.path().to_path_buf()] {
-        text = text.replace(&format!("{}/", root.display()), "");
-        text = text.replace(&format!("{}\\", root.display()), "");
-    }
-    Some(text.replace("\r\n", "\n"))
+    Some(normalize_paths(
+        decode(&output.stdout) + &decode(&output.stderr),
+        work.path(),
+    ))
 }
 
 #[test]
@@ -5895,11 +5854,7 @@ fn hierarchy_cycles_read_like_ecj() {
         .args(["-d", "lib", "stub/Src.java", "stub/BinOuter.java"])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", decode(&output.stderr));
     let run = |file_name: &str, source: &str| -> String {
         write(file_name, source);
         let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
@@ -5917,14 +5872,7 @@ fn hierarchy_cycles_read_like_ecj() {
             ])
             .output()
             .unwrap();
-        let mut text = String::from_utf8_lossy(&output.stdout).into_owned()
-            + &String::from_utf8_lossy(&output.stderr);
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        for prefix in [canonical, root.to_path_buf()] {
-            text = text.replace(&format!("{}/", prefix.display()), "");
-            text = text.replace(&format!("{}\\", prefix.display()), "");
-        }
-        text.replace("\r\n", "\n")
+        normalize_paths(decode(&output.stdout) + &decode(&output.stderr), root)
     };
     assert_eq!(
         run(
@@ -6282,8 +6230,7 @@ fn final_supertype_cycles_read_like_ecj() {
         .args(["-d", "none", "F1.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout).into_owned()
-        + &String::from_utf8_lossy(&output.stderr);
+    let text = decode(&output.stdout) + &decode(&output.stderr);
     assert!(text.contains("cannot extend final class `A`"), "{text}");
     assert!(text.contains("cyclic inheritance involving `A`"), "{text}");
 }
@@ -6311,11 +6258,7 @@ fn binary_hierarchy_cycles_read_like_ecj() {
             .args(args)
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", decode(&output.stderr));
     };
     write("stub-b/B.java", "class B {}\n");
     compile(&["-d", "stub-b-classes", "stub-b/B.java"]);
@@ -6345,14 +6288,7 @@ fn binary_hierarchy_cycles_read_like_ecj() {
             ])
             .output()
             .unwrap();
-        let mut text = String::from_utf8_lossy(&output.stdout).into_owned()
-            + &String::from_utf8_lossy(&output.stderr);
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        for prefix in [canonical, root.to_path_buf()] {
-            text = text.replace(&format!("{}/", prefix.display()), "");
-            text = text.replace(&format!("{}\\", prefix.display()), "");
-        }
-        text.replace("\r\n", "\n")
+        normalize_paths(decode(&output.stdout) + &decode(&output.stderr), root)
     };
     assert_eq!(
         run("V1.java", "class A extends B {}\n", "lib"),
@@ -6543,9 +6479,9 @@ fn ecj_incorrectly_formatted_addon_options_are_plain_errors() {
             .args(["--mode=ecj", option, value, "-d", "none", "Plain.java"])
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        assert_eq!(output.status.code(), Some(255), "{stdout}{stderr}");
+        let stderr = decode(&output.stderr);
+        let stdout = decode(&output.stdout);
+        assert_eq!(exit_code(&output.status), Some(255), "{stdout}{stderr}");
         assert_eq!(
             stderr,
             format!("incorrectly formatted option: {option} {value}\n")
@@ -6568,9 +6504,9 @@ fn ecj_incorrectly_formatted_addon_options_are_plain_errors() {
         ])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    assert_eq!(output.status.code(), Some(255), "{stdout}{stderr}");
+    let stderr = decode(&output.stderr);
+    let stdout = decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(255), "{stdout}{stderr}");
     assert_eq!(
         stderr,
         "can specify a package in a module only once with --add-export\n"
@@ -6599,9 +6535,9 @@ fn ecj_addon_forms_accepted_by_extraction_compile() {
             .args(["--mode=ecj", option, value, "-d", "none", "Plain.java"])
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+        let stderr = decode(&output.stderr);
+        let stdout = decode(&output.stdout);
+        assert_eq!(exit_code(&output.status), Some(0), "{stdout}{stderr}");
         assert_eq!(stderr, "");
         assert_eq!(stdout, "");
     }
@@ -6632,9 +6568,9 @@ fn ecj_release_exports_from_system_modules_are_plain_errors() {
             ])
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        assert_eq!(output.status.code(), Some(255), "{stdout}{stderr}");
+        let stderr = decode(&output.stderr);
+        let stdout = decode(&output.stdout);
+        assert_eq!(exit_code(&output.status), Some(255), "{stdout}{stderr}");
         assert_eq!(
             stderr,
             format!(
@@ -6674,9 +6610,9 @@ fn ecj_release_add_reads_on_system_module_compiles() {
         ])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let stderr = decode(&output.stderr);
+    let stdout = decode(&output.stdout);
+    assert_eq!(exit_code(&output.status), Some(0), "{stdout}{stderr}");
     assert_eq!(stderr, "");
     assert_eq!(stdout, "");
 }
@@ -6703,9 +6639,9 @@ fn ecj_unknown_root_modules_are_plain_errors() {
             .args(args)
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        (output.status.code(), stdout, stderr)
+        let stderr = decode(&output.stderr);
+        let stdout = decode(&output.stdout);
+        (exit_code(&output.status), stdout, stderr)
     };
     for args in [
         &[
@@ -6779,9 +6715,9 @@ fn ecj_multiple_encodings_warn_on_stdout_in_sorted_order() {
             command.args(["-encoding", encoding]);
         }
         let output = command.args(["-d", "none", "Plain.java"]).output().unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        (output.status.code(), stdout, stderr)
+        let stderr = decode(&output.stderr);
+        let stdout = decode(&output.stdout);
+        (exit_code(&output.status), stdout, stderr)
     };
     let (code, stdout, stderr) = run(&["UTF-8", "ISO-8859-1"]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
@@ -6823,9 +6759,9 @@ fn ecj_missing_file_has_no_usage_trailer() {
             .args(args)
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        assert_eq!(output.status.code(), Some(255), "{stdout}{stderr}");
+        let stderr = decode(&output.stderr);
+        let stdout = decode(&output.stdout);
+        assert_eq!(exit_code(&output.status), Some(255), "{stdout}{stderr}");
         assert_eq!(stdout, "");
         assert_eq!(
             stderr,
@@ -6940,8 +6876,7 @@ fn ecj_missing_declarator_id_before_equals_reports_expected_after_previous_token
         .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     let caret = format!(
         "\t{}^^^\nSyntax error on token \"int\", {id}",
         " ".repeat(source.find("int =").unwrap())
@@ -6955,8 +6890,7 @@ fn ecj_missing_declarator_id_before_equals_reports_expected_after_previous_token
         .args(["--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(text.contains("expected <identifier>, found `=`"), "{text}");
 }
 
@@ -7586,8 +7520,7 @@ fn ecj_lambda_missing_explicit_parameter_types_report_like_ecj() {
             .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
+        let text = decode(&output.stderr) + &decode(&output.stdout);
         assert!(text.contains(caret), "{text}");
     }
 }
@@ -7677,8 +7610,7 @@ fn ecj_lambda_signature_mismatch_reports_sam_signature_and_missing_types() {
             .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
+        let text = decode(&output.stderr) + &decode(&output.stdout);
         assert!(text.contains(caret), "{text}");
         assert_eq!(
             text.contains("This lambda expression refers to the missing type"),
@@ -7747,8 +7679,7 @@ fn ecj_lambda_signature_mismatch_renders_varargs_and_declarator_dimensions() {
             .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
+        let text = decode(&output.stderr) + &decode(&output.stdout);
         assert!(text.contains(caret), "{text}");
     }
 }
@@ -7892,8 +7823,7 @@ fn ecj_lambda_parameter_type_mismatched_reports_like_ecj() {
             .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
+        let text = decode(&output.stderr) + &decode(&output.stdout);
         assert!(text.contains(caret), "{text}");
     }
 }
@@ -8008,8 +7938,7 @@ fn ecj_void_member_without_parentheses_is_a_field_with_void_type() {
         .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     let caret = format!(
         "\t{}^\n{void_m}",
         " ".repeat(source.find(" m;").unwrap() + 1)
@@ -8023,8 +7952,7 @@ fn ecj_void_member_without_parentheses_is_a_field_with_void_type() {
         .args(["--release", "21", "-d", "none", "T.java"])
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stderr).into_owned()
-        + &String::from_utf8_lossy(&output.stdout);
+    let text = decode(&output.stderr) + &decode(&output.stdout);
     assert!(text.contains("expected '(', found `;`"), "{text}");
 }
 
@@ -8235,8 +8163,7 @@ fn class_type_variable_bound_capture_numbers_restart_per_compilation_unit() {
             ])
             .output()
             .unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
-            + &String::from_utf8_lossy(&output.stderr)
+        decode(&output.stdout) + &decode(&output.stderr)
     };
     let one = run("--jobs=1");
     let eight = run("--jobs=8");
@@ -8293,11 +8220,7 @@ fn binary_class_bound_missing_type_is_indirectly_referenced_like_ecj() {
         ])
         .output()
         .unwrap();
-    assert!(
-        build.status.success(),
-        "{}",
-        String::from_utf8_lossy(&build.stderr)
-    );
+    assert!(build.status.success(), "{}", decode(&build.stderr));
     std::fs::remove_file(work.path().join("classes/p1/A.class")).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
@@ -8315,7 +8238,7 @@ fn binary_class_bound_missing_type_is_indirectly_referenced_like_ecj() {
         ])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stderr = decode(&output.stderr);
     let indirect =
         "The type p1.A cannot be resolved. It is indirectly referenced from required type p1.B";
     assert!(stderr.contains(indirect), "{stderr}");
@@ -8363,8 +8286,7 @@ fn ecj_explicit_constructor_invocations_with_type_arguments_compile() {
                 command.arg(name);
             }
             let output = command.output().unwrap();
-            let text = String::from_utf8_lossy(&output.stderr).into_owned()
-                + &String::from_utf8_lossy(&output.stdout);
+            let text = decode(&output.stderr) + &decode(&output.stdout);
             assert!(
                 output.status.success()
                     && !text.contains("ERROR")
