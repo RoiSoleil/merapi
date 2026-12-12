@@ -2015,19 +2015,38 @@ impl Model {
         }
         let mut seen = FxHashSet::default();
         let mut out = Vec::new();
+        let visit_all =
+            |model: &Model, seen: &mut FxHashSet<ModuleId>, out: &mut Vec<ModuleId>| {
+                let mut all: Vec<ModuleId> = model.graph().modules.iter().copied().collect();
+                all.sort_by(|&a, &b| {
+                    model
+                        .module_name(a)
+                        .as_str()
+                        .cmp(model.module_name(b).as_str())
+                });
+                for m in all {
+                    visit(model, m, seen, out);
+                }
+            };
         if whole_graph || roots.contains(&ModuleId::UNNAMED) {
-            let mut all: Vec<ModuleId> = self.graph().modules.iter().copied().collect();
-            all.sort_by(|&a, &b| {
-                self.module_name(a)
-                    .as_str()
-                    .cmp(self.module_name(b).as_str())
-            });
-            for m in all {
-                visit(self, m, &mut seen, &mut out);
-            }
+            visit_all(self, &mut seen, &mut out);
         } else {
             for &root in roots {
                 visit(self, root, &mut seen, &mut out);
+            }
+            let reads_unnamed = out.iter().any(|&m| {
+                m != ModuleId::UNNAMED
+                    && self.module_kind(m) != ModuleKind::Automatic
+                    && self.module_options.add_reads.iter().any(|added| {
+                        added.module.as_str() == self.module_name(m).as_str()
+                            && added
+                                .targets
+                                .iter()
+                                .any(|t| t.as_str() == modules::ALL_UNNAMED)
+                    })
+            });
+            if reads_unnamed {
+                visit_all(self, &mut seen, &mut out);
             }
         }
         out
