@@ -1296,7 +1296,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             (Some(e), Some(ty)) => StmtKind::Return(Some(self.expr_to(&e, &ty))),
             (None, Some(Type::Void)) | (None, Some(Type::Error)) => StmtKind::Return(None),
             (None, Some(ty)) => {
-                self.error(messages::MISSING_RETURN_VALUE, at, &[self.display(&ty)]);
+                let broken = self.cx.sources.options.ecj.active
+                    && r.syntax().children().any(|c| c.kind() == ERROR);
+                if !broken {
+                    self.error(messages::MISSING_RETURN_VALUE, at, &[self.display(&ty)]);
+                }
                 StmtKind::Return(None)
             }
             (_, None) => {

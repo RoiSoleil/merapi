@@ -184,9 +184,12 @@ fn is_yield_statement(p: &Parser<'_>) -> bool {
 
 pub(crate) fn block_statement(p: &mut Parser<'_>) -> Option<SyntaxKind> {
     p.local_type_depth += 1;
-    let result = crate::parser::guarded(|| block_statement_inner(p));
+    let saved = p.arg_completion;
+    p.arg_completion = "Expression";
+    let done = crate::parser::guarded(|| block_statement_inner(p));
+    p.arg_completion = saved;
     p.local_type_depth -= 1;
-    result
+    done
 }
 
 fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {

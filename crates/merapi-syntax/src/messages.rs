@@ -848,6 +848,14 @@ pub const EXPECTED_INSTEAD_TOKENS: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INSERT_RPAREN_TO_COMPLETE: MessageKey = MessageKey {
+    code: "M1185",
+    merapi: "expected {1} to complete {0}",
+    javac: "insert \"{1}\" to complete {0}",
+    ecj: "Syntax error, insert \"{1}\" to complete {0}",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -964,4 +972,5 @@ pub const ALL: &[MessageKey] = &[
     INVALID_TOKEN,
     DELETE_TOKENS,
     EXPECTED_INSTEAD_TOKENS,
+    INSERT_RPAREN_TO_COMPLETE,
 ];

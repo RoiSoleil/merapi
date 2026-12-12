@@ -884,8 +884,12 @@ fn enum_constant(p: &mut Parser<'_>) {
         super::types::type_arguments(p, false);
     }
     ident_or_error(p);
+    let mut closed = true;
     if p.at(L_PAREN) {
-        arg_list(p);
+        let saved = p.arg_completion;
+        p.arg_completion = "Arguments";
+        closed = arg_list(p);
+        p.arg_completion = saved;
     }
     if p.at(L_BRACE) {
         class_body(
@@ -897,7 +901,11 @@ fn enum_constant(p: &mut Parser<'_>) {
             },
         );
     }
-    m.complete(p, ENUM_CONSTANT);
+    if closed {
+        m.complete(p, ENUM_CONSTANT);
+    } else {
+        m.complete(p, ERROR);
+    }
 }
 
 fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {

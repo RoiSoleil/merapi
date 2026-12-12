@@ -171,6 +171,9 @@ pub(crate) struct Parser<'t> {
     pub(crate) decl_is_sealed: bool,
     pub(crate) type_allowed_head: bool,
     pub(crate) recovered_eq: bool,
+    pub(crate) arg_completion: &'static str,
+    pub(crate) arg_insert: &'static str,
+    pub(crate) in_array_initializer: bool,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
 }
@@ -335,6 +338,9 @@ impl<'t> Parser<'t> {
             decl_is_sealed: false,
             type_allowed_head: false,
             recovered_eq: false,
+            arg_completion: "Expression",
+            arg_insert: ")",
+            in_array_initializer: false,
             error_end: None,
             last_completed: None,
         }

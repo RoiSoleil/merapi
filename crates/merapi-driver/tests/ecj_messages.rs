@@ -2934,6 +2934,60 @@ fn ecj_eof_after_present_resource_initializer_inserts_closers() {
     assert!(!text.contains("insert"), "{text}");
     assert!(!text.contains("AutoCloseable"), "{text}");
 }
+#[test]
+fn ecj_broken_invocation_arguments_report_insert_and_no_cascade() {
+    let expr = "Syntax error, insert \")\" to complete Expression";
+    let cases: [(&str, Vec<&str>); 12] = [
+        ("public class T { void m() { foo( ; } }\n", vec![expr]),
+        ("public class T { void m() { foo(1; } }\n", vec![expr]),
+        (
+            "public class T { void foo(int x) {} void m() { foo(unknownVar; } }\n",
+            vec![expr],
+        ),
+        (
+            "public class T { void foo(int a, int b) {} void m() { foo(1, unknownVar; } }\n",
+            vec![expr],
+        ),
+        (
+            "public class T { void foo(int x) {} void m() { foo(bar(1; } }\n",
+            vec!["Syntax error, insert \")\" to complete ArgumentList", expr],
+        ),
+        (
+            "public class T { void foo(int x) {} void m() { int y = foo(1; } }\n",
+            vec!["Syntax error, insert \")\" to complete VariableInitializer"],
+        ),
+        (
+            "public class T { int foo(int x) { return x; } void m() { int y = 1 + foo(1; } }\n",
+            vec![expr],
+        ),
+        (
+            "public class T { T(int x) {} void m() { new T(unknownVar; } }\n",
+            vec![expr],
+        ),
+        (
+            "public class T { T(int x) {} T() { this(1; } }\n",
+            vec!["Syntax error, insert \") ;\" to complete BlockStatements"],
+        ),
+        (
+            "public class T { T(int x) {} T() { super(1; } }\n",
+            vec!["Syntax error, insert \") ;\" to complete BlockStatements"],
+        ),
+        (
+            "public class T { void foo(int x) {} void m() { foo(unknownVar); } }\n",
+            vec!["unknownVar cannot be resolved to a variable"],
+        ),
+        (
+            "public class T { void foo(int a, int b) {} void m() { foo(1,; } }\n",
+            vec!["Syntax error on token \",\", ) expected"],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
 
 #[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {

@@ -895,12 +895,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (None, Type::Void | Type::Error) => StmtKind::Return(None),
             (None, ty) => {
-                let shown = self.display(ty);
-                self.functional_error(
-                    at,
-                    "bad return type in lambda expression\n  missing return value",
-                    &format!("This lambda expression must return a result of type {shown}"),
-                );
+                let broken = self.cx.sources.options.ecj.active
+                    && r.syntax().children().any(|c| c.kind() == ERROR);
+                if !broken {
+                    let shown = self.display(ty);
+                    self.functional_error(
+                        at,
+                        "bad return type in lambda expression\n  missing return value",
+                        &format!("This lambda expression must return a result of type {shown}"),
+                    );
+                }
                 StmtKind::Return(None)
             }
         }
