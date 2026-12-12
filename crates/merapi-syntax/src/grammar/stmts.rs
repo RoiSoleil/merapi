@@ -1,6 +1,7 @@
 use super::decls::{
-    DeclType, is_declaration, is_record_start, modifiers, parse_decl_type, type_decl,
-    variable_declarator, variable_declarator_head, variable_declarator_tail, variable_declarators,
+    DeclType, broken_generic_decl_shape, is_declaration, is_record_start, modifiers,
+    parse_decl_type, type_decl, variable_declarator, variable_declarator_head,
+    variable_declarator_tail, variable_declarators,
 };
 use super::exprs::{self, Ctx};
 use super::types::{parse_type, scan_type};
@@ -137,6 +138,12 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             if is_declaration(p) {
                 return Some(type_decl(p, m).kind());
             }
+            if let Some(count) = broken_generic_local(p) {
+                for _ in 0..count {
+                    p.bump_any();
+                }
+                return Some(m.complete(p, ERROR).kind());
+            }
             let decl_type = parse_decl_type(p, true);
             return Some(local_variable_rest(p, m, decl_type));
         }
@@ -186,11 +193,23 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
     match scan_type(p, 0) {
         Some(end) if is_lax_ident(p.nth(end)) => {
             let m = p.start();
+            if let Some(count) = broken_generic_local(p) {
+                for _ in 0..count {
+                    p.bump_any();
+                }
+                return Some(m.complete(p, ERROR).kind());
+            }
             let decl_type = parse_decl_type(p, true);
             return Some(local_variable_rest(p, m, decl_type));
         }
         None if starts_with_generic_name(p) => {
             let m = p.start();
+            if let Some(count) = broken_generic_local(p) {
+                for _ in 0..count {
+                    p.bump_any();
+                }
+                return Some(m.complete(p, ERROR).kind());
+            }
             let decl_type = parse_decl_type(p, true);
             if is_lax_ident(p.current()) {
                 return Some(local_variable_rest(p, m, decl_type));
@@ -243,6 +262,19 @@ fn local_class_follows(p: &Parser<'_>, mut n: usize) -> bool {
             _ => return false,
         }
     }
+}
+
+fn broken_generic_local(p: &mut Parser<'_>) -> Option<usize> {
+    if !p.ecj {
+        return None;
+    }
+    let (count, span) = broken_generic_decl_shape(p)?;
+    p.push_error_force(span, messages::INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1);
+    p.push_error_force(
+        span,
+        messages::INSERT_VAR_DECLARATORS_TO_COMPLETE_LOCAL_VAR_DECL,
+    );
+    Some(count)
 }
 
 fn local_variable_rest(p: &mut Parser<'_>, m: Marker, decl_type: DeclType) -> SyntaxKind {

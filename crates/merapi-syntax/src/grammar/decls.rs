@@ -816,6 +816,41 @@ pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
     }
 }
 
+pub(crate) fn broken_generic_decl_shape(p: &Parser<'_>) -> Option<(usize, merapi_span::TextRange)> {
+    if !p.at(IDENT) {
+        return None;
+    }
+    let mut n = 1;
+    while p.nth_at(n, DOT) && p.nth_at(n + 1, IDENT) {
+        n += 2;
+    }
+    if !p.nth_at(n, LT) {
+        return None;
+    }
+    n += 1;
+    let mut last;
+    loop {
+        if !p.nth_at(n, IDENT) {
+            return None;
+        }
+        last = n;
+        n += 1;
+        while p.nth_at(n, L_BRACK) && p.nth_at(n + 1, R_BRACK) {
+            last = n + 1;
+            n += 2;
+        }
+        if p.nth_at(n, COMMA) {
+            n += 1;
+            continue;
+        }
+        break;
+    }
+    if !p.nth_at(n, SEMICOLON) {
+        return None;
+    }
+    Some((n + 1, p.nth_range(last)))
+}
+
 pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_static: bool) {
     let has_type_params = p.at(LT);
     if has_type_params {
@@ -842,6 +877,18 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         block(p);
         m.complete(p, COMPACT_CONSTRUCTOR_DECL);
         return;
+    }
+    if p.ecj && !has_type_params && !is_record {
+        if let Some((count, span)) = broken_generic_decl_shape(p) {
+            p.push_error_force(span, messages::INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1);
+            p.push_error_force(span, messages::INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME);
+            p.push_error_force(span, messages::INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION);
+            for _ in 0..count {
+                p.bump_any();
+            }
+            m.complete(p, ERROR);
+            return;
+        }
     }
     let is_void = p.at(VOID_KW);
     let restricted = decl_type_restriction(p, false);
