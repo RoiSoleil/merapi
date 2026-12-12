@@ -42,6 +42,17 @@ pub const FIELD_HIDING_LOCAL: MessageKey = ecj(
 );
 pub const TYPE_PARAMETER_HIDING: MessageKey =
     ecj("W4513", "The type parameter {0} is hiding the type {1}");
+pub const TYPE_HIDING_TYPE: MessageKey = ecj("W4575", "The type {0} is hiding the type {1}");
+pub const TYPE_HIDING_TYPE_PARAMETER_FROM_TYPE: MessageKey = ecj(
+    "W4576",
+    "The nested type {0} is hiding the type parameter {1} of type {2}",
+);
+pub const TYPE_HIDING_TYPE_PARAMETER_FROM_METHOD: MessageKey = ecj(
+    "W4577",
+    "The nested type {0} is hiding the type parameter {1} of the generic method {2}({3}) of type {4}",
+);
+pub const HIDING_ENCLOSING_TYPE: MessageKey =
+    ecj("W4578", "The nested type {0} cannot hide an enclosing type");
 pub const FIELD_HIDING_FIELD: MessageKey =
     ecj("W4512", "The field {0}.{1} is hiding a field from type {2}");
 pub const UNSAFE_RAW_CONSTRUCTOR: MessageKey = ecj(

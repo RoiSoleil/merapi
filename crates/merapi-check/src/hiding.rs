@@ -1,13 +1,14 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, FieldId, FieldLookup, Flags, Type};
+use merapi_model::{ClassId, FieldId, FieldLookup, Flags, Model, Type};
 use merapi_span::{Span, Symbol, TextSize};
 
+use merapi_syntax::SyntaxKind;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::{Attr, ClassCx};
 use crate::ecj_messages as em;
-use crate::enter::Lookup;
+use crate::enter::{Lookup, MethodSource, NestKind, Sources, is_class_level};
 use crate::ir::VarKind;
 use crate::unused::Short;
 
@@ -271,4 +272,482 @@ fn check_params(
                 .at(Span::new(cx.file, tok.text_range())),
         );
     }
+}
+
+#[derive(Clone)]
+enum Visible {
+    None,
+    Invalid,
+    Found(ClassId),
+    ClassParam(ClassId, Symbol),
+    MethodParam(ClassId, SyntaxNode),
+}
+
+enum Seg {
+    Method {
+        node: SyntaxNode,
+        owner: Option<ClassId>,
+    },
+    Class {
+        index: usize,
+        id: ClassId,
+        in_header: bool,
+        static_only: bool,
+    },
+}
+
+#[derive(Clone)]
+enum LocalKind {
+    None,
+    Duplicate,
+    HidingType(ClassId),
+    ClassParam(ClassId),
+    MethodParam(ClassId, SyntaxNode),
+    Enclosing,
+}
+
+struct LocalInfo {
+    kind: LocalKind,
+    enclosing: bool,
+}
+
+fn prior_local_type(node: &SyntaxNode, name: &str) -> bool {
+    let name_of = |n: &SyntaxNode| {
+        ast::TypeDecl::cast(n.clone())
+            .and_then(|d| crate::enter::decl_name(&d))
+            .map(|t| ast::token_name(&t).to_string())
+    };
+    let begin = node.text_range().start();
+    let mut current = node.clone();
+    while let Some(parent) = current.parent() {
+        if matches!(
+            parent.kind(),
+            SyntaxKind::CLASS_BODY | SyntaxKind::ENUM_BODY | SyntaxKind::COMPILATION_UNIT
+        ) {
+            break;
+        }
+        if parent.children().any(|c| {
+            c.text_range().end() <= begin
+                && crate::enter::class_decl_kind(c.kind())
+                && name_of(&c).as_deref() == Some(name)
+        }) {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
+fn segments(sources: &Sources, file_index: usize, node: &SyntaxNode) -> Vec<Seg> {
+    let mut segs = Vec::new();
+    let mut prev = node.clone();
+    let mut pending_static = false;
+    for anc in node.ancestors().skip(1) {
+        match anc.kind() {
+            SyntaxKind::METHOD_DECL
+            | SyntaxKind::CONSTRUCTOR_DECL
+            | SyntaxKind::COMPACT_CONSTRUCTOR_DECL => {
+                segs.push(Seg::Method {
+                    node: anc.clone(),
+                    owner: None,
+                });
+                if anc
+                    .children()
+                    .find_map(ast::Modifiers::cast)
+                    .is_some_and(|m| m.has(SyntaxKind::STATIC_KW))
+                {
+                    pending_static = true;
+                }
+            }
+            SyntaxKind::FIELD_DECL => {
+                let in_interface = anc.parent().and_then(|b| b.parent()).is_some_and(|c| {
+                    matches!(
+                        c.kind(),
+                        SyntaxKind::INTERFACE_DECL | SyntaxKind::ANNOTATION_TYPE_DECL
+                    )
+                });
+                if in_interface
+                    || anc
+                        .children()
+                        .find_map(ast::Modifiers::cast)
+                        .is_some_and(|m| m.has(SyntaxKind::STATIC_KW))
+                {
+                    pending_static = true;
+                }
+            }
+            SyntaxKind::INITIALIZER => {
+                if ast::Initializer::cast(anc.clone()).is_some_and(|i| i.is_static()) {
+                    pending_static = true;
+                }
+            }
+            _ if is_class_level(&anc) => {
+                if let Some(idx) = sources.class_at(file_index, &anc) {
+                    let in_header = !matches!(
+                        prev.kind(),
+                        SyntaxKind::CLASS_BODY | SyntaxKind::ENUM_BODY | SyntaxKind::RECORD_HEADER
+                    ) && !matches!(
+                        anc.kind(),
+                        SyntaxKind::CLASS_BODY | SyntaxKind::COMPILATION_UNIT
+                    );
+                    segs.push(Seg::Class {
+                        index: idx,
+                        id: sources.classes()[idx].id,
+                        in_header,
+                        static_only: pending_static,
+                    });
+                    if sources.classes()[idx].static_ctx {
+                        pending_static = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        prev = anc;
+    }
+    for i in 0..segs.len() {
+        if matches!(segs[i], Seg::Method { .. }) {
+            let owner = segs[i + 1..].iter().find_map(|s| match s {
+                Seg::Class { id, .. } => Some(*id),
+                Seg::Method { .. } => None,
+            });
+            if let Seg::Method { owner: o, .. } = &mut segs[i] {
+                *o = owner;
+            }
+        }
+    }
+    segs
+}
+
+fn seg_visible(sources: &Sources, model: &Model, seg: &Seg, name: &str, sym: Symbol) -> Visible {
+    match seg {
+        Seg::Method { node, owner } => {
+            let Some(owner) = owner else {
+                return Visible::None;
+            };
+            let named = node
+                .children()
+                .find_map(ast::TypeParameters::cast)
+                .is_some_and(|tps| {
+                    tps.params()
+                        .any(|p| p.name().is_some_and(|t| &*ast::token_name(&t) == name))
+                });
+            if named {
+                Visible::MethodParam(*owner, node.clone())
+            } else {
+                Visible::None
+            }
+        }
+        Seg::Class {
+            index,
+            id,
+            in_header,
+            static_only,
+        } => {
+            if !in_header && let Some(c) = sources.member_classes_named(*index, sym) {
+                return Visible::Found(c);
+            }
+            if sources.class_vars(*index).iter().any(|(n, _)| *n == sym) {
+                return if *static_only {
+                    Visible::Invalid
+                } else {
+                    Visible::ClassParam(*id, sources.classes()[*index].simple_name)
+                };
+            }
+            if !in_header && let Some(c) = sources.find_member_type(model, *id, name) {
+                return Visible::Found(c);
+            }
+            if sources.classes()[*index].simple_name == sym {
+                return Visible::Found(*id);
+            }
+            Visible::None
+        }
+    }
+}
+
+fn global_visible(sources: &Sources, model: &Model, file_index: usize, sym: Symbol) -> Visible {
+    if let Some(&c) = sources.scope(model, file_index).single.get(&sym) {
+        return Visible::Found(c);
+    }
+    let tops: Vec<usize> = sources.files[file_index]
+        .classes
+        .iter()
+        .copied()
+        .filter(|&i| sources.classes()[i].kind == NestKind::Top)
+        .collect();
+    for &i in &tops {
+        if sources.classes()[i].simple_name == sym {
+            return Visible::Found(sources.classes()[i].id);
+        }
+    }
+    for &i in &tops {
+        if let Some(c) = sources.member_classes_named(i, sym) {
+            return Visible::Found(c);
+        }
+    }
+    Visible::None
+}
+
+fn resolve_from(
+    sources: &Sources,
+    model: &Model,
+    segs: &[Seg],
+    from: usize,
+    file_index: usize,
+    name: &str,
+    sym: Symbol,
+) -> Visible {
+    for seg in &segs[from.min(segs.len())..] {
+        let v = seg_visible(sources, model, seg, name, sym);
+        if !matches!(v, Visible::None) {
+            return v;
+        }
+    }
+    global_visible(sources, model, file_index, sym)
+}
+
+fn defined_in_type(segs: &[Seg], from: usize, c: ClassId) -> bool {
+    segs[from.min(segs.len())..]
+        .iter()
+        .any(|s| matches!(s, Seg::Class { id, .. } if *id == c))
+}
+
+fn same_unit(sources: &Sources, model: &Model, file_index: usize, c: ClassId) -> bool {
+    let mut cur = c;
+    for _ in 0..64 {
+        let Ok(info) = model.complete(cur) else {
+            return false;
+        };
+        match info.nesting {
+            merapi_model::Nesting::TopLevel => break,
+            merapi_model::Nesting::Member { outer } => cur = outer,
+            merapi_model::Nesting::Local { enclosing }
+            | merapi_model::Nesting::Anonymous { enclosing } => cur = enclosing,
+        }
+    }
+    sources.class_index(cur).is_some_and(|i| {
+        sources.classes()[i].file == file_index && sources.classes()[i].kind == NestKind::Top
+    })
+}
+
+fn enclosing_collision(
+    sources: &Sources,
+    model: &Model,
+    segs: &[Seg],
+    original: &Visible,
+    file_index: usize,
+    name: &str,
+    sym: Symbol,
+) -> bool {
+    let declaring_matches = matches!(original, Visible::ClassParam(_, simple) if *simple == sym);
+    for from in 0..=segs.len() {
+        match resolve_from(sources, model, segs, from, file_index, name, sym) {
+            Visible::ClassParam(..) | Visible::MethodParam(..) => {
+                if declaring_matches {
+                    return true;
+                }
+            }
+            Visible::Invalid => {}
+            Visible::Found(c) => {
+                if defined_in_type(segs, from, c) {
+                    return true;
+                }
+            }
+            Visible::None => break,
+        }
+    }
+    false
+}
+
+fn analyse_local(
+    sources: &Sources,
+    model: &Model,
+    file_index: usize,
+    node: &SyntaxNode,
+    name: &str,
+    sym: Symbol,
+) -> LocalInfo {
+    let none = LocalInfo {
+        kind: LocalKind::None,
+        enclosing: false,
+    };
+    if prior_local_type(node, name) {
+        return LocalInfo {
+            kind: LocalKind::Duplicate,
+            enclosing: false,
+        };
+    }
+    let segs = segments(sources, file_index, node);
+    match resolve_from(sources, model, &segs, 0, file_index, name, sym) {
+        Visible::None | Visible::Invalid => none,
+        Visible::ClassParam(class, simple) => LocalInfo {
+            enclosing: enclosing_collision(
+                sources,
+                model,
+                &segs,
+                &Visible::ClassParam(class, simple),
+                file_index,
+                name,
+                sym,
+            ),
+            kind: LocalKind::ClassParam(class),
+        },
+        Visible::MethodParam(owner, method) => {
+            let original = Visible::MethodParam(owner, method.clone());
+            LocalInfo {
+                enclosing: enclosing_collision(
+                    sources, model, &segs, &original, file_index, name, sym,
+                ),
+                kind: LocalKind::MethodParam(owner, method),
+            }
+        }
+        Visible::Found(c) => {
+            if defined_in_type(&segs, 0, c) {
+                LocalInfo {
+                    kind: LocalKind::Enclosing,
+                    enclosing: true,
+                }
+            } else if same_unit(sources, model, file_index, c) {
+                LocalInfo {
+                    kind: LocalKind::HidingType(c),
+                    enclosing: false,
+                }
+            } else {
+                none
+            }
+        }
+    }
+}
+
+fn method_desc(
+    sources: &Sources,
+    model: &Model,
+    owner: ClassId,
+    method: &SyntaxNode,
+) -> (String, String) {
+    let name = ast::MethodDecl::cast(method.clone())
+        .and_then(|m| m.name())
+        .or_else(|| ast::ConstructorDecl::cast(method.clone()).and_then(|d| d.name()))
+        .or_else(|| ast::CompactConstructorDecl::cast(method.clone()).and_then(|d| d.name()))
+        .map(|t| ast::token_name(&t).to_string())
+        .unwrap_or_default();
+    let short = Short(model);
+    let params = (|| {
+        let owner_idx = sources.class_index(owner)?;
+        let member = sources
+            .members(owner_idx)
+            .iter()
+            .position(|m| m.syntax().text_range() == method.text_range())?;
+        let mi = sources
+            .header(model, owner_idx)?
+            .methods
+            .iter()
+            .position(|m| matches!(m, MethodSource::Declared { member: x } if *x == member))?;
+        let minfo = model.complete(owner).ok()?.methods.get(mi)?;
+        let parts: Vec<String> = minfo
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if minfo.is_varargs() && i + 1 == minfo.params.len() {
+                    if let Type::Array(e) = t {
+                        return format!("{}...", short.short_type(e));
+                    }
+                }
+                short.short_type(t)
+            })
+            .collect();
+        Some(parts.join(", "))
+    })()
+    .unwrap_or_default();
+    (name, params)
+}
+
+pub(crate) fn check_local_type_hiding(cx: &ClassCx<'_>) {
+    if !cx.sources.options.ecj.active {
+        return;
+    }
+    let Some(node) = cx.sources.class_node(cx.index) else {
+        return;
+    };
+    let Some(decl) = ast::TypeDecl::cast(node.clone()) else {
+        return;
+    };
+    let Some(name_tok) = crate::enter::decl_name(&decl) else {
+        return;
+    };
+    let name = ast::token_name(&name_tok).to_string();
+    let info = analyse_local(
+        cx.sources,
+        cx.model,
+        cx.scope.file_index,
+        &node,
+        &name,
+        Symbol::intern(&name),
+    );
+    let at = Span::new(cx.file, name_tok.text_range());
+    let warn = cx.sources.options.ecj.type_hiding;
+    let short = Short(cx.model);
+    let enclosing = |cx: &ClassCx<'_>| {
+        cx.sources.ecj_warn(
+            Diagnostic::error(em::HIDING_ENCLOSING_TYPE)
+                .arg(name.to_string())
+                .at(at),
+        );
+    };
+    match info.kind {
+        LocalKind::ClassParam(class) => {
+            if warn {
+                cx.sources.ecj_warn(
+                    Diagnostic::warning(em::TYPE_HIDING_TYPE_PARAMETER_FROM_TYPE)
+                        .arg(name.to_string())
+                        .arg(name.to_string())
+                        .arg(short.short_class(class))
+                        .at(at),
+                );
+            }
+            if info.enclosing {
+                enclosing(cx);
+            }
+        }
+        LocalKind::MethodParam(owner, method) => {
+            if warn {
+                let (method_name, params) = method_desc(cx.sources, cx.model, owner, &method);
+                cx.sources.ecj_warn(
+                    Diagnostic::warning(em::TYPE_HIDING_TYPE_PARAMETER_FROM_METHOD)
+                        .arg(name.to_string())
+                        .arg(name.to_string())
+                        .arg(method_name)
+                        .arg(params)
+                        .arg(short.short_class(owner))
+                        .at(at),
+                );
+            }
+            if info.enclosing {
+                enclosing(cx);
+            }
+        }
+        LocalKind::HidingType(c) => {
+            if warn {
+                cx.sources.ecj_warn(
+                    Diagnostic::warning(em::TYPE_HIDING_TYPE)
+                        .arg(name.to_string())
+                        .arg(short.short_class(c))
+                        .at(at),
+                );
+            }
+        }
+        LocalKind::Enclosing => enclosing(cx),
+        LocalKind::None | LocalKind::Duplicate => {}
+    }
+}
+
+pub(crate) fn local_type_collides_with_enclosing(
+    sources: &Sources,
+    model: &Model,
+    file_index: usize,
+    node: &SyntaxNode,
+    name: &str,
+) -> bool {
+    let sym = Symbol::intern(name);
+    analyse_local(sources, model, file_index, node, name, sym).enclosing
 }

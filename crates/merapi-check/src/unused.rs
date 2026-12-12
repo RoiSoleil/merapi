@@ -725,6 +725,18 @@ impl Unused<'_> {
                     &FxHashSet::default(),
                 )
                 && !excluded_by_annotation(mods.as_ref(), Kind::Type, self.null_annotations)
+                && (class.kind != NestKind::Local
+                    || ast::TypeDecl::cast(node.clone())
+                        .and_then(|d| crate::enter::decl_name(&d))
+                        .is_none_or(|name| {
+                            !crate::hiding::local_type_collides_with_enclosing(
+                                self.sources,
+                                self.model,
+                                class.file,
+                                &node,
+                                &ast::token_name(&name),
+                            )
+                        }))
                 && let Some(name) =
                     ast::TypeDecl::cast(node.clone()).and_then(|d| crate::enter::decl_name(&d))
             {

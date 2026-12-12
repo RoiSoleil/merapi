@@ -2098,6 +2098,9 @@ pub fn attribute_with<'a>(
     let class_node = sources.class_node(index)?;
     let members = cx.members();
     crate::hiding::check_type_parameter_hiding(&cx, &class_node, members);
+    if sources.classes()[index].kind == crate::enter::NestKind::Local {
+        crate::hiding::check_local_type_hiding(&cx);
+    }
     let mut unit_flags = info.flags;
     if crate::enter::decl_deprecation(
         &class_node,
