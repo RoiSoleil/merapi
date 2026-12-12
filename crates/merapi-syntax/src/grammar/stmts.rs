@@ -9,7 +9,7 @@ use super::types::{parse_type, scan_type, skip_annotation};
 use super::{can_start_block_statement, ident_or_error, is_lax_ident};
 use crate::SyntaxKind::{self, *};
 use crate::messages;
-use crate::parser::{Marker, Parser};
+use crate::parser::{EofFrame, EofMode, Marker, Parser};
 
 pub(crate) fn is_definite_statement_start(p: &Parser<'_>) -> bool {
     matches!(
@@ -29,11 +29,34 @@ pub(crate) fn is_definite_statement_start(p: &Parser<'_>) -> bool {
 }
 
 pub(crate) fn block(p: &mut Parser<'_>) {
+    let name_b = if let Some(b) = p.block_b_override {
+        b
+    } else if p.bare_stmt_depth > 0 {
+        "Block"
+    } else {
+        "BlockStatements"
+    };
+    block_named(p, "Block", name_b);
+}
+
+pub(crate) fn block_named(p: &mut Parser<'_>, name_a: &'static str, name_b: &'static str) {
     let m = p.start();
     if !p.expect(L_BRACE) {
         m.complete(p, BLOCK);
         return;
     }
+    let brace = p.prev_range();
+    let saved_bare = std::mem::replace(&mut p.bare_stmt_depth, 0);
+    p.block_b_override = None;
+    p.push_eof_frame(EofFrame {
+        inserted: "}",
+        name_a,
+        name_b,
+        brace: Some(brace),
+        is_type: false,
+        body: true,
+        decl_anchor: false,
+    });
     block_statements(p);
     while p.at(CASE_KW) || p.at(DEFAULT_KW) {
         let text = p.nth_text(0).to_string();
@@ -41,7 +64,44 @@ pub(crate) fn block(p: &mut Parser<'_>) {
         switch_groups(p, false);
     }
     p.expect(R_BRACE);
+    p.pop_eof_frame();
+    p.bare_stmt_depth = saved_bare;
     m.complete(p, BLOCK);
+}
+
+fn suffix_frame(inserted: &'static str, name_a: &'static str) -> EofFrame {
+    EofFrame {
+        inserted,
+        name_a,
+        name_b: "BlockStatements",
+        brace: None,
+        is_type: false,
+        body: false,
+        decl_anchor: false,
+    }
+}
+
+fn expect_semi_eof(p: &mut Parser<'_>, specific: &'static str) {
+    if p.ecj && p.at(EOF) && p.bare_stmt_depth == 0 && !p.eof_done() {
+        let name = if p.semi_list_started {
+            specific
+        } else {
+            "BlockStatements"
+        };
+        let range = p.prev_range();
+        p.ecj_eof_insertions(
+            range,
+            vec![(
+                range,
+                messages::INSERT_TO_COMPLETE,
+                vec![";".to_string(), name.to_string()],
+            )],
+            EofMode::Terminator,
+            false,
+        );
+    } else {
+        p.expect(SEMICOLON);
+    }
 }
 
 pub(crate) fn block_statements(p: &mut Parser<'_>) {
@@ -124,7 +184,10 @@ fn is_yield_statement(p: &Parser<'_>) -> bool {
 }
 
 pub(crate) fn block_statement(p: &mut Parser<'_>) -> Option<SyntaxKind> {
-    crate::parser::guarded(|| block_statement_inner(p))
+    p.local_type_depth += 1;
+    let result = crate::parser::guarded(|| block_statement_inner(p));
+    p.local_type_depth -= 1;
+    result
 }
 
 fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
@@ -334,6 +397,23 @@ fn local_variable_rest(p: &mut Parser<'_>, m: Marker, decl_type: DeclType) -> Sy
     variable_declarators(p, decl_type);
     if p.at(SEMICOLON) {
         p.bump(SEMICOLON);
+    } else if p.ecj && p.at(EOF) && p.bare_stmt_depth == 0 && !p.eof_done() {
+        let name = if p.semi_list_started {
+            "LocalVariableDeclarationStatement"
+        } else {
+            "BlockStatements"
+        };
+        let range = p.prev_range();
+        p.ecj_eof_insertions(
+            range,
+            vec![(
+                range,
+                messages::INSERT_TO_COMPLETE,
+                vec![";".to_string(), name.to_string()],
+            )],
+            EofMode::Terminator,
+            false,
+        );
     } else if p.ecj && can_start_block_statement(p.current()) && !p.last_error_at_current() {
         let range = p.prev_range();
         let name = if p.semi_list_started {
@@ -369,23 +449,32 @@ fn expression_statement(p: &mut Parser<'_>) -> SyntaxKind {
         p,
         Ctx {
             stmt_expr: true,
+            block_stmt: true,
             ..Default::default()
         },
     );
     p.type_allowed_head = false;
+    let stmt_expr = e.is_some_and(|e| is_statement_expression(e.kind(), first));
     if let Some(e) = e
         && !is_statement_expression(e.kind(), first)
     {
         let range = p.node_range(&e);
         p.push_error_force(range, messages::NOT_STMT);
     }
-    p.expect(SEMICOLON);
+    if stmt_expr {
+        expect_semi_eof(p, "Statement");
+    } else {
+        p.expect(SEMICOLON);
+    }
     m.complete(p, EXPR_STMT).kind()
 }
 
 pub(crate) fn statement_as_block(p: &mut Parser<'_>) {
     let start = p.current_range();
-    match block_statement(p) {
+    p.bare_stmt_depth += 1;
+    let result = block_statement(p);
+    p.bare_stmt_depth -= 1;
+    match result {
         None => {
             p.error_here(messages::ILLEGAL_START_OF_STMT);
         }
@@ -409,6 +498,9 @@ pub(crate) fn par_expr(p: &mut Parser<'_>) {
 }
 
 pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
+    if !p.at(L_BRACE) {
+        p.block_b_override = None;
+    }
     let m = p.start();
     let kind = match p.current() {
         L_BRACE => {
@@ -419,9 +511,17 @@ pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
         IF_KW => {
             p.bump(IF_KW);
             par_expr(p);
+            p.block_b_override = Some("Statement");
+            p.push_eof_frame(suffix_frame("else Statement", "IfStatement"));
+            p.no_rparen_depth += 1;
             statement_as_block(p);
+            p.no_rparen_depth -= 1;
+            p.pop_eof_frame();
+            p.block_b_override = None;
             if p.eat(ELSE_KW) {
+                p.no_rparen_depth += 1;
                 statement_as_block(p);
+                p.no_rparen_depth -= 1;
             }
             IF_STMT
         }
@@ -429,12 +529,18 @@ pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
         WHILE_KW => {
             p.bump(WHILE_KW);
             par_expr(p);
+            p.no_rparen_depth += 1;
             statement_as_block(p);
+            p.no_rparen_depth -= 1;
             WHILE_STMT
         }
         DO_KW => {
             p.bump(DO_KW);
+            p.push_eof_frame(suffix_frame("while ( Expression ) ;", "DoStatement"));
+            p.no_rparen_depth += 1;
             statement_as_block(p);
+            p.no_rparen_depth -= 1;
+            p.pop_eof_frame();
             p.expect(WHILE_KW);
             par_expr(p);
             p.expect(SEMICOLON);
@@ -450,21 +556,21 @@ pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
         SYNCHRONIZED_KW => {
             p.bump(SYNCHRONIZED_KW);
             par_expr(p);
-            block(p);
+            block_named(p, "Block", "Block");
             SYNCHRONIZED_STMT
         }
         RETURN_KW => {
             p.bump(RETURN_KW);
-            if !p.at(SEMICOLON) {
+            if !p.at(SEMICOLON) && !(p.ecj && p.at(EOF)) {
                 exprs::expr(p, Ctx::default());
             }
-            p.expect(SEMICOLON);
+            expect_semi_eof(p, "ReturnStatement");
             RETURN_STMT
         }
         THROW_KW => {
             p.bump(THROW_KW);
             exprs::expr(p, Ctx::default());
-            p.expect(SEMICOLON);
+            expect_semi_eof(p, "ThrowStatement");
             THROW_STMT
         }
         BREAK_KW | CONTINUE_KW => {
@@ -486,7 +592,7 @@ pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
             if p.eat(COLON) {
                 exprs::expr(p, Ctx::default());
             }
-            p.expect(SEMICOLON);
+            expect_semi_eof(p, "AssertStatement");
             ASSERT_STMT
         }
         SEMICOLON => {
@@ -534,9 +640,12 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
         p.bump(COLON);
         exprs::expr(p, Ctx::default());
         p.expect(R_PAREN);
+        p.no_rparen_depth += 1;
         statement_as_block(p);
+        p.no_rparen_depth -= 1;
         return FOREACH_STMT;
     }
+    let mut init_is_decl = false;
     if !p.at(SEMICOLON) {
         let init = p.start();
         let scan_end = scan_type(p, 0);
@@ -567,6 +676,7 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
             p.bump(EQ);
             variable_initializer(p);
         } else if is_decl {
+            init_is_decl = true;
             let decl = p.start();
             modifiers(p);
             let mut decl_type = parse_decl_type(p, true);
@@ -581,7 +691,9 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
                 p.bump(COLON);
                 exprs::expr(p, Ctx::default());
                 p.expect(R_PAREN);
+                p.no_rparen_depth += 1;
                 statement_as_block(p);
+                p.no_rparen_depth -= 1;
                 return FOREACH_STMT;
             }
             variable_declarator_tail(p, vd, decl_type, false, head);
@@ -594,6 +706,17 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
         }
         init.complete(p, FOR_INIT);
     }
+    if p.eof_inserted {
+        return FOR_STMT;
+    }
+    if p.for_rparen_recovered {
+        p.for_rparen_recovered = false;
+        p.expect(R_PAREN);
+        p.no_rparen_depth += 1;
+        statement_as_block(p);
+        p.no_rparen_depth -= 1;
+        return FOR_STMT;
+    }
     if p.at(COLON) {
         p.push_error_force_args(
             init_range,
@@ -603,10 +726,31 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
         p.bump(COLON);
         exprs::expr(p, Ctx::default());
         p.expect(R_PAREN);
+        p.no_rparen_depth += 1;
         statement_as_block(p);
+        p.no_rparen_depth -= 1;
         return FOREACH_STMT;
     }
-    p.expect(SEMICOLON);
+    if p.ecj && p.at(EOF) && init_is_decl && p.bare_stmt_depth == 0 && !p.eof_done() {
+        let name = if p.semi_list_started {
+            "ForStatement"
+        } else {
+            "BlockStatements"
+        };
+        let range = p.prev_range();
+        p.ecj_eof_insertions(
+            range,
+            vec![(
+                range,
+                messages::INSERT_TO_COMPLETE,
+                vec!["; ; ) Statement".to_string(), name.to_string()],
+            )],
+            EofMode::Terminator,
+            false,
+        );
+    } else {
+        p.expect(SEMICOLON);
+    }
     if !p.at(SEMICOLON) {
         exprs::expr(
             p,
@@ -623,7 +767,9 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
         update.complete(p, FOR_UPDATE);
     }
     p.expect(R_PAREN);
+    p.no_rparen_depth += 1;
     statement_as_block(p);
+    p.no_rparen_depth -= 1;
     FOR_STMT
 }
 
@@ -655,6 +801,7 @@ fn try_statement(p: &mut Parser<'_>) -> SyntaxKind {
     p.bump(TRY_KW);
     let mut has_resources = false;
     if p.at(L_PAREN) {
+        let saved_try = p.resource_try_range.replace(try_range);
         let r = p.start();
         p.bump(L_PAREN);
         loop {
@@ -666,8 +813,19 @@ fn try_statement(p: &mut Parser<'_>) -> SyntaxKind {
         }
         p.expect(R_PAREN);
         r.complete(p, RESOURCE_SPEC);
+        p.resource_try_range = saved_try;
     }
-    block(p);
+    p.push_eof_frame(suffix_frame(
+        "Finally",
+        if has_resources {
+            "TryStatementWithResources"
+        } else {
+            "TryStatement"
+        },
+    ));
+    p.no_rparen_depth += 1;
+    block_named(p, "Block", "Block");
+    p.no_rparen_depth -= 1;
     let mut has_catch = false;
     while p.at(CATCH_KW) {
         catch_clause(p);
@@ -675,13 +833,16 @@ fn try_statement(p: &mut Parser<'_>) -> SyntaxKind {
     }
     let mut has_finally = false;
     if p.at(FINALLY_KW) {
+        p.pop_eof_frame();
         let f = p.start();
         p.bump(FINALLY_KW);
-        block(p);
+        block_named(p, "Block", "Block");
         f.complete(p, FINALLY_CLAUSE);
         has_finally = true;
+    } else {
+        p.pop_eof_frame();
     }
-    if !has_catch && !has_finally && !has_resources {
+    if !has_catch && !has_finally && !has_resources && !p.eof_inserted {
         p.push_error_force(try_range, messages::TRY_WITHOUT_CATCH_FINALLY_OR_RESOURCES);
     }
     TRY_STMT
@@ -724,7 +885,7 @@ fn catch_clause(p: &mut Parser<'_>) {
     ident_or_error(p);
     param.complete(p, CATCH_PARAMETER);
     p.expect(R_PAREN);
-    block(p);
+    block_named(p, "Block", "Block");
     m.complete(p, CATCH_CLAUSE);
 }
 
@@ -734,8 +895,22 @@ pub(crate) fn switch_block(p: &mut Parser<'_>, is_expr: bool) {
         m.complete(p, SWITCH_BLOCK);
         return;
     }
+    let brace = p.prev_range();
+    let saved_bare = std::mem::replace(&mut p.bare_stmt_depth, 0);
+    p.block_b_override = None;
+    p.push_eof_frame(EofFrame {
+        inserted: "}",
+        name_a: "SwitchBlock",
+        name_b: "SwitchBlock",
+        brace: Some(brace),
+        is_type: false,
+        body: true,
+        decl_anchor: false,
+    });
     switch_groups(p, is_expr);
     p.expect(R_BRACE);
+    p.pop_eof_frame();
+    p.bare_stmt_depth = saved_bare;
     m.complete(p, SWITCH_BLOCK);
 }
 
@@ -792,6 +967,9 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
         p.bump(ARROW);
         if is_expr {
             if p.at(THROW_KW) || p.at(L_BRACE) {
+                if p.at(L_BRACE) {
+                    p.block_b_override = Some("Block");
+                }
                 statement(p);
             } else {
                 let e = p.start();
@@ -801,7 +979,11 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
             }
         } else {
             let start = p.current_range();
+            if p.at(L_BRACE) {
+                p.block_b_override = Some("Block");
+            }
             let kind = block_statement(p);
+            p.block_b_override = None;
             match kind {
                 None => p.error_here(messages::ILLEGAL_START_OF_STMT),
                 Some(EXPR_STMT | BLOCK | THROW_STMT) => {}

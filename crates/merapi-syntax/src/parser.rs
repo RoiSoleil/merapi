@@ -117,6 +117,22 @@ pub(crate) enum Event {
     Tombstone,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EofMode {
+    Missing,
+    Terminator,
+}
+
+pub(crate) struct EofFrame {
+    pub(crate) inserted: &'static str,
+    pub(crate) name_a: &'static str,
+    pub(crate) name_b: &'static str,
+    pub(crate) brace: Option<TextRange>,
+    pub(crate) is_type: bool,
+    pub(crate) body: bool,
+    pub(crate) decl_anchor: bool,
+}
+
 pub(crate) struct Parser<'t> {
     input: &'t Input,
     lexed: &'t Lexed<'t>,
@@ -125,6 +141,15 @@ pub(crate) struct Parser<'t> {
     pub(crate) errors: Vec<(u32, SyntaxError)>,
     last_error: Option<TextSize>,
     eof_reported: bool,
+    pub(crate) eof_frames: Vec<EofFrame>,
+    pub(crate) eof_inserted: bool,
+    pub(crate) bare_stmt_depth: u32,
+    pub(crate) local_type_depth: u32,
+    pub(crate) no_rparen_depth: u32,
+    pub(crate) block_b_override: Option<&'static str>,
+    pub(crate) resource_try_range: Option<TextRange>,
+    pub(crate) for_rparen_recovered: bool,
+    pub(crate) top_level_field: bool,
     pub(crate) module_info: bool,
     pub(crate) reject_module_decl: bool,
     pub(crate) no_yield_statements: bool,
@@ -153,6 +178,15 @@ pub(crate) struct ParserSnapshot {
     errors: usize,
     last_error: Option<TextSize>,
     eof_reported: bool,
+    eof_frames: usize,
+    eof_inserted: bool,
+    bare_stmt_depth: u32,
+    local_type_depth: u32,
+    no_rparen_depth: u32,
+    block_b_override: Option<&'static str>,
+    resource_try_range: Option<TextRange>,
+    for_rparen_recovered: bool,
+    top_level_field: bool,
     module_info: bool,
     reject_module_decl: bool,
     no_yield_statements: bool,
@@ -265,6 +299,15 @@ impl<'t> Parser<'t> {
             errors: Vec::new(),
             last_error: None,
             eof_reported: false,
+            eof_frames: Vec::new(),
+            eof_inserted: false,
+            bare_stmt_depth: 0,
+            local_type_depth: 0,
+            no_rparen_depth: 0,
+            block_b_override: None,
+            resource_try_range: None,
+            for_rparen_recovered: false,
+            top_level_field: false,
             module_info: false,
             reject_module_decl: false,
             no_yield_statements: false,
@@ -550,6 +593,73 @@ impl<'t> Parser<'t> {
         self.last_error == Some(self.current_range().start())
     }
 
+    pub(crate) fn push_eof_frame(&mut self, frame: EofFrame) {
+        self.eof_frames.push(frame);
+    }
+
+    pub(crate) fn pop_eof_frame(&mut self) {
+        self.eof_frames.pop();
+    }
+
+    pub(crate) fn update_top_eof_brace(&mut self, range: TextRange) {
+        if let Some(frame) = self.eof_frames.last_mut()
+            && frame.is_type
+        {
+            frame.brace = Some(range);
+        }
+    }
+
+    pub(crate) fn eof_done(&self) -> bool {
+        self.eof_inserted || self.eof_reported
+    }
+
+    pub(crate) fn ecj_eof_insertions(
+        &mut self,
+        anchor: TextRange,
+        initial: Vec<(TextRange, MessageKey, Vec<String>)>,
+        mode: EofMode,
+        field_direct: bool,
+    ) -> bool {
+        if !self.ecj || self.eof_done() {
+            return false;
+        }
+        let mut items = initial;
+        let mut prev_type_brace: Option<TextRange> = None;
+        let mut direct_region = field_direct;
+        for frame in self.eof_frames.iter().rev() {
+            let completed = match mode {
+                EofMode::Missing => frame.name_a,
+                EofMode::Terminator => frame.name_b,
+            };
+            let range = if (frame.is_type && direct_region) || !frame.is_type || frame.decl_anchor {
+                anchor
+            } else if let Some(prev) = prev_type_brace {
+                prev
+            } else {
+                frame.brace.unwrap_or(anchor)
+            };
+            if frame.is_type && !direct_region && !frame.decl_anchor && prev_type_brace.is_none() {
+                prev_type_brace = frame.brace;
+            }
+            if frame.body && !frame.is_type {
+                direct_region = false;
+            }
+            items.push((
+                range,
+                messages::INSERT_TO_COMPLETE,
+                vec![frame.inserted.to_string(), completed.to_string()],
+            ));
+        }
+        items.sort_by_key(|item| item.0.start());
+        self.eof_inserted = true;
+        self.eof_reported = true;
+        for (range, key, args) in items {
+            self.push_error_force_args(range, key, args);
+        }
+        self.note_error(anchor);
+        true
+    }
+
     pub(crate) fn snapshot(&self) -> ParserSnapshot {
         ParserSnapshot {
             pos: self.pos,
@@ -557,6 +667,15 @@ impl<'t> Parser<'t> {
             errors: self.errors.len(),
             last_error: self.last_error,
             eof_reported: self.eof_reported,
+            eof_frames: self.eof_frames.len(),
+            eof_inserted: self.eof_inserted,
+            bare_stmt_depth: self.bare_stmt_depth,
+            local_type_depth: self.local_type_depth,
+            no_rparen_depth: self.no_rparen_depth,
+            block_b_override: self.block_b_override,
+            resource_try_range: self.resource_try_range,
+            for_rparen_recovered: self.for_rparen_recovered,
+            top_level_field: self.top_level_field,
             module_info: self.module_info,
             reject_module_decl: self.reject_module_decl,
             no_yield_statements: self.no_yield_statements,
@@ -585,6 +704,15 @@ impl<'t> Parser<'t> {
         self.errors.truncate(s.errors);
         self.last_error = s.last_error;
         self.eof_reported = s.eof_reported;
+        self.eof_frames.truncate(s.eof_frames);
+        self.eof_inserted = s.eof_inserted;
+        self.bare_stmt_depth = s.bare_stmt_depth;
+        self.local_type_depth = s.local_type_depth;
+        self.no_rparen_depth = s.no_rparen_depth;
+        self.block_b_override = s.block_b_override;
+        self.resource_try_range = s.resource_try_range;
+        self.for_rparen_recovered = s.for_rparen_recovered;
+        self.top_level_field = s.top_level_field;
         self.module_info = s.module_info;
         self.reject_module_decl = s.reject_module_decl;
         self.no_yield_statements = s.no_yield_statements;

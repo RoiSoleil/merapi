@@ -1,5 +1,5 @@
 use super::exprs::{Ctx, arg_list, can_start_expr, element_value, expr, variable_initializer};
-use super::stmts::{block, block_statement, is_definite_statement_start};
+use super::stmts::{block_named, block_statement, is_definite_statement_start};
 use super::types::{
     at_dims, declarator_dims, parse_type, parse_type_or_void, parse_type_unchecked, scan_type,
     skip_annotation, skip_annotations, type_annotations, type_list, type_parameters,
@@ -26,6 +26,7 @@ pub(crate) enum BodyKind {
 pub(crate) struct BodyCtx<'t> {
     kind: BodyKind,
     name: Option<&'t str>,
+    anon: bool,
 }
 
 impl<'t> BodyCtx<'t> {
@@ -33,6 +34,7 @@ impl<'t> BodyCtx<'t> {
         BodyCtx {
             kind: BodyKind::Class,
             name: None,
+            anon: true,
         }
     }
 
@@ -40,6 +42,7 @@ impl<'t> BodyCtx<'t> {
         BodyCtx {
             kind: BodyKind::TopLevel,
             name: None,
+            anon: false,
         }
     }
 
@@ -465,6 +468,7 @@ fn class_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         &BodyCtx {
             kind: BodyKind::Class,
             name,
+            anon: false,
         },
     );
     m.complete(p, CLASS_DECL)
@@ -519,6 +523,7 @@ fn interface_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         &BodyCtx {
             kind: BodyKind::Interface,
             name,
+            anon: false,
         },
     );
     m.complete(p, INTERFACE_DECL)
@@ -554,6 +559,7 @@ fn annotation_type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         &BodyCtx {
             kind: BodyKind::Annotation,
             name,
+            anon: false,
         },
     );
     m.complete(p, ANNOTATION_TYPE_DECL)
@@ -587,6 +593,7 @@ fn record_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         &BodyCtx {
             kind: BodyKind::Record,
             name,
+            anon: false,
         },
     );
     m.complete(p, RECORD_DECL)
@@ -670,9 +677,30 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
             return;
         }
     }
+    let frame_pushed = ctx.kind != BodyKind::TopLevel;
+    if frame_pushed {
+        let name = match ctx.kind {
+            BodyKind::Interface => "InterfaceBody",
+            BodyKind::Enum => "EnumBody",
+            BodyKind::Annotation => "AnnotationTypeBody",
+            _ => "ClassBody",
+        };
+        p.push_eof_frame(crate::parser::EofFrame {
+            inserted: "}",
+            name_a: name,
+            name_b: name,
+            brace: Some(p.prev_range()),
+            is_type: true,
+            body: true,
+            decl_anchor: ctx.anon || p.local_type_depth > 0,
+        });
+    }
     while !p.at(R_BRACE) && !p.at(EOF) {
         let start = p.position();
         let start_kind = p.current();
+        if frame_pushed {
+            p.update_top_eof_brace(p.prev_range());
+        }
         member(p, ctx);
         recover_after_error(p, false, true, true, false);
         if p.position() == start {
@@ -685,6 +713,9 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         }
     }
     p.expect(R_BRACE);
+    if frame_pushed {
+        p.pop_eof_frame();
+    }
     m.complete(p, CLASS_BODY);
 }
 
@@ -728,9 +759,19 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
         m.complete(p, ENUM_BODY);
         return;
     }
+    p.push_eof_frame(crate::parser::EofFrame {
+        inserted: "}",
+        name_a: "EnumBody",
+        name_b: "EnumBody",
+        brace: Some(p.prev_range()),
+        is_type: true,
+        body: true,
+        decl_anchor: p.local_type_depth > 0,
+    });
     let ctx = BodyCtx {
         kind: BodyKind::Enum,
         name,
+        anon: false,
     };
     let mut was_semi = false;
     let mut has_structural_errors = false;
@@ -740,6 +781,7 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
         if p.at(SEMICOLON) {
             was_semi = true;
             p.bump(SEMICOLON);
+            p.update_top_eof_brace(p.prev_range());
         } else if !p.at(R_BRACE) {
             p.error_expected(&[R_BRACE, SEMICOLON]);
             was_error = true;
@@ -749,6 +791,7 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
         let start = p.position();
         if p.at(SEMICOLON) {
             p.bump(SEMICOLON);
+            p.update_top_eof_brace(p.prev_range());
             was_semi = true;
             if p.at(R_BRACE) || p.at(EOF) {
                 break;
@@ -787,6 +830,7 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
             was_error = false;
             let start_kind = p.current();
             let member_start = p.position();
+            p.update_top_eof_brace(p.prev_range());
             member(p, &ctx);
             recover_after_error(p, false, true, true, false);
             if can_start_class_member(start_kind)
@@ -800,6 +844,7 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
         }
     }
     p.expect(R_BRACE);
+    p.pop_eof_frame();
     m.complete(p, ENUM_BODY);
 }
 
@@ -829,6 +874,7 @@ fn enum_constant(p: &mut Parser<'_>) {
             &BodyCtx {
                 kind: BodyKind::Class,
                 name: None,
+                anon: false,
             },
         );
     }
@@ -860,7 +906,7 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         } else if ctx.kind == BodyKind::Record && !is_static {
             p.push_error_force(range, messages::INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS);
         }
-        block(p);
+        block_named(p, "Block", "Block");
         m.complete(p, INITIALIZER);
         return;
     }
@@ -1010,7 +1056,7 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
     }
     if is_record && p.at(IDENT) && p.nth_at(1, L_BRACE) {
         p.bump(IDENT);
-        block(p);
+        block_named(p, "MethodBody", "MethodBody");
         m.complete(p, COMPACT_CONSTRUCTOR_DECL);
         return;
     }
@@ -1129,7 +1175,9 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
             let range = p.current_range();
             p.push_error_force(range, messages::RECORD_CANNOT_DECLARE_INSTANCE_FIELDS);
         }
+        let saved_top = std::mem::replace(&mut p.top_level_field, ctx.kind == BodyKind::TopLevel);
         variable_declarators(p, decl_type);
+        p.top_level_field = saved_top;
         let mut brace_body = false;
         if p.at(SEMICOLON) {
             p.bump(SEMICOLON);
@@ -1141,6 +1189,23 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
                 vec![],
             );
             p.note_error(p.current_range());
+        } else if p.ecj && p.at(EOF) && ctx.kind != BodyKind::TopLevel && !p.eof_done() {
+            let name = if ctx.is_interface() || p.semi_list_started {
+                "FieldDeclaration"
+            } else {
+                "ClassBodyDeclarations"
+            };
+            let range = p.prev_range();
+            p.ecj_eof_insertions(
+                range,
+                vec![(
+                    range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec![";".to_string(), name.to_string()],
+                )],
+                crate::parser::EofMode::Terminator,
+                true,
+            );
         } else if p.ecj && can_start_class_member(p.current()) && !p.last_error_at_current() {
             brace_body = p.at(L_BRACE);
             let range = p.prev_range();
@@ -1202,7 +1267,7 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
         t.complete(p, THROWS_CLAUSE);
     }
     if p.at(L_BRACE) {
-        block(p);
+        block_named(p, "MethodBody", "MethodBody");
         return;
     }
     if p.at(DEFAULT_KW) {
@@ -1217,7 +1282,7 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) {
     if p.at_or_before_error_end() {
         super::skip(p, false, true, false, false);
         if p.at(L_BRACE) {
-            block(p);
+            block_named(p, "MethodBody", "MethodBody");
         }
     }
 }
@@ -1806,8 +1871,62 @@ pub(crate) fn variable_declarator_tail(
         } else {
             String::new()
         };
+        let name_range = p.prev_range();
         p.bump(EQ);
         if p.ecj
+            && (p.at(EOF)
+                || (p.at(SEMICOLON) && p.nth(1) == EOF && decl_type.ctx != DeclCtx::Resource))
+            && !(decl_type.ctx == DeclCtx::Local && p.bare_stmt_depth > 0)
+            && !(decl_type.ctx == DeclCtx::Field && p.top_level_field)
+        {
+            force_var_array_restriction(p, decl_type, head);
+            let initial = match decl_type.ctx {
+                DeclCtx::Field => vec![(
+                    name_range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec![";".to_string(), "FieldDeclaration".to_string()],
+                )],
+                DeclCtx::Local => vec![(
+                    name_range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec![
+                        ";".to_string(),
+                        "LocalVariableDeclarationStatement".to_string(),
+                    ],
+                )],
+                DeclCtx::ForInit => vec![(
+                    name_range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["; ; ) Statement".to_string(), "ForStatement".to_string()],
+                )],
+                DeclCtx::Resource => {
+                    let try_range = p.resource_try_range.unwrap_or(name_range);
+                    vec![
+                        (
+                            merapi_span::TextRange::new(try_range.start(), name_range.end()),
+                            messages::DELETE_TOKENS,
+                            Vec::new(),
+                        ),
+                        (
+                            name_range,
+                            messages::INSERT_TO_COMPLETE,
+                            vec!["= VariableInitializer".to_string(), "Resource".to_string()],
+                        ),
+                        (
+                            name_range,
+                            messages::INSERT_TO_COMPLETE,
+                            vec![")".to_string(), "ResourceSpecification".to_string()],
+                        ),
+                    ]
+                }
+            };
+            p.ecj_eof_insertions(
+                name_range,
+                initial,
+                crate::parser::EofMode::Missing,
+                decl_type.ctx == DeclCtx::Field,
+            );
+        } else if p.ecj
             && p.at(SEMICOLON)
             && decl_type.ctx != DeclCtx::ForInit
             && can_start_var_init(p.nth(1))
@@ -1857,6 +1976,65 @@ pub(crate) fn variable_declarator_tail(
                 decl_type,
                 head,
             );
+        } else if p.ecj
+            && p.at(R_PAREN)
+            && decl_type.ctx == DeclCtx::ForInit
+            && p.bare_stmt_depth == 0
+            && p.no_rparen_depth == 0
+            && !p.eof_done()
+            && (p.nth(1) == EOF || p.nth(1) == SEMICOLON)
+        {
+            force_var_array_restriction(p, decl_type, head);
+            if p.nth(1) == EOF {
+                p.ecj_eof_insertions(
+                    name_range,
+                    vec![(
+                        name_range,
+                        messages::INSERT_TO_COMPLETE,
+                        vec!["; ; ) Statement".to_string(), "ForStatement".to_string()],
+                    )],
+                    crate::parser::EofMode::Missing,
+                    false,
+                );
+            } else {
+                let mut items: Vec<(merapi_span::TextRange, merapi_diag::MessageKey, Vec<String>)> =
+                    Vec::new();
+                let mut any_frame = false;
+                for frame in p.eof_frames.iter().rev() {
+                    if frame.body {
+                        if !frame.is_type && frame.name_a != "MethodBody" {
+                            items.push((
+                                name_range,
+                                messages::INSERT_TO_COMPLETE,
+                                vec![frame.inserted.to_string(), frame.name_b.to_string()],
+                            ));
+                            any_frame = true;
+                        }
+                        break;
+                    }
+                    items.push((
+                        name_range,
+                        messages::INSERT_TO_COMPLETE,
+                        vec![frame.inserted.to_string(), frame.name_b.to_string()],
+                    ));
+                    any_frame = true;
+                }
+                let completed = if any_frame || p.semi_list_started {
+                    "ForStatement"
+                } else {
+                    "BlockStatements"
+                };
+                p.push_error_force_args(
+                    name_range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["; ; ) Statement".to_string(), completed.to_string()],
+                );
+                for (range, key, args) in items {
+                    p.push_error_force_args(range, key, args);
+                }
+                p.note_error(p.current_range());
+                p.for_rparen_recovered = true;
+            }
         } else if p.ecj && p.at(COMMA) && matches!(p.nth(1), SEMICOLON | R_PAREN) {
             let r = p.current_range();
             p.push_error_force_args(

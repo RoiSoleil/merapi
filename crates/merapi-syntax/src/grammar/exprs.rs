@@ -1,6 +1,6 @@
 use super::decls::{BodyCtx, ParamCtx, annotation, class_body, formal_parameters};
 use super::ident_or_error;
-use super::stmts::{block, par_expr, switch_block};
+use super::stmts::{block_named, par_expr, switch_block};
 use super::types::{
     ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt, is_parameterized_type_prefix,
     parse_type, type_annotations, type_arguments,
@@ -14,6 +14,7 @@ use crate::parser::{CompletedMarker, Marker, Parser};
 pub(crate) struct Ctx {
     pub(crate) no_lambda: bool,
     pub(crate) stmt_expr: bool,
+    pub(crate) block_stmt: bool,
     pub(crate) for_init: bool,
     pub(crate) for_cond: bool,
     pub(crate) arg_expr: bool,
@@ -58,8 +59,11 @@ pub(crate) fn expr(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
 }
 
 fn expr_inner(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
+    let lhs_start = p.position();
     let lhs = conditional(p, ctx)?;
     if let Some((kind, n)) = assign_op(p) {
+        let lhs_range = p.prev_range();
+        let lhs_simple = p.position() - lhs_start == 1;
         let m = lhs.precede(p);
         let op = p.position();
         let op_start = p.current_range().start();
@@ -70,12 +74,16 @@ fn expr_inner(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         };
         p.bump_composite(kind, n);
         let op_range = merapi_span::TextRange::new(op_start, p.prev_end());
-        match missing_assign_rhs(p, kind, &op_text, op_range, ctx) {
+        let rhs_ctx = Ctx {
+            block_stmt: false,
+            ..ctx
+        };
+        match missing_assign_rhs(p, kind, &op_text, op_range, ctx, lhs_range, lhs_simple) {
             Rhs::Parse => {
-                expr(p, ctx);
+                expr(p, rhs_ctx);
             }
             Rhs::ParseWrap => {
-                if let Some(mut cm) = expr(p, ctx) {
+                if let Some(mut cm) = expr(p, rhs_ctx) {
                     cm.change_kind(p, ERROR);
                 }
             }
@@ -131,11 +139,58 @@ fn missing_assign_rhs(
     op_text: &str,
     op_range: merapi_span::TextRange,
     ctx: Ctx,
+    lhs_range: merapi_span::TextRange,
+    lhs_simple: bool,
 ) -> Rhs {
     if !p.ecj {
         return Rhs::Parse;
     }
     let t = p.current();
+    if t == EOF || (t == SEMICOLON && p.nth(1) == EOF) {
+        if ctx.block_stmt && p.bare_stmt_depth == 0 {
+            let initial = if lhs_simple {
+                vec![
+                    (
+                        lhs_range,
+                        messages::INSERT_TO_COMPLETE,
+                        vec![
+                            "VariableDeclarators".to_string(),
+                            "LocalVariableDeclaration".to_string(),
+                        ],
+                    ),
+                    (
+                        lhs_range,
+                        messages::INSERT_TO_COMPLETE,
+                        vec![
+                            ";".to_string(),
+                            "LocalVariableDeclarationStatement".to_string(),
+                        ],
+                    ),
+                ]
+            } else {
+                vec![
+                    (
+                        lhs_range,
+                        messages::INSERT_TO_COMPLETE,
+                        vec![
+                            "AssignmentOperator Expression".to_string(),
+                            "Assignment".to_string(),
+                        ],
+                    ),
+                    (
+                        lhs_range,
+                        messages::INSERT_TO_COMPLETE,
+                        vec![";".to_string(), "Statement".to_string()],
+                    ),
+                ]
+            };
+            p.ecj_eof_insertions(lhs_range, initial, crate::parser::EofMode::Missing, false);
+            return Rhs::Done;
+        }
+        if t == EOF {
+            return Rhs::Parse;
+        }
+    }
     if t == ERROR_TOKEN || t == EOF || can_start_expr(t) {
         return Rhs::Parse;
     }
@@ -1012,7 +1067,7 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
     }
     p.expect(ARROW);
     if p.at(L_BRACE) {
-        block(p);
+        block_named(p, "Block", "Block");
     } else {
         expr(p, Ctx::default());
     }

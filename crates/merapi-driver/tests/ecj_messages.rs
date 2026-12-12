@@ -2403,6 +2403,119 @@ fn ecj_missing_rhs_after_assign_and_declarator_equals() {
 }
 
 #[test]
+fn ecj_eof_after_declarator_and_assignment_equals_inserts_closers() {
+    let field = "Syntax error, insert \";\" to complete FieldDeclaration";
+    let class_body = "Syntax error, insert \"}\" to complete ClassBody";
+    let local = "Syntax error, insert \";\" to complete LocalVariableDeclarationStatement";
+    let method_body = "Syntax error, insert \"}\" to complete MethodBody";
+    let block = "Syntax error, insert \"}\" to complete Block";
+    let var_decls =
+        "Syntax error, insert \"VariableDeclarators\" to complete LocalVariableDeclaration";
+    let cases: [(&str, Vec<&str>); 12] = [
+        ("public class T { int x =", vec![field, class_body]),
+        (
+            "public class T { void m() { int x =",
+            vec![class_body, local, method_body],
+        ),
+        (
+            "public class T { void m() { int x; x =",
+            vec![class_body, var_decls, local, method_body],
+        ),
+        (
+            "public class T { int x = ; }\n",
+            vec!["Syntax error on token \"=\", VariableInitializer expected after this token"],
+        ),
+        (
+            "public class T { void m() { for (int i = ) ; } }\n",
+            vec!["Syntax error, insert \"; ; ) Statement\" to complete BlockStatements"],
+        ),
+        (
+            "public class T { void m() { for (int i =",
+            vec![
+                class_body,
+                "Syntax error, insert \"; ; ) Statement\" to complete ForStatement",
+                method_body,
+            ],
+        ),
+        (
+            "public class T { void m() { try (int x =",
+            vec![
+                class_body,
+                "Syntax error on tokens, delete these tokens",
+                "Syntax error, insert \"= VariableInitializer\" to complete Resource",
+                "Syntax error, insert \")\" to complete ResourceSpecification",
+                method_body,
+            ],
+        ),
+        (
+            "public class T { int x = 1",
+            vec![
+                "Syntax error, insert \";\" to complete ClassBodyDeclarations",
+                class_body,
+            ],
+        ),
+        (
+            "public class T { void m() { int x = 1",
+            vec![
+                class_body,
+                "Syntax error, insert \";\" to complete BlockStatements",
+                method_body,
+            ],
+        ),
+        (
+            "public class T { void m() { int x; x = 1",
+            vec![
+                class_body,
+                "Syntax error, insert \";\" to complete Statement",
+                method_body,
+            ],
+        ),
+        (
+            "public class T { void m() { { int y =",
+            vec![class_body, local, block, method_body],
+        ),
+        ("public class T { int x = ;", vec![field, class_body]),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let run = |source: &str, ecj: bool| {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("T.java"), source).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        command
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .arg("--release")
+            .arg("21");
+        if ecj {
+            command.arg("--mode=ecj");
+        }
+        let output = command.args(["-d", "none", "T.java"]).output().unwrap();
+        String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout)
+    };
+    let local_source = "public class T { void m() { int x =";
+    let text = run(local_source, true);
+    let caret = format!(
+        "\t{}^\n{class_body}",
+        " ".repeat(local_source.find('{').unwrap())
+    );
+    assert!(text.contains(&caret), "{text}");
+    assert!(text.contains("3 problems (3 errors)"), "{text}");
+    let text = run(local_source, false);
+    assert!(text.contains("unexpected end of file"), "{text}");
+    assert!(!text.contains("insert"), "{text}");
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

@@ -70,6 +70,10 @@ impl Attr<'_, '_> {
         let auto_closeable = Type::class(self.syms().auto_closeable);
         let throwable = self.syms().throwable_type();
         if let Some(spec) = t.resources() {
+            let spec_broken = self.cx.sources.options.ecj.active
+                && spec
+                    .resources()
+                    .any(|r| r.declarator().is_some_and(|d| d.initializer().is_none()));
             for r in spec.resources() {
                 let rnode = r.syntax().clone();
                 let find = self.find_begin();
@@ -116,7 +120,8 @@ impl Attr<'_, '_> {
                             Some(ast::Expr::NewExpr(_))
                         );
                         if !matches!(ty, Type::Error)
-                            && (!self.cx.sources.options.ecj.active || init_node.is_some())
+                            && (!self.cx.sources.options.ecj.active
+                                || (init_node.is_some() && !spec_broken))
                             && !self.types().is_subtype(&ty, &auto_closeable)
                         {
                             let shown = self.display(&ty);
