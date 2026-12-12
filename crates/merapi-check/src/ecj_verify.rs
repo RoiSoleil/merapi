@@ -3,7 +3,7 @@ use merapi_model::{ClassId, Flags, MethodId, Type};
 use merapi_span::{Span, Symbol, TextRange};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{MethodType, Warner};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::attr::ClassCx;
 use crate::ecj_messages as em;
@@ -62,6 +62,18 @@ pub struct Reporting {
     pub at: Span,
     pub shown: String,
     pub constant: Option<String>,
+}
+
+struct EcjGraph {
+    superclass: Option<Type>,
+    interfaces: Box<[Type]>,
+    methods: std::sync::Arc<[MethodId]>,
+    plain: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct EcjCache {
+    graph: parking_lot::RwLock<FxHashMap<ClassId, std::sync::Arc<EcjGraph>>>,
 }
 
 struct Verifier<'c, 'a> {
@@ -659,11 +671,29 @@ impl Verifier<'_, '_> {
         self.is_param_subsig(&method, orig.as_ref().unwrap_or(inherited))
     }
 
-    fn methods_of(&self, c: ClassId) -> Vec<MethodId> {
+    fn ecj_graph(&self, c: ClassId) -> Option<std::sync::Arc<EcjGraph>> {
+        {
+            let map = self.cx.sources.ecj_cache.graph.read();
+            if let Some(g) = map.get(&c) {
+                return Some(std::sync::Arc::clone(g));
+            }
+        }
         let Ok(info) = self.cx.model.complete(c) else {
-            return Vec::new();
+            return None;
         };
-        info.methods
+        let superclass = if c == self.cx.syms.object {
+            None
+        } else if info.is_interface() {
+            Some(self.mt.object_type())
+        } else {
+            Some(
+                info.superclass
+                    .clone()
+                    .unwrap_or_else(|| self.mt.object_type()),
+            )
+        };
+        let methods: Vec<MethodId> = info
+            .methods
             .iter()
             .enumerate()
             .filter(|(_, m)| {
@@ -677,14 +707,76 @@ impl Verifier<'_, '_> {
                 class: c,
                 index: i as u32,
             })
+            .collect();
+        let plain = info.type_params.is_empty()
+            && !matches!(info.nesting, merapi_model::Nesting::Member { .. });
+        let graph = std::sync::Arc::new(EcjGraph {
+            superclass,
+            interfaces: info.interfaces.clone(),
+            methods: std::sync::Arc::from(methods.into_boxed_slice()),
+            plain,
+        });
+        let mut map = self.cx.sources.ecj_cache.graph.write();
+        Some(std::sync::Arc::clone(map.entry(c).or_insert(graph)))
+    }
+
+    fn instantiate_ecj(&self, t: &Type, class: ClassId, member: &Type) -> Type {
+        if self.mt.is_raw(t) {
+            return self.mt.erasure(member);
+        }
+        let formals = self.mt.formals(class);
+        if formals.is_empty() {
+            return member.clone();
+        }
+        let actuals = self.mt.allparams(&self.mt.class_bound(t));
+        self.mt.subst(member, &formals, &actuals)
+    }
+
+    fn graph_supertype(&self, t: &Type, class: ClassId, g: &EcjGraph) -> Option<Type> {
+        g.superclass.as_ref().map(|m| {
+            if g.plain {
+                m.clone()
+            } else {
+                self.instantiate_ecj(t, class, m)
+            }
+        })
+    }
+
+    fn graph_interfaces(&self, t: &Type, class: ClassId, g: &EcjGraph) -> Vec<Type> {
+        if g.interfaces.is_empty() {
+            return Vec::new();
+        }
+        if g.plain {
+            return g.interfaces.to_vec();
+        }
+        g.interfaces
+            .iter()
+            .map(|i| self.instantiate_ecj(t, class, i))
             .collect()
+    }
+
+    fn ecj_interfaces(&self, t: &Type) -> Vec<Type> {
+        let Some(class) = t.class_id() else {
+            return self.mt.interfaces(t);
+        };
+        match self.ecj_graph(class) {
+            Some(g) => self.graph_interfaces(t, class, &g),
+            None => self.mt.interfaces(t),
+        }
+    }
+
+    fn methods_of(&self, c: ClassId) -> std::sync::Arc<[MethodId]> {
+        match self.ecj_graph(c) {
+            Some(g) => std::sync::Arc::clone(&g.methods),
+            None => std::sync::Arc::from(Vec::new()),
+        }
     }
 
     fn collect_interfaces(&self, ifaces: &[Type], seen: &mut Vec<Type>) {
         for t in ifaces {
             if !seen.contains(t) {
                 seen.push(t.clone());
-                self.collect_interfaces(&self.mt.interfaces(t), seen);
+                self.collect_interfaces(&self.ecj_interfaces(t), seen);
             }
         }
     }
@@ -746,7 +838,12 @@ impl Verifier<'_, '_> {
             if !seen.insert(c) {
                 break;
             }
-            'next: for id in self.methods_of(c).into_iter().rev() {
+            let graph = self.ecj_graph(c);
+            let methods = match &graph {
+                Some(g) => std::sync::Arc::clone(&g.methods),
+                None => std::sync::Arc::from(Vec::new()),
+            };
+            'next: for id in methods.iter().rev().copied() {
                 let Some(m) = self.make(&t, id) else {
                     continue;
                 };
@@ -808,7 +905,10 @@ impl Verifier<'_, '_> {
                     }
                 }
             }
-            st = self.mt.supertype(&t);
+            st = match &graph {
+                Some(g) => self.graph_supertype(&t, c, g),
+                None => self.mt.supertype(&t),
+            };
         }
         let mut list = Vec::new();
         self.collect_interfaces(&self.interfaces, &mut list);
@@ -821,8 +921,16 @@ impl Verifier<'_, '_> {
             if c == self.cx.syms.object || !seen.insert(c) {
                 break;
             }
-            self.collect_interfaces(&self.mt.interfaces(&t), &mut list);
-            cur = self.mt.supertype(&t);
+            match self.ecj_graph(c) {
+                Some(g) => {
+                    self.collect_interfaces(&self.graph_interfaces(&t, c, &g), &mut list);
+                    cur = self.graph_supertype(&t, c, &g);
+                }
+                None => {
+                    self.collect_interfaces(&self.mt.interfaces(&t), &mut list);
+                    cur = self.mt.supertype(&t);
+                }
+            }
         }
         let sorted = if list.len() > 1 {
             self.sort_types(list)
@@ -833,7 +941,7 @@ impl Verifier<'_, '_> {
             let Some(c) = t.class_id() else {
                 continue;
             };
-            'next_i: for id in self.methods_of(c).into_iter().rev() {
+            'next_i: for id in self.methods_of(c).iter().rev().copied() {
                 let Some(m) = self.make(t, id) else {
                     continue;
                 };
@@ -883,7 +991,7 @@ impl Verifier<'_, '_> {
                 return;
             }
             if necessary == self.package_of(c) {
-                let found = self.methods_of(c).into_iter().any(|id| {
+                let found = self.methods_of(c).iter().copied().any(|id| {
                     let Some(info) = self.cx.model.method(id) else {
                         return false;
                     };
@@ -976,8 +1084,9 @@ impl Verifier<'_, '_> {
     fn current_methods(&self, name: Symbol) -> Vec<Mb> {
         let this = self.this.clone();
         self.methods_of(self.cx.class)
-            .into_iter()
+            .iter()
             .rev()
+            .copied()
             .filter_map(|id| {
                 let mut m = self.make(&this, id)?;
                 m.sig = self.plain_sig(self.mt.declared_method_type(id)?);

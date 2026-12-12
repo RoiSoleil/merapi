@@ -342,6 +342,7 @@ pub struct Sources {
     pub module_infos:
         parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
     pub(crate) bridges: crate::bridges::BridgeCache,
+    pub(crate) ecj_cache: crate::ecj_verify::EcjCache,
     pub(crate) anon_claims: parking_lot::Mutex<FxHashMap<usize, AnonClaim>>,
     pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
@@ -1423,6 +1424,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),
+        ecj_cache: crate::ecj_verify::EcjCache::default(),
         anon_claims: parking_lot::Mutex::new(FxHashMap::default()),
         anon_first_sites: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
