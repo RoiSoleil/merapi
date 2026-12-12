@@ -7287,6 +7287,167 @@ fn ecj_lambda_missing_explicit_parameter_types_report_like_ecj() {
 }
 
 #[test]
+fn ecj_lambda_signature_mismatch_reports_sam_signature_and_missing_types() {
+    let m_int = "Lambda expression's signature does not match the signature of the functional interface method m(int)";
+    let cases: [(&str, Vec<&str>, &str, bool); 7] = [
+        (
+            "interface F { void m(int a); }\nclass X { F f = (x, y) -> {}; }\n",
+            vec![m_int],
+            "\t                ^^^^^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(int)",
+            false,
+        ),
+        (
+            "interface R { MissingP get(); }\nclass X { R r = (x) -> null; }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method get()",
+            ],
+            "\t                ^^^^^^^^^^^\nLambda expression's signature does not match the signature of the functional interface method get()",
+            false,
+        ),
+        (
+            "interface F { MissingR m() ; } class X { F f = (MissingQ o) -> null; }\n",
+            vec![
+                "MissingR cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method m()",
+                "This lambda expression refers to the missing type MissingR",
+                "MissingQ cannot be resolved to a type",
+            ],
+            "\t                                               ^^^^^^^^^^^^^^^^^^^^\nThis lambda expression refers to the missing type MissingR",
+            true,
+        ),
+        (
+            "interface F { void m() throws MissingT; } class X { F f = (MissingQ o) -> {}; }\n",
+            vec![
+                "MissingT cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method m()",
+                "This lambda expression refers to the missing type MissingT",
+                "MissingQ cannot be resolved to a type",
+            ],
+            "\t                                                          ^^^^^^^^^^^^^^^\nThis lambda expression refers to the missing type MissingT",
+            true,
+        ),
+        (
+            "interface F { MissingR m(int a); } class X { F f = (x, y) -> null; }\n",
+            vec![
+                "MissingR cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method m(int)",
+            ],
+            "\t                                                   ^^^^^^^^^^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(int)",
+            false,
+        ),
+        (
+            "interface F { void m(java.util.List<java.lang.String> a, O.Inner b); }\nclass O { static class Inner {} }\nclass X { F f = (x) -> {}; }\n",
+            vec![
+                "Lambda expression's signature does not match the signature of the functional interface method m(List<String>, O.Inner)",
+            ],
+            "\t                ^^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(List<String>, O.Inner)",
+            false,
+        ),
+        (
+            "interface F { void m(MissingP a); }\nclass X { F f = (x, y) -> null; }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method m(MissingP)",
+            ],
+            "\t                ^^^^^^^^^^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(MissingP)",
+            false,
+        ),
+    ];
+    for (source, expected, caret, has_missing) in cases {
+        let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+        let Some(jdk) = jdk::latest() else {
+            return;
+        };
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("X.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains(caret), "{text}");
+        assert_eq!(
+            text.contains("This lambda expression refers to the missing type"),
+            has_missing,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn ecj_lambda_signature_mismatch_renders_varargs_and_declarator_dimensions() {
+    let cases: [(&str, Vec<&str>, &str); 5] = [
+        (
+            "interface F { void m(MissingP... a); } class X { F f = () -> {}; }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method m(MissingP[])",
+            ],
+            "\t                                                       ^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(MissingP[])",
+        ),
+        (
+            "interface F { void m(MissingP[]... a); } class X { F f = () -> {}; }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method m(MissingP[][])",
+            ],
+            "\t                                                         ^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(MissingP[][])",
+        ),
+        (
+            "interface F { void m(String... a); } class X { F f = () -> {}; }\n",
+            vec![
+                "Lambda expression's signature does not match the signature of the functional interface method m(String[])",
+            ],
+            "\t                                                     ^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(String[])",
+        ),
+        (
+            "interface F { void m(String[]... a); } class X { F f = () -> {}; }\n",
+            vec![
+                "Lambda expression's signature does not match the signature of the functional interface method m(String[][])",
+            ],
+            "\t                                                       ^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(String[][])",
+        ),
+        (
+            "interface F { void m(MissingP a[]); } class X { F f = () -> {}; }\n",
+            vec![
+                "MissingP cannot be resolved to a type",
+                "Lambda expression's signature does not match the signature of the functional interface method m(MissingP[])",
+            ],
+            "\t                                                      ^^^^^\nLambda expression's signature does not match the signature of the functional interface method m(MissingP[])",
+        ),
+    ];
+    for (source, expected, caret) in cases {
+        let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+        let Some(jdk) = jdk::latest() else {
+            return;
+        };
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("X.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains(caret), "{text}");
+    }
+}
+
+#[test]
 fn ecj_type_without_declarator_reports_method_header_or_local_insertions() {
     let header = "Syntax error, insert \"Identifier (\" to complete MethodHeaderName";
     let method = "Syntax error, insert \")\" to complete MethodDeclaration";

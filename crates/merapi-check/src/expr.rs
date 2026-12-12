@@ -90,6 +90,8 @@ pub(crate) enum QualifiedSuper {
 struct EcjDeclAsts {
     ret: Option<ast::Type>,
     params: Vec<Option<ast::Type>>,
+    param_dims: Vec<usize>,
+    param_varargs: Vec<bool>,
     thrown: Vec<Option<ast::Type>>,
     bounds: std::collections::HashMap<String, Vec<ast::Type>>,
     scope_index: Option<usize>,
@@ -100,6 +102,8 @@ impl EcjDeclAsts {
         EcjDeclAsts {
             ret: None,
             params: Vec::new(),
+            param_dims: Vec::new(),
+            param_varargs: Vec::new(),
             thrown: Vec::new(),
             bounds: std::collections::HashMap::new(),
             scope_index: None,
@@ -2436,6 +2440,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.ecj_decl_asts_of(m)
     }
 
+    fn ecj_decl_params(&self, out: &mut EcjDeclAsts, params: Option<ast::ParameterList>) {
+        let Some(params) = params else {
+            return;
+        };
+        for p in params.params() {
+            out.params.push(p.ty());
+            out.param_dims.push(p.dims());
+            out.param_varargs.push(p.is_varargs());
+        }
+    }
+
+    fn ecj_record_component_params(&self, idx: usize, out: &mut EcjDeclAsts) {
+        out.params = self.ecj_record_component_tys(idx);
+        out.param_dims = vec![0; out.params.len()];
+        out.param_varargs = vec![false; out.params.len()];
+    }
+
     fn ecj_decl_asts_of(&self, m: MethodId) -> EcjDeclAsts {
         let mut out = EcjDeclAsts::empty();
         let Some(idx) = self.cx.sources.class_index(m.class) else {
@@ -2454,10 +2475,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 match members.get(*member) {
                     Some(ast::Member::MethodDecl(md)) => {
                         out.ret = md.return_type();
-                        out.params = md
-                            .parameters()
-                            .map(|pl| pl.params().map(|p| p.ty()).collect())
-                            .unwrap_or_default();
+                        self.ecj_decl_params(&mut out, md.parameters());
                         out.thrown = md
                             .throws_clause()
                             .map(|t| t.types().map(Some).collect())
@@ -2474,10 +2492,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     }
                     Some(ast::Member::ConstructorDecl(cd)) => {
-                        out.params = cd
-                            .parameters()
-                            .map(|pl| pl.params().map(|p| p.ty()).collect())
-                            .unwrap_or_default();
+                        self.ecj_decl_params(&mut out, cd.parameters());
                         out.thrown = cd
                             .throws_clause()
                             .map(|t| t.types().map(Some).collect())
@@ -2494,13 +2509,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     }
                     Some(ast::Member::CompactConstructorDecl(_)) => {
-                        out.params = self.ecj_record_component_tys(idx);
+                        self.ecj_record_component_params(idx, &mut out);
                     }
                     _ => {}
                 }
             }
             crate::enter::MethodSource::RecordCanonical => {
-                out.params = self.ecj_record_component_tys(idx);
+                self.ecj_record_component_params(idx, &mut out);
             }
             crate::enter::MethodSource::RecordAccessor { component } => {
                 out.ret = self
@@ -3311,6 +3326,172 @@ impl<'a, 'c> Attr<'a, 'c> {
             None,
         )
         .map(|(_, missing, _)| missing)
+    }
+
+    pub(crate) fn ecj_sam_short_signature(&self, method: MethodId, params: &[Type]) -> String {
+        let name = self
+            .model()
+            .method(method)
+            .map(|i| i.name.to_string())
+            .unwrap_or_default();
+        let decl = if self.cx.sources.class_index(method.class).is_some() {
+            self.ecj_decl_asts_of(method)
+        } else {
+            EcjDeclAsts::empty()
+        };
+        let parts: Vec<String> = params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let arrays = decl.param_dims.get(i).copied().unwrap_or(0)
+                    + usize::from(decl.param_varargs.get(i).copied().unwrap_or(false));
+                self.ecj_short_type_decl(
+                    p,
+                    decl.params.get(i).and_then(|o| o.as_ref()),
+                    true,
+                    &decl,
+                    arrays,
+                )
+            })
+            .collect();
+        format!("{name}({})", parts.join(", "))
+    }
+
+    fn ecj_short_type_decl(
+        &self,
+        ty: &Type,
+        ast_ty: Option<&ast::Type>,
+        generics: bool,
+        decl: &EcjDeclAsts,
+        arrays: usize,
+    ) -> String {
+        if arrays > 0 {
+            if let Type::Array(e) = ty {
+                let mut out = self.ecj_short_type_decl(e, ast_ty, generics, decl, arrays - 1);
+                out.push_str("[]");
+                return out;
+            }
+            let mut out = self.ecj_short_type_decl(ty, ast_ty, generics, decl, 0);
+            for _ in 0..arrays {
+                out.push_str("[]");
+            }
+            return out;
+        }
+        match ty {
+            Type::Primitive(p) => p.keyword().to_string(),
+            Type::Void => "void".to_string(),
+            Type::Class(c) => {
+                if crate::enter::is_unresolved_class(self.model(), c.class)
+                    || matches!(
+                        self.model().source(c.class),
+                        merapi_model::ClassSource::Missing
+                    )
+                    || crate::enter::is_bad_class_file(self.model(), c.class)
+                {
+                    return self.types().simple_name(c.class);
+                }
+                let ast_ct = match ast_ty {
+                    Some(ast::Type::ClassType(ct)) => Some(ct.clone()),
+                    _ => None,
+                };
+                let outer_ast = ast_ct
+                    .as_ref()
+                    .and_then(|ct| ct.qualifier())
+                    .map(ast::Type::ClassType);
+                let mut out = String::new();
+                let outer = c.outer.clone().or_else(|| {
+                    self.model()
+                        .complete(c.class)
+                        .ok()
+                        .and_then(|info| match info.nesting {
+                            merapi_model::Nesting::Member { outer } => Some(Type::class(outer)),
+                            _ => None,
+                        })
+                });
+                if let Some(outer) = &outer {
+                    let show =
+                        generics && self.cx.sources.has_outer_instance(self.model(), c.class);
+                    out.push_str(&self.ecj_short_type_decl(outer, outer_ast.as_ref(), show, decl, 0));
+                    out.push('.');
+                }
+                out.push_str(&self.types().simple_name(c.class));
+                if generics && !c.args.is_empty() {
+                    let ast_args: Vec<ast::Type> = ast_ct
+                        .as_ref()
+                        .and_then(|ct| ct.type_arguments())
+                        .map(|ta| ta.args().collect())
+                        .unwrap_or_default();
+                    out.push('<');
+                    for (i, arg) in c.args.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        out.push_str(&self.ecj_short_type_decl(arg, ast_args.get(i), true, decl, 0));
+                    }
+                    out.push('>');
+                }
+                out
+            }
+            Type::Array(e) => {
+                let inner = match ast_ty {
+                    Some(ast::Type::ArrayType(a)) => a.element(),
+                    _ => None,
+                };
+                let mut out = self.ecj_short_type_decl(e, inner.as_ref(), true, decl, 0);
+                out.push_str("[]");
+                out
+            }
+            Type::TypeVar(v) => {
+                <merapi_model::Model as merapi_model::TypeContext>::type_var(self.model(), *v)
+                    .map(|i| i.name.to_string())
+                    .unwrap_or_else(|| "?".to_string())
+            }
+            Type::Wildcard(w) => {
+                let bound_ast = match ast_ty {
+                    Some(ast::Type::WildcardType(w)) => w.bound(),
+                    _ => None,
+                };
+                match &**w {
+                    Wildcard::Unbounded => "?".to_string(),
+                    Wildcard::Extends(b) => {
+                        format!(
+                            "? extends {}",
+                            self.ecj_short_type_decl(b, bound_ast.as_ref(), true, decl, 0)
+                        )
+                    }
+                    Wildcard::Super(b) => {
+                        format!(
+                            "? super {}",
+                            self.ecj_short_type_decl(b, bound_ast.as_ref(), true, decl, 0)
+                        )
+                    }
+                }
+            }
+            Type::Error => {
+                let scope = decl
+                    .scope_index
+                    .map(|idx| self.cx.sources.type_scope(self.model(), idx));
+                if let (Some(a), Some(scope)) = (ast_ty, scope.as_ref())
+                    && self.cx.sources.options.ecj.active
+                {
+                    let preserved = scope.ecj_preserved_type(a);
+                    if !matches!(preserved, Type::Error) {
+                        return self.ecj_short_type_decl(&preserved, Some(a), generics, decl, 0);
+                    }
+                    let (names, _) = scope.ecj_missing_type_names(a);
+                    if let Some(name) = names.first() {
+                        return name.as_str().to_string();
+                    }
+                }
+                if let Some(a) = ast_ty
+                    && let Some(name) = ast_last_ident(a)
+                {
+                    return name;
+                }
+                "<any>".to_string()
+            }
+            other => self.display(other),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

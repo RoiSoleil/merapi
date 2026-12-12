@@ -964,11 +964,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             && l.parameters()
                 .iter()
                 .any(|p| p.ty().is_some() && p.name().is_none());
-        if nparams != info.desc.params.len() && !unnamed_typed {
-            let frag = self.wrong_arity(&info.target);
-            self.functional_error(at_target, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
-            return self.recover_lambda(l);
-        }
         let sam = if self.cx.sources.options.ecj.active && !self.speculative {
             self.functional_class(&info.target).and_then(|c| {
                 self.types()
@@ -978,6 +973,26 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             None
         };
+        if nparams != info.desc.params.len() && !unnamed_typed {
+            let frag = self.wrong_arity(&info.target);
+            let mut ecj = String::from(
+                "Lambda expression's signature does not match the signature of the functional interface method",
+            );
+            if let Some(mid) = sam {
+                ecj.push(' ');
+                ecj.push_str(&self.ecj_sam_short_signature(mid, &info.desc.params));
+            }
+            self.functional_error(at_target, &frag, &ecj);
+            if explicit.is_some()
+                && !self.speculative
+                && let Some(mid) = sam
+                && let Some(missing) =
+                    self.ecj_lambda_missing(mid, &[], &[], &info.desc.ret, &info.desc.throws)
+            {
+                self.error(messages::MISSING_TYPE_IN_LAMBDA, at_target, &[missing]);
+            }
+            return self.recover_lambda(l);
+        }
         if let Some(mid) = sam {
             let asts: Vec<Option<ast::Type>> = l.parameters().iter().map(|p| p.ty()).collect();
             let missing = match &explicit {
