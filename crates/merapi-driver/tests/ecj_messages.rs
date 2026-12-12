@@ -2420,6 +2420,104 @@ fn ecj_release_below_host_with_release_only_system_fails_to_init_packages() {
 }
 
 #[test]
+fn ecj_system_failure_without_classpath_has_no_pending_errors() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    if jdk.feature <= 8 {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::write(root.join("Hello.java"), "public class Hello {}\n").unwrap();
+    let home = root.join("fakehome");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("release"),
+        format!("JAVA_VERSION=\"{}\"\n", jdk.feature),
+    )
+    .unwrap();
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    let home_text = home.display().to_string();
+    let invalid_home = format!("invalid location for system libraries: {home_text}\n");
+    let failed_home = format!("Failed to init packages for {home_text}{sep}lib{sep}jrt-fs.jar\n");
+    let feature = jdk.feature.to_string();
+    let cases: Vec<(Vec<&str>, &str, String)> = vec![
+        (vec!["--system", &home_text], "", invalid_home.clone()),
+        (
+            vec!["--release", "8", "--system", &home_text],
+            "",
+            failed_home.clone(),
+        ),
+        (
+            vec!["--release", &feature, "--system", &home_text],
+            "",
+            invalid_home.clone(),
+        ),
+        (
+            vec!["-warn:bogus", "--system", &home_text],
+            "",
+            invalid_home.clone(),
+        ),
+        (
+            vec!["--release", "8", "-warn:bogus", "--system", &home_text],
+            "",
+            failed_home.clone(),
+        ),
+        (
+            vec!["-cp", "nosuch.jar", "--system", &home_text],
+            "",
+            invalid_home.clone(),
+        ),
+        (
+            vec![
+                "-encoding",
+                "UTF-8",
+                "-encoding",
+                "ISO-8859-1",
+                "--system",
+                &home_text,
+            ],
+            "Found encoding ISO-8859-1. A different encoding was specified: UTF-8\n",
+            invalid_home.clone(),
+        ),
+        (vec!["-cp", ".", "--system", &home_text], "", invalid_home),
+        (
+            vec!["--system", "nosuchhome"],
+            "",
+            "invalid location for system libraries: nosuchhome\n".to_string(),
+        ),
+        (
+            vec!["-warn:bogus", "--system", "nosuchhome"],
+            "",
+            "invalid location for system libraries: nosuchhome\n".to_string(),
+        ),
+        (
+            vec!["--system", "none"],
+            "",
+            "invalid location for system libraries: none\n".to_string(),
+        ),
+    ];
+    for (args, stdout, stderr) in &cases {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env_remove("CLASSPATH")
+            .arg("--mode=ecj")
+            .args(args)
+            .arg("Hello.java")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout).into_owned();
+        let err = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(255), "{args:?}: {out}{err}");
+        assert_eq!(&out, stdout, "{args:?}");
+        assert_eq!(&err, stderr, "{args:?}");
+    }
+}
+
+#[test]
 fn ecj_system_path_forms_match_java_file_paths() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

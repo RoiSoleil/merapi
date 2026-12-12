@@ -373,8 +373,16 @@ pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
             for message in &config.warnings {
                 let _ = writeln!(out.stdout, "{message}");
             }
-            for message in &config.pending_errors {
-                let _ = writeln!(out.stderr, "{message}");
+            let system_invalid = config.system.as_deref().is_some_and(|home| {
+                home != "none" && !crate::pipeline::valid_system(std::path::Path::new(home))
+            });
+            if !system_invalid {
+                if let Some(message) = &config.multiple_encodings {
+                    let _ = writeln!(out.stdout, "{message}");
+                }
+                for message in &config.pending_errors {
+                    let _ = writeln!(out.stderr, "{message}");
+                }
             }
             Prepared::Compile(javac_args(&config, &merapi_flags), Box::new(config))
         }

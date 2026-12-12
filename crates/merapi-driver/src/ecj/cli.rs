@@ -90,6 +90,7 @@ pub struct Config {
     pub ignore_optional_folders: Vec<String>,
     pub pending_errors: Vec<String>,
     pub warnings: Vec<String>,
+    pub multiple_encodings: Option<String>,
     pub emacs: bool,
     pub processing: Vec<String>,
 }
@@ -131,6 +132,7 @@ impl Config {
             ignore_optional_folders: Vec::new(),
             pending_errors: Vec::new(),
             warnings: Vec::new(),
+            multiple_encodings: None,
             emacs: false,
             processing: Vec::new(),
         }
@@ -1058,9 +1060,7 @@ fn configure_with(
     if specified_encodings.len() > 1 {
         let all = sorted_encodings(&specified_encodings);
         let current = config.get(ENCODING).to_string();
-        config
-            .warnings
-            .push(bind("configure.multipleencodings", &[&current, &all]));
+        config.multiple_encodings = Some(bind("configure.multipleencodings", &[&current, &all]));
     }
     Ok(config)
 }
