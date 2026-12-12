@@ -673,7 +673,7 @@ pub const INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION: MessageKey = MessageKey {
 };
 
 pub const INSERT_PAREN_TO_COMPLETE_CTOR_DECLARATION: MessageKey = MessageKey {
-    code: "M1168",
+    code: "M1177",
     merapi: "expected ')' to complete the constructor declaration",
     javac: "insert \")\" to complete ConstructorDeclaration",
     ecj: "Syntax error, insert \")\" to complete ConstructorDeclaration",
@@ -681,7 +681,7 @@ pub const INSERT_PAREN_TO_COMPLETE_CTOR_DECLARATION: MessageKey = MessageKey {
 };
 
 pub const INSERT_VAR_DECL_ID_TO_COMPLETE_SINGLE_VAR_DECLARATOR: MessageKey = MessageKey {
-    code: "M1169",
+    code: "M1178",
     merapi: "expected a variable declarator id to complete the single variable declarator",
     javac: "insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator",
     ecj: "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator",
@@ -689,7 +689,7 @@ pub const INSERT_VAR_DECL_ID_TO_COMPLETE_SINGLE_VAR_DECLARATOR: MessageKey = Mes
 };
 
 pub const INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1: MessageKey = MessageKey {
-    code: "M1170",
+    code: "M1179",
     merapi: "expected '>' to complete the reference type",
     javac: "insert \">\" to complete ReferenceType1",
     ecj: "Syntax error, insert \">\" to complete ReferenceType1",
@@ -697,7 +697,7 @@ pub const INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1: MessageKey = MessageKey {
 };
 
 pub const INSERT_VAR_DECLARATORS_TO_COMPLETE_LOCAL_VAR_DECL: MessageKey = MessageKey {
-    code: "M1171",
+    code: "M1180",
     merapi: "expected variable declarators to complete the local variable declaration",
     javac: "insert \"VariableDeclarators\" to complete LocalVariableDeclaration",
     ecj: "Syntax error, insert \"VariableDeclarators\" to complete LocalVariableDeclaration",
@@ -705,7 +705,7 @@ pub const INSERT_VAR_DECLARATORS_TO_COMPLETE_LOCAL_VAR_DECL: MessageKey = Messag
 };
 
 pub const INSERT_PAREN_TO_COMPLETE_MODIFIERS: MessageKey = MessageKey {
-    code: "M1172",
+    code: "M1181",
     merapi: "expected ')' to complete the modifiers",
     javac: "insert \")\" to complete Modifiers",
     ecj: "Syntax error, insert \")\" to complete Modifiers",
