@@ -2328,6 +2328,7 @@ pub fn compile(
             source: debug.source,
             value_classes: lang.value_classes(),
             string_concat_inline: options.string_concat_inline,
+            ecj: options.ecj.is_some(),
         };
         let output_dir = options.output_dir.clone();
         let no_output = options.ecj.as_ref().is_some_and(|ecj| {

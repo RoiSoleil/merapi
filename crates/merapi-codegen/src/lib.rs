@@ -23,6 +23,7 @@ pub struct CodegenOptions {
     pub source: bool,
     pub value_classes: bool,
     pub string_concat_inline: bool,
+    pub ecj: bool,
 }
 
 fn generate_module(
@@ -415,7 +416,12 @@ pub fn generate(
             .unwrap_or_default();
         let mut method_default = Vec::new();
         if matches!(method_annos.first(), Some(Attr::AnnotationDefault(_))) {
-            method_default.push(method_annos.remove(0));
+            let default = method_annos.remove(0);
+            if opts.ecj {
+                method_annos.push(default);
+            } else {
+                method_default.push(default);
+            }
         }
         if m.flags.contains(Flags::SYNTHETIC) && m.name.as_str().starts_with("lambda$") {
             let compounds: Vec<merapi_check::annotate::TypeCompound> = if m.param_annos.is_empty() {
