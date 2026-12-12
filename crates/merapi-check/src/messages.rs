@@ -3471,3 +3471,27 @@ pub const MISSING_TYPE_FOR_INFERENCE: MessageKey = MessageKey {
     ecj: "Inference for this invocation of method {1}({2}) from the type {0} refers to the missing type {3}",
     raw: "",
 };
+
+pub const BOUND_MISMATCH_METHOD: MessageKey = MessageKey {
+    code: "M3057",
+    merapi: "Bound mismatch: The generic method {0}({1}) of type {2} is not applicable for the arguments ({3}). The inferred type {4} is not a valid substitute for the bounded parameter <{5} extends {6}>",
+    javac: "Bound mismatch: The generic method {0}({1}) of type {2} is not applicable for the arguments ({3}). The inferred type {4} is not a valid substitute for the bounded parameter <{5} extends {6}>",
+    ecj: "Bound mismatch: The generic method {0}({1}) of type {2} is not applicable for the arguments ({3}). The inferred type {4} is not a valid substitute for the bounded parameter <{5} extends {6}>",
+    raw: "",
+};
+
+pub const BOUND_MISMATCH_CONSTRUCTOR: MessageKey = MessageKey {
+    code: "M3058",
+    merapi: "Bound mismatch: The generic constructor {0}({1}) of type {2} is not applicable for the arguments ({3}). The inferred type {4} is not a valid substitute for the bounded parameter <{5} extends {6}>",
+    javac: "Bound mismatch: The generic constructor {0}({1}) of type {2} is not applicable for the arguments ({3}). The inferred type {4} is not a valid substitute for the bounded parameter <{5} extends {6}>",
+    ecj: "Bound mismatch: The generic constructor {0}({1}) of type {2} is not applicable for the arguments ({3}). The inferred type {4} is not a valid substitute for the bounded parameter <{5} extends {6}>",
+    raw: "",
+};
+
+pub const BOUND_CANNOT_BE_ARRAY: MessageKey = MessageKey {
+    code: "M3059",
+    merapi: "The array type {0} cannot be used as a type parameter bound",
+    javac: "The array type {0} cannot be used as a type parameter bound",
+    ecj: "The array type {0} cannot be used as a type parameter bound",
+    raw: "",
+};

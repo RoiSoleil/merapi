@@ -4634,6 +4634,14 @@ impl Sources {
                     continue;
                 }
                 let at = node_span(file, crate::attr::start(b.syntax()), b.syntax());
+                if matches!(ty, Type::Array(_)) && self.options.ecj.active {
+                    diagnostics.push(
+                        Diagnostic::error(messages::BOUND_CANNOT_BE_ARRAY)
+                            .arg(Types::new(scope.model, &self.syms).display(&ty))
+                            .at(at),
+                    );
+                    continue;
+                }
                 if j == 0 {
                     match &ty {
                         Type::TypeVar(_) => {
@@ -6769,7 +6777,12 @@ impl TypeScope<'_> {
         match ty {
             ast::Type::ArrayType(a) => match a.element() {
                 Some(e) => {
-                    let inner = self.ecj_lenient_type(&e, diagnostics);
+                    let inner = if matches!(e, ast::Type::PrimitiveType(_) | ast::Type::VoidType(_))
+                    {
+                        self.with_force_preserve(|| self.resolve_type(&e, diagnostics))
+                    } else {
+                        self.ecj_lenient_type(&e, diagnostics)
+                    };
                     if matches!(inner, Type::Error) {
                         Type::Error
                     } else {
