@@ -163,7 +163,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.state = state.clone();
         self.state.push(pushed);
         self.alive = true;
-        self.sync_binding_ranges(label);
+        self.sync_var_ranges(label);
         self.frame_here(label);
         (label, self.insns)
     }
@@ -592,7 +592,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.bound.insert(label);
         self.state = state.clone();
         self.alive = true;
-        self.sync_binding_ranges(label);
+        self.sync_var_ranges(label);
         self.frame_here(label);
     }
 
@@ -1199,8 +1199,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if ranges.is_empty() {
             return;
         }
-        let prev_handler = self.pattern_handler;
-        self.pattern_handler = true;
         let skip: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
         let throwable = Symbol::intern("java/lang/Throwable");
         let handler = self.entry_with(state, VT::Ref(throwable));
@@ -1240,6 +1238,5 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.alive = false;
         self.close_scope(saved);
         self.resolve(skip);
-        self.pattern_handler = prev_handler;
     }
 }

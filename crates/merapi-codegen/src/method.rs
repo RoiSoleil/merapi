@@ -196,8 +196,6 @@ pub struct MethodGen<'a, 'u> {
     pub init_redirects: Vec<(MemberRef, u16, Type)>,
     ctor_pos: TextSize,
     segment_group: u32,
-    has_bindings: bool,
-    pattern_handler: bool,
     stored: Vec<bool>,
     suppress_seal: usize,
     unwind_twr_nullable: bool,
@@ -385,8 +383,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             init_redirects: Vec::new(),
             ctor_pos: TextSize::from(0),
             segment_group: 0,
-            has_bindings: false,
-            pattern_handler: false,
             stored: Vec::new(),
             suppress_seal: 0,
             unwind_twr_nullable: false,
@@ -637,9 +633,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let descriptor = var.ty.erasure(model).descriptor(model);
             let signature = merapi_check::needs_signature(&var.ty).then(|| var.ty.signature(model));
             let name = var.name;
-            let mut pushed_tracked = false;
             if let Some(scope) = self.scopes.last_mut() {
-                pushed_tracked = matches!(var.kind, VarKind::Binding | VarKind::PreservedBinding);
                 scope.push(OpenVar {
                     slot,
                     start,
@@ -664,9 +658,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         _ => None,
                     },
                 });
-            }
-            if pushed_tracked {
-                self.has_bindings = true;
             }
         }
         slot
@@ -736,18 +727,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         (self.next_reg, self.lvar.len())
     }
 
-    fn sync_binding_ranges(&mut self, at: Label) {
-        if !self.has_bindings && !self.pattern_handler {
-            return;
-        }
+    fn sync_var_ranges(&mut self, at: Label) {
         let mut actions: Vec<(usize, usize, bool)> = Vec::new();
         for (si, scope) in self.scopes.iter().enumerate() {
             for (vi, v) in scope.iter().enumerate() {
-                if !matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding)
-                    && !self.pattern_handler
-                {
-                    continue;
-                }
                 let defined = self.state.is_defined(v.slot as usize);
                 if v.open_range.is_some() && !defined {
                     actions.push((si, vi, false));
@@ -1272,7 +1255,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.state = st;
             self.alive = true;
         }
-        self.sync_binding_ranges(label);
+        self.sync_var_ranges(label);
         let _ = count;
         if count > 0 || self.frames.last().is_some_and(|f| f.1 == self.insns) {
             self.frame_here(label);
@@ -2013,14 +1996,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             if is_wide(ty) {
                 self.state.define(slot as usize + 1, false);
             }
-            let here_needed = self
-                .scopes
-                .iter()
-                .flatten()
-                .any(|v| v.slot == slot && !self.bound.contains(&v.start));
+            let here_needed = self.scopes.iter().flatten().any(|v| {
+                v.slot == slot
+                    && (v.open_range.is_none()
+                        && (!self.bound.contains(&v.start) || !v.ranges.is_empty()))
+            });
             if here_needed {
                 let label = self.here();
-                let _ = label;
                 let pending: Vec<Label> = self
                     .scopes
                     .iter()
@@ -2037,7 +2019,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         && scope.open_range.is_none()
                         && self.bound.contains(&scope.start)
                     {
-                        scope.open_range = Some((scope.start, self.insns));
+                        let start = if scope.ranges.is_empty() {
+                            scope.start
+                        } else {
+                            label
+                        };
+                        scope.open_range = Some((start, self.insns));
                     }
                 }
             }
