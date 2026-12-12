@@ -1003,6 +1003,7 @@ impl Attr<'_, '_> {
                     module,
                     &package,
                     self.span_at(crate::attr::pref(site_node), site_node),
+                    !self.constant_only,
                 ) {
                     if !self.constant_only {
                         self.diags.push(d);

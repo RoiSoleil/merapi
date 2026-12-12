@@ -157,11 +157,20 @@ pub fn invisible_package(
     from: ModuleId,
     package: &str,
     at: Span,
+    record: bool,
 ) -> Option<Diagnostic> {
     if !model.is_modular() {
         return None;
     }
     let access = model.package_access(from, package)?;
+    let owner = match access {
+        PackageAccess::DoesNotRead(owner)
+        | PackageAccess::NotExported(owner)
+        | PackageAccess::NotExportedTo(owner) => owner,
+    };
+    if record {
+        model.note_recovered(from, owner);
+    }
     let dotted = package.replace('/', ".");
     let unnamed = from == ModuleId::UNNAMED;
     let name = |m: ModuleId| model.module_name(m).to_string();
@@ -231,7 +240,7 @@ fn resolve_name(
         .files
         .iter()
         .any(|f| f.module == module && f.package.as_str() == prefix);
-    if let Some(d) = invisible_package(model, module, &prefix, at) {
+    if let Some(d) = invisible_package(model, module, &prefix, at, true) {
         diagnostics.push(d);
     } else if has_sources || model.package_exists(model.lookup_package(module, &prefix)) {
         diagnostics.push(

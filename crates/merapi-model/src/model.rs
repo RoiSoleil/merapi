@@ -241,6 +241,7 @@ pub struct Model {
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
+    recovered_modules: parking_lot::Mutex<FxHashSet<ModuleId>>,
 }
 
 const SPECULATED_READ: u64 = u64::MAX - 1;
@@ -468,6 +469,7 @@ impl Model {
             unnamed_reads_module_path: options.unnamed_reads_module_path,
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
+            recovered_modules: parking_lot::Mutex::new(FxHashSet::default()),
         })
     }
 
@@ -1675,6 +1677,27 @@ impl Model {
             .any(|dir| dir.has_files(&package.replace('.', "/")))
     }
 
+    pub fn note_recovered(&self, from: ModuleId, owner: ModuleId) {
+        if !self.modular
+            || owner == from
+            || owner == ModuleId::UNNAMED
+            || self.module_kind(owner) == ModuleKind::Source
+        {
+            return;
+        }
+        let graph = self.graph();
+        if graph.modules.contains(&owner)
+            || graph.modules.iter().any(|&m| {
+                matches!(
+                    self.module_kind(m),
+                    ModuleKind::Binary | ModuleKind::Automatic
+                )
+            })
+        {
+            self.recovered_modules.lock().insert(owner);
+        }
+    }
+
     pub fn package_access(&self, from: ModuleId, package: &str) -> Option<PackageAccess> {
         if !self.modular {
             return None;
@@ -2135,6 +2158,23 @@ impl Model {
     }
 
     pub fn completed_modules(&self, roots: &[ModuleId], whole_graph: bool) -> Vec<ModuleId> {
+        self.collect_completed(roots, whole_graph, false)
+    }
+
+    pub fn recovered_completed_modules(
+        &self,
+        roots: &[ModuleId],
+        whole_graph: bool,
+    ) -> Vec<ModuleId> {
+        self.collect_completed(roots, whole_graph, true)
+    }
+
+    fn collect_completed(
+        &self,
+        roots: &[ModuleId],
+        whole_graph: bool,
+        recovered_only: bool,
+    ) -> Vec<ModuleId> {
         if !self.modular {
             return Vec::new();
         }
@@ -2172,19 +2212,18 @@ impl Model {
         }
         let mut seen = FxHashSet::default();
         let mut out = Vec::new();
-        let visit_all =
-            |model: &Model, seen: &mut FxHashSet<ModuleId>, out: &mut Vec<ModuleId>| {
-                let mut all: Vec<ModuleId> = model.graph().modules.iter().copied().collect();
-                all.sort_by(|&a, &b| {
-                    model
-                        .module_name(a)
-                        .as_str()
-                        .cmp(model.module_name(b).as_str())
-                });
-                for m in all {
-                    visit(model, m, seen, out);
-                }
-            };
+        let visit_all = |model: &Model, seen: &mut FxHashSet<ModuleId>, out: &mut Vec<ModuleId>| {
+            let mut all: Vec<ModuleId> = model.graph().modules.iter().copied().collect();
+            all.sort_by(|&a, &b| {
+                model
+                    .module_name(a)
+                    .as_str()
+                    .cmp(model.module_name(b).as_str())
+            });
+            for m in all {
+                visit(model, m, seen, out);
+            }
+        };
         if whole_graph && !roots.contains(&ModuleId::UNNAMED) {
             for module in self.transitive_closure_order(roots) {
                 visit(self, module, &mut seen, &mut out);
@@ -2210,7 +2249,20 @@ impl Model {
                 visit_all(self, &mut seen, &mut out);
             }
         }
-        out
+        if !recovered_only {
+            return out;
+        }
+        let mut recovered: Vec<ModuleId> = self.recovered_modules.lock().iter().copied().collect();
+        recovered.sort_by(|&a, &b| {
+            self.module_name(a)
+                .as_str()
+                .cmp(self.module_name(b).as_str())
+        });
+        let mut extra = Vec::new();
+        for module in recovered {
+            visit(self, module, &mut seen, &mut extra);
+        }
+        extra
     }
 
     pub fn accessible_exporters(&self, module: ModuleId, package: Symbol) -> Vec<ModuleId> {

@@ -1467,6 +1467,7 @@ pub fn compile(
                 }
             }
         }
+        let (clash_roots, clash_spanned) = crate::modules::clash_roots(&model, &units);
         let mut structure = setup.diagnostics.clone();
         structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
         structure.extend(crate::modules::structure_diagnostics(
@@ -1541,6 +1542,13 @@ pub fn compile(
             && options.should_stop.should_stop(CompileState::Attr, true)
         {
             reporter.flush();
+            reporter.emit(&crate::modules::recovered_module_clash_diagnostics(
+                options,
+                &model,
+                &clash_roots,
+                &clash_spanned,
+                lint_javac >= 26,
+            ));
             reporter.emit(&drain_newer(&model, options));
             return reporter.finish();
         }
@@ -1675,6 +1683,13 @@ pub fn compile(
         reporter.emit(&merge_enter_newer(&sources_db, &header_diags, enter_newer));
         reporter.times.mark("complete");
         if enter_only {
+            reporter.emit(&crate::modules::recovered_module_clash_diagnostics(
+                options,
+                &model,
+                &clash_roots,
+                &clash_spanned,
+                lint_javac >= 26,
+            ));
             reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
             reporter.emit(&drain_newer(&model, options));
             reporter.emit(&held_newer.into_iter().map(|(_, d)| d).collect::<Vec<_>>());
@@ -2223,6 +2238,13 @@ pub fn compile(
             reporter.emit(&late);
         }
         reporter.drain_late();
+        reporter.emit(&crate::modules::recovered_module_clash_diagnostics(
+            options,
+            &model,
+            &clash_roots,
+            &clash_spanned,
+            lint_javac >= 26,
+        ));
         if (reporter.error_count() > 0 && options.ecj.is_none()) || reporter.late_failed() {
             reporter.times.mark("report");
             reporter.emit(&drain_newer(&model, options));

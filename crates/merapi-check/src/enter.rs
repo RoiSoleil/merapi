@@ -1894,6 +1894,7 @@ impl Sources {
                             file.module,
                             &package,
                             package_at(texts.len()),
+                            true,
                         )
                         .unwrap_or_else(|| {
                             Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
@@ -1985,6 +1986,7 @@ impl Sources {
                         file.module,
                         &package,
                         package_at(class_segments - 1),
+                        true,
                     )
                 {
                     scope.diagnostics.push(d);
@@ -6747,6 +6749,7 @@ impl TypeScope<'_> {
                             file_data.module,
                             &package,
                             package_at,
+                            true,
                         ) {
                             diagnostics.push(d);
                         } else if !self.model.package_exists(pid) && !has_sources {

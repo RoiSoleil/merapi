@@ -788,6 +788,7 @@ impl Attr<'_, '_> {
                             module,
                             &package,
                             package_at,
+                            true,
                         ) {
                             self.diags.push(d);
                         } else if !self.model().package_exists(pid) && !has_sources {

@@ -1008,6 +1008,7 @@ errors/nested-call-eager-capture-once
 modules/package-clash-add-modules
 modules/package-clash-add-modules-multiple
 modules/package-clash-binary-requires
+modules/package-clash-recovered-mention
 errors/bad-class-file-param-null-generic-priv-direct
 errors/bad-class-file-param-null-generic-priv-scalar-x
 errors/bad-class-file-param-null-generic-pkg-direct
