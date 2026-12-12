@@ -1132,6 +1132,7 @@ errors/bad-class-file-param-null-generic-scalar-bound-deferred-reqnn-cond-qL-x
 errors/cant-apply-poly-arg-found
 errors/cant-apply-poly-upper-order
 modules/package-clash-add-modules
+modules/package-clash-add-modules-multiple
 modules/package-clash-binary-requires
 errors/bad-class-file-param-null-generic-priv-direct
 errors/bad-class-file-param-null-generic-priv-scalar-x

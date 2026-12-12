@@ -996,6 +996,7 @@ errors/fbounded-uninferred-vars
 errors/nested-call-captured-arg-bounds
 errors/nested-call-eager-capture-once
 modules/package-clash-add-modules
+modules/package-clash-add-modules-multiple
 modules/package-clash-binary-requires
 errors/bad-class-file-param-null-generic-priv-direct
 errors/bad-class-file-param-null-generic-priv-scalar-x

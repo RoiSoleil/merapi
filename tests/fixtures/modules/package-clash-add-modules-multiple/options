@@ -1,0 +1,3 @@
+--module-path libs
+--add-modules c1,c2,c3
+--module-source-path src

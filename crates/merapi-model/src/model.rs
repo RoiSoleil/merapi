@@ -1977,6 +1977,163 @@ impl Model {
         out
     }
 
+    fn transitive_closure_order(&self, roots: &[ModuleId]) -> Vec<ModuleId> {
+        let mut distinct: Vec<String> = Vec::new();
+        if !self.module_options.add_modules.is_empty() {
+            let joined = self.module_options.add_modules.join(",");
+            let parts: Vec<String> = if joined.contains(',') {
+                let mut split: Vec<String> = joined.split(',').map(str::to_string).collect();
+                while split.last().is_none_or(|part| part.is_empty()) {
+                    split.pop();
+                }
+                split
+            } else {
+                vec![joined]
+            };
+            let mut seen_names = FxHashSet::default();
+            for part in parts {
+                if seen_names.insert(part.clone()) {
+                    distinct.push(part);
+                }
+            }
+        }
+        fn spread(name: &str) -> u32 {
+            let mut hash: u32 = 0;
+            for unit in name.encode_utf16() {
+                hash = hash.wrapping_mul(31).wrapping_add(u32::from(unit));
+            }
+            hash ^ (hash >> 16)
+        }
+        fn grow(bins: Vec<Vec<String>>, capacity: usize) -> Vec<Vec<String>> {
+            let mut grown: Vec<Vec<String>> = (0..capacity * 2).map(|_| Vec::new()).collect();
+            for (index, bin) in bins.into_iter().enumerate() {
+                for name in bin {
+                    let target = if spread(&name) as usize & capacity == 0 {
+                        index
+                    } else {
+                        index + capacity
+                    };
+                    grown[target].push(name);
+                }
+            }
+            grown
+        }
+        let mut bins: Vec<Vec<String>> = Vec::new();
+        let mut capacity = 0usize;
+        let mut threshold = 0usize;
+        let mut size = 0usize;
+        for name in distinct {
+            if bins.is_empty() {
+                capacity = 16;
+                threshold = 12;
+                bins = (0..capacity).map(|_| Vec::new()).collect();
+            }
+            let index = spread(&name) as usize & (capacity - 1);
+            let bin_len = bins[index].len();
+            bins[index].push(name);
+            if bin_len >= 8 && capacity < 64 {
+                bins = grow(bins, capacity);
+                capacity *= 2;
+                threshold = capacity * 3 / 4;
+            }
+            size += 1;
+            if size > threshold {
+                bins = grow(bins, capacity);
+                capacity *= 2;
+                threshold = capacity * 3 / 4;
+            }
+        }
+        distinct = bins.into_iter().flatten().collect();
+        let mut enabled: Vec<ModuleId> = Vec::new();
+        for &root in roots {
+            if !enabled.contains(&root) {
+                enabled.push(root);
+            }
+        }
+        for name in &distinct {
+            let found: Vec<ModuleId> = match name.as_str() {
+                modules::ALL_SYSTEM => self
+                    .modules()
+                    .filter(|&m| self.is_system_module(m))
+                    .collect(),
+                modules::ALL_MODULE_PATH => self
+                    .modules()
+                    .filter(|&m| {
+                        matches!(
+                            self.module_kind(m),
+                            ModuleKind::Binary | ModuleKind::Automatic
+                        ) && !self.is_system_module(m)
+                    })
+                    .collect(),
+                _ if !modules::is_module_name(name) => Vec::new(),
+                _ => self.module(name).into_iter().collect(),
+            };
+            for module in found {
+                if !enabled.contains(&module) {
+                    enabled.push(module);
+                }
+            }
+        }
+        let mut primary: Vec<ModuleId> = Vec::new();
+        let mut secondary: Vec<ModuleId> = Vec::new();
+        for &module in &enabled {
+            if roots.contains(&module) {
+                primary.push(module);
+            } else {
+                secondary.push(module);
+            }
+        }
+        let mut out: Vec<ModuleId> = Vec::new();
+        let mut seen = FxHashSet::default();
+        if let Some(base) = self.module("java.base")
+            && seen.insert(base)
+        {
+            out.push(base);
+        }
+        while let Some((current, is_primary)) = primary
+            .pop()
+            .map(|m| (m, true))
+            .or_else(|| secondary.pop().map(|m| (m, false)))
+        {
+            if !self.in_graph(current) || !seen.insert(current) {
+                continue;
+            }
+            out.push(current);
+            if current == ModuleId::UNNAMED || self.module_kind(current) == ModuleKind::Automatic {
+                continue;
+            }
+            let Ok(Some(info)) = self.module_info(current) else {
+                continue;
+            };
+            for require in &info.requires {
+                if require.module.as_str() == "java.base" {
+                    continue;
+                }
+                let Some(dep) = self.module(require.module.as_str()) else {
+                    continue;
+                };
+                if !self.in_graph(dep) {
+                    continue;
+                }
+                let transitive = require.flags.contains(crate::Flags(0x0020));
+                if (transitive && is_primary) || roots.contains(&current) {
+                    primary.push(dep);
+                } else {
+                    secondary.push(dep);
+                }
+            }
+        }
+        if seen.insert(ModuleId::UNNAMED) {
+            out.push(ModuleId::UNNAMED);
+        }
+        for module in self.modules() {
+            if self.graph().modules.contains(&module) && seen.insert(module) {
+                out.push(module);
+            }
+        }
+        out
+    }
+
     pub fn completed_modules(&self, roots: &[ModuleId], whole_graph: bool) -> Vec<ModuleId> {
         if !self.modular {
             return Vec::new();
@@ -2028,7 +2185,11 @@ impl Model {
                     visit(model, m, seen, out);
                 }
             };
-        if whole_graph || roots.contains(&ModuleId::UNNAMED) {
+        if whole_graph && !roots.contains(&ModuleId::UNNAMED) {
+            for module in self.transitive_closure_order(roots) {
+                visit(self, module, &mut seen, &mut out);
+            }
+        } else if whole_graph || roots.contains(&ModuleId::UNNAMED) {
             visit_all(self, &mut seen, &mut out);
         } else {
             for &root in roots {
