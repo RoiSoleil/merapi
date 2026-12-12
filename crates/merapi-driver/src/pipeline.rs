@@ -2280,8 +2280,8 @@ pub fn compile(
         };
         let output_dir = options.output_dir.clone();
         let no_output = options.ecj.as_ref().is_some_and(|ecj| {
-            (ecj.no_output() && ecj.module_source_path.is_none())
-                || (ecj.module_source_path.is_some() && ecj.destination.is_none())
+            (ecj.no_output() && !ecj.has_module_source_path())
+                || (ecj.has_module_source_path() && ecj.destination.is_none())
         });
         let created_dirs: std::sync::Mutex<std::collections::HashSet<PathBuf>> =
             std::sync::Mutex::new(std::collections::HashSet::new());

@@ -206,7 +206,7 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
     let mut out = vec!["--mode=ecj".to_string()];
     out.extend(merapi_flags.iter().cloned());
     if let Some(dest) = &config.destination
-        && (!config.no_output() || config.module_source_path.is_some())
+        && (!config.no_output() || config.has_module_source_path())
     {
         out.extend(["-d".to_string(), dest.clone()]);
     }
@@ -237,7 +237,9 @@ pub fn javac_args(config: &Config, merapi_flags: &[String]) -> Vec<String> {
     if let Some(path) = &config.module_path {
         out.extend(["--module-path".to_string(), path.clone()]);
     }
-    if let Some(path) = &config.module_source_path {
+    if config.has_module_source_path()
+        && let Some(path) = &config.module_source_path
+    {
         out.extend(["--module-source-path".to_string(), path.clone()]);
     }
     if let Some(system) = &config.system {

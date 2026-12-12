@@ -148,6 +148,12 @@ impl Config {
         self.destination.as_deref() == Some(NONE)
     }
 
+    pub fn has_module_source_path(&self) -> bool {
+        self.module_source_path
+            .as_deref()
+            .is_some_and(|path| !path_entries(path).is_empty())
+    }
+
     pub fn source(&self) -> &str {
         self.get("org.eclipse.jdt.core.compiler.source")
     }
@@ -946,19 +952,17 @@ fn configure_with(
             }
         }
     }
-    if let Some(module_source_path) = config.module_source_path.clone() {
-        let entries = path_entries(&module_source_path);
-        if !entries.is_empty() {
-            if config.destination.is_none() {
-                config
-                    .pending_errors
-                    .push(bind("configure.missingDestinationPath", &[]));
-            }
-            let modules = module_dirs_on_source_path(&entries, config.compliance_level() >= 9);
-            for file in &config.files {
-                if !belongs_to_module(file, &modules) {
-                    return Err(invalid("configure.notOnModuleSourcePath", &[file]));
-                }
+    if config.has_module_source_path() {
+        let entries = path_entries(config.module_source_path.as_deref().unwrap_or_default());
+        if config.destination.is_none() {
+            config
+                .pending_errors
+                .push(bind("configure.missingDestinationPath", &[]));
+        }
+        let modules = module_dirs_on_source_path(&entries, config.compliance_level() >= 9);
+        for file in &config.files {
+            if !belongs_to_module(file, &modules) {
+                return Err(invalid("configure.notOnModuleSourcePath", &[file]));
             }
         }
     }
