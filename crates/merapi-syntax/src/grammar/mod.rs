@@ -811,7 +811,12 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
         return;
     }
     if decls::is_top_level_member(p) {
-        decls::member_rest(p, m, &decls::BodyCtx::top_level(), false);
+        let member_prev = if p.position() > 0 {
+            Some(p.prev_range())
+        } else {
+            None
+        };
+        decls::member_rest(p, m, &decls::BodyCtx::top_level(), false, member_prev);
         return;
     }
     if stmts::is_definite_statement_start(p) {

@@ -832,6 +832,22 @@ pub const INVALID_TOKEN: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const DELETE_TOKENS: MessageKey = MessageKey {
+    code: "M1183",
+    merapi: "delete these tokens",
+    javac: "delete these tokens",
+    ecj: "Syntax error on tokens, delete these tokens",
+    raw: "",
+};
+
+pub const EXPECTED_INSTEAD_TOKENS: MessageKey = MessageKey {
+    code: "M1184",
+    merapi: "expected {0} instead",
+    javac: "{0} expected instead",
+    ecj: "Syntax error on tokens, {0} expected instead",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -955,4 +971,5 @@ pub const ALL: &[MessageKey] = &[
     SEALED_INVALID_MODIFIERS_TOKEN,
     INVALID_TOKEN,
     DELETE_TOKENS,
+    EXPECTED_INSTEAD_TOKENS,
 ];

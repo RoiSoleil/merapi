@@ -1,4 +1,4 @@
-use super::decls::{BodyCtx, ParamCtx, annotation, class_body, formal_parameters};
+use super::decls::{BodyCtx, BodyKind, ParamCtx, annotation, class_body, formal_parameters};
 use super::ident_or_error;
 use super::stmts::{block_named, par_expr, switch_block};
 use super::types::{
@@ -1042,7 +1042,7 @@ fn string_template(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
 fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMarker {
     let m = p.start();
     if explicit {
-        let _ = formal_parameters(p, ParamCtx::Lambda);
+        let _ = formal_parameters(p, ParamCtx::Lambda, BodyKind::Class, None, false);
     } else {
         let params = p.start();
         if has_parens {

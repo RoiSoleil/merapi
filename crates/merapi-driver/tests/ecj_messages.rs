@@ -6409,6 +6409,77 @@ fn ecj_missing_declarator_id_before_equals_reports_expected_after_previous_token
 }
 
 #[test]
+fn ecj_missing_parameter_name_reports_like_ecj_parser() {
+    let class_body = "Syntax error, insert \"}\" to complete ClassBody";
+    let delete_final = "Syntax error on token \"}\", delete this token";
+    let delete_tokens = "Syntax error on tokens, delete these tokens";
+    let formal = "Syntax error, insert \"... VariableDeclaratorId\" to complete FormalParameterList";
+    let single = "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator";
+    let list = "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclaratorList";
+    let components = "Syntax error, insert \"... VariableDeclaratorId\" to complete RecordComponentsopt";
+    let cases: [(&str, Vec<&str>); 12] = [
+        (
+            "public class T { void m(int) {} }\n",
+            vec![class_body, formal, delete_final],
+        ),
+        (
+            "public class T { void m(int = 3) {} }\n",
+            vec![class_body, delete_tokens, delete_final],
+        ),
+        (
+            "public class T { void m(int, int ok) {} }\n",
+            vec![class_body, list, delete_final],
+        ),
+        (
+            "public class T { void m(int ok, int) {} }\n",
+            vec![class_body, single, delete_final],
+        ),
+        (
+            "public class T { void m(int) throws RuntimeException {} }\n",
+            vec![formal],
+        ),
+        (
+            "public class T { T(int) {} }\n",
+            vec![class_body, formal, delete_tokens, delete_final],
+        ),
+        (
+            "public class T { T(int = 3) {} }\n",
+            vec![
+                class_body,
+                delete_tokens,
+                "Syntax error, insert \". class\" to complete Expression",
+                "Syntax error on token \")\", ; expected",
+                delete_final,
+            ],
+        ),
+        ("public record T(int) {}\n", vec![components]),
+        ("public record T(int = 3) {}\n", vec![delete_tokens]),
+        (
+            "public record T(String b, int) {}\n",
+            vec![single],
+        ),
+        (
+            "public interface T { void m(int); }\n",
+            vec![formal],
+        ),
+        (
+            "public class T { void m(int...) {} }\n",
+            vec![
+                class_body,
+                "Syntax error on token \"...\", VariableDeclaratorId expected after this token",
+                delete_final,
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
 fn ecj_type_without_declarator_reports_method_header_or_local_insertions() {
     let header = "Syntax error, insert \"Identifier (\" to complete MethodHeaderName";
     let method = "Syntax error, insert \")\" to complete MethodDeclaration";

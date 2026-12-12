@@ -571,7 +571,25 @@ fn record_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     if p.at(LT) {
         type_parameters(p);
     }
-    let _ = formal_parameters(p, ParamCtx::Record);
+    let (_, record_repaired) =
+        formal_parameters(p, ParamCtx::Record, BodyKind::Record, None, false);
+    if record_repaired {
+        if p.at(SEMICOLON) {
+            p.note_error(p.current_range());
+            p.bump(SEMICOLON);
+            if p.at(EOF) {
+                p.note_error(p.current_range());
+            }
+        } else if p.at(EOF) {
+            p.note_error(p.current_range());
+        } else if p.at(R_BRACE) {
+            p.note_error(p.current_range());
+            p.bump_any();
+            if p.at(EOF) {
+                p.note_error(p.current_range());
+            }
+        }
+    }
     if p.at(IMPLEMENTS_KW) {
         let c = p.start();
         p.bump(IMPLEMENTS_KW);
@@ -888,6 +906,11 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         m.complete(p, EMPTY_DECL);
         return;
     }
+    let member_prev = if p.position() > 0 {
+        Some(p.prev_range())
+    } else {
+        None
+    };
     let m = p.start();
     let mods = modifiers(p);
     if is_declaration(p) {
@@ -918,7 +941,7 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         return;
     }
     let is_static = mods.is_some_and(|mods| mods.flags & modifier_flag(STATIC_KW) != 0);
-    member_rest(p, m, ctx, is_static);
+    member_rest(p, m, ctx, is_static, member_prev);
 }
 
 pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
@@ -1033,7 +1056,14 @@ pub(crate) fn broken_generic_decl_shape(p: &Parser<'_>) -> Option<(usize, merapi
     Some((n + 1, p.nth_range(last)))
 }
 
-pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_static: bool) {
+pub(crate) fn member_rest(
+    p: &mut Parser<'_>,
+    m: Marker,
+    ctx: &BodyCtx<'_>,
+    is_static: bool,
+    member_prev: Option<merapi_span::TextRange>,
+) {
+    let anonymous_body = ctx.kind == BodyKind::Class && ctx.name.is_none();
     let has_type_params = p.at(LT);
     if has_type_params {
         type_parameters(p);
@@ -1050,11 +1080,8 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
             p.error_here_args(messages::INVALID_METH_DECL_RET_TYPE_REQ, vec![]);
         }
         p.bump(IDENT);
-        if method_declarator_rest(p, true) {
-            m.complete(p, ERROR);
-        } else {
-            m.complete(p, CONSTRUCTOR_DECL);
-        }
+        let abandon = method_declarator_rest(p, true, ctx.kind, member_prev, anonymous_body);
+        m.complete(p, if abandon { ERROR } else { CONSTRUCTOR_DECL });
         return;
     }
     if is_record && p.at(IDENT) && p.nth_at(1, L_BRACE) {
@@ -1138,11 +1165,8 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
     {
         if p.at(L_PAREN) && ctx.is_interface() {
             p.error_expected(&[IDENT]);
-            if method_declarator_rest(p, false) {
-                m.complete(p, ERROR);
-            } else {
-                m.complete(p, METHOD_DECL);
-            }
+            let abandon = method_declarator_rest(p, false, ctx.kind, member_prev, anonymous_body);
+            m.complete(p, if abandon { ERROR } else { METHOD_DECL });
             return;
         }
         p.error_expected(&[IDENT]);
@@ -1164,11 +1188,8 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
             );
         }
         ident_or_error(p);
-        if method_declarator_rest(p, false) {
-            m.complete(p, ERROR);
-        } else {
-            m.complete(p, METHOD_DECL);
-        }
+        let abandon = method_declarator_rest(p, false, ctx.kind, member_prev, anonymous_body);
+        m.complete(p, if abandon { ERROR } else { METHOD_DECL });
         return;
     }
     let follower = p.nth(1);
@@ -1251,14 +1272,23 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
     m.complete(p, METHOD_DECL);
 }
 
-fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) -> bool {
-    let recovery = formal_parameters(
+fn method_declarator_rest(
+    p: &mut Parser<'_>,
+    is_constructor: bool,
+    body_kind: BodyKind,
+    member_prev: Option<merapi_span::TextRange>,
+    anonymous_body: bool,
+) -> bool {
+    let (recovery, abandon) = formal_parameters(
         p,
         if is_constructor {
             ParamCtx::Constructor
         } else {
             ParamCtx::Method
         },
+        body_kind,
+        member_prev,
+        anonymous_body,
     );
     if !is_constructor {
         declarator_dims(p);
@@ -1285,7 +1315,18 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) -> bool {
     }
     if p.at(L_BRACE) {
         block_named(p, "MethodBody", "MethodBody");
-        return false;
+        if abandon && p.at(EOF) {
+            p.note_error(p.current_range());
+        }
+        return abandon;
+    }
+    if abandon {
+        if p.at(SEMICOLON) {
+            p.bump(SEMICOLON);
+        } else if p.at(EOF) {
+            p.note_error(p.current_range());
+        }
+        return true;
     }
     if p.at(DEFAULT_KW) {
         let d = p.start();
@@ -1302,7 +1343,7 @@ fn method_declarator_rest(p: &mut Parser<'_>, is_constructor: bool) -> bool {
             block_named(p, "MethodBody", "MethodBody");
         }
     }
-    false
+    abandon
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1336,7 +1377,13 @@ pub(crate) enum ParamRecovery {
     CommaSemi,
 }
 
-pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> ParamRecovery {
+pub(crate) fn formal_parameters(
+    p: &mut Parser<'_>,
+    ctx: ParamCtx,
+    body_kind: BodyKind,
+    member_prev: Option<merapi_span::TextRange>,
+    anonymous_body: bool,
+) -> (ParamRecovery, bool) {
     let node = if ctx == ParamCtx::Record {
         RECORD_HEADER
     } else {
@@ -1354,7 +1401,7 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> ParamRecov
             p.error_here(messages::ILLEGAL_START_OF_TYPE);
         }
         m.complete(p, node);
-        return ParamRecovery::None;
+        return (ParamRecovery::None, false);
     }
     let mut lambda_kind: Option<LambdaParamKind> = None;
     let mut lambda_error: Option<&'static str> = None;
@@ -1369,6 +1416,9 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> ParamRecov
         && (p.at(L_BRACE) || p.at(SEMICOLON));
     let mut paren_inserted = false;
     let mut recovery = ParamRecovery::None;
+    let mut abandon_decl = false;
+    let mut record_instance_fields = false;
+    let mut suppress_next_unnamed = false;
     if !p.at(R_PAREN) {
         if ecj_paren_recover {
             p.push_error_force(start_range, insert_paren_key);
@@ -1413,13 +1463,54 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> ParamRecov
                 }
                 let start = p.position();
                 let checked = p.lambda_array_params.len();
-                let (varargs, kind) = formal_parameter(p, ctx, first);
+                let comma_range = if first {
+                    None
+                } else if p.prev_kind() == COMMA {
+                    Some(p.prev_range())
+                } else {
+                    None
+                };
+                let suppress = suppress_next_unnamed;
+                suppress_next_unnamed = false;
+                let (varargs, kind, name_range, outcome) = formal_parameter(
+                    p,
+                    ctx,
+                    first,
+                    ParamSite {
+                        body_kind,
+                        member_prev,
+                        l_paren_range: start_range,
+                        comma_range,
+                        suppress_next: suppress,
+                        anonymous_body,
+                    },
+                );
+                if outcome.abandon {
+                    abandon_decl = true;
+                }
+                if outcome.paren_inserted {
+                    paren_inserted = true;
+                }
+                if outcome.suppress_next {
+                    suppress_next_unnamed = true;
+                }
+                if ctx == ParamCtx::Record
+                    && record_instance_fields
+                    && let Some(range) = name_range
+                {
+                    p.push_error_force(range, messages::RECORD_CANNOT_DECLARE_INSTANCE_FIELDS);
+                }
+                if ctx == ParamCtx::Record && outcome.comma_terminated_unnamed {
+                    record_instance_fields = true;
+                }
                 if lambda_failed {
                     p.lambda_array_params.truncate(checked);
                 }
                 first = false;
                 if let Some(range) = varargs {
-                    seen_varargs = Some(range);
+                    if !outcome.unnamed_recovered {
+                        seen_varargs = Some(range);
+                    }
                 }
                 if ctx == ParamCtx::Lambda && !lambda_failed {
                     match lambda_kind {
@@ -1451,6 +1542,12 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> ParamRecov
             && (p.at(L_BRACE) || p.at(SEMICOLON))
         {
             p.push_error_force(p.prev_range(), insert_paren_key);
+        } else if p.ecj && ctx == ParamCtx::Record && (p.at(L_BRACE) || p.at(SEMICOLON)) {
+            p.push_error_force_args(
+                p.prev_range(),
+                messages::INSERT_TO_COMPLETE,
+                vec![")".to_string(), "RecordHeader".to_string()],
+            );
         } else {
             p.error_expected(&[COMMA, R_PAREN, L_BRACK]);
         }
@@ -1479,8 +1576,9 @@ pub(crate) fn formal_parameters(p: &mut Parser<'_>, ctx: ParamCtx) -> ParamRecov
             vec![fragment.to_string()],
         );
     }
-    recovery
+    (recovery, abandon_decl)
 }
+
 
 struct BrokenThrows {
     count: usize,
@@ -1495,6 +1593,26 @@ struct BrokenThrows {
     term_off: usize,
     last_type_off: usize,
     empty_body: bool,
+}
+
+
+#[derive(Clone, Copy)]
+struct ParamSite {
+    body_kind: BodyKind,
+    member_prev: Option<merapi_span::TextRange>,
+    l_paren_range: merapi_span::TextRange,
+    comma_range: Option<merapi_span::TextRange>,
+    suppress_next: bool,
+    anonymous_body: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct UnnamedOutcome {
+    abandon: bool,
+    paren_inserted: bool,
+    suppress_next: bool,
+    comma_terminated_unnamed: bool,
+    unnamed_recovered: bool,
 }
 
 fn broken_throws(p: &mut Parser<'_>, ctx: ParamCtx, after_comma: bool) -> bool {
@@ -1702,11 +1820,583 @@ fn scan_broken_throws(p: &Parser<'_>) -> Option<BrokenThrows> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParamShape {
+    Primitive,
+    SimpleRef,
+    QualifiedRef,
+    GenericRef,
+    ArrayType,
+    Other,
+}
+
+struct TypeScanInfo {
+    after: usize,
+    last_range: merapi_span::TextRange,
+    last_text: String,
+    has_at: bool,
+    has_lbrack: bool,
+    first_bracket: Option<merapi_span::TextRange>,
+    last_dot: Option<merapi_span::TextRange>,
+    generic_last_arg: Option<merapi_span::TextRange>,
+    gt_range: Option<merapi_span::TextRange>,
+    shape: ParamShape,
+}
+
+fn scan_param_type(p: &Parser<'_>) -> Option<TypeScanInfo> {
+    let first_kind = p.current();
+    let after = if first_kind == VOID_KW {
+        1
+    } else {
+        scan_type(p, 0)?
+    };
+    if after == 0 {
+        return None;
+    }
+    let mut has_at = false;
+    let mut has_lt = false;
+    let mut has_lbrack = false;
+    let mut first_bracket = None;
+    let mut last_dot = None;
+    for i in 0..after {
+        match p.nth(i) {
+            AT => has_at = true,
+            LT => has_lt = true,
+            L_BRACK => {
+                has_lbrack = true;
+                if first_bracket.is_none() {
+                    first_bracket = Some(p.nth_range(i));
+                }
+            }
+            DOT => last_dot = Some(p.nth_range(i)),
+            _ => {}
+        }
+    }
+    let last_idx = after - 1;
+    let mut start_idx = last_idx;
+    while start_idx > 0
+        && p.nth(start_idx - 1) == GT
+        && p.nth(start_idx) == GT
+        && p.nth_range(start_idx - 1).end() == p.nth_range(start_idx).start()
+    {
+        start_idx -= 1;
+    }
+    let last_range =
+        merapi_span::TextRange::new(p.nth_range(start_idx).start(), p.nth_range(last_idx).end());
+    let gt_range = if p.nth(last_idx) == GT {
+        Some(last_range)
+    } else {
+        None
+    };
+    let generic_last_arg = if has_lt && gt_range.is_some() {
+        let j = start_idx;
+        if j > 0 && matches!(p.nth(j - 1), IDENT | UNDERSCORE | QUESTION) {
+            let mut start = j - 1;
+            if matches!(p.nth(start), IDENT | UNDERSCORE) {
+                loop {
+                    if start >= 2
+                        && p.nth(start - 1) == DOT
+                        && matches!(p.nth(start - 2), IDENT | UNDERSCORE)
+                    {
+                        start -= 2;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            Some(merapi_span::TextRange::new(
+                p.nth_range(start).start(),
+                p.nth_range(j - 1).end(),
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let shape = if has_lbrack {
+        ParamShape::ArrayType
+    } else if after == 1 && (first_kind.is_primitive_type() || first_kind == VOID_KW) {
+        ParamShape::Primitive
+    } else if after == 1 && first_kind == IDENT {
+        ParamShape::SimpleRef
+    } else if has_lt {
+        ParamShape::GenericRef
+    } else if last_dot.is_some() {
+        ParamShape::QualifiedRef
+    } else {
+        ParamShape::Other
+    };
+    Some(TypeScanInfo {
+        after,
+        last_range,
+        last_text: p.nth_text(last_idx).to_string(),
+        has_at,
+        has_lbrack,
+        first_bracket,
+        last_dot,
+        generic_last_arg,
+        gt_range,
+        shape,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TermKind {
+    Body,
+    Semi,
+    ThrowsBody,
+    ThrowsSemi,
+    ClassClose,
+    Other,
+}
+
+struct TermInfo {
+    kind: TermKind,
+    rparen_range: Option<merapi_span::TextRange>,
+    body_open_range: Option<merapi_span::TextRange>,
+    body_close_range: Option<merapi_span::TextRange>,
+    semi_range: Option<merapi_span::TextRange>,
+    following_exists: bool,
+    following_method_like: bool,
+}
+
+impl TermInfo {
+    fn other(rparen_range: Option<merapi_span::TextRange>) -> TermInfo {
+        TermInfo {
+            kind: TermKind::Other,
+            rparen_range,
+            body_open_range: None,
+            body_close_range: None,
+            semi_range: None,
+            following_exists: false,
+            following_method_like: false,
+        }
+    }
+}
+
+fn scan_param_close(p: &Parser<'_>) -> Option<usize> {
+    let mut depth_paren = 0i32;
+    let mut depth_brack = 0i32;
+    let mut depth_brace = 0i32;
+    let mut off = 0usize;
+    loop {
+        match p.nth(off) {
+            EOF => return None,
+            L_PAREN => depth_paren += 1,
+            R_PAREN => {
+                if depth_paren == 0 && depth_brack == 0 && depth_brace == 0 {
+                    return Some(off);
+                }
+                depth_paren -= 1;
+            }
+            L_BRACK => depth_brack += 1,
+            R_BRACK => depth_brack -= 1,
+            L_BRACE => depth_brace += 1,
+            R_BRACE => {
+                if depth_brace == 0 {
+                    return None;
+                }
+                depth_brace -= 1;
+            }
+            SEMICOLON if depth_paren == 0 && depth_brack == 0 && depth_brace == 0 => {
+                return None;
+            }
+            _ => {}
+        }
+        off += 1;
+    }
+}
+
+fn following_is_method_like(p: &Parser<'_>, mut off: usize) -> bool {
+    while p.nth_at(off, AT) {
+        off = skip_annotation(p, off);
+    }
+    while MODIFIER_KEYWORDS.contains(p.nth(off)) {
+        off += 1;
+    }
+    if p.nth_at(off, LT) {
+        let mut depth = 0i32;
+        loop {
+            match p.nth(off) {
+                LT => depth += 1,
+                GT => {
+                    depth -= 1;
+                    off += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                    continue;
+                }
+                EOF | L_BRACE | R_BRACE | SEMICOLON | L_PAREN => return false,
+                _ => {}
+            }
+            off += 1;
+            if depth == 0 {
+                break;
+            }
+        }
+        while p.nth_at(off, AT) {
+            off = skip_annotation(p, off);
+        }
+    }
+    if p.nth_at(off, VOID_KW) {
+        return matches!(p.nth(off + 1), IDENT | UNDERSCORE) && p.nth_at(off + 2, L_PAREN);
+    }
+    if matches!(p.nth(off), IDENT | UNDERSCORE) && p.nth_at(off + 1, L_PAREN) {
+        return true;
+    }
+    match scan_type(p, off) {
+        Some(after) => {
+            matches!(p.nth(off + after), IDENT | UNDERSCORE) && p.nth_at(off + after + 1, L_PAREN)
+        }
+        None => false,
+    }
+}
+
+fn body_term_info(
+    p: &Parser<'_>,
+    brace_off: usize,
+    kind: TermKind,
+    rparen_range: Option<merapi_span::TextRange>,
+) -> TermInfo {
+    let mut depth = 0i32;
+    let mut off = brace_off;
+    loop {
+        match p.nth(off) {
+            EOF => return TermInfo::other(rparen_range),
+            L_BRACE => depth += 1,
+            R_BRACE => {
+                depth -= 1;
+                if depth == 0 {
+                    let following_off = off + 1;
+                    return TermInfo {
+                        kind,
+                        rparen_range,
+                        body_open_range: Some(p.nth_range(brace_off)),
+                        body_close_range: Some(p.nth_range(off)),
+                        semi_range: None,
+                        following_exists: p.nth(following_off) != EOF
+                            && p.nth(following_off) != R_BRACE,
+                        following_method_like: p.nth(following_off) != R_BRACE
+                            && p.nth(following_off) != EOF
+                            && following_is_method_like(p, following_off),
+                    };
+                }
+            }
+            _ => {}
+        }
+        off += 1;
+    }
+}
+
+fn scan_after_close(p: &Parser<'_>, close_off: usize) -> TermInfo {
+    let rparen_range = Some(p.nth_range(close_off));
+    let term_off = close_off + 1;
+    match p.nth(term_off) {
+        L_BRACE => body_term_info(p, term_off, TermKind::Body, rparen_range),
+        THROWS_KW => {
+            let mut off = term_off + 1;
+            let mut depth_paren = 0i32;
+            let mut depth_brack = 0i32;
+            let terminator = loop {
+                match p.nth(off) {
+                    EOF => break EOF,
+                    L_PAREN => depth_paren += 1,
+                    R_PAREN => depth_paren -= 1,
+                    L_BRACK => depth_brack += 1,
+                    R_BRACK => depth_brack -= 1,
+                    k @ (L_BRACE | SEMICOLON | R_BRACE) if depth_paren == 0 && depth_brack == 0 => {
+                        break k;
+                    }
+                    _ => {}
+                }
+                off += 1;
+            };
+            match terminator {
+                L_BRACE => body_term_info(p, off, TermKind::ThrowsBody, rparen_range),
+                SEMICOLON => {
+                    let following_off = off + 1;
+                    TermInfo {
+                        kind: TermKind::ThrowsSemi,
+                        rparen_range,
+                        body_open_range: None,
+                        body_close_range: None,
+                        semi_range: Some(p.nth_range(off)),
+                        following_exists: p.nth(following_off) != EOF
+                            && p.nth(following_off) != R_BRACE,
+                        following_method_like: p.nth(following_off) != R_BRACE
+                            && p.nth(following_off) != EOF
+                            && following_is_method_like(p, following_off),
+                    }
+                }
+                _ => TermInfo::other(rparen_range),
+            }
+        }
+        SEMICOLON => {
+            let following_off = term_off + 1;
+            TermInfo {
+                kind: TermKind::Semi,
+                rparen_range,
+                body_open_range: None,
+                body_close_range: None,
+                semi_range: Some(p.nth_range(term_off)),
+                following_exists: p.nth(following_off) != EOF && p.nth(following_off) != R_BRACE,
+                following_method_like: p.nth(following_off) != R_BRACE
+                    && p.nth(following_off) != EOF
+                    && following_is_method_like(p, following_off),
+            }
+        }
+        R_BRACE | EOF => TermInfo {
+            kind: TermKind::ClassClose,
+            rparen_range,
+            body_open_range: None,
+            body_close_range: None,
+            semi_range: None,
+            following_exists: false,
+            following_method_like: false,
+        },
+        _ => TermInfo::other(rparen_range),
+    }
+}
+
+fn scan_enclosing_close(p: &Parser<'_>) -> Option<merapi_span::TextRange> {
+    let mut depth = 1i32;
+    let mut off = 0usize;
+    loop {
+        match p.nth(off) {
+            EOF => return None,
+            L_BRACE => depth += 1,
+            R_BRACE => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(p.nth_range(off));
+                }
+            }
+            _ => {}
+        }
+        off += 1;
+    }
+}
+
+struct EqScan {
+    sync_off: usize,
+    sync: SyntaxKind,
+    has_paren: bool,
+    has_brack: bool,
+    has_brace: bool,
+}
+
+fn scan_eq_init(p: &Parser<'_>, start_off: usize) -> EqScan {
+    let mut depth_paren = 0i32;
+    let mut depth_brack = 0i32;
+    let mut depth_brace = 0i32;
+    let mut has_paren = false;
+    let mut has_brack = false;
+    let mut has_brace = false;
+    let mut off = start_off + 1;
+    loop {
+        let kind = p.nth(off);
+        match kind {
+            EOF => {
+                return EqScan {
+                    sync_off: off - start_off,
+                    sync: EOF,
+                    has_paren,
+                    has_brack,
+                    has_brace,
+                };
+            }
+            L_PAREN => {
+                depth_paren += 1;
+                has_paren = true;
+            }
+            R_PAREN => {
+                if depth_paren == 0 && depth_brack == 0 && depth_brace == 0 {
+                    return EqScan {
+                        sync_off: off - start_off,
+                        sync: kind,
+                        has_paren,
+                        has_brack,
+                        has_brace,
+                    };
+                }
+                depth_paren -= 1;
+            }
+            L_BRACK => {
+                depth_brack += 1;
+                has_brack = true;
+            }
+            R_BRACK => depth_brack -= 1,
+            L_BRACE => {
+                depth_brace += 1;
+                has_brace = true;
+            }
+            R_BRACE => {
+                if depth_paren == 0 && depth_brack == 0 && depth_brace == 0 {
+                    return EqScan {
+                        sync_off: off - start_off,
+                        sync: kind,
+                        has_paren,
+                        has_brack,
+                        has_brace,
+                    };
+                }
+                depth_brace -= 1;
+            }
+            COMMA | SEMICOLON if depth_paren == 0 && depth_brack == 0 && depth_brace == 0 => {
+                return EqScan {
+                    sync_off: off - start_off,
+                    sync: kind,
+                    has_paren,
+                    has_brack,
+                    has_brace,
+                };
+            }
+            _ => {}
+        }
+        off += 1;
+    }
+}
+
+struct NextParamInfo {
+    named: bool,
+    follow_off: usize,
+    follow_kind: SyntaxKind,
+}
+
+fn scan_next_param(p: &Parser<'_>, type_off: usize) -> Option<NextParamInfo> {
+    let after = if p.nth_at(type_off, VOID_KW) {
+        type_off + 1
+    } else {
+        scan_type(p, type_off)?
+    };
+    let mut follow_off = after;
+    if p.nth_at(follow_off, ELLIPSIS) {
+        follow_off += 1;
+    }
+    let follow_kind = p.nth(follow_off);
+    Some(NextParamInfo {
+        named: matches!(
+            follow_kind,
+            IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
+        ),
+        follow_off,
+        follow_kind,
+    })
+}
+
+fn body_insert_name(kind: BodyKind) -> Option<&'static str> {
+    match kind {
+        BodyKind::Class | BodyKind::Record => Some("ClassBody"),
+        BodyKind::Interface => Some("InterfaceBody"),
+        BodyKind::Enum => Some("EnumBody"),
+        BodyKind::Annotation => Some("AnnotationTypeBody"),
+        BodyKind::TopLevel => None,
+    }
+}
+
+fn push_insert_to_complete(
+    p: &mut Parser<'_>,
+    range: merapi_span::TextRange,
+    arg0: &str,
+    arg1: &str,
+) {
+    p.push_error_force_args(
+        range,
+        messages::INSERT_TO_COMPLETE,
+        vec![arg0.to_string(), arg1.to_string()],
+    );
+}
+
+fn push_delete_token(p: &mut Parser<'_>, range: merapi_span::TextRange, text: &str) {
+    p.push_error_force_args(
+        range,
+        messages::DELETE_THIS_TOKEN,
+        vec![format!("`{text}`"), text.to_string()],
+    );
+}
+
+fn push_expected_on(p: &mut Parser<'_>, range: merapi_span::TextRange, text: &str, expected: &str) {
+    p.push_error_force_args(
+        range,
+        messages::EXPECTED,
+        vec![
+            expected.to_string(),
+            format!("`{text}`"),
+            text.to_string(),
+            expected.to_string(),
+        ],
+    );
+}
+
+fn push_expected_after(
+    p: &mut Parser<'_>,
+    range: merapi_span::TextRange,
+    text: &str,
+    expected: &str,
+) {
+    p.push_error_force_args(
+        range,
+        messages::EXPECTED_AFTER_THIS_TOKEN,
+        vec![text.to_string(), expected.to_string()],
+    );
+}
+
+fn push_invalid_token(
+    p: &mut Parser<'_>,
+    range: merapi_span::TextRange,
+    text: &str,
+    invalid: &str,
+) {
+    p.push_error_force_args(
+        range,
+        messages::INVALID_TOKEN,
+        vec![text.to_string(), invalid.to_string()],
+    );
+}
+
+fn push_insert_id(p: &mut Parser<'_>, range: merapi_span::TextRange, target: &str) {
+    push_insert_to_complete(p, range, "... VariableDeclaratorId", target);
+}
+
+fn insert_id_target(first: bool, follow_comma: bool, record: bool) -> &'static str {
+    if record {
+        if first && !follow_comma {
+            "RecordComponentsopt"
+        } else if first {
+            "SingleVariableDeclaratorList"
+        } else {
+            "SingleVariableDeclarator"
+        }
+    } else if first && !follow_comma {
+        "FormalParameterList"
+    } else if first {
+        "SingleVariableDeclaratorList"
+    } else {
+        "SingleVariableDeclarator"
+    }
+}
+
+fn decl_paren_semi_names(ctx: ParamCtx) -> (&'static str, &'static str) {
+    if ctx == ParamCtx::Constructor {
+        ("ConstructorDeclaration", "ConstructorDeclaration")
+    } else {
+        ("MethodDeclaration", "MethodDeclaration")
+    }
+}
+
 fn formal_parameter(
     p: &mut Parser<'_>,
     ctx: ParamCtx,
     first: bool,
-) -> (Option<merapi_span::TextRange>, LambdaParamKind) {
+    site: ParamSite,
+) -> (
+    Option<merapi_span::TextRange>,
+    LambdaParamKind,
+    Option<merapi_span::TextRange>,
+    UnnamedOutcome,
+) {
     let node = if ctx == ParamCtx::Record {
         RECORD_COMPONENT
     } else {
@@ -1714,6 +2404,11 @@ fn formal_parameter(
     };
     let m = p.start();
     let mods_range = p.current_range();
+    let mods_first_range = if p.at(AT) && matches!(p.nth(1), IDENT | UNDERSCORE) {
+        p.nth_range(1)
+    } else {
+        mods_range
+    };
     let mods = modifiers(p);
     let has_mods = mods.is_some();
     let component_mods = ctx == ParamCtx::Record && mods.is_some_and(|m| m.flags != 0);
@@ -1722,9 +2417,15 @@ fn formal_parameter(
         && matches!(p.current(), IDENT | UNDERSCORE)
         && matches!(p.nth(1), COMMA | R_PAREN)
     {
+        let implicit_range = p.current_range();
         p.bump_any();
         m.complete(p, PARAMETER);
-        return (None, LambdaParamKind::Implicit);
+        return (
+            None,
+            LambdaParamKind::Implicit,
+            Some(implicit_range),
+            UnnamedOutcome::default(),
+        );
     }
     let restricted = if ctx == ParamCtx::Lambda
         && !p.ecj
@@ -1741,10 +2442,21 @@ fn formal_parameter(
         LambdaParamKind::Explicit
     };
     let type_range_start = p.current_range().start();
+    let type_start_pos = p.position();
+    let scan_info = if p.ecj
+        && matches!(
+            ctx,
+            ParamCtx::Method | ParamCtx::Constructor | ParamCtx::Record
+        ) {
+        scan_param_type(p)
+    } else {
+        None
+    };
     if parse_type(p).is_none() {
         m.complete(p, node);
-        return (None, kind);
+        return (None, kind, None, UnnamedOutcome::default());
     }
+    let after_type_pos = p.position();
     let array = p.prev_kind() == R_BRACK;
     let mut varargs = None;
     if p.at(AT) {
@@ -1769,7 +2481,7 @@ fn formal_parameter(
         p.bump(THIS_KW);
         receiver_checks(p, varargs);
         m.complete(p, RECEIVER_PARAMETER);
-        return (varargs, kind);
+        return (varargs, kind, None, UnnamedOutcome::default());
     }
     if ctx != ParamCtx::Record && p.at(IDENT) && p.nth_at(1, DOT) {
         let q = p.start();
@@ -1802,9 +2514,44 @@ fn formal_parameter(
                 PARAMETER
             },
         );
-        return (varargs, kind);
+        return (varargs, kind, None, UnnamedOutcome::default());
     }
     let name_range = p.current_range();
+    let ident_like = matches!(
+        p.current(),
+        IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
+    );
+    let valid_scan = scan_info.filter(|s| !s.has_at && type_start_pos + s.after == after_type_pos);
+    if p.ecj
+        && matches!(
+            ctx,
+            ParamCtx::Method | ParamCtx::Constructor | ParamCtx::Record
+        )
+        && !ident_like
+    {
+        let mut outcome = unnamed_param_recovery(
+            p,
+            UnnamedParams {
+                ctx,
+                first,
+                site,
+                scan: valid_scan,
+                has_mods,
+                varargs,
+                type_range_start,
+                mods_first_range,
+            },
+        );
+        if let Some(outcome) = outcome.as_mut() {
+            outcome.unnamed_recovered = true;
+        }
+        if let Some(outcome) = outcome {
+            declarator_dims(p);
+            m.complete(p, node);
+            let named = if ident_like { Some(name_range) } else { None };
+            return (varargs.map(|_| name_range), kind, named, outcome);
+        }
+    }
     if component_mods {
         let name = p.nth_text(0).to_string();
         p.push_error_force_args(
@@ -1814,12 +2561,12 @@ fn formal_parameter(
         );
     }
     if p.ecj
-        && matches!(ctx, ParamCtx::Method | ParamCtx::Constructor)
-        && (p.at(L_BRACE) || p.at(SEMICOLON))
-        && !matches!(
-            p.current(),
-            IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
+        && matches!(
+            ctx,
+            ParamCtx::Method | ParamCtx::Constructor | ParamCtx::Record
         )
+        && (p.at(L_BRACE) || p.at(SEMICOLON))
+        && !ident_like
     {
         let ty_range = merapi_span::TextRange::new(type_range_start, p.prev_end());
         p.push_error_force(
@@ -1831,7 +2578,1175 @@ fn formal_parameter(
     }
     declarator_dims(p);
     m.complete(p, node);
-    (varargs.map(|_| name_range), kind)
+    let named = if ident_like { Some(name_range) } else { None };
+    (
+        varargs.map(|_| name_range),
+        kind,
+        named,
+        UnnamedOutcome::default(),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MainKind {
+    InsertId,
+    DeleteTokens,
+    ExpectedInsteadTokens,
+    InvalidToken,
+    DeleteToken,
+    ExpectedAfterThis,
+}
+
+struct MainError {
+    kind: MainKind,
+    range: merapi_span::TextRange,
+    arg: String,
+}
+
+fn emit_main(p: &mut Parser<'_>, main: &MainError, last_type_range: merapi_span::TextRange) {
+    match main.kind {
+        MainKind::InsertId => push_insert_id(p, last_type_range, &main.arg),
+        MainKind::DeleteTokens => p.push_error_force(main.range, messages::DELETE_TOKENS),
+        MainKind::ExpectedInsteadTokens => p.push_error_force_args(
+            main.range,
+            messages::EXPECTED_INSTEAD_TOKENS,
+            vec![main.arg.clone()],
+        ),
+        MainKind::InvalidToken => {
+            let text = main.arg.clone();
+            push_invalid_token(p, main.range, &text, "VariableDeclaratorId");
+        }
+        MainKind::DeleteToken => {
+            let text = main.arg.clone();
+            push_delete_token(p, main.range, &text);
+        }
+        MainKind::ExpectedAfterThis => {
+            push_expected_after(p, main.range, &main.arg, "VariableDeclaratorId");
+        }
+    }
+}
+
+struct UnnamedParams {
+    ctx: ParamCtx,
+    first: bool,
+    site: ParamSite,
+    scan: Option<TypeScanInfo>,
+    has_mods: bool,
+    varargs: Option<merapi_span::TextRange>,
+    type_range_start: merapi_span::TextSize,
+    mods_first_range: merapi_span::TextRange,
+}
+
+fn unnamed_param_recovery(p: &mut Parser<'_>, params: UnnamedParams) -> Option<UnnamedOutcome> {
+    let UnnamedParams {
+        ctx,
+        first,
+        site,
+        scan,
+        has_mods,
+        varargs,
+        type_range_start,
+        mods_first_range,
+    } = params;
+    let follow = p.current();
+    if site.suppress_next {
+        match follow {
+            EQ => {
+                let eq_scan = scan_eq_init(p, 0);
+                for _ in 0..eq_scan.sync_off {
+                    p.bump_any();
+                }
+            }
+            SEMICOLON if p.nth_at(1, R_PAREN) => {
+                p.bump_any();
+            }
+            COMMA if p.nth_at(1, R_PAREN) => {
+                p.bump_any();
+            }
+            _ => {}
+        }
+        let comma_terminated = follow == COMMA && !p.nth_at(1, R_PAREN);
+        return Some(UnnamedOutcome {
+            comma_terminated_unnamed: comma_terminated,
+            ..UnnamedOutcome::default()
+        });
+    }
+    let scan = scan?;
+    let is_record = ctx == ParamCtx::Record;
+    let is_ctor = ctx == ParamCtx::Constructor;
+    let last_type_range = scan.last_range;
+    if follow == SEMICOLON && p.nth_at(1, R_BRACE) {
+        let (paren_name, semi_name) = decl_paren_semi_names(ctx);
+        if is_record {
+            push_insert_to_complete(p, site.l_paren_range, ")", "RecordHeader");
+            push_insert_to_complete(p, site.l_paren_range, "ClassBody", "CompilationUnit");
+        } else {
+            if matches!(
+                site.body_kind,
+                BodyKind::Class | BodyKind::Record | BodyKind::Enum
+            ) && !site.anonymous_body
+                && let Some(prev) = site.member_prev
+            {
+                push_insert_to_complete(p, prev, "}", body_insert_name(site.body_kind).unwrap());
+            }
+            push_insert_to_complete(p, site.l_paren_range, ")", paren_name);
+            push_insert_to_complete(p, site.l_paren_range, ";", semi_name);
+        }
+        p.bump_any();
+        return Some(UnnamedOutcome {
+            abandon: true,
+            paren_inserted: true,
+            unnamed_recovered: true,
+            ..UnnamedOutcome::default()
+        });
+    }
+    if follow == SEMICOLON && p.nth_at(1, EOF) {
+        if is_record {
+            push_insert_id(p, last_type_range, insert_id_target(first, false, true));
+            push_insert_to_complete(p, last_type_range, ")", "RecordHeader");
+            push_insert_to_complete(p, last_type_range, "ClassBody", "CompilationUnit");
+        } else {
+            if !site.anonymous_body
+                && let (Some(name), Some(prev)) =
+                    (body_insert_name(site.body_kind), site.member_prev)
+            {
+                push_insert_to_complete(p, prev, "}", name);
+            }
+            push_insert_id(p, last_type_range, insert_id_target(first, false, false));
+            let (paren_name, _) = decl_paren_semi_names(ctx);
+            push_insert_to_complete(p, last_type_range, ")", paren_name);
+        }
+        p.bump_any();
+        p.note_error(p.current_range());
+        return Some(UnnamedOutcome {
+            abandon: !is_record,
+            paren_inserted: true,
+            unnamed_recovered: true,
+            ..UnnamedOutcome::default()
+        });
+    }
+    if follow == COMMA && p.nth_at(1, EOF) {
+        let (paren_name, semi_name) = decl_paren_semi_names(ctx);
+        if is_record {
+            push_insert_to_complete(p, site.l_paren_range, ")", "RecordHeader");
+            push_insert_to_complete(p, site.l_paren_range, "ClassBody", "CompilationUnit");
+        } else {
+            if matches!(
+                site.body_kind,
+                BodyKind::Class | BodyKind::Record | BodyKind::Enum
+            ) && !site.anonymous_body
+                && let Some(prev) = site.member_prev
+            {
+                push_insert_to_complete(p, prev, "}", body_insert_name(site.body_kind).unwrap());
+            }
+            push_insert_to_complete(p, site.l_paren_range, ")", paren_name);
+            push_insert_to_complete(p, site.l_paren_range, ";", semi_name);
+        }
+        p.note_error(p.nth_range(1));
+        return Some(UnnamedOutcome {
+            abandon: !is_record,
+            paren_inserted: true,
+            unnamed_recovered: true,
+            ..UnnamedOutcome::default()
+        });
+    }
+    if !matches!(follow, R_PAREN | COMMA | EQ | EOF)
+        && !(follow == SEMICOLON && p.nth_at(1, R_PAREN))
+    {
+        return None;
+    }
+    if follow == EOF {
+        if is_record {
+            push_insert_id(p, last_type_range, insert_id_target(first, false, true));
+            push_insert_to_complete(p, last_type_range, ")", "RecordHeader");
+            push_insert_to_complete(p, last_type_range, "ClassBody", "CompilationUnit");
+        } else {
+            if is_ctor
+                && !first
+                && scan.shape == ParamShape::Primitive
+                && let Some(comma_range) = site.comma_range
+            {
+                p.push_error_force(
+                    merapi_span::TextRange::new(comma_range.start(), last_type_range.end()),
+                    messages::DELETE_TOKENS,
+                );
+            }
+            if !site.anonymous_body
+                && let (Some(name), Some(prev)) =
+                    (body_insert_name(site.body_kind), site.member_prev)
+            {
+                push_insert_to_complete(p, prev, "}", name);
+            }
+            push_insert_id(p, last_type_range, insert_id_target(first, false, false));
+            let (paren_name, semi_name) = decl_paren_semi_names(ctx);
+            push_insert_to_complete(p, last_type_range, ")", paren_name);
+            push_insert_to_complete(p, last_type_range, ";", semi_name);
+            if is_ctor && first && scan.shape == ParamShape::Primitive {
+                push_insert_to_complete(
+                    p,
+                    last_type_range,
+                    "VariableDeclarators",
+                    "LocalVariableDeclaration",
+                );
+                push_insert_to_complete(p, last_type_range, ";", "BlockStatements");
+            }
+        }
+        p.note_error(p.current_range());
+        return Some(UnnamedOutcome {
+            abandon: !is_record,
+            paren_inserted: true,
+            ..UnnamedOutcome::default()
+        });
+    }
+    let enclosing_close = if is_record {
+        None
+    } else {
+        scan_enclosing_close(p)
+    };
+    let mut main: Option<MainError> = None;
+    let term: Option<TermInfo>;
+    let consume: usize;
+    let mut suppress_next = false;
+    let mut comma_terminated = false;
+    let mut repair3_eq = false;
+    let mut repair3_no_paren = false;
+    let mut eq_sync_comma_range: Option<merapi_span::TextRange> = None;
+    if follow == EQ {
+        let eq_range = p.current_range();
+        let eq_scan = scan_eq_init(p, 0);
+        let next = p.nth(1);
+        if next == R_PAREN || next == COMMA {
+            main = Some(MainError {
+                kind: MainKind::InvalidToken,
+                range: eq_range,
+                arg: "=".to_string(),
+            });
+            let close_off = if next == R_PAREN {
+                1
+            } else {
+                scan_param_close(p)?
+            };
+            term = Some(scan_after_close(p, close_off));
+            if term.as_ref().unwrap().kind == TermKind::Other {
+                return None;
+            }
+            consume = 1;
+        } else if next == SEMICOLON {
+            if !p.nth_at(2, R_PAREN) {
+                return None;
+            }
+            let semi_range = p.nth_range(1);
+            main = Some(MainError {
+                kind: MainKind::DeleteTokens,
+                range: merapi_span::TextRange::new(type_range_start, semi_range.end()),
+                arg: String::new(),
+            });
+            term = Some(scan_after_close(p, 2));
+            if term.as_ref().unwrap().kind == TermKind::Other {
+                return None;
+            }
+            consume = 2;
+        } else if next == EOF {
+            return None;
+        } else {
+            if eq_scan.sync_off <= 1 {
+                return None;
+            }
+            let plain = !has_mods && !scan.has_lbrack && varargs.is_none();
+            if plain {
+                if eq_scan.has_paren || eq_scan.has_brace || eq_scan.has_brack {
+                    return None;
+                }
+            } else if eq_scan.has_paren {
+                return None;
+            }
+            let init_end = p.nth_range(eq_scan.sync_off - 1).end();
+            if eq_scan.sync == SEMICOLON || eq_scan.sync == EOF {
+                repair3_eq = true;
+                repair3_no_paren = true;
+                term = Some(TermInfo::other(None));
+                consume = eq_scan.sync_off;
+            } else if eq_scan.sync == R_PAREN || eq_scan.sync == COMMA {
+                if eq_scan.sync == COMMA {
+                    eq_sync_comma_range = Some(p.nth_range(eq_scan.sync_off));
+                }
+                let close_off = if eq_scan.sync == R_PAREN {
+                    eq_scan.sync_off
+                } else {
+                    scan_param_close(p)?
+                };
+                let scanned_term = scan_after_close(p, close_off);
+                if scanned_term.kind == TermKind::Other {
+                    return None;
+                }
+                if scanned_term.kind == TermKind::Semi || scanned_term.kind == TermKind::ClassClose
+                {
+                    repair3_eq = true;
+                    term = Some(scanned_term);
+                    consume = eq_scan.sync_off;
+                } else {
+                    term = Some(scanned_term);
+                    consume = eq_scan.sync_off;
+                    if plain {
+                        if eq_scan.sync == COMMA {
+                            let mut special = false;
+                            if !is_ctor
+                                && let Some(next_info) = scan_next_param(p, eq_scan.sync_off + 1)
+                                && !next_info.named
+                                && matches!(next_info.follow_kind, R_PAREN | EQ)
+                            {
+                                let span = if next_info.follow_kind == EQ {
+                                    let next_scan = scan_eq_init(p, next_info.follow_off);
+                                    if next_scan.sync_off <= 1 {
+                                        return None;
+                                    }
+                                    let next_end = p
+                                        .nth_range(next_info.follow_off + next_scan.sync_off - 1)
+                                        .end();
+                                    merapi_span::TextRange::new(type_range_start, next_end)
+                                } else {
+                                    merapi_span::TextRange::new(
+                                        eq_range.start(),
+                                        p.nth_range(eq_scan.sync_off).end(),
+                                    )
+                                };
+                                main = Some(MainError {
+                                    kind: MainKind::DeleteTokens,
+                                    range: span,
+                                    arg: String::new(),
+                                });
+                                suppress_next = true;
+                                special = true;
+                            }
+                            if !special {
+                                main = Some(MainError {
+                                    kind: MainKind::ExpectedInsteadTokens,
+                                    range: merapi_span::TextRange::new(type_range_start, init_end),
+                                    arg: if first {
+                                        "SingleVariableDeclaratorList".to_string()
+                                    } else {
+                                        "SingleVariableDeclarator".to_string()
+                                    },
+                                });
+                                comma_terminated = true;
+                            }
+                        } else if first {
+                            main = Some(MainError {
+                                kind: MainKind::DeleteTokens,
+                                range: merapi_span::TextRange::new(type_range_start, init_end),
+                                arg: String::new(),
+                            });
+                        } else {
+                            main = Some(MainError {
+                                kind: MainKind::ExpectedInsteadTokens,
+                                range: merapi_span::TextRange::new(type_range_start, init_end),
+                                arg: "SingleVariableDeclarator".to_string(),
+                            });
+                        }
+                    } else if varargs.is_some() {
+                        main = Some(MainError {
+                            kind: MainKind::ExpectedInsteadTokens,
+                            range: merapi_span::TextRange::new(eq_range.start(), init_end),
+                            arg: "VariableDeclaratorId".to_string(),
+                        });
+                        if eq_scan.sync == COMMA {
+                            comma_terminated = true;
+                        }
+                    } else {
+                        main = Some(MainError {
+                            kind: MainKind::InsertId,
+                            range: last_type_range,
+                            arg: insert_id_target(first, eq_scan.sync == COMMA, is_record)
+                                .to_string(),
+                        });
+                        if eq_scan.sync == COMMA {
+                            comma_terminated = true;
+                        }
+                    }
+                }
+            } else {
+                return None;
+            }
+        }
+    } else if follow == SEMICOLON {
+        main = Some(MainError {
+            kind: MainKind::InvalidToken,
+            range: p.current_range(),
+            arg: ";".to_string(),
+        });
+        term = Some(scan_after_close(p, 1));
+        if term.as_ref().unwrap().kind == TermKind::Other {
+            return None;
+        }
+        consume = 1;
+    } else if follow == COMMA {
+        if p.nth_at(1, R_PAREN) {
+            main = Some(MainError {
+                kind: MainKind::InvalidToken,
+                range: p.current_range(),
+                arg: ",".to_string(),
+            });
+            term = Some(scan_after_close(p, 1));
+            if term.as_ref().unwrap().kind == TermKind::Other {
+                return None;
+            }
+            consume = 1;
+        } else {
+            let mut special = false;
+            if !is_ctor
+                && let Some(next_info) = scan_next_param(p, 1)
+                && !next_info.named
+            {
+                main = Some(MainError {
+                    kind: MainKind::DeleteToken,
+                    range: p.current_range(),
+                    arg: ",".to_string(),
+                });
+                suppress_next = true;
+                special = true;
+            }
+            if !special {
+                if let Some(range) = varargs {
+                    main = Some(MainError {
+                        kind: MainKind::ExpectedAfterThis,
+                        range,
+                        arg: "...".to_string(),
+                    });
+                } else {
+                    main = Some(MainError {
+                        kind: MainKind::InsertId,
+                        range: last_type_range,
+                        arg: insert_id_target(first, true, is_record).to_string(),
+                    });
+                }
+                comma_terminated = true;
+            }
+            term = Some(scan_after_close(p, scan_param_close(p)?));
+            if term.as_ref().unwrap().kind == TermKind::Other {
+                return None;
+            }
+            consume = 0;
+        }
+    } else {
+        if let Some(range) = varargs {
+            main = Some(MainError {
+                kind: MainKind::ExpectedAfterThis,
+                range,
+                arg: "...".to_string(),
+            });
+        } else {
+            main = Some(MainError {
+                kind: MainKind::InsertId,
+                range: last_type_range,
+                arg: insert_id_target(first, false, is_record).to_string(),
+            });
+        }
+        term = Some(scan_after_close(p, 0));
+        if term.as_ref().unwrap().kind == TermKind::Other {
+            return None;
+        }
+        consume = 0;
+    }
+    let term = term?;
+    let (paren_name, semi_name) = decl_paren_semi_names(ctx);
+    let shape_x = |scan: &TypeScanInfo| -> (merapi_span::TextRange, u8) {
+        if has_mods {
+            (mods_first_range, 3)
+        } else if varargs.is_some() {
+            (scan.last_range, 4)
+        } else if scan.shape == ParamShape::ArrayType {
+            (scan.first_bracket.unwrap_or(scan.last_range), 2)
+        } else if scan.shape == ParamShape::GenericRef {
+            (scan.generic_last_arg.unwrap_or(scan.last_range), 1)
+        } else if scan.shape == ParamShape::QualifiedRef {
+            (scan.last_dot.unwrap_or(scan.last_range), 5)
+        } else {
+            (site.l_paren_range, 0)
+        }
+    };
+    let mut outcome = UnnamedOutcome {
+        suppress_next,
+        comma_terminated_unnamed: comma_terminated && !suppress_next,
+        ..UnnamedOutcome::default()
+    };
+    if is_record {
+        let no_body = matches!(term.kind, TermKind::Semi | TermKind::ClassClose) || repair3_eq;
+        if no_body {
+            if follow == EQ {
+                let (x_range, shape_code) = shape_x(&scan);
+                match shape_code {
+                    1 => {
+                        push_insert_to_complete(p, x_range, ">", "ReferenceType1");
+                        push_insert_id(p, x_range, "SingleVariableDeclarator");
+                    }
+                    2 => {
+                        push_delete_token(p, x_range, "[");
+                        push_insert_id(p, x_range, "SingleVariableDeclarator");
+                    }
+                    3 => {
+                        push_insert_to_complete(
+                            p,
+                            x_range,
+                            "Type VariableDeclaratorId",
+                            "SingleVariableDeclarator",
+                        );
+                    }
+                    4 => {
+                        push_insert_id(p, x_range, "SingleVariableDeclarator");
+                    }
+                    5 => {
+                        push_delete_token(p, x_range, ".");
+                        push_insert_id(p, x_range, "SingleVariableDeclarator");
+                    }
+                    _ => {}
+                }
+                push_insert_to_complete(p, x_range, ")", "RecordHeader");
+                push_insert_to_complete(p, x_range, "ClassBody", "CompilationUnit");
+            } else {
+                push_insert_to_complete(p, site.l_paren_range, ")", "RecordHeader");
+                push_insert_to_complete(p, site.l_paren_range, "ClassBody", "CompilationUnit");
+            }
+            outcome.abandon = true;
+            if repair3_no_paren {
+                outcome.paren_inserted = true;
+            }
+        } else if let Some(main_error) = &main {
+            emit_main(p, main_error, last_type_range);
+        }
+        for _ in 0..consume {
+            p.bump_any();
+        }
+        return Some(outcome);
+    }
+    if repair3_eq {
+        let enclosing = match site.body_kind {
+            BodyKind::Class | BodyKind::Record | BodyKind::Enum => {
+                !term.following_method_like && !site.anonymous_body
+            }
+            _ => false,
+        };
+        if enclosing && let Some(prev) = site.member_prev {
+            push_insert_to_complete(p, prev, "}", body_insert_name(site.body_kind).unwrap());
+        }
+        let (x_range, shape_code) = shape_x(&scan);
+        match shape_code {
+            1 => {
+                push_insert_to_complete(p, x_range, ">", "ReferenceType1");
+                push_insert_id(p, x_range, "SingleVariableDeclarator");
+            }
+            2 => {
+                push_delete_token(p, x_range, "[");
+                push_insert_id(p, x_range, "SingleVariableDeclarator");
+            }
+            3 => {
+                push_insert_to_complete(
+                    p,
+                    x_range,
+                    "Type VariableDeclaratorId",
+                    "SingleVariableDeclarator",
+                );
+            }
+            4 => {
+                push_insert_id(p, x_range, "SingleVariableDeclarator");
+            }
+            5 => {
+                push_delete_token(p, x_range, ".");
+                push_insert_id(p, x_range, "SingleVariableDeclarator");
+            }
+            _ => {}
+        }
+        push_insert_to_complete(p, x_range, ")", paren_name);
+        push_insert_to_complete(p, x_range, ";", semi_name);
+        if is_ctor {
+            match shape_code {
+                1 => {
+                    if let Some(gt_range) = scan.gt_range {
+                        push_expected_after(p, gt_range, ">", "VariableDeclaratorId");
+                    }
+                }
+                2 | 0 if scan.shape == ParamShape::Primitive || shape_code == 2 => {
+                    if scan.shape == ParamShape::Primitive || shape_code == 2 {
+                        push_insert_to_complete(p, last_type_range, ". class", "Expression");
+                    }
+                }
+                3 => {
+                    push_expected_after(
+                        p,
+                        last_type_range,
+                        &scan.last_text,
+                        "VariableDeclaratorId",
+                    );
+                }
+                4 => {
+                    if let Some(range) = varargs {
+                        push_invalid_token(p, range, "...", "VariableDeclaratorId");
+                    }
+                }
+                _ => {}
+            }
+            if let Some(rparen_range) = term.rparen_range {
+                if repair3_no_paren {
+                } else if term.kind == TermKind::Semi {
+                    push_delete_token(p, rparen_range, ")");
+                } else if term.kind == TermKind::ClassClose && (shape_code == 0 || shape_code == 2)
+                {
+                    push_expected_on(p, rparen_range, ")", ";");
+                }
+            }
+        }
+        for _ in 0..consume {
+            p.bump_any();
+        }
+        outcome.abandon = true;
+        if repair3_no_paren {
+            outcome.paren_inserted = true;
+        }
+        return Some(outcome);
+    }
+    if term.kind == TermKind::ClassClose {
+        if matches!(
+            site.body_kind,
+            BodyKind::Class | BodyKind::Record | BodyKind::Enum
+        ) && !site.anonymous_body
+            && let Some(prev) = site.member_prev
+        {
+            push_insert_to_complete(p, prev, "}", body_insert_name(site.body_kind).unwrap());
+        }
+        push_insert_to_complete(p, site.l_paren_range, ")", paren_name);
+        push_insert_to_complete(p, site.l_paren_range, ";", semi_name);
+        if is_ctor
+            && follow == R_PAREN
+            && scan.shape == ParamShape::Primitive
+            && let Some(rparen_range) = term.rparen_range
+        {
+            push_delete_token(p, rparen_range, ")");
+        }
+        for _ in 0..consume {
+            p.bump_any();
+        }
+        outcome.abandon = true;
+        return Some(outcome);
+    }
+    let repair1 = term.kind == TermKind::ThrowsBody
+        || ((term.kind == TermKind::Body || term.kind == TermKind::Semi)
+            && term.following_exists
+            && term.following_method_like)
+        || (site.body_kind == BodyKind::Interface
+            && term.kind == TermKind::Semi
+            && follow == R_PAREN)
+        || site.body_kind == BodyKind::TopLevel
+        || site.anonymous_body
+        || (is_ctor && site.body_kind == BodyKind::Enum);
+    if let Some(main_error) = &main {
+        if repair1 {
+            emit_main(p, main_error, last_type_range);
+            if is_ctor
+                && term.kind == TermKind::Body
+                && term.following_method_like
+                && follow == R_PAREN
+                && matches!(scan.shape, ParamShape::Primitive | ParamShape::SimpleRef)
+                && let (Some(rparen_range), Some(body_open)) =
+                    (term.rparen_range, term.body_open_range)
+            {
+                p.push_error_force(
+                    merapi_span::TextRange::new(rparen_range.start(), body_open.end()),
+                    messages::DELETE_TOKENS,
+                );
+            }
+            if is_ctor && site.body_kind == BodyKind::Enum {
+                outcome.abandon = true;
+            }
+        } else {
+            if let (Some(name), Some(prev)) = (body_insert_name(site.body_kind), site.member_prev) {
+                push_insert_to_complete(p, prev, "}", name);
+            }
+            emit_main(p, main_error, last_type_range);
+            if is_ctor {
+                ctor_repair2_extras(
+                    p,
+                    CtorExtras {
+                        scan: &scan,
+                        has_mods,
+                        varargs,
+                        first,
+                        follow,
+                        follow_range: p.current_range(),
+                        main_kind: main_error.kind,
+                        term: &term,
+                        comma_range: site.comma_range,
+                        type_range_start,
+                        mods_first_range,
+                        eq_sync_comma_range,
+                    },
+                );
+            }
+            let delete_range = if term.kind == TermKind::Body && term.following_exists {
+                term.body_close_range.or(enclosing_close)
+            } else {
+                enclosing_close
+            };
+            if let Some(close_range) = delete_range {
+                push_delete_token(p, close_range, "}");
+            }
+            outcome.abandon = true;
+        }
+    }
+    for _ in 0..consume {
+        p.bump_any();
+    }
+    Some(outcome)
+}
+
+struct CtorExtras<'a> {
+    scan: &'a TypeScanInfo,
+    has_mods: bool,
+    varargs: Option<merapi_span::TextRange>,
+    first: bool,
+    follow: SyntaxKind,
+    follow_range: merapi_span::TextRange,
+    main_kind: MainKind,
+    term: &'a TermInfo,
+    comma_range: Option<merapi_span::TextRange>,
+    type_range_start: merapi_span::TextSize,
+    mods_first_range: merapi_span::TextRange,
+    eq_sync_comma_range: Option<merapi_span::TextRange>,
+}
+
+fn ctor_repair2_extras(p: &mut Parser<'_>, extras: CtorExtras<'_>) {
+    let CtorExtras {
+        scan,
+        has_mods,
+        varargs,
+        first,
+        follow,
+        follow_range,
+        main_kind,
+        term,
+        comma_range,
+        type_range_start,
+        mods_first_range,
+        eq_sync_comma_range,
+    } = extras;
+    let body_close_end = term.body_close_range.map(|r| r.end());
+    let Some(rparen_range) = term.rparen_range else {
+        return;
+    };
+    let mods_case = has_mods
+        && varargs.is_none()
+        && scan.shape != ParamShape::ArrayType
+        && scan.shape != ParamShape::GenericRef;
+    let delete_to_body_close = |p: &mut Parser<'_>, start: merapi_span::TextSize| {
+        if let Some(end) = body_close_end {
+            p.push_error_force(
+                merapi_span::TextRange::new(start, end),
+                messages::DELETE_TOKENS,
+            );
+        }
+    };
+    let var_decls_semi = |p: &mut Parser<'_>, range: merapi_span::TextRange, semi_target: &str| {
+        push_insert_to_complete(p, range, "VariableDeclarators", "LocalVariableDeclaration");
+        push_insert_to_complete(p, range, ";", semi_target);
+    };
+    if first {
+        match follow {
+            R_PAREN => {
+                if let Some(range) = varargs {
+                    if term.kind == TermKind::Body {
+                        delete_to_body_close(p, range.start());
+                    }
+                } else if mods_case {
+                    if term.kind == TermKind::Body {
+                        push_insert_to_complete(
+                            p,
+                            mods_first_range,
+                            "enum Identifier",
+                            "EnumHeaderName",
+                        );
+                        push_insert_to_complete(p, mods_first_range, "EnumBody", "BlockStatements");
+                    }
+                } else {
+                    match scan.shape {
+                        ParamShape::Primitive => {
+                            if term.kind == TermKind::Body {
+                                if term.following_exists && !term.following_method_like {
+                                    p.push_error_force(
+                                        merapi_span::TextRange::new(
+                                            type_range_start,
+                                            rparen_range.end(),
+                                        ),
+                                        messages::DELETE_TOKENS,
+                                    );
+                                } else {
+                                    delete_to_body_close(p, rparen_range.start());
+                                }
+                            } else if term.kind == TermKind::ThrowsSemi
+                                && let Some(semi_range) = term.semi_range
+                            {
+                                p.push_error_force(
+                                    merapi_span::TextRange::new(
+                                        rparen_range.start(),
+                                        semi_range.end(),
+                                    ),
+                                    messages::DELETE_TOKENS,
+                                );
+                            } else if term.kind == TermKind::Semi {
+                                push_invalid_token(p, rparen_range, ")", "VariableDeclarator");
+                            }
+                        }
+                        ParamShape::SimpleRef => {
+                            if term.kind == TermKind::Body {
+                                push_expected_on(p, rparen_range, ")", ":");
+                            } else if term.kind == TermKind::Semi {
+                                push_expected_after(p, scan.last_range, &scan.last_text, "(");
+                            }
+                        }
+                        ParamShape::QualifiedRef => {
+                            if term.kind == TermKind::Body
+                                && let Some(dot_range) = scan.last_dot
+                            {
+                                push_delete_token(p, dot_range, ".");
+                                var_decls_semi(p, dot_range, "BlockStatements");
+                            }
+                        }
+                        ParamShape::GenericRef => {
+                            if term.kind == TermKind::Body
+                                && let Some(arg_range) = scan.generic_last_arg
+                            {
+                                push_insert_to_complete(p, arg_range, ">", "ReferenceType1");
+                                var_decls_semi(p, arg_range, "BlockStatements");
+                            }
+                        }
+                        ParamShape::ArrayType => {
+                            if term.kind == TermKind::Body
+                                && let Some(bracket_range) = scan.first_bracket
+                            {
+                                push_delete_token(p, bracket_range, "[");
+                                var_decls_semi(p, bracket_range, "BlockStatements");
+                            }
+                        }
+                        ParamShape::Other => {}
+                    }
+                }
+            }
+            COMMA => {
+                if main_kind == MainKind::InvalidToken {
+                    if scan.shape == ParamShape::Primitive && !has_mods && varargs.is_none() {
+                        delete_to_body_close(p, follow_range.start());
+                    }
+                } else if let Some(range) = varargs {
+                    delete_to_body_close(p, range.start());
+                } else if mods_case {
+                    push_insert_to_complete(
+                        p,
+                        mods_first_range,
+                        "enum Identifier",
+                        "EnumHeaderName",
+                    );
+                    push_insert_to_complete(p, mods_first_range, "EnumBody", "BlockStatements");
+                } else {
+                    match scan.shape {
+                        ParamShape::Primitive | ParamShape::SimpleRef => {
+                            delete_to_body_close(p, follow_range.start());
+                        }
+                        ParamShape::QualifiedRef => {
+                            if let Some(dot_range) = scan.last_dot {
+                                p.push_error_force(dot_range, messages::MISPLACED_CONSTRUCTS);
+                            }
+                            push_expected_on(p, follow_range, ",", ";");
+                            push_expected_on(p, rparen_range, ")", ";");
+                        }
+                        ParamShape::GenericRef => {
+                            p.push_error_force(
+                                merapi_span::TextRange::new(type_range_start, follow_range.end()),
+                                messages::MISPLACED_CONSTRUCTS,
+                            );
+                            if let Some(gt_range) = scan.gt_range {
+                                push_delete_token(p, gt_range, ">");
+                            }
+                            push_expected_on(p, rparen_range, ")", ";");
+                        }
+                        ParamShape::ArrayType => {
+                            if let Some(bracket_range) = scan.first_bracket {
+                                push_delete_token(p, bracket_range, "[");
+                                var_decls_semi(p, bracket_range, "BlockStatements");
+                            }
+                        }
+                        ParamShape::Other => {}
+                    }
+                }
+            }
+            EQ => {
+                if main_kind == MainKind::InvalidToken {
+                    if !has_mods && varargs.is_none() && scan.shape == ParamShape::Primitive {
+                        delete_to_body_close(p, follow_range.start());
+                    } else if !has_mods && varargs.is_none() && scan.shape == ParamShape::SimpleRef
+                    {
+                        if let Some(body_open) = term.body_open_range {
+                            p.push_error_force(
+                                merapi_span::TextRange::new(follow_range.start(), body_open.end()),
+                                messages::DELETE_TOKENS,
+                            );
+                        }
+                        push_expected_on(p, rparen_range, ")", "{");
+                        push_insert_to_complete(
+                            p,
+                            term.body_open_range.unwrap_or(rparen_range),
+                            "AssignmentOperator Expression",
+                            "Assignment",
+                        );
+                        push_insert_to_complete(
+                            p,
+                            term.body_open_range.unwrap_or(rparen_range),
+                            ";",
+                            "BlockStatements",
+                        );
+                    }
+                } else if term.kind == TermKind::Body {
+                    if let Some(sync_comma) = eq_sync_comma_range {
+                        if let Some(range) = varargs {
+                            push_invalid_token(p, range, "...", "VariableDeclaratorId");
+                        } else if mods_case {
+                            push_expected_after(
+                                p,
+                                scan.last_range,
+                                &scan.last_text,
+                                "VariableDeclaratorId",
+                            );
+                        } else {
+                            match scan.shape {
+                                ParamShape::Primitive => {
+                                    push_expected_after(
+                                        p,
+                                        scan.last_range,
+                                        &scan.last_text,
+                                        "VariableDeclaratorId",
+                                    );
+                                }
+                                ParamShape::GenericRef => {
+                                    if let Some(gt_range) = scan.gt_range {
+                                        push_expected_after(
+                                            p,
+                                            gt_range,
+                                            ">",
+                                            "VariableDeclaratorId",
+                                        );
+                                    }
+                                }
+                                ParamShape::ArrayType => {
+                                    push_expected_after(
+                                        p,
+                                        scan.last_range,
+                                        &scan.last_text,
+                                        "VariableDeclaratorId",
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
+                        push_expected_on(p, sync_comma, ",", ";");
+                        push_expected_on(p, rparen_range, ")", ";");
+                    } else if let Some(range) = varargs {
+                        push_invalid_token(p, range, "...", "VariableDeclaratorId");
+                        push_expected_on(p, rparen_range, ")", ";");
+                    } else if mods_case {
+                        push_expected_after(
+                            p,
+                            scan.last_range,
+                            &scan.last_text,
+                            "VariableDeclaratorId",
+                        );
+                        push_expected_on(p, rparen_range, ")", ";");
+                    } else {
+                        match scan.shape {
+                            ParamShape::Primitive => {
+                                push_insert_to_complete(
+                                    p,
+                                    scan.last_range,
+                                    ". class",
+                                    "Expression",
+                                );
+                                push_expected_on(p, rparen_range, ")", ";");
+                            }
+                            ParamShape::SimpleRef | ParamShape::QualifiedRef => {
+                                push_expected_on(p, rparen_range, ")", ";");
+                            }
+                            ParamShape::GenericRef => {
+                                if let Some(gt_range) = scan.gt_range {
+                                    push_expected_after(p, gt_range, ">", "VariableDeclaratorId");
+                                }
+                                push_expected_on(p, rparen_range, ")", ";");
+                            }
+                            ParamShape::ArrayType => {
+                                push_insert_to_complete(
+                                    p,
+                                    scan.last_range,
+                                    ". class",
+                                    "Expression",
+                                );
+                                push_expected_on(p, rparen_range, ")", ";");
+                            }
+                            ParamShape::Other => {}
+                        }
+                    }
+                }
+            }
+            SEMICOLON if scan.shape == ParamShape::Primitive && !has_mods && varargs.is_none() => {
+                delete_to_body_close(p, follow_range.start());
+            }
+            _ => {}
+        }
+        return;
+    }
+    let Some(comma_range) = comma_range else {
+        return;
+    };
+    match follow {
+        R_PAREN => {
+            if term.kind != TermKind::Body {
+                return;
+            }
+            if mods_case {
+                push_invalid_token(p, comma_range, ",", "BlockStatements");
+                push_insert_to_complete(p, mods_first_range, "enum Identifier", "EnumHeaderName");
+                push_insert_to_complete(p, mods_first_range, "EnumBody", "BlockStatement");
+            } else if varargs.is_some() || scan.shape == ParamShape::Primitive {
+                delete_to_body_close(p, comma_range.start());
+            } else {
+                match scan.shape {
+                    ParamShape::SimpleRef => {
+                        push_invalid_token(p, comma_range, ",", "(");
+                        push_insert_to_complete(
+                            p,
+                            rparen_range,
+                            "AssignmentOperator Expression",
+                            "Assignment",
+                        );
+                        push_insert_to_complete(p, rparen_range, ";", "BlockStatements");
+                    }
+                    ParamShape::GenericRef => {
+                        push_invalid_token(p, comma_range, ",", "BlockStatements");
+                        if let Some(arg_range) = scan.generic_last_arg {
+                            push_insert_to_complete(p, arg_range, ">", "ReferenceType1");
+                            var_decls_semi(p, arg_range, "LocalVariableDeclarationStatement");
+                        }
+                    }
+                    ParamShape::ArrayType => {
+                        push_invalid_token(p, comma_range, ",", "BlockStatements");
+                        if let Some(bracket_range) = scan.first_bracket {
+                            push_delete_token(p, bracket_range, "[");
+                            var_decls_semi(p, bracket_range, "LocalVariableDeclarationStatement");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        COMMA => {
+            if main_kind == MainKind::InvalidToken || term.kind != TermKind::Body {
+                return;
+            }
+            if scan.shape == ParamShape::Primitive && !has_mods && varargs.is_none() {
+                delete_to_body_close(p, comma_range.start());
+            } else if mods_case {
+                push_invalid_token(p, comma_range, ",", "BlockStatements");
+                push_insert_to_complete(p, mods_first_range, "enum Identifier", "EnumHeaderName");
+                push_insert_to_complete(p, mods_first_range, "EnumBody", "BlockStatement");
+            } else if scan.shape == ParamShape::SimpleRef && !has_mods && varargs.is_none() {
+                push_expected_on(p, comma_range, ",", "<");
+                p.push_error_force(
+                    merapi_span::TextRange::new(comma_range.start(), follow_range.end()),
+                    messages::MISPLACED_CONSTRUCTS,
+                );
+                push_expected_on(p, rparen_range, ")", ";");
+            }
+        }
+        EQ => {
+            if term.kind != TermKind::Body || main_kind == MainKind::InvalidToken {
+                return;
+            }
+            if varargs.is_some() {
+                if eq_sync_comma_range.is_some() {
+                    delete_to_body_close(p, comma_range.start());
+                }
+                return;
+            }
+            if mods_case {
+                push_invalid_token(p, comma_range, ",", "BlockStatements");
+                push_expected_after(p, scan.last_range, &scan.last_text, "VariableDeclaratorId");
+                if let Some(sync_comma) = eq_sync_comma_range {
+                    push_expected_on(p, sync_comma, ",", ";");
+                }
+                push_expected_on(p, rparen_range, ")", ";");
+            } else {
+                match scan.shape {
+                    ParamShape::Primitive => {
+                        if !has_mods {
+                            delete_to_body_close(p, comma_range.start());
+                        }
+                    }
+                    ParamShape::SimpleRef => {
+                        if !has_mods {
+                            if let Some(sync_comma) = eq_sync_comma_range {
+                                push_expected_on(p, comma_range, ",", "byte");
+                                push_expected_on(p, sync_comma, ",", ";");
+                                push_expected_on(p, rparen_range, ")", ";");
+                            } else {
+                                push_invalid_token(p, comma_range, ",", "(");
+                                push_insert_to_complete(
+                                    p,
+                                    rparen_range,
+                                    "AssignmentOperator Expression",
+                                    "Assignment",
+                                );
+                                push_insert_to_complete(p, rparen_range, ";", "BlockStatements");
+                            }
+                        }
+                    }
+                    ParamShape::QualifiedRef => {
+                        if !has_mods {
+                            if let Some(sync_comma) = eq_sync_comma_range {
+                                push_invalid_token(p, comma_range, ",", "BlockStatements");
+                                push_expected_on(p, sync_comma, ",", ";");
+                                push_expected_on(p, rparen_range, ")", ";");
+                            } else {
+                                push_invalid_token(p, comma_range, ",", "(");
+                                push_insert_to_complete(
+                                    p,
+                                    rparen_range,
+                                    "AssignmentOperator Expression",
+                                    "Assignment",
+                                );
+                                push_insert_to_complete(p, rparen_range, ";", "BlockStatements");
+                            }
+                        }
+                    }
+                    ParamShape::GenericRef => {
+                        if !has_mods {
+                            push_invalid_token(p, comma_range, ",", "BlockStatements");
+                            if let Some(gt_range) = scan.gt_range {
+                                push_expected_after(p, gt_range, ">", "VariableDeclaratorId");
+                            }
+                            if let Some(sync_comma) = eq_sync_comma_range {
+                                push_expected_on(p, sync_comma, ",", ";");
+                            }
+                            push_expected_on(p, rparen_range, ")", ";");
+                        }
+                    }
+                    ParamShape::ArrayType => {
+                        if !has_mods {
+                            push_expected_on(p, comma_range, ",", "new");
+                            if let Some(sync_comma) = eq_sync_comma_range {
+                                push_expected_on(p, sync_comma, ",", ";");
+                            }
+                            push_expected_on(p, rparen_range, ")", ";");
+                        }
+                    }
+                    ParamShape::Other => {}
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn receiver_checks(p: &mut Parser<'_>, varargs: Option<merapi_span::TextRange>) {
