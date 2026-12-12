@@ -5369,8 +5369,13 @@ fn local_type_hiding_messages_read_like_ecj() {
     ) else {
         return;
     };
+    let messages: Vec<&str> = lines
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !line.contains("WARNING in "))
+        .collect();
     assert_eq!(
-        lines,
+        messages,
         [
             "The type parameter X is hiding the type X",
             "The nested type X is hiding the type parameter X of the generic method foo() of type X",

@@ -1,6 +1,6 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{ClassId, FieldId, FieldLookup, Flags, Model, Type};
-use merapi_span::{Span, Symbol, TextSize};
+use merapi_span::{Span, Symbol, TextRange, TextSize};
 
 use merapi_syntax::SyntaxKind;
 use merapi_syntax::SyntaxNode;
@@ -790,13 +790,57 @@ pub(crate) fn check_member_enclosing_collision(cx: &ClassCx<'_>) {
     }
 }
 
-pub(crate) fn local_type_collides_with_enclosing(
+fn collision_scope(node: &SyntaxNode) -> TextRange {
+    let mut class_scope = None;
+    for anc in node.ancestors().skip(1) {
+        if matches!(
+            anc.kind(),
+            SyntaxKind::METHOD_DECL
+                | SyntaxKind::CONSTRUCTOR_DECL
+                | SyntaxKind::COMPACT_CONSTRUCTOR_DECL
+        ) {
+            return anc.text_range();
+        }
+        if class_scope.is_none() && is_class_level(&anc) {
+            class_scope = Some(anc.text_range());
+        }
+    }
+    class_scope.unwrap_or_else(|| node.text_range())
+}
+
+pub(crate) fn enclosing_collision_scopes(
     sources: &Sources,
     model: &Model,
     file_index: usize,
-    node: &SyntaxNode,
-    name: &str,
-) -> bool {
-    let sym = Symbol::intern(name);
-    analyse_local(sources, model, file_index, node, name, sym).enclosing
+) -> Vec<TextRange> {
+    let mut scopes = Vec::new();
+    for idx in 0..sources.classes().len() {
+        if sources.classes()[idx].kind != NestKind::Local
+            || sources.classes()[idx].file != file_index
+        {
+            continue;
+        }
+        let Some(node) = sources.class_node(idx) else {
+            continue;
+        };
+        let Some(decl) = ast::TypeDecl::cast(node.clone()) else {
+            continue;
+        };
+        let Some(name_tok) = crate::enter::decl_name(&decl) else {
+            continue;
+        };
+        let name = ast::token_name(&name_tok).to_string();
+        let info = analyse_local(
+            sources,
+            model,
+            file_index,
+            &node,
+            &name,
+            Symbol::intern(&name),
+        );
+        if info.enclosing {
+            scopes.push(collision_scope(&node));
+        }
+    }
+    scopes
 }

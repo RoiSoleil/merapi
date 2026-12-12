@@ -526,6 +526,7 @@ struct Unused<'a> {
     tainted: &'a Tainted,
     writes: FxHashSet<(FileId, TextSize)>,
     out: Vec<Diagnostic>,
+    collision_scopes: std::cell::RefCell<FxHashMap<usize, Vec<TextRange>>>,
 }
 
 pub fn unused_declarations(
@@ -546,6 +547,7 @@ pub fn unused_declarations(
         tainted,
         writes: FxHashSet::default(),
         out: Vec::new(),
+        collision_scopes: std::cell::RefCell::new(FxHashMap::default()),
     };
     for unit in units {
         u.collect_writes(unit);
@@ -696,6 +698,18 @@ impl Unused<'_> {
         out
     }
 
+    fn suppressed_by_enclosing_collision(&self, file_index: usize, node: &SyntaxNode) -> bool {
+        let range = node.text_range();
+        self.collision_scopes
+            .borrow_mut()
+            .entry(file_index)
+            .or_insert_with(|| {
+                crate::hiding::enclosing_collision_scopes(self.sources, self.model, file_index)
+            })
+            .iter()
+            .any(|r| r.contains_range(range))
+    }
+
     fn class(&mut self, index: usize, indirect_set: &FxHashSet<ClassId>) {
         let class = &self.sources.classes()[index];
         let id = class.id;
@@ -726,17 +740,7 @@ impl Unused<'_> {
                 )
                 && !excluded_by_annotation(mods.as_ref(), Kind::Type, self.null_annotations)
                 && (class.kind != NestKind::Local
-                    || ast::TypeDecl::cast(node.clone())
-                        .and_then(|d| crate::enter::decl_name(&d))
-                        .is_none_or(|name| {
-                            !crate::hiding::local_type_collides_with_enclosing(
-                                self.sources,
-                                self.model,
-                                class.file,
-                                &node,
-                                &ast::token_name(&name),
-                            )
-                        }))
+                    || !self.suppressed_by_enclosing_collision(class.file, &node))
                 && (class.kind != NestKind::Member
                     || class.outer.is_none_or(|o| {
                         ast::TypeDecl::cast(node.clone())
