@@ -53,6 +53,14 @@ pub(crate) fn placeholder_key(e: &ast::Expr) -> u32 {
     }
 }
 
+fn void_rooted(ty: &Type) -> bool {
+    match ty {
+        Type::Void => true,
+        Type::Array(e) => void_rooted(e),
+        _ => false,
+    }
+}
+
 pub(crate) fn strip_parens(e: &ast::Expr) -> ast::Expr {
     let mut e = e.clone();
     while let ast::Expr::ParenExpr(p) = &e {
@@ -565,7 +573,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) {
         let params = l.parameters();
         for (i, (arg, exp)) in explicit.iter().zip(expected.iter()).enumerate() {
-            if matches!(arg, Type::Void) {
+            if void_rooted(arg) {
                 continue;
             }
             let Some(p) = params.get(i) else { continue };
@@ -614,6 +622,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: merapi_span::Span,
     ) {
         let params = l.parameters();
+        let mut node = l.syntax().clone();
+        while let Some(parent) = node.parent()
+            && ast::ParenExpr::cast(parent.clone()).is_some()
+        {
+            node = parent;
+        }
+        let at = if node.text_range() == l.syntax().text_range() {
+            at
+        } else {
+            crate::enter::span(self.cx.file, start(&node), node.text_range().end())
+        };
         for (i, arg) in explicit.iter().enumerate() {
             if !matches!(arg, Type::Void) {
                 continue;
@@ -625,6 +644,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {{1}} of a method\" with arguments: {{{name}}}"
             );
             self.functional_error(at, "", &msg);
+        }
+        for (i, arg) in explicit.iter().enumerate() {
+            if !matches!(arg, Type::Array(_)) || !void_rooted(arg) {
+                continue;
+            }
+            let Some(p) = params.get(i) else { continue };
+            let Some(ty) = p.ty() else { continue };
+            let at = self.ecj_param_type_span(p, &ty);
+            self.error(messages::VOID_ARRAY_TYPE, at, &[]);
         }
     }
 
@@ -689,6 +717,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         let node = l.syntax();
         let lambda_pos = start(node);
         self.scopes.push(Vec::new());
+        let mixed_var = self.syms().ecj
+            && l.parameters().iter().any(|p| {
+                matches!(p.ty(), Some(ast::Type::ClassType(c)) if crate::attr::is_var(&c))
+            })
+            && l.parameters().iter().any(|p| {
+                matches!(p.ty(), Some(t) if !matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)))
+            });
         let saved_lambda_start = self.lambda_start.replace(self.locals.len());
         self.lambda_params = true;
         let mut params = Vec::new();
@@ -790,11 +825,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.suppress = saved;
                 }
             }
+            let ecj_void = self.syms().ecj
+                && !mixed_var
+                && matches!(p.ty(), Some(t) if !matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)))
+                && void_rooted(&ty);
             let id = self.declare_local(
                 name,
                 ty,
                 pos,
-                (!speculative).then_some(at),
+                (!speculative && !ecj_void).then_some(at),
                 LocalInfo {
                     is_final,
                     constant: None,
@@ -802,6 +841,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     kind: VarKind::Param,
                 },
             );
+            if ecj_void && let Some(scope) = self.scopes.last_mut() {
+                scope.retain(|&x| x != id);
+            }
             self.locals[id.index()].annos = param_annos;
             params.push(id);
             preceding_lens.push(param_preceding_len);

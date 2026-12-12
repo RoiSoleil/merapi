@@ -8214,7 +8214,7 @@ fn ecj_lambda_signature_mismatch_renders_varargs_and_declarator_dimensions() {
 
 #[test]
 fn ecj_lambda_parameter_type_mismatched_reports_like_ecj() {
-    let cases: [(&str, Vec<&str>, &str); 18] = [
+    let cases: [(&str, Vec<&str>, &str); 43] = [
         (
             "interface F { void m(Integer x); }\nclass X { F f = (String x) -> {}; }\n",
             vec!["Lambda expression's parameter x is expected to be of type Integer"],
@@ -8333,6 +8333,176 @@ fn ecj_lambda_parameter_type_mismatched_reports_like_ecj() {
             vec!["Lambda expression's parameter x is expected to be of type List<Integer>"],
             "\t                 ^^^^\nLambda expression's parameter x is expected to be of type List<Integer>",
         ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = ((void s) -> {}); }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                ^^^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = (((void s) -> {})); }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                ^^^^^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = ((((void s) -> {}))); }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                ^^^^^^^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = ((void s, String x) -> {}); }\n",
+            vec![
+                "Lambda expression's signature does not match the signature of the functional interface method m(String)",
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                ^^^^^^^^^^^^^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
+        (
+            "interface F { void m(String[] x); }\nclass X { F v = (void... s) -> {}; }\n",
+            vec!["void[] is an invalid type"],
+            "\t                 ^^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = (void... s) -> {}; }\n",
+            vec!["void[] is an invalid type"],
+            "\t                 ^^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String[] x); }\nclass X { F v = (void[] s) -> {}; }\n",
+            vec!["void[] is an invalid type"],
+            "\t                 ^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = (void[] s) -> {}; }\n",
+            vec!["void[] is an invalid type"],
+            "\t                 ^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String[] x); }\nclass X { F v = (void s[]) -> {}; }\n",
+            vec!["void[] is an invalid type"],
+            "\t                 ^^^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String[] x); }\nclass X { F v = (void[][] s) -> {}; }\n",
+            vec!["void[] is an invalid type"],
+            "\t                 ^^^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String[] x); }\nclass X { F v = (void s[][]) -> {}; }\n",
+            vec!["void[] is an invalid type"],
+            "\t                 ^^^^^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String[] x); }\nclass X { F v = (void[]... s) -> {}; }\n",
+            vec!["void[] is an invalid type"],
+            "\t                 ^^^^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = (void[] s, String x) -> {}; }\n",
+            vec![
+                "Lambda expression's signature does not match the signature of the functional interface method m(String)",
+                "void[] is an invalid type",
+            ],
+            "\t                 ^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void[] s, void t) -> {}; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {t}",
+                "void[] is an invalid type",
+            ],
+            "\t                 ^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void s, void[] t) -> {}; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+                "void[] is an invalid type",
+            ],
+            "\t                         ^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void[] s, void[] t) -> {}; }\n",
+            vec!["void[] is an invalid type", "void[] is an invalid type"],
+            "\t                           ^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void s, void... t) -> {}; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+                "void[] is an invalid type",
+            ],
+            "\t                         ^^^^^^^\nvoid[] is an invalid type",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = (void s) -> { Object o = s; }; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+                "s cannot be resolved to a variable",
+            ],
+            "\t                                         ^\ns cannot be resolved to a variable",
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void s, void t) -> { Object o = s; Object p = t; }; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {t}",
+                "s cannot be resolved to a variable",
+                "t cannot be resolved to a variable",
+            ],
+            "\t                                                               ^\nt cannot be resolved to a variable",
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void s, String t) -> { Object o = s; Object p = t; }; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+                "s cannot be resolved to a variable",
+            ],
+            "\t                                                   ^\ns cannot be resolved to a variable",
+        ),
+        (
+            "interface F { void m(String[] x); }\nclass X { F v = (void[] s) -> { Object o = s; }; }\n",
+            vec![
+                "void[] is an invalid type",
+                "s cannot be resolved to a variable",
+            ],
+            "\t                                           ^\ns cannot be resolved to a variable",
+        ),
+        (
+            "interface F { void m(String[] x); }\nclass X { F v = (void... s) -> { Object o = s; }; }\n",
+            vec![
+                "void[] is an invalid type",
+                "s cannot be resolved to a variable",
+            ],
+            "\t                                            ^\ns cannot be resolved to a variable",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { F v = ((void s) -> { Object o = s; }); }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+                "s cannot be resolved to a variable",
+            ],
+            "\t                                          ^\ns cannot be resolved to a variable",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { Object s; F v = (void s) -> { Object o = s; }; }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
+        (
+            "interface F { void m(String x); }\nclass X { void a(String s) { F v = (void s) -> {}; } }\n",
+            vec![
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+            ],
+            "\t                                   ^^^^^^^^^^^^^^\nCannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {s}",
+        ),
     ];
     for (source, expected, caret) in cases {
         let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
@@ -8353,6 +8523,84 @@ fn ecj_lambda_parameter_type_mismatched_reports_like_ecj() {
             .unwrap();
         let text = decode(&output.stderr) + &decode(&output.stdout);
         assert!(text.contains(caret), "{text}");
+    }
+}
+
+#[test]
+fn ecj_mixed_var_and_void_lambda_parameters_keep_void_binding() {
+    let cases: [(&str, &str, Vec<String>); 3] = [
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void a, var b) -> { a.toString(); }; }\n",
+            "a",
+            vec![
+                "'var' cannot be mixed with non-var parameters".to_string(),
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {a}".to_string(),
+                "This lambda expression refers to the missing type var".to_string(),
+                "var cannot be resolved to a type".to_string(),
+            ],
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (var a, void b) -> { b.toString(); }; }\n",
+            "b",
+            vec![
+                "'var' cannot be mixed with non-var parameters".to_string(),
+                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {b}".to_string(),
+                "This lambda expression refers to the missing type var".to_string(),
+                "var cannot be resolved to a type".to_string(),
+            ],
+        ),
+        (
+            "interface F { void m(String a, String b); }\nclass X { F v = (void[] a, var b) -> { Object o = a; }; }\n",
+            "a",
+            vec![
+                "'var' cannot be mixed with non-var parameters".to_string(),
+                "This lambda expression refers to the missing type var".to_string(),
+                "void[] is an invalid type".to_string(),
+                "var cannot be resolved to a type".to_string(),
+            ],
+        ),
+    ];
+    for (source, name, expected) in cases {
+        let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l == &format!("{name} cannot be resolved to a variable")),
+            "{source}: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn ecj_var_lambda_parameter_inferred_from_void_array_sam_stays_in_scope() {
+    let sources = [
+        "interface F { void m(void[] x); }\nclass X { F v = (var s) -> { Object o = s; }; }\n",
+        "interface F { void m(void[] x); }\nclass X { F v = (@Deprecated var s) -> { Object o = s; }; }\n",
+        "interface F { void m(void[] x); }\nclass X { F v = (final var s) -> { Object o = s; }; }\n",
+        "interface F { void m(void[] x); }\nclass X { F v = (@Deprecated final var s) -> { Object o = s; }; }\n",
+    ];
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    for source in sources {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("X.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", "--release", "21", "-d", "none", "X.java"])
+            .output()
+            .unwrap();
+        let text = decode(&output.stderr) + &decode(&output.stdout);
+        assert!(!text.contains("s cannot be resolved"), "{source}\n{text}");
+        assert!(
+            text.contains("The value of the local variable o is not used"),
+            "{source}\n{text}"
+        );
     }
 }
 
