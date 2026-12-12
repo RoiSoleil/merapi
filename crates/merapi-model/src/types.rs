@@ -117,6 +117,26 @@ impl CapturedType {
         })
     }
 
+    pub fn with_bounds(
+        &self,
+        wildcard: Wildcard,
+        initial_upper: Type,
+        upper: Type,
+        lower: Type,
+    ) -> Arc<CapturedType> {
+        let captured = CapturedType {
+            id: self.id,
+            name: self.name,
+            wildcard,
+            formal: self.formal,
+            initial_upper,
+            upper: Arc::new(OnceLock::new()),
+            lower,
+        };
+        let _ = captured.upper.set(upper);
+        Arc::new(captured)
+    }
+
     pub fn new(
         wildcard: Wildcard,
         formal: Option<TypeVarId>,
@@ -160,6 +180,10 @@ impl CapturedType {
 
     pub fn is_fresh(&self) -> bool {
         self.name.is_some()
+    }
+
+    pub fn initial_upper(&self) -> &Type {
+        &self.initial_upper
     }
 
     pub fn upper(&self) -> &Type {

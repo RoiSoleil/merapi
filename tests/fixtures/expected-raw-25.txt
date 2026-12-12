@@ -168,6 +168,7 @@ basic/member-type-via-type-variable
 basic/methodref-converted-params
 basic/methodref-forms
 basic/methodref-protected-intersection
+basic/min-context-op-witnesses
 basic/module-import
 basic/most-specific-array-ctor-ref
 basic/most-specific-capture-bounds
@@ -712,6 +713,8 @@ errors/merged-abstract-thrown
 errors/method-reference-qualifier-checks
 errors/method-type-var-bound-cycle
 errors/min-context-op
+errors/min-context-op-bounded
+errors/min-context-op-extends
 errors/min-context-op-wrapped
 errors/missing-return
 errors/missing-symbol

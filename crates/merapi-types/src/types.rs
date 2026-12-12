@@ -591,3 +591,23 @@ pub(crate) fn contains_any(t: &Type, targets: &[Type]) -> bool {
 pub(crate) fn contains_synthetic_var(t: &Type) -> bool {
     mentions(t, &mut |x| matches!(x, Type::Infer(_) | Type::Captured(_)))
 }
+
+pub(crate) fn contains_infer(t: &Type) -> bool {
+    match t {
+        Type::Infer(_) => true,
+        Type::Captured(c) => match &c.wildcard {
+            Wildcard::Unbounded => false,
+            Wildcard::Extends(b) | Wildcard::Super(b) => contains_infer(b),
+        },
+        Type::Class(c) => {
+            c.args.iter().any(contains_infer) || c.outer.as_ref().is_some_and(contains_infer)
+        }
+        Type::Array(e) => contains_infer(e),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Unbounded => false,
+            Wildcard::Extends(b) | Wildcard::Super(b) => contains_infer(b),
+        },
+        Type::Intersection(i) => i.components.iter().any(contains_infer),
+        _ => false,
+    }
+}

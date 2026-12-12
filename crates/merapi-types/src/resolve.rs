@@ -858,6 +858,7 @@ enum PolyRecord<'d> {
     Propagated {
         partial: Rc<PartialCall<'d>>,
         mt: MethodType,
+        vars: Vec<Type>,
     },
     Solved(Instantiated),
 }
@@ -880,7 +881,7 @@ impl PolyRecord<'_> {
     fn detach(&self) -> NestedPoly {
         match self {
             PolyRecord::Solved(i) => NestedPoly::Solved(i.clone()),
-            PolyRecord::Propagated { partial, mt } => NestedPoly::Propagated {
+            PolyRecord::Propagated { partial, mt, .. } => NestedPoly::Propagated {
                 method: partial.method,
                 mt: mt.clone(),
                 ivars: partial.ivars.clone(),
@@ -1564,6 +1565,36 @@ impl Types<'_> {
         }
     }
 
+    fn propagated_diag_vars(
+        &self,
+        base: &InferenceContext,
+        nested: &InferenceContext,
+    ) -> Vec<Type> {
+        let base_vars = self.infer_vars_for_diag(base).unwrap_or_default();
+        let keep_captures = base_vars.iter().any(|t| matches!(t, Type::Captured(_)))
+            || self.has_wildcard_bound(base);
+        self.infer_vars_for_diag(nested)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| keep_captures || !matches!(t, Type::Captured(_)))
+            .collect()
+    }
+
+    fn has_wildcard_bound(&self, ic: &InferenceContext) -> bool {
+        ic.inference_vars().iter().any(|t| {
+            let Type::Infer(v) = t else {
+                return false;
+            };
+            [BoundKind::Upper, BoundKind::Lower, BoundKind::Eq]
+                .iter()
+                .any(|&kind| {
+                    ic.bounds_of(*v, kind)
+                        .iter()
+                        .any(|b| crate::types::mentions(b, &mut |x| matches!(x, Type::Wildcard(_))))
+                })
+        })
+    }
+
     fn merge_diag_vars(base: &[Type], extra: &[Type]) -> Vec<Type> {
         let mut out = base.to_vec();
         for t in extra {
@@ -1611,9 +1642,12 @@ impl Types<'_> {
         diag_vars: &[Type],
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
-        if crate::types::contains_synthetic_var(formal)
-            || crate::types::contains_synthetic_var(found)
-        {
+        let found_free = crate::types::contains_infer(found);
+        let skip = crate::types::contains_infer(formal)
+            || (!found_free
+                && (crate::types::contains_synthetic_var(formal)
+                    || crate::types::contains_synthetic_var(found)));
+        if skip {
             return Ok(());
         }
         let u = self.cvar_upper_bound(found);
@@ -1649,10 +1683,7 @@ impl Types<'_> {
             PolyRecord::Propagated { .. } => self.finish_poly(rec, finish_ic),
         };
         let (phase, child_diag) = match rec {
-            PolyRecord::Propagated { partial, .. } => (
-                partial.phase,
-                self.infer_vars_for_diag(&partial.ic).unwrap_or_default(),
-            ),
+            PolyRecord::Propagated { partial, vars, .. } => (partial.phase, vars.clone()),
             PolyRecord::Solved(inst) => (inst.phase, self.instantiated_diag_vars(inst)),
         };
         let current_diag = Self::merge_diag_vars(diag_vars, &child_diag);
@@ -2430,9 +2461,11 @@ impl Types<'_> {
                             .map_err(|e| e.into_detail(self))?,
                     }
                 }
+                let vars = self.propagated_diag_vars(&partial.ic, &nested);
                 let rec = PolyRecord::Propagated {
                     partial: partial.clone(),
                     mt,
+                    vars,
                 };
                 if mode != DeferredMode::Speculative
                     && let (Some(key), Some(o)) = (partial.key.get(), outer.first())

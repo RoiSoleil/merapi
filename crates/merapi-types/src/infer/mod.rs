@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use merapi_model::{CapturedType, InferVar, Type};
+use merapi_model::{CapturedType, ClassType, InferVar, Type, Wildcard};
 use merapi_span::Symbol;
 use rustc_hash::FxHashMap;
 
@@ -239,6 +239,27 @@ pub(crate) struct Saved {
     vars: Vec<VarData>,
     nested: usize,
     mark: usize,
+}
+
+fn mentions_infer_or_capture(t: &Type) -> bool {
+    match t {
+        Type::Infer(_) => true,
+        Type::Captured(c) => match &c.wildcard {
+            Wildcard::Unbounded => false,
+            Wildcard::Extends(b) | Wildcard::Super(b) => mentions_infer_or_capture(b),
+        },
+        Type::Class(c) => {
+            c.args.iter().any(mentions_infer_or_capture)
+                || c.outer.as_ref().is_some_and(mentions_infer_or_capture)
+        }
+        Type::Array(e) => mentions_infer_or_capture(e),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Unbounded => false,
+            Wildcard::Extends(b) | Wildcard::Super(b) => mentions_infer_or_capture(b),
+        },
+        Type::Intersection(i) => i.components.iter().any(mentions_infer_or_capture),
+        _ => false,
+    }
 }
 
 pub struct InferenceContext {
@@ -518,11 +539,7 @@ impl InferenceContext {
         types.subst(t, &from, &to)
     }
 
-    pub fn as_inst_types(&self, types: &Types, ts: &[Type]) -> Vec<Type> {
-        ts.iter().map(|t| self.as_inst_type(types, t)).collect()
-    }
-
-    pub fn as_origin_type(&self, types: &Types, t: &Type) -> Type {
+    fn infer_origins_only(&self, types: &Types, t: &Type) -> Type {
         if !mentions(t, &mut |x| matches!(x, Type::Infer(_))) {
             return t.clone();
         }
@@ -536,6 +553,82 @@ impl InferenceContext {
             return t.clone();
         }
         types.subst(t, &from, &to)
+    }
+
+    fn rewrite_capture_origins(&self, types: &Types, t: &Type) -> Type {
+        self.rewrite_capture_origins_inner(types, t, 0)
+    }
+
+    fn rewrite_capture_origins_inner(&self, types: &Types, t: &Type, depth: usize) -> Type {
+        if depth > 32 {
+            return t.clone();
+        }
+        match t {
+            Type::Captured(c) => {
+                let wildcard = match &c.wildcard {
+                    Wildcard::Unbounded => c.wildcard.clone(),
+                    Wildcard::Extends(b) => Wildcard::Extends(self.infer_origins_only(types, b)),
+                    Wildcard::Super(b) => Wildcard::Super(self.infer_origins_only(types, b)),
+                };
+                Type::Captured(c.with_bounds(
+                    wildcard,
+                    self.infer_origins_only(types, c.initial_upper()),
+                    self.infer_origins_only(types, c.upper()),
+                    self.infer_origins_only(types, &c.lower),
+                ))
+            }
+            Type::Class(c) => Type::Class(Arc::new(ClassType {
+                class: c.class,
+                args: c
+                    .args
+                    .iter()
+                    .map(|a| self.rewrite_capture_origins_inner(types, a, depth + 1))
+                    .collect(),
+                outer: c
+                    .outer
+                    .as_ref()
+                    .map(|o| self.rewrite_capture_origins_inner(types, o, depth + 1)),
+            })),
+            Type::Array(e) => Type::array(self.rewrite_capture_origins_inner(types, e, depth + 1)),
+            Type::Wildcard(w) => Type::Wildcard(Arc::new(match &**w {
+                Wildcard::Unbounded => Wildcard::Unbounded,
+                Wildcard::Extends(b) => {
+                    Wildcard::Extends(self.rewrite_capture_origins_inner(types, b, depth + 1))
+                }
+                Wildcard::Super(b) => {
+                    Wildcard::Super(self.rewrite_capture_origins_inner(types, b, depth + 1))
+                }
+            })),
+            Type::Intersection(i) => Type::intersection(
+                i.components
+                    .iter()
+                    .map(|c| self.rewrite_capture_origins_inner(types, c, depth + 1))
+                    .collect::<Vec<_>>(),
+                i.all_interfaces,
+            ),
+            _ => t.clone(),
+        }
+    }
+
+    pub fn as_inst_types(&self, types: &Types, ts: &[Type]) -> Vec<Type> {
+        ts.iter().map(|t| self.as_inst_type(types, t)).collect()
+    }
+
+    pub fn as_origin_type(&self, types: &Types, t: &Type) -> Type {
+        if !mentions_infer_or_capture(t) {
+            return t.clone();
+        }
+        let (from, to): (Vec<Type>, Vec<Type>) = self
+            .vars
+            .borrow()
+            .iter()
+            .map(|d| (Type::Infer(d.var), d.origin.clone()))
+            .unzip();
+        if from.is_empty() {
+            return t.clone();
+        }
+        let mapped = types.subst(t, &from, &to);
+        self.rewrite_capture_origins(types, &mapped)
     }
 
     fn origins(&self, types: &Types, ts: &[Type]) -> Vec<Type> {
