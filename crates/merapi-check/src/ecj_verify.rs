@@ -3,6 +3,7 @@ use merapi_model::{ClassId, Flags, MethodId, Type};
 use merapi_span::{Span, Symbol, TextRange};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{MethodType, Warner};
+use rustc_hash::FxHashSet;
 
 use crate::attr::ClassCx;
 use crate::ecj_messages as em;
@@ -737,15 +738,14 @@ impl Verifier<'_, '_> {
         let mut non_visible: Vec<(Symbol, Vec<Mb>)> = Vec::new();
         let this_pkg = self.package_of(self.cx.class);
         let mut st = self.superclass.clone();
-        let mut seen: Vec<ClassId> = Vec::new();
+        let mut seen = FxHashSet::default();
         while let Some(t) = st {
             let Some(c) = t.class_id() else {
                 break;
             };
-            if seen.contains(&c) {
+            if !seen.insert(c) {
                 break;
             }
-            seen.push(c);
             'next: for id in self.methods_of(c).into_iter().rev() {
                 let Some(m) = self.make(&t, id) else {
                     continue;
@@ -813,15 +813,14 @@ impl Verifier<'_, '_> {
         let mut list = Vec::new();
         self.collect_interfaces(&self.interfaces, &mut list);
         let mut cur = self.superclass.clone();
-        let mut seen = Vec::new();
+        let mut seen = FxHashSet::default();
         while let Some(t) = cur {
             let Some(c) = t.class_id() else {
                 break;
             };
-            if c == self.cx.syms.object || seen.contains(&c) {
+            if c == self.cx.syms.object || !seen.insert(c) {
                 break;
             }
-            seen.push(c);
             self.collect_interfaces(&self.mt.interfaces(&t), &mut list);
             cur = self.mt.supertype(&t);
         }
