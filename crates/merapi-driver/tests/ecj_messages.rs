@@ -963,6 +963,82 @@ fn inherited_method_problems_read_like_ecj() {
     assert_eq!(text, INHERITED_EXPECTED);
 }
 
+fn ecj_exact(source: &str, expected: &str) {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    let canonical =
+        std::fs::canonicalize(work.path()).unwrap_or_else(|_| work.path().to_path_buf());
+    let mut text = text.replace("\r\n", "\n");
+    for root in [canonical, work.path().to_path_buf()] {
+        text = text.replace(&format!("{}/", root.display()), "");
+        text = text.replace(&format!("{}\\", root.display()), "");
+    }
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn missing_method_body_brace_reads_like_ecj() {
+    ecj_exact(
+        "public class T { void a() {\n void b() {}\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn missing_class_body_brace_reads_like_ecj() {
+    ecj_exact(
+        "public class T { void m() {}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void m() {}
+	                           ^
+Syntax error, insert "}" to complete ClassBody
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn missing_method_and_class_body_braces_read_like_ecj() {
+    ecj_exact(
+        "public class T { void a() { int x = 1;\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { int x = 1;
+	               ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { int x = 1;
+	                                     ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2 problems (2 errors)
+"#,
+    );
+}
+
 #[test]
 fn deep_hierarchies_read_like_ecj() {
     let Some(jdk) = jdk::latest() else {

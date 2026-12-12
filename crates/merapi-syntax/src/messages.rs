@@ -776,6 +776,14 @@ pub const INSERT_TO_COMPLETE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INSERT_CLOSING_SCOPE: MessageKey = MessageKey {
+    code: "M1186",
+    merapi: "expected {0} to complete {1}",
+    javac: "insert \"{0}\" to complete {1}",
+    ecj: "Syntax error, insert \"{0}\" to complete {1}",
+    raw: "",
+};
+
 pub const INSERT_SEMI_TO_COMPLETE_CLASS_BODY_DECLARATIONS: MessageKey = MessageKey {
     code: "M1171",
     merapi: "expected ';' to complete the class body declarations",
@@ -979,6 +987,7 @@ pub const ALL: &[MessageKey] = &[
     INVALID_VARIABLE_INITIALIZER,
     INSERT_RBRACE_TO_COMPLETE_ARRAY_INITIALIZER,
     INSERT_TO_COMPLETE,
+    INSERT_CLOSING_SCOPE,
     INSERT_SEMI_TO_COMPLETE_CLASS_BODY_DECLARATIONS,
     INSERT_SEMI_TO_COMPLETE_METHOD_DECLARATION,
     INSERT_PAREN_TO_COMPLETE_ANNOTATION_METHOD_HEADER,

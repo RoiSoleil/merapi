@@ -174,6 +174,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) arg_completion: &'static str,
     pub(crate) arg_insert: &'static str,
     pub(crate) in_array_initializer: bool,
+    pub(crate) in_method_body: bool,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
 }
@@ -213,6 +214,7 @@ pub(crate) struct ParserSnapshot {
     decl_is_sealed: bool,
     type_allowed_head: bool,
     recovered_eq: bool,
+    in_method_body: bool,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
 }
@@ -341,6 +343,7 @@ impl<'t> Parser<'t> {
             arg_completion: "Expression",
             arg_insert: ")",
             in_array_initializer: false,
+            in_method_body: false,
             error_end: None,
             last_completed: None,
         }
@@ -805,6 +808,7 @@ impl<'t> Parser<'t> {
             decl_is_sealed: self.decl_is_sealed,
             type_allowed_head: self.type_allowed_head,
             recovered_eq: self.recovered_eq,
+            in_method_body: self.in_method_body,
             error_end: self.error_end,
             last_completed: self.last_completed,
         }
@@ -846,8 +850,49 @@ impl<'t> Parser<'t> {
         self.decl_is_sealed = s.decl_is_sealed;
         self.type_allowed_head = s.type_allowed_head;
         self.recovered_eq = s.recovered_eq;
+        self.in_method_body = s.in_method_body;
         self.error_end = s.error_end;
         self.last_completed = s.last_completed;
+    }
+
+    pub(crate) fn ecj_eof_closing_scopes(&mut self, anchor: TextRange) -> bool {
+        if !self.ecj || self.eof_done() {
+            return false;
+        }
+        let names: Vec<&'static str> = self
+            .eof_frames
+            .iter()
+            .rev()
+            .filter(|frame| frame.is_type)
+            .map(|frame| frame.name_a)
+            .collect();
+        if names.is_empty() {
+            return false;
+        }
+        for name in names {
+            self.insert_to_complete(anchor, "}", name);
+        }
+        self.eof_inserted = true;
+        self.eof_reported = true;
+        self.note_error(anchor);
+        true
+    }
+
+    pub(crate) fn only_insert_to_complete_since(&self, start: usize) -> bool {
+        self.errors[start..].iter().all(|(_, e)| {
+            matches!(
+                e.key,
+                messages::INSERT_TO_COMPLETE | messages::INSERT_CLOSING_SCOPE
+            )
+        })
+    }
+
+    pub(crate) fn insert_to_complete(&mut self, range: TextRange, token: &str, name: &str) {
+        self.push_error_force_args(
+            range,
+            messages::INSERT_CLOSING_SCOPE,
+            vec![token.to_string(), name.to_string()],
+        );
     }
 
     fn lexer_error_since(&self, start: TextSize) -> bool {

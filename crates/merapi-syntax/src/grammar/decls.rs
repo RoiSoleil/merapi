@@ -714,6 +714,7 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
             decl_anchor: ctx.anon || p.local_type_depth > 0,
         });
     }
+    let errors_before = p.errors.len();
     while !p.at(R_BRACE) && !p.at(EOF) {
         let start = p.position();
         let start_kind = p.current();
@@ -731,8 +732,25 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
             p.semi_list_started = true;
         }
     }
-    p.expect(R_BRACE);
-    if frame_pushed {
+    let mut deferred = false;
+    let inserted = if p.ecj
+        && p.at(EOF)
+        && ctx.name.is_some()
+        && p.only_insert_to_complete_since(errors_before)
+    {
+        if p.eof_frames.iter().all(|frame| frame.is_type) {
+            p.ecj_eof_closing_scopes(p.prev_range())
+        } else {
+            deferred = true;
+            true
+        }
+    } else {
+        false
+    };
+    if !inserted {
+        p.expect(R_BRACE);
+    }
+    if frame_pushed && !deferred {
         p.pop_eof_frame();
     }
     m.complete(p, CLASS_BODY);
@@ -787,6 +805,7 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
         body: true,
         decl_anchor: p.local_type_depth > 0,
     });
+    let errors_before = p.errors.len();
     let ctx = BodyCtx {
         kind: BodyKind::Enum,
         name,
@@ -862,8 +881,23 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
             p.bump_error();
         }
     }
-    p.expect(R_BRACE);
-    p.pop_eof_frame();
+    let mut deferred = false;
+    let inserted = if p.ecj && p.at(EOF) && p.only_insert_to_complete_since(errors_before) {
+        if p.eof_frames.iter().all(|frame| frame.is_type) {
+            p.ecj_eof_closing_scopes(p.prev_range())
+        } else {
+            deferred = true;
+            true
+        }
+    } else {
+        false
+    };
+    if !inserted {
+        p.expect(R_BRACE);
+    }
+    if !deferred {
+        p.pop_eof_frame();
+    }
     m.complete(p, ENUM_BODY);
 }
 
@@ -1027,6 +1061,104 @@ pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
         IDENT => matches!(p.nth(follow + 1), IDENT | UNDERSCORE),
         EOF => true,
         kind => can_start_class_member(kind) && !matches!(kind, L_BRACE | R_BRACE | UNDERSCORE),
+    }
+}
+
+fn skip_parens(p: &Parser<'_>, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut n = open;
+    loop {
+        match p.nth(n) {
+            EOF => return None,
+            L_PAREN => depth += 1,
+            R_PAREN => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(n + 1);
+                }
+            }
+            _ => {}
+        }
+        n += 1;
+    }
+}
+
+fn starts_ecj_constructor(p: &Parser<'_>, n: usize) -> bool {
+    let Some(after) = skip_parens(p, n + 1) else {
+        return false;
+    };
+    if !matches!(p.nth(after), L_BRACE | THROWS_KW) {
+        return false;
+    }
+    if after == n + 3 {
+        return true;
+    }
+    let mut first = n + 2;
+    while p.nth_at(first, FINAL_KW) || p.nth_at(first, AT) {
+        if p.nth_at(first, AT) {
+            first = super::types::skip_annotations(p, first);
+        } else {
+            first += 1;
+        }
+    }
+    match scan_type(p, first) {
+        Some(end) => end + 1 < after && is_lax_ident(p.nth(end)),
+        None => false,
+    }
+}
+
+pub(crate) fn starts_ecj_member_not_statement(p: &Parser<'_>) -> bool {
+    if !p.ecj {
+        return false;
+    }
+    let mut n = 0;
+    let mut bad_modifier = false;
+    loop {
+        if p.nth_at(n, AT) && !p.nth_at(n + 1, INTERFACE_KW) {
+            let next = super::types::skip_annotations(p, n);
+            if next == n {
+                break;
+            }
+            n = next;
+            continue;
+        }
+        let kind = p.nth(n);
+        if !super::MODIFIER_KEYWORDS.contains(kind) {
+            break;
+        }
+        if kind != FINAL_KW {
+            bad_modifier = true;
+        }
+        n += 1;
+    }
+    let kind = p.nth(n);
+    if kind == LT || kind == VOID_KW {
+        return true;
+    }
+    if matches!(kind, CLASS_KW | INTERFACE_KW | ENUM_KW)
+        || p.nth_at_ckw(n, RECORD_KW)
+        || (kind == AT && p.nth_at(n + 1, INTERFACE_KW))
+    {
+        return false;
+    }
+    if kind == L_BRACE {
+        return bad_modifier;
+    }
+    if matches!(
+        kind,
+        EOF | L_PAREN | R_BRACE | CASE_KW | DEFAULT_KW | SEMICOLON
+    ) {
+        return false;
+    }
+    if is_lax_ident(kind) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n) {
+        return true;
+    }
+    match scan_type(p, n) {
+        Some(end) => {
+            is_lax_ident(p.nth(end)) && p.nth_at(end + 1, L_PAREN)
+                || (bad_modifier && is_lax_ident(p.nth(end)))
+        }
+        None => false,
     }
 }
 

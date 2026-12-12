@@ -1997,6 +1997,7 @@ pub fn compile(
                         .filter(|d| {
                             d.severity == merapi_diag::Severity::Error
                                 && d.key.ecj.starts_with("Syntax error")
+                                && d.key != merapi_syntax::messages::INSERT_CLOSING_SCOPE
                         })
                         .filter_map(|d| d.primary.as_ref().map(|l| (*file, l.span.range)))
                 }),

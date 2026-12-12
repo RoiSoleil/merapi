@@ -1,7 +1,7 @@
 use super::decls::{
     DeclCtx, DeclType, DeclaratorCtx, broken_generic_decl_shape, is_declaration, is_record_start,
-    modifiers, parse_decl_type, type_decl, variable_declarator, variable_declarator_head,
-    variable_declarator_tail, variable_declarators,
+    modifiers, parse_decl_type, starts_ecj_member_not_statement, type_decl, variable_declarator,
+    variable_declarator_head, variable_declarator_tail, variable_declarators,
 };
 use super::exprs::{self, Ctx, variable_initializer};
 use super::types::{parse_type, scan_type, skip_annotation};
@@ -39,8 +39,11 @@ pub(crate) fn block(p: &mut Parser<'_>) {
 }
 
 pub(crate) fn block_named(p: &mut Parser<'_>, name_a: &'static str, name_b: &'static str) {
+    let saved_method_body = p.in_method_body;
+    p.in_method_body = name_a == "MethodBody";
     let m = p.start();
     if !p.expect(L_BRACE) {
+        p.in_method_body = saved_method_body;
         m.complete(p, BLOCK);
         return;
     }
@@ -56,15 +59,27 @@ pub(crate) fn block_named(p: &mut Parser<'_>, name_a: &'static str, name_b: &'st
         body: true,
         decl_anchor: false,
     });
-    block_statements(p);
-    while p.at(CASE_KW) || p.at(DEFAULT_KW) {
-        let text = p.nth_text(0).to_string();
-        p.error_here_args(messages::ORPHANED, vec![text]);
-        switch_groups(p, false);
+    let errors_before = p.errors.len();
+    let is_method_body = p.in_method_body;
+    let stopped = block_statements_with(p, is_method_body);
+    if !stopped {
+        while p.at(CASE_KW) || p.at(DEFAULT_KW) {
+            let text = p.nth_text(0).to_string();
+            p.error_here_args(messages::ORPHANED, vec![text]);
+            switch_groups(p, false);
+        }
+        let inserted = is_method_body
+            && p.ecj
+            && p.at(EOF)
+            && p.only_insert_to_complete_since(errors_before)
+            && p.ecj_eof_insertions(p.prev_range(), Vec::new(), EofMode::Missing, false);
+        if !inserted {
+            p.expect(R_BRACE);
+        }
     }
-    p.expect(R_BRACE);
     p.pop_eof_frame();
     p.bare_stmt_depth = saved_bare;
+    p.in_method_body = saved_method_body;
     m.complete(p, BLOCK);
 }
 
@@ -104,23 +119,40 @@ fn expect_semi_eof(p: &mut Parser<'_>, specific: &'static str) {
 }
 
 pub(crate) fn block_statements(p: &mut Parser<'_>) {
-    let saved = p.semi_list_started;
-    p.semi_list_started = false;
-    block_statements_loop(p);
-    p.semi_list_started = saved;
+    block_statements_with(p, false);
 }
 
-fn block_statements_loop(p: &mut Parser<'_>) {
+fn block_statements_with(p: &mut Parser<'_>, is_method_body: bool) -> bool {
+    let saved = p.semi_list_started;
+    p.semi_list_started = false;
+    let stopped = block_statements_loop(p, is_method_body);
+    p.semi_list_started = saved;
+    stopped
+}
+
+fn block_statements_loop(p: &mut Parser<'_>, is_method_body: bool) -> bool {
     let mut last_err_pos: Option<usize> = None;
     loop {
-        if matches!(p.current(), R_BRACE | CASE_KW | DEFAULT_KW | EOF) {
-            return;
+        if matches!(p.current(), R_BRACE | EOF) {
+            return false;
+        }
+        if is_method_body
+            && p.ecj
+            && !p.last_error_at_current()
+            && starts_ecj_member_not_statement(p)
+        {
+            let range = p.prev_range();
+            p.insert_to_complete(range, "}", "MethodBody");
+            return true;
+        }
+        if matches!(p.current(), CASE_KW | DEFAULT_KW) {
+            return false;
         }
         let start = p.position();
         let start_kind = p.current();
         block_statement(p);
         if last_err_pos == Some(p.position()) {
-            return;
+            return false;
         }
         if p.at_or_before_error_end() {
             super::skip(p, false, true, true, true);
@@ -128,7 +160,7 @@ fn block_statements_loop(p: &mut Parser<'_>) {
         }
         if p.position() == start {
             if matches!(p.current(), R_BRACE | CASE_KW | DEFAULT_KW | EOF) {
-                return;
+                return false;
             }
             p.bump_error();
         }
