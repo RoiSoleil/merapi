@@ -436,6 +436,27 @@ impl<'t> Parser<'t> {
         self.token_range(self.pos - 1).end()
     }
 
+    pub(crate) fn prev_range(&self) -> TextRange {
+        if self.pos == 0 {
+            TextRange::empty(TextSize::from(0))
+        } else {
+            self.token_range(self.pos - 1)
+        }
+    }
+
+    pub(crate) fn prev_text(&self) -> String {
+        if self.pos == 0 {
+            String::new()
+        } else {
+            let raw = self.input.raw_index(self.pos - 1);
+            if raw >= self.lexed.len() {
+                String::new()
+            } else {
+                self.lexed.text(raw).to_string()
+            }
+        }
+    }
+
     pub(crate) fn found_description(&self) -> String {
         match self.current() {
             EOF => "end of file".to_string(),

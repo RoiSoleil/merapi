@@ -712,6 +712,22 @@ pub const DELETE_THIS_TOKEN: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INVALID_VARIABLE_INITIALIZER: MessageKey = MessageKey {
+    code: "M1168",
+    merapi: "invalid {0}",
+    javac: "invalid {0}",
+    ecj: "Syntax error on token \"{1}\", invalid {0}",
+    raw: "",
+};
+
+pub const INSERT_RBRACE_TO_COMPLETE_ARRAY_INITIALIZER: MessageKey = MessageKey {
+    code: "M1169",
+    merapi: "expected '}' to complete the array initializer",
+    javac: "insert \"}\" to complete ArrayInitializer",
+    ecj: "Syntax error, insert \"}\" to complete ArrayInitializer",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -811,4 +827,6 @@ pub const ALL: &[MessageKey] = &[
     MISPLACED_CONSTRUCTS,
     EXPECTED_AFTER_THIS_TOKEN,
     DELETE_THIS_TOKEN,
+    INVALID_VARIABLE_INITIALIZER,
+    INSERT_RBRACE_TO_COMPLETE_ARRAY_INITIALIZER,
 ];

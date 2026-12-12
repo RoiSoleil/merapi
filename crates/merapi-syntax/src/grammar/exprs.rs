@@ -977,6 +977,10 @@ pub(crate) fn variable_initializer(p: &mut Parser<'_>) {
 }
 
 pub(crate) fn array_initializer(p: &mut Parser<'_>) {
+    if p.ecj {
+        ecj_array_initializer(p);
+        return;
+    }
     let m = p.start();
     p.bump(L_BRACE);
     if p.at(COMMA) {
@@ -997,6 +1001,228 @@ pub(crate) fn array_initializer(p: &mut Parser<'_>) {
     }
     p.expect(R_BRACE);
     m.complete(p, ARRAY_INITIALIZER);
+}
+
+fn ecj_array_initializer(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.bump(L_BRACE);
+    if p.at(R_BRACE) {
+        p.bump(R_BRACE);
+    } else if p.at(EOF) {
+        p.expect(R_BRACE);
+    } else if p.at(COMMA) {
+        if p.nth_at(1, R_BRACE) {
+            p.bump(COMMA);
+            p.bump(R_BRACE);
+        } else if p.nth_at(1, COMMA) && p.nth_at(2, R_BRACE) {
+            p.bump(COMMA);
+            p.error_here(messages::DELETE_THIS_TOKEN);
+            p.bump(COMMA);
+            p.bump(R_BRACE);
+        } else if p.nth_at(1, COMMA) {
+            p.error_here_args(
+                messages::INVALID_VARIABLE_INITIALIZER,
+                vec!["VariableInitializers".to_string(), p.found_text()],
+            );
+            skip_ecj_to_close(p);
+        } else {
+            let deleted = p.nth(1);
+            p.bump(COMMA);
+            p.error_here(messages::DELETE_THIS_TOKEN);
+            p.bump_any();
+            skip_ecj_to_comma_or_close(p, usize::from(deleted == L_BRACE));
+            if p.at(COMMA) {
+                p.bump(COMMA);
+                ecj_array_elements(p);
+            } else if p.at(R_BRACE) {
+                p.bump(R_BRACE);
+            } else {
+                p.expect(R_BRACE);
+            }
+        }
+    } else {
+        ecj_array_elements(p);
+    }
+    m.complete(p, ARRAY_INITIALIZER);
+}
+
+fn ecj_array_elements(p: &mut Parser<'_>) {
+    let mut after_element = false;
+    loop {
+        if p.at(R_BRACE) {
+            p.bump(R_BRACE);
+            return;
+        }
+        if p.at(EOF) {
+            p.expect(R_BRACE);
+            return;
+        }
+        if after_element {
+            if p.at(COMMA) {
+                p.bump(COMMA);
+                after_element = false;
+                continue;
+            }
+            match ecj_missing_separator(p) {
+                EcjSeparator::Element => after_element = false,
+                EcjSeparator::AfterElement => {}
+                EcjSeparator::Done => return,
+            }
+            continue;
+        }
+        if p.at(COMMA) {
+            let mut run = 0;
+            while p.nth_at(run, COMMA) {
+                run += 1;
+            }
+            if run == 1 {
+                p.error_here(messages::DELETE_THIS_TOKEN);
+                p.bump(COMMA);
+                continue;
+            }
+            p.error_here_args(
+                messages::INVALID_VARIABLE_INITIALIZER,
+                vec!["VariableInitializer".to_string(), p.found_text()],
+            );
+            skip_ecj_to_close(p);
+            return;
+        }
+        let start = p.position();
+        variable_initializer(p);
+        if p.position() == start {
+            skip_ecj_to_close(p);
+            return;
+        }
+        after_element = true;
+    }
+}
+
+enum EcjSeparator {
+    Element,
+    AfterElement,
+    Done,
+}
+
+fn ecj_missing_separator(p: &mut Parser<'_>) -> EcjSeparator {
+    let kind = p.current();
+    if matches!(kind, L_BRACE | L_PAREN | NEW_KW) {
+        let range = p.prev_range();
+        let text = p.prev_text();
+        p.push_error_force_args(
+            range,
+            messages::EXPECTED_AFTER_THIS_TOKEN,
+            vec![text, ",".to_string()],
+        );
+        p.note_error(range);
+        return EcjSeparator::Element;
+    }
+    if ecj_element_start(kind) {
+        let next = p.nth(1);
+        if next == COMMA || next == R_BRACE || !ecj_element_start(next) {
+            p.error_here(messages::DELETE_THIS_TOKEN);
+            p.bump_any();
+            skip_ecj_to_comma_or_close(p, 0);
+            return EcjSeparator::AfterElement;
+        }
+    }
+    if kind == SEMICOLON && ecj_semicolon_closes_outer(p) {
+        let range = p.prev_range();
+        p.push_error_force(range, messages::INSERT_RBRACE_TO_COMPLETE_ARRAY_INITIALIZER);
+        p.note_error(range);
+        return EcjSeparator::Done;
+    }
+    p.error_expected_here(&[COMMA]);
+    skip_ecj_to_close(p);
+    EcjSeparator::Done
+}
+
+fn ecj_semicolon_closes_outer(p: &Parser<'_>) -> bool {
+    let mut depth = 0usize;
+    let mut n = 1;
+    loop {
+        match p.nth(n) {
+            EOF => return true,
+            L_BRACE => depth += 1,
+            R_BRACE => {
+                if depth == 0 {
+                    return matches!(p.nth(n + 1), R_BRACE | EOF);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        n += 1;
+    }
+}
+
+fn ecj_element_start(kind: SyntaxKind) -> bool {
+    kind.is_primitive_type()
+        || matches!(
+            kind,
+            INT_LITERAL
+                | LONG_LITERAL
+                | FLOAT_LITERAL
+                | DOUBLE_LITERAL
+                | CHAR_LITERAL
+                | STRING_LITERAL
+                | TEXT_BLOCK
+                | TRUE_KW
+                | FALSE_KW
+                | NULL_KW
+                | IDENT
+                | UNDERSCORE
+                | ASSERT_KW
+                | ENUM_KW
+                | THIS_KW
+                | SUPER_KW
+                | VOID_KW
+                | NEW_KW
+                | SWITCH_KW
+                | L_PAREN
+                | L_BRACE
+                | AT
+                | LT
+                | TEMPLATE_BEGIN
+        )
+}
+
+fn skip_ecj_to_comma_or_close(p: &mut Parser<'_>, depth: usize) {
+    let mut depth = depth;
+    loop {
+        let kind = p.current();
+        if kind == EOF {
+            return;
+        }
+        if depth == 0 && (kind == COMMA || kind == R_BRACE) {
+            return;
+        }
+        if kind == L_BRACE {
+            depth += 1;
+        } else if kind == R_BRACE {
+            depth -= 1;
+        }
+        p.bump_any();
+    }
+}
+
+fn skip_ecj_to_close(p: &mut Parser<'_>) {
+    let mut depth = 0usize;
+    loop {
+        let kind = p.current();
+        if kind == EOF {
+            return;
+        }
+        if kind == L_BRACE {
+            depth += 1;
+        } else if kind == R_BRACE {
+            if depth == 0 {
+                p.bump_any();
+                return;
+            }
+            depth -= 1;
+        }
+        p.bump_any();
+    }
 }
 
 pub(crate) fn element_value(p: &mut Parser<'_>) {

@@ -1829,6 +1829,107 @@ fn ecj_missing_variable_initializer_reports_the_equals_token() {
 }
 
 #[test]
+fn ecj_broken_array_initializers_report_a_single_syntax_error() {
+    let delete_comma = "Syntax error on token \",\", delete this token";
+    let delete_two = "Syntax error on token \"2\", delete this token";
+    let cases: [(&str, Vec<&str>); 16] = [
+        ("class T { int[] a = {1, , 2}; }\n", vec![delete_comma]),
+        (
+            "class T { void m() { int[] a = {1,,2}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { int[] m() { return new int[] {1,,2}; } }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { void m() { int[] a = new int[] {1,,2}; } }\n",
+            vec![delete_comma],
+        ),
+        ("class T { int[] a = {1 2}; }\n", vec![delete_two]),
+        (
+            "class T { void m() { int[] a = {1 2,3}; } }\n",
+            vec![delete_two],
+        ),
+        ("class T { int[] a = {,}; }\n", vec![]),
+        ("class T { int[] a = {1,}; }\n", vec![]),
+        ("class T { int[] a = {1,2}; }\n", vec![]),
+        (
+            "class T { int[][] a = {{1,,2},{3}}; }\n",
+            vec![delete_comma],
+        ),
+        (
+            "class T { int[][] a = {{1,2} {3}}; }\n",
+            vec!["Syntax error on token \"}\", , expected after this token"],
+        ),
+        (
+            "class T { int[] a = {1,,2,,3}; }\n",
+            vec![delete_comma, delete_comma],
+        ),
+        (
+            "class T { int[] a = {1,,,2}; }\n",
+            vec!["Syntax error on token \",\", invalid VariableInitializer"],
+        ),
+        ("class T { int[] a = {,,}; }\n", vec![delete_comma]),
+        (
+            "class T { int[] a = {,1}; }\n",
+            vec!["Syntax error on token \"1\", delete this token"],
+        ),
+        (
+            "class T { int[] a={1,2; }\n",
+            vec!["Syntax error, insert \"}\" to complete ArrayInitializer"],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let carets: [(&str, usize, &str); 3] = [
+        (
+            "class T { void m() { int[] a = {1, , 2}; } }\n",
+            "class T { void m() { int[] a = {1, , 2}; } }\n"
+                .find(", ,")
+                .unwrap()
+                + 2,
+            delete_comma,
+        ),
+        (
+            "class T { int[] a = {1 2}; }\n",
+            "class T { int[] a = {1 2}; }\n".find(" 2").unwrap() + 1,
+            delete_two,
+        ),
+        (
+            "class T { int[][] a = {{1,2} {3}}; }\n",
+            "class T { int[][] a = {{1,2} {3}}; }\n"
+                .find("} {")
+                .unwrap(),
+            "Syntax error on token \"}\", , expected after this token",
+        ),
+    ];
+    for (source, at, expected) in carets {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("T.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr).into_owned()
+            + &String::from_utf8_lossy(&output.stdout);
+        let caret = format!("\t{}^\n{expected}", " ".repeat(at));
+        assert!(text.contains(&caret), "{text}");
+        assert!(text.contains("1 problem (1 error)"), "{text}");
+    }
+}
+
+#[test]
 fn ecj_missing_initializer_keeps_restricted_suppression_except_var_array() {
     let missing = "Syntax error on token \"=\", VariableInitializer expected after this token";
     let no_init = "Cannot use 'var' on variable without initializer";
