@@ -1712,6 +1712,14 @@ pub const PERMITTED_TYPE_OUTSIDE_OF_PACKAGE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const DUPLICATE_PERMITTED_TYPE: MessageKey = MessageKey {
+    code: "M2285",
+    merapi: "invalid permits clause: {0}",
+    javac: "invalid permits clause\n  ({0})",
+    ecj: "Duplicate permitted type {1}",
+    raw: "compiler.err.invalid.permits.clause: {0:frag}",
+};
+
 pub const ANNOTATION_DECL_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     code: "M2600",
     merapi: "annotation interface declaration not allowed here",

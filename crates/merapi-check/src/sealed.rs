@@ -140,6 +140,7 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
         }
         if let Some(clause) = sources.permits_clause(index) {
             let scope = sources.type_scope(model, index);
+            let mut seen: Vec<ClassId> = Vec::new();
             for t in clause.types() {
                 let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
                     let name = qualified_permitted_name(&t);
@@ -160,6 +161,22 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                 let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
                 if ecj && let Some(diagnostic) = proximity_diagnostic(cx, sub, at) {
                     out.push(diagnostic);
+                }
+                if seen.contains(&sub) {
+                    if ecj {
+                        out.push(
+                            Diagnostic::error(messages::DUPLICATE_PERMITTED_TYPE)
+                                .arg(format!(
+                                    "must not contain duplicates: {}",
+                                    cx.types.simple_name(sub)
+                                ))
+                                .arg(crate::unused::Short(model).short_class(sub))
+                                .at(at),
+                        );
+                    }
+                } else {
+                    seen.push(sub);
+                }
                 }
                 let direct = model.complete(sub).is_ok_and(|i| {
                     i.superclass
