@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{FieldLookup, Flags};
+use merapi_model::{FieldLookup, Flags, Type};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -71,7 +71,7 @@ impl Capture<'_, '_> {
                 let pair = (self.table.as_ptr() as usize, *id);
                 self.has_to.insert(pair);
                 self.resource_has_to.insert(pair);
-                (!self.facts.is_effectively_final(self.table, *id))
+                self.not_effectively_final(*id, e.pos)
                     .then(|| self.table[id.index()].name)
             }
             ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
@@ -131,11 +131,13 @@ impl Capture<'_, '_> {
             if var.is_final {
                 continue;
             }
-            let key = if self.resource_has_to.contains(&pair) {
-                messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
-            } else {
-                messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
-            };
+            let auto = Type::class(self.types.syms.auto_closeable);
+            let key =
+                if self.resource_has_to.contains(&pair) || self.types.is_subtype(&var.ty, &auto) {
+                    messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                } else {
+                    messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                };
             self.diagnostics.push(
                 Diagnostic::error(key)
                     .arg(var.name.to_string())

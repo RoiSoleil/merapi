@@ -1165,6 +1165,13 @@ impl<'u> Assign<'u> {
                 self.scan_expr(&r.init);
                 self.let_init_adr(r.pos, adr);
             } else {
+                let mut e = &r.init;
+                while let ExprKind::Seq { then, .. } = &e.kind {
+                    e = then;
+                }
+                if let ExprKind::Local(id) = &e.kind {
+                    self.record_capture(*id, e.pos);
+                }
                 self.scan_expr(&r.init);
             }
         }
