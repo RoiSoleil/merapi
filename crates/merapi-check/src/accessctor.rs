@@ -189,6 +189,7 @@ fn tag_class(model: &Model, units: &mut Vec<ClassUnit>, top: usize, major_versio
             annotations: Default::default(),
             module: None,
         });
+        units[top].nest.members.push(id);
         return id;
     }
     unreachable!()
