@@ -10,6 +10,12 @@ use crate::lint;
 use crate::messages;
 use crate::resolve::Cand;
 
+pub struct CallCtx<'x> {
+    pub at: Span,
+    pub param_missing: bool,
+    pub site: Option<&'x Type>,
+}
+
 impl Attr<'_, '_> {
     pub fn warn(&mut self, category: &'static str, key: MessageKey, at: Span, args: &[String]) {
         self.warn_where(category, key, at, args, "");
@@ -116,9 +122,17 @@ impl Attr<'_, '_> {
                 .method(m)
                 .map(|i| i.params.iter().map(|p| self.types().erasure(p)).collect())
                 .unwrap_or_default();
+            let varargs = model.method(m).is_some_and(|i| i.is_varargs());
+            let n = erased.len();
             let params = erased
                 .iter()
-                .map(|p| short.short_type(p))
+                .enumerate()
+                .map(|(i, p)| match p {
+                    Type::Array(e) if varargs && i + 1 == n => {
+                        format!("{}...", short.short_type(e))
+                    }
+                    p => short.short_type(p),
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             let (key, args) = if cand.name.as_str() == "<init>" {
@@ -191,16 +205,44 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub fn ecj_invocation_span(&self, at: Span) -> Span {
+        match self
+            .cx
+            .sources
+            .root(self.cx.scope.file_index)
+            .syntax()
+            .covering_element(at.range)
+        {
+            rowan::NodeOrToken::Node(n) => {
+                let n = if n.kind() == merapi_syntax::SyntaxKind::ARG_LIST {
+                    n.parent()
+                } else {
+                    Some(n)
+                };
+                match n {
+                    Some(p) if p.kind() == merapi_syntax::SyntaxKind::METHOD_CALL => {
+                        Span::new(at.file, crate::unused::statement_range(&p))
+                    }
+                    _ => at,
+                }
+            }
+            _ => at,
+        }
+    }
+
     pub fn check_call_args(
         &mut self,
         cand: &Cand,
         phase: u8,
         args: &[crate::ir::Expr],
         nodes: Option<ast::ArgList>,
-        at: Span,
-        param_missing: bool,
+        ctx: CallCtx<'_>,
     ) {
-        let nodes: Vec<ast::Expr> = nodes.map(|l| l.args().collect()).unwrap_or_default();
+        let (at, param_missing, site) = (ctx.at, ctx.param_missing, ctx.site);
+        let nodes: Vec<ast::Expr> = nodes
+            .as_ref()
+            .map(|l| l.args().collect())
+            .unwrap_or_default();
         let mut unchecked = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let p = if phase < 3 {
@@ -220,6 +262,85 @@ impl Attr<'_, '_> {
                 unchecked.push((i, a.ty.clone(), p));
             }
         }
+        if self.syms().ecj {
+            let ecj_at = self.ecj_invocation_span(at);
+            if phase == 3
+                && !param_missing
+                && !cand.flags.contains(merapi_model::Flags::SAFE_VARARGS)
+                && let Some(last) = cand.params.last()
+                && !self.types().is_reifiable(last)
+            {
+                let shown = match last {
+                    Type::Array(e) => self.types().display(e),
+                    t => self.types().display(t),
+                };
+                self.warn(
+                    "unchecked",
+                    messages::UNCHECKED_GENERIC_ARRAY_CREATION,
+                    ecj_at,
+                    &[shown],
+                );
+            }
+            if !param_missing
+                && cand.raw_site.is_none()
+                && (!unchecked.is_empty() || cand.unchecked_targs)
+                && let Some(m) = cand.method
+                && let Some(info) = self.model().method(m)
+                && !info.type_params.is_empty()
+            {
+                let short = crate::unused::Short(self.model());
+                let ctor = cand.name.as_str() == "<init>";
+                let parameterized_alloc = ctor
+                    && site.is_some_and(
+                        |s| matches!(s, Type::Class(c) if !c.args.is_empty() && c.class == m.class),
+                    );
+                if parameterized_alloc {
+                    let n = cand.params.len();
+                    let params = cand
+                        .params
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| match p {
+                            Type::Array(e) if cand.varargs && i + 1 == n => {
+                                format!("{}...", self.ecj_render_type(e))
+                            }
+                            t => self.ecj_render_type(t),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let args = [short.raw_short(m.class), params, short.short_class(m.class)];
+                    self.warn(
+                        "unchecked",
+                        crate::ecj_messages::UNSAFE_RAW_CONSTRUCTOR,
+                        ecj_at,
+                        &args,
+                    );
+                } else {
+                    let key = if ctor {
+                        crate::ecj_messages::UNSAFE_RAW_GENERIC_CONSTRUCTOR
+                    } else {
+                        crate::ecj_messages::UNSAFE_RAW_GENERIC_METHOD
+                    };
+                    let owner = match site {
+                        Some(site) => self.ecj_owner_display(site, m.class),
+                        None => short.raw_short(m.class),
+                    };
+                    let name = if ctor {
+                        self.types().simple_name(cand.owner)
+                    } else {
+                        cand.name.to_string()
+                    };
+                    let shown_args = args
+                        .iter()
+                        .map(|a| self.ecj_render_type(&self.ecj_direct_capture(&a.ty)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let args = [name, self.ecj_orig_params(cand), owner, shown_args];
+                    self.warn("unchecked", key, ecj_at, &args);
+                }
+            }
+        }
+
         if unchecked.is_empty()
             && !param_missing
             && !cand.unchecked_targs
@@ -340,7 +461,8 @@ impl Attr<'_, '_> {
                 self.warn_unchecked_assign(at, &s, &shown_req);
             }
         }
-        if phase == 3
+        if !self.syms().ecj
+            && phase == 3
             && !param_missing
             && !cand.flags.contains(merapi_model::Flags::SAFE_VARARGS)
             && let Some(last) = cand.params.last()
@@ -557,6 +679,9 @@ impl Attr<'_, '_> {
     }
 
     pub fn check_raw_assign(&mut self, target: &crate::ir::Expr, node: &SyntaxNode) {
+        if self.cx.sources.options.ecj.active {
+            return;
+        }
         let crate::ir::ExprKind::Field {
             receiver, field, ..
         } = &target.kind
@@ -589,6 +714,172 @@ impl Attr<'_, '_> {
             messages::UNCHECKED_ASSIGN_TO_VAR,
             at,
             &[field.name.to_string(), shown],
+        );
+    }
+
+    pub fn check_raw_assign_ecj(
+        &mut self,
+        target: &crate::ir::Expr,
+        value: &Type,
+        converted: &Type,
+        constant: Option<&crate::ir::Const>,
+        rhs: &ast::Expr,
+        node: &SyntaxNode,
+    ) {
+        if matches!(value, Type::Error) || matches!(converted, Type::Error) {
+            return;
+        }
+        let crate::ir::ExprKind::Field {
+            receiver, field, ..
+        } = &target.kind
+        else {
+            return;
+        };
+        let model = self.model();
+        let Ok(merapi_model::FieldLookup::Found(id)) =
+            model.find_field(field.owner, field.name.as_str())
+        else {
+            return;
+        };
+        let Some(info) = model.field(id) else {
+            return;
+        };
+        if info.flags.contains(merapi_model::Flags::STATIC) {
+            return;
+        }
+        let types = self.types();
+        let Some(base) = types.as_super(&types.upper_bound(&receiver.ty), id.class) else {
+            return;
+        };
+        if !types.is_raw(&base) {
+            return;
+        }
+        let boxing = match (value, &target.ty) {
+            (Type::Primitive(p), t) if !matches!(t, Type::Primitive(_)) => {
+                types.is_subtype(&self.syms().boxed(*p), t)
+            }
+            (s, Type::Primitive(b)) if !matches!(s, Type::Primitive(_)) => self
+                .syms()
+                .unboxed(s)
+                .is_some_and(|q| q == *b || crate::types::prim_widens(q, *b)),
+            _ => false,
+        };
+        let narrowing_boxing = match (value, &target.ty, constant) {
+            (
+                Type::Primitive(
+                    merapi_model::PrimitiveType::Byte
+                    | merapi_model::PrimitiveType::Short
+                    | merapi_model::PrimitiveType::Char
+                    | merapi_model::PrimitiveType::Int,
+                ),
+                Type::Class(c),
+                Some(crate::ir::Const::Int(v)),
+            ) => {
+                let syms = self.syms();
+                let prim = match c.class {
+                    x if x == syms.box_class(merapi_model::PrimitiveType::Byte) => {
+                        Some(merapi_model::PrimitiveType::Byte)
+                    }
+                    x if x == syms.box_class(merapi_model::PrimitiveType::Short) => {
+                        Some(merapi_model::PrimitiveType::Short)
+                    }
+                    x if x == syms.box_class(merapi_model::PrimitiveType::Char) => {
+                        Some(merapi_model::PrimitiveType::Char)
+                    }
+                    _ => None,
+                };
+                prim.is_some_and(|t| match t {
+                    merapi_model::PrimitiveType::Byte => (-128..=127).contains(v),
+                    merapi_model::PrimitiveType::Short => (-32768..=32767).contains(v),
+                    _ => (0..=65535).contains(v),
+                })
+            }
+            _ => false,
+        };
+        if boxing || narrowing_boxing {
+            return;
+        }
+        let short = crate::unused::Short(model);
+        let shown = match value {
+            Type::Null => "null".to_string(),
+            Type::Intersection(i) if i.components.iter().all(|c| matches!(c, Type::Class(_))) => {
+                let object = model.object_class();
+                let stripped = crate::lambda::strip_parens(rhs);
+                let explicit_first_object = matches!(&stripped, ast::Expr::CastExpr(cast)
+                    if cast.ty().is_some_and(|t| t.syntax().kind() == merapi_syntax::SyntaxKind::INTERSECTION_TYPE)
+                    && cast
+                        .ty()
+                        .and_then(|t| t.syntax().children().find_map(ast::Type::cast))
+                        .and_then(|first| {
+                            first
+                                .syntax()
+                                .descendants_with_tokens()
+                                .filter_map(|e| e.into_token())
+                                .filter(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+                                .last()
+                                .map(|t| t.text().to_string())
+                        })
+                        .is_some_and(|name| name == "Object"))
+                    && i.components.iter().any(|c| c.class_id() == Some(object));
+                let first_body_is_class = i
+                    .components
+                    .iter()
+                    .find(|c| c.class_id() != Some(object))
+                    .is_some_and(|c| match c {
+                        Type::Class(cc) => !model
+                            .complete(cc.class)
+                            .is_ok_and(|info| info.flags.contains(merapi_model::Flags::INTERFACE)),
+                        _ => false,
+                    });
+                let preserve = explicit_first_object || first_body_is_class;
+                let mut parts: Vec<(String, String)> = Vec::new();
+                for c in i.components.iter() {
+                    if c.class_id() == Some(object) && !explicit_first_object {
+                        continue;
+                    }
+                    let rendered = self.ecj_render_type(&self.ecj_direct_capture(c));
+                    let key = match c {
+                        Type::Class(cc) => model
+                            .class_name(cc.class)
+                            .to_string()
+                            .replace(['/', '$'], "."),
+                        _ => rendered.clone(),
+                    };
+                    if !parts.iter().any(|(k, text)| *k == key && *text == rendered) {
+                        parts.push((key, rendered));
+                    }
+                }
+                if parts.is_empty() {
+                    self.ecj_render_type(value)
+                } else {
+                    if !preserve {
+                        parts.sort();
+                    }
+                    parts
+                        .into_iter()
+                        .map(|(_, text)| text)
+                        .collect::<Vec<_>>()
+                        .join(" & ")
+                }
+            }
+            t => self.ecj_render_type(&self.ecj_direct_capture(t)),
+        };
+        let at = ast::Expr::cast(node.clone())
+            .map(|e| crate::lambda::strip_parens(&e))
+            .and_then(|e| ast::FieldAccess::cast(e.syntax().clone()))
+            .and_then(|f| f.name())
+            .map(|t| Span::new(self.cx.file, t.text_range()))
+            .unwrap_or_else(|| self.span_of(node));
+        self.warn(
+            "unchecked",
+            crate::ecj_messages::UNSAFE_RAW_FIELD_ASSIGNMENT,
+            at,
+            &[
+                shown,
+                field.name.to_string(),
+                short.raw_short(id.class),
+                short.short_class(id.class),
+            ],
         );
     }
 

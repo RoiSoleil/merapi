@@ -312,6 +312,21 @@ pub const CONFLICTING_PACKAGE_FROM_OTHER_MODULES: MessageKey = ecj(
     "The package {0} conflicts with a package accessible from another module: {1}",
 );
 
+pub const UNSAFE_RAW_GENERIC_CONSTRUCTOR: MessageKey = ecj(
+    "W4579",
+    "Type safety: Unchecked invocation {0}({3}) of the generic constructor {0}({1}) of type {2}",
+);
+
+pub const UNSAFE_RAW_GENERIC_METHOD: MessageKey = ecj(
+    "W4580",
+    "Type safety: Unchecked invocation {0}({3}) of the generic method {0}({1}) of type {2}",
+);
+
+pub const UNSAFE_RAW_FIELD_ASSIGNMENT: MessageKey = ecj(
+    "W4581",
+    "Type safety: The field {1} from the raw type {2} is assigned a value of type {0}. References to generic type {3} should be parameterized",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +337,8 @@ mod tests {
         assert_eq!(TYPE_HIDING_TYPE_PARAMETER_FROM_TYPE.code, "W4576");
         assert_eq!(TYPE_HIDING_TYPE_PARAMETER_FROM_METHOD.code, "W4577");
         assert_eq!(HIDING_ENCLOSING_TYPE.code, "W4578");
+        assert_eq!(UNSAFE_RAW_GENERIC_CONSTRUCTOR.code, "W4579");
+        assert_eq!(UNSAFE_RAW_GENERIC_METHOD.code, "W4580");
+        assert_eq!(UNSAFE_RAW_FIELD_ASSIGNMENT.code, "W4581");
     }
 }

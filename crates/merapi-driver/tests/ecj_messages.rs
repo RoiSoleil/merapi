@@ -10773,3 +10773,888 @@ class T {
     assert!(run.status.success(), "{stdout}{stderr}");
     assert_eq!(stdout, "IOException\nParseException\n");
 }
+
+fn ecj_problem_marks(
+    files: &[(&str, &str)],
+    args: &[&str],
+) -> Option<Vec<(char, usize, usize, String)>> {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return None;
+    };
+    let work = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        std::fs::write(work.path().join(name), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .arg("--mode=ecj")
+        .args(args)
+        .args(["-d", "none"])
+        .args(files.iter().map(|(name, _)| *name))
+        .output()
+        .unwrap();
+    let lines: Vec<String> = (decode(&output.stdout) + &decode(&output.stderr))
+        .split('\n')
+        .map(|l| l.to_string())
+        .collect();
+    let mut marks = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = &lines[i];
+        let severity = if line.contains(". WARNING in ") {
+            'W'
+        } else if line.contains(". ERROR in ") {
+            'E'
+        } else {
+            i += 1;
+            continue;
+        };
+        let source = lines[i + 1].trim_start_matches('\t');
+        let caret = lines[i + 2].trim_start_matches('\t');
+        let message = lines[i + 3].clone();
+        let start = caret.find('^').unwrap();
+        let width = caret[start..].chars().take_while(|c| *c == '^').count();
+        let _ = source;
+        marks.push((severity, start, width, message));
+        i += 4;
+    }
+    Some(marks)
+}
+
+fn marks(values: &[(char, usize, usize, &str)]) -> Vec<(char, usize, usize, String)> {
+    values
+        .iter()
+        .map(|(s, c, w, m)| (*s, *c, *w, m.to_string()))
+        .collect()
+}
+
+#[test]
+fn unchecked_generic_method_invocation_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static <Tt> void g(List<Tt> x){} void m(){ List l = null; g(l); } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                60,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                75,
+                4,
+                "Type safety: Unchecked invocation g(List) of the generic method g(List<Tt>) of type T"
+            ),
+            (
+                'W',
+                77,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_generic_member_invocation_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { class U { <Tt> void g(List<Tt> x){} } void m(){ U u = new U(); List l = null; u.g(l); } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                80,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                95,
+                6,
+                "Type safety: Unchecked invocation g(List) of the generic method g(List<Tt>) of type T.U"
+            ),
+            (
+                'W',
+                99,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_generic_constructor_invocation_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\nimport java.util.ArrayList;\npublic class T { class D { <Tt> D(List<Tt> x){} } void m(){ D d = new D(new ArrayList()); } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            ('W', 62, 1, "The value of the local variable d is not used"),
+            (
+                'W',
+                66,
+                22,
+                "Type safety: Unchecked invocation D(ArrayList) of the generic constructor D(List<Tt>) of type T.D"
+            ),
+            (
+                'W',
+                72,
+                15,
+                "Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<Object>"
+            ),
+            (
+                'W',
+                76,
+                9,
+                "ArrayList is a raw type. References to generic type ArrayList<E> should be parameterized"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_static_generic_via_raw_instance_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\nimport java.util.ArrayList;\npublic class T { static class C<Tt> { static <U> void f(List<U> x){} } void m(){ C c = null; c.f(new ArrayList()); } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                81,
+                1,
+                "T.C is a raw type. References to generic type T.C<Tt> should be parameterized"
+            ),
+            (
+                'W',
+                93,
+                20,
+                "The static method f(List<Object>) from the type T.C should be accessed in a static way"
+            ),
+            (
+                'W',
+                93,
+                20,
+                "Type safety: Unchecked invocation f(ArrayList) of the generic method f(List<U>) of type T.C"
+            ),
+            (
+                'W',
+                97,
+                15,
+                "Type safety: The expression of type ArrayList needs unchecked conversion to conform to List<Object>"
+            ),
+            (
+                'W',
+                101,
+                9,
+                "ArrayList is a raw type. References to generic type ArrayList<E> should be parameterized"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_explicit_raw_type_argument_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "Z.java",
+            "import java.util.List;\npublic class Z { static <Tt extends List<String>> void g(Tt x){} void m(){ Z.<List>g(null); } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                75,
+                15,
+                "Type safety: Unchecked invocation g(null) of the generic method g(Tt) of type Z"
+            ),
+            (
+                'W',
+                78,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn raw_field_assignment_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "public class T { static class C<Tt> { Tt f; } void m(){ C c = new C(); c.f = \"\"; String s = c.f; } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                56,
+                1,
+                "T.C is a raw type. References to generic type T.C<Tt> should be parameterized"
+            ),
+            (
+                'W',
+                66,
+                1,
+                "T.C is a raw type. References to generic type T.C<Tt> should be parameterized"
+            ),
+            (
+                'W',
+                73,
+                1,
+                "Type safety: The field f from the raw type T.C is assigned a value of type String. References to generic type T.C<Tt> should be parameterized"
+            ),
+            (
+                'E',
+                92,
+                3,
+                "Type mismatch: cannot convert from Object to String"
+            ),
+        ])
+    );
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class C<Tt> { List<?> w; } void m(){ C c = new C(); c.w = null; } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                61,
+                1,
+                "T.C is a raw type. References to generic type T.C<Tt> should be parameterized"
+            ),
+            (
+                'W',
+                71,
+                1,
+                "T.C is a raw type. References to generic type T.C<Tt> should be parameterized"
+            ),
+            (
+                'W',
+                78,
+                1,
+                "Type safety: The field w from the raw type T.C is assigned a value of type null. References to generic type T.C<Tt> should be parameterized"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_raw_list_add_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { void m(List l, Object o){ l.add(o); } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                24,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                43,
+                8,
+                "Type safety: The method add(Object) belongs to the raw type List. References to generic type List<E> should be parameterized"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_generic_varargs_invocation_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class S { <U> void f(List<U>... xs){} } void m(){ S s = new S(); List l = null; s.f(l, l); } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                56,
+                2,
+                "Type safety: Potential heap pollution via varargs parameter xs"
+            ),
+            (
+                'W',
+                89,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                104,
+                9,
+                "Type safety: A generic array of List<Object> is created for a varargs parameter"
+            ),
+            (
+                'W',
+                104,
+                9,
+                "Type safety: Unchecked invocation f(List, List) of the generic method f(List<U>...) of type T.S"
+            ),
+            (
+                'W',
+                108,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+            (
+                'W',
+                111,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_generic_invocation_primitive_arg_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class S { <U> void f(List<U> x, int i){} } void m(){ S s = new S(); List l = null; s.f(l, 1); } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                92,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                107,
+                9,
+                "Type safety: Unchecked invocation f(List, int) of the generic method f(List<U>, int) of type T.S"
+            ),
+            (
+                'W',
+                111,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_explicit_generic_constructor_this_reads_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class S { <U> S(List<U> x, int i){} S(List l){ this(l, 0); } } }\n",
+        )],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                62,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                71,
+                11,
+                "Type safety: Unchecked invocation S(List, int) of the generic constructor S(List<U>, int) of type T.S"
+            ),
+            (
+                'W',
+                76,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn generic_member_without_raw_type_stays_silent_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[
+            (
+                "T.java",
+                "public class T { static class S { <U> U f(U x){ return x; } } void m(){ S s = new S(); s.f(\"\"); } }\n",
+            ),
+            (
+                "W.java",
+                "import java.util.List;\npublic class W { static void m(List<?> x){} void n(){ List l = null; m(l); } }\n",
+            ),
+        ],
+        &["--release", "21", "-warn:+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[(
+            'W',
+            54,
+            4,
+            "List is a raw type. References to generic type List<E> should be parameterized"
+        )])
+    );
+}
+
+#[test]
+fn raw_field_boxing_assignment_stays_silent_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "public class T { static class Box<U> { U field; void put(Box b){ b.field = 1; } } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(actual, marks(&[]));
+}
+
+#[test]
+fn raw_field_unboxing_assignment_stays_silent_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "public class T { static class Box<U> { int field; void put(Box b, Integer i){ b.field = i; } } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(actual, marks(&[]));
+}
+
+#[test]
+fn raw_field_widening_renders_source_type_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "public class T { static class Box<U> { long field; void put(Box b){ b.field = 1; } } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[(
+            'E',
+            70,
+            5,
+            "Type safety: The field field from the raw type T.Box is assigned a value of type int. References to generic type T.Box<U> should be parameterized"
+        )])
+    );
+}
+
+#[test]
+fn unchecked_generic_invocation_parameterized_owner_arg_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class Outer<S> { class Inner<U> {} } static class S2 { <U> void f(List<U> x, Object y){} } void m(){ S2 s = new S2(); List l = null; Outer<String>.Inner<?> v = null; s.f(l, v); } }\n",
+        )],
+        &["--release", "21", "-warn:+unchecked,+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                142,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                190,
+                9,
+                "Type safety: Unchecked invocation f(List, T.Outer<String>.Inner<capture#1-of ?>) of the generic method f(List<U>, Object) of type T.S2"
+            ),
+            (
+                'W',
+                194,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn raw_field_two_captures_numbered_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.Map;\npublic class T { static class Box<X> { Object f; } void m(Box b, Map<?,?> a, Map<?,?> c){ b.f = a; b.f = c; } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'E',
+                92,
+                1,
+                "Type safety: The field f from the raw type T.Box is assigned a value of type Map<capture#1-of ?,capture#2-of ?>. References to generic type T.Box<X> should be parameterized"
+            ),
+            (
+                'E',
+                101,
+                1,
+                "Type safety: The field f from the raw type T.Box is assigned a value of type Map<capture#3-of ?,capture#4-of ?>. References to generic type T.Box<X> should be parameterized"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn raw_field_intersection_keeps_object_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "public class T { interface Z {} interface A {} static class Box<X> { Object f; } void m(Box b){ b.f = (Object & Z & A) null; } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[(
+            'E',
+            98,
+            1,
+            "Type safety: The field f from the raw type T.Box is assigned a value of type Object & T.Z & T.A. References to generic type T.Box<X> should be parameterized"
+        )])
+    );
+}
+
+#[test]
+fn raw_field_parenthesized_name_span_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "public class T { static class C<U> { U f; } void m(C c){ (c.f) = \"\"; } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[(
+            'E',
+            60,
+            1,
+            "Type safety: The field f from the raw type T.C is assigned a value of type String. References to generic type T.C<U> should be parameterized"
+        )])
+    );
+}
+
+#[test]
+fn static_method_wildcard_param_renders_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class S { static void m(List<?> x, int i){} } void n(){ S s = null; s.m(null, 1); } }\n",
+        )],
+        &["--release", "21", "-warn:+unchecked,+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[(
+            'W',
+            92,
+            12,
+            "The static method m(List<?>, int) from the type T.S should be accessed in a static way"
+        )])
+    );
+}
+
+#[test]
+fn static_generic_method_capture_param_renders_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class S { static <U> void m(List<U> x){} } void n(){ S s = null; List<?> w = null; s.m(w); } }\n",
+        )],
+        &["--release", "21", "-warn:+unchecked,+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[(
+            'W',
+            107,
+            6,
+            "The static method m(List<capture#1-of ?>) from the type T.S should be accessed in a static way"
+        )])
+    );
+}
+
+#[test]
+fn raw_field_wrapper_constants_stay_silent_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "public class T { static class Box<U> { Byte field; Short sfield; Character cfield; } void put(Box b){ b.field = 1; b.sfield = 2; b.cfield = 3; b.field = 'x'; } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(actual, marks(&[]));
+}
+
+#[test]
+fn raw_field_wrapper_out_of_range_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "public class T { static class Box<U> { Byte field; } void put(Box b){ b.field = 300; } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[('E', 80, 3, "Type mismatch: cannot convert from int to Byte")])
+    );
+}
+
+#[test]
+fn unchecked_generic_invocation_parameterized_owner_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class Box<U> { <V> void f(List<V> x){} } void m(){ Box<String> b = null; List l = null; b.f(l); } }\n",
+        )],
+        &["--release", "21", "-warn:+unchecked,+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                97,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                112,
+                6,
+                "Type safety: Unchecked invocation f(List) of the generic method f(List<V>) of type T.Box<String>"
+            ),
+            (
+                'W',
+                112,
+                1,
+                "Null pointer access: The variable b can only be null at this location"
+            ),
+            (
+                'W',
+                116,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_static_generic_parameterized_owner_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class Outer<S> { static <V> void f(List<V> x){} } void m(){ Outer<String> o = null; List l = null; o.f(l); } }\n",
+        )],
+        &["--release", "21", "-warn:+unchecked,+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                108,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                123,
+                6,
+                "The static method f(List<Object>) from the type T.Outer<String> should be accessed in a static way"
+            ),
+            (
+                'W',
+                123,
+                6,
+                "Type safety: Unchecked invocation f(List) of the generic method f(List<V>) of type T.Outer<String>"
+            ),
+            (
+                'W',
+                127,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_generic_member_parameterized_outer_owner_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class Outer<S> { class Inner { <V> void f(List<V> x){} } } void m(){ Outer<Integer>.Inner i = null; List l = null; i.f(l); } }\n",
+        )],
+        &["--release", "21", "-warn:+unchecked,+raw"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'W',
+                124,
+                4,
+                "List is a raw type. References to generic type List<E> should be parameterized"
+            ),
+            (
+                'W',
+                139,
+                6,
+                "Type safety: Unchecked invocation f(List) of the generic method f(List<V>) of type T.Outer<Integer>.Inner"
+            ),
+            (
+                'W',
+                139,
+                1,
+                "Null pointer access: The variable i can only be null at this location"
+            ),
+            (
+                'W',
+                143,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn raw_field_super_object_renders_object_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class Box<X> { Object f; } void m(Box b, List<? super Object> w){ b.f = w; } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[(
+            'E',
+            92,
+            1,
+            "Type safety: The field f from the raw type T.Box is assigned a value of type List<Object>. References to generic type T.Box<X> should be parameterized"
+        )])
+    );
+}

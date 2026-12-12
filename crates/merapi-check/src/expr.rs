@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use merapi_model::{
-    ClassId, FieldLookup, Flags, MethodId, PrimitiveType, Type, TypeVarId, Wildcard,
+    CapturedType, ClassId, ClassType, FieldLookup, Flags, MethodId, PrimitiveType, Type, TypeVarId,
+    Wildcard,
 };
 use merapi_span::{Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
@@ -2175,7 +2176,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
         }
         let call_at = self.span_at(pos, node);
-        self.check_call_args(&cand, phase, &args, mc.args(), call_at, param_missing);
+        self.check_call_args(
+            &cand,
+            phase,
+            &args,
+            mc.args(),
+            crate::gattr::CallCtx {
+                at: call_at,
+                param_missing,
+                site: Some(&site_ty),
+            },
+        );
         if cand.flags.contains(Flags::REQUIRES_IDENTITY) {
             self.identity_args(cand.method, cand.flags, &args, mc.args());
         }
@@ -2985,7 +2996,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         (!text.is_empty()).then_some(text)
     }
 
-    fn ecj_owner_display(&self, site: &Type, owner: ClassId) -> String {
+    pub(crate) fn ecj_owner_display(&self, site: &Type, owner: ClassId) -> String {
         let ty = self
             .types()
             .as_super(site, owner)
@@ -2997,6 +3008,88 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut captures = 0u32;
         let mut seen: Vec<(String, u32)> = Vec::new();
         self.ecj_captured_type_into(t, &mut captures, &mut seen)
+    }
+
+    pub(crate) fn ecj_render_type(&self, t: &Type) -> String {
+        fn has_unresolved(t: &Type) -> bool {
+            match t {
+                Type::Error | Type::Infer(_) => true,
+                Type::Array(e) => has_unresolved(e),
+                Type::Class(c) => {
+                    c.args.iter().any(has_unresolved)
+                        || c.outer.as_ref().is_some_and(has_unresolved)
+                }
+                Type::Wildcard(w) => match &**w {
+                    Wildcard::Extends(b) | Wildcard::Super(b) => has_unresolved(b),
+                    Wildcard::Unbounded => false,
+                },
+                Type::Captured(c) => match &c.wildcard {
+                    Wildcard::Extends(b) | Wildcard::Super(b) => has_unresolved(b),
+                    Wildcard::Unbounded => false,
+                },
+                Type::Intersection(i) => i.components.iter().any(has_unresolved),
+                _ => false,
+            }
+        }
+        if has_unresolved(t) {
+            self.types().display(t)
+        } else {
+            self.ecj_captured_type(t)
+        }
+    }
+
+    pub(crate) fn ecj_direct_capture(&self, t: &Type) -> Type {
+        let Type::Class(c) = t else {
+            return t.clone();
+        };
+        if c.args.is_empty()
+            || !c.args.iter().any(|a| matches!(a, Type::Wildcard(_)))
+            || self.types().is_raw(t)
+        {
+            return t.clone();
+        }
+        let formals: &[TypeVarId] = match self.types().mt {
+            Some(mt) => mt.own_type_params(c.class),
+            None => &[],
+        };
+        if formals.len() != c.args.len() {
+            return t.clone();
+        }
+        let object = self.syms().object_type();
+        let args: Vec<Type> = c
+            .args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| match a {
+                Type::Wildcard(w) => {
+                    if matches!(&**w, Wildcard::Super(b) if b.class_id() == Some(self.model().object_class()))
+                    {
+                        object.clone()
+                    } else {
+                        let initial = match &**w {
+                            Wildcard::Extends(b) => b.clone(),
+                            _ => object.clone(),
+                        };
+                        let lower = match &**w {
+                            Wildcard::Super(b) => b.clone(),
+                            _ => Type::Null,
+                        };
+                        Type::Captured(CapturedType::new(
+                            (**w).clone(),
+                            Some(formals[i]),
+                            initial,
+                            lower,
+                        ))
+                    }
+                }
+                _ => a.clone(),
+            })
+            .collect();
+        Type::Class(Arc::new(ClassType {
+            class: c.class,
+            args: args.into_boxed_slice(),
+            outer: c.outer.clone(),
+        }))
     }
 
     pub(crate) fn ecj_captured_types(&self, ts: &[Type]) -> String {
@@ -4981,7 +5074,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn ecj_orig_params(&self, cand: &crate::resolve::Cand) -> String {
+    pub(crate) fn ecj_orig_params(&self, cand: &crate::resolve::Cand) -> String {
         let Some(info) = cand.method.and_then(|m| self.model().method(m)) else {
             return self.types().display_list(&cand.params);
         };
@@ -4989,11 +5082,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         for (i, p) in info.params.iter().enumerate() {
             if info.is_varargs() && i + 1 == info.params.len() {
                 match p {
-                    Type::Array(e) => parts.push(format!("{}...", self.types().display(e))),
-                    _ => parts.push(format!("{}...", self.types().display(p))),
+                    Type::Array(e) => parts.push(format!("{}...", self.ecj_render_type(e))),
+                    _ => parts.push(format!("{}...", self.ecj_render_type(p))),
                 }
             } else {
-                parts.push(self.types().display(p));
+                parts.push(self.ecj_render_type(p));
             }
         }
         parts.join(", ")
@@ -5392,7 +5485,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                     );
                 }
                 self.check_deprecated_cand(&cand, at);
-                self.check_call_args(&cand, phase, &args, arg_list.clone(), at, param_missing);
+                self.check_call_args(
+                    &cand,
+                    phase,
+                    &args,
+                    arg_list.clone(),
+                    crate::gattr::CallCtx {
+                        at,
+                        param_missing,
+                        site: Some(&created),
+                    },
+                );
                 if let Some(clazz) = &identity_new {
                     self.identity_type_node(&created, clazz);
                 }
@@ -6829,6 +6932,10 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn expr_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
+        self.expr_to_source(e, target).0
+    }
+
+    pub fn expr_to_source(&mut self, e: &ast::Expr, target: &Type) -> (Expr, Type, Option<Const>) {
         if self.cx.sources.options.ecj.active {
             self.ecj_expect(e, target);
         }
@@ -6837,20 +6944,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             && poly_target(target)
         {
             if let Some(v) = self.conditional_to(c, target) {
-                return v;
+                let constant = v.constant.clone();
+                return (v, target.clone(), constant);
             }
             let v = self.expr(e);
             let v = self.with_cached_capture(v, target);
-            return self.assign_convert(v, target, e.syntax());
+            let source = v.ty.clone();
+            let constant = v.constant.clone();
+            return (self.assign_convert(v, target, e.syntax()), source, constant);
         }
         let functional =
             crate::lambda::is_functional_expr(&inner) || matches!(inner, ast::Expr::SwitchExpr(_));
         let v = self.expr_targeted(e, target);
         if functional {
-            return v;
+            let source = v.ty.clone();
+            let constant = v.constant.clone();
+            return (v, source, constant);
         }
         let v = self.with_cached_capture(v, target);
-        self.assign_convert(v, target, e.syntax())
+        let source = v.ty.clone();
+        let constant = v.constant.clone();
+        (self.assign_convert(v, target, e.syntax()), source, constant)
     }
 
     pub fn expr_targeted(&mut self, e: &ast::Expr, target: &Type) -> Expr {
@@ -7239,12 +7353,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
             self.check_raw_assign(&target, l.syntax());
-            let value = if let ast::Expr::ArrayInitializer(_) = r {
+            let (value, source_ty, source_constant) = if let ast::Expr::ArrayInitializer(_) = r {
                 let _ = self.value(&r);
-                Expr::error(pos)
+                (Expr::error(pos), Type::Error, None)
             } else {
-                self.expr_to(&r, &target_ty)
+                self.expr_to_source(&r, &target_ty)
             };
+            if self.cx.sources.options.ecj.active {
+                self.check_raw_assign_ecj(
+                    &target,
+                    &source_ty,
+                    &value.ty,
+                    source_constant.as_ref(),
+                    &r,
+                    l.syntax(),
+                );
+            }
             let Some(target) = self.lvalue(target, l.syntax()) else {
                 return Expr::error(pos);
             };

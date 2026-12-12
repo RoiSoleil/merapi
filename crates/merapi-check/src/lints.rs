@@ -1549,8 +1549,20 @@ impl Attr<'_, '_> {
         at: Span,
     ) {
         let owner = self.ecj_static_owner(site, cand.owner);
-        let short = crate::unused::Short(self.model());
-        let params = cand.method.map(|m| short.params(m)).unwrap_or_default();
+        let varargs = cand.varargs;
+        let n = cand.params.len();
+        let params = cand
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match p {
+                Type::Array(e) if varargs && i + 1 == n => {
+                    format!("{}...", self.ecj_render_type(e))
+                }
+                t => self.ecj_render_type(t),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         let args = [owner, cand.name.to_string(), params];
         let interface = self
             .model()
