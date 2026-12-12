@@ -824,6 +824,14 @@ pub const SEALED_INVALID_MODIFIERS_TOKEN: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INVALID_TOKEN: MessageKey = MessageKey {
+    code: "M1182",
+    merapi: "invalid {1} on token `{0}`",
+    javac: "invalid {1}",
+    ecj: "Syntax error on token \"{0}\", invalid {1}",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -937,4 +945,5 @@ pub const ALL: &[MessageKey] = &[
     INSERT_SEMI_TO_COMPLETE_ANNOTATION_TYPE_MEMBER_DECLARATION,
     INSERT_SEMI_TO_COMPLETE_FIELD_DECLARATION,
     SEALED_INVALID_MODIFIERS_TOKEN,
+    INVALID_TOKEN,
 ];

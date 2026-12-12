@@ -1,4 +1,4 @@
-use super::exprs::{arg_list, element_value, variable_initializer};
+use super::exprs::{Ctx, arg_list, can_start_expr, element_value, expr, variable_initializer};
 use super::stmts::{block, block_statement, is_definite_statement_start};
 use super::types::{
     at_dims, declarator_dims, parse_type, parse_type_or_void, parse_type_unchecked, scan_type,
@@ -341,12 +341,21 @@ fn type_name<'t>(p: &mut Parser<'t>) -> Option<&'t str> {
     text
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeclCtx {
+    Field,
+    Local,
+    ForInit,
+    Resource,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct DeclType {
     restricted: Option<(&'static str, &'static str, merapi_span::TextRange)>,
     array: bool,
     local: bool,
     annotated_dims: bool,
+    pub(crate) ctx: DeclCtx,
 }
 
 pub(crate) fn parse_decl_type(p: &mut Parser<'_>, local: bool) -> DeclType {
@@ -403,6 +412,11 @@ fn finish_decl_type(
         array: p.prev_kind() == R_BRACK,
         local,
         annotated_dims,
+        ctx: if local {
+            DeclCtx::Local
+        } else {
+            DeclCtx::Field
+        },
     }
 }
 
@@ -1345,6 +1359,52 @@ pub(crate) fn variable_declarator_head(p: &mut Parser<'_>) -> DeclaratorHead {
     DeclaratorHead { unnamed, dims }
 }
 
+fn can_start_var_init(kind: SyntaxKind) -> bool {
+    kind == L_BRACE || can_start_expr(kind)
+}
+
+fn force_var_array_restriction(p: &mut Parser<'_>, decl_type: DeclType, head: DeclaratorHead) {
+    if let Some((name, _, range)) = decl_type.restricted
+        && name == "var"
+        && (decl_type.array || head.dims)
+    {
+        p.push_error_force_args(
+            range,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY,
+            vec![name.to_string()],
+        );
+    }
+}
+
+fn missing_initializer(
+    p: &mut Parser<'_>,
+    eq_range: merapi_span::TextRange,
+    eq_text: &str,
+    expected: &str,
+    decl_type: DeclType,
+    head: DeclaratorHead,
+) {
+    p.push_error_force_args(
+        eq_range,
+        messages::EXPECTED_AFTER_THIS_TOKEN,
+        vec![eq_text.to_string(), expected.to_string()],
+    );
+    force_var_array_restriction(p, decl_type, head);
+    p.note_error(p.current_range());
+}
+
+fn trial_var_init_after_semi(p: &mut Parser<'_>, ctx: DeclCtx) -> bool {
+    let snap = p.snapshot();
+    p.bump(SEMICOLON);
+    variable_initializer(p);
+    let ok = match ctx {
+        DeclCtx::Resource => matches!(p.current(), SEMICOLON | COMMA | R_PAREN),
+        _ => matches!(p.current(), SEMICOLON | COMMA),
+    };
+    p.restore(snap);
+    ok
+}
+
 pub(crate) fn variable_declarator_tail(
     p: &mut Parser<'_>,
     m: Marker,
@@ -1352,26 +1412,117 @@ pub(crate) fn variable_declarator_tail(
     compound: bool,
     head: DeclaratorHead,
 ) {
+    let recovered_eq = std::mem::replace(&mut p.recovered_eq, false);
     if p.at(EQ) {
         let eq_range = p.current_range();
+        let eq_text = if p.ecj {
+            p.nth_text(0).to_string()
+        } else {
+            String::new()
+        };
         p.bump(EQ);
-        if p.ecj && p.at(SEMICOLON) {
+        if p.ecj
+            && p.at(SEMICOLON)
+            && decl_type.ctx != DeclCtx::ForInit
+            && can_start_var_init(p.nth(1))
+            && trial_var_init_after_semi(p, decl_type.ctx)
+        {
+            force_var_array_restriction(p, decl_type, head);
+            p.error_here(messages::ILLEGAL_START_OF_EXPR);
+            p.bump(SEMICOLON);
+            if p.at(L_BRACE) {
+                variable_initializer(p);
+            } else if let Some(mut cm) = expr(p, Ctx::default()) {
+                cm.change_kind(p, ERROR);
+            }
+        } else if p.ecj && p.at(SEMICOLON) {
+            missing_initializer(
+                p,
+                eq_range,
+                &eq_text,
+                if recovered_eq {
+                    "Expression"
+                } else {
+                    "VariableInitializer"
+                },
+                decl_type,
+                head,
+            );
+        } else if p.ecj && p.at(R_BRACE) && matches!(decl_type.ctx, DeclCtx::Field | DeclCtx::Local)
+        {
             p.push_error_force_args(
                 eq_range,
-                messages::EXPECTED_AFTER_THIS_TOKEN,
-                vec!["=".to_string(), "VariableInitializer".to_string()],
+                messages::EXPECTED,
+                vec![
+                    ";".to_string(),
+                    format!("`{eq_text}`"),
+                    eq_text.clone(),
+                    ";".to_string(),
+                ],
             );
-            if let Some((name, _, range)) = decl_type.restricted
-                && name == "var"
-                && (decl_type.array || head.dims)
-            {
-                p.push_error_force_args(
-                    range,
-                    messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY,
-                    vec![name.to_string()],
-                );
-            }
+            force_var_array_restriction(p, decl_type, head);
             p.note_error(p.current_range());
+        } else if p.ecj && p.at(R_PAREN) && decl_type.ctx == DeclCtx::Resource {
+            missing_initializer(
+                p,
+                eq_range,
+                &eq_text,
+                "VariableInitializer",
+                decl_type,
+                head,
+            );
+        } else if p.ecj && p.at(COMMA) && matches!(p.nth(1), SEMICOLON | R_PAREN) {
+            let r = p.current_range();
+            p.push_error_force_args(
+                r,
+                messages::INVALID_TOKEN,
+                vec![",".to_string(), "VariableInitializer".to_string()],
+            );
+            p.bump(COMMA);
+        } else if p.ecj
+            && decl_type.ctx == DeclCtx::Resource
+            && p.at(COMMA)
+            && can_start_var_init(p.nth(1))
+        {
+            p.error_here(messages::ILLEGAL_START_OF_EXPR);
+            p.bump(COMMA);
+            if p.at(L_BRACE) {
+                variable_initializer(p);
+            } else if let Some(mut cm) = expr(p, Ctx::default()) {
+                cm.change_kind(p, ERROR);
+            }
+        } else if p.ecj && p.at(COMMA) && can_start_var_init(p.nth(1)) {
+            if is_lax_ident(p.nth(1)) || p.nth(1) == UNDERSCORE {
+                p.recovered_eq = true;
+                variable_initializer(p);
+            } else {
+                p.error_here(messages::ILLEGAL_START_OF_EXPR);
+                p.bump(COMMA);
+                if p.at(L_BRACE) {
+                    variable_initializer(p);
+                } else if let Some(mut cm) = expr(p, Ctx::default()) {
+                    cm.change_kind(p, ERROR);
+                }
+            }
+        } else if p.ecj
+            && p.current() != ERROR_TOKEN
+            && !can_start_var_init(p.current())
+            && !matches!(p.current(), SEMICOLON | COMMA | R_BRACE | R_PAREN | EOF)
+        {
+            if can_start_var_init(p.nth(1)) {
+                p.error_here(messages::ILLEGAL_START_OF_EXPR);
+                p.bump_any();
+                variable_initializer(p);
+            } else {
+                let r = p.current_range();
+                let txt = p.nth_text(0).to_string();
+                p.push_error_force_args(
+                    r,
+                    messages::INVALID_TOKEN,
+                    vec![txt, "VariableInitializer".to_string()],
+                );
+                p.bump_any();
+            }
         } else {
             variable_initializer(p);
         }

@@ -1,5 +1,5 @@
 use super::decls::{
-    DeclType, broken_generic_decl_shape, is_declaration, is_record_start, modifiers,
+    DeclCtx, DeclType, broken_generic_decl_shape, is_declaration, is_record_start, modifiers,
     parse_decl_type, type_decl, variable_declarator, variable_declarator_head,
     variable_declarator_tail, variable_declarators,
 };
@@ -312,7 +312,13 @@ fn expression_statement(p: &mut Parser<'_>) -> SyntaxKind {
     let m = p.start();
     let first = p.current();
     p.type_allowed_head = true;
-    let e = exprs::expr(p, Ctx::default());
+    let e = exprs::expr(
+        p,
+        Ctx {
+            stmt_expr: true,
+            ..Default::default()
+        },
+    );
     p.type_allowed_head = false;
     if let Some(e) = e
         && !is_statement_expression(e.kind(), first)
@@ -486,7 +492,8 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
         if is_decl {
             let decl = p.start();
             modifiers(p);
-            let decl_type = parse_decl_type(p, true);
+            let mut decl_type = parse_decl_type(p, true);
+            decl_type.ctx = DeclCtx::ForInit;
             let vd = p.start();
             let head = variable_declarator_head(p);
             if p.at(COLON) {
@@ -506,7 +513,7 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
             }
             decl.complete(p, LOCAL_VAR_DECL);
         } else {
-            expression_list(p);
+            expression_list(p, true);
         }
         init.complete(p, FOR_INIT);
     }
@@ -524,12 +531,18 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
     }
     p.expect(SEMICOLON);
     if !p.at(SEMICOLON) {
-        exprs::expr(p, Ctx::default());
+        exprs::expr(
+            p,
+            Ctx {
+                for_cond: true,
+                ..Default::default()
+            },
+        );
     }
     p.expect(SEMICOLON);
     if !p.at(R_PAREN) {
         let update = p.start();
-        expression_list(p);
+        expression_list(p, false);
         update.complete(p, FOR_UPDATE);
     }
     p.expect(R_PAREN);
@@ -537,12 +550,18 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
     FOR_STMT
 }
 
-fn expression_list(p: &mut Parser<'_>) {
+fn expression_list(p: &mut Parser<'_>, for_init: bool) {
     loop {
         let m = p.start();
         let first = p.current();
-        if let Some(e) = exprs::expr(p, Ctx::default())
-            && !is_statement_expression(e.kind(), first)
+        if let Some(e) = exprs::expr(
+            p,
+            Ctx {
+                stmt_expr: true,
+                for_init,
+                ..Default::default()
+            },
+        ) && !is_statement_expression(e.kind(), first)
         {
             let range = p.node_range(&e);
             p.push_error_force(range, messages::NOT_STMT);
@@ -597,8 +616,10 @@ fn resource(p: &mut Parser<'_>) {
         p.at(FINAL_KW) || p.at(AT) || scan_type(p, 0).is_some_and(|end| is_lax_ident(p.nth(end)));
     if is_decl {
         modifiers(p);
-        let decl_type = parse_decl_type(p, true);
+        let mut decl_type = parse_decl_type(p, true);
+        decl_type.ctx = DeclCtx::Resource;
         variable_declarator(p, decl_type, false);
+        p.recovered_eq = false;
     } else {
         exprs::expr(p, Ctx::default());
     }
@@ -677,7 +698,13 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
         let g = p.start();
         let when_range = p.current_range();
         p.bump_remap(WHEN_KW);
-        exprs::expr(p, Ctx { no_lambda: true });
+        exprs::expr(
+            p,
+            Ctx {
+                no_lambda: true,
+                ..Default::default()
+            },
+        );
         g.complete(p, GUARD);
         if !last_is_pattern {
             p.push_error(when_range, messages::GUARD_NOT_ALLOWED, vec![]);
@@ -746,7 +773,13 @@ fn case_label(p: &mut Parser<'_>, allow_default: bool) -> (bool, bool) {
     pm.abandon(p);
     let is_null = p.at(NULL_KW) && matches!(p.nth(1), COMMA | ARROW | COLON)
         || (p.at(NULL_KW) && p.nth_at_ckw(1, WHEN_KW));
-    exprs::expr(p, Ctx { no_lambda: true });
+    exprs::expr(
+        p,
+        Ctx {
+            no_lambda: true,
+            ..Default::default()
+        },
+    );
     m.complete(p, CASE_CONSTANT);
     (false, is_null)
 }

@@ -13,6 +13,44 @@ use crate::parser::{CompletedMarker, Marker, Parser};
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) struct Ctx {
     pub(crate) no_lambda: bool,
+    pub(crate) stmt_expr: bool,
+    pub(crate) for_init: bool,
+    pub(crate) for_cond: bool,
+    pub(crate) arg_expr: bool,
+}
+
+pub(crate) fn can_start_expr(kind: SyntaxKind) -> bool {
+    kind.is_primitive_type()
+        || matches!(
+            kind,
+            PLUS2
+                | MINUS2
+                | BANG
+                | TILDE
+                | PLUS
+                | MINUS
+                | L_PAREN
+                | THIS_KW
+                | SUPER_KW
+                | INT_LITERAL
+                | LONG_LITERAL
+                | FLOAT_LITERAL
+                | DOUBLE_LITERAL
+                | CHAR_LITERAL
+                | STRING_LITERAL
+                | TEXT_BLOCK
+                | TRUE_KW
+                | FALSE_KW
+                | NULL_KW
+                | TEMPLATE_BEGIN
+                | NEW_KW
+                | AT
+                | IDENT
+                | UNDERSCORE
+                | ASSERT_KW
+                | ENUM_KW
+                | SWITCH_KW
+        )
 }
 
 pub(crate) fn expr(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
@@ -24,11 +62,162 @@ fn expr_inner(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
     if let Some((kind, n)) = assign_op(p) {
         let m = lhs.precede(p);
         let op = p.position();
+        let op_start = p.current_range().start();
+        let op_text = if p.ecj {
+            kind.text().unwrap_or_default().to_string()
+        } else {
+            String::new()
+        };
         p.bump_composite(kind, n);
-        expr(p, ctx);
+        let op_range = merapi_span::TextRange::new(op_start, p.prev_end());
+        match missing_assign_rhs(p, kind, &op_text, op_range, ctx) {
+            Rhs::Parse => {
+                expr(p, ctx);
+            }
+            Rhs::ParseWrap => {
+                if let Some(mut cm) = expr(p, ctx) {
+                    cm.change_kind(p, ERROR);
+                }
+            }
+            Rhs::Done => {}
+        }
         return Some(m.complete_op(p, ASSIGN_EXPR, op));
     }
     Some(lhs)
+}
+
+fn expected_semi_on_op(p: &mut Parser<'_>, op_range: merapi_span::TextRange, op_text: &str) {
+    p.push_error_force_args(
+        op_range,
+        messages::EXPECTED,
+        vec![
+            ";".to_string(),
+            format!("`{op_text}`"),
+            op_text.to_string(),
+            ";".to_string(),
+        ],
+    );
+    p.note_error(p.current_range());
+}
+
+fn expected_expr_after_op(p: &mut Parser<'_>, op_range: merapi_span::TextRange, op_text: &str) {
+    p.push_error_force_args(
+        op_range,
+        messages::EXPECTED_AFTER_THIS_TOKEN,
+        vec![op_text.to_string(), "Expression".to_string()],
+    );
+    p.note_error(p.current_range());
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rhs {
+    Parse,
+    Done,
+    ParseWrap,
+}
+
+fn trial_assign_after_semi(p: &mut Parser<'_>, ctx: Ctx) -> bool {
+    let snap = p.snapshot();
+    p.bump(SEMICOLON);
+    expr(p, ctx);
+    let ok = matches!(p.current(), SEMICOLON | COMMA | R_PAREN | R_BRACK | COLON);
+    p.restore(snap);
+    ok
+}
+
+fn missing_assign_rhs(
+    p: &mut Parser<'_>,
+    kind: SyntaxKind,
+    op_text: &str,
+    op_range: merapi_span::TextRange,
+    ctx: Ctx,
+) -> Rhs {
+    if !p.ecj {
+        return Rhs::Parse;
+    }
+    let t = p.current();
+    if t == ERROR_TOKEN || t == EOF || can_start_expr(t) {
+        return Rhs::Parse;
+    }
+    if ctx.for_cond && t == R_PAREN {
+        expected_semi_on_op(p, op_range, op_text);
+        return Rhs::Done;
+    }
+    if t == R_BRACE && !ctx.stmt_expr {
+        expected_semi_on_op(p, op_range, op_text);
+        return Rhs::Done;
+    }
+    if t == COMMA && !can_start_expr(p.nth(1)) {
+        let r = p.current_range();
+        p.push_error_force_args(
+            r,
+            messages::INVALID_TOKEN,
+            vec![",".to_string(), "Expression".to_string()],
+        );
+        p.bump(COMMA);
+        return Rhs::Done;
+    }
+    if matches!(kind, PLUSEQ | MINUSEQ) && matches!(t, SEMICOLON | R_PAREN | R_BRACK | COLON) {
+        let expected = if kind == PLUSEQ { "++" } else { "--" };
+        p.push_error_force_args(
+            op_range,
+            messages::EXPECTED,
+            vec![
+                expected.to_string(),
+                format!("`{op_text}`"),
+                op_text.to_string(),
+                expected.to_string(),
+            ],
+        );
+        return Rhs::Done;
+    }
+    if t == SEMICOLON {
+        if !ctx.for_init && can_start_expr(p.nth(1)) && trial_assign_after_semi(p, ctx) {
+            p.error_here(messages::ILLEGAL_START_OF_EXPR);
+            p.bump(SEMICOLON);
+            return Rhs::ParseWrap;
+        }
+        expected_expr_after_op(p, op_range, op_text);
+        return Rhs::Done;
+    }
+    if matches!(t, R_PAREN | R_BRACK | COLON | QUESTION) {
+        expected_expr_after_op(p, op_range, op_text);
+        return Rhs::Done;
+    }
+    if matches!(t, R_BRACE | L_BRACE) {
+        return Rhs::Parse;
+    }
+    if t == COMMA && ctx.arg_expr {
+        if matches!(kind, PLUSEQ | MINUSEQ) {
+            let expected = if kind == PLUSEQ { "++" } else { "--" };
+            p.push_error_force_args(
+                op_range,
+                messages::EXPECTED,
+                vec![
+                    expected.to_string(),
+                    format!("`{op_text}`"),
+                    op_text.to_string(),
+                    expected.to_string(),
+                ],
+            );
+            return Rhs::Done;
+        }
+        return Rhs::Parse;
+    }
+    if can_start_expr(p.nth(1)) {
+        p.error_here(messages::ILLEGAL_START_OF_EXPR);
+        p.bump_any();
+        return Rhs::Parse;
+    }
+    let r = p.current_range();
+    let txt = p.nth_text(0).to_string();
+    p.push_error_force_args(
+        r,
+        messages::INVALID_TOKEN,
+        vec![txt, "Expression".to_string()],
+    );
+    p.bump_any();
+    Rhs::Done
 }
 
 fn assign_op(p: &Parser<'_>) -> Option<(SyntaxKind, u8)> {
@@ -949,7 +1138,13 @@ pub(crate) fn arg_list(p: &mut Parser<'_>) {
     if !p.at(R_PAREN) {
         loop {
             let start = p.position();
-            expr(p, Ctx::default());
+            expr(
+                p,
+                Ctx {
+                    arg_expr: true,
+                    ..Default::default()
+                },
+            );
             if !p.eat(COMMA) {
                 break;
             }

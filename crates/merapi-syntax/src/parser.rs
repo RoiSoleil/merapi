@@ -142,6 +142,34 @@ pub(crate) struct Parser<'t> {
     pub(crate) collect_type_annotations: u32,
     pub(crate) decl_is_sealed: bool,
     pub(crate) type_allowed_head: bool,
+    pub(crate) recovered_eq: bool,
+    error_end: Option<usize>,
+    last_completed: Option<(u32, usize)>,
+}
+
+pub(crate) struct ParserSnapshot {
+    pos: usize,
+    events: usize,
+    errors: usize,
+    last_error: Option<TextSize>,
+    eof_reported: bool,
+    module_info: bool,
+    reject_module_decl: bool,
+    no_yield_statements: bool,
+    string_templates: bool,
+    no_value_classes: bool,
+    value_restricted: bool,
+    source_level: u32,
+    ecj: bool,
+    restricted_array_bracket: bool,
+    lambda_array_params: usize,
+    last_declarator_name: Option<TextRange>,
+    last_modifier_flags: u32,
+    type_annotation_starts: usize,
+    collect_type_annotations: u32,
+    decl_is_sealed: bool,
+    type_allowed_head: bool,
+    recovered_eq: bool,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
 }
@@ -254,6 +282,7 @@ impl<'t> Parser<'t> {
             collect_type_annotations: 0,
             decl_is_sealed: false,
             type_allowed_head: false,
+            recovered_eq: false,
             error_end: None,
             last_completed: None,
         }
@@ -515,6 +544,63 @@ impl<'t> Parser<'t> {
     pub(crate) fn note_error(&mut self, range: TextRange) {
         self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
         self.last_error = Some(range.start());
+    }
+
+    pub(crate) fn snapshot(&self) -> ParserSnapshot {
+        ParserSnapshot {
+            pos: self.pos,
+            events: self.events.len(),
+            errors: self.errors.len(),
+            last_error: self.last_error,
+            eof_reported: self.eof_reported,
+            module_info: self.module_info,
+            reject_module_decl: self.reject_module_decl,
+            no_yield_statements: self.no_yield_statements,
+            string_templates: self.string_templates,
+            no_value_classes: self.no_value_classes,
+            value_restricted: self.value_restricted,
+            source_level: self.source_level,
+            ecj: self.ecj,
+            restricted_array_bracket: self.restricted_array_bracket,
+            lambda_array_params: self.lambda_array_params.len(),
+            last_declarator_name: self.last_declarator_name,
+            last_modifier_flags: self.last_modifier_flags,
+            type_annotation_starts: self.type_annotation_starts.len(),
+            collect_type_annotations: self.collect_type_annotations,
+            decl_is_sealed: self.decl_is_sealed,
+            type_allowed_head: self.type_allowed_head,
+            recovered_eq: self.recovered_eq,
+            error_end: self.error_end,
+            last_completed: self.last_completed,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, s: ParserSnapshot) {
+        self.pos = s.pos;
+        self.events.truncate(s.events);
+        self.errors.truncate(s.errors);
+        self.last_error = s.last_error;
+        self.eof_reported = s.eof_reported;
+        self.module_info = s.module_info;
+        self.reject_module_decl = s.reject_module_decl;
+        self.no_yield_statements = s.no_yield_statements;
+        self.string_templates = s.string_templates;
+        self.no_value_classes = s.no_value_classes;
+        self.value_restricted = s.value_restricted;
+        self.source_level = s.source_level;
+        self.ecj = s.ecj;
+        self.restricted_array_bracket = s.restricted_array_bracket;
+        self.lambda_array_params.truncate(s.lambda_array_params);
+        self.last_declarator_name = s.last_declarator_name;
+        self.last_modifier_flags = s.last_modifier_flags;
+        self.type_annotation_starts
+            .truncate(s.type_annotation_starts);
+        self.collect_type_annotations = s.collect_type_annotations;
+        self.decl_is_sealed = s.decl_is_sealed;
+        self.type_allowed_head = s.type_allowed_head;
+        self.recovered_eq = s.recovered_eq;
+        self.error_end = s.error_end;
+        self.last_completed = s.last_completed;
     }
 
     fn lexer_error_since(&self, start: TextSize) -> bool {
