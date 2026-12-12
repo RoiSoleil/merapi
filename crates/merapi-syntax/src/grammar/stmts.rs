@@ -494,7 +494,17 @@ pub(crate) fn statement_as_block(p: &mut Parser<'_>) {
 pub(crate) fn par_expr(p: &mut Parser<'_>) {
     let m = p.start();
     p.expect(L_PAREN);
-    exprs::expr(p, Ctx::default());
+    if p.ecj && p.at(R_PAREN) && p.prev_kind() == L_PAREN {
+        let range = p.prev_range();
+        p.push_error_force_args(
+            range,
+            messages::EXPECTED_AFTER_THIS_TOKEN,
+            vec!["(".to_string(), "Expression".to_string()],
+        );
+        p.note_error(p.current_range());
+    } else {
+        exprs::expr(p, Ctx::default());
+    }
     p.expect(R_PAREN);
     m.complete(p, PAREN_EXPR);
 }

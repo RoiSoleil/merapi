@@ -147,6 +147,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> (Expr, Option<YieldArgs<'c>>) {
         let node = sw.syntax();
         let pos = start(node);
+        if self.cx.sources.options.ecj.active && sw.selector().is_none() {
+            return (Expr::error(pos), None);
+        }
         let target = target.filter(|t| !matches!(t, Type::Error));
         self.yields.push(YieldCx {
             target: TargetId(u32::MAX),

@@ -950,6 +950,21 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn stmt(&mut self, s: &ast::Stmt) -> Stmt {
         let node = s.syntax();
         let pos = pref(node);
+        if self.cx.sources.options.ecj.active
+            && match s {
+                ast::Stmt::IfStmt(i) => i.condition().is_none(),
+                ast::Stmt::WhileStmt(w) => w.condition().is_none(),
+                ast::Stmt::DoStmt(d) => d.condition().is_none(),
+                ast::Stmt::SwitchStmt(sw) => sw.selector().is_none(),
+                ast::Stmt::SynchronizedStmt(sy) => sy.lock().is_none(),
+                _ => false,
+            }
+        {
+            return Stmt {
+                kind: StmtKind::Empty,
+                pos,
+            };
+        }
         let kind = match s {
             ast::Stmt::Block(b) => StmtKind::Block(self.block(b)),
             ast::Stmt::LocalVarDecl(_) => {

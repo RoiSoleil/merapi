@@ -3038,6 +3038,50 @@ fn ecj_broken_resource_initializer_reports_no_autocloseable_cascade() {
 }
 
 #[test]
+fn ecj_empty_paren_condition_reports_the_open_paren_and_skips_the_statement() {
+    let expected = "Syntax error on token \"(\", Expression expected after this token";
+    let cases: [(&str, Vec<&str>); 7] = [
+        (
+            "public class T { void m() { if ( ) x(); } void x() {} }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { if ( ) x(); } }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { while ( ) { undef(); } } }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { do { undef(); } while ( ); } }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { synchronized ( ) { undef(); } } }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { switch ( ) { case 1: undef(); break; } } }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { if (unknownVar) undef(); } }\n",
+            vec![
+                "unknownVar cannot be resolved to a variable",
+                "The method undef() is undefined for the type T",
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
