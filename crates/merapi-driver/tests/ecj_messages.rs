@@ -2443,6 +2443,18 @@ fn ecj_system_failure_without_classpath_has_no_pending_errors() {
     let invalid_home = format!("invalid location for system libraries: {home_text}\n");
     let failed_home = format!("Failed to init packages for {home_text}{sep}lib{sep}jrt-fs.jar\n");
     let feature = jdk.feature.to_string();
+    let jar_home = root.join("jarhome");
+    std::fs::create_dir_all(jar_home.join("lib")).unwrap();
+    std::fs::write(
+        jar_home.join("release"),
+        format!("JAVA_VERSION=\"{}\"\n", jdk.feature),
+    )
+    .unwrap();
+    std::fs::write(jar_home.join("lib").join("jrt-fs.jar"), "").unwrap();
+    let jar_text = jar_home.display().to_string();
+    let jar_invalid = format!("invalid location for system libraries: {jar_text}\n");
+    let bogus = "invalid warning token: 'bogus'. Ignoring warning and compiling\n";
+    let no_classpath = "no classpath defined, using default directory instead\n";
     let cases: Vec<(Vec<&str>, &str, String)> = vec![
         (vec!["--system", &home_text], "", invalid_home.clone()),
         (
@@ -2497,6 +2509,44 @@ fn ecj_system_failure_without_classpath_has_no_pending_errors() {
             vec!["--system", "none"],
             "",
             "invalid location for system libraries: none\n".to_string(),
+        ),
+        (
+            vec!["--system", &jar_text],
+            "",
+            format!("{no_classpath}{jar_invalid}"),
+        ),
+        (
+            vec!["-warn:bogus", "--system", &jar_text],
+            "",
+            format!("{bogus}{no_classpath}{jar_invalid}"),
+        ),
+        (
+            vec!["--release", "8", "-warn:bogus", "--system", &jar_text],
+            "",
+            format!("{bogus}{no_classpath}{jar_invalid}"),
+        ),
+        (
+            vec!["--release", &feature, "-warn:bogus", "--system", &jar_text],
+            "",
+            format!("{bogus}{no_classpath}{jar_invalid}"),
+        ),
+        (
+            vec!["-cp", ".", "-warn:bogus", "--system", &jar_text],
+            "",
+            format!("{bogus}{jar_invalid}"),
+        ),
+        (
+            vec![
+                "-encoding",
+                "UTF-8",
+                "-encoding",
+                "ISO-8859-1",
+                "-warn:bogus",
+                "--system",
+                &jar_text,
+            ],
+            "Found encoding ISO-8859-1. A different encoding was specified: UTF-8\nMultiple encoding specified: ISO-8859-1, UTF-8. The default encoding has been set to ISO-8859-1\n",
+            format!("{bogus}{no_classpath}{jar_invalid}"),
         ),
     ];
     for (args, stdout, stderr) in &cases {

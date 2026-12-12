@@ -373,10 +373,14 @@ pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
             for message in &config.warnings {
                 let _ = writeln!(out.stdout, "{message}");
             }
-            let system_invalid = config.system.as_deref().is_some_and(|home| {
-                home != "none" && !crate::pipeline::valid_system(std::path::Path::new(home))
+            let jrt_missing = config.system.as_deref().is_some_and(|home| {
+                home != "none"
+                    && !std::path::Path::new(home)
+                        .join("lib")
+                        .join("jrt-fs.jar")
+                        .is_file()
             });
-            if !system_invalid {
+            if !jrt_missing {
                 if let Some(message) = &config.multiple_encodings {
                     let _ = writeln!(out.stdout, "{message}");
                 }
