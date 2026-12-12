@@ -3582,3 +3582,60 @@ fn binary_hierarchy_cycles_read_like_ecj() {
         "----------\n1. ERROR in VAlt.java (at line 1)\n\tclass S0 extends B0 {}\n\t      ^^\nThe hierarchy of the type S0 is inconsistent\n----------\n2. ERROR in VAlt.java (at line 2)\n\tclass S1 extends B1 {}\n\t      ^^\nThe hierarchy of the type S1 is inconsistent\n----------\n3. ERROR in VAlt.java (at line 3)\n\tclass S2 extends B2 {}\n\t                 ^^\nCycle detected: a cycle exists in the type hierarchy between S2 and S0\n----------\n3 problems (3 errors)\n"
     );
 }
+
+#[test]
+fn ecj_incorrectly_formatted_addon_options_are_plain_errors() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    for (option, value) in [
+        ("--add-exports", "bogus"),
+        ("--add-exports", "/b=c"),
+        ("--add-reads", "bogus"),
+        ("--add-reads", "a="),
+        ("--add-reads", "=b"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", option, value, "-d", "none", "Plain.java"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert_eq!(output.status.code(), Some(255), "{stdout}{stderr}");
+        assert_eq!(
+            stderr,
+            format!("incorrectly formatted option: {option} {value}\n")
+        );
+        assert_eq!(stdout, "");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args([
+            "--mode=ecj",
+            "--add-exports",
+            "a/b=c",
+            "--add-exports",
+            "a/b=d",
+            "-d",
+            "none",
+            "Plain.java",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(output.status.code(), Some(255), "{stdout}{stderr}");
+    assert_eq!(
+        stderr,
+        "can specify a package in a module only once with --add-export\n"
+    );
+    assert_eq!(stdout, "");
+}

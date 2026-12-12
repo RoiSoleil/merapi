@@ -228,6 +228,32 @@ fn invalid(key: &str, args: &[&str]) -> String {
     bind(key, args)
 }
 
+fn addon_token(value: &str, index: &mut usize, delimiters: &[u8]) -> Option<String> {
+    let bytes = value.as_bytes();
+    while *index < bytes.len() && delimiters.contains(&bytes[*index]) {
+        *index += 1;
+    }
+    let start = *index;
+    while *index < bytes.len() && !delimiters.contains(&bytes[*index]) {
+        *index += 1;
+    }
+    (start < *index).then(|| value[start..*index].to_string())
+}
+
+fn extract_addon_export(value: &str) -> Option<(String, String)> {
+    let mut index = 0;
+    let module = addon_token(value, &mut index, b"/")?;
+    let package = addon_token(value, &mut index, b"/=")?;
+    Some((module, package))
+}
+
+fn extract_addon_read(value: &str) -> Option<(String, String)> {
+    let mut index = 0;
+    let module = addon_token(value, &mut index, b"=")?;
+    let target = addon_token(value, &mut index, b"=")?;
+    Some((module, target))
+}
+
 fn tokenize(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -919,6 +945,27 @@ fn configure_with(
             if given {
                 return Err(invalid("configure.unsupportedOption", &[name]));
             }
+        }
+    }
+    let mut seen_exports: Vec<(String, String)> = Vec::new();
+    for value in &config.add_exports {
+        let Some((module, package)) = extract_addon_export(value) else {
+            return Err(invalid(
+                "configure.invalidModuleOption",
+                &[&format!("--add-exports {value}")],
+            ));
+        };
+        if seen_exports.contains(&(module.clone(), package.clone())) {
+            return Err(invalid("configure.duplicateExport", &[]));
+        }
+        seen_exports.push((module, package));
+    }
+    for value in &config.add_reads {
+        if extract_addon_read(value).is_none() {
+            return Err(invalid(
+                "configure.invalidModuleOption",
+                &[&format!("--add-reads {value}")],
+            ));
         }
     }
     if !disable_annotation_processing {
@@ -1966,6 +2013,37 @@ mod tests {
                 "configure.incorrectClasspath",
                 &["missing-merapi-entry"]
             )]
+        );
+    }
+
+    #[test]
+    fn addon_options_follow_module_finder_extraction() {
+        for value in ["bogus", "/b=c"] {
+            assert_eq!(
+                configure(args(&["--add-exports", value, "X.java"])).unwrap_err(),
+                format!("incorrectly formatted option: --add-exports {value}")
+            );
+        }
+        for value in ["a/b", "a/b=", "a/=c", "a/b=c,d"] {
+            assert!(configure(args(&["--add-exports", value, "X.java"])).is_ok());
+        }
+        for value in ["bogus", "a=", "=b"] {
+            assert_eq!(
+                configure(args(&["--add-reads", value, "X.java"])).unwrap_err(),
+                format!("incorrectly formatted option: --add-reads {value}")
+            );
+        }
+        assert!(configure(args(&["--add-reads", "a=b=c", "X.java"])).is_ok());
+        assert_eq!(
+            configure(args(&[
+                "--add-exports",
+                "a/b=c",
+                "--add-exports",
+                "a/b=d",
+                "X.java"
+            ]))
+            .unwrap_err(),
+            "can specify a package in a module only once with --add-export"
         );
     }
 
