@@ -1077,7 +1077,22 @@ pub(crate) fn member_rest(
             (_, None) => false,
         };
         if !matches_class {
-            p.error_here_args(messages::INVALID_METH_DECL_RET_TYPE_REQ, vec![]);
+            if p.ecj
+                && ctx.kind == BodyKind::TopLevel
+                && p.seen_package_decl
+                && !p.top_level_type_seen
+                && !has_type_params
+            {
+                let range = p.prev_range();
+                let text = p.prev_text();
+                p.push_error_force_args(
+                    range,
+                    messages::EXPECTED_AFTER_THIS_TOKEN,
+                    vec![text, "record".to_string()],
+                );
+            } else {
+                p.error_here_args(messages::INVALID_METH_DECL_RET_TYPE_REQ, vec![]);
+            }
         }
         p.bump(IDENT);
         let abandon = method_declarator_rest(p, true, ctx.kind, member_prev, anonymous_body);

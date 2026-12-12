@@ -39,6 +39,7 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
         if first && !seen_package && !seen_import && p.at(PACKAGE_KW) {
             package_decl(p, decl);
             seen_package = true;
+            p.seen_package_decl = true;
             continue;
         }
         if first && p.reject_module_decl && p.at_ckw(MODULE_KW) && matches!(p.nth(1), IDENT) {
@@ -807,6 +808,7 @@ fn push_expected_range(p: &mut Parser<'_>, range: TextRange, found_text: &str, k
 
 fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
     if decls::is_declaration(p) || decls::is_record_keyword_start(p) {
+        p.top_level_type_seen = true;
         decls::type_decl(p, m);
         return;
     }

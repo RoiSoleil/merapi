@@ -150,6 +150,8 @@ pub(crate) struct Parser<'t> {
     pub(crate) resource_try_range: Option<TextRange>,
     pub(crate) for_rparen_recovered: bool,
     pub(crate) top_level_field: bool,
+    pub(crate) seen_package_decl: bool,
+    pub(crate) top_level_type_seen: bool,
     pub(crate) module_info: bool,
     pub(crate) reject_module_decl: bool,
     pub(crate) no_yield_statements: bool,
@@ -187,6 +189,8 @@ pub(crate) struct ParserSnapshot {
     resource_try_range: Option<TextRange>,
     for_rparen_recovered: bool,
     top_level_field: bool,
+    seen_package_decl: bool,
+    top_level_type_seen: bool,
     module_info: bool,
     reject_module_decl: bool,
     no_yield_statements: bool,
@@ -308,6 +312,8 @@ impl<'t> Parser<'t> {
             resource_try_range: None,
             for_rparen_recovered: false,
             top_level_field: false,
+            seen_package_decl: false,
+            top_level_type_seen: false,
             module_info: false,
             reject_module_decl: false,
             no_yield_statements: false,
@@ -676,6 +682,8 @@ impl<'t> Parser<'t> {
             resource_try_range: self.resource_try_range,
             for_rparen_recovered: self.for_rparen_recovered,
             top_level_field: self.top_level_field,
+            seen_package_decl: self.seen_package_decl,
+            top_level_type_seen: self.top_level_type_seen,
             module_info: self.module_info,
             reject_module_decl: self.reject_module_decl,
             no_yield_statements: self.no_yield_statements,
@@ -713,6 +721,8 @@ impl<'t> Parser<'t> {
         self.resource_try_range = s.resource_try_range;
         self.for_rparen_recovered = s.for_rparen_recovered;
         self.top_level_field = s.top_level_field;
+        self.seen_package_decl = s.seen_package_decl;
+        self.top_level_type_seen = s.top_level_type_seen;
         self.module_info = s.module_info;
         self.reject_module_decl = s.reject_module_decl;
         self.no_yield_statements = s.no_yield_statements;
