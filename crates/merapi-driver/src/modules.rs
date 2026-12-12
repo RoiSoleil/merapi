@@ -781,7 +781,7 @@ pub fn graph_diagnostics(
             out.push(not_found("--add-reads", &r.module));
             continue;
         }
-        if release && system(&r.module) {
+        if release && system(&r.module) && options.mode != merapi_diag::Mode::Ecj {
             out.push(Diagnostic::error(messages::ADD_READS_WITH_RELEASE).arg(r.module.clone()));
             continue;
         }
