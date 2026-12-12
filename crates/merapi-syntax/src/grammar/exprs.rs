@@ -1120,17 +1120,19 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
         with_expr_completion(p, |p| expr(p, Ctx::default()));
     }
     let cm = m.complete(p, LAMBDA_EXPR);
-    if let Some(unnamed) = unnamed_lambda {
-        if unnamed.inserts_paren() && p.prev_kind() == R_BRACE {
-            let anchor = if p.at(R_PAREN) {
-                p.current_range()
-            } else {
-                p.prev_range()
-            };
+    if let Some(unnamed) = unnamed_lambda
+        && p.prev_kind() == R_BRACE
+    {
+        let anchor = if p.at(R_PAREN) {
+            p.current_range()
+        } else {
+            p.prev_range()
+        };
+        for (inserted, completed) in unnamed.body_insertions() {
             p.push_error_force_args(
                 anchor,
                 messages::INSERT_TO_COMPLETE,
-                vec![")".to_string(), "Expression".to_string()],
+                vec![inserted.to_string(), completed.to_string()],
             );
         }
     }

@@ -1595,6 +1595,15 @@ pub(crate) fn formal_parameters(
     } else {
         None
     };
+    let (special_first_text, special_last_text) = match unnamed_lambda {
+        Some(EcjUnnamedLambda::NamedPrimThenUnnamedRef { first_off, .. }) => {
+            (Some(p.nth_text(first_off)), None)
+        }
+        Some(EcjUnnamedLambda::RefNamedThenPrim { last_off, .. }) => {
+            (None, Some(p.nth_text(last_off)))
+        }
+        _ => (None, None),
+    };
     let fallback_anchor = match unnamed_lambda {
         Some(EcjUnnamedLambda::DeclFallback { .. }) => Some((p.prev_range(), p.prev_text())),
         _ => None,
@@ -1716,6 +1725,9 @@ pub(crate) fn formal_parameters(
                             Some(
                                 EcjUnnamedLambda::PrimMixedRefExpected { .. }
                                     | EcjUnnamedLambda::DeclFallback { .. }
+                                    | EcjUnnamedLambda::NamedPrimThenUnnamedRef { .. }
+                                    | EcjUnnamedLambda::RefUnnamedThenPrim { .. }
+                                    | EcjUnnamedLambda::MultiFinalPrimHead { .. }
                             )
                         ),
                         decl_fallback: matches!(
@@ -1850,6 +1862,131 @@ pub(crate) fn formal_parameters(
                 comma_delete: None, ..
             }
             | EcjUnnamedLambda::ElidedWithModifiers => {}
+            EcjUnnamedLambda::RefVarargsExpr { span_start } => {
+                p.push_error_force_args(
+                    merapi_span::TextRange::new(span_start, range.end()),
+                    messages::EXPECTED_INSTEAD_TOKENS,
+                    vec!["TypeElidedUnnamedFormalParameter".to_string()],
+                );
+            }
+            EcjUnnamedLambda::RefArrayVarargsBlock { expected_start, .. } => {
+                p.push_error_force_args(
+                    merapi_span::TextRange::new(expected_start, range.end()),
+                    messages::EXPECTED_INSTEAD_TOKENS,
+                    vec!["TypeElidedUnnamedFormalParameter".to_string()],
+                );
+            }
+            EcjUnnamedLambda::MultiPrimUnnamedThenNamed {
+                first_last,
+                comma,
+                second_type,
+                second_name,
+                annotated_second,
+                expr_body,
+            } => {
+                push_insert_to_complete(p, first_last, ") Expression", "CastExpression");
+                push_insert_to_complete(p, first_last, ";", "BlockStatements");
+                if !annotated_second {
+                    push_invalid_token(p, comma, ",", "EmptyStatement");
+                }
+                if expr_body {
+                    push_insert_to_complete(
+                        p,
+                        second_type,
+                        "VariableDeclarators",
+                        "LocalVariableDeclaration",
+                    );
+                    push_insert_to_complete(
+                        p,
+                        second_type,
+                        ";",
+                        "LocalVariableDeclarationStatement",
+                    );
+                } else {
+                    push_insert_to_complete(
+                        p,
+                        second_name,
+                        ";",
+                        "LocalVariableDeclarationStatement",
+                    );
+                }
+            }
+            EcjUnnamedLambda::NamedPrimThenUnnamedRef {
+                first_type,
+                comma,
+                second_last,
+                expr_body,
+                ..
+            } => {
+                push_expected_after(p, first_type, special_first_text.unwrap_or(""), ")");
+                if expr_body {
+                    push_delete_token(p, comma, ",");
+                    push_insert_to_complete(p, comma, ";", "BlockStatements");
+                } else {
+                    push_insert_to_complete(p, second_last, ";", "BlockStatements");
+                }
+            }
+            EcjUnnamedLambda::RefUnnamedThenPrim { comma, expr_body } => {
+                push_expected_on(p, comma, ",", "instanceof");
+                let arrow = p.current_range();
+                if expr_body {
+                    push_invalid_token(p, arrow, "->", "AssignmentOperator");
+                } else {
+                    push_expected_on(p, arrow, "->", ";");
+                }
+            }
+            EcjUnnamedLambda::RefNamedThenPrim {
+                displaced,
+                last,
+                second_start,
+                expr_body,
+                ..
+            } => {
+                let last_text = special_last_text.unwrap_or("");
+                if displaced.start() < last.start() {
+                    p.push_error_force(displaced, messages::MISPLACED_CONSTRUCTS);
+                    push_expected_after(p, last, last_text, "(");
+                } else {
+                    push_expected_after(p, last, last_text, "(");
+                    p.push_error_force(displaced, messages::MISPLACED_CONSTRUCTS);
+                }
+                if expr_body {
+                    push_expected_on(p, p.current_range(), "->", "-");
+                } else {
+                    p.push_error_force_args(
+                        merapi_span::TextRange::new(second_start, range.end()),
+                        messages::EXPECTED_INSTEAD_TOKENS,
+                        vec!["TypeElidedUnnamedFormalParameter".to_string()],
+                    );
+                }
+            }
+            EcjUnnamedLambda::NamedPrimThenRefFallback { eq, second_last } => {
+                push_expected_after(p, eq, "=", "(");
+                p.push_error_force(
+                    second_last,
+                    messages::INSERT_VAR_DECL_ID_TO_COMPLETE_SINGLE_VAR_DECLARATOR,
+                );
+            }
+            EcjUnnamedLambda::MultiFinalPrimHead {
+                misplaced,
+                first_type,
+                final_range,
+                expr_body,
+            } => {
+                p.push_error_force(misplaced, messages::MISPLACED_CONSTRUCTS);
+                if expr_body {
+                    push_insert_to_complete(p, final_range, "enum Identifier", "EnumHeaderName");
+                    push_insert_to_complete(p, final_range, "EnumBody", "BlockStatements");
+                } else {
+                    push_insert_to_complete(
+                        p,
+                        first_type,
+                        "VariableDeclarators",
+                        "LocalVariableDeclaration",
+                    );
+                    push_insert_to_complete(p, first_type, ";", "BlockStatements");
+                }
+            }
         }
     }
     if !paren_inserted && !ate_rparen {

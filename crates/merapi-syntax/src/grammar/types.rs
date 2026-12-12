@@ -535,23 +535,360 @@ pub(crate) enum EcjUnnamedLambda {
         comma_delete: Option<merapi_span::TextRange>,
     },
     ElidedWithModifiers,
+    RefVarargsExpr {
+        span_start: merapi_span::TextSize,
+    },
+    RefArrayVarargsBlock {
+        expected_start: merapi_span::TextSize,
+        insert_bracket: bool,
+    },
+    MultiPrimUnnamedThenNamed {
+        first_last: merapi_span::TextRange,
+        comma: merapi_span::TextRange,
+        second_type: merapi_span::TextRange,
+        second_name: merapi_span::TextRange,
+        annotated_second: bool,
+        expr_body: bool,
+    },
+    NamedPrimThenUnnamedRef {
+        first_off: usize,
+        first_type: merapi_span::TextRange,
+        comma: merapi_span::TextRange,
+        second_last: merapi_span::TextRange,
+        expr_body: bool,
+    },
+    RefUnnamedThenPrim {
+        comma: merapi_span::TextRange,
+        expr_body: bool,
+    },
+    RefNamedThenPrim {
+        displaced: merapi_span::TextRange,
+        last_off: usize,
+        last: merapi_span::TextRange,
+        second_start: merapi_span::TextSize,
+        expr_body: bool,
+    },
+    NamedPrimThenRefFallback {
+        eq: merapi_span::TextRange,
+        second_last: merapi_span::TextRange,
+    },
+    MultiFinalPrimHead {
+        misplaced: merapi_span::TextRange,
+        first_type: merapi_span::TextRange,
+        final_range: merapi_span::TextRange,
+        expr_body: bool,
+    },
 }
 
 impl EcjUnnamedLambda {
-    pub(crate) fn inserts_paren(self) -> bool {
-        matches!(
-            self,
+    pub(crate) fn body_insertions(self) -> &'static [(&'static str, &'static str)] {
+        match self {
             EcjUnnamedLambda::Prim { .. }
-                | EcjUnnamedLambda::RefVarargsDelete { .. }
-                | EcjUnnamedLambda::RefVarargsExpected { .. }
-                | EcjUnnamedLambda::PrimMixedRefExpected { .. }
-        )
+            | EcjUnnamedLambda::RefVarargsDelete { .. }
+            | EcjUnnamedLambda::RefVarargsExpected { .. }
+            | EcjUnnamedLambda::PrimMixedRefExpected { .. }
+            | EcjUnnamedLambda::RefNamedThenPrim { .. } => &[(")", "Expression")],
+            EcjUnnamedLambda::RefArrayVarargsBlock {
+                insert_bracket: true,
+                ..
+            } => &[("]", "Expression"), (")", "Expression")],
+            EcjUnnamedLambda::RefArrayVarargsBlock {
+                insert_bracket: false,
+                ..
+            } => &[(")", "Expression")],
+            _ => &[],
+        }
     }
+}
+
+struct MixParam {
+    type_start: usize,
+    type_end: usize,
+    prim: bool,
+    has_at: bool,
+    has_final: bool,
+    final_range: Option<merapi_span::TextRange>,
+    varargs: bool,
+    dims: usize,
+    generic: bool,
+    dot: bool,
+    name: Option<merapi_span::TextRange>,
+    next: usize,
+}
+
+fn mix_param(p: &Parser<'_>, pos: usize) -> Option<MixParam> {
+    let mut i = pos;
+    let mut has_at = false;
+    let mut has_final = false;
+    let mut final_range = None;
+    loop {
+        if p.nth_at(i, AT) {
+            has_at = true;
+            i = skip_annotation(p, i);
+        } else if p.nth_at(i, FINAL_KW) {
+            has_final = true;
+            final_range = Some(p.nth_range(i));
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    let type_start = i;
+    let prim = p.nth(i).is_primitive_type() || p.nth(i) == VOID_KW;
+    let mut varargs = false;
+    let mut dims = 0usize;
+    let mut generic = false;
+    let mut dot = false;
+    let type_end;
+    if prim {
+        i += 1;
+        loop {
+            let j = skip_annotations(p, i);
+            if p.nth_at(j, ELLIPSIS) {
+                varargs = true;
+                i = j + 1;
+                break;
+            }
+            if p.nth_at(j, L_BRACK) && p.nth_at(j + 1, R_BRACK) {
+                dims += 1;
+                i = j + 2;
+            } else {
+                i = j;
+                break;
+            }
+        }
+        type_end = i;
+    } else if p.nth(i) == IDENT {
+        let end = scan_type(p, i)?;
+        let mut angle = 0i32;
+        for k in i..end {
+            match p.nth(k) {
+                LT => {
+                    angle += 1;
+                    generic = true;
+                }
+                GT => angle -= 1,
+                DOT if angle == 0 => dot = true,
+                L_BRACK if angle == 0 => dims += 1,
+                _ => {}
+            }
+        }
+        type_end = end;
+        i = end;
+        if p.nth_at(i, ELLIPSIS) {
+            varargs = true;
+            i += 1;
+        }
+    } else {
+        return None;
+    }
+    let name = if matches!(p.nth(i), IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW) {
+        let range = p.nth_range(i);
+        i += 1;
+        Some(range)
+    } else {
+        None
+    };
+    if !matches!(p.nth(i), COMMA | R_PAREN) {
+        return None;
+    }
+    Some(MixParam {
+        type_start,
+        type_end,
+        prim,
+        has_at,
+        has_final,
+        final_range,
+        varargs,
+        dims,
+        generic,
+        dot,
+        name,
+        next: i,
+    })
+}
+
+fn ecj_mixed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
+    if !p.ecj || !p.nth_at(0, L_PAREN) {
+        return None;
+    }
+    let first = mix_param(p, 1)?;
+    if p.nth_at(first.next, R_PAREN) {
+        if !p.nth_at(first.next + 1, ARROW) {
+            return None;
+        }
+        let expr_body = !p.nth_at(first.next + 2, L_BRACE);
+        if first.has_at || first.has_final || !first.varargs || first.name.is_some() {
+            return None;
+        }
+        if expr_body {
+            if first.prim && first.dims > 0 {
+                return None;
+            }
+            return Some(EcjUnnamedLambda::RefVarargsExpr {
+                span_start: p.nth_range(0).start(),
+            });
+        }
+        if !first.prim && first.dims > 0 {
+            let plain = !first.generic && first.dims == 1;
+            let expected_start = if plain {
+                p.nth_range(first.type_end - 1).start()
+            } else {
+                p.nth_range(first.type_start).start()
+            };
+            return Some(EcjUnnamedLambda::RefArrayVarargsBlock {
+                expected_start,
+                insert_bracket: plain,
+            });
+        }
+        return None;
+    }
+    if !p.nth_at(first.next, COMMA) {
+        return None;
+    }
+    let second = mix_param(p, first.next + 1)?;
+    if !p.nth_at(second.next, R_PAREN) || !p.nth_at(second.next + 1, ARROW) {
+        return None;
+    }
+    let expr_body = !p.nth_at(second.next + 2, L_BRACE);
+    let first_last = p.nth_range(first.type_end - 1);
+    let second_last = p.nth_range(second.type_end - 1);
+    let comma = p.nth_range(first.next);
+    if first.prim
+        && !first.has_final
+        && !first.varargs
+        && first.name.is_none()
+        && !second.prim
+        && second.name.is_some()
+        && !second.has_final
+        && !second.varargs
+        && !second.dot
+        && !second.generic
+        && second.dims == 0
+    {
+        return Some(EcjUnnamedLambda::MultiPrimUnnamedThenNamed {
+            first_last,
+            comma,
+            second_type: second_last,
+            second_name: second.name?,
+            annotated_second: second.has_at,
+            expr_body,
+        });
+    }
+    if first.prim
+        && first.name.is_some()
+        && !first.has_at
+        && !first.has_final
+        && first.dims == 0
+        && !first.varargs
+        && !second.prim
+        && second.name.is_none()
+        && !second.has_at
+        && !second.has_final
+        && !second.varargs
+        && !second.dot
+        && !second.generic
+    {
+        return Some(EcjUnnamedLambda::NamedPrimThenUnnamedRef {
+            first_off: first.type_start,
+            first_type: p.nth_range(first.type_start),
+            comma,
+            second_last,
+            expr_body,
+        });
+    }
+    if !first.prim
+        && first.name.is_none()
+        && !first.has_at
+        && !first.has_final
+        && !first.varargs
+        && first.dims == 0
+        && !first.generic
+        && second.prim
+        && !second.has_at
+        && !second.has_final
+        && !second.varargs
+        && second.dims == 0
+    {
+        return Some(EcjUnnamedLambda::RefUnnamedThenPrim { comma, expr_body });
+    }
+    if !first.prim
+        && first.name.is_some()
+        && !first.has_at
+        && !first.has_final
+        && !first.varargs
+        && first.dims == 0
+        && !first.generic
+        && second.prim
+        && second.name.is_none()
+        && !second.has_at
+        && !second.has_final
+        && !second.varargs
+        && second.dims == 0
+    {
+        let displaced =
+            merapi_span::TextRange::new(p.nth_range(first.type_start).start(), comma.end());
+        return Some(EcjUnnamedLambda::RefNamedThenPrim {
+            displaced,
+            last_off: first.type_end - 1,
+            last: p.nth_range(first.type_end - 1),
+            second_start: p.nth_range(second.type_start).start(),
+            expr_body,
+        });
+    }
+    if first.prim
+        && first.name.is_some()
+        && !first.has_at
+        && !first.has_final
+        && first.dims == 0
+        && !first.varargs
+        && !second.prim
+        && second.name.is_none()
+        && !second.has_final
+        && !second.varargs
+        && second.dims == 0
+        && (second.has_at || second.dot || second.generic)
+        && p.prev_kind() == EQ
+    {
+        return Some(EcjUnnamedLambda::NamedPrimThenRefFallback {
+            eq: p.prev_range(),
+            second_last,
+        });
+    }
+    if first.prim
+        && first.has_final
+        && !first.has_at
+        && first.name.is_none()
+        && first.dims == 0
+        && !first.varargs
+        && !second.has_at
+        && second.dims == 0
+        && (!second.varargs || second.prim)
+        && (second.prim || (!second.dot && !second.generic))
+        && (second.prim || second.name.is_none())
+        && p.block_depth > 0
+        && p.prev_kind() == EQ
+        && p.nth_prev(2) == IDENT
+        && p.nth_prev(3) == IDENT
+    {
+        let misplaced =
+            merapi_span::TextRange::new(p.nth_prev_range(3).start(), p.nth_range(0).end());
+        return Some(EcjUnnamedLambda::MultiFinalPrimHead {
+            misplaced,
+            first_type: p.nth_range(first.type_start),
+            final_range: first.final_range?,
+            expr_body,
+        });
+    }
+    None
 }
 
 pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
     if !p.ecj || !p.nth_at(0, L_PAREN) {
         return None;
+    }
+    if let Some(special) = ecj_mixed_lambda_scan(p) {
+        return Some(special);
     }
     let mut pos = 1usize;
     let mut count = 0usize;

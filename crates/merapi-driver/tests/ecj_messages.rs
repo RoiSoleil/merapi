@@ -7120,6 +7120,113 @@ fn ecj_unnamed_lambda_parameter_with_block_body_reports_like_ecj_parser() {
 }
 
 #[test]
+fn ecj_unnamed_lambda_statement_recovery_reports_like_ecj_parser() {
+    let tokens = "Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead";
+    let insert_bracket = "Syntax error, insert \"]\" to complete Expression";
+    let insert_paren = "Syntax error, insert \")\" to complete Expression";
+    let cast = "Syntax error, insert \") Expression\" to complete CastExpression";
+    let block = "Syntax error, insert \";\" to complete BlockStatements";
+    let empty = "Syntax error on token \",\", invalid EmptyStatement";
+    let local = "Syntax error, insert \";\" to complete LocalVariableDeclarationStatement";
+    let declarators =
+        "Syntax error, insert \"VariableDeclarators\" to complete LocalVariableDeclaration";
+    let instanceof = "Syntax error on token \",\", instanceof expected";
+    let semi_arrow = "Syntax error on token \"->\", ; expected";
+    let paren_after_int = "Syntax error on token \"int\", ) expected after this token";
+    let paren_after_string = "Syntax error on token \"String\", ( expected after this token";
+    let misplaced = "Syntax error on token(s), misplaced construct(s)";
+    let eq_anchor = "Syntax error on token \"=\", ( expected after this token";
+    let single =
+        "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator";
+    let enum_name = "Syntax error, insert \"enum Identifier\" to complete EnumHeaderName";
+    let enum_body = "Syntax error, insert \"EnumBody\" to complete BlockStatements";
+    let cases: [(&str, Vec<&str>); 13] = [
+        (
+            "public class T { void m() { java.util.function.Consumer<String[][]> c = (String[]...) -> {}; } }\n",
+            vec![tokens, insert_bracket, insert_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.Function<String[][],String> c = (String[]...) -> \"s\"; } }\n",
+            vec![tokens],
+        ),
+        (
+            "public class T { void m() { java.util.function.Function<String[],String> c = (String...) -> \"s\"; } }\n",
+            vec![tokens],
+        ),
+        (
+            "public class T { interface F { void apply(int i, String s); } void m() { F f = (int, String s) -> {}; } }\n",
+            vec![cast, block, empty, local],
+        ),
+        (
+            "public class T { interface F { void apply(int i, String s); } void m() { F f = (int i, String) -> {}; } }\n",
+            vec![paren_after_int, block],
+        ),
+        (
+            "public class T { interface F { void apply(String s, int i); } void m() { F f = (String, int) -> {}; } }\n",
+            vec![instanceof, semi_arrow],
+        ),
+        (
+            "public class T { interface F { void apply(String s, int i); } void m() { F f = (String s, int) -> {}; } }\n",
+            vec![paren_after_string, misplaced, tokens, insert_paren],
+        ),
+        (
+            "public class T { interface F { void apply(int i, String s); } void m() { F f = (int i, @Deprecated String) -> {}; } }\n",
+            vec![eq_anchor, single],
+        ),
+        (
+            "public class T { interface F { void apply(int i, long j); } void m() { F f = (final int, long) -> {}; } }\n",
+            vec![misplaced, declarators, block],
+        ),
+        (
+            "public class T { interface F { void apply(int i, long... j); } void m() { F f = (final int, long...) -> {}; } }\n",
+            vec![misplaced, declarators, block],
+        ),
+        (
+            "public class T { interface F { String apply(int i, long j); } void m() { F f = (final int, long) -> \"s\"; } }\n",
+            vec![misplaced, enum_name, enum_body],
+        ),
+        (
+            "public class T { interface F { String apply(int i, String s); } void m() { F f = (int, String s) -> \"s\"; } }\n",
+            vec![cast, block, empty, declarators, local],
+        ),
+        (
+            "public class T { interface F { void apply(String s, int i); } void m() { F f = (String s, int) -> \"s\"; } }\n",
+            vec![
+                paren_after_string,
+                misplaced,
+                "Syntax error on token \"->\", - expected",
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+    let valid = [
+        "public class T { interface F { String apply(int... a); } void m() { F f = (int... a) -> \"s\"; } }\n",
+        "public class T { interface F { void apply(String... a); } void m() { F f = (String... a) -> {}; } }\n",
+        "public class T { interface F { void apply(String[]... a); } void m() { F f = (String[]... a) -> {}; } }\n",
+        "public class T { interface F { void apply(int i, String s); } void m() { F f = (int i, String s) -> {}; } }\n",
+        "public class T { interface F { void apply(String s, int i); } void m() { F f = (String s, int i) -> {}; } }\n",
+        "public class T { interface F { void apply(int i, long j); } void m() { F f = (final int i, long j) -> {}; } }\n",
+        "public class T { void m() { java.util.function.BiConsumer<String,Integer> c = (String, Integer) -> {}; } }\n",
+        "public class T { interface F { void apply(int i, String s); } void m() { F f = (int i, @Deprecated String s) -> {}; } }\n",
+        "public class T { interface F { void apply(int i, long j); } void m() { F f = (@Deprecated final int i, long j) -> {}; } }\n",
+    ];
+    for source in valid {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert!(
+            !lines.iter().any(|l| l.starts_with("Syntax error")),
+            "{source}: {lines:?}"
+        );
+    }
+}
+
+#[test]
 fn ecj_lambda_missing_explicit_parameter_types_report_like_ecj() {
     let cases: [(&str, Vec<&str>, &str); 4] = [
         (

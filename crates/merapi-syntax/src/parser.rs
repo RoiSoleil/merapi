@@ -146,6 +146,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) bare_stmt_depth: u32,
     pub(crate) local_type_depth: u32,
     pub(crate) no_rparen_depth: u32,
+    pub(crate) block_depth: u32,
     pub(crate) block_b_override: Option<&'static str>,
     pub(crate) resource_try_range: Option<TextRange>,
     pub(crate) for_rparen_recovered: bool,
@@ -190,6 +191,7 @@ pub(crate) struct ParserSnapshot {
     bare_stmt_depth: u32,
     local_type_depth: u32,
     no_rparen_depth: u32,
+    block_depth: u32,
     block_b_override: Option<&'static str>,
     resource_try_range: Option<TextRange>,
     for_rparen_recovered: bool,
@@ -315,6 +317,7 @@ impl<'t> Parser<'t> {
             bare_stmt_depth: 0,
             local_type_depth: 0,
             no_rparen_depth: 0,
+            block_depth: 0,
             block_b_override: None,
             resource_try_range: None,
             for_rparen_recovered: false,
@@ -534,6 +537,22 @@ impl<'t> Parser<'t> {
             self.prev_range()
         } else {
             self.token_range(self.pos - 2)
+        }
+    }
+
+    pub(crate) fn nth_prev_range(&self, n: usize) -> TextRange {
+        if self.pos < n {
+            self.prev_range()
+        } else {
+            self.token_range(self.pos - n)
+        }
+    }
+
+    pub(crate) fn nth_prev(&self, n: usize) -> SyntaxKind {
+        if self.pos < n {
+            EOF
+        } else {
+            self.input.kind(self.pos - n)
         }
     }
 
@@ -784,6 +803,7 @@ impl<'t> Parser<'t> {
             bare_stmt_depth: self.bare_stmt_depth,
             local_type_depth: self.local_type_depth,
             no_rparen_depth: self.no_rparen_depth,
+            block_depth: self.block_depth,
             block_b_override: self.block_b_override,
             resource_try_range: self.resource_try_range,
             for_rparen_recovered: self.for_rparen_recovered,
@@ -825,6 +845,7 @@ impl<'t> Parser<'t> {
         self.bare_stmt_depth = s.bare_stmt_depth;
         self.local_type_depth = s.local_type_depth;
         self.no_rparen_depth = s.no_rparen_depth;
+        self.block_depth = s.block_depth;
         self.block_b_override = s.block_b_override;
         self.resource_try_range = s.resource_try_range;
         self.for_rparen_recovered = s.for_rparen_recovered;

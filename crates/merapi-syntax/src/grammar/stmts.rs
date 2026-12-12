@@ -61,6 +61,7 @@ pub(crate) fn block_named(p: &mut Parser<'_>, name_a: &'static str, name_b: &'st
     });
     let errors_before = p.errors.len();
     let is_method_body = p.in_method_body;
+    p.block_depth += 1;
     let stopped = block_statements_with(p, is_method_body);
     if !stopped {
         while p.at(CASE_KW) || p.at(DEFAULT_KW) {
@@ -77,6 +78,7 @@ pub(crate) fn block_named(p: &mut Parser<'_>, name_a: &'static str, name_b: &'st
             p.expect(R_BRACE);
         }
     }
+    p.block_depth -= 1;
     p.pop_eof_frame();
     p.bare_stmt_depth = saved_bare;
     p.in_method_body = saved_method_body;
