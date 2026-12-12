@@ -633,6 +633,9 @@ impl Unused<'_> {
                 if self.tainted.covers(file, &parent) || self.tainted.covers_flow(file, &parent) {
                     continue;
                 }
+                if self.suppressed_at(file_index, var.pos) {
+                    continue;
+                }
                 if matches!(var.kind, VarKind::Binding | VarKind::PreservedBinding)
                     && !unnamed_vars
                     && structurally_required(&parent)
@@ -698,16 +701,27 @@ impl Unused<'_> {
         out
     }
 
-    fn suppressed_by_enclosing_collision(&self, file_index: usize, node: &SyntaxNode) -> bool {
-        let range = node.text_range();
+    fn collision_ranges(&self, file_index: usize) -> Vec<TextRange> {
         self.collision_scopes
             .borrow_mut()
             .entry(file_index)
             .or_insert_with(|| {
                 crate::hiding::enclosing_collision_scopes(self.sources, self.model, file_index)
             })
+            .clone()
+    }
+
+    fn suppressed_by_enclosing_collision(&self, file_index: usize, node: &SyntaxNode) -> bool {
+        let range = node.text_range();
+        self.collision_ranges(file_index)
             .iter()
             .any(|r| r.contains_range(range))
+    }
+
+    fn suppressed_at(&self, file_index: usize, pos: TextSize) -> bool {
+        self.collision_ranges(file_index)
+            .iter()
+            .any(|r| r.contains(pos))
     }
 
     fn class(&mut self, index: usize, indirect_set: &FxHashSet<ClassId>) {
@@ -718,6 +732,9 @@ impl Unused<'_> {
         };
         let file = self.sources.files[class.file].file;
         if self.tainted.covers(file, &node) {
+            return;
+        }
+        if self.suppressed_by_enclosing_collision(class.file, &node) {
             return;
         }
         let Ok(info) = self.model.complete(id) else {
@@ -822,6 +839,9 @@ impl Unused<'_> {
             let Some(name) = declarator.name() else {
                 continue;
             };
+            if self.suppressed_at(class.file, name.text_range().start()) {
+                continue;
+            }
             self.out.push(
                 Diagnostic::warning(em::UNUSED_PRIVATE_FIELD)
                     .arg(Short(self.model).short_class(id))
@@ -868,6 +888,9 @@ impl Unused<'_> {
                 continue;
             };
             if self.tainted.covers(file, &decl) {
+                continue;
+            }
+            if self.suppressed_by_enclosing_collision(class.file, &decl) {
                 continue;
             }
             if self.index.used_outside(
