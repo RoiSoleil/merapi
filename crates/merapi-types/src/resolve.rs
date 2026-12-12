@@ -942,7 +942,7 @@ impl PartialCall<'_> {
         if crate::types::mentions(&ret, &mut |x| matches!(x, Type::Infer(_))) {
             return origin;
         }
-        types.capture(&ret)
+        types.recapture(&ret)
     }
 
     pub fn is_unchecked(&self) -> bool {

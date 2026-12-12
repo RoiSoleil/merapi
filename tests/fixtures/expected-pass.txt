@@ -427,6 +427,7 @@ errors/name-clash-varargs
 errors/name-clash-via-interface
 errors/names-and-throws
 errors/nested-attr
+errors/nested-call-captured-arg-bounds
 errors/nested-call-eager-capture-once
 errors/nested-capture-lambda
 errors/nested-flow

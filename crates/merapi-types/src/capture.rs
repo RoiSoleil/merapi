@@ -86,6 +86,32 @@ impl Types<'_> {
         ts.iter().map(|t| self.capture(t)).collect()
     }
 
+    pub fn recapture(&self, t: &Type) -> Type {
+        self.capture(&self.uncapture(t))
+    }
+
+    fn uncapture(&self, t: &Type) -> Type {
+        let Type::Class(c) = t else {
+            return t.clone();
+        };
+        let outer = c.outer.as_ref().map(|o| self.uncapture(o));
+        let args: Vec<Type> = c
+            .args
+            .iter()
+            .map(|a| match a {
+                Type::Captured(cap) if !cap.is_fresh() => {
+                    Type::Wildcard(Arc::new(cap.wildcard.clone()))
+                }
+                _ => a.clone(),
+            })
+            .collect();
+        Type::Class(Arc::new(ClassType {
+            class: c.class,
+            args: args.into_boxed_slice(),
+            outer,
+        }))
+    }
+
     pub fn is_captured(&self, t: &Type) -> bool {
         matches!(t, Type::Captured(c) if !c.is_fresh())
     }
