@@ -2949,6 +2949,103 @@ impl<'a, 'c> Attr<'a, 'c> {
         Some((parts.join(", "), missing))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ecj_mref_missing_info(
+        &self,
+        method: MethodId,
+        params: &[Type],
+        ret: &Type,
+        thrown: &[Type],
+        varargs: bool,
+        is_ctor: bool,
+        explicit_targs: bool,
+        desc_params: &[Type],
+    ) -> Option<(String, String, Vec<String>)> {
+        let info = self.model().method(method)?;
+        let cand = crate::resolve::Cand {
+            owner: method.class,
+            name: info.name,
+            params: params.to_vec(),
+            unerased_params: None,
+            varargs,
+            flags: info.flags,
+            ret: ret.clone(),
+            descriptor: info.descriptor,
+            thrown: thrown.to_vec().into_boxed_slice(),
+            infer: false,
+            raw_site: None,
+            erased_params_changed: false,
+            bad_type_args: None,
+            bad_bound: None,
+            unchecked_targs: false,
+            unchecked_infer: false,
+            method: Some(method),
+            via: None,
+            inaccessible: false,
+        };
+        let mvars: Vec<TypeVarId> = info.type_params.to_vec();
+        let mut seen = HashSet::new();
+        let ret_pres = self.ecj_decl_presence(ret, false, &mvars, explicit_targs, &mut seen);
+        let param_pres: Vec<bool> = params
+            .iter()
+            .map(|p| {
+                let mut seen = HashSet::new();
+                self.ecj_decl_presence(p, false, &mvars, explicit_targs, &mut seen)
+            })
+            .collect();
+        let thrown_model: Vec<bool> = thrown
+            .iter()
+            .map(|t| {
+                let mut seen = HashSet::new();
+                self.ecj_decl_presence(t, true, &mvars, explicit_targs, &mut seen)
+            })
+            .collect();
+        let source_declared = self.cx.sources.class_index(method.class).is_some();
+        let decl = if source_declared {
+            self.ecj_decl_asts(&cand)
+        } else {
+            EcjDeclAsts::empty()
+        };
+        let mut ast_thrown: Vec<String> = Vec::new();
+        for a in decl.thrown.iter().flatten() {
+            ast_thrown.extend(self.ecj_decl_ast_names(&decl, a, &mvars));
+        }
+        let thrown_pres = thrown_model.iter().any(|b| *b) || !ast_thrown.is_empty();
+        if !ret_pres && !param_pres.iter().any(|b| *b) && !thrown_pres {
+            return None;
+        }
+        if !explicit_targs && !mvars.is_empty() {
+            let mut seen = HashSet::new();
+            let orig_ret = self.ecj_decl_presence(&info.ret, false, &mvars, false, &mut seen);
+            let orig_param = info.params.iter().any(|p| {
+                let mut seen = HashSet::new();
+                self.ecj_decl_presence(p, false, &mvars, false, &mut seen)
+            });
+            let orig_thrown = info.throws.iter().any(|t| {
+                let mut seen = HashSet::new();
+                self.ecj_decl_presence(t, true, &mvars, false, &mut seen)
+            });
+            if !orig_ret && !orig_param && !orig_thrown && ast_thrown.is_empty() {
+                return None;
+            }
+        }
+        for (i, pres) in param_pres.iter().enumerate() {
+            if *pres && desc_params.get(i) != Some(&params[i]) {
+                return None;
+            }
+        }
+        let (shown, missing) = self.ecj_decl_missing_info(
+            &cand,
+            params.len(),
+            is_ctor,
+            true,
+            explicit_targs,
+            false,
+            false,
+        )?;
+        Some((shown, missing, ast_thrown))
+    }
+
     pub(crate) fn ctor_type_args(
         &mut self,
         node: &SyntaxNode,

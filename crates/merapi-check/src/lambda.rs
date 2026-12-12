@@ -984,6 +984,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             .is_subtype(&info.target, &Type::class(self.syms().serializable));
         let body = self.lambda_body(l, &param_types, &ret, false);
         self.serializable_lambda = saved_ser_lambda;
+        if self.cx.sources.options.ecj.active && !self.speculative {
+            let sam = self.functional_class(&info.target).and_then(|c| {
+                self.types()
+                    .mt
+                    .and_then(|mt| mt.find_descriptor_symbol(c).ok())
+            });
+            if let Some(mid) = sam
+                && let Some((_, missing, _)) = self.ecj_mref_missing_info(
+                    mid,
+                    &info.desc.params,
+                    &info.desc.ret,
+                    &info.desc.throws,
+                    false,
+                    false,
+                    false,
+                    &info.desc.params,
+                )
+            {
+                self.error(messages::MISSING_TYPE_IN_LAMBDA, at_target, &[missing]);
+            }
+        }
         let last_local = self.locals.len() as u32;
         let func = self.functional_info(&info.target, &info.desc);
         Expr::new(

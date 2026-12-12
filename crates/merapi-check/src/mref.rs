@@ -2060,6 +2060,69 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         };
+        let mut ecj_ast_thrown: Vec<String> = Vec::new();
+        if self.cx.sources.options.ecj.active
+            && !self.speculative
+            && let Some(mid) = lookup.method
+            && let Some(minfo) = self.model().method(mid)
+        {
+            let mut shown_ret = inst.ret.clone();
+            let mut shown_params: Vec<Type> = inst.params.to_vec();
+            let mut shown_thrown: Vec<Type> = inst.throws.to_vec();
+            let mut explicit_targs = targs.is_some();
+            if targs.is_none()
+                && let Some(ta) = m.type_arguments()
+            {
+                explicit_targs = true;
+                let from: Vec<merapi_model::TypeVarId> = minfo.type_params.to_vec();
+                let synth: Vec<Type> = ta
+                    .args()
+                    .map(|a| self.scope.ecj_preserved_type(&a))
+                    .collect();
+                shown_params = minfo
+                    .params
+                    .iter()
+                    .map(|p| self.types().subst(p, &from, &synth))
+                    .collect();
+                shown_ret = self.types().subst(&minfo.ret, &from, &synth);
+                shown_thrown = minfo
+                    .throws
+                    .iter()
+                    .map(|t| self.types().subst(t, &from, &synth))
+                    .collect();
+            }
+            if lookup.kind == Kind::Ctor {
+                shown_ret = Type::Void;
+            }
+            let desc_params: &[Type] = if lookup.kind == Kind::Unbound && !desc.params.is_empty() {
+                &desc.params[1..]
+            } else {
+                &desc.params
+            };
+            if let Some((shown_params, missing, ast_thrown)) = self.ecj_mref_missing_info(
+                mid,
+                &shown_params,
+                &shown_ret,
+                &shown_thrown,
+                minfo.flags.contains(Flags::VARARGS),
+                lookup.kind == Kind::Ctor,
+                explicit_targs,
+                desc_params,
+            ) {
+                ecj_ast_thrown = ast_thrown;
+                let owner = self.types().class_symbol(mid.class);
+                let name = if lookup.kind == Kind::Ctor {
+                    "<init>".to_string()
+                } else {
+                    minfo.name.to_string()
+                };
+                self.error(
+                    messages::MISSING_TYPE_IN_METHOD,
+                    at,
+                    &[owner, name, shown_params, missing],
+                );
+            }
+        }
         let mut res_ty = self.mref_result_type(&lookup, &inst);
         if unchecked {
             if !(lookup.kind == Kind::Ctor && !lookup.diamond) {
@@ -2115,6 +2178,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         self.check_mref_thrown(&inst, &desc, at);
+        if self.cx.sources.options.ecj.active {
+            for name in &ecj_ast_thrown {
+                let covered = desc.throws.iter().any(|d| self.types().display(d) == *name)
+                    || inst.throws.iter().any(|t| self.types().display(t) == *name);
+                if !covered {
+                    self.error(
+                        messages::INCOMPATIBLE_THROWN_MREF,
+                        at,
+                        std::slice::from_ref(name),
+                    );
+                }
+            }
+        }
         self.check_mref_deprecated(&lookup, at);
         if self.cx.sources.options.ecj.active
             && lookup.kind == Kind::Static

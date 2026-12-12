@@ -3415,3 +3415,11 @@ pub const ILLEGAL_TYPE_ANNOTATIONS_IN_STATIC_MEMBER_ACCESS: MessageKey = Message
     ecj: "Type annotations are not allowed on type names used to access static members",
     raw: "",
 };
+
+pub const MISSING_TYPE_IN_LAMBDA: MessageKey = MessageKey {
+    code: "M3055",
+    merapi: "This lambda expression refers to the missing type {0}",
+    javac: "This lambda expression refers to the missing type {0}",
+    ecj: "This lambda expression refers to the missing type {0}",
+    raw: "",
+};
