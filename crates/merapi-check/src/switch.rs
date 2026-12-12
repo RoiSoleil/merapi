@@ -133,6 +133,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 keys,
                 wrapper: "",
                 display: self.deferred_display(&ast::Expr::SwitchExpr(sw.clone())),
+                bad_branch: None,
             }))
         });
         Some((v, arg))

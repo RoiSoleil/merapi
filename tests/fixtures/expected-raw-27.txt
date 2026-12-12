@@ -1049,3 +1049,7 @@ errors/bad-class-file-param-null-cond-wild-first-compat
 errors/bad-class-file-param-null-ctor-this-source-nested-list
 errors/bad-class-file-param-null-method-source-nested-list
 errors/cant-apply-poly-diamond-found
+errors/bad-class-file-param-null-cond-nested-lk-list
+errors/bad-class-file-param-null-cond-nested-k-scal
+errors/bad-class-file-param-null-cond-nested-s-k-scal
+errors/bad-class-file-param-null-cond-nested-ls-k-list

@@ -70,6 +70,16 @@ pub struct Stuck {
     pub overload: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct BadBranch {
+    pub class: ClassId,
+    pub pos: u32,
+    pub question: bool,
+    pub branch: usize,
+    pub first_ty: Option<Type>,
+    pub first_boolnum: bool,
+}
+
 pub trait DeferredArg {
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck;
 
@@ -104,6 +114,10 @@ pub trait DeferredArg {
 
     fn first_branch_compatible(&self, _cx: &ArgCheck<'_, '_>, _formal: &Type) -> Option<bool> {
         Some(false)
+    }
+
+    fn bad_branch(&self) -> Option<BadBranch> {
+        None
     }
 
     fn display(&self) -> String;

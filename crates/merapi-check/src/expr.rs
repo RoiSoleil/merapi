@@ -243,6 +243,92 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn prime_conditional_bad_branch(
+        &self,
+        cands: &[crate::resolve::Cand],
+        poly: &[Option<ast::Expr>],
+        types: &[merapi_types::ArgType<'_>],
+        class: ClassId,
+    ) -> Option<(merapi_types::BadBranch, bool, SyntaxNode)> {
+        #[derive(PartialEq)]
+        enum Shape {
+            Nested,
+            Scalar,
+            Wildcard,
+        }
+        for (i, t) in types.iter().enumerate() {
+            let merapi_types::ArgType::Deferred(d) = t else {
+                continue;
+            };
+            let Some(bb) = d.bad_branch() else {
+                continue;
+            };
+            let mut shape = None;
+            let mut formal_found: Option<Type> = None;
+            for cand in cands {
+                let params = cand.unerased_params.as_deref().unwrap_or(&cand.params);
+                let Some(formal) = params
+                    .get(i)
+                    .or_else(|| cand.varargs.then(|| params.last()).flatten())
+                else {
+                    continue;
+                };
+                if self.bad_wildcard_of(formal) == Some(class) {
+                    shape = Some(Shape::Wildcard);
+                } else if self.bad_class_direct(formal) == Some(class) {
+                    shape = Some(Shape::Scalar);
+                } else if self.bad_nested_of(formal) == Some(class) {
+                    shape = Some(Shape::Nested);
+                } else {
+                    continue;
+                }
+                formal_found = Some(formal.clone());
+                break;
+            }
+            let (Some(shape), Some(formal)) = (shape, formal_found) else {
+                continue;
+            };
+            let Some(arg_ast) = poly.get(i).and_then(Option::as_ref) else {
+                continue;
+            };
+            let inner = crate::lambda::strip_parens(arg_ast);
+            let Some(cond) = ast::ConditionalExpr::cast(inner.syntax().clone()) else {
+                continue;
+            };
+            let branch_expr = if bb.branch == 0 {
+                cond.then_expr()
+            } else {
+                cond.else_expr()
+            };
+            let Some(branch_expr) = (bb.question.then_some(arg_ast)).or(branch_expr.as_ref())
+            else {
+                continue;
+            };
+            let node = branch_expr.syntax().clone();
+            let keep = if bb.question {
+                shape == Shape::Nested
+            } else if shape != Shape::Wildcard || bb.branch == 0 || bb.first_boolnum {
+                true
+            } else {
+                let Some(first_ty) = bb
+                    .first_ty
+                    .as_ref()
+                    .filter(|t| !matches!(t, Type::Null | Type::Error))
+                else {
+                    continue;
+                };
+                let Some(mt) = self.types().mt else {
+                    continue;
+                };
+                let mut warn = merapi_types::Warner::new();
+                let (ae, fe) = (mt.erasure(first_ty), mt.erasure(&formal));
+                mt.is_subtype_unchecked(&ae, &fe, &mut warn)
+            };
+            return Some((bb, keep, node));
+        }
+        None
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn bad_param_access(
         &mut self,
@@ -308,7 +394,29 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let kept = d.clone();
                 d.fallback = vec![kept];
             }
-            self.diags.push(d);
+            let mut suppress_prime = false;
+            if let Some((bb, keep, node)) =
+                self.prime_conditional_bad_branch(cands, poly, types, class)
+            {
+                if let Some(bd) = crate::enter::bad_class_file(
+                    self.model(),
+                    bb.class,
+                    self.span_at(TextSize::from(bb.pos), &node),
+                ) {
+                    self.diags.push(bd);
+                }
+                if keep {
+                    if bb.class == class && d.fallback.is_empty() {
+                        let kept = d.clone();
+                        d.fallback = vec![kept];
+                    }
+                } else {
+                    suppress_prime = true;
+                }
+            }
+            if !suppress_prime {
+                self.diags.push(d);
+            }
         }
         Some(class)
     }

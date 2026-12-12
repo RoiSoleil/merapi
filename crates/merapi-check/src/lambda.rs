@@ -6,7 +6,7 @@ use merapi_span::{Symbol, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
-    ArgCheck, ArgType, DeferredArg, DeferredMode, FunctionalError, FunctionalInstError,
+    ArgCheck, ArgType, BadBranch, DeferredArg, DeferredMode, FunctionalError, FunctionalInstError,
     MethodCheckDetail, MethodType, PendingNodes, Stuck,
 };
 
@@ -999,6 +999,7 @@ pub(crate) struct ConditionalArg<'c> {
     pub keys: Vec<u32>,
     pub wrapper: &'static str,
     pub display: String,
+    pub bad_branch: Option<BadBranch>,
 }
 
 impl<'a, 'c> Attr<'a, 'c> {
@@ -1039,16 +1040,82 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.cx.nested.borrow_mut().truncate(nested_mark);
             return None;
         }
+        let positions = vec![
+            u32::from(crate::attr::pref(t.syntax())),
+            u32::from(crate::attr::pref(e.syntax())),
+        ];
+        let branches = vec![a, b];
+        let bad_branch = self.conditional_bad_branch(c, &branches, &positions);
         Some(ArgType::Deferred(Rc::new(ConditionalArg {
-            branches: vec![a, b],
-            positions: vec![
-                u32::from(crate::attr::pref(t.syntax())),
-                u32::from(crate::attr::pref(e.syntax())),
-            ],
+            branches,
+            positions,
             keys: vec![placeholder_key(&t), placeholder_key(&e)],
             wrapper: "bad type in conditional expression",
             display: self.deferred_display(&ast::Expr::ConditionalExpr(c.clone())),
+            bad_branch,
         })))
+    }
+
+    fn conditional_bad_branch(
+        &self,
+        c: &ast::ConditionalExpr,
+        branches: &[ArgType<'_>],
+        positions: &[u32],
+    ) -> Option<BadBranch> {
+        let own = |i: usize| -> Option<Type> {
+            match branches.get(i) {
+                Some(ArgType::Standalone(t)) if !matches!(t, Type::Error) => Some(t.clone()),
+                Some(ArgType::Standalone(_)) => self
+                    .bad_arg_types
+                    .get(&TextSize::from(positions.get(i).copied().unwrap_or(0)))
+                    .cloned(),
+                Some(ArgType::Call(p)) => self
+                    .types()
+                    .mt
+                    .map(|mt| p.return_type(mt))
+                    .filter(|t| !matches!(t, Type::Error)),
+                _ => None,
+            }
+        };
+        let scalar = |i: usize| -> Option<ClassId> {
+            let t = own(i)?;
+            if matches!(branches.get(i), Some(ArgType::Call(_))) {
+                return None;
+            }
+            match &t {
+                Type::Class(cc) if self.bad_class_direct(&t) == Some(cc.class) => Some(cc.class),
+                _ => None,
+            }
+        };
+        let nested = |i: usize| -> Option<ClassId> {
+            let t = own(i)?;
+            (self.bad_class_of(&t).is_none())
+                .then(|| self.bad_class_anywhere_of(&t))
+                .flatten()
+        };
+        let first_ty = own(0);
+        let first_boolnum = first_ty.as_ref().is_some_and(|t| {
+            matches!(t, Type::Null | Type::Primitive(_)) || self.unboxed(t).is_some()
+        });
+        let question = u32::from(crate::attr::pref(c.syntax()));
+        let pack = |class, pos, is_question, branch| BadBranch {
+            class,
+            pos,
+            question: is_question,
+            branch,
+            first_ty: first_ty.clone(),
+            first_boolnum,
+        };
+        if let Some(class) = scalar(0) {
+            return Some(pack(class, positions[0], false, 0));
+        }
+        if let Some(class) = nested(0) {
+            return Some(pack(class, question, true, 0));
+        }
+        if first_boolnum && let Some(class) = nested(1) {
+            return Some(pack(class, question, true, 1));
+        }
+        scalar(1).map(|class| pack(class, positions[1], false, 1))
     }
 
     fn classify_with(&mut self, e: &ast::Expr, arg: &ArgType<'_>) -> bool {
@@ -1164,6 +1231,10 @@ fn first_branch_verdict(arg: &ArgType<'_>, cx: &ArgCheck<'_, '_>, formal: &Type)
 }
 
 impl DeferredArg for ConditionalArg<'_> {
+    fn bad_branch(&self) -> Option<BadBranch> {
+        self.bad_branch.clone()
+    }
+
     fn first_branch_compatible(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Option<bool> {
         for b in &self.branches {
             if let Some(verdict) = first_branch_verdict(b, cx, formal) {
