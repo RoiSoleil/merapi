@@ -490,6 +490,11 @@ impl<'t> Parser<'t> {
             .push((self.pos as u32, SyntaxError { range, key, args }));
     }
 
+    pub(crate) fn note_error(&mut self, range: TextRange) {
+        self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
+        self.last_error = Some(range.start());
+    }
+
     fn lexer_error_since(&self, start: TextSize) -> bool {
         let end = self.current_range().end();
         let errors = self.lexed.errors();

@@ -1168,6 +1168,17 @@ pub(crate) fn variable_declarator_tail(
                 messages::EXPECTED_AFTER_THIS_TOKEN,
                 vec!["=".to_string(), "VariableInitializer".to_string()],
             );
+            if let Some((name, _, range)) = decl_type.restricted
+                && name == "var"
+                && (decl_type.array || head.dims)
+            {
+                p.push_error_force_args(
+                    range,
+                    messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY,
+                    vec![name.to_string()],
+                );
+            }
+            p.note_error(p.current_range());
         } else {
             variable_initializer(p);
         }

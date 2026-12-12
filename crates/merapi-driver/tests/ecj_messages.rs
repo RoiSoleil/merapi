@@ -1829,6 +1829,48 @@ fn ecj_missing_variable_initializer_reports_the_equals_token() {
 }
 
 #[test]
+fn ecj_missing_initializer_keeps_restricted_suppression_except_var_array() {
+    let missing = "Syntax error on token \"=\", VariableInitializer expected after this token";
+    let no_init = "Cannot use 'var' on variable without initializer";
+    let cases: [(&str, Vec<&str>); 4] = [
+        (
+            "public class T { void m() { var a, b = ; } }\n",
+            vec![no_init, no_init, missing],
+        ),
+        (
+            "public class T { void m() { var a, x[] = ; } }\n",
+            vec![
+                "'var' is not allowed as an element type of an array",
+                no_init,
+                no_init,
+                missing,
+            ],
+        ),
+        (
+            "public class T { void m() { var x[] = ; } }\n",
+            vec![
+                "'var' is not allowed as an element type of an array",
+                no_init,
+                missing,
+            ],
+        ),
+        (
+            "public class T { void m() { sealed x = ; } }\n",
+            vec![
+                "'sealed' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 17",
+                missing,
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
