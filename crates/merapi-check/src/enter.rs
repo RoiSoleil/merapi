@@ -1801,6 +1801,15 @@ impl Sources {
                 name = owner;
             }
         }
+        let clash_packages: Vec<Symbol> = if self.options.ecj.active {
+            model
+                .visible_package_clash_sets(file.module)
+                .into_iter()
+                .map(|(package, _)| package)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut imported: Vec<(bool, ClassId, Symbol, Span)> = Vec::new();
         for import in root.imports() {
             let Some(name) = import.name() else {
@@ -1874,6 +1883,9 @@ impl Sources {
             if import.is_on_demand() && !import.is_static() {
                 let package = texts.join("/");
                 if let Ok(c) = dotted(texts.len()) {
+                    if clash_packages.contains(&model.package_name(model.class_package(c))) {
+                        continue;
+                    }
                     let sym = model.class_name(c);
                     if !scope.on_demand.contains(&sym) {
                         scope.star_order.push((false, scope.on_demand.len()));
@@ -1902,6 +1914,9 @@ impl Sources {
                                 .at(at)
                         }),
                     );
+                    continue;
+                }
+                if clash_packages.contains(&Symbol::intern(&package)) {
                     continue;
                 }
                 let sym = Symbol::intern(&package);
@@ -1947,6 +1962,12 @@ impl Sources {
                 }
                 Err(None) => None,
             };
+            if self.options.ecj.active
+                && let Some(class) = found
+                && clash_packages.contains(&model.package_name(model.class_package(class)))
+            {
+                continue;
+            }
             if let Some(class) = found
                 && class_segments >= 2
                 && !self.class_visible(model, class, file.module, file.package)

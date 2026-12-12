@@ -784,6 +784,14 @@ pub fn ecj_clash_uses(
                 segments.len() - 1
             };
             if let Some((dotted, mods, range)) = clash_at(&segments, limit) {
+                let range = if import.is_on_demand() {
+                    TextRange::new(
+                        range.start(),
+                        segments[segments.len() - 1].text_range().end(),
+                    )
+                } else {
+                    range
+                };
                 out.push(
                     Diagnostic::error(crate::ecj_messages::CONFLICTING_PACKAGE_FROM_MODULES)
                         .arg(dotted)

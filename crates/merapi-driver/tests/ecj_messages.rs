@@ -1429,6 +1429,123 @@ fn ecj_package_clash_from_requires_reads_like_ecj() {
 }
 
 #[test]
+fn ecj_package_clash_imports_cannot_be_resolved_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("src/a/module-info.java", "module a {\n    exports p;\n}\n");
+    write("src/a/p/A.java", "package p;\n\npublic class A {\n}\n");
+    write("src/a/p/X.java", "package p;\n\npublic class X {\n}\n");
+    write("src/b/module-info.java", "module b {\n    exports p;\n}\n");
+    write("src/b/p/B.java", "package p;\n\npublic class B {\n}\n");
+    write("src/b/p/X.java", "package p;\n\npublic class X {\n}\n");
+    write(
+        "src/c/module-info.java",
+        "module c {\n    requires a;\n    requires b;\n}\n",
+    );
+    write(
+        "src/c/q/C.java",
+        "package q;\n\nimport p.X;\n\npublic class C {\n    X x;\n}\n",
+    );
+    write(
+        "src/c/q/D.java",
+        "package q;\n\npublic class D {\n    p.X x;\n}\n",
+    );
+    write(
+        "src/c/q/E.java",
+        "package q;\n\nimport p.*;\n\npublic class E {\n    A a;\n}\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args([
+            "--mode=ecj",
+            "--release",
+            "25",
+            "--module-source-path",
+            "src",
+            "-d",
+            "out",
+            "src/a/module-info.java",
+            "src/a/p/A.java",
+            "src/a/p/X.java",
+            "src/b/module-info.java",
+            "src/b/p/B.java",
+            "src/b/p/X.java",
+            "src/c/module-info.java",
+            "src/c/q/C.java",
+            "src/c/q/D.java",
+            "src/c/q/E.java",
+        ])
+        .output()
+        .unwrap();
+    let mut text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for base in [canonical, root.to_path_buf()] {
+        text = text.replace(&format!("{}/", base.display()), "");
+    }
+    let text = text.replace("\r\n", "\n");
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        [
+            "----------",
+            "1. ERROR in src/c/module-info.java (at line 2)",
+            "\trequires a;",
+            "\t^^^^^^^^^^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "2. ERROR in src/c/module-info.java (at line 3)",
+            "\trequires b;",
+            "\t^^^^^^^^^^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "----------",
+            "3. ERROR in src/c/q/C.java (at line 3)",
+            "\timport p.X;",
+            "\t       ^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "4. ERROR in src/c/q/C.java (at line 6)",
+            "\tX x;",
+            "\t^",
+            "X cannot be resolved to a type",
+            "----------",
+            "----------",
+            "5. ERROR in src/c/q/D.java (at line 4)",
+            "\tp.X x;",
+            "\t^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "----------",
+            "6. ERROR in src/c/q/E.java (at line 3)",
+            "\timport p.*;",
+            "\t       ^",
+            "The package p is accessible from more than one module: a, b",
+            "----------",
+            "7. ERROR in src/c/q/E.java (at line 6)",
+            "\tA a;",
+            "\t^",
+            "A cannot be resolved to a type",
+            "----------",
+            "7 problems (7 errors)",
+            "",
+        ]
+        .join("\n")
+    );
+}
+
+#[test]
 fn ecj_transitive_package_clash_drains_module_problems_first() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

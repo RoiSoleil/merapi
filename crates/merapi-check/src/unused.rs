@@ -279,6 +279,11 @@ pub fn unused_imports(
     } else {
         FxHashSet::default()
     };
+    let clash_packages: Vec<merapi_span::Symbol> = model
+        .visible_package_clash_sets(data.module)
+        .into_iter()
+        .map(|(package, _)| package)
+        .collect();
     let mut seen: FxHashSet<(bool, bool, String)> = FxHashSet::default();
     for import in sources.root(file_index).imports() {
         if import.is_module() {
@@ -297,6 +302,21 @@ pub fn unused_imports(
         let is_static = import.is_static();
         let on_demand = import.is_on_demand();
         let duplicate = !seen.insert((is_static, on_demand, texts.join(".")));
+        let clashing = match (is_static, on_demand) {
+            (true, false) => resolve(&texts[..texts.len() - 1]).is_some_and(|c| {
+                clash_packages.contains(&model.package_name(model.class_package(c)))
+            }),
+            (false, true) => match resolve(&texts) {
+                Some(c) => clash_packages.contains(&model.package_name(model.class_package(c))),
+                None => clash_packages.contains(&merapi_span::Symbol::intern(&texts.join("/"))),
+            },
+            _ => resolve(&texts).is_some_and(|c| {
+                clash_packages.contains(&model.package_name(model.class_package(c)))
+            }),
+        };
+        if clashing {
+            continue;
+        }
         let used = !duplicate
             && match (is_static, on_demand) {
                 (true, true) => resolve(&texts)
