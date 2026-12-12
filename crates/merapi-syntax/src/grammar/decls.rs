@@ -696,6 +696,18 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
             return;
         }
     }
+    let body_brace = p.prev_range();
+    let saved_class_brace = p.ecj_class_brace.replace(body_brace);
+    let saved_static_recovery = p.ecj_static_recovery.take();
+    let saved_instance_recovery = p.ecj_instance_recovery.take();
+    let saved_instance_no_classbody = std::mem::replace(&mut p.ecj_instance_no_classbody, false);
+    let saved_class_depth = p.ecj_class_depth;
+    if ctx.kind != BodyKind::TopLevel {
+        p.ecj_class_depth = saved_class_depth + 1;
+    }
+    let saved_pending_instance = std::mem::replace(&mut p.ecj_pending_instance, false);
+    let saved_method_after_static = p.ecj_method_after_static.take();
+    let saved_member_anchor = p.ecj_last_member_anchor.take();
     let frame_pushed = ctx.kind != BodyKind::TopLevel;
     if frame_pushed {
         let name = match ctx.kind {
@@ -722,6 +734,19 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
             p.update_top_eof_brace(p.prev_range());
         }
         member(p, ctx);
+        if p.ecj_instance_recovery.is_some() || p.ecj_method_after_static.is_some() {
+            let anchor = if matches!(p.prev_kind(), R_BRACE | SEMICOLON) {
+                Some(p.prev_range())
+            } else {
+                None
+            };
+            if let Some(anchor) = anchor {
+                p.ecj_last_member_anchor = Some(anchor);
+            }
+        }
+        if p.ecj_method_after_static == Some(None) && p.prev_kind() == R_BRACE {
+            p.ecj_method_after_static = Some(Some(p.prev_range()));
+        }
         recover_after_error(p, false, true, true, false);
         if p.position() == start {
             p.bump_error();
@@ -732,12 +757,64 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
             p.semi_list_started = true;
         }
     }
+    let mut special = false;
+    if p.at(R_BRACE) {
+        if let Some(_close) = p.ecj_instance_recovery.take()
+            && !p.ecj_instance_no_classbody
+        {
+            let range = p.current_range();
+            p.push_error_force_args(
+                range,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "ClassBody".to_string()],
+            );
+        }
+        p.ecj_instance_no_classbody = false;
+        p.ecj_static_recovery = None;
+        p.ecj_method_after_static = None;
+    } else if p.at(EOF) && !p.eof_done() {
+        if let Some(close) = p.ecj_instance_recovery.take() {
+            let anchor = p.ecj_last_member_anchor.unwrap_or(close);
+            p.push_error_force_args(
+                anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "Block".to_string()],
+            );
+            p.push_error_force_args(
+                anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "ClassBody".to_string()],
+            );
+            special = true;
+        } else if let Some(recovery) = p.ecj_static_recovery.take() {
+            let anchor = recovery.class_brace.unwrap_or_else(|| p.prev_range());
+            p.push_error_force_args(
+                anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "ClassBody".to_string()],
+            );
+            special = true;
+        } else if let Some(Some(close)) = p.ecj_method_after_static {
+            let anchor = p.ecj_last_member_anchor.unwrap_or(close);
+            p.push_error_force_args(
+                anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "ClassBody".to_string()],
+            );
+            special = true;
+        }
+        if special {
+            p.eof_reported = true;
+        }
+    }
+    p.ecj_method_after_static = None;
     let mut deferred = false;
-    let inserted = if p.ecj
+    let inserted = !special
+        && p.ecj
         && p.at(EOF)
         && ctx.name.is_some()
-        && p.only_insert_to_complete_since(errors_before)
-    {
+        && p.only_insert_to_complete_since(errors_before);
+    let inserted = if inserted {
         if p.eof_frames.iter().all(|frame| frame.is_type) {
             p.ecj_eof_closing_scopes(p.prev_range())
         } else {
@@ -747,12 +824,20 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     } else {
         false
     };
-    if !inserted {
+    if !inserted && !special {
         p.expect(R_BRACE);
     }
     if frame_pushed && !deferred {
         p.pop_eof_frame();
     }
+    p.ecj_class_brace = saved_class_brace;
+    p.ecj_static_recovery = saved_static_recovery;
+    p.ecj_instance_recovery = saved_instance_recovery;
+    p.ecj_instance_no_classbody = saved_instance_no_classbody;
+    p.ecj_class_depth = saved_class_depth;
+    p.ecj_pending_instance = saved_pending_instance;
+    p.ecj_method_after_static = saved_method_after_static;
+    p.ecj_last_member_anchor = saved_member_anchor;
     m.complete(p, CLASS_BODY);
 }
 
@@ -943,6 +1028,57 @@ fn enum_constant(p: &mut Parser<'_>) {
 }
 
 fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
+    let unbalanced = p.ecj && !p.ecj_braces_balanced();
+    let method_member = unbalanced && starts_ecj_method_member(p);
+    if let Some(recovery) = p.ecj_static_recovery.take() {
+        if unbalanced {
+            if !p.at(AT) && method_member && p.ecj_class_depth == 1 {
+                push_delete_token(p, recovery.close, "}");
+                p.ecj_method_after_static = Some(None);
+            } else if p.at(STATIC_KW) && p.nth_at(1, L_BRACE) {
+                p.push_error_force_args(
+                    recovery.open,
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["}".to_string(), "Block".to_string()],
+                );
+                if recovery.body_error {
+                    p.drop_missing_initializer_errors(recovery.errors_start);
+                }
+            } else if p.at(L_BRACE) {
+                p.ecj_pending_instance = true;
+                if recovery.body_error {
+                    p.drop_missing_initializer_errors(recovery.errors_start);
+                }
+            }
+        }
+    }
+    if let Some(close) = p.ecj_instance_recovery
+        && unbalanced
+    {
+        let anchor = p.ecj_last_member_anchor.unwrap_or(close);
+        if p.at(STATIC_KW) && p.nth_at(1, L_BRACE) {
+            p.push_error_force_args(
+                anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "Block".to_string()],
+            );
+            p.ecj_instance_recovery = None;
+            p.ecj_instance_no_classbody = false;
+        } else if method_member {
+            if ecj_instance_method_block(p) {
+                p.push_error_force_args(
+                    anchor,
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["}".to_string(), "Block".to_string()],
+                );
+                p.ecj_instance_recovery = None;
+                p.ecj_instance_no_classbody = false;
+                p.ecj_method_after_static = Some(None);
+            } else {
+                p.ecj_instance_no_classbody = ecj_instance_plain_call(p);
+            }
+        }
+    }
     let recovered_static_initializer = std::mem::take(&mut p.ecj_static_initializer_delete);
     if p.at(SEMICOLON) {
         let m = p.start();
@@ -973,18 +1109,44 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         } else if ctx.kind == BodyKind::Record && !is_static {
             p.push_error_force(range, messages::INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS);
         }
+        let track_static = recovered_static_initializer
+            && ctx.kind == BodyKind::Class
+            && ctx.name.is_some()
+            && p.local_type_depth == 0
+            && unbalanced;
+        let saved_depth = p.ecj_initializer_depth;
+        if track_static {
+            p.ecj_initializer_depth = Some(p.block_depth + 1);
+        }
         let errors_before = p.errors.len();
         block_named(p, "Block", "Block");
-        if recovered_static_initializer
+        p.ecj_initializer_depth = saved_depth;
+        let clean = recovered_static_initializer
             && ctx.kind == BodyKind::Class
             && ctx.name.is_some()
             && p.local_type_depth == 0
             && p.errors.len() == errors_before
             && p.prev_kind() == R_BRACE
-            && !p.ecj_braces_balanced()
-        {
+            && unbalanced;
+        if clean {
             let close = p.prev_range();
             push_delete_token(p, close, "}");
+        }
+        if track_static && p.prev_kind() == R_BRACE {
+            let close = p.prev_range();
+            p.ecj_static_recovery = Some(crate::parser::EcjStaticRecovery {
+                open: range,
+                close,
+                body_error: !clean,
+                errors_start: errors_before,
+                class_brace: p.ecj_class_brace,
+            });
+        }
+        if p.ecj_pending_instance {
+            p.ecj_pending_instance = false;
+            if p.prev_kind() == R_BRACE {
+                p.ecj_instance_recovery = Some(p.prev_range());
+            }
         }
         m.complete(p, INITIALIZER);
         return;
@@ -1176,6 +1338,137 @@ pub(crate) fn starts_ecj_member_not_statement(p: &Parser<'_>) -> bool {
         }
         None => false,
     }
+}
+
+pub(crate) fn starts_ecj_method_member(p: &Parser<'_>) -> bool {
+    if !p.ecj {
+        return false;
+    }
+    let mut n = 0;
+    loop {
+        if p.nth_at(n, AT) && !p.nth_at(n + 1, INTERFACE_KW) {
+            let next = super::types::skip_annotations(p, n);
+            if next == n {
+                break;
+            }
+            n = next;
+            continue;
+        }
+        let kind = p.nth(n);
+        if !super::MODIFIER_KEYWORDS.contains(kind) {
+            break;
+        }
+        n += 1;
+    }
+    let kind = p.nth(n);
+    if kind == LT {
+        return !ecj_explicit_ctor_invocation(p, n);
+    }
+    if kind == VOID_KW {
+        return true;
+    }
+    if matches!(kind, CLASS_KW | INTERFACE_KW | ENUM_KW)
+        || p.nth_at_ckw(n, RECORD_KW)
+        || (kind == AT && p.nth_at(n + 1, INTERFACE_KW))
+    {
+        return false;
+    }
+    if is_lax_ident(kind) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n) {
+        return true;
+    }
+    match scan_type(p, n) {
+        Some(end) => is_lax_ident(p.nth(end)) && p.nth_at(end + 1, L_PAREN),
+        None => false,
+    }
+}
+
+fn ecj_member_prefix(p: &Parser<'_>) -> (usize, bool, bool) {
+    let mut n = 0;
+    let mut modifier = false;
+    let mut annotation = false;
+    loop {
+        if p.nth_at(n, AT) && !p.nth_at(n + 1, INTERFACE_KW) {
+            let next = super::types::skip_annotations(p, n);
+            if next == n {
+                break;
+            }
+            annotation = true;
+            n = next;
+            continue;
+        }
+        let kind = p.nth(n);
+        if !super::MODIFIER_KEYWORDS.contains(kind) {
+            break;
+        }
+        modifier = true;
+        n += 1;
+    }
+    (n, modifier, annotation)
+}
+
+fn ecj_method_has_throws(p: &Parser<'_>, mut n: usize) -> bool {
+    let mut depth = 0i32;
+    loop {
+        match p.nth(n) {
+            L_PAREN => depth += 1,
+            R_PAREN => {
+                depth -= 1;
+                if depth == 0 {
+                    n += 1;
+                    break;
+                }
+            }
+            EOF => return false,
+            _ => {}
+        }
+        n += 1;
+    }
+    while p.nth_at(n, L_BRACK) {
+        n += 1;
+        if p.nth_at(n, R_BRACK) {
+            n += 1;
+        }
+    }
+    p.nth(n) == THROWS_KW
+}
+
+fn ecj_instance_method_block(p: &Parser<'_>) -> bool {
+    let (n, modifier, annotation) = ecj_member_prefix(p);
+    let prefixed = modifier || annotation;
+    let kind = p.nth(n);
+    if kind == LT {
+        return prefixed;
+    }
+    if is_lax_ident(kind) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n) {
+        return modifier;
+    }
+    let end = if kind == VOID_KW {
+        n + 1
+    } else {
+        match scan_type(p, n) {
+            Some(end) => end,
+            None => return false,
+        }
+    };
+    if !is_lax_ident(p.nth(end)) || !p.nth_at(end + 1, L_PAREN) {
+        return false;
+    }
+    if !prefixed {
+        return end == n + 1;
+    }
+    ecj_method_has_throws(p, end + 1)
+}
+
+fn ecj_instance_plain_call(p: &Parser<'_>) -> bool {
+    let (n, modifier, annotation) = ecj_member_prefix(p);
+    if modifier || annotation {
+        return false;
+    }
+    let kind = p.nth(n);
+    if kind == LT {
+        return true;
+    }
+    is_lax_ident(kind) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n)
 }
 
 fn ecj_explicit_ctor_invocation(p: &Parser<'_>, mut n: usize) -> bool {
@@ -4534,6 +4827,13 @@ pub(crate) fn variable_declarator_tail(
                 cm.change_kind(p, ERROR);
             }
         } else if p.ecj && p.at(SEMICOLON) {
+            if decl_type.ctx == DeclCtx::Local && p.ecj_initializer_depth == Some(p.block_depth) {
+                p.push_error_force_args(
+                    name_range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec![";".to_string(), "BlockStatements".to_string()],
+                );
+            }
             missing_initializer(
                 p,
                 eq_range,

@@ -133,6 +133,15 @@ pub(crate) struct EofFrame {
     pub(crate) decl_anchor: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct EcjStaticRecovery {
+    pub(crate) open: TextRange,
+    pub(crate) close: TextRange,
+    pub(crate) body_error: bool,
+    pub(crate) errors_start: usize,
+    pub(crate) class_brace: Option<TextRange>,
+}
+
 pub(crate) struct Parser<'t> {
     input: &'t Input,
     lexed: &'t Lexed<'t>,
@@ -140,7 +149,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) events: Vec<Event>,
     pub(crate) errors: Vec<(u32, SyntaxError)>,
     last_error: Option<TextSize>,
-    eof_reported: bool,
+    pub(crate) eof_reported: bool,
     pub(crate) eof_frames: Vec<EofFrame>,
     pub(crate) eof_inserted: bool,
     pub(crate) bare_stmt_depth: u32,
@@ -177,6 +186,15 @@ pub(crate) struct Parser<'t> {
     pub(crate) in_array_initializer: bool,
     pub(crate) in_method_body: bool,
     pub(crate) ecj_static_initializer_delete: bool,
+    pub(crate) ecj_class_brace: Option<TextRange>,
+    pub(crate) ecj_static_recovery: Option<EcjStaticRecovery>,
+    pub(crate) ecj_instance_recovery: Option<TextRange>,
+    pub(crate) ecj_instance_no_classbody: bool,
+    pub(crate) ecj_class_depth: u32,
+    pub(crate) ecj_pending_instance: bool,
+    pub(crate) ecj_method_after_static: Option<Option<TextRange>>,
+    pub(crate) ecj_last_member_anchor: Option<TextRange>,
+    pub(crate) ecj_initializer_depth: Option<u32>,
     ecj_brace_balance: Option<i64>,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
@@ -220,6 +238,15 @@ pub(crate) struct ParserSnapshot {
     recovered_eq: bool,
     in_method_body: bool,
     ecj_static_initializer_delete: bool,
+    ecj_class_brace: Option<TextRange>,
+    ecj_static_recovery: Option<EcjStaticRecovery>,
+    ecj_instance_recovery: Option<TextRange>,
+    ecj_instance_no_classbody: bool,
+    ecj_class_depth: u32,
+    ecj_pending_instance: bool,
+    ecj_method_after_static: Option<Option<TextRange>>,
+    ecj_last_member_anchor: Option<TextRange>,
+    ecj_initializer_depth: Option<u32>,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
 }
@@ -351,6 +378,15 @@ impl<'t> Parser<'t> {
             in_array_initializer: false,
             in_method_body: false,
             ecj_static_initializer_delete: false,
+            ecj_class_brace: None,
+            ecj_static_recovery: None,
+            ecj_instance_recovery: None,
+            ecj_instance_no_classbody: false,
+            ecj_class_depth: 0,
+            ecj_pending_instance: false,
+            ecj_method_after_static: None,
+            ecj_last_member_anchor: None,
+            ecj_initializer_depth: None,
             ecj_brace_balance: None,
             error_end: None,
             last_completed: None,
@@ -650,6 +686,23 @@ impl<'t> Parser<'t> {
             .push((self.pos as u32, SyntaxError { range, key, args }));
     }
 
+    pub(crate) fn drop_missing_initializer_errors(&mut self, start: usize) {
+        let mut i = start;
+        while i < self.errors.len() {
+            let e = &self.errors[i].1;
+            let drop = e.key == messages::EXPECTED_AFTER_THIS_TOKEN
+                && matches!(
+                    e.args.get(1).map(String::as_str),
+                    Some("VariableInitializer" | "Expression")
+                );
+            if drop {
+                self.errors.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
     pub(crate) fn note_error(&mut self, range: TextRange) {
         self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
         self.last_error = Some(range.start());
@@ -851,6 +904,15 @@ impl<'t> Parser<'t> {
             recovered_eq: self.recovered_eq,
             in_method_body: self.in_method_body,
             ecj_static_initializer_delete: self.ecj_static_initializer_delete,
+            ecj_class_brace: self.ecj_class_brace,
+            ecj_static_recovery: self.ecj_static_recovery,
+            ecj_instance_recovery: self.ecj_instance_recovery,
+            ecj_instance_no_classbody: self.ecj_instance_no_classbody,
+            ecj_class_depth: self.ecj_class_depth,
+            ecj_pending_instance: self.ecj_pending_instance,
+            ecj_method_after_static: self.ecj_method_after_static,
+            ecj_last_member_anchor: self.ecj_last_member_anchor,
+            ecj_initializer_depth: self.ecj_initializer_depth,
             error_end: self.error_end,
             last_completed: self.last_completed,
         }
@@ -895,6 +957,15 @@ impl<'t> Parser<'t> {
         self.recovered_eq = s.recovered_eq;
         self.in_method_body = s.in_method_body;
         self.ecj_static_initializer_delete = s.ecj_static_initializer_delete;
+        self.ecj_class_brace = s.ecj_class_brace;
+        self.ecj_static_recovery = s.ecj_static_recovery;
+        self.ecj_instance_recovery = s.ecj_instance_recovery;
+        self.ecj_instance_no_classbody = s.ecj_instance_no_classbody;
+        self.ecj_class_depth = s.ecj_class_depth;
+        self.ecj_pending_instance = s.ecj_pending_instance;
+        self.ecj_method_after_static = s.ecj_method_after_static;
+        self.ecj_last_member_anchor = s.ecj_last_member_anchor;
+        self.ecj_initializer_depth = s.ecj_initializer_depth;
         self.error_end = s.error_end;
         self.last_completed = s.last_completed;
     }

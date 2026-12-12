@@ -1045,6 +1045,216 @@ Syntax error on token "}", delete this token
 }
 
 #[test]
+fn recovered_static_initializer_reads_like_ecj() {
+    ecj_exact(
+        "public class T { void a() {\n static {}\n void b() {}\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 2)
+	static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+3 problems (3 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() {\n static {} static {}\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	static {} static {}
+	       ^
+Syntax error, insert "}" to complete Block
+----------
+3. ERROR in T.java (at line 2)
+	static {} static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+3 problems (3 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() {\n static {}\n { int x = 1; }\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 4)
+	}
+	^
+Syntax error, insert "}" to complete ClassBody
+----------
+3 problems (3 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() {\n static {}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	               ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+3. ERROR in T.java (at line 2)
+	static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+3 problems (3 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() {\n static { int x = ; }\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	static { int x = ; }
+	             ^
+Syntax error, insert ";" to complete BlockStatements
+----------
+3. ERROR in T.java (at line 2)
+	static { int x = ; }
+	               ^
+Syntax error on token "=", VariableInitializer expected after this token
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn instance_recovery_modified_method_skips_block_insertion() {
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public void b() {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public void b() {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public void b() {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public void b() {} }
+	                                                                        ^
+Syntax error, insert "}" to complete ClassBody
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn nested_recovered_static_initializer_keeps_single_delete() {
+    ecj_exact(
+        "public class T { class U { void a() { static {} void b() {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { class U { void a() { static {} void b() {} }
+	                                    ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { class U { void a() { static {} void b() {} }
+	                                              ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { class U { void a() { static {} void b() {} }
+	                                                             ^
+Unexpected end of file
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn local_recovered_static_initializer_reports_method_body_only() {
+    ecj_exact(
+        "class X { public class T { void m() { class L { void a() { static {} } } } }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class X { public class T { void m() { class L { void a() { static {} } } } }
+	                                                         ^
+Syntax error, insert "}" to complete MethodBody
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn closed_method_static_initializer_keeps_legacy_single_delete() {
+    ecj_exact(
+        "public class T { void a() { static {} } }",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} } }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} } }
+	                                        ^
+Syntax error on token "}", delete this token
+----------
+2 problems (2 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() { static { int x = 1; } } }",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static { int x = 1; } } }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static { int x = 1; } } }
+	                                                    ^
+Syntax error on token "}", delete this token
+----------
+2 problems (2 errors)
+"#,
+    );
+}
+
+#[test]
 fn missing_class_body_brace_reads_like_ecj() {
     ecj_exact(
         "public class T { void m() {}\n",
