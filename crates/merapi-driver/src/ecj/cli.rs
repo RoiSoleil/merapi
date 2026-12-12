@@ -254,6 +254,30 @@ fn extract_addon_read(value: &str) -> Option<(String, String)> {
     Some((module, target))
 }
 
+fn release_system_modules(config: &Config) -> Vec<String> {
+    let home = match &config.system {
+        Some(system) => PathBuf::from(system),
+        None => crate::pipeline::find_java_home().unwrap_or_default(),
+    };
+    if home.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    if config.compliance_level() <= 8 {
+        return merapi_jimage::Platform::current(&home)
+            .and_then(|platform| platform.modules())
+            .unwrap_or_default();
+    }
+    if let Ok(platform) = merapi_jimage::Platform::release(&home, config.compliance_level())
+        && let Ok(modules) = platform.modules()
+        && !modules.is_empty()
+    {
+        return modules;
+    }
+    merapi_jimage::Platform::current(&home)
+        .and_then(|platform| platform.modules())
+        .unwrap_or_default()
+}
+
 fn tokenize(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -948,6 +972,7 @@ fn configure_with(
         }
     }
     let mut seen_exports: Vec<(String, String)> = Vec::new();
+    let mut system_modules: Option<Vec<String>> = None;
     for value in &config.add_exports {
         let Some((module, package)) = extract_addon_export(value) else {
             return Err(invalid(
@@ -955,6 +980,16 @@ fn configure_with(
                 &[&format!("--add-exports {value}")],
             ));
         };
+        if config.release.is_some()
+            && system_modules
+                .get_or_insert_with(|| release_system_modules(&config))
+                .contains(&module)
+        {
+            return Err(invalid(
+                "configure.illegalExportFromSystemModule",
+                &[&module],
+            ));
+        }
         if seen_exports.contains(&(module.clone(), package.clone())) {
             return Err(invalid("configure.duplicateExport", &[]));
         }

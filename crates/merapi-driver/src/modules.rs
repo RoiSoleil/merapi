@@ -803,7 +803,7 @@ pub fn graph_diagnostics(
             }
             continue;
         }
-        if release && system(&e.module) {
+        if release && system(&e.module) && options.mode != merapi_diag::Mode::Ecj {
             out.push(Diagnostic::error(messages::ADD_EXPORTS_WITH_RELEASE).arg(e.module.clone()));
             continue;
         }
