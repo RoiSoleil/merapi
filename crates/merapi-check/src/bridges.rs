@@ -185,10 +185,9 @@ impl Bridges<'_> {
         let v = match self.shared().and_then(|s| shared_get(&s.declared, c)) {
             Some(v) => v,
             None => {
-                let v = Arc::new(self.declared_uncached(c));
-                if self.model.complete(c).is_ok()
-                    && let Some(s) = self.shared()
-                {
+                let (completed, members) = self.declared_uncached(c);
+                let v = Arc::new(members);
+                if completed && let Some(s) = self.shared() {
                     shared_put(&s.declared, c, &v);
                 }
                 v
@@ -217,11 +216,12 @@ impl Bridges<'_> {
         v
     }
 
-    fn declared_uncached(&self, c: ClassId) -> Vec<M> {
+    fn declared_uncached(&self, c: ClassId) -> (bool, Vec<M>) {
         let Ok(info) = self.model.complete(c) else {
-            return Vec::new();
+            return (false, Vec::new());
         };
-        info.methods
+        let members = info
+            .methods
             .iter()
             .enumerate()
             .map(|(index, m)| M {
@@ -241,7 +241,8 @@ impl Bridges<'_> {
                 gret: m.ret.clone(),
                 tvars: m.type_params.to_vec(),
             })
-            .collect()
+            .collect();
+        (true, members)
     }
 
     fn members(&self, c: ClassId) -> Arc<Vec<M>> {
