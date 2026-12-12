@@ -133,6 +133,9 @@ fn lambda_tags(lambda: &SyntaxNode, context: &SyntaxNode) -> SyntaxNode {
         return context.clone();
     };
     if enclosing == *context {
+        if crate::enter::is_class_level(context) {
+            return context.clone();
+        }
         return context
             .ancestors()
             .skip(1)
