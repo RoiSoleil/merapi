@@ -115,6 +115,8 @@ struct Assign<'u> {
     capture_events: Vec<CaptureEvent>,
     capture_seen: FxHashSet<(usize, LocalId, TextSize)>,
     lambda_ranges: Vec<(u32, u32)>,
+    in_guard: usize,
+    ecj: bool,
 }
 
 impl<'u> Assign<'u> {
@@ -269,6 +271,12 @@ impl<'u> Assign<'u> {
         }
     }
 
+    fn guard_capture(&mut self, local: LocalId, pos: TextSize) {
+        if self.in_guard > 0 {
+            self.record_capture(local, pos);
+        }
+    }
+
     fn let_init_adr(&mut self, pos: TextSize, adr: usize) {
         if adr >= self.firstadr && self.trackable(adr) {
             let var = &self.vars[adr];
@@ -290,13 +298,19 @@ impl<'u> Assign<'u> {
                     name,
                 );
             } else if !self.uninits.is_member(adr) {
-                let key = match (self.flow_kind, field) {
-                    (FlowKind::Normal, false) => messages::VAR_MIGHT_ALREADY_BE_ASSIGNED,
-                    (FlowKind::Normal, true) => messages::FIELD_MIGHT_ALREADY_BE_ASSIGNED,
-                    (FlowKind::SpeculativeLoop, false) => messages::VAR_MIGHT_BE_ASSIGNED_IN_LOOP,
-                    (FlowKind::SpeculativeLoop, true) => messages::FIELD_MIGHT_BE_ASSIGNED_IN_LOOP,
-                };
-                self.error(key, pos, name);
+                if !(self.ecj && self.in_guard > 0 && !field && var.kind == VarKind::Local) {
+                    let key = match (self.flow_kind, field) {
+                        (FlowKind::Normal, false) => messages::VAR_MIGHT_ALREADY_BE_ASSIGNED,
+                        (FlowKind::Normal, true) => messages::FIELD_MIGHT_ALREADY_BE_ASSIGNED,
+                        (FlowKind::SpeculativeLoop, false) => {
+                            messages::VAR_MIGHT_BE_ASSIGNED_IN_LOOP
+                        }
+                        (FlowKind::SpeculativeLoop, true) => {
+                            messages::FIELD_MIGHT_BE_ASSIGNED_IN_LOOP
+                        }
+                    };
+                    self.error(key, pos, name);
+                }
             } else {
                 self.uninit(adr);
             }
@@ -504,6 +518,7 @@ impl<'u> Assign<'u> {
             }
             ExprKind::Local(id) => {
                 self.lambda_capture(*id, e.pos);
+                self.guard_capture(*id, e.pos);
                 self.check_init(e.pos, VarRef::Local(*id));
             }
             ExprKind::StaticField { named, field } => {
@@ -647,6 +662,7 @@ impl<'u> Assign<'u> {
                 self.scan_expr(value);
                 if let ExprKind::Local(id) = &target.kind {
                     self.lambda_capture(*id, target.pos);
+                    self.guard_capture(*id, target.pos);
                 }
                 self.let_init(target);
             }
@@ -1097,7 +1113,9 @@ impl<'u> Assign<'u> {
                 }
             }
             if let Some(g) = &c.guard {
+                self.in_guard += 1;
                 self.scan_cond(g);
+                self.in_guard -= 1;
                 self.inits = self.t_inits.clone();
                 self.uninits = self.t_uninits.clone();
             }
@@ -1313,7 +1331,12 @@ type AssignResult = (
     Vec<CaptureEvent>,
 );
 
-pub fn assign(unit: &ClassUnit, facts: &FlowFacts, anon_reads: &AnonReads) -> AssignResult {
+pub fn assign(
+    unit: &ClassUnit,
+    facts: &FlowFacts,
+    anon_reads: &AnonReads,
+    ecj: bool,
+) -> AssignResult {
     let mut a = Assign {
         unit,
         facts,
@@ -1345,6 +1368,8 @@ pub fn assign(unit: &ClassUnit, facts: &FlowFacts, anon_reads: &AnonReads) -> As
         capture_events: Vec::new(),
         capture_seen: FxHashSet::default(),
         lambda_ranges: Vec::new(),
+        in_guard: 0,
+        ecj,
     };
     let blank = |f: &FieldUnit| f.flags.contains(Flags::FINAL) && !f.has_init;
     for (i, f) in unit.fields.iter().enumerate() {

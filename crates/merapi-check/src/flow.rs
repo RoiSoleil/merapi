@@ -679,7 +679,7 @@ pub fn flow_nest(units: &[ClassUnit], types: &Types<'_>) -> Vec<Diagnostic> {
     let anon_reads = crate::assign::anon_outer_reads(units);
     for (unit, f) in units.iter().zip(facts.iter_mut()) {
         let (assign, not_effectively_final, clear_events, capture_events) =
-            crate::assign::assign(unit, f, &anon_reads);
+            crate::assign::assign(unit, f, &anon_reads, types.syms.ecj);
         diagnostics.extend(assign);
         f.not_effectively_final = not_effectively_final;
         f.clear_events = clear_events;

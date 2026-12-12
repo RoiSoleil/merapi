@@ -19,6 +19,7 @@ struct Capture<'u, 't> {
     tables: FxHashMap<usize, &'u [LocalVar]>,
     has_to: FxHashSet<(usize, LocalId)>,
     resource_has_to: FxHashSet<(usize, LocalId)>,
+    guard_clears: FxHashSet<(usize, LocalId, TextSize)>,
 }
 
 impl Capture<'_, '_> {
@@ -118,6 +119,9 @@ impl Capture<'_, '_> {
         }
         for c in &self.facts.clear_events {
             if c.captured_write {
+                continue;
+            }
+            if self.guard_clears.contains(&(c.table, c.local, c.pos)) {
                 continue;
             }
             let pair = (c.table, c.local);
@@ -273,17 +277,28 @@ impl Capture<'_, '_> {
     }
 
     fn guard_assign(&mut self, target: &Expr, start: TextSize) {
-        let name = match &target.kind {
+        let (name, key) = match &target.kind {
             ExprKind::Local(id) if self.table[id.index()].pos < start => {
-                self.table[id.index()].name
+                let var = &self.table[id.index()];
+                let pair = (self.table.as_ptr() as usize, *id);
+                self.has_to.insert(pair);
+                self.guard_clears.insert((pair.0, *id, target.pos));
+                let key = if self.ecj && var.is_final && var.kind == VarKind::Local {
+                    messages::FINAL_OUTER_LOCAL_ASSIGNMENT
+                } else {
+                    messages::CANNOT_ASSIGN_NOT_DECLARED_GUARD
+                };
+                (var.name, key)
             }
-            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => field.name,
+            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
+                (field.name, messages::CANNOT_ASSIGN_NOT_DECLARED_GUARD)
+            }
             _ => return,
         };
         if !self.reported.contains(&target.pos) {
             self.reported.push(target.pos);
             self.diagnostics.push(
-                Diagnostic::error(messages::CANNOT_ASSIGN_NOT_DECLARED_GUARD)
+                Diagnostic::error(key)
                     .arg(name.to_string())
                     .at(Span::new(self.file, TextRange::empty(target.pos))),
             );
@@ -309,19 +324,26 @@ impl Capture<'_, '_> {
                 self.guard_assign(target, start);
             }
             ExprKind::Local(id) => {
+                if self.table[id.index()].pos < start {
+                    self.has_to.insert((self.table.as_ptr() as usize, *id));
+                }
                 if e.constant.is_none()
                     && self.table[id.index()].pos < start
-                    && !self.facts.is_effectively_final(self.table, *id)
+                    && self.not_effectively_final(*id, e.pos)
                     && !self.reported.contains(&e.pos)
                 {
                     self.reported.push(e.pos);
                     let name = self.table[id.index()].name;
-                    self.diagnostics.push(
+                    let diagnostic = if self.ecj {
+                        Diagnostic::error(messages::CANNOT_ASSIGN_NOT_DECLARED_GUARD)
+                            .arg(name.to_string())
+                    } else {
                         Diagnostic::error(messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR)
                             .arg(name.to_string())
                             .arg("a guard".to_string())
-                            .at(Span::new(self.file, TextRange::empty(e.pos))),
-                    );
+                    };
+                    self.diagnostics
+                        .push(diagnostic.at(Span::new(self.file, TextRange::empty(e.pos))));
                 }
             }
             ExprKind::Lambda(_) => {}
@@ -423,6 +445,7 @@ pub fn capture(unit: &ClassUnit, types: &Types<'_>, facts: &FlowFacts) -> Vec<Di
         tables,
         has_to: FxHashSet::default(),
         resource_has_to: FxHashSet::default(),
+        guard_clears: FxHashSet::default(),
     };
     for init in &unit.initializers {
         match init {

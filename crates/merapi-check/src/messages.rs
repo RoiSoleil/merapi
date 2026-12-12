@@ -1496,6 +1496,14 @@ pub const RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL: MessageKey = MessageKey {
     raw: "compiler.err.resource.local.must.be.effectively.final: {0}",
 };
 
+pub const FINAL_OUTER_LOCAL_ASSIGNMENT: MessageKey = MessageKey {
+    code: "M2514",
+    merapi: "cannot assign to final variable `{0}` defined in an enclosing scope",
+    javac: "cannot assign a value to final variable {0}",
+    ecj: "The final local variable {0} cannot be assigned, since it is defined in an enclosing type",
+    raw: "compiler.err.final.outer.local.assignment: {0}",
+};
+
 pub const BAD_FUNCTIONAL_INTF_ANNO: MessageKey = MessageKey {
     code: "M2505",
     merapi: "unexpected @FunctionalInterface annotation: {0}",

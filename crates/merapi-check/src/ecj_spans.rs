@@ -196,6 +196,8 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
                 || key == messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
                 || key == messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL
                 || key == messages::TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR
+                || key == messages::CANNOT_ASSIGN_NOT_DECLARED_GUARD
+                || key == messages::FINAL_OUTER_LOCAL_ASSIGNMENT
             {
                 root.token_at_offset(pos)
                     .right_biased()
