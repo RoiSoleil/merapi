@@ -3275,7 +3275,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let ret_pres = self.ecj_decl_presence(ret, false, &mvars, false, &mut seen);
         if ret_pres
             && let Some((_, missing, _)) =
-                self.ecj_mref_missing_info(method, &[], ret, &[], false, false, false, &[])
+                self.ecj_mref_missing_info(method, &[], ret, &[], false, false, false, &[], None)
         {
             return Some(missing);
         }
@@ -3299,8 +3299,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Some(name);
             }
         }
-        self.ecj_mref_missing_info(method, &[], &Type::Void, thrown, false, false, false, &[])
-            .map(|(_, missing, _)| missing)
+        self.ecj_mref_missing_info(
+            method,
+            &[],
+            &Type::Void,
+            thrown,
+            false,
+            false,
+            false,
+            &[],
+            None,
+        )
+        .map(|(_, missing, _)| missing)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3314,6 +3324,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         is_ctor: bool,
         explicit_targs: bool,
         desc_params: &[Type],
+        desc_ret: Option<&Type>,
     ) -> Option<(String, String, Vec<String>)> {
         let info = self.model().method(method)?;
         let cand = crate::resolve::Cand {
@@ -3365,7 +3376,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast_thrown.extend(self.ecj_decl_ast_names(&decl, a, &mvars));
         }
         let thrown_pres = thrown_model.iter().any(|b| *b) || !ast_thrown.is_empty();
-        if !ret_pres && !param_pres.iter().any(|b| *b) && !thrown_pres {
+        let clean = !ret_pres && !param_pres.iter().any(|b| *b) && !thrown_pres;
+        let bound_only = clean
+            && !explicit_targs
+            && desc_ret.is_some_and(|r| {
+                self.ecj_mref_bound_only_selected(method, &decl, &mvars, r, source_declared)
+            });
+        if clean && !bound_only {
             return None;
         }
         if !explicit_targs && !mvars.is_empty() {
@@ -3379,7 +3396,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let mut seen = HashSet::new();
                 self.ecj_decl_presence(t, true, &mvars, false, &mut seen)
             });
-            if !orig_ret && !orig_param && !orig_thrown && ast_thrown.is_empty() {
+            if !orig_ret && !orig_param && !orig_thrown && ast_thrown.is_empty() && !bound_only {
                 return None;
             }
         }
@@ -3398,6 +3415,94 @@ impl<'a, 'c> Attr<'a, 'c> {
             false,
         )?;
         Some((shown, missing, ast_thrown))
+    }
+
+    fn ecj_mref_bound_only_selected(
+        &self,
+        method: MethodId,
+        decl: &EcjDeclAsts,
+        mvars: &[TypeVarId],
+        desc_ret: &Type,
+        source_declared: bool,
+    ) -> bool {
+        let Some(info) = self.model().method(method) else {
+            return false;
+        };
+        let mut selected = false;
+        for v in mvars {
+            let Some(tv) =
+                <merapi_model::Model as merapi_model::TypeContext>::type_var(self.model(), *v)
+            else {
+                continue;
+            };
+            let ast_bounds = source_declared
+                .then(|| decl.bounds.get(tv.name.as_str()))
+                .flatten();
+            let first_present = if source_declared {
+                ast_bounds
+                    .and_then(|b| b.first())
+                    .is_some_and(|b| !self.ecj_decl_ast_names(decl, b, mvars).is_empty())
+            } else {
+                let first = tv
+                    .class_bound
+                    .as_ref()
+                    .or_else(|| tv.interface_bounds.first());
+                first.is_some_and(|b| {
+                    let mut seen = HashSet::new();
+                    self.ecj_decl_presence(b, false, mvars, false, &mut seen)
+                })
+            };
+            if !first_present {
+                continue;
+            }
+            let mut occurs = HashSet::new();
+            for p in info.params.iter() {
+                self.ecj_decl_scan_vars(p, mvars, &mut occurs);
+            }
+            for t in info.throws.iter() {
+                self.ecj_decl_scan_vars(t, mvars, &mut occurs);
+            }
+            if occurs.contains(v) {
+                return false;
+            }
+            if !matches!(info.ret, Type::TypeVar(rv) if rv == *v) {
+                continue;
+            }
+            let missing =
+                |this: &Self, b: &ast::Type| !this.ecj_decl_ast_names(decl, b, mvars).is_empty();
+            let extras_missing = if source_declared {
+                ast_bounds.is_none_or(|b| b.iter().skip(1).all(|b| missing(self, b)))
+            } else {
+                let extras: &[Type] = if tv.class_bound.is_some() {
+                    &tv.interface_bounds
+                } else {
+                    tv.interface_bounds.get(1..).unwrap_or(&[])
+                };
+                extras.is_empty()
+            };
+            if !extras_missing {
+                return false;
+            }
+            if !matches!(desc_ret, Type::Void) {
+                if desc_ret.is_primitive() {
+                    return false;
+                }
+                let first = tv
+                    .class_bound
+                    .as_ref()
+                    .or_else(|| tv.interface_bounds.first());
+                let Some(first) = first else {
+                    return false;
+                };
+                if self.types().is_subtype_unchecked(first, desc_ret)
+                    == crate::generics::Conversion::No
+                {
+                    return false;
+                }
+            }
+            selected = true;
+        }
+        selected
     }
 
     pub(crate) fn ctor_type_args(

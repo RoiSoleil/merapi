@@ -2108,6 +2108,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 lookup.kind == Kind::Ctor,
                 explicit_targs,
                 desc_params,
+                Some(&desc.ret),
             ) {
                 ecj_ast_thrown = ast_thrown;
                 let owner = self.types().class_symbol(mid.class);

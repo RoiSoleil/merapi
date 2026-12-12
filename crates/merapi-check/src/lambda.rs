@@ -994,6 +994,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         false,
                         false,
                         &info.desc.params,
+                        None,
                     )
                     .map(|(_, missing, _)| missing),
             };
