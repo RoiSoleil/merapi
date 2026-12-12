@@ -680,17 +680,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             .filter(|(_, t)| t.kind() == NON_SEALED_KW)
             .map(|(i, _)| i)
             .collect();
-        let adjacent_interface = |start: TextSize| {
-            decl_toks
-                .iter()
-                .position(|t| t.text_range().start() == start)
-                .is_some_and(|i| {
-                    decl_toks.get(i + 1).is_some_and(|t| t.kind() == AT)
-                        && decl_toks
-                            .get(i + 2)
-                            .is_some_and(|t| t.kind() == INTERFACE_KW)
-                })
-        };
         let dirty_before = |upto: usize| {
             mod_tokens[..upto]
                 .iter()
@@ -700,8 +689,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if sealed_pos.len() == 1 && nonsealed_pos.is_empty() {
             let si = sealed_pos[0];
             let tok = &mod_tokens[si];
-            let final_after = mod_tokens[si + 1..].iter().any(|t| t.kind() == FINAL_KW);
-            if adjacent_interface(tok.text_range().start()) && !final_after && !dirty_before(si) {
+            if !dirty_before(si) {
                 let at = token_span(file, tok);
                 self.error(
                     merapi_syntax::messages::INSERT_TO_COMPLETE,
@@ -722,7 +710,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if sealed_pos.len() == 2 && nonsealed_pos.is_empty() && sealed_pos[1] == sealed_pos[0] + 1 {
             let tok = &mod_tokens[sealed_pos[1]];
-            if adjacent_interface(tok.text_range().start()) && !dirty_before(sealed_pos[0]) {
+            if !dirty_before(sealed_pos[0]) {
                 let at = token_span(file, tok);
                 self.error(
                     merapi_syntax::messages::INSERT_TO_COMPLETE,
@@ -737,7 +725,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let ni = nonsealed_pos[0];
             let tok = &mod_tokens[ni];
             let start = tok.text_range().start();
-            if ni == 0 && adjacent_interface(start) && start > TextSize::from(0) {
+            if ni == 0 && start > TextSize::from(0) {
                 let at = Span::new(file, TextRange::new(start - TextSize::from(1), start));
                 self.error(
                     merapi_syntax::messages::EXPECTED,
@@ -782,32 +770,30 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             let tok = &mod_tokens[nonsealed_pos[0]];
             let start = tok.text_range().start();
-            if adjacent_interface(start) {
-                let non_at = Span::new(file, TextRange::new(start, start + TextSize::from(3)));
-                self.error(
-                    merapi_syntax::messages::EXPECTED_AFTER_THIS_TOKEN,
-                    non_at,
-                    &["non".to_string(), "=".to_string()],
-                );
-                let sealed_at = Span::new(
-                    file,
-                    TextRange::new(start + TextSize::from(4), tok.text_range().end()),
-                );
-                self.error(
-                    merapi_syntax::messages::INSERT_TO_COMPLETE,
-                    sealed_at,
-                    &[
-                        ":: IdentifierOrNew".to_string(),
-                        "ReferenceExpression".to_string(),
-                    ],
-                );
-                self.error(
-                    merapi_syntax::messages::INSERT_TO_COMPLETE,
-                    sealed_at,
-                    &[";".to_string(), "BlockStatements".to_string()],
-                );
-                return true;
-            }
+            let non_at = Span::new(file, TextRange::new(start, start + TextSize::from(3)));
+            self.error(
+                merapi_syntax::messages::EXPECTED_AFTER_THIS_TOKEN,
+                non_at,
+                &["non".to_string(), "=".to_string()],
+            );
+            let sealed_at = Span::new(
+                file,
+                TextRange::new(start + TextSize::from(4), tok.text_range().end()),
+            );
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                sealed_at,
+                &[
+                    ":: IdentifierOrNew".to_string(),
+                    "ReferenceExpression".to_string(),
+                ],
+            );
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                sealed_at,
+                &[";".to_string(), "BlockStatements".to_string()],
+            );
+            return true;
         }
         false
     }
