@@ -546,6 +546,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let accessible: &[crate::resolve::Cand] =
                 if has_inaccessible { &filtered } else { cands };
+            let mut selected_found = false;
             if prime.call == merapi_types::WildCall::Cant
                 && poly.iter().all(Option::is_none)
                 && !exprs.iter().any(Expr::is_error)
@@ -571,7 +572,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let ambiguous = std::mem::replace(&mut self.diags, saved);
                         d.fallback = ambiguous.into_iter().take(1).collect();
                     }
-                    Selection::Found(..) => {}
+                    Selection::Found(..) => {
+                        selected_found = true;
+                    }
                 }
             }
             if d.fallback.is_empty()
@@ -641,7 +644,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             match prime.call {
                 merapi_types::WildCall::Cant => {
-                    if d.fallback.is_empty() {
+                    if d.fallback.is_empty() && !selected_found {
                         let saved = std::mem::take(&mut self.diags);
                         self.report_inapplicable(
                             accessible,
