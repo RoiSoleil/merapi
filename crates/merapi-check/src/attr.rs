@@ -10,7 +10,7 @@ use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxNode, SyntaxToken};
 
 use crate::enter::{
-    FieldSource, Header, MethodSource, Sources, TypeScope, node_span, not_implemented,
+    FieldSource, Header, MethodSource, Sources, TypeScope, node_span, not_implemented, token_span,
 };
 use crate::ir::*;
 
@@ -641,6 +641,177 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.assign_convert(value, &boolean, node.syntax())
     }
 
+    fn local_annotation_sealed_cascade(&mut self, d: &ast::AnnotationTypeDecl) -> bool {
+        if !self.cx.sources.options.ecj.active {
+            return false;
+        }
+        let Some(mods) = d.modifiers() else {
+            return false;
+        };
+        let mod_tokens: Vec<SyntaxToken> = mods
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| !t.kind().is_trivia())
+            .collect();
+        let decl_toks: Vec<SyntaxToken> = d
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| !t.kind().is_trivia())
+            .collect();
+        let permits_gate = d.permits_clause().is_some()
+            && decl_toks
+                .iter()
+                .position(|t| t.kind() == PERMITS_KW)
+                .is_some_and(|i| decl_toks.get(i + 1).is_some_and(|t| t.kind() == IDENT));
+        if permits_gate {
+            return false;
+        }
+        let sealed_pos: Vec<usize> = mod_tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind() == SEALED_KW)
+            .map(|(i, _)| i)
+            .collect();
+        let nonsealed_pos: Vec<usize> = mod_tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind() == NON_SEALED_KW)
+            .map(|(i, _)| i)
+            .collect();
+        let adjacent_interface = |start: TextSize| {
+            decl_toks
+                .iter()
+                .position(|t| t.text_range().start() == start)
+                .is_some_and(|i| {
+                    decl_toks.get(i + 1).is_some_and(|t| t.kind() == AT)
+                        && decl_toks
+                            .get(i + 2)
+                            .is_some_and(|t| t.kind() == INTERFACE_KW)
+                })
+        };
+        let dirty_before = |upto: usize| {
+            mod_tokens[..upto]
+                .iter()
+                .any(|t| matches!(t.kind(), PUBLIC_KW | PROTECTED_KW | PRIVATE_KW | STATIC_KW))
+        };
+        let file = self.cx.file;
+        if sealed_pos.len() == 1 && nonsealed_pos.is_empty() {
+            let si = sealed_pos[0];
+            let tok = &mod_tokens[si];
+            let final_after = mod_tokens[si + 1..].iter().any(|t| t.kind() == FINAL_KW);
+            if adjacent_interface(tok.text_range().start()) && !final_after && !dirty_before(si) {
+                let at = token_span(file, tok);
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    at,
+                    &[
+                        "VariableDeclarators".to_string(),
+                        "LocalVariableDeclaration".to_string(),
+                    ],
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    at,
+                    &[";".to_string(), "BlockStatements".to_string()],
+                );
+                return true;
+            }
+            return false;
+        }
+        if sealed_pos.len() == 2 && nonsealed_pos.is_empty() && sealed_pos[1] == sealed_pos[0] + 1 {
+            let tok = &mod_tokens[sealed_pos[1]];
+            if adjacent_interface(tok.text_range().start()) && !dirty_before(sealed_pos[0]) {
+                let at = token_span(file, tok);
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    at,
+                    &[";".to_string(), "BlockStatements".to_string()],
+                );
+                return true;
+            }
+            return false;
+        }
+        if sealed_pos.is_empty() && nonsealed_pos.len() == 1 {
+            let ni = nonsealed_pos[0];
+            let tok = &mod_tokens[ni];
+            let start = tok.text_range().start();
+            if ni == 0 && adjacent_interface(start) && start > TextSize::from(0) {
+                let at = Span::new(file, TextRange::new(start - TextSize::from(1), start));
+                self.error(
+                    merapi_syntax::messages::EXPECTED,
+                    at,
+                    &[
+                        "(".to_string(),
+                        "`~`".to_string(),
+                        "~".to_string(),
+                        "(".to_string(),
+                    ],
+                );
+                let sealed_at = Span::new(
+                    file,
+                    TextRange::new(start + TextSize::from(4), tok.text_range().end()),
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[")".to_string(), "Expression".to_string()],
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[
+                        "AssignmentOperator Expression".to_string(),
+                        "Assignment".to_string(),
+                    ],
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[";".to_string(), "BlockStatements".to_string()],
+                );
+                return true;
+            }
+            return false;
+        }
+        if sealed_pos.len() == 1
+            && nonsealed_pos.len() == 1
+            && sealed_pos[0] < nonsealed_pos[0]
+            && !dirty_before(sealed_pos[0])
+        {
+            let tok = &mod_tokens[nonsealed_pos[0]];
+            let start = tok.text_range().start();
+            if adjacent_interface(start) {
+                let non_at = Span::new(file, TextRange::new(start, start + TextSize::from(3)));
+                self.error(
+                    merapi_syntax::messages::EXPECTED_AFTER_THIS_TOKEN,
+                    non_at,
+                    &["non".to_string(), "=".to_string()],
+                );
+                let sealed_at = Span::new(
+                    file,
+                    TextRange::new(start + TextSize::from(4), tok.text_range().end()),
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[
+                        ":: IdentifierOrNew".to_string(),
+                        "ReferenceExpression".to_string(),
+                    ],
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[";".to_string(), "BlockStatements".to_string()],
+                );
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn stmt(&mut self, s: &ast::Stmt) -> Stmt {
         let node = s.syntax();
         let pos = pref(node);
@@ -842,12 +1013,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             | ast::Stmt::InterfaceDecl(_)
             | ast::Stmt::EnumDecl(_)
             | ast::Stmt::RecordDecl(_) => self.local_class_stmt(node),
-            ast::Stmt::AnnotationTypeDecl(_) => {
-                let pos = token_of(node, |k| k == INTERFACE_KW)
-                    .map(|t| t.text_range().start())
-                    .unwrap_or_else(|| start(node));
-                let at = self.span_at(pos, node);
-                self.error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE, at, &[]);
+            ast::Stmt::AnnotationTypeDecl(d) => {
+                if !self.local_annotation_sealed_cascade(d) {
+                    let pos = token_of(node, |k| k == INTERFACE_KW)
+                        .map(|t| t.text_range().start())
+                        .unwrap_or_else(|| start(node));
+                    let at = self.span_at(pos, node);
+                    self.error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE, at, &[]);
+                }
                 StmtKind::Empty
             }
             ast::Stmt::TryStmt(t) => self.try_stmt(t, node),
