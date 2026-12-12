@@ -1814,7 +1814,6 @@ pub const MISPLACED_PACKAGE_TOKEN: MessageKey = MessageKey {
     javac: "Syntax error on token(s), misplaced construct(s)",
     ecj: "Syntax error on token(s), misplaced construct(s)",
     raw: "",
->>>>>>> 9354db81 (Report ECJ illegal sealed and non-sealed modifiers on enum, record and local types)
 };
 
 pub const ANNOTATION_DECL_NOT_ALLOWED_HERE: MessageKey = MessageKey {
