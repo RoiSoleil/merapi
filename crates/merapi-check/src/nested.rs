@@ -1029,7 +1029,24 @@ impl<'a> Attr<'a, '_> {
         let mut diags = Vec::new();
         let prev_mode = set_anon_mode(mode);
         let (created, diamond) = match &qualifier {
-            Some(q) => self.qualified_member_type(q, &ct, &mut diags),
+            Some(q) => {
+                if matches!(claim, Some(AnonClaim::Poisoned))
+                    && let Some(owner) = self.types().erasure(&q.ty).class_id()
+                    && let Some(tok) = ct.name()
+                {
+                    let name = ast::token_name(&tok).to_string();
+                    let location = self.types().location(owner);
+                    diags.push(
+                        Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                            .arg(name)
+                            .arg(location)
+                            .at(self.span_of(ct.syntax())),
+                    );
+                    (Type::Error, false)
+                } else {
+                    self.qualified_member_type(q, &ct, &mut diags)
+                }
+            }
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
         set_anon_mode(prev_mode);
@@ -1096,6 +1113,23 @@ impl<'a> Attr<'a, '_> {
             Ok(i) => i,
             Err(_) => return Expr::error(pos),
         };
+        if qualifier.is_some()
+            && sup_info.is_interface()
+            && !self.syms().ecj
+            && !self.speculative
+            && !self.constant_only
+            && !crate::find::active()
+            && !(model.is_erroneous(sup) && !matches!(claim, Some(AnonClaim::Claimed(_))))
+            && let Some(q) = &qualifier
+        {
+            let qpos = n.outer().map_or(q.pos, |o| o.syntax().text_range().start());
+            let at = Span::new(
+                self.cx.file,
+                merapi_span::TextRange::new(qpos, qpos + TextSize::from(1)),
+            );
+            self.diags
+                .push(Diagnostic::error(messages::ANON_CLASS_IMPL_INTF_NO_QUAL).at(at));
+        }
         let mut info = AnonInfo {
             superclass: None,
             interfaces: Vec::new(),

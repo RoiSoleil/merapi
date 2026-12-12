@@ -1432,6 +1432,14 @@ pub const ANON_CLASS_IMPL_INTF_NO_ARGS: MessageKey = MessageKey {
     raw: "compiler.err.anon.class.impl.intf.no.args",
 };
 
+pub const ANON_CLASS_IMPL_INTF_NO_QUAL: MessageKey = MessageKey {
+    code: "M2270",
+    merapi: "an anonymous class implementing an interface cannot have a qualifier for new",
+    javac: "anonymous class implements interface; cannot have qualifier for new",
+    ecj: "Anonymous class implements an interface; it cannot have qualifier for new",
+    raw: "compiler.err.anon.class.impl.intf.no.qual.for.new",
+};
+
 pub const ENCL_CLASS_REQUIRED: MessageKey = MessageKey {
     code: "M2268",
     merapi: "an enclosing instance that contains `{0}` is required",

@@ -74,6 +74,76 @@ pub(crate) enum AnonClaim {
     Poisoned,
 }
 
+fn scoped_var_declared(
+    ancestors: impl Iterator<Item = SyntaxNode>,
+    child: SyntaxNode,
+    name: &str,
+) -> Option<Option<ast::Type>> {
+    let mut child = child;
+    for anc in ancestors {
+        if matches!(
+            anc.kind(),
+            CLASS_BODY
+                | CLASS_DECL
+                | INTERFACE_DECL
+                | ENUM_DECL
+                | RECORD_DECL
+                | COMPILATION_UNIT
+                | FIELD_DECL
+        ) {
+            break;
+        }
+        if anc.kind() == BLOCK {
+            let mut found = None;
+            for sib in anc.children() {
+                if sib.kind() == child.kind() && sib.text_range() == child.text_range() {
+                    break;
+                }
+                if let Some(decl) = ast::LocalVarDecl::cast(sib)
+                    && decl
+                        .declarators()
+                        .any(|d| d.name().is_some_and(|t| ast::token_name(&t) == name))
+                {
+                    found = Some(decl.ty());
+                }
+            }
+            if found.is_some() {
+                return found;
+            }
+        }
+        if matches!(
+            anc.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+        ) {
+            if let Some(params) = anc.children().find_map(ast::ParameterList::cast) {
+                for p in params.params() {
+                    if p.name().is_some_and(|t| ast::token_name(&t) == name) {
+                        return Some(p.ty());
+                    }
+                }
+            }
+            break;
+        }
+        if anc.kind() == LAMBDA_EXPR
+            && let Some(lambda) = ast::LambdaExpr::cast(anc.clone())
+        {
+            for p in lambda.parameters() {
+                if p.name().is_some_and(|t| ast::token_name(&t) == name) {
+                    return Some(p.ty());
+                }
+            }
+        }
+        if anc.kind() == CATCH_CLAUSE
+            && let Some(cp) = anc.children().find_map(ast::CatchParameter::cast)
+            && cp.name().is_some_and(|t| ast::token_name(&t) == name)
+        {
+            return Some(cp.types().into_iter().next());
+        }
+        child = anc;
+    }
+    None
+}
+
 #[derive(Clone)]
 pub struct ParsedFile {
     pub file: FileId,
@@ -4867,18 +4937,31 @@ impl Sources {
             let Some(new_expr) = ast::NewExpr::cast(parent) else {
                 continue;
             };
-            if new_expr.outer().is_some() {
-                continue;
-            }
             let Some(ct) = new_expr.ty() else {
                 continue;
             };
             let _read = merapi_model::ReadUnit::enter_phase(model, 2, enclosing);
             let scope = self.type_scope(model, enclosing);
-            let mut diags = Vec::new();
-            let (created, _) = scope.resolve_generic_class(&ct, &mut diags);
-            let Some(sup) = created.class_id() else {
-                continue;
+            let qualified = new_expr.outer().is_some();
+            let sup = if let Some(qexpr) = new_expr.outer() {
+                let Some(owner) = self.qualifier_class(model, enclosing, &scope, &qexpr, &node)
+                else {
+                    continue;
+                };
+                let Some(tok) = ct.name() else {
+                    continue;
+                };
+                let Some(member) = scope.member_type(owner, &ast::token_name(&tok)) else {
+                    continue;
+                };
+                member
+            } else {
+                let mut diags = Vec::new();
+                let (created, _) = scope.resolve_generic_class(&ct, &mut diags);
+                let Some(sup) = created.class_id() else {
+                    continue;
+                };
+                sup
             };
             let problems = model.supertype_problems(sup, enclosing);
             if !problems.is_empty() {
@@ -4901,7 +4984,8 @@ impl Sources {
                     .lock()
                     .insert(index, AnonClaim::Claimed(problems));
             } else if model.is_erroneous(sup) {
-                let single = ct.qualifier().is_none()
+                let single = !qualified
+                    && ct.qualifier().is_none()
                     && ct
                         .name()
                         .is_some_and(|t| scope.single_imported(&ast::token_name(&t)));
@@ -4910,6 +4994,122 @@ impl Sources {
                 }
             }
         }
+    }
+
+    fn qualifier_class(
+        &self,
+        model: &Model,
+        enclosing: usize,
+        scope: &TypeScope<'_>,
+        expr: &ast::Expr,
+        node: &SyntaxNode,
+    ) -> Option<ClassId> {
+        match expr {
+            ast::Expr::NewExpr(ne) => {
+                if ne.outer().is_some() {
+                    return None;
+                }
+                let ct = ne.ty()?;
+                let mut diags = Vec::new();
+                let (created, _) = scope.resolve_generic_class(&ct, &mut diags);
+                created.class_id()
+            }
+            ast::Expr::ThisExpr(t) if t.qualifier().is_none() => Some(self.classes()[enclosing].id),
+            ast::Expr::ParenExpr(p) => {
+                self.qualifier_class(model, enclosing, scope, &p.expr()?, node)
+            }
+            ast::Expr::NameExpr(name_expr) => {
+                let tok = name_expr.name()?;
+                let name = ast::token_name(&tok).to_string();
+                match self.scoped_var_class(scope, node, &name) {
+                    Some(c) => c,
+                    None => self.field_class(model, enclosing, &name),
+                }
+            }
+            ast::Expr::MethodCall(mc)
+                if mc.receiver().is_none() && mc.type_arguments().is_none() =>
+            {
+                let tok = mc.name()?;
+                if tok.kind() != IDENT {
+                    return None;
+                }
+                let name = ast::token_name(&tok).to_string();
+                let argc = mc.args().map(|a| a.args().count()).unwrap_or(0);
+                self.method_class(model, enclosing, &name, argc)
+            }
+            _ => None,
+        }
+    }
+
+    fn field_class(&self, model: &Model, enclosing: usize, name: &str) -> Option<ClassId> {
+        let mut current = Some(self.classes()[enclosing].id);
+        let mut visited = Vec::new();
+        while let Some(c) = current {
+            if visited.contains(&c) || visited.len() > 64 {
+                return None;
+            }
+            visited.push(c);
+            if let Ok(info) = model.complete(c)
+                && let Some(f) = info.fields.iter().find(|f| f.name.as_str() == name)
+            {
+                return f.ty.class_id();
+            }
+            current = self
+                .superclass_of(model, c)
+                .or_else(|| self.outer_class(model, c));
+        }
+        None
+    }
+
+    fn method_class(
+        &self,
+        model: &Model,
+        enclosing: usize,
+        name: &str,
+        argc: usize,
+    ) -> Option<ClassId> {
+        let mut current = Some(self.classes()[enclosing].id);
+        let mut visited = Vec::new();
+        let mut found: Option<ClassId> = None;
+        while let Some(c) = current {
+            if visited.contains(&c) || visited.len() > 64 {
+                return None;
+            }
+            visited.push(c);
+            if let Ok(info) = model.complete(c) {
+                for m in info
+                    .methods
+                    .iter()
+                    .filter(|m| m.name.as_str() == name && m.params.len() == argc)
+                {
+                    let ret = m.ret.class_id()?;
+                    match found {
+                        None => found = Some(ret),
+                        Some(prev) if prev != ret => return None,
+                        _ => {}
+                    }
+                }
+            }
+            current = self
+                .superclass_of(model, c)
+                .or_else(|| self.outer_class(model, c));
+        }
+        found
+    }
+
+    fn scoped_var_class(
+        &self,
+        scope: &TypeScope<'_>,
+        node: &SyntaxNode,
+        name: &str,
+    ) -> Option<Option<ClassId>> {
+        let root = node.parent()?;
+        let declared = scoped_var_declared(root.ancestors().skip(1), root.clone(), name)?;
+        let Some(ty) = declared else {
+            return Some(None);
+        };
+        let mut diags = Vec::new();
+        Some(scope.resolve_type(&ty, &mut diags).class_id())
     }
 
     fn read_imported_classes(&self, model: &Model, file: usize) {
