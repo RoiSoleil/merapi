@@ -4,8 +4,16 @@ use merapi_span::Span;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::ClassCx;
-use crate::enter::{NestKind, decl_name, node_span, token_span};
+use crate::enter::{NestKind, decl_modifiers, decl_name, node_span, token_span};
 use crate::messages;
+
+fn modifier_token_span(cx: &ClassCx<'_>, kind: merapi_syntax::SyntaxKind) -> Option<Span> {
+    let decl = cx.sources.decl(cx.index)?;
+    decl_modifiers(&decl)?
+        .keywords()
+        .find(|t| t.kind() == kind)
+        .map(|t| token_span(cx.file, &t))
+}
 
 fn name_span(cx: &ClassCx<'_>, fallback: Span) -> Span {
     cx.sources
@@ -177,9 +185,90 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
     let at = node_span(cx.file, pos, &node);
     let at_name = if ecj { name_span(cx, at) } else { at };
     let sub_simple = cx.types.simple_name(cx.class);
+    let sealed = sources.is_sealed(index);
+    let non_sealed = sources.is_non_sealed(index);
+    let decl = sources.decl(index);
+    let is_enum_decl = matches!(decl, Some(ast::TypeDecl::EnumDecl(_)));
+    let is_record_decl = matches!(decl, Some(ast::TypeDecl::RecordDecl(_)));
+    let is_annotation_decl = matches!(decl, Some(ast::TypeDecl::AnnotationTypeDecl(_)));
+    let mut flagged = false;
+    if ecj && (sealed || non_sealed) {
+        if !is_annotation_decl {
+            let explicit_final = decl
+                .as_ref()
+                .and_then(decl_modifiers)
+                .is_some_and(|m| m.has(merapi_syntax::SyntaxKind::FINAL_KW));
+            if sealed as u8 + non_sealed as u8 + explicit_final as u8 > 1 {
+                out.push(
+                    Diagnostic::error(messages::ILLEGAL_MODIFIER_COMBINATION_FOR_TYPE)
+                        .arg(sub_simple.clone())
+                        .at(at_name),
+                );
+            }
+        }
+        let key = if is_enum_decl {
+            Some(match class.kind {
+                NestKind::Local => messages::ILLEGAL_MODIFIER_FOR_LOCAL_ENUM,
+                NestKind::Member => messages::ILLEGAL_MODIFIER_FOR_MEMBER_ENUM,
+                _ => messages::ILLEGAL_MODIFIER_FOR_ENUM,
+            })
+        } else if is_record_decl {
+            Some(match class.kind {
+                NestKind::Local => messages::ILLEGAL_MODIFIER_FOR_LOCAL_RECORD,
+                NestKind::Member => messages::ILLEGAL_MODIFIER_FOR_INNER_RECORD,
+                _ => messages::ILLEGAL_MODIFIER_FOR_RECORD,
+            })
+        } else if is_annotation_decl {
+            None
+        } else if matches!(class.kind, NestKind::Local) {
+            match decl {
+                Some(ast::TypeDecl::InterfaceDecl(_)) => {
+                    Some(messages::ILLEGAL_MODIFIER_FOR_LOCAL_INTERFACE)
+                }
+                Some(ast::TypeDecl::ClassDecl(_)) => {
+                    Some(messages::ILLEGAL_MODIFIER_FOR_LOCAL_CLASS)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(key) = key {
+            out.push(Diagnostic::error(key).arg(sub_simple.clone()).at(at_name));
+            flagged = true;
+        } else if is_annotation_decl && !matches!(class.kind, NestKind::Local) {
+            if sealed {
+                if let Some(at_token) =
+                    modifier_token_span(cx, merapi_syntax::SyntaxKind::SEALED_KW)
+                {
+                    out.push(
+                        Diagnostic::error(messages::SEALED_BEFORE_ANNOTATION_TOKEN).at(at_token),
+                    );
+                }
+            } else if let Some(at_token) =
+                modifier_token_span(cx, merapi_syntax::SyntaxKind::NON_SEALED_KW)
+            {
+                if matches!(class.kind, NestKind::Top)
+                    && let Some(pkg) = sources.root(class.file).package()
+                {
+                    out.push(
+                        Diagnostic::error(messages::MISPLACED_PACKAGE_TOKEN).at(node_span(
+                            cx.file,
+                            pkg.syntax().text_range().start(),
+                            pkg.syntax(),
+                        )),
+                    );
+                }
+                out.push(
+                    Diagnostic::error(messages::NON_SEALED_BEFORE_ANNOTATION_TOKENS).at(at_token),
+                );
+            }
+            flagged = true;
+        }
+    }
     if sources.is_sealed(index) {
         let permitted = sources.permitted(model, index);
-        if permitted.is_empty() && sources.permits_clause(index).is_none() {
+        if permitted.is_empty() && sources.permits_clause(index).is_none() && !flagged {
             out.push(
                 Diagnostic::error(messages::SEALED_CLASS_MUST_HAVE_SUBCLASSES)
                     .arg(cx.types.simple_name(cx.class))
@@ -343,7 +432,7 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             );
         }
     }
-    if sources.is_non_sealed(index) && !sealed_super {
+    if sources.is_non_sealed(index) && !sealed_super && !(ecj && (flagged || sealed)) {
         let key = if cx.info.is_interface() {
             messages::NON_SEALED_WITH_NO_SEALED_SUPERTYPE_INTERFACE
         } else {

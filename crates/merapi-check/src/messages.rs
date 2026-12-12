@@ -1720,6 +1720,103 @@ pub const DUPLICATE_PERMITTED_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.invalid.permits.clause: {0:frag}",
 };
 
+pub const ILLEGAL_MODIFIER_FOR_ENUM: MessageKey = MessageKey {
+    code: "M2343",
+    merapi: "illegal modifier for the enum {0}",
+    javac: "illegal modifier for the enum {0}",
+    ecj: "Illegal modifier for the enum {0}; only public is permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_MEMBER_ENUM: MessageKey = MessageKey {
+    code: "M2344",
+    merapi: "illegal modifier for the member enum {0}",
+    javac: "illegal modifier for the member enum {0}",
+    ecj: "Illegal modifier for the member enum {0}; only public, protected, private & static are permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_LOCAL_ENUM: MessageKey = MessageKey {
+    code: "M2345",
+    merapi: "illegal modifier for local enum {0}",
+    javac: "illegal modifier for local enum {0}",
+    ecj: "Illegal modifier for local enum {0}; no explicit modifier is permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_RECORD: MessageKey = MessageKey {
+    code: "M2346",
+    merapi: "illegal modifier for the record {0}",
+    javac: "illegal modifier for the record {0}",
+    ecj: "Illegal modifier for the record {0}; only public, final and strictfp are permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_INNER_RECORD: MessageKey = MessageKey {
+    code: "M2347",
+    merapi: "illegal modifier for the record {0}",
+    javac: "illegal modifier for the record {0}",
+    ecj: "Illegal modifier for the record {0}; only public, private, protected, static, final and strictfp are permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_LOCAL_RECORD: MessageKey = MessageKey {
+    code: "M2348",
+    merapi: "illegal modifier for the local record {0}",
+    javac: "illegal modifier for the local record {0}",
+    ecj: "Illegal modifier for the local record {0}; only final and strictfp are permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_LOCAL_CLASS: MessageKey = MessageKey {
+    code: "M2349",
+    merapi: "illegal modifier for the local class {0}",
+    javac: "illegal modifier for the local class {0}",
+    ecj: "Illegal modifier for the local class {0}; only abstract or final is permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_LOCAL_INTERFACE: MessageKey = MessageKey {
+    code: "M2350",
+    merapi: "illegal modifier for the local interface {0}",
+    javac: "illegal modifier for the local interface {0}",
+    ecj: "Illegal modifier for the local interface {0}; abstract and strictfp are the only modifiers allowed explicitly ",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_COMBINATION_FOR_TYPE: MessageKey = MessageKey {
+    code: "M2351",
+    merapi: "the type {0} may have only one modifier out of sealed, non-sealed, and final",
+    javac: "the type {0} may have only one modifier out of sealed, non-sealed, and final",
+    ecj: "The type {0} may have only one modifier out of sealed, non-sealed, and final",
+    raw: "",
+};
+
+pub const SEALED_BEFORE_ANNOTATION_TOKEN: MessageKey = MessageKey {
+    code: "M2352",
+    merapi: "Syntax error on token \"sealed\", static expected",
+    javac: "Syntax error on token \"sealed\", static expected",
+    ecj: "Syntax error on token \"sealed\", static expected",
+    raw: "",
+};
+
+pub const NON_SEALED_BEFORE_ANNOTATION_TOKENS: MessageKey = MessageKey {
+    code: "M2353",
+    merapi: "Syntax error on tokens, delete these tokens",
+    javac: "Syntax error on tokens, delete these tokens",
+    ecj: "Syntax error on tokens, delete these tokens",
+    raw: "",
+};
+
+pub const MISPLACED_PACKAGE_TOKEN: MessageKey = MessageKey {
+    code: "M2354",
+    merapi: "Syntax error on token(s), misplaced construct(s)",
+    javac: "Syntax error on token(s), misplaced construct(s)",
+    ecj: "Syntax error on token(s), misplaced construct(s)",
+    raw: "",
+>>>>>>> 9354db81 (Report ECJ illegal sealed and non-sealed modifiers on enum, record and local types)
+};
+
 pub const ANNOTATION_DECL_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     code: "M2600",
     merapi: "annotation interface declaration not allowed here",
