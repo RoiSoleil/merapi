@@ -687,6 +687,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .iter()
                 .any(|t| matches!(t.kind(), PUBLIC_KW | PROTECTED_KW | PRIVATE_KW | STATIC_KW))
         };
+        let annotation_starts: Vec<TextSize> = mods
+            .annotations()
+            .flat_map(|a| {
+                a.syntax()
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .map(|t| t.text_range().start())
+            })
+            .collect();
+        let gap_allowed = |from: usize, to: usize| {
+            mod_tokens[from..to].iter().all(|t| {
+                matches!(t.kind(), FINAL_KW | ABSTRACT_KW | STATIC_KW | STRICTFP_KW)
+                    || annotation_starts.contains(&t.text_range().start())
+            })
+        };
         let file = self.cx.file;
         if sealed_pos.len() == 1 && nonsealed_pos.is_empty() {
             let si = sealed_pos[0];
@@ -722,6 +737,45 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return true;
             }
             return false;
+        }
+        if sealed_pos.len() == 2
+            && nonsealed_pos.is_empty()
+            && sealed_pos[1] > sealed_pos[0] + 1
+            && !dirty_before(sealed_pos[0])
+            && gap_allowed(sealed_pos[0] + 1, sealed_pos[1])
+        {
+            let first_at = token_span(file, &mod_tokens[sealed_pos[0]]);
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                first_at,
+                &[
+                    "VariableDeclarators".to_string(),
+                    "LocalVariableDeclaration".to_string(),
+                ],
+            );
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                first_at,
+                &[";".to_string(), "BlockStatements".to_string()],
+            );
+            let second_at = token_span(file, &mod_tokens[sealed_pos[1]]);
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                second_at,
+                &[
+                    "VariableDeclarators".to_string(),
+                    "LocalVariableDeclaration".to_string(),
+                ],
+            );
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                second_at,
+                &[
+                    ";".to_string(),
+                    "LocalVariableDeclarationStatement".to_string(),
+                ],
+            );
+            return true;
         }
         if sealed_pos.is_empty() && nonsealed_pos.len() == 1 {
             let ni = nonsealed_pos[0];
@@ -770,30 +824,121 @@ impl<'a, 'c> Attr<'a, 'c> {
             && sealed_pos[0] < nonsealed_pos[0]
             && !dirty_before(sealed_pos[0])
         {
-            let tok = &mod_tokens[nonsealed_pos[0]];
+            let si = sealed_pos[0];
+            let ni = nonsealed_pos[0];
+            let tok = &mod_tokens[ni];
             let start = tok.text_range().start();
-            let non_at = Span::new(file, TextRange::new(start, start + TextSize::from(3)));
-            self.error(
-                merapi_syntax::messages::EXPECTED_AFTER_THIS_TOKEN,
-                non_at,
-                &["non".to_string(), "=".to_string()],
-            );
             let sealed_at = Span::new(
                 file,
                 TextRange::new(start + TextSize::from(4), tok.text_range().end()),
+            );
+            if ni == si + 1 {
+                let non_at = Span::new(file, TextRange::new(start, start + TextSize::from(3)));
+                self.error(
+                    merapi_syntax::messages::EXPECTED_AFTER_THIS_TOKEN,
+                    non_at,
+                    &["non".to_string(), "=".to_string()],
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[
+                        ":: IdentifierOrNew".to_string(),
+                        "ReferenceExpression".to_string(),
+                    ],
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[";".to_string(), "BlockStatements".to_string()],
+                );
+                return true;
+            }
+            if !gap_allowed(si + 1, ni) {
+                return false;
+            }
+            if si == 0 && ni == si + 2 {
+                let gap_tok = &mod_tokens[si + 1];
+                self.error(
+                    merapi_syntax::messages::INVALID_TOKEN,
+                    token_span(file, gap_tok),
+                    &[gap_tok.text().to_string(), "AssignmentOperator".to_string()],
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[
+                        ":: IdentifierOrNew".to_string(),
+                        "ReferenceExpression".to_string(),
+                    ],
+                );
+                self.error(
+                    merapi_syntax::messages::INSERT_TO_COMPLETE,
+                    sealed_at,
+                    &[";".to_string(), "BlockStatements".to_string()],
+                );
+                return true;
+            }
+            let first_at = token_span(file, &mod_tokens[si]);
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                first_at,
+                &[
+                    "VariableDeclarators".to_string(),
+                    "LocalVariableDeclaration".to_string(),
+                ],
+            );
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                first_at,
+                &[";".to_string(), "BlockStatements".to_string()],
+            );
+            if ni == si + 2 {
+                let gap_tok = &mod_tokens[si + 1];
+                self.error(
+                    merapi_syntax::messages::EXPECTED,
+                    token_span(file, gap_tok),
+                    &[
+                        "(".to_string(),
+                        format!("`{}`", gap_tok.text()),
+                        gap_tok.text().to_string(),
+                        "(".to_string(),
+                    ],
+                );
+            } else {
+                const REPLACE_TOKENS: MessageKey = MessageKey {
+                    code: "M4101",
+                    merapi: "expected {0} instead of these tokens",
+                    javac: "{0} expected instead of these tokens",
+                    ecj: "Syntax error on tokens, {0} expected instead",
+                    raw: "",
+                };
+                let gap_at = Span::new(
+                    file,
+                    TextRange::new(
+                        mod_tokens[si + 1].text_range().start(),
+                        mod_tokens[ni - 1].text_range().end(),
+                    ),
+                );
+                self.error(REPLACE_TOKENS, gap_at, &["(".to_string()]);
+            }
+            self.error(
+                merapi_syntax::messages::INSERT_TO_COMPLETE,
+                sealed_at,
+                &[")".to_string(), "Expression".to_string()],
             );
             self.error(
                 merapi_syntax::messages::INSERT_TO_COMPLETE,
                 sealed_at,
                 &[
-                    ":: IdentifierOrNew".to_string(),
-                    "ReferenceExpression".to_string(),
+                    "AssignmentOperator Expression".to_string(),
+                    "Assignment".to_string(),
                 ],
             );
             self.error(
                 merapi_syntax::messages::INSERT_TO_COMPLETE,
                 sealed_at,
-                &[";".to_string(), "BlockStatements".to_string()],
+                &[";".to_string(), "Statement".to_string()],
             );
             return true;
         }
