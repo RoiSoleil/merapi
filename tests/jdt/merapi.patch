@@ -124,3 +124,16 @@
  		File bundleFile = FileLocator.getBundleFileLocation(Platform.getBundle("org.eclipse.equinox.common")).get();
  		if (bundleFile.isDirectory())
  			this.assertLib[len] = bundleFile.getPath()+"/bin";
+--- a/org/eclipse/jdt/core/tests/compiler/regression/ResourceLeakTests.java
++++ b/org/eclipse/jdt/core/tests/compiler/regression/ResourceLeakTests.java
+@@ -2044,7 +2044,9 @@
+ 	Map options = getCompilerOptions();
+ 	options.put(CompilerOptions.OPTION_ReportUnclosedCloseable, CompilerOptions.ERROR);
+ 	options.put(CompilerOptions.OPTION_ReportPotentiallyUnclosedCloseable, CompilerOptions.ERROR);
+-	URL url = FileLocator.toFileURL(FileLocator.find(Platform.getBundle("org.eclipse.jdt.core.tests.compiler"), new Path("META-INF/MANIFEST.MF"), null));
++	URL url = System.getProperty("merapi.jdt.tests") != null
++		? new java.io.File(System.getProperty("merapi.jdt.tests"), "classes/META-INF/MANIFEST.MF").toURI().toURL()
++		: FileLocator.toFileURL(FileLocator.find(Platform.getBundle("org.eclipse.jdt.core.tests.compiler"), new Path("META-INF/MANIFEST.MF"), null));
+ 	this.runConformTest(
+ 		new String[] {
+ 			"X.java",
