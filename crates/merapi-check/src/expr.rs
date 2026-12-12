@@ -974,6 +974,42 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn qualifier_inner(&mut self, e: &ast::Expr, allow_type: bool, allow_pkg: bool) -> Resolved {
+        if self.cx.sources.options.ecj.active && matches!(e, ast::Expr::ParenExpr(_)) {
+            let inner = crate::lambda::strip_parens(e);
+            if matches!(inner, ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)) {
+                let resolved = self.qualifier_inner(&inner, allow_type, false);
+                if let Resolved::Type(_) = resolved {
+                    let toks: Vec<_> = inner
+                        .syntax()
+                        .descendants_with_tokens()
+                        .filter_map(|element| element.into_token())
+                        .filter(|t| t.kind() == IDENT)
+                        .collect();
+                    if let Some(last) = toks.last() {
+                        let at = Span::new(
+                            self.cx.file,
+                            merapi_span::TextRange::new(
+                                e.syntax().text_range().start(),
+                                last.text_range().end(),
+                            ),
+                        );
+                        self.error(
+                            messages::CANT_RESOLVE_VAR,
+                            at,
+                            &[
+                                toks.iter()
+                                    .map(|t| ast::token_name(t).to_string())
+                                    .collect::<Vec<_>>()
+                                    .join("."),
+                                String::new(),
+                            ],
+                        );
+                    }
+                    return Resolved::Error;
+                }
+                return resolved;
+            }
+        }
         let node = e.syntax();
         match e {
             ast::Expr::NameExpr(n) => match n.name() {
@@ -987,6 +1023,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let mut iface_super = None;
                 let site = match &recv {
                     ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
+                        self.qualifier(&recv, true, allow_type)
+                    }
+                    ast::Expr::ParenExpr(_)
+                        if self.cx.sources.options.ecj.active
+                            && matches!(
+                                crate::lambda::strip_parens(&recv),
+                                ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
+                            ) =>
+                    {
                         self.qualifier(&recv, true, allow_type)
                     }
                     ast::Expr::SuperExpr(s) if s.qualifier().is_some() => {

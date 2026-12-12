@@ -1909,6 +1909,8 @@ impl Sources {
                             full: texts.join("."),
                             ranges: segments.iter().map(|t| t.text_range()).collect(),
                             file: fid,
+                            west: None,
+                            east: None,
                         });
                     scope.diagnostics.push(
                         crate::modules::invisible_package(
@@ -2024,6 +2026,8 @@ impl Sources {
                             .map(|t| t.text_range())
                             .collect(),
                         file: fid,
+                        west: None,
+                        east: None,
                     });
                 let mut invisible_hit = false;
                 if class_segments >= 2
@@ -6890,6 +6894,8 @@ impl TypeScope<'_> {
                                 full: Self::qualified_type_name(ct),
                                 ranges,
                                 file,
+                                west: None,
+                                east: None,
                             }
                         });
                         if let Some(d) = crate::modules::invisible_package(

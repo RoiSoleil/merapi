@@ -1000,20 +1000,35 @@ impl Attr<'_, '_> {
                     .any(|f| f.package.as_str() == package && f.module == module);
                 let ecj_site = self.cx.sources.options.ecj.active.then(|| {
                     let mut outer = node.clone();
+                    let mut west = None;
+                    let mut east = None;
                     loop {
                         let Some(parent) = outer.parent() else {
                             break;
                         };
-                        if parent.kind() != merapi_syntax::SyntaxKind::FIELD_ACCESS {
-                            break;
+                        match parent.kind() {
+                            merapi_syntax::SyntaxKind::FIELD_ACCESS => {
+                                if parent.parent().is_some_and(|g| {
+                                    g.kind() == merapi_syntax::SyntaxKind::METHOD_CALL
+                                }) {
+                                    break;
+                                }
+                                outer = parent;
+                            }
+                            merapi_syntax::SyntaxKind::PAREN_EXPR => {
+                                let mut run = parent;
+                                while let Some(grand) = run
+                                    .parent()
+                                    .filter(|g| g.kind() == merapi_syntax::SyntaxKind::PAREN_EXPR)
+                                {
+                                    run = grand;
+                                }
+                                west = Some(run.text_range().start());
+                                east = Some(run.text_range().end());
+                                break;
+                            }
+                            _ => break,
                         }
-                        if parent
-                            .parent()
-                            .is_some_and(|g| g.kind() == merapi_syntax::SyntaxKind::METHOD_CALL)
-                        {
-                            break;
-                        }
-                        outer = parent;
                     }
                     let toks: Vec<_> = outer
                         .descendants_with_tokens()
@@ -1029,6 +1044,8 @@ impl Attr<'_, '_> {
                             .join("."),
                         ranges: toks.iter().map(|t| t.text_range()).collect(),
                         file: self.cx.file,
+                        west,
+                        east,
                     }
                 });
                 if let Some(d) = crate::modules::invisible_package(

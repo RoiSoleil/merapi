@@ -792,6 +792,8 @@ impl Attr<'_, '_> {
                                 .join("."),
                             ranges: segments.iter().map(|t| t.text_range()).collect(),
                             file: self.cx.file,
+                            west: None,
+                            east: None,
                         });
                         if let Some(d) = crate::modules::invisible_package(
                             self.model(),

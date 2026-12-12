@@ -3,7 +3,7 @@ use merapi_model::{
     ClassId, ExportsInfo, Flags, Model, ModuleId, ModuleInfo, PackageAccess, ProvidesInfo,
     RequiresInfo,
 };
-use merapi_span::{FileId, Span, Symbol, TextRange};
+use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::DOT;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -165,6 +165,8 @@ pub struct PackageSite {
     pub full: String,
     pub ranges: Vec<TextRange>,
     pub file: FileId,
+    pub west: Option<TextSize>,
+    pub east: Option<TextSize>,
 }
 
 fn ecj_owner_declared(model: &Model, owner: ModuleId, subpackage: &str) -> bool {
@@ -221,10 +223,13 @@ fn ecj_invisible_package(model: &Model, from: ModuleId, site: &PackageSite) -> O
         return None;
     }
     let span_to = |j: usize| {
-        Span::new(
-            site.file,
-            TextRange::new(site.ranges[0].start(), site.ranges[j].end()),
-        )
+        let start = site.west.unwrap_or_else(|| site.ranges[0].start());
+        let end = if j == segments.len() - 1 {
+            site.east.unwrap_or_else(|| site.ranges[j].end())
+        } else {
+            site.ranges[j].end()
+        };
+        Span::new(site.file, TextRange::new(start, end))
     };
     let joined = |n: usize| segments[..n].join(".");
     let owner_of = |access: PackageAccess| match access {
@@ -440,6 +445,8 @@ fn resolve_name(
             full: segments.join("."),
             ranges,
             file: cx.file,
+            west: None,
+            east: None,
         }
     });
     if let Some(d) = invisible_package(model, module, &prefix, at, true, ecj_site) {
