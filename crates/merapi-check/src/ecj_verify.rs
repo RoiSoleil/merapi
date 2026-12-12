@@ -98,7 +98,17 @@ impl ClassCx<'_> {
         }
         let this = mt.declared_type(self.class);
         let is_interface = self.info.is_interface();
-        let superclass = if is_interface {
+        let reset_wildcard_superclass = !is_interface
+            && matches!(
+                self.sources.classes()[self.index].kind,
+                crate::enter::NestKind::Anonymous
+            )
+            && self
+                .info
+                .superclass
+                .as_ref()
+                .is_some_and(crate::sealed::has_direct_wildcard);
+        let superclass = if is_interface || reset_wildcard_superclass {
             Some(Type::class(self.syms.object))
         } else {
             mt.supertype(&this)
@@ -106,7 +116,11 @@ impl ClassCx<'_> {
         let mut v = Verifier {
             cx: self,
             mt,
-            interfaces: mt.interfaces(&this),
+            interfaces: if reset_wildcard_superclass {
+                Vec::new()
+            } else {
+                mt.interfaces(&this)
+            },
             this,
             superclass,
             is_interface,
