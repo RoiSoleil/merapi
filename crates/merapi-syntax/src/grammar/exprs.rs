@@ -987,7 +987,7 @@ fn string_template(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
 fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMarker {
     let m = p.start();
     if explicit {
-        formal_parameters(p, ParamCtx::Lambda);
+        let _ = formal_parameters(p, ParamCtx::Lambda);
     } else {
         let params = p.start();
         if has_parens {

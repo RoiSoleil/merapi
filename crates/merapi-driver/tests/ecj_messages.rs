@@ -2070,7 +2070,11 @@ fn ecj_missing_close_paren_in_ctor_or_method_header_reports_insert() {
     let method = "Syntax error, insert \")\" to complete MethodDeclaration";
     let declarator =
         "Syntax error, insert \"... VariableDeclaratorId\" to complete SingleVariableDeclarator";
-    let cases: [(&str, Vec<&str>); 6] = [
+    let paren_x = "Syntax error on token \"x\", ) expected after this token";
+    let paren_open = "Syntax error on token \"(\", ) expected after this token";
+    let throw_expected = "Syntax error on token \"throws\", throw expected";
+    let invalid_paren = "Syntax error on token \",\", invalid )";
+    let cases: [(&str, Vec<&str>); 15] = [
         ("public class T { T( { } void m() {} }\n", vec![ctor]),
         ("public class T { T(int x { } void m() {} }\n", vec![ctor]),
         ("public class T { T( ; void m() {} }\n", vec![ctor]),
@@ -2082,6 +2086,42 @@ fn ecj_missing_close_paren_in_ctor_or_method_header_reports_insert() {
         (
             "public class T { void m(int x { } void n() {} }\n",
             vec![method],
+        ),
+        (
+            "public class T { T( throws E { } void m() {} }\n",
+            vec![paren_open],
+        ),
+        (
+            "public class T { T(int x throws E { } void m() {} }\n",
+            vec![paren_x],
+        ),
+        (
+            "public class T { void m(int x throws E { } void n() {} }\n",
+            vec![paren_x],
+        ),
+        (
+            "public class T { void m(int x throws E, F { } void n() {} }\n",
+            vec![paren_x],
+        ),
+        (
+            "public class T { T(int x throws E; void m() {} }\n",
+            vec![paren_x, throw_expected],
+        ),
+        (
+            "public class T { T( throws E; void m() {} }\n",
+            vec![paren_open, throw_expected],
+        ),
+        (
+            "public class T { T(int x, { } void m() {} }\n",
+            vec![invalid_paren],
+        ),
+        (
+            "public class T { void m(int x, { } void n() {} }\n",
+            vec![invalid_paren],
+        ),
+        (
+            "public class T { T(int x, throws E { } void m() {} }\n",
+            vec![invalid_paren],
         ),
     ];
     for (source, expected) in cases {
@@ -2106,6 +2146,23 @@ fn ecj_missing_close_paren_in_ctor_or_method_header_reports_insert() {
     let text = String::from_utf8_lossy(&output.stderr).into_owned()
         + &String::from_utf8_lossy(&output.stdout);
     let caret = format!("\t{}^\n{ctor}", " ".repeat(source.find('(').unwrap()));
+    assert!(text.contains(&caret), "{text}");
+    assert!(text.contains("1 problem (1 error)"), "{text}");
+    let source = "public class T { T(int x, { } void m() {} }\n";
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let caret = format!(
+        "\t{}^\n{invalid_paren}",
+        " ".repeat(source.find(", {").unwrap())
+    );
     assert!(text.contains(&caret), "{text}");
     assert!(text.contains("1 problem (1 error)"), "{text}");
 }
