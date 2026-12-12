@@ -1366,6 +1366,7 @@ impl Attr<'_, '_> {
                             let ecj = self.cx.sources.options.ecj.active;
                             if is_static
                                 && ecj
+                                && !model.field(f).is_some_and(|i| i.missing_type_problem)
                                 && model
                                     .field(f)
                                     .is_some_and(|i| self.accessible(f.class, i.flags, class))

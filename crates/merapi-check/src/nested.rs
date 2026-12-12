@@ -957,7 +957,8 @@ impl<'a> Attr<'a, '_> {
                         true,
                     )));
                 }
-                if level.early && !self.is_static {
+                let problem_field = model.field(f).is_some_and(|i| i.missing_type_problem);
+                if level.early && !self.is_static && !problem_field {
                     self.error(
                         messages::CANT_REF_BEFORE_CTOR_CALLED,
                         at,
@@ -965,7 +966,7 @@ impl<'a> Attr<'a, '_> {
                     );
                     return Some(Resolved::Error);
                 }
-                if !level.instance || self.is_static {
+                if (!level.instance || self.is_static) && !problem_field {
                     self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
                     return Some(Resolved::Error);
                 }
