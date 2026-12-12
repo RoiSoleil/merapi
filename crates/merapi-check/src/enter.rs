@@ -1284,9 +1284,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             );
             file_classes.push(index);
         }
-        if root.is_implicitly_declared_class()
-            && !(options.ecj.active && crate::features::implicit_broken(root.syntax()))
-        {
+        let implicit_created = root.is_implicitly_declared_class()
+            && !(options.ecj.active && crate::features::implicit_broken(root.syntax()));
+        if implicit_created {
             let stem = unit
                 .path
                 .file_stem()
@@ -1334,7 +1334,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             file_classes.push(index);
         }
         for decl in root.type_decls() {
-            if root.is_implicitly_declared_class() {
+            if implicit_created {
                 break;
             }
             let Some(name) = decl_name(&decl) else {
