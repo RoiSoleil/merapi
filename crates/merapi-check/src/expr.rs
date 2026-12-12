@@ -3857,7 +3857,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some(outer) = &outer {
                     let show =
                         generics && self.cx.sources.has_outer_instance(self.model(), c.class);
-                    out.push_str(&self.ecj_short_type_decl(outer, outer_ast.as_ref(), show, decl, 0));
+                    out.push_str(&self.ecj_short_type_decl(
+                        outer,
+                        outer_ast.as_ref(),
+                        show,
+                        decl,
+                        0,
+                    ));
                     out.push('.');
                 }
                 out.push_str(&self.types().simple_name(c.class));
@@ -3872,7 +3878,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if i > 0 {
                             out.push(',');
                         }
-                        out.push_str(&self.ecj_short_type_decl(arg, ast_args.get(i), true, decl, 0));
+                        out.push_str(&self.ecj_short_type_decl(
+                            arg,
+                            ast_args.get(i),
+                            true,
+                            decl,
+                            0,
+                        ));
                     }
                     out.push('>');
                 }

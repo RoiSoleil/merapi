@@ -1234,8 +1234,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             Some(ex) => {
                 let same = ex.iter().zip(info.desc.params.iter()).all(|(a, b)| {
-                    matches!(a, Type::Error)
-                        || (!matches!(b, Type::Error) && self.types().is_same_type(a, b))
+                    if self.syms().ecj {
+                        matches!(a, Type::Error)
+                            || (!matches!(b, Type::Error) && self.types().is_same_type(a, b))
+                    } else {
+                        crate::enter::is_erroneous_type(self.model(), a)
+                            || self.types().is_same_type(a, b)
+                    }
                 });
                 if !same {
                     let frag = format!(

@@ -1148,6 +1148,11 @@ impl Attr<'_, '_> {
                                 if !c.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
                                     return None;
                                 }
+                                if !self.syms().ecj
+                                    && c.args.iter().any(|a| self.erroneous_type_arg(a))
+                                {
+                                    return None;
+                                }
                                 let mt = self.types().mt?;
                                 let bounds: Vec<Type> = params
                                     .iter()
@@ -1268,6 +1273,18 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn erroneous_type_arg(&self, t: &Type) -> bool {
+        match t {
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                    self.erroneous_type_arg(b)
+                }
+                merapi_model::Wildcard::Unbounded => false,
+            },
+            _ => crate::enter::is_erroneous_type(self.model(), t),
+        }
+    }
+
     fn within_bounds(
         &self,
         arg: &Type,
@@ -1275,6 +1292,9 @@ impl Attr<'_, '_> {
         params: &[merapi_model::TypeVarId],
         args: &[Type],
     ) -> bool {
+        if !self.syms().ecj && self.erroneous_type_arg(arg) {
+            return true;
+        }
         let types = self.types();
         let bounds = types.type_var_bounds(var);
         bounds.iter().all(|b| {
