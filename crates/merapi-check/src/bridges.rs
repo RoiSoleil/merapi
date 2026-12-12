@@ -68,6 +68,99 @@ struct Bridges<'a> {
 
 const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
 
+struct Sites<'a> {
+    bridges: &'a Bridges<'a>,
+    origin: ClassId,
+    chain: Vec<ClassId>,
+    cur: Option<ClassId>,
+    cur_node: ClassId,
+    cur_started: bool,
+    in_chain: bool,
+    origin_ifaces: Option<Vec<ClassId>>,
+    origin_idx: usize,
+    dfs_path: Vec<ClassId>,
+    dfs_frames: Vec<(Vec<ClassId>, usize)>,
+    dfs_pending: Option<ClassId>,
+    dfs_active: bool,
+}
+
+impl Sites<'_> {
+    fn start_dfs(&mut self, top: ClassId) {
+        self.dfs_path.clear();
+        self.dfs_path.push(self.origin);
+        self.dfs_frames.clear();
+        self.dfs_pending = Some(top);
+        self.dfs_active = true;
+    }
+
+    fn next_dfs(&mut self) -> Option<ClassId> {
+        loop {
+            if let Some(c) = self.dfs_pending.take() {
+                if self.dfs_path.contains(&c) {
+                    continue;
+                }
+                self.dfs_path.push(c);
+                let ifaces = self.bridges.interfaces(c);
+                self.dfs_frames.push((ifaces, 0));
+                return Some(c);
+            }
+            let (ifaces, idx) = self.dfs_frames.last_mut()?;
+            if *idx < ifaces.len() {
+                let c = ifaces[*idx];
+                *idx += 1;
+                self.dfs_pending = Some(c);
+            } else {
+                self.dfs_frames.pop();
+                self.dfs_path.pop();
+            }
+        }
+    }
+}
+
+impl Iterator for Sites<'_> {
+    type Item = ClassId;
+
+    fn next(&mut self) -> Option<ClassId> {
+        loop {
+            if self.dfs_active {
+                if let Some(c) = self.next_dfs() {
+                    return Some(c);
+                }
+                self.dfs_active = false;
+                if self.cur_started {
+                    self.cur_started = false;
+                    self.cur = self.bridges.superclass(self.cur_node);
+                }
+                continue;
+            }
+            if self.in_chain {
+                let Some(s) = self.cur else {
+                    self.in_chain = false;
+                    continue;
+                };
+                if self.chain.contains(&s) {
+                    self.in_chain = false;
+                    continue;
+                }
+                self.chain.push(s);
+                self.cur_node = s;
+                self.cur_started = true;
+                self.start_dfs(s);
+                continue;
+            }
+            let ifaces = self
+                .origin_ifaces
+                .get_or_insert_with(|| self.bridges.interfaces(self.origin));
+            if self.origin_idx >= ifaces.len() {
+                return None;
+            }
+            let i = ifaces[self.origin_idx];
+            self.origin_idx += 1;
+            self.start_dfs(i);
+        }
+    }
+}
+
 impl Bridges<'_> {
     fn shared(&self) -> Option<&BridgeCache> {
         (self.types.mt.is_some() && !self.truncated.get()).then_some(&self.sources.bridges)
@@ -385,34 +478,22 @@ impl Bridges<'_> {
         None
     }
 
-    fn sites(&self, origin: ClassId) -> Vec<ClassId> {
-        let mut out = Vec::new();
-        let mut chain = vec![origin];
-        let mut st = self.superclass(origin);
-        while let Some(s) = st {
-            if chain.contains(&s) {
-                break;
-            }
-            chain.push(s);
-            self.push_with_interfaces(s, &mut out, &mut vec![origin]);
-            st = self.superclass(s);
+    fn sites(&self, origin: ClassId) -> Sites<'_> {
+        Sites {
+            bridges: self,
+            origin,
+            chain: vec![origin],
+            cur: self.superclass(origin),
+            cur_node: origin,
+            cur_started: false,
+            in_chain: true,
+            origin_ifaces: None,
+            origin_idx: 0,
+            dfs_path: Vec::new(),
+            dfs_frames: Vec::new(),
+            dfs_pending: None,
+            dfs_active: false,
         }
-        for i in self.interfaces(origin) {
-            self.push_with_interfaces(i, &mut out, &mut vec![origin]);
-        }
-        out
-    }
-
-    fn push_with_interfaces(&self, c: ClassId, out: &mut Vec<ClassId>, stack: &mut Vec<ClassId>) {
-        if stack.contains(&c) {
-            return;
-        }
-        out.push(c);
-        stack.push(c);
-        for i in self.interfaces(c) {
-            self.push_with_interfaces(i, out, stack);
-        }
-        stack.pop();
     }
 
     fn compute(&self, origin: ClassId) -> Vec<(M, M)> {
