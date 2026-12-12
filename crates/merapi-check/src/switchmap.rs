@@ -12,7 +12,7 @@ use crate::ir::*;
 #[derive(Default)]
 pub struct SwitchMaps {
     pub class: Option<ClassId>,
-    pub enums: Vec<(ClassId, Vec<Symbol>)>,
+    pub enums: Vec<(ClassId, Vec<Symbol>, TextSize)>,
 }
 
 struct MapCompleter {
@@ -97,6 +97,7 @@ impl Sources {
         top: usize,
         enum_class: ClassId,
         constant: Option<Symbol>,
+        switch_pos: TextSize,
     ) -> Option<(MemberRef, i32)> {
         let mut maps = self.switch_maps.lock();
         let entry = maps.entry(top).or_default();
@@ -108,10 +109,10 @@ impl Sources {
                 id
             }
         };
-        let slot = match entry.enums.iter().position(|(e, _)| *e == enum_class) {
+        let slot = match entry.enums.iter().position(|(e, _, _)| *e == enum_class) {
             Some(i) => i,
             None => {
-                entry.enums.push((enum_class, Vec::new()));
+                entry.enums.push((enum_class, Vec::new(), switch_pos));
                 entry.enums.len() - 1
             }
         };
@@ -142,7 +143,6 @@ impl Sources {
         let entry = maps.get(&top)?;
         let class = entry.class?;
         let top_class = &self.classes()[top];
-        let pos = TextSize::from(0);
         let int = Type::Primitive(PrimitiveType::Int);
         let int_array = Type::array(int.clone());
         let nsfe = model.find("java/lang/NoSuchFieldError")?;
@@ -150,7 +150,7 @@ impl Sources {
         let mut locals = Vec::new();
         let mut stmts = Vec::new();
         let mut ids = 0u32;
-        for (e, _) in &entry.enums {
+        for (e, _, pos) in &entry.enums {
             let name = map_field_name(model, *e);
             fields.push(FieldUnit {
                 name,
@@ -159,11 +159,14 @@ impl Sources {
                 constant: None,
                 ty: int_array.clone(),
                 has_init: true,
-                pos,
+                pos: *pos,
                 signature: None,
             });
         }
-        for (e, constants) in entry.enums.iter().rev() {
+        let mut end_pos = TextSize::from(0);
+        for (e, constants, switch_pos) in entry.enums.iter().rev() {
+            let pos = *switch_pos;
+            end_pos = pos;
             let field = MemberRef {
                 owner: class,
                 name: map_field_name(model, *e),
@@ -315,19 +318,22 @@ impl Sources {
             initializers: vec![Initializer::Block {
                 is_static: true,
                 locals,
-                body: Block { stmts, end: pos },
-                pos,
+                body: Block {
+                    stmts,
+                    end: end_pos,
+                },
+                pos: end_pos,
                 frame: 0,
             }],
             init_order: vec![InitEntry {
                 is_static: true,
-                pos,
+                pos: end_pos,
                 block: Some(0),
             }],
             uses_assert: false,
             assertions: None,
             preview: false,
-            decl_pos: pos,
+            decl_pos: TextSize::from(0),
             file: self.files[top_class.file].file,
             source_file: self.files[top_class.file]
                 .path

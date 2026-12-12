@@ -480,11 +480,15 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub fn enum_map_field(&mut self, enum_class: ClassId) -> Option<MemberRef> {
+    pub fn enum_map_field(
+        &mut self,
+        enum_class: ClassId,
+        switch_pos: TextSize,
+    ) -> Option<MemberRef> {
         let top = self.cx.sources.outermost(self.cx.index);
         self.cx
             .sources
-            .switch_map_label(self.model(), top, enum_class, None)
+            .switch_map_label(self.model(), top, enum_class, None, switch_pos)
             .map(|(f, _)| f)
     }
 
@@ -497,6 +501,7 @@ impl Attr<'_, '_> {
         seen: &mut Vec<Const>,
         case_pos: TextSize,
         case_node: &merapi_syntax::SyntaxNode,
+        switch_pos: TextSize,
     ) -> Option<Const> {
         if !matches!(e, ast::Expr::NameExpr(_))
             && !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source)
@@ -534,10 +539,13 @@ impl Attr<'_, '_> {
             names.iter().position(|c| *c == sym).unwrap_or(0) as i32
         } else {
             let top = self.cx.sources.outermost(self.cx.index);
-            let (field, label) =
-                self.cx
-                    .sources
-                    .switch_map_label(self.model(), top, enum_class, Some(sym))?;
+            let (field, label) = self.cx.sources.switch_map_label(
+                self.model(),
+                top,
+                enum_class,
+                Some(sym),
+                switch_pos,
+            )?;
             *enum_map = Some(field);
             label
         };

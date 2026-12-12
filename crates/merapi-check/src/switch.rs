@@ -599,6 +599,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     &mut seen,
                                     cpos,
                                     &cnode,
+                                    start(node),
                                 ) {
                                     labels.push((c, pref(e.syntax())));
                                     let name = match strip_parens(&e) {
@@ -861,7 +862,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             SelKind::Enum(ec) => {
                 let map = match enum_map {
                     Some(m) => Some(m),
-                    None if !self.local_enum(ec) => self.enum_map_field(ec),
+                    None if !self.local_enum(ec) => self.enum_map_field(ec, start(node)),
                     None => None,
                 };
                 self.enum_selector(selector, ec, map)
