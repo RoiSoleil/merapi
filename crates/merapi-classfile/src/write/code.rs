@@ -277,6 +277,16 @@ impl CodeBuilder {
         l
     }
 
+    pub fn label_ranks(&self) -> Vec<u32> {
+        let mut ranks = vec![u32::MAX; self.next_label as usize];
+        for (k, item) in self.items.iter().enumerate() {
+            if let Item::Label(l) = item {
+                ranks[l.0 as usize] = k as u32;
+            }
+        }
+        ranks
+    }
+
     pub fn emit(&mut self, insn: Insn) {
         if let Insn::Branch { target, .. } = &insn {
             self.branches_to

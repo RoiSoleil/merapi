@@ -959,9 +959,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .iter()
             .position(|a| matches!(a, CodeAttr::StackMapTable(_)))
             .unwrap_or(self.code.attributes.len());
-        self.lvt.sort_by_key(|e| (e.end, e.index));
-        self.lvtt.sort_by_key(|e| (e.end, e.index));
-        self.local_annos.sort_by_key(|e| (e.4, e.5));
+        let ranks = self.code.label_ranks();
+        let rank = |l: Label| ranks.get(l.id() as usize).copied().unwrap_or(u32::MAX);
+        self.lvt.sort_by_key(|e| (rank(e.end), e.index));
+        self.lvtt.sort_by_key(|e| (rank(e.end), e.index));
+        self.local_annos.sort_by_key(|e| (rank(e.4), e.5));
         if self.opts.vars && !self.lvt.is_empty() {
             let lvt = std::mem::take(&mut self.lvt);
             self.code
