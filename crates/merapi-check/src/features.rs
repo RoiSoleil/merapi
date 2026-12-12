@@ -1062,6 +1062,34 @@ impl Scan {
     }
 }
 
+pub(crate) fn implicit_broken(root: &SyntaxNode) -> bool {
+    root.descendants().any(|n| {
+        let bad = n.kind() == ERROR
+            || (n.kind() == FIELD_DECL && !n.children_with_tokens().any(|e| e.kind() == SEMICOLON));
+        if !bad {
+            return false;
+        }
+        let field = if n.kind() == FIELD_DECL {
+            Some(n.clone())
+        } else {
+            n.ancestors().skip(1).find(|a| a.kind() == FIELD_DECL)
+        };
+        match field {
+            Some(f) => !f
+                .ancestors()
+                .skip(1)
+                .take_while(|a| a.kind() != COMPILATION_UNIT)
+                .any(|a| {
+                    matches!(
+                        a.kind(),
+                        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                    )
+                }),
+            None => n.parent().as_ref() == Some(root),
+        }
+    })
+}
+
 fn child_token(n: &SyntaxNode, kind: merapi_syntax::SyntaxKind) -> Option<SyntaxToken> {
     n.children_with_tokens()
         .filter_map(|e| e.into_token())
@@ -1107,7 +1135,21 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
                 if let Some(member) = &first_member
                     && member.index() == i
                 {
-                    scan.report(Feature::ImplicitClasses, first_token_pos(member));
+                    if scan.lang.ecj {
+                        if !Feature::ImplicitClasses.allowed_in(scan.source)
+                            && !implicit_broken(root)
+                        {
+                            scan.out.push(
+                                Diagnostic::error(messages::JAVA_FEATURE_NOT_SUPPORTED)
+                                    .arg("Compact Source Files and Instance Main Methods")
+                                    .arg("25")
+                                    .arg(scan.source.to_string())
+                                    .at(Span::new(scan.file, TextRange::empty(TextSize::from(0)))),
+                            );
+                        }
+                    } else {
+                        scan.report(Feature::ImplicitClasses, first_token_pos(member));
+                    }
                 }
             }
             rowan::NodeOrToken::Token(t) => {

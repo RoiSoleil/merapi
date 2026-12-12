@@ -853,10 +853,42 @@ pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
     if !p.nth_at(after, IDENT) {
         return false;
     }
-    match p.nth(after + 1) {
-        L_PAREN => true,
-        EQ | SEMICOLON | COMMA => !is_void && !has_type_params,
-        _ => false,
+    if p.nth(after + 1) == L_PAREN {
+        return true;
+    }
+    if is_void || has_type_params {
+        return false;
+    }
+    if matches!(p.nth(after + 1), EQ | SEMICOLON | COMMA) {
+        return true;
+    }
+    if !p.ecj {
+        return false;
+    }
+    let mut follow = after + 1;
+    while p.nth(follow) == L_BRACK {
+        let mut depth = 0i32;
+        loop {
+            match p.nth(follow) {
+                L_BRACK => depth += 1,
+                R_BRACK => {
+                    depth -= 1;
+                    if depth == 0 {
+                        follow += 1;
+                        break;
+                    }
+                }
+                EOF => return false,
+                _ => {}
+            }
+            follow += 1;
+        }
+    }
+    match p.nth(follow) {
+        EQ | SEMICOLON | COMMA => true,
+        IDENT => matches!(p.nth(follow + 1), IDENT | UNDERSCORE),
+        EOF => true,
+        kind => can_start_class_member(kind) && !matches!(kind, L_BRACE | R_BRACE | UNDERSCORE),
     }
 }
 
@@ -979,6 +1011,14 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
         variable_declarators(p, decl_type);
         if p.at(SEMICOLON) {
             p.bump(SEMICOLON);
+        } else if p.ecj && ctx.kind == BodyKind::TopLevel && p.at(EOF) {
+            let range = p.prev_range();
+            p.push_error_force_args(
+                range,
+                messages::INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
+                vec![],
+            );
+            p.note_error(p.current_range());
         } else if p.ecj && can_start_class_member(p.current()) && !p.last_error_at_current() {
             let range = p.prev_range();
             if ctx.kind == BodyKind::TopLevel {

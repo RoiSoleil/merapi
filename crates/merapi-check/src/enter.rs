@@ -1284,7 +1284,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             );
             file_classes.push(index);
         }
-        if root.is_implicitly_declared_class() {
+        if root.is_implicitly_declared_class()
+            && !(options.ecj.active && crate::features::implicit_broken(root.syntax()))
+        {
             let stem = unit
                 .path
                 .file_stem()
@@ -1312,14 +1314,11 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 let pos = root
                     .members()
                     .next()
-                    .map(|m| m.syntax().text_range().start())
+                    .map(|m| crate::attr::start(m.syntax()))
                     .unwrap_or_default();
                 discover.diagnostics.push(
-                    Diagnostic::error(messages::IMPLICIT_CLASS_NO_MAIN).at(node_span(
-                        unit.file,
-                        pos,
-                        root.syntax(),
-                    )),
+                    Diagnostic::error(messages::IMPLICIT_CLASS_NO_MAIN)
+                        .at(Span::new(unit.file, TextRange::empty(pos))),
                 );
             }
             let index = discover.class(

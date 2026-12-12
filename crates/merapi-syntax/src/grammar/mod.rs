@@ -82,7 +82,7 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
         if p.position() == start {
             p.bump_error();
         }
-        recover_after_error(p, first, false, false, false);
+        recover_after_error(p, first, decls::is_top_level_member(p), false, false);
     }
     m.complete(p, COMPILATION_UNIT);
 }

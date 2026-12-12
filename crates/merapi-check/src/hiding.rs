@@ -261,6 +261,7 @@ fn check_params(
         };
         let name = ast::token_name(&tok);
         let hidden = match cx.scope.lookup_type_in_scope(&name, decl) {
+            Lookup::Found(c) if implicit_class(cx.sources, c) => continue,
             Lookup::Found(c) => short.short_class(c),
             Lookup::TypeVar(v, _) if !static_context => short.type_var_name(v),
             _ => continue,
@@ -625,9 +626,13 @@ fn analyse_local(
         }
         Visible::Found(c) => {
             if defined_in_type(&segs, 0, c) {
-                LocalInfo {
-                    kind: LocalKind::Enclosing,
-                    enclosing: true,
+                if implicit_class(sources, c) {
+                    none
+                } else {
+                    LocalInfo {
+                        kind: LocalKind::Enclosing,
+                        enclosing: true,
+                    }
                 }
             } else if same_unit(sources, model, file_index, c) {
                 LocalInfo {
@@ -764,6 +769,14 @@ pub(crate) fn check_local_type_hiding(cx: &ClassCx<'_>) {
     }
 }
 
+fn implicit_class(sources: &Sources, id: ClassId) -> bool {
+    sources.class_index(id).is_some_and(|i| {
+        sources
+            .class_node(i)
+            .is_some_and(|n| n.kind() == SyntaxKind::COMPILATION_UNIT)
+    })
+}
+
 pub(crate) fn check_member_enclosing_collision(cx: &ClassCx<'_>) {
     if !cx.sources.options.ecj.active {
         return;
@@ -771,6 +784,13 @@ pub(crate) fn check_member_enclosing_collision(cx: &ClassCx<'_>) {
     let Some(outer) = cx.sources.classes()[cx.index].outer else {
         return;
     };
+    if cx
+        .sources
+        .class_node(outer)
+        .is_some_and(|n| n.kind() == SyntaxKind::COMPILATION_UNIT)
+    {
+        return;
+    }
     let Some(node) = cx.sources.class_node(cx.index) else {
         return;
     };
