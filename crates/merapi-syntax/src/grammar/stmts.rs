@@ -902,15 +902,34 @@ fn resource(p: &mut Parser<'_>) {
 
 fn catch_clause(p: &mut Parser<'_>) {
     let m = p.start();
+    let catch_range = p.current_range();
     p.bump(CATCH_KW);
+    if p.ecj && p.at(L_BRACE) {
+        p.push_error_force_args(
+            catch_range,
+            messages::EXPECTED,
+            vec![
+                "finally".to_string(),
+                String::new(),
+                "catch".to_string(),
+                "finally".to_string(),
+            ],
+        );
+        p.note_error(p.current_range());
+        let param = p.start();
+        param.complete(p, CATCH_PARAMETER);
+        block(p);
+        m.complete(p, CATCH_CLAUSE);
+        return;
+    }
     p.expect(L_PAREN);
     let param = p.start();
     modifiers(p);
     let ty = p.start();
-    parse_type(p);
+    let mut parsed_type = parse_type(p).is_some();
     let mut union = false;
     while p.eat(PIPE) {
-        parse_type(p);
+        parsed_type = parse_type(p).is_some() || parsed_type;
         union = true;
     }
     if union {
@@ -918,7 +937,20 @@ fn catch_clause(p: &mut Parser<'_>) {
     } else {
         ty.abandon(p);
     }
-    ident_or_error(p);
+    if p.ecj && parsed_type && p.at(R_PAREN) {
+        let range = p.prev_range();
+        p.push_error_force_args(
+            range,
+            messages::INSERT_RPAREN_TO_COMPLETE,
+            vec![
+                "CatchFormalParameter".to_string(),
+                "VariableDeclaratorId".to_string(),
+            ],
+        );
+        p.note_error(p.current_range());
+    } else {
+        ident_or_error(p);
+    }
     param.complete(p, CATCH_PARAMETER);
     p.expect(R_PAREN);
     block_named(p, "Block", "Block");

@@ -65,14 +65,19 @@ impl Attr<'_, '_> {
 
     pub(crate) fn try_stmt(&mut self, t: &ast::TryStmt, node: &SyntaxNode) -> StmtKind {
         if self.cx.sources.options.ecj.active
-            && t.resources().is_some_and(|spec| {
+            && (t.resources().is_some_and(|spec| {
                 spec.resources().any(|r| {
                     r.declarator().is_some_and(|d| {
                         d.initializer().is_none()
                             && d.syntax().children_with_tokens().any(|e| e.kind() == EQ)
                     })
                 })
-            })
+            }) || t.catches().any(|c| {
+                !c.syntax()
+                    .children_with_tokens()
+                    .any(|e| e.kind() == L_PAREN)
+                    || c.parameter().is_some_and(|param| param.name().is_none())
+            }))
         {
             return StmtKind::Empty;
         }

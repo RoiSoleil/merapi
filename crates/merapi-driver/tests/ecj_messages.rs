@@ -3118,6 +3118,45 @@ fn ecj_empty_case_label_reports_the_case_token_and_skips_the_switch() {
 }
 
 #[test]
+fn ecj_broken_catch_clause_reports_and_skips_the_try() {
+    let cases: [(&str, Vec<&str>); 6] = [
+        (
+            "public class T { void m() { try { } catch { } } }\n",
+            vec!["Syntax error on token \"catch\", finally expected"],
+        ),
+        (
+            "public class T { void m() { try { undef(); } catch { } } }\n",
+            vec!["Syntax error on token \"catch\", finally expected"],
+        ),
+        (
+            "public class T { void m() { try { } catch { } int y = ; } }\n",
+            vec![
+                "Syntax error on token \"catch\", finally expected",
+                "Syntax error on token \"=\", VariableInitializer expected after this token",
+            ],
+        ),
+        (
+            "public class T { void m() { try { } catch (Exception) { } } }\n",
+            vec!["Syntax error, insert \"VariableDeclaratorId\" to complete CatchFormalParameter"],
+        ),
+        (
+            "public class T { void m() { try { } catch (Exception) { e.toString(); } } }\n",
+            vec!["Syntax error, insert \"VariableDeclaratorId\" to complete CatchFormalParameter"],
+        ),
+        (
+            "public class T { void m() { try { } catch (Missing e) { } } }\n",
+            vec!["Missing cannot be resolved to a type"],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
