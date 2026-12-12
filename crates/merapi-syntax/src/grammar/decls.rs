@@ -1159,8 +1159,18 @@ pub(crate) fn variable_declarator_tail(
     compound: bool,
     head: DeclaratorHead,
 ) {
-    if p.eat(EQ) {
-        variable_initializer(p);
+    if p.at(EQ) {
+        let eq_range = p.current_range();
+        p.bump(EQ);
+        if p.ecj && p.at(SEMICOLON) {
+            p.push_error_force_args(
+                eq_range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec!["=".to_string(), "VariableInitializer".to_string()],
+            );
+        } else {
+            variable_initializer(p);
+        }
     } else if head.unnamed && decl_type.local && !p.at(COLON) {
         p.error_expected_here(&[EQ]);
     }

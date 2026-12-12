@@ -1792,6 +1792,43 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
 }
 
 #[test]
+fn ecj_missing_variable_initializer_reports_the_equals_token() {
+    let expected = "Syntax error on token \"=\", VariableInitializer expected after this token";
+    let cases: [(&str, usize); 3] = [
+        ("public class T { int a = ; int b = ; }\n", 2),
+        ("public class T { void a() { int x = ; int y = ; } }\n", 2),
+        (
+            "public class T { void a() { for (int i = ; i < 3; i++) {} } }\n",
+            1,
+        ),
+    ];
+    for (source, count) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, vec![expected; count], "{source}");
+    }
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = "public class T { void a() { int x = ; } }\n";
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let caret = format!("\t{}^\n{expected}", " ".repeat(source.find('=').unwrap()));
+    assert!(text.contains(&caret), "{text}");
+    assert!(text.contains("1 problem (1 error)"), "{text}");
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
