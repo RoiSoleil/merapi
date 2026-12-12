@@ -30,7 +30,11 @@ fn qualified_permitted_name(t: &ast::Type) -> String {
     };
     let mut segments = Vec::new();
     loop {
-        segments.push(crate::cycles::class_type_name(&current).unwrap_or_default());
+        let segment = crate::cycles::class_type_name(&current).unwrap_or_default();
+        if segment.is_empty() {
+            return String::new();
+        }
+        segments.push(segment);
         match current.qualifier() {
             Some(q) => current = q,
             None => break,
@@ -38,6 +42,50 @@ fn qualified_permitted_name(t: &ast::Type) -> String {
     }
     segments.reverse();
     segments.join(".")
+}
+
+fn permits_dot_follows(decl: &ast::TypeDecl, clause: &ast::PermitsClause, t: &ast::Type) -> bool {
+    let mut after = false;
+    for element in clause.syntax().children_with_tokens() {
+        match element {
+            rowan::NodeOrToken::Node(node) if !after => {
+                after = node.text_range() == t.syntax().text_range();
+            }
+            rowan::NodeOrToken::Node(_) => return true,
+            rowan::NodeOrToken::Token(token) if after && !token.kind().is_trivia() => {
+                return token.kind() == merapi_syntax::SyntaxKind::DOT;
+            }
+            rowan::NodeOrToken::Token(_) => {}
+        }
+    }
+    if t.syntax().text_range().end() != clause.syntax().text_range().end() {
+        return false;
+    }
+    let mut after_clause = false;
+    for element in decl.syntax().children_with_tokens() {
+        match element {
+            rowan::NodeOrToken::Node(node) if !after_clause => {
+                after_clause = node.text_range() == clause.syntax().text_range();
+            }
+            rowan::NodeOrToken::Node(node) => {
+                for element in node.children_with_tokens() {
+                    match element {
+                        rowan::NodeOrToken::Node(_) => return true,
+                        rowan::NodeOrToken::Token(token) if !token.kind().is_trivia() => {
+                            return token.kind() == merapi_syntax::SyntaxKind::DOT;
+                        }
+                        rowan::NodeOrToken::Token(_) => {}
+                    }
+                }
+                return false;
+            }
+            rowan::NodeOrToken::Token(token) if after_clause && !token.kind().is_trivia() => {
+                return token.kind() == merapi_syntax::SyntaxKind::DOT;
+            }
+            rowan::NodeOrToken::Token(_) => {}
+        }
+    }
+    false
 }
 
 fn sup_ref_span(cx: &ClassCx<'_>, sup: ClassId, fallback: Span) -> Span {
@@ -144,7 +192,10 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             for t in clause.types() {
                 let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
                     let name = qualified_permitted_name(&t);
-                    if ecj && !name.is_empty() {
+                    let dot_follows = sources
+                        .decl(index)
+                        .is_some_and(|decl| permits_dot_follows(&decl, &clause, &t));
+                    if ecj && !name.is_empty() && !dot_follows {
                         out.push(
                             Diagnostic::error(messages::CANT_RESOLVE_TYPE)
                                 .arg(name)
@@ -176,7 +227,6 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                     }
                 } else {
                     seen.push(sub);
-                }
                 }
                 let direct = model.complete(sub).is_ok_and(|i| {
                     i.superclass
