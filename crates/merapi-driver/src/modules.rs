@@ -929,14 +929,141 @@ fn clash_diagnostics(
     out
 }
 
-pub fn completed_clash_via_unnamed(
+fn completed_clash_diagnostics_for(
+    model: &merapi_model::Model,
+    module: merapi_model::ModuleId,
+    out: &mut Vec<Diagnostic>,
+) {
+    for (package, first, second) in model.visible_package_clashes(module) {
+        out.push(
+            Diagnostic::error(merapi_check::messages::PACKAGE_CLASH_FROM_REQUIRES)
+                .arg(model.module_name(module).to_string())
+                .arg(package.as_str().replace('/', "."))
+                .arg(model.module_name(first).to_string())
+                .arg(model.module_name(second).to_string()),
+        );
+    }
+}
+
+fn completion_deps(
+    options: &Options,
+    model: &merapi_model::Model,
+    module: merapi_model::ModuleId,
+) -> Vec<merapi_model::ModuleId> {
+    if module == merapi_model::ModuleId::UNNAMED {
+        let mut all: Vec<merapi_model::ModuleId> = model.graph().modules.iter().copied().collect();
+        all.sort_by(|&a, &b| {
+            model
+                .module_name(a)
+                .as_str()
+                .cmp(model.module_name(b).as_str())
+        });
+        return all;
+    }
+    if model.module_kind(module) == merapi_model::ModuleKind::Automatic {
+        return Vec::new();
+    }
+    let mut deps: Vec<merapi_model::ModuleId> = Vec::new();
+    if let Ok(Some(info)) = model.module_info(module) {
+        deps = info
+            .requires
+            .iter()
+            .filter_map(|r| model.module(r.module.as_str()))
+            .collect();
+        if info.name.as_str() != "java.base"
+            && let Some(base) = model.module("java.base")
+            && !deps.contains(&base)
+        {
+            deps.insert(0, base);
+        }
+    }
+    let mut reads_unnamed = false;
+    for added in options
+        .modules
+        .add_reads
+        .iter()
+        .filter_map(|value| merapi_model::parse_add_reads(value))
+    {
+        if added.module.as_str() != model.module_name(module).as_str() {
+            continue;
+        }
+        for target in &added.targets {
+            if target.as_str() == merapi_model::ALL_UNNAMED {
+                reads_unnamed = true;
+            } else if let Some(dep) = model.module(target)
+                && !deps.contains(&dep)
+            {
+                deps.push(dep);
+            }
+        }
+    }
+    if reads_unnamed {
+        deps.push(merapi_model::ModuleId::UNNAMED);
+    }
+    deps
+}
+
+struct CompletionWalk<'a> {
+    options: &'a Options,
+    model: &'a merapi_model::Model,
+    parts: &'a mut Vec<(merapi_model::ModuleId, Vec<Diagnostic>, Vec<Diagnostic>)>,
+    first: &'a std::collections::HashMap<merapi_model::ModuleId, usize>,
+    taken: &'a mut Vec<bool>,
+    seen: std::collections::HashSet<merapi_model::ModuleId>,
+    completed: &'a std::collections::HashSet<merapi_model::ModuleId>,
+    out: Vec<Diagnostic>,
+}
+
+impl CompletionWalk<'_> {
+    fn visit(&mut self, module: merapi_model::ModuleId) {
+        if !self.seen.insert(module) {
+            return;
+        }
+        if let Some(&index) = self.first.get(&module)
+            && !self.taken[index]
+        {
+            self.taken[index] = true;
+            let directives = std::mem::take(&mut self.parts[index].1);
+            self.out.extend(directives);
+        }
+        for dep in completion_deps(self.options, self.model, module) {
+            if dep == merapi_model::ModuleId::UNNAMED || self.model.in_graph(dep) {
+                self.visit(dep);
+            }
+        }
+        if let Some(&index) = self.first.get(&module) {
+            let clashes = std::mem::take(&mut self.parts[index].2);
+            self.out.extend(clashes);
+        } else if module != merapi_model::ModuleId::UNNAMED
+            && self.completed.contains(&module)
+            && self.model.module_kind(module) != merapi_model::ModuleKind::Automatic
+        {
+            completed_clash_diagnostics_for(self.model, module, &mut self.out);
+        }
+    }
+}
+
+pub fn structure_and_completed_diagnostics(
     options: &Options,
     model: &merapi_model::Model,
     units: &[ParsedFile],
     whole_graph: bool,
-) -> bool {
+) -> Vec<Diagnostic> {
     if !model.is_modular() || options.mode == merapi_diag::Mode::Ecj {
-        return false;
+        return Vec::new();
+    }
+    let mut parts: Vec<(merapi_model::ModuleId, Vec<Diagnostic>, Vec<Diagnostic>)> = Vec::new();
+    for unit in units {
+        if is_module_info(unit) && unit.module != merapi_model::ModuleId::UNNAMED {
+            let (directives, clashes) = merapi_check::modules::structure_diagnostics_parts(
+                model,
+                unit.module,
+                unit.file,
+                &root(unit),
+                false,
+            );
+            parts.push((unit.module, directives, clashes));
+        }
     }
     let mut roots: Vec<merapi_model::ModuleId> = Vec::new();
     for unit in units {
@@ -947,47 +1074,64 @@ pub fn completed_clash_via_unnamed(
     if model.unnamed_is_root() {
         roots.push(merapi_model::ModuleId::UNNAMED);
     }
-    model
-        .completed_modules(&roots, whole_graph)
-        .iter()
-        .any(|&module| {
-            module != merapi_model::ModuleId::UNNAMED
-                && model.module_kind(module) != merapi_model::ModuleKind::Automatic
-                && options
-                    .modules
-                    .add_reads
-                    .iter()
-                    .filter_map(|value| merapi_model::parse_add_reads(value))
-                    .any(|added| {
-                        added.module.as_str() == model.module_name(module).as_str()
-                            && added
-                                .targets
-                                .iter()
-                                .any(|target| target.as_str() == merapi_model::ALL_UNNAMED)
-                    })
-        })
-}
-
-pub fn structure_diagnostics_split(
-    model: &merapi_model::Model,
-    units: &[ParsedFile],
-) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
-    let mut directives = Vec::new();
-    let mut clashes = Vec::new();
-    for unit in units {
-        if is_module_info(unit) && unit.module != merapi_model::ModuleId::UNNAMED {
-            let (parts, part_clashes) = merapi_check::modules::structure_diagnostics_parts(
+    let completed_order = model.completed_modules(&roots, whole_graph);
+    let completed: std::collections::HashSet<merapi_model::ModuleId> =
+        completed_order.iter().copied().collect();
+    let mut first: std::collections::HashMap<merapi_model::ModuleId, usize> =
+        std::collections::HashMap::new();
+    for (index, part) in parts.iter().enumerate() {
+        first.entry(part.0).or_insert(index);
+    }
+    let spanned: std::collections::HashSet<merapi_model::ModuleId> =
+        parts.iter().map(|part| part.0).collect();
+    let mut taken = vec![false; parts.len()];
+    let walk_roots: Vec<merapi_model::ModuleId> =
+        if whole_graph && !roots.contains(&merapi_model::ModuleId::UNNAMED) {
+            let mut reversed: Vec<merapi_model::ModuleId> = roots.iter().rev().copied().collect();
+            reversed.extend(completion_deps(
+                options,
                 model,
-                unit.module,
-                unit.file,
-                &root(unit),
-                false,
-            );
-            directives.extend(parts);
-            clashes.extend(part_clashes);
+                merapi_model::ModuleId::UNNAMED,
+            ));
+            reversed
+        } else if whole_graph || roots.contains(&merapi_model::ModuleId::UNNAMED) {
+            completion_deps(options, model, merapi_model::ModuleId::UNNAMED)
+        } else {
+            roots
+        };
+    let (mut out, seen) = {
+        let mut walk = CompletionWalk {
+            options,
+            model,
+            parts: &mut parts,
+            first: &first,
+            taken: &mut taken,
+            seen: std::collections::HashSet::new(),
+            completed: &completed,
+            out: Vec::new(),
+        };
+        for root in &walk_roots {
+            walk.visit(*root);
+        }
+        let CompletionWalk { out, seen, .. } = walk;
+        (out, seen)
+    };
+    for (index, part) in parts.iter_mut().enumerate() {
+        if !taken[index] {
+            out.extend(std::mem::take(&mut part.1));
+            out.extend(std::mem::take(&mut part.2));
         }
     }
-    (directives, clashes)
+    for module in completed_order {
+        if !seen.contains(&module)
+            && module != merapi_model::ModuleId::UNNAMED
+            && !spanned.contains(&module)
+            && model.module_kind(module) != merapi_model::ModuleKind::Automatic
+        {
+            completed_clash_diagnostics_for(model, module, &mut out);
+        }
+    }
+    out
 }
 
 pub fn structure_diagnostics(
